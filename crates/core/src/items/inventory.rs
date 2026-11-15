@@ -949,8 +949,10 @@ impl Functions<'_> {
     /// `RaiseItemRemoved` 0x00763240 raise them: none under the global flag 0x2, for made ammunition (item +0x5D0,
     /// DefaultAmmo), or to an owner that has switched the event off (the gate 0x00698490); object 0 the item, int 0 1
     /// where the flag 0x400 delivers it at once (as the engine's `DeliverNow`, 0x0064AD80, does) and 0 where it is
-    /// queued (handler 10, 0x0064ACE0). REMOVED also has flag 0 = bit 5 of the global flags, which the scripts do not
-    /// read and nothing here keeps.
+    /// queued. The queued one goes through `AIMaster::AddEventDeltaTime(0, 0, owner, owner, 10)` (0x007631EC for ADDED),
+    /// due now but delivered only by `AIMaster::Update`'s drain, so it waits while the world is held
+    /// ([`World::queue_delayed`](crate::world::World::queue_delayed)). REMOVED also has flag 0 = bit 5 of the global flags,
+    /// which the scripts do not read and nothing here keeps.
     pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
         let flags = self.world.inventory_flags;
         if flags & NO_EVENTS != 0 || self.is_made(item) {
@@ -982,7 +984,7 @@ impl Functions<'_> {
                 }
             } else {
                 let at = self.world.now;
-                self.world.queue(Queued {
+                self.world.queue_delayed(Queued {
                     at,
                     event: e,
                     script: None,
@@ -1639,6 +1641,195 @@ mod removal_tests {
         );
         drop(f);
         assert_eq!(w.get(gem).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    }
+}
+
+#[cfg(test)]
+// `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): the INVENTORY_ADDED an owner is told of an item added.
+mod added_event_tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::vm::commands::{GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
+    use crate::vm::events::Scripts;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
+    use std::sync::Arc;
+
+    /// A chest in its own area, its script "rec", and an item held by no one.
+    fn chest_and_gem() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.get_mut(chest).unwrap().script = "rec".into();
+        let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+        w.get_mut(gem).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+        (w, chest, gem)
+    }
+
+    /// "rec": prints its event's type, then the event's int 0.
+    struct Recorder(Arc<Script>);
+
+    impl Scripts for Recorder {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "rec").then(|| self.0.clone())
+        }
+    }
+
+    fn recorder() -> Recorder {
+        let print = |ops: &mut Vec<Op>| {
+            ops.extend([
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+            ]);
+        };
+        let mut ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+        ];
+        print(&mut ops);
+        ops.extend([
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
+        ]);
+        print(&mut ops);
+        ops.push(Op::Retn);
+        Recorder(Arc::new(Script::assemble("rec", ops)))
+    }
+
+    /// The digits of each line a run printed.
+    fn digits(log: &[String]) -> Vec<String> {
+        log.iter()
+            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
+            .collect()
+    }
+
+    /// The INVENTORY_ADDED events queued: to whom, creator, target, objects, ints.
+    fn added(w: &World) -> Vec<(u32, u32, u32, Vec<u32>, Vec<i32>)> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_ADDED)
+            .map(|(to, q)| {
+                (
+                    to,
+                    q.event.creator,
+                    q.event.target,
+                    q.event.objects.clone(),
+                    q.event.ints.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The global flag 0x2 (`TEST byte ptr [0x00c371b4], 0x2` / JNZ at 0x00763123) raises nothing.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_raises_nothing_under_the_flag_2() {
+        let (mut w, chest, gem) = chest_and_gem();
+        Functions::new(&mut w).with_flags(NO_EVENTS, |f| f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem));
+        assert!(added(&w).is_empty());
+    }
+
+    /// An owner that is not there (`GetObjectById` null, the JZ at 0x00763147) is told nothing, and nothing is queued.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_raises_nothing_for_an_owner_not_there() {
+        let (mut w, chest, gem) = chest_and_gem();
+        let gone = chest + 1000;
+        assert!(w.get(gone).is_none());
+        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, gone, gem);
+        assert!(added(&w).is_empty());
+    }
+
+    /// An owner that has switched INVENTORY_ADDED off (`IsEventEnabled(6)` not 1, 0x00763159) is told nothing; switched
+    /// back on, it is.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_raises_nothing_to_an_owner_that_switched_it_off() {
+        let (mut w, chest, gem) = chest_and_gem();
+        w.set_event_enabled(chest, EVENT_INVENTORY_ADDED, false);
+        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
+        assert!(added(&w).is_empty());
+        w.set_event_enabled(chest, EVENT_INVENTORY_ADDED, true);
+        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
+        assert_eq!(added(&w).len(), 1);
+    }
+
+    /// Made ammunition (the item's +0x5D0, the JNZ at 0x00763170) raises nothing.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_raises_nothing_for_made_ammunition() {
+        let (mut w, chest, gem) = chest_and_gem();
+        w.get_mut(gem).unwrap().item.as_mut().unwrap().made = true;
+        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
+        assert!(added(&w).is_empty());
+    }
+
+    /// The event is INVENTORY_ADDED (6, 0x007631A8), to the owner from the owner (+0x24 at 0x007631AF; the owner pushed
+    /// twice, 0x007631E6/0x007631E7), the item its object 0 (`SetObject(0, item)` 0x007631BC) and, queued, its int 0 0
+    /// (0x007631D3).
+    #[test]
+    fn raise_inventory_added_event_0x00763100_tells_the_owner_with_the_item() {
+        let (mut w, chest, gem) = chest_and_gem();
+        Functions::new(&mut w).inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
+        assert_eq!(EVENT_INVENTORY_ADDED, 6);
+        assert_eq!(added(&w), [(chest, chest, chest, vec![gem], vec![0])]);
+    }
+
+    /// Without the flag 0x400 the event is queued (`AddEventDeltaTime(0, 0, ..)` 0x007631EC): no script runs in the call, and
+    /// only `AIMaster::Update`'s drain delivers it, so it waits while the world is held and runs once the hold ends.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_queued_waits_while_the_world_is_held() {
+        let (mut w, chest, gem) = chest_and_gem();
+        let mut scripts = recorder();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem);
+        assert!(f.log.is_empty(), "{:?}", f.log);
+        drop(f);
+        w.set_held(true);
+        let held = crate::vm::events::dispatch(&mut w, &mut scripts, None);
+        assert!(held.log.is_empty(), "{:?}", held.log);
+        assert_eq!(added(&w).len(), 1);
+        w.set_held(false);
+        let done = crate::vm::events::dispatch(&mut w, &mut scripts, None);
+        assert_eq!(digits(&done.log), [EVENT_INVENTORY_ADDED.to_string(), "0".to_owned()]);
+        assert!(added(&w).is_empty());
+    }
+
+    /// Under the flag 0x400 (0x007631C1) the event's int 0 is 1 (`SetInteger(0, 1)` 0x0076320A) and it is delivered at once
+    /// (`DeliverNow` 0x00763220): the owner's script has run when the call returns, nothing queued.
+    #[test]
+    fn raise_inventory_added_event_0x00763100_delivers_at_once_under_the_flag_0x400() {
+        let (mut w, chest, gem) = chest_and_gem();
+        let mut scripts = recorder();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.with_flags(DELIVER_NOW, |f| f.inventory_event(EVENT_INVENTORY_ADDED, chest, gem));
+        assert_eq!(
+            digits(&f.log),
+            [EVENT_INVENTORY_ADDED.to_string(), "1".to_owned()],
+            "{:?}",
+            f.log
+        );
+        drop(f);
+        assert!(added(&w).is_empty());
     }
 }
 
