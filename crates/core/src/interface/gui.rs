@@ -656,6 +656,182 @@ mod tests {
         );
     }
 
+    /// The script the tests' module runs its events with.
+    const MODULE_SCRIPT: &str = "module_events";
+
+    /// Scripts answering the module's script and genev_tutorial with one that prints its event's type, int 0, creator and
+    /// target (`ObjectToString`, -1 for none), one line each.
+    struct Recorder;
+
+    impl crate::vm::events::Scripts for Recorder {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            use crate::vm::commands::{
+                GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE,
+                INT_TO_STRING, OBJECT_TO_STRING, PRINT_STRING,
+            };
+            use crate::vm::machine::{Op, Script};
+            use crate::vm::value::Value;
+            if name != MODULE_SCRIPT && name != crate::tutorials::TUTORIAL_EVENT_SCRIPT {
+                return None;
+            }
+            let action = |command, args| Op::Action { command, args };
+            let int = |i| Op::Const(Value::Int(i));
+            let mut ops = vec![
+                int(0),
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                int(0),
+                int(0),
+                action(GET_CURRENT_EVENT, 0),
+                action(GET_EVENT_INTEGER, 2),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+            ];
+            for read in [GET_EVENT_CREATOR, GET_EVENT_TARGET] {
+                ops.extend([
+                    int(0),
+                    action(GET_CURRENT_EVENT, 0),
+                    action(read, 1),
+                    action(OBJECT_TO_STRING, 1),
+                    action(PRINT_STRING, 2),
+                ]);
+            }
+            ops.push(Op::Retn);
+            Some(std::sync::Arc::new(Script::assemble(name, ops)))
+        }
+    }
+
+    /// A world whose module runs [`MODULE_SCRIPT`], the hero controlled, in a training mode whose step waits for `training`
+    /// where one is given.
+    fn scene_world(training: Option<i32>) -> crate::World {
+        let mut w = crate::World::default();
+        let module = w.module();
+        w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
+        let hero = w.hero();
+        crate::set_selection(&mut w, hero, false);
+        if let Some(kind) = training {
+            w.interface.training_mode = 2;
+            w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+                step: 1,
+                kind,
+                event: None,
+            });
+        }
+        w
+    }
+
+    /// `ShowScene(scene)` with the inventory a container's view or not: the lines the scripts printed.
+    fn show_scene(w: &mut crate::World, scene: i32, container: bool) -> Vec<String> {
+        let mut scripts = Recorder;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        gui_opened(&mut f, scene, container);
+        f.log
+    }
+
+    /// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator and target.
+    fn opened_lines(w: &crate::World, int0: i32) -> Vec<String> {
+        let module = w.module().to_string();
+        vec![GUI_OPENED.to_string(), int0.to_string(), module.clone(), module]
+    }
+
+    /// 0x0060AEB0: scene -1 is no scene (`CMP EBP,-1`, `JZ 0x0060b169` at 0x0060AEF2): nothing is raised, not even a
+    /// training event a step waits for.
+    #[test]
+    fn show_scene_of_no_scene_does_nothing() {
+        let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
+        assert!(show_scene(&mut w, -1, false).is_empty());
+        assert!(w.interface.gui_shown.is_empty());
+    }
+
+    /// 0x0060AEB0: a scene already shown (its byte +0xBC, 0x0060AFA3) raises nothing (`JNZ 0x0060b165`): neither
+    /// GUI_OPENED nor its training event. Once it is hidden, its next showing raises both again.
+    #[test]
+    fn show_scene_raises_nothing_for_a_scene_already_shown() {
+        let mut w = scene_world(Some(TRAINING_GUI_TACTICS_OPENED));
+        let first = show_scene(&mut w, GUI_TACTICS, false);
+        assert_eq!(&first[..4], opened_lines(&w, GUI_TACTICS).as_slice());
+        assert_eq!(first.len(), 8, "GUI_OPENED and the training event: {first:?}");
+        assert!(show_scene(&mut w, GUI_TACTICS, false).is_empty());
+        gui_closed(&mut w, GUI_TACTICS);
+        let again = show_scene(&mut w, GUI_TACTICS, false);
+        assert_eq!(again, first);
+    }
+
+    /// 0x0060AEB0: a scene newly shown raises EVENT_TYPE_GUI_OPENED (84, 0x0060B023) at once (`DeliverNow` 0x0064AD80 at
+    /// 0x0060B065) with the module its sender and receiver (EDI pushed twice, 0x0060B063), its int 0 the scene's id
+    /// (`SetInteger(0, scene)` at 0x0060B04B); nothing is left queued.
+    #[test]
+    fn show_scene_raises_gui_opened_on_the_module_with_the_scenes_id() {
+        let mut w = scene_world(None);
+        let queued = w.queue_len();
+        assert_eq!(show_scene(&mut w, 22, false), opened_lines(&w, 22));
+        assert_eq!(w.queue_len(), queued, "delivered inside the call, not queued");
+        assert_eq!(
+            show_scene(&mut w, GUI_INVENTORY, false),
+            opened_lines(&w, GUI_INVENTORY)
+        );
+    }
+
+    /// 0x0060AEB0: the inventory (8) as a container's view (its byte +0x22C, 0x0060B039) sends int 0 = 2 (`PUSH 0x2` at
+    /// 0x0060B042), not 8. The container's byte is read only for scene 8 (`CMP EBP,0x8` at 0x0060B015).
+    #[test]
+    fn show_scene_of_a_containers_inventory_sends_2() {
+        let mut w = scene_world(None);
+        assert_eq!(show_scene(&mut w, GUI_INVENTORY, true), opened_lines(&w, 2));
+        let mut w = scene_world(None);
+        assert_eq!(show_scene(&mut w, 22, true), opened_lines(&w, 22));
+    }
+
+    /// 0x0060AEB0: after GUI_OPENED, the scene's training event goes to the tutorial control (`SendEvent(kind, 0)`
+    /// 0x00693290), which runs genev_tutorial on the controlled creature: the inventory 0x427 (0x0060B0C6), level-up (46)
+    /// 0x426 (0x0060B116), tactics (23) 0x425 (0x0060B15B). It has no creator and the creature as its target, and its int 0
+    /// is the training mode.
+    #[test]
+    fn show_scene_sends_the_scenes_training_event_after_gui_opened() {
+        for (scene, kind) in [
+            (GUI_INVENTORY, TRAINING_GUI_INVENTORY_OPENED),
+            (GUI_LEVEL_UP, TRAINING_GUI_LEVELUP_OPENED),
+            (GUI_TACTICS, TRAINING_GUI_TACTICS_OPENED),
+        ] {
+            let mut w = scene_world(Some(kind));
+            let hero = w.hero().to_string();
+            let mut expected = opened_lines(&w, scene);
+            expected.extend([kind.to_string(), "2".to_owned(), "-1".to_owned(), hero]);
+            assert_eq!(show_scene(&mut w, scene, false), expected, "scene {scene}");
+        }
+    }
+
+    /// 0x0060AEB0: the inventory as a container's view sends no training event (its byte read again, `JNZ 0x0060b165` at
+    /// 0x0060B086), even to a step waiting for the inventory's.
+    #[test]
+    fn show_scene_of_a_containers_inventory_sends_no_training_event() {
+        let mut w = scene_world(Some(TRAINING_GUI_INVENTORY_OPENED));
+        assert_eq!(show_scene(&mut w, GUI_INVENTORY, true), opened_lines(&w, 2));
+    }
+
+    /// 0x0060AEB0: any scene but 8, 46 and 23 raises GUI_OPENED alone (`CMP EBP,0x17`, `JNZ 0x0060b165` at 0x0060B124),
+    /// whichever training event a step waits for.
+    #[test]
+    fn show_scene_of_another_scene_sends_no_training_event() {
+        for kind in [
+            TRAINING_GUI_INVENTORY_OPENED,
+            TRAINING_GUI_LEVELUP_OPENED,
+            TRAINING_GUI_TACTICS_OPENED,
+        ] {
+            for scene in [0, 9, 22, 32] {
+                let mut w = scene_world(Some(kind));
+                assert_eq!(
+                    show_scene(&mut w, scene, false),
+                    opened_lines(&w, scene),
+                    "{scene} {kind}"
+                );
+            }
+        }
+    }
+
     /// 0x0051B370: the name is copied into the caller's own string (0x0051B387, 0x004C2510): reading it leaves the
     /// module's name as it was, and a later rename does not reach an answer already taken.
     #[test]
