@@ -6011,3 +6011,75 @@ fn get_placeable_action_0x0065ef60_anything_not_a_placeable_answers_0() {
     assert_eq!(get_placeable_action(&mut world, module), [Value::Int(0)]);
     assert_eq!(get_placeable_action(&mut world, OBJECT_INVALID), [Value::Int(0)]);
 }
+
+/// GetPlaceableAutoRemoveKey(oPlaceable) run: what it left on the stack.
+fn get_placeable_auto_remove_key(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: crate::vm::commands::GET_PLACEABLE_AUTO_REMOVE_KEY,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableAutoRemoveKey (0x0065F020) pops one object and pushes one int (0x0065F02F, 0x0065F063): the placeable's
+/// dword at +0x5E8 as stored, the whole int.
+#[test]
+fn get_placeable_auto_remove_key_0x0065f020_pops_an_object_and_pushes_the_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("auto_remove_key", 7);
+    assert_eq!(get_placeable_auto_remove_key(&mut world, p), [Value::Int(7)]);
+}
+
+/// A new placeable answers the constructor's 1 (`CCPlaceable::InitFields` 0x0074EA90) when no template sets it.
+#[test]
+fn get_placeable_auto_remove_key_0x0065f020_a_new_placeable_answers_1() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_auto_remove_key(&mut world, p), [Value::Int(1)]);
+}
+
+/// A template's AutoRemoveKey of 0, read by `CCPlaceable::ReadFields` (0x00750370) into +0x5E8, is what is answered.
+#[test]
+fn get_placeable_auto_remove_key_0x0065f020_answers_the_templates_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let fields = super::placeables::read_fields(&|label| match label {
+        "AutoRemoveKey" => Some(0),
+        "Health" => Some(1),
+        _ => None,
+    });
+    let o = world.get_mut(p).unwrap();
+    for (key, value) in fields {
+        o.state.insert(key, value);
+    }
+    assert_eq!(get_placeable_auto_remove_key(&mut world, p), [Value::Int(0)]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065F054): anything not a placeable answers 0, a creature carrying the
+/// state too, as do an area, the module and no object.
+#[test]
+fn get_placeable_auto_remove_key_0x0065f020_anything_not_a_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("auto_remove_key", 1);
+    assert_eq!(get_placeable_auto_remove_key(&mut world, c), [Value::Int(0)]);
+    world.get_mut(area).unwrap().state.insert("auto_remove_key", 1);
+    assert_eq!(get_placeable_auto_remove_key(&mut world, area), [Value::Int(0)]);
+    let module = world.module();
+    assert_eq!(get_placeable_auto_remove_key(&mut world, module), [Value::Int(0)]);
+    assert_eq!(
+        get_placeable_auto_remove_key(&mut world, OBJECT_INVALID),
+        [Value::Int(0)]
+    );
+}
