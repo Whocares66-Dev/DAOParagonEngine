@@ -1884,6 +1884,47 @@ mod tests {
         assert_eq!(left, [I(5), I(0)]);
     }
 
+    /// The world timer's total seconds (slot +0x14 of ClientExoApp+0xD4, 0x00653C6B) through `_ftol2_sse` (0x00653C6D), which
+    /// truncates: 12.9 s answers 12, under a second 0.
+    #[test]
+    fn get_time_0x00653c50_pushes_the_timers_whole_seconds() {
+        use crate::script_commands::GET_TIME;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.tick(0.5);
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_TIME, &[]), [I(0)]);
+        w.tick(12.9);
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_TIME, &[]), [I(12)]);
+    }
+
+    /// No pop between 0x00653C50 and 0x00653C8C: a cell already on the stack stays under the pushed seconds.
+    #[test]
+    fn get_time_0x00653c50_pops_nothing() {
+        use crate::script_commands::GET_TIME;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.tick(3.0);
+        let left = crate::test_support::call_counted(&mut w, hero, GET_TIME, &[I(5)], 0);
+        assert_eq!(left, [I(5), I(3)]);
+    }
+
+    /// The total moves on with the frames, and stands while the world is held (WorldTimer::Update 0x00A358F0 adds nothing
+    /// with the freeze byte +0x58 set, 0x00A358F6): GetTime answers the same seconds through a cutscene, more after it.
+    #[test]
+    fn get_time_0x00653c50_stands_while_the_world_is_held() {
+        use crate::script_commands::GET_TIME;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        w.tick(4.0);
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_TIME, &[]), [I(4)]);
+        w.set_held(true);
+        w.tick(9.0);
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_TIME, &[]), [I(4)]);
+        w.set_held(false);
+        w.tick(11.0);
+        assert_eq!(crate::test_support::call(&mut w, hero, GET_TIME, &[]), [I(6)]);
+    }
+
     /// The one handler (0x00651BE0) for UnlockAchievement and UnlockAchievementByID: a pop that fails (StackPopString at
     /// 0x00651C35 for a cell that is no string, a resource's included; StackPopInteger at 0x00651C8B for one that is no int;
     /// either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
