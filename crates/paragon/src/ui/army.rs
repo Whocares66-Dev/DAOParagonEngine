@@ -25,9 +25,6 @@ use crate::scripting::ScriptWorld;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
-/// plotactiondefines' number in the data tables (m2da_base).
-const TABLE_PLOTACTIONDEFINES: i32 = 142;
-
 use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
 
 /// The bar's data from the script world each frame: the saved set's list built once the table is read, the movie's
@@ -35,14 +32,7 @@ use paragon_core::panels::army::{ArmySlot, ArmyView, empty};
 pub(crate) fn sync(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, install: Res<crate::world::level::Install>) {
     let pa = &mut world.0.plot_actions;
     if pa.table.is_empty() {
-        let ids = install.0.worksheet_rows(TABLE_PLOTACTIONDEFINES).unwrap_or_default();
-        pa.load_table(ids.into_iter().filter_map(|id| {
-            let set = install
-                .0
-                .worksheet_cell(TABLE_PLOTACTIONDEFINES, id, "ActionSet")
-                .ok()?;
-            Some((id, set.number()? as i32))
-        }));
+        pa.load_army_infos_from_gda(&crate::scripting::install_data::InstallData::new(&install.0, None));
     }
     if pa.stale && !pa.table.is_empty() {
         pa.set_set(pa.set);

@@ -61,6 +61,13 @@ impl Default for PlotActions {
     }
 }
 
+/// plotactiondefines' number in the data tables (`LoadArmyInfosFromGda` 0x006FDA30: `PUSH 0x8e` at 0x006FDA69).
+pub const PLOT_ACTION_DEFINES: i32 = 0x8E;
+
+/// An action's count (`Health`, ArmyInfo +0x7C) as `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it, before a script sets one:
+/// -1, which the bar's movie shows as no counter.
+pub const ARMY_INFO_DEFAULT_COUNT: i32 = -1;
+
 /// The number of slots the set's list is padded to (ForScript_SetPlotActionSet 0x006FDB40: `5 - size` empty entries).
 pub const PLOT_ACTION_SLOTS: usize = 5;
 
@@ -70,6 +77,19 @@ impl PlotActions {
     /// both non-zero, so an action with no set is never on the bar.
     pub fn load_table(&mut self, rows: impl IntoIterator<Item = (i32, i32)>) {
         self.table = rows.into_iter().filter(|&(id, set)| id != 0 && set != 0).collect();
+    }
+
+    /// `ArmyControl::LoadArmyInfosFromGda` (0x006FDA30): plotactiondefines ([`PLOT_ACTION_DEFINES`], `FindTable(0x8E)` at
+    /// 0x006FDA6E) walked by row index (0x006FDA94-0x006FDB22), each row's ID and ActionSet read (slot +0x48 at 0x006FDAA6
+    /// and 0x006FDABC). A row both cells of which are read and non-zero is an action, in row order ([`Self::load_table`]);
+    /// any other is passed by. With no table the list stays empty. Each action starts as `ArmyInfo::ArmyInfo` (0x006FCBD0)
+    /// makes it: state 0, count [`ARMY_INFO_DEFAULT_COUNT`], not Updated, no cooldown.
+    pub fn load_army_infos_from_gda(&mut self, data: &dyn crate::world::game::Data) {
+        let rows = (0..data.m2da_rows(PLOT_ACTION_DEFINES, "").unwrap_or(0)).filter_map(|i| {
+            let id = data.m2da_row_id(PLOT_ACTION_DEFINES, i, "")?;
+            Some((id, data.m2da_int(PLOT_ACTION_DEFINES, "ActionSet", id, "")?))
+        });
+        self.load_table(rows);
     }
 
     /// SetPlotActionSet (ForScript_SetPlotActionSet 0x006FDB40): the set becomes current; 0 empties the list; else
@@ -104,10 +124,11 @@ impl PlotActions {
             .map_or(0, |_| self.states.get(&id).copied().unwrap_or(0))
     }
 
-    /// `ForScript_GetPlotActionCount` (0x006FD080): the action's count, 0 for an id the list lacks.
+    /// `ForScript_GetPlotActionCount` (0x006FD080): the action's count, [`ARMY_INFO_DEFAULT_COUNT`] where none was set
+    /// (the constructor's), 0 for an id the list lacks.
     pub fn get_plot_action_count(&self, id: i32) -> i32 {
         self.find_army_info_by_id(id)
-            .map_or(0, |_| self.counts.get(&id).copied().unwrap_or(0))
+            .map_or(0, |_| self.counts.get(&id).copied().unwrap_or(ARMY_INFO_DEFAULT_COUNT))
     }
 
     /// `ForScript_SetPlotActionCount` (0x006FD050): the action's count; nothing for an id the list lacks.
@@ -188,16 +209,13 @@ impl PlotActions {
 }
 
 impl Functions<'_> {
-    /// The plot actions' list loaded from plotactiondefines (table 142) the first time it is needed.
+    /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time it is
+    /// needed.
     pub(super) fn plot_action_table(&mut self) {
         if self.world.plot_actions.table.is_empty()
             && let Some(d) = self.data
         {
-            let rows = (0..d.m2da_rows(142, "").unwrap_or(0)).filter_map(|i| {
-                let id = d.m2da_row_id(142, i, "")?;
-                Some((id, d.m2da_int(142, "ActionSet", id, "")?))
-            });
-            self.world.plot_actions.load_table(rows);
+            self.world.plot_actions.load_army_infos_from_gda(d);
         }
     }
 }
@@ -281,6 +299,169 @@ mod tests {
         let mut a = PlotActions::default();
         a.load_table([(1, 1), (2, 1)]);
         a
+    }
+
+    /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell that does not read.
+    struct Defines(Vec<(Option<i32>, Option<i32>)>);
+
+    impl crate::world::game::Data for Defines {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != PLOT_ACTION_DEFINES || column != "ActionSet" {
+                return None;
+            }
+            self.0.iter().find(|r| r.0 == Some(row))?.1
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == PLOT_ACTION_DEFINES).then_some(self.0.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == PLOT_ACTION_DEFINES).then_some(())?;
+            self.0.get(usize::try_from(index).ok()?)?.0
+        }
+    }
+
+    fn loaded(rows: Vec<(Option<i32>, Option<i32>)>) -> PlotActions {
+        let mut a = PlotActions::default();
+        a.load_army_infos_from_gda(&Defines(rows));
+        a
+    }
+
+    /// 0x006FDA69: the rows are table 0x8E's; another table's are not read.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_reads_plotactiondefines() {
+        assert_eq!(PLOT_ACTION_DEFINES, 0x8E);
+        struct Other;
+        impl crate::world::game::Data for Other {
+            fn m2da_int(&self, table: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                (table != PLOT_ACTION_DEFINES).then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+                (table != PLOT_ACTION_DEFINES).then_some(3)
+            }
+            fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+                (table != PLOT_ACTION_DEFINES).then_some(index + 1)
+            }
+        }
+        let mut a = PlotActions::default();
+        a.load_army_infos_from_gda(&Other);
+        assert!(a.table.is_empty());
+        assert_eq!(loaded(vec![(Some(4), Some(2))]).table, [(4, 2)]);
+    }
+
+    /// 0x006FDABE-0x006FDAF9: a row with both cells read and non-zero is an action of that id and set.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_a_full_row_is_an_action() {
+        let a = loaded(vec![(Some(9), Some(2))]);
+        assert_eq!(a.table, [(9, 2)]);
+        assert_eq!(a.find_army_info_by_id(9), Some(0));
+    }
+
+    /// 0x006FDAC7: an ID of 0 is passed by.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_an_id_of_0_is_passed_by() {
+        let a = loaded(vec![(Some(0), Some(1)), (Some(3), Some(1))]);
+        assert_eq!(a.table, [(3, 1)]);
+    }
+
+    /// 0x006FDACE: an ActionSet of 0 is passed by, so the action is never on the bar.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_an_action_set_of_0_is_passed_by() {
+        let mut a = loaded(vec![(Some(2), Some(0)), (Some(3), Some(1))]);
+        assert_eq!(a.table, [(3, 1)]);
+        a.set_state(2, 1);
+        assert_eq!(a.get_plot_action_state(2), 0, "not an action");
+    }
+
+    /// 0x006FDAC0: a row whose ID or ActionSet does not read is passed by.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_a_cell_missing_is_passed_by() {
+        let a = loaded(vec![(None, Some(1)), (Some(5), None), (Some(6), Some(1))]);
+        assert_eq!(a.table, [(6, 1)]);
+    }
+
+    /// 0x006FDB16-0x006FDB22: the actions in the table's row order, not by id.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_keeps_the_row_order() {
+        let a = loaded(vec![(Some(12), Some(2)), (Some(1), Some(1)), (Some(7), Some(2))]);
+        assert_eq!(a.table, [(12, 2), (1, 1), (7, 2)]);
+    }
+
+    /// 0x006FDA77 and 0x006FDA8E: no table, or one with no rows, makes no action.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_no_table_makes_nothing() {
+        struct Missing;
+        impl crate::world::game::Data for Missing {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut a = PlotActions::default();
+        a.load_army_infos_from_gda(&Missing);
+        assert!(a.table.is_empty());
+        assert!(loaded(Vec::new()).table.is_empty());
+    }
+
+    /// `ArmyInfo::ArmyInfo` (0x006FCBD0): an action starts at state 0, count -1, not Updated, with no cooldown.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_an_action_starts_as_the_constructor_makes_it() {
+        let a = loaded(vec![(Some(1), Some(1))]);
+        assert_eq!(a.get_plot_action_state(1), 0);
+        assert_eq!(a.get_plot_action_count(1), ARMY_INFO_DEFAULT_COUNT);
+        assert_eq!(ARMY_INFO_DEFAULT_COUNT, -1);
+        assert!(!a.updated.contains(&1));
+        assert!(!a.cooldowns.contains_key(&1));
+        assert_eq!(a.get_plot_action_count(2), 0, "an id the list lacks answers 0");
+    }
+
+    /// A script's first plot-action command loads the table from the host's data (`Functions::plot_action_table`), so
+    /// GetPlotActionCount of an action no script touched answers the constructor's -1.
+    #[test]
+    fn load_army_infos_from_gda_0x006fda30_the_scripts_see_the_loaded_list() {
+        use crate::Value::{Int as I, Object as O, String as S};
+        use crate::vm::machine::{Op, Script};
+        let (mut w, _, target) = army();
+        w.plot_actions = PlotActions::default();
+        let defines = Defines(vec![(Some(4), Some(1))]);
+        // SetLocalInt(target, "count", GetPlotActionCount(4)).
+        let ops = vec![
+            Op::Const(I(4)),
+            Op::Action {
+                command: crate::script_commands::GET_PLOT_ACTION_COUNT,
+                args: 1,
+            },
+            Op::Const(S("count".into())),
+            Op::Const(O(target)),
+            Op::Action {
+                command: crate::script_commands::SET_LOCAL_INT,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("count", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&defines);
+        machine.run(&script, &mut f).unwrap();
+        assert_eq!(local(&w, target, "count"), ARMY_INFO_DEFAULT_COUNT);
+        assert_eq!(w.plot_actions.table, [(4, 1)]);
     }
 
     /// Actions 1 and 2 of set 1 and 3 of set 2, set 1 shown with none of them on: five empty slots.
