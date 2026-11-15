@@ -2253,28 +2253,90 @@ mod tests {
         );
     }
 
-    /// A sustained ability's effect is permanent: its icon says 0 and 0, and the movie's blink never starts. A timed one
-    /// says the fraction and the milliseconds left (SyncFromEffect 0x006A4360).
+    /// A timed effect of `duration` seconds that ends at `ends` on the world's clock.
+    fn timed_effect(ability: i32, duration: f32, ends: f64) -> EffectData {
+        EffectData {
+            ability,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration,
+            ends: Some(ends),
+            ..Default::default()
+        }
+    }
+
+    /// A permanent effect (a sustained ability's): no duration and no end.
+    fn permanent_effect(ability: i32) -> EffectData {
+        EffectData {
+            ability,
+            duration_type: 3,
+            ..Default::default()
+        }
+    }
+
+    /// SyncFromEffect 0x006A4360 sets the entry's AbilityID to the effect's ability (effect+0x44, 0x006A4377).
     #[test]
-    fn an_icon_says_what_is_left_of_its_effect() {
-        let permanent = EffectData {
-            ability: 704,
-            duration_type: 2,
-            ..Default::default()
-        };
-        let timed = EffectData {
-            ability: 100,
-            duration_type: 2,
-            duration: 20.0,
-            ends: Some(110.0),
-            ..Default::default()
-        };
-        let icons = effect_icons(&[permanent, timed.clone()], 105.0, |_| false);
+    fn sync_from_effect_0x006a4360_gives_the_icon_the_effects_ability() {
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0), permanent_effect(704)], 105.0, |_| {
+            false
+        });
+        assert_eq!(icons[0].ability, 100);
+        assert_eq!(icons[1].ability, 704);
+    }
+
+    /// SyncFromEffect 0x006A4360: a duration of 0 reads RemainingPercent 0 (FLDZ at 0x006A4386), for a permanent effect and
+    /// for a timed one of no length alike, never a division by 0.
+    #[test]
+    fn sync_from_effect_0x006a4360_reads_no_fraction_for_a_duration_of_0() {
+        let icons = effect_icons(&[permanent_effect(704), timed_effect(100, 0.0, 105.0)], 105.0, |_| {
+            false
+        });
+        assert_eq!(icons[0].remaining_percent, 0.0);
+        assert_eq!(icons[1].remaining_percent, 0.0);
+    }
+
+    /// SyncFromEffect 0x006A4360: RemainingPercent is (duration - elapsed) / duration (0x006A438A-0x006A43A4).
+    #[test]
+    fn sync_from_effect_0x006a4360_reads_the_fraction_of_the_duration_left() {
+        // 20 seconds long, 15 of them gone: a quarter left.
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 105.0, |_| false);
+        assert_eq!(icons[0].remaining_percent, 0.25);
+        // Just applied: all of it left.
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 90.0, |_| false);
+        assert_eq!(icons[0].remaining_percent, 1.0);
+    }
+
+    /// SyncFromEffect 0x006A4360: RemainingTime is duration - elapsed in milliseconds (0x006A43B0-0x006A43C0). A permanent
+    /// effect's elapsed time never grows (AgeEffect 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0.
+    #[test]
+    fn sync_from_effect_0x006a4360_reads_the_milliseconds_left() {
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0), permanent_effect(704)], 105.0, |_| {
+            false
+        });
+        assert_eq!(icons[0].remaining_ms, 5000);
+        assert_eq!(icons[1].remaining_ms, 0);
+    }
+
+    /// An effect past its end reads nothing left, never a negative amount: AgeEffect 0x007A0B10 ends it once
+    /// duration - elapsed <= 0, so SyncFromEffect 0x006A4360 never reads less than 0.
+    #[test]
+    fn sync_from_effect_0x006a4360_reads_nothing_left_past_the_end() {
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 130.0, |_| false);
         assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
-        assert_eq!((icons[1].remaining_percent, icons[1].remaining_ms), (0.25, 5000));
-        // Past its end it reads nothing left, never negative.
-        let icons = effect_icons(&[timed], 130.0, |_| false);
+        let icons = effect_icons(&[timed_effect(100, 20.0, 110.0)], 110.0, |_| false);
         assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
+    }
+
+    /// SyncFromEffect 0x006A4360: IsConsideredHostile is `CGameEffect::ConsidersHostile` 0x00A653B0, the effects table's
+    /// BConsiderHostile at the effect's type: the icon asks it of the effect's own type.
+    #[test]
+    fn sync_from_effect_0x006a4360_asks_hostility_of_the_effects_type() {
+        let mut hostile = timed_effect(100, 20.0, 110.0);
+        hostile.kind = 1058;
+        let mut friendly = timed_effect(101, 20.0, 110.0);
+        friendly.kind = 1012;
+        let icons = effect_icons(&[hostile, friendly], 105.0, |kind| kind == 1058);
+        assert!(icons[0].hostile);
+        assert!(!icons[1].hostile);
     }
 
     /// The book's scenes follow the messages as the exe's handlers do (0x007170C0, 0x00717100, 0x00717120): the back scene
