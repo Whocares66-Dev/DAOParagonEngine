@@ -4009,6 +4009,97 @@ fn get_threat_enemy_pushes_one_object() {
     assert_eq!(call(&mut w, c, GET_THREAT_ENEMY, &[O(p), I(0)]).len(), 1);
 }
 
+/// GetThreatValueByIndex (0x0065A0A0) pops the creature (0x0065A0B5), then the index (0x0065A0DC): the creature's own
+/// table is read, not the enemy's, at the index given.
+#[test]
+fn get_threat_value_by_index_pops_the_creature_then_the_index() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(a), O(c), F(1.5)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(4.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(a), I(0)]), [F(1.5)]);
+}
+
+/// A failed pop (0x0065A0BC, 0x0065A0E3) answers -639 (0x0065A0BE): the script fails.
+#[test]
+fn get_threat_value_by_index_with_a_failed_pop_aborts() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    for args in [vec![O(c), F(0.0)], vec![I(0), I(0)]] {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: GET_THREAT_VALUE_BY_INDEX,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+}
+
+/// ForScript_GetThreatValueByIndex (0x00740D10) answers entry `index`'s proximity term (+8) plus its stored threat (+4)
+/// (0x00740D45-0x00740D4C), each index in the table's order.
+#[test]
+fn get_threat_value_by_index_answers_the_stored_threat_plus_proximity() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(4.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(2)]), [F(3.0)]);
+    w.get_mut(c).unwrap().creature.threat = vec![(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)];
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(7.5)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(1)]), [F(4.25)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(2)]), [F(3.0)]);
+}
+
+/// An index at or past the end, or negative (taken unsigned, `JNC` at 0x00740D3D), answers 0.0.
+#[test]
+fn get_threat_value_by_index_out_of_range_answers_zero() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    for i in [3, 4, 100, -1, i32::MIN] {
+        assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]), [F(0.0)]);
+    }
+}
+
+/// An empty table (no storage, 0x00740D1F) answers 0.0 at every index, 0 too.
+#[test]
+fn get_threat_value_by_index_of_an_empty_table_answers_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for i in [0, 1, -1] {
+        assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]), [F(0.0)]);
+    }
+}
+
+/// `GetCreatureById` (0x005D58C0 at 0x0065A0F5) finds no creature for a placeable or no object: the answer stays the 0.0
+/// it starts at (0x0065A0E8).
+#[test]
+fn get_threat_value_by_index_of_anything_not_a_creature_answers_zero() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(p), I(0)]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(OBJECT_INVALID), I(0)]),
+        [F(0.0)]
+    );
+}
+
+/// One float is pushed (StackPushFloat at 0x0065A123), found or not, and the command succeeds.
+#[test]
+fn get_threat_value_by_index_pushes_one_float() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(0)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(9)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(p), I(0)]), [F(0.0)]);
+}
+
 #[test]
 fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
