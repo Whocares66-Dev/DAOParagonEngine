@@ -2374,6 +2374,74 @@ mod tests {
         assert_eq!(saved.equipment[0].position[0], 0.0);
     }
 
+    /// A creature with an item in `slot` of the active set (the creature's `weapon_set` `active`) and one in `stowed_slot` of
+    /// the other set; the saved equipment by item id.
+    fn saved_equipment(active: i32, slot: i32, stowed_slot: i32) -> (u32, u32, Vec<SavedItem>) {
+        use paragon_core::{ItemData, ItemTemplate, ObjectType};
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
+        let mut item = || {
+            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
+            world.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+            id
+        };
+        let worn = item();
+        let stowed = item();
+        let o = world.get_mut(c).unwrap();
+        o.state.insert("weapon_set", active);
+        o.equipped.insert(slot, worn);
+        o.weapon_sets.insert((1 - active, stowed_slot), stowed);
+        let saved = creature_of(&world, c, false, &|_, _| None).expect("creature");
+        (worn, stowed, saved.equipment)
+    }
+
+    fn position_of(equipment: &[SavedItem], id: u32) -> [f32; 3] {
+        equipment.iter().find(|i| i.id == id).expect("saved").position
+    }
+
+    /// 0x00797497, 0x007974B1: an equipped item's Position x is its slot.
+    #[test]
+    fn location_to_position_0x00797490_x_is_the_slot() {
+        let (worn, stowed, equipment) = saved_equipment(0, 4, 9);
+        assert_eq!(position_of(&equipment, worn)[0], 4.0);
+        assert_eq!(position_of(&equipment, stowed)[0], 9.0);
+    }
+
+    /// 0x007974B3, 0x007974BF: its Position y is its own weapon set: the stowed set's item is saved with that set, not the
+    /// active one.
+    #[test]
+    fn location_to_position_0x007974bf_y_is_the_items_own_weapon_set() {
+        for active in [0, 1] {
+            let (worn, stowed, equipment) = saved_equipment(active, 0, 1);
+            assert_eq!(position_of(&equipment, worn)[1], active as f32, "active set {active}");
+            assert_eq!(
+                position_of(&equipment, stowed)[1],
+                (1 - active) as f32,
+                "active set {active}"
+            );
+        }
+    }
+
+    /// 0x007974C2: its Position z is 0.
+    #[test]
+    fn location_to_position_0x007974c2_z_is_zero() {
+        let (worn, stowed, equipment) = saved_equipment(1, 3, 2);
+        assert_eq!(position_of(&equipment, worn)[2], 0.0);
+        assert_eq!(position_of(&equipment, stowed)[2], 0.0);
+    }
+
+    /// `PositionToLocation` (0x00797420) reads the Position written back as the same slot and set.
+    #[test]
+    fn location_to_position_0x00797490_reads_back_through_position_to_location_0x00797420() {
+        let (worn, stowed, equipment) = saved_equipment(1, 5, 7);
+        let back = |id: u32| {
+            let p = position_of(&equipment, id);
+            paragon_core::position_to_location(paragon_core::math::Vec2::new(p[0], p[1]))
+        };
+        assert_eq!(back(worn), (5, 1));
+        assert_eq!(back(stowed), (7, 0));
+    }
+
     /// A container's or backpack's list is written with each item's Position x its place in the list (`ItemLocation::SaveItemList`
     /// 0x00761D10 at 0x00761E83), so a diff of the save against the engine's shows the same places.
     #[test]
