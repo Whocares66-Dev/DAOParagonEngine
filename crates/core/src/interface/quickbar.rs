@@ -1261,6 +1261,82 @@ mod tests {
         );
     }
 
+    /// `NextFreeQuickslot` 0x0062AD80 (0x0062ADD3): `from` below the bar's smallest key is the answer itself.
+    #[test]
+    fn next_free_quickslot_0x0062ad80_answers_from_below_the_smallest_key() {
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 3), QuickSlot::ability(SPELL));
+        r.set(-1, SPELL + 10, "", "");
+        assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 10));
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 12), QuickSlot::ability(SPELL));
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL), "a skill's from, 9");
+    }
+
+    /// `NextFreeQuickslot` 0x0062AD80 (0x0062AE97, 0x0062AEAE, 0x0062AEE6): the walk passes neighbouring keys and gaps at or
+    /// below `from`, and answers max(from, lower key + 1) at the first gap above it.
+    #[test]
+    fn next_free_quickslot_0x0062ad80_takes_the_first_gap_above_from() {
+        let mut r = Rig::new();
+        for s in [0, 1, 2, 5] {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+        }
+        r.set(-1, SPELL + 100, "", "");
+        assert_eq!(r.slot(3).map(|s| s.ability), Some(SPELL + 100), "the gap after 0, 1, 2");
+        // A skill from 9: keys 0, 2 (a gap at or below 9) and 9, 10, 13: the gap after 10.
+        let mut r = Rig::new();
+        for s in [0, 2, 9, 10, 13] {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+        }
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(11).map(|s| s.ability), Some(SKILL));
+        // Keys 0 and 20 around a skill's 9: from itself, inside the gap.
+        let mut r = Rig::new();
+        for s in [0, 20] {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+        }
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL));
+    }
+
+    /// `NextFreeQuickslot` 0x0062AD80 (0x0062AF34..0x0062AF43): with no gap above `from`, max(from, largest key + 1); keys
+    /// at or below a skill's 9 with nothing above leave it 9.
+    #[test]
+    fn next_free_quickslot_0x0062ad80_past_the_last_key() {
+        let mut r = Rig::new();
+        for s in 0..4 {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+        }
+        r.set(-1, SPELL + 100, "", "");
+        assert_eq!(r.slot(4).map(|s| s.ability), Some(SPELL + 100));
+        let mut r = Rig::new();
+        for s in [0, 3] {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+        }
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL));
+    }
+
+    /// `NextFreeQuickslot` 0x0062AD80 (0x0062AD83..0x0062AD91): only the current bar's keys count; another bar's slots
+    /// leave the current one empty, so it answers max(from, 1).
+    #[test]
+    fn next_free_quickslot_0x0062ad80_reads_the_current_bar_only() {
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 1), QuickSlot::ability(SPELL));
+        r.bar().slots.insert((0, 2), QuickSlot::ability(SPELL + 1));
+        r.bar().current = 2;
+        r.set(-1, SPELL + 100, "", "");
+        assert_eq!(r.bar().slots.get(&(2, 1)).map(|s| s.ability), Some(SPELL + 100));
+        assert!(!r.bar().slots.contains_key(&(2, 0)));
+        r.set(-1, SPELL + 101, "", "");
+        assert_eq!(
+            r.bar().slots.get(&(2, 0)).map(|s| s.ability),
+            Some(SPELL + 101),
+            "bar 2 holds 1: 0 is below it"
+        );
+    }
+
     impl Rig {
         /// An item of `ability` in the hero's backpack, tagged `tag`, of the template `resref`.
         fn pack_item(&mut self, ability: i32, tag: &str, resref: &str) -> u32 {
