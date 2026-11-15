@@ -298,20 +298,32 @@ pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool
     Ok(!std::mem::replace(started, true))
 }
 
-/// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
-/// command's sub-action 12 runs it on its second step (0x007A3700; [`talk_waits`] is the first): its creator the speaker,
-/// resource 0 the dialog named; the command done with success. A target dead by now fails the command (-1) and says nothing.
-/// The event runs at once on the target's script (`CCObject::RunEventScript`, the call at 0x007A37DA), before the command
-/// is answered done, as [`crate::Functions::run_event_script`] does.
-pub fn speak_to(f: &mut crate::Functions<'_>, target: u32, speaker: u32, file: String) {
+/// script.ldf's `EVENT_TYPE_DIALOGUE`, the type `CSSubActionHandler::Talk` (0x007A3700) gives its event (`MOV dword ptr
+/// [EAX+0x20],0x12` at 0x007A37C0).
+pub const EVENT_TYPE_DIALOGUE: i32 = 18;
+
+/// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), second step: EVENT_TYPE_DIALOGUE run on the target's script. The
+/// event is built on a copy of the sub-action's data (`CScriptEvent::CScriptEvent` 0x0069BB30 over `CDataArrays_copy`
+/// 0x00A5B4A0), which is the command's (`StartConversationStart` 0x007452A0): object 0 the target, string 0 the dialog
+/// named (`COMMANDSTARTCONVERSATION` 0x0066E1F0: `SetObject(0)`, `SetString(0)`), and whatever ints and floats the scripts
+/// set on it. Its creator is the speaker (`+0x24` from the owner's id, 0x007A37D4). Its resources are none: the constructor
+/// leaves the list null (+0x48, 0x0069BB83), which `GetEventResource` reads (`CScriptEvent::GetResource` 0x0069C0F0), so
+/// resource 0 reads empty. The event runs at once on the target's script (`CCObject::RunEventScript`, the call at
+/// 0x007A37DA), and the command is then done with success (1, 0x007A37DF). A target gone or dead by now fails the command
+/// (-1, `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. The data's flag 0, set by the first step
+/// ([`talk_waits`]), is not kept: an event's flags are read by no script command.
+pub fn speak_to(f: &mut crate::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
     if f.world.get(target).is_none() || f.world.is_dead(target) {
         f.world.complete(speaker, crate::FAILED);
         return;
     }
-    let mut e = EventData::new(18);
+    let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
     e.target = target;
     e.creator = speaker;
-    e.resources = vec![file];
+    e.ints = command.ints.clone();
+    e.floats = command.floats.clone();
+    e.objects = command.objects.clone();
+    e.strings = command.strings.clone();
     f.run_event_script(target, e);
     f.world.complete(speaker, SUCCESSFUL);
 }
@@ -1178,6 +1190,107 @@ mod tests {
         let mut started = false;
         assert_eq!(talk_waits(&w, t, &mut started), Ok(true));
         assert!(started);
+    }
+
+    /// A conversation begun with a target in reach at once (the talk's first step run in the command's first step).
+    fn talk_begun() -> (World, u32, u32, Bare) {
+        let (mut w, c, t) = talker(Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(host.carrying.talk_due.is_some(), "the talk has begun");
+        (w, c, t, host)
+    }
+
+    /// The EVENT_TYPE_DIALOGUEs queued, each with the object it goes to.
+    fn dialogues(w: &mut World) -> Vec<(u32, EventData)> {
+        w.take_due_for_test()
+            .into_iter()
+            .filter(|(_, e)| e.kind == EVENT_TYPE_DIALOGUE)
+            .collect()
+    }
+
+    /// `CSSubActionHandler::Talk` (0x007A3700): a target gone (`GetObjectById` null, `JZ 0x007a37f8` at 0x007A3741) or dead
+    /// (`ForScript_IsDead` 0x00695300, `JNZ 0x007a37f8` at 0x007A3750) fails the talk (-1) at either step, and nothing is said.
+    #[test]
+    fn talk_0x007a3700_fails_for_a_target_gone_or_dead() {
+        let (mut w, _, t) = talker(Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        assert_eq!(talk_waits(&w, 9999, &mut false), Err(FAILED), "gone");
+        w.get_mut(t).unwrap().state.insert("health", 0);
+        assert_eq!(talk_waits(&w, t, &mut false), Err(FAILED), "dead at the first step");
+        // Dead by the second step.
+        let (mut w, c, t, mut host) = talk_begun();
+        w.get_mut(t).unwrap().state.insert("health", 0);
+        step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
+        assert!(dialogues(&mut w).is_empty(), "nothing is said");
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::START_CONVERSATION, FAILED)]);
+    }
+
+    /// `CSSubActionHandler::Talk` (0x007A3700): the first run sets flag 0 (`SetFlag(0,1)` at 0x007A3769) and answers 0: in
+    /// that step nothing is said and the command goes on.
+    #[test]
+    fn talk_0x007a3700_waits_one_step_before_it_speaks() {
+        let (mut w, c, _, _) = talk_begun();
+        assert!(dialogues(&mut w).is_empty());
+        assert!(!w.finished(c));
+        let (w, _, t) = talker(Vec3::ZERO, 1.0, Vec3::Y);
+        let mut started = false;
+        assert_eq!(talk_waits(&w, t, &mut started), Ok(true), "the first run waits");
+        assert_eq!(talk_waits(&w, t, &mut started), Ok(false), "the next speaks");
+    }
+
+    /// `CSSubActionHandler::Talk` (0x007A3700): the next run sends EVENT_TYPE_DIALOGUE (0x12, 0x007A37C0) at once to the
+    /// target (`RunEventScript` on it, 0x007A37DA), its creator the speaker (0x007A37D4), and answers 1: the command ends
+    /// with success.
+    #[test]
+    fn talk_0x007a3700_speaks_to_the_target_and_is_done() {
+        let (mut w, c, t, mut host) = talk_begun();
+        step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
+        let said = dialogues(&mut w);
+        assert_eq!(said.len(), 1);
+        let (to, e) = &said[0];
+        assert_eq!((*to, e.target, e.creator), (t, t, c));
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::START_CONVERSATION, SUCCESSFUL)]);
+    }
+
+    /// `CSSubActionHandler::Talk` (0x007A3700): the event is built on a copy of the command's data (`CScriptEvent` 0x0069BB30
+    /// over `CDataArrays_copy` 0x00A5B4A0): object 0 the target, string 0 the dialog, and the ints and floats set on it.
+    #[test]
+    fn talk_0x007a3700_the_event_carries_the_commands_data() {
+        let (mut w, c, t, mut host) = talk_begun();
+        let command = w.get_mut(c).unwrap().current.as_mut().unwrap();
+        command.ints = vec![7, 8];
+        command.floats = vec![1.5];
+        step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
+        let said = dialogues(&mut w);
+        let e = &said[0].1;
+        assert_eq!(e.objects, [t]);
+        assert_eq!(e.strings, ["d"]);
+        assert_eq!(e.ints, [7, 8]);
+        assert_eq!(e.floats, [1.5]);
+    }
+
+    /// `CSSubActionHandler::Talk` (0x007A3700): the event's resources are none (+0x48 left null by 0x0069BB83, which
+    /// `CScriptEvent::GetResource` 0x0069C0F0 reads): the dialog is its string 0, not its resource 0.
+    #[test]
+    fn talk_0x007a3700_the_event_has_no_resources() {
+        let (mut w, c, _, mut host) = talk_begun();
+        step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
+        let said = dialogues(&mut w);
+        assert!(said[0].1.resources.is_empty());
+    }
+
+    /// The talk's second step speaks only for the command it began (sub-action 12 goes with its command): a talk the scripts
+    /// cleared between its steps says nothing.
+    #[test]
+    fn talk_0x007a3700_a_cleared_talk_says_nothing() {
+        let (mut w, c, _, mut host) = talk_begun();
+        assert!(w.clear_current_command(c, true, false));
+        step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
+        assert!(dialogues(&mut w).is_empty());
     }
 
     /// 0x007453EC..0x007454A5: the spot is the target's place plus its orientation (+0x130..+0x138, the whole 3-D vector)

@@ -269,15 +269,16 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return Outcome::Done;
     }
     // Sub-action 12's second step (Talk 0x007A3700): the dialogue event, unless the scripts cleared the command since.
-    if let Some((target, file)) = host.parts().0.talk_due.take() {
+    if let Some((target, _)) = host.parts().0.talk_due.take() {
         let talking =
             cx.f.world
                 .get(object)
                 .and_then(|o| o.current.as_ref())
-                .is_some_and(|c| c.kind == START_CONVERSATION);
-        if talking {
-            // RunEventScript at once on the target (0x007A37DA), as the dialogue's own deliveries run it.
-            super::speak_to(cx.f, target, object, file);
+                .filter(|c| c.kind == START_CONVERSATION)
+                .cloned();
+        if let Some(command) = talking {
+            // RunEventScript at once on the target (0x007A37DA), as the dialogue's own deliveries run it, on the command's data.
+            super::speak_to(cx.f, target, object, &command);
         }
         return Outcome::Done;
     }
