@@ -867,16 +867,48 @@ mod tests {
     }
 
     /// 0x006B9949..0x006B9954: the loot moves into the bag, then the bag is dressed from the creature (no longer a body bag,
-    /// its facing).
+    /// its facing). The money moves as copper made from its template (`MoveLootToBag` 0x006B9620 makes it by
+    /// `CreateItemsFromTemplate` 0x007595A0, and lowers the purse only when it is made, JZ 0x006B9879), so the host has one.
     #[test]
     fn decay_corpse_moves_the_loot_into_the_bag_and_dresses_it() {
+        /// A host with the copper's template, any other answer the fixture's.
+        struct WithCopper;
+        impl crate::world::game::Data for WithCopper {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, default: &str) -> Option<i32> {
+                Behaviours.m2da_int(table, column, row, default)
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, default: &str) -> Option<f32> {
+                Behaviours.m2da_float(table, column, row, default)
+            }
+            fn m2da_string(&self, table: i32, column: &str, row: i32, default: &str) -> Option<String> {
+                Behaviours.m2da_string(table, column, row, default)
+            }
+            fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+                Behaviours.decay_behaviour(appearance)
+            }
+            fn ground_height(&self, at: Vec3) -> Option<f32> {
+                Behaviours.ground_height(at)
+            }
+            fn item_template(&self, resref: &str) -> Option<crate::items::ItemTemplate> {
+                (resref == "gen_im_copper").then(|| crate::items::ItemTemplate {
+                    tag: resref.into(),
+                    ability: -1,
+                    ..Default::default()
+                })
+            }
+        }
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
         w.set_money(c, PURSE);
         w.get_mut(c).unwrap().set_facing(1.25);
-        decay_corpse(&mut w, c, false);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&WithCopper);
+            step(&mut f, c, false);
+        }
         assert_eq!(w.money(c), 0, "the money moved");
+        assert!(!w.backpack(bag).is_empty(), "as copper in the bag");
         let b = w.get(bag).unwrap();
         assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&0));
         assert!((b.facing() - 1.25).abs() < 1e-3, "{}", b.facing());
