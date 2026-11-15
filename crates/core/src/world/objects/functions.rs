@@ -627,8 +627,9 @@ impl Functions<'_> {
                 // for any object, active or not, at once: a vector of squared length 1e-6 or less is (1, 0, 0), east; a z is
                 // kept, so a tilted or vertical one stays so.
                 let v = (m.pop_vector()?).normalized();
-                // An id that is no object does nothing (0x006553A0).
-                if let Some(x) = self.world.get_mut(o) {
+                // An id that is no object does nothing (0x006553A0), nor does an area, the module or the party, whose slot 0x18
+                // (AsCCObject, called at 0x006553A9) answers null (0x006553AD): `World::object_mut`.
+                if let Some(x) = self.world.object_mut(o) {
                     x.orientation = v;
                     self.world.place(o);
                 }
@@ -2163,6 +2164,17 @@ mod orientation_tests {
             "{:?}",
             orientation(&mut w, c)
         );
+    }
+
+    /// `SetOrientation` (0x00655340): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006553AD), so
+    /// nothing is stored: its orientation stays as it was.
+    #[test]
+    fn set_orientation_0x00655340_leaves_an_area_alone() {
+        let (mut w, area) = world();
+        let before = Vec3::new(0.0, 1.0, 0.0);
+        w.get_mut(area).unwrap().orientation = before;
+        call_with_vector(&mut w, area, SET_ORIENTATION, Vec3::new(3.0, 0.0, 0.0));
+        assert_eq!(w.get(area).unwrap().orientation, before);
     }
 
     /// `GetOrientation` (0x00655290): an object's +0x130 pushed as stored (0x00655307), a short or tilted vector not
