@@ -851,20 +851,30 @@ impl Functions<'_> {
     /// handlers do (`0x006C16E0`, `0x006C19F0` calling `0x0071B970`): where it changed, each
     /// passive comes off for the old condition and goes on for the new (the unconditional ones
     /// netting to nothing, the conditional ones following the hands). Only then: no per-frame
-    /// test and no event.
+    /// test and no event. `CCCreatureStats::ReapplyPassivesForCondition` (0x0071B970) walks the
+    /// four ability vectors in turn (stats +0x150 talents, then spells, skills and item abilities,
+    /// 0x0071BA1C), each in its order, and for each ability takes its passive off and puts it on
+    /// again before the next (0x0071B9DD, 0x0071BA09); the new condition is stored after the walk
+    /// (0x0071BA2B).
     pub(crate) fn weapons_changed(&mut self, creature: u32) {
+        use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
             return;
         }
         let condition = self.weapon_condition(creature);
+        let data = self.data;
+        let type_of = |a: i32| data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", a, ""));
         let Some(o) = self.world.get_mut(creature) else { return };
         if o.creature.passive_condition.unwrap_or(NO_CONDITION) == condition {
             o.creature.passive_condition = Some(condition);
             return;
         }
         o.creature.passive_condition = Some(condition);
-        let applied: Vec<i32> = o.creature.passives.keys().copied().collect();
-        for ability in applied {
+        let held: Vec<i32> = [TALENT, SPELL, SKILL, ITEM]
+            .into_iter()
+            .flat_map(|k| o.abilities.of_type(k, type_of))
+            .collect();
+        for ability in held {
             self.remove_passive(creature, ability);
             self.apply_passive(creature, ability);
         }
@@ -2423,6 +2433,9 @@ mod tests {
                 // GOLEM_PROPERTIES taken as an item's ability (AbilityType 4) by 90104.
                 (TABLE_ABILITIES, "Passive_ID", 90104) => Some(17),
                 (TABLE_ABILITIES, "AbilityType", 90104) => Some(4),
+                // Finesse's passive (5200) as an item's ability (7300, AbilityType 4).
+                (TABLE_ABILITIES, "Passive_ID", 7300) => Some(5200),
+                (TABLE_ABILITIES, "AbilityType", 7300) => Some(4),
                 // Every other ability a row of its own kind (RemoveAbility needs one).
                 (TABLE_ABILITIES, "AbilityType", _) => Some(1),
                 // A passive of health +20 (18).
@@ -2938,6 +2951,119 @@ mod tests {
         passive_removed(&mut w, c, 150001);
         assert_eq!(property(&w, c, HEALTH, TOTAL), 100.0);
         assert_eq!(property(&w, c, HEALTH, CURRENT), 80.0);
+    }
+
+    /// Puts a longsword (bitm_base 2) in `c`'s main hand and, with `dual`, another in its off hand: condition 1 or 8.
+    fn hold_swords(w: &mut World, c: u32, dual: bool) {
+        let main = hand_item(w, 2);
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, main);
+        if dual {
+            let off = hand_item(w, 2);
+            w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_OFFHAND, off);
+        } else {
+            w.get_mut(c).unwrap().equipped.remove(&crate::items::SLOT_OFFHAND);
+        }
+    }
+
+    /// `ReapplyPassivesForCondition` (0x0071B970), as the on-equip and on-unequip call it.
+    fn reapply(w: &mut World, c: u32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&Passives);
+        f.weapons_changed(c);
+    }
+
+    /// The hands' condition the same as the stored one: nothing is walked (JZ at 0x0071B982). An ability held whose
+    /// passive is not on stays off.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_does_nothing_for_the_same_condition() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 7000, 8, |_| {});
+        hold_swords(&mut w, c, true);
+        w.get_mut(c).unwrap().abilities.add_ability(90103);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+        assert_eq!(property(&w, c, 11, MODIFIER), 0.0);
+        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+    }
+
+    /// At a change of condition each passive comes off for the old one and on for the new (0x0071B9DD, 0x0071BA09): Finesse
+    /// (Conditional 8, attack +5) goes on with dual swords and off with one.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_moves_a_conditional_passive_with_the_hands() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 7000, NO_CONDITION, |_| {});
+        assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+        hold_swords(&mut w, c, true);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+        hold_swords(&mut w, c, false);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+    }
+
+    /// An unconditional passive taken off and put on again at a change of condition nets to what it was.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_leaves_an_unconditional_passive_as_it_was() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 90103, NO_CONDITION, |_| {});
+        for dual in [true, false] {
+            hold_swords(&mut w, c, dual);
+            reapply(&mut w, c);
+            assert_eq!(property(&w, c, 11, MODIFIER), 10.0);
+            assert_eq!(property(&w, c, 10, MODIFIER), -10.0);
+            assert_eq!(property(&w, c, 33, MODIFIER), 50.0);
+        }
+    }
+
+    /// The new condition is stored after the walk (0x0071BA2B): a second call with the same hands changes nothing, and the
+    /// next change takes off what this one put on.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_stores_the_new_condition() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 7000, NO_CONDITION, |_| {});
+        hold_swords(&mut w, c, true);
+        reapply(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+        hold_swords(&mut w, c, false);
+        reapply(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(1));
+        assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+    }
+
+    /// The fourth vector, the item abilities (stats +0x180), is walked too: an item's ability with a conditional passive
+    /// follows the hands.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_walks_the_item_abilities() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 7300, NO_CONDITION, |_| {});
+        hold_swords(&mut w, c, true);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+    }
+
+    /// Each ability's passive comes off and goes on again before the next's (0x0071B9B0 to 0x0071BA1A): a full creature with
+    /// an unconditional health +20 (a talent) and a conditional attack +5 (an item's) stays full at its maximum when
+    /// the condition changes.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_keeps_a_full_health_full() {
+        let mut w = World::default();
+        let rows = Rows::new();
+        let c = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+            set(&rows, o, HEALTH, BASE, 100.0);
+            set(&rows, o, HEALTH, CURRENT, 100.0);
+        });
+        w.get_mut(c).unwrap().abilities.add_ability(7300);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.sync_passives(c);
+        assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
+        hold_swords(&mut w, c, true);
+        reapply(&mut w, c);
+        assert_eq!(property(&w, c, HEALTH, TOTAL), 120.0);
+        assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
     }
 
     /// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
