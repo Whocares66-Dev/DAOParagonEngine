@@ -18,9 +18,31 @@ pub struct SplatRecord {
     pub vertices: Vec<(Vec3, f32)>,
 }
 
-/// A splat's grid: turned about z by a draw of the birth stream times the orientation range; each point on the ground below
-/// it, lifted 0.05; shown only where it found ground and its largest step to its eight neighbours is at most 0.75 of the larger
-/// of the grid's steps, so slopes and holes drop out. No ground puts it at the particle's height, not shown.
+/// How far over the ground a splat's sample is laid: the double at 0x00AF70B0, added to the hit's height at 0x00540B8D and
+/// 0x00540C83.
+const SPLAT_LIFT: f64 = 0.05;
+
+/// The share of the larger of the grid's steps a sample's largest step to a neighbour may reach and the sample still be
+/// shown: the double at 0x00AF7EE8, multiplied at 0x00540D15.
+const MOST_STEP_SHARE: f32 = 0.75;
+
+/// `GraphicsStructures::ObjectNodeEmitter::SpawnSplat` (0x005405E0): a splat of `samples_width` by `samples_height`
+/// samples laid where a particle landed, `at`.
+///
+/// One draw of the shared stream (`RandomSignedUnitFloat`'s scale, 0x0054064D-0x0054066F) times the orientation range
+/// turns it about z: its axes are (cos, -sin, 0) and (-sin, -cos, 0) (`FSINCOS` at 0x00540677), each times its step,
+/// the width or height over the samples less one (0x005406E1-0x0054071A, `MULPS` at 0x00540869 and 0x00540892). Sample
+/// (row r, column c) is (-x axis * half the width + c * the scaled x axis) + (r * the scaled y axis + (-y axis * half the
+/// height + `at`)), summed in that order (`ADDPS` at 0x005408E0, 0x00540920, 0x005409AF, 0x005409B2). The ground under
+/// each sample (the two probes at 0x00540B4A and 0x00540C37, the app's [`ParticleScene::splat_ground`]) lifted by
+/// [`SPLAT_LIFT`] is its height; with no ground it is laid at `at`'s height (0x0054101F) and not shown. A sample with
+/// ground is shown unless its largest height step to any of its eight neighbours, one with no ground being an infinite
+/// step, is past [`MOST_STEP_SHARE`] of the larger step (0x00540CEE-0x0054104F).
+///
+/// With all of the emitter's [`MOST_SPLATS`] live, no slot is given (AllocateSlot 0x00562B40, 0x00540CD0) and nothing is
+/// kept; the turn's draw is taken all the same. A splat kept starts at age 0 (0x00541137), with the inverse of its life
+/// (0x00541132) and its first frame a second draw times [`UNIT_SCALE`](crate::random::UNIT_SCALE) when its flipbook
+/// starts at random (0x0054113A-0x00541174), else 0.
 pub fn spawn_splat(
     records: &mut Vec<SplatRecord>,
     splat: &Splat,
@@ -33,23 +55,30 @@ pub fn spawn_splat(
     if records.len() >= MOST_SPLATS || columns < 2 || rows < 2 {
         return;
     }
-    let (x_axis, y_axis) = (Vec3::new(a.cos(), -a.sin(), 0.0), Vec3::new(-a.sin(), -a.cos(), 0.0));
+    let (sin, cos) = a.sin_cos();
+    let (x_axis, y_axis) = (Vec3::new(cos, -sin, 0.0), Vec3::new(-sin, -cos, 0.0));
     let (step_x, step_y) = (splat.width / (columns - 1) as f32, splat.height / (rows - 1) as f32);
-    let origin = at - x_axis * (splat.width * 0.5) - y_axis * (splat.height * 0.5);
+    let (across, down) = (x_axis * step_x, y_axis * step_y);
+    let (half_width, half_height) = (splat.width * 0.5, splat.height * 0.5);
+    let first_column = Vec3::new(-cos * half_width, sin * half_width, -0.0 * half_width);
+    let first_row = Vec3::new(sin * half_height, cos * half_height, -0.0 * half_height) + at;
     let heights: Vec<(Vec3, Option<f32>)> = (0..rows)
         .flat_map(|r| (0..columns).map(move |c| (r, c)))
         .map(|(r, c)| {
-            let p = origin + x_axis * (c as f32 * step_x) + y_axis * (r as f32 * step_y);
-            (p, ground.and_then(|g| g.splat_ground(p)).map(|z| z + 0.05))
+            let row = down * r as f32 + first_row;
+            let p = (first_column + across * c as f32) + row;
+            let lifted = |z: f32| (f64::from(z) + SPLAT_LIFT) as f32;
+            (p, ground.and_then(|g| g.splat_ground(p)).map(lifted))
         })
         .collect();
-    let most = 0.75 * step_x.max(step_y);
+    let larger = if step_y < step_x { step_x } else { step_y };
+    let most = MOST_STEP_SHARE * larger;
     let vertices = valid_splat_vertices(&heights, columns, rows, most, at.z);
     records.push(SplatRecord {
         age: 0.0,
         inv_life: 1.0 / splat.life,
         frame: if splat.flipbook_random_start_frame {
-            random.u()
+            (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32
         } else {
             0.0
         },
@@ -116,27 +145,213 @@ mod tests {
     #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
 
-    /// A splat's grid: a vertex over a step or with no ground drops out.
-    #[test]
-    fn a_splats_vertices_drop_out_at_a_step() {
-        let flat = |z: Option<f32>, x: f32| (Vec3::new(x, 0.0, 0.0), z);
-        let row: Vec<_> = vec![
-            flat(Some(0.0), 0.0),
-            flat(Some(0.0), 1.0),
-            flat(Some(5.0), 2.0),
-            flat(None, 3.0),
-        ];
-        let mut grid = row.clone();
-        grid.extend(row);
-        let v = valid_splat_vertices(&grid, 4, 2, 0.75, 9.0);
-        assert_eq!(v[0].1, 1.0, "flat, its neighbours within the step");
-        assert_eq!(v[1].1, 0.0, "beside the step");
-        assert_eq!(v[2].1, 0.0, "the step itself, and no ground beside it");
-        assert_eq!(
-            (v[3].0.z, v[3].1),
-            (9.0, 0.0),
-            "no ground: the particle's height, not shown"
+    /// Ground whose height under a point is the function's.
+    struct Floor(fn(Vec3) -> Option<f32>);
+
+    impl ParticleScene for Floor {
+        fn particle_sweep(&self, _: Vec3, _: Vec3, _: f32) -> Option<(Vec3, Vec3)> {
+            None
+        }
+        fn particle_touches(&self, _: Vec3, _: f32) -> bool {
+            false
+        }
+        fn splat_ground(&self, at: Vec3) -> Option<f32> {
+            (self.0)(at)
+        }
+    }
+
+    /// A splat of `columns` by `rows` samples, `width` by `height`, with no turn.
+    fn grid(width: f32, height: f32, columns: u32, rows: u32) -> Splat {
+        Splat {
+            width,
+            height,
+            samples_width: columns,
+            samples_height: rows,
+            life: 1.0,
+            ..Default::default()
+        }
+    }
+
+    /// The one splat `splat` lays at `at` over `floor`.
+    fn laid(splat: &Splat, at: Vec3, floor: Option<&Floor>) -> SplatRecord {
+        let mut records = Vec::new();
+        spawn_splat(
+            &mut records,
+            splat,
+            at,
+            floor.map(|f| f as &dyn ParticleScene),
+            &mut Lcg::default(),
         );
+        assert_eq!(records.len(), 1);
+        records.remove(0)
+    }
+
+    /// Whether each sample is shown, by row then column.
+    fn shown(record: &SplatRecord) -> Vec<bool> {
+        record.vertices.iter().map(|&(_, s)| s == 1.0).collect()
+    }
+
+    /// The height a hit at `z` lays a sample at: `z` plus [`SPLAT_LIFT`] in doubles, rounded once (0x00540B8D).
+    fn lifted(z: f32) -> f32 {
+        (f64::from(z) + SPLAT_LIFT) as f32
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540612-0x0054066F and 0x00540CD0: the turn's draw comes before the slot is asked for,
+    /// so a splat dropped by a full pool still takes one draw of the stream.
+    #[test]
+    fn the_turn_is_drawn_even_when_the_pool_is_full() {
+        let splat = small_splat();
+        let mut random = Lcg::default();
+        let mut records = Vec::new();
+        for _ in 0..MOST_SPLATS {
+            spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
+        }
+        let before = random.0;
+        spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
+        let mut once = Lcg(before);
+        once.raw();
+        assert_eq!(random.0, once.0);
+        assert_eq!(records.len(), MOST_SPLATS);
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540677-0x005409CA: with no turn, column c lies c steps of width / (columns - 1) along x
+    /// from the particle less half the width, and row r lies r steps of height / (rows - 1) along -y from the particle
+    /// plus half the height.
+    #[test]
+    fn an_unturned_grid_runs_along_x_and_down_y_from_its_corner() {
+        let record = laid(&grid(2.0, 4.0, 3, 3), Vec3::new(10.0, 20.0, 5.0), None);
+        let places: Vec<[f32; 3]> = record.vertices.iter().map(|&(p, _)| p.to_array()).collect();
+        let mut expected = Vec::new();
+        for r in 0..3 {
+            for c in 0..3 {
+                expected.push([9.0 + c as f32, 22.0 - 2.0 * r as f32, 5.0]);
+            }
+        }
+        assert_eq!(places, expected);
+    }
+
+    /// SpawnSplat 0x005405E0, `FSINCOS` at 0x00540677: a turn of a makes the x axis (cos a, -sin a, 0) and the y axis
+    /// (-sin a, -cos a, 0); the grid's corner is the particle less half the width along x and half the height along y.
+    #[test]
+    fn a_turned_grid_turns_both_axes_by_the_drawn_angle() {
+        let splat = Splat {
+            orientation_range: 1.5,
+            ..grid(2.0, 4.0, 2, 2)
+        };
+        let a = Lcg::default().signed() * 1.5;
+        assert!(a.abs() > 0.1, "the draw turns the grid");
+        let record = laid(&splat, Vec3::ZERO, None);
+        let (x, y) = (Vec3::new(a.cos(), -a.sin(), 0.0), Vec3::new(-a.sin(), -a.cos(), 0.0));
+        let corner = Vec3::ZERO - x * 1.0 - y * 2.0;
+        let expected = [corner, corner + x * 2.0, corner + y * 4.0, corner + x * 2.0 + y * 4.0];
+        for (&(p, _), e) in record.vertices.iter().zip(expected) {
+            assert!((p - e).length() < 1e-5, "{p:?} against {e:?}");
+        }
+        let half = (1.0f32 + 4.0).sqrt();
+        for &(p, _) in &record.vertices {
+            assert!(
+                (p.length() - half).abs() < 1e-5,
+                "each corner keeps its distance from the particle"
+            );
+        }
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540B73-0x00540B8D: a sample with ground is laid at the ground's height plus
+    /// [`SPLAT_LIFT`], added in doubles, at its own x and y, and on flat ground it is shown.
+    #[test]
+    fn a_sample_with_ground_is_laid_on_it_lifted() {
+        let floor = Floor(|_| Some(1.3));
+        let record = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(4.0, 6.0, 9.0), Some(&floor));
+        let unlaid = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(4.0, 6.0, 9.0), None);
+        for (&(p, s), &(q, _)) in record.vertices.iter().zip(&unlaid.vertices) {
+            assert_eq!(p, Vec3::new(q.x, q.y, lifted(1.3)));
+            assert_eq!(s, 1.0);
+        }
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540C8B-0x00540C9A and 0x00541013-0x0054104F: a sample with no ground under it is laid at
+    /// the particle's height and is not shown.
+    #[test]
+    fn a_sample_with_no_ground_is_at_the_particles_height_unshown() {
+        let floor = Floor(|p| (p.x > 0.0).then_some(0.0));
+        let record = laid(&grid(2.0, 2.0, 2, 2), Vec3::new(0.0, 0.0, 7.0), Some(&floor));
+        for &(p, s) in &record.vertices {
+            if p.x < 0.0 {
+                assert_eq!((p.z, s), (7.0, 0.0));
+            }
+        }
+    }
+
+    /// SpawnSplat 0x005405E0, `FCOMPP` at 0x0054103E: a sample is shown while its largest step to its neighbours is at most
+    /// [`MOST_STEP_SHARE`] of the grid's step, the limit itself included, and hidden past it, with every neighbour of the
+    /// step.
+    #[test]
+    fn a_step_up_to_the_limit_is_shown_and_past_it_hidden() {
+        let splat = grid(2.0, 2.0, 3, 3);
+        assert_eq!(MOST_STEP_SHARE * 1.0, 0.75);
+        assert_eq!((lifted(0.75) - lifted(0.0)).abs(), 0.75, "a step of the limit itself");
+        let at_limit = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 0.75 } else { 0.0 }));
+        assert_eq!(shown(&laid(&splat, Vec3::ZERO, Some(&at_limit))), [true; 9]);
+        let past = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 0.8 } else { 0.0 }));
+        assert_eq!(shown(&laid(&splat, Vec3::ZERO, Some(&past))), [false; 9]);
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540D35-0x00540FFC: a neighbour with no ground is an infinite step, so every sample
+    /// beside it is hidden; the samples clear of it are shown.
+    #[test]
+    fn a_neighbour_with_no_ground_hides_the_samples_beside_it() {
+        let floor = Floor(|p| (!(p.x < -0.5 && p.y > 0.5)).then_some(0.0));
+        let record = laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&floor));
+        assert_eq!(
+            shown(&record),
+            [false, false, true, false, false, true, true, true, true]
+        );
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00540CEE-0x00540D15: the limit is a share of the larger of the two steps, whichever axis
+    /// it is on: with steps of 1 and 2 a step of 1.2 is within 0.75 of 2.
+    #[test]
+    fn the_limit_takes_the_larger_step_on_either_axis() {
+        let bump = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 1.2 } else { 0.0 }));
+        assert_eq!(shown(&laid(&grid(2.0, 4.0, 3, 3), Vec3::ZERO, Some(&bump))), [true; 9]);
+        assert_eq!(shown(&laid(&grid(4.0, 2.0, 3, 3), Vec3::ZERO, Some(&bump))), [true; 9]);
+        assert_eq!(shown(&laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&bump))), [false; 9]);
+    }
+
+    /// SpawnSplat 0x005405E0, 0x00541128-0x00541137: a splat kept starts at age 0 with the inverse of its life.
+    #[test]
+    fn a_kept_splat_starts_at_age_0_with_its_lifes_inverse() {
+        let splat = Splat {
+            life: 4.0,
+            ..grid(1.0, 1.0, 2, 2)
+        };
+        let record = laid(&splat, Vec3::ZERO, None);
+        assert_eq!((record.age, record.inv_life), (0.0, 0.25));
+    }
+
+    /// SpawnSplat 0x005405E0, 0x0054113A-0x00541174: a random start frame is a second draw times
+    /// [`UNIT_SCALE`](crate::random::UNIT_SCALE), rounded once; without it the frame is 0 and the stream is drawn once.
+    #[test]
+    fn a_random_start_frame_is_a_second_draw() {
+        let random_start = Splat {
+            flipbook_random_start_frame: true,
+            ..grid(1.0, 1.0, 2, 2)
+        };
+        let mut expected = Lcg::default();
+        expected.raw();
+        let frame = (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32;
+        let mut random = Lcg::default();
+        let mut records = Vec::new();
+        spawn_splat(&mut records, &random_start, Vec3::ZERO, None, &mut random);
+        assert_eq!(records[0].frame, frame);
+        assert_eq!(random.0, expected.0);
+
+        let mut random = Lcg::default();
+        let mut records = Vec::new();
+        spawn_splat(&mut records, &grid(1.0, 1.0, 2, 2), Vec3::ZERO, None, &mut random);
+        let mut once = Lcg::default();
+        once.raw();
+        assert_eq!((records[0].frame, random.0), (0.0, once.0));
     }
 
     /// At most five live, a sixth dropped; each goes at its life's end; a held flipbook stops on its last frame.
