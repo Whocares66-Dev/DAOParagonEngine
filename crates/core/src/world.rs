@@ -5448,6 +5448,24 @@ mod tests {
         assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
     }
 
+    /// `ScriptVariableKey::GetName` (0x00702930): the save writers (0x00705A70, 0x00704BA0) label each variable with the
+    /// name its key gives back, the very name it was set under, whatever its type, case and spelling kept.
+    #[test]
+    fn get_name_0x00702930_a_saved_variable_is_labelled_with_the_name_it_was_set_under() {
+        let mut l = Locals::default();
+        l.ints.insert("PLOT_Done".to_owned(), 3);
+        l.floats.insert("fSpeed".to_owned(), 1.5);
+        l.strings.insert("sTag".to_owned(), "x".to_owned());
+        l.objects.insert("oTarget".to_owned(), 7);
+        l.resources.insert("rDialog".to_owned(), "d.dlg".to_owned());
+        let mut names: Vec<String> = l.write_to_save().into_iter().map(|(n, _)| n).collect();
+        names.sort();
+        assert_eq!(names, ["PLOT_Done", "fSpeed", "oTarget", "rDialog", "sTag"]);
+        let saved = l.write_to_save();
+        assert!(saved.contains(&("PLOT_Done".to_owned(), SavedVar::Int(3))));
+        assert!(saved.contains(&("rDialog".to_owned(), SavedVar::Resource("d.dlg".to_owned()))));
+    }
+
     /// `CCCreature::InitMembers` (0x006B4070): a creature just made is unseen by the party (+0xB80 = 0, 0x006B4163), not a
     /// plot giver (+0x25A = 0, 0x006B416A), not stealthed (+0x7F0 = 0, 0x006B4545), out of combat (`SetCombatState(0)`,
     /// 0x006B4597) with an empty perception list (+0xC18, 0x006B457F), no sub-action progress (+0xB64 = 0, 0x006B413D), its
