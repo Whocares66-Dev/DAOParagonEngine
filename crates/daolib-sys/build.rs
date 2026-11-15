@@ -136,17 +136,30 @@ fn os_lock(path: &Path) -> std::fs::File {
 
 /// A native library built once and linked by every build folder: native/prebuilt's `part`, installed in
 /// `native-build/<part>-<key>` beside the repositories. The key hashes the configure line, native/prebuilt's recipe and
-/// what names the part's source (the pin, physx.cmake), so a changed flag or source makes a new folder. The first build
-/// to need a folder makes it under a lock and writes `done` last; the others wait on the lock, then find `done`.
+/// what names the part's source (the pin, physx.cmake), so a changed flag or source makes a new folder. The vcpkg
+/// manifest is hashed by its contents, not by the worktree's folder that holds it: keyed by the folder, each worktree made
+/// its own copy of the same library (twelve port slots, twelve cores), and the gate's prune of all but the newest three
+/// took the others from under the slots that linked them. The first build to need a folder makes it under a lock and
+/// writes `done` last; the others wait on the lock, then find `done`.
 fn prebuilt(root: &Path, part: &str, configure: &[String], daolib: &Path, source: &[u8]) -> PathBuf {
     let native = root.join("native");
     let recipe = std::fs::read(native.join("prebuilt/CMakeLists.txt")).expect("native/prebuilt/CMakeLists.txt");
+    let manifest_dir = format!("-DVCPKG_MANIFEST_DIR={}", native.display());
+    let line = configure
+        .iter()
+        .filter(|flag| **flag != manifest_dir)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let manifest = std::fs::read(native.join("vcpkg.json")).expect("native/vcpkg.json");
+    let manifest_configuration =
+        std::fs::read(native.join("vcpkg-configuration.json")).expect("native/vcpkg-configuration.json");
     let fnv = |h: u32, bytes: &[u8]| {
         bytes
             .iter()
             .fold(h, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
     };
-    let key = [configure.join(" ").as_bytes(), &recipe, source]
+    let key = [line.as_bytes(), &manifest, &manifest_configuration, &recipe, source]
         .iter()
         .fold(0x811c_9dc5, |h, b| fnv(h, b));
     let dir = root
