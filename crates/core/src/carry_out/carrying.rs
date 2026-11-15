@@ -169,8 +169,7 @@ impl Carrying {
         }
         let animating = self.animation.as_ref().zip(self.step);
         super::live_subactions(command, self.until, animating, self.kept.as_ref(), now, &|c| {
-            let data = c.to_saved().data;
-            (data.ints, data.flags)
+            c.to_saved().data
         })
     }
 }

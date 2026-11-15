@@ -15,6 +15,7 @@ pub use carrying::{Carrying, Follow, Using};
 pub use search::{Growing, Searching, Then};
 pub use step::{CommandHost, Outcome, StepCx, step_commands};
 
+use crate::commands::saved::DataArrays;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::{
@@ -765,24 +766,55 @@ pub fn saved_subaction_flags(kind: u32, flags: &[bool]) -> Vec<i32> {
     bools
 }
 
+/// The data array index the play's speed is at, which `Commands::PlayAnimationStart` (0x00744870) copies (`GetFloat(3)` at
+/// 0x00744949, `SetFloat(3, ..)` at 0x00744956) and `CSSubActionHandler::PlayAnimation` (0x007A4390) applies above 0.
+const PLAY_SPEED_FLOAT: usize = 3;
+
+/// The play-next flag's index in a PlayAnimation's data (`GetFlag(4)` at 0x00744960, `SetFlag(4, ..)` at 0x0074496A).
+const PLAY_NEXT_FLAG: usize = 4;
+
+/// The ints of a PlayAnimation command's data that `Commands::PlayAnimationStart` (0x00744870) copies to its sub-action 37, in
+/// the order it copies them (0x007448E5 to 0x0074493F): the animation, nLoops, the explicit next, the lead and the blend.
+const PLAY_COPIED_INTS: [usize; 5] = [0, 2, 4, 5, 7];
+
+/// `Commands::PlayAnimationStart` (0x00744870): the data of the play's sub-action 37, a new `CDataArrays` (0x00A59E10, every
+/// array empty) given the command data's ints 0, 2, 4, 5 and 7, its float 3 and its flag 4, each read as 0 past its array
+/// (`GetInteger` 0x00A5A220, `GetFloat` 0x00A5A250, `GetFlag` 0x00A5A280) and each set growing its array to reach it
+/// (`SetInteger` 0x00A5B710, `SetFloat` 0x00A5B7D0, `SetFlag` 0x00A5B890): so 8 ints, 4 floats and 5 flags, nothing else of
+/// the command's. Its int 1 and string 0 are the tree's sub-action 5 ([`crate::performing::animation_tree_order`]), its flag 7
+/// the sub-action's byte +4. `record` is the command's data in the save's layout ([`CommandData::to_saved`]); the answer is
+/// the sub-action's ints, floats and flags.
+pub fn play_animation_start(record: &DataArrays) -> (Vec<i32>, Vec<f32>, Vec<i32>) {
+    // Each set grows its array to the index (the last int's, 7, the highest).
+    let mut ints = vec![0; PLAY_COPIED_INTS[PLAY_COPIED_INTS.len() - 1] + 1];
+    for index in PLAY_COPIED_INTS {
+        ints[index] = record.ints.get(index).copied().unwrap_or(0);
+    }
+    let mut floats = vec![0.0; PLAY_SPEED_FLOAT + 1];
+    floats[PLAY_SPEED_FLOAT] = record.floats.get(PLAY_SPEED_FLOAT).copied().unwrap_or(0.0);
+    let mut flags = vec![0; PLAY_NEXT_FLAG + 1];
+    flags[PLAY_NEXT_FLAG] = record.flags.get(PLAY_NEXT_FLAG).copied().unwrap_or(0);
+    (ints, floats, flags)
+}
+
 /// The sub-actions of the command under way that a save keeps (`SubAction::Write` 0x00743C70: type, flag, interruptible
 /// byte, TimeIndex, LastTimeIndex, Length, StartTime, data; DAOLib dev/SAVES.md :158) for the two the host can say, read
 /// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
 /// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
-/// (0x007A4390), the command's other ints and flags (flag 4 the play-next) as its constructor made them. Any other
+/// (0x007A4390), the rest of its data what `PlayAnimationStart` copied of the command's ([`play_animation_start`]). Any other
 /// command is none here: the host gives an ExecuteEffect's and a move through points' ([`crate::multi_move::MultiMove::saved`])
 /// from their own state, and a save of any other begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
 /// next step's length to the TimeIndex at each phase change (`PlayAnimation` 0x007A4390 sets +0x14 = +0xC + length), so it
 /// accumulates them over the phases, and only what is left, Length - TimeIndex, is read (`SubAction::RemainingMs` 0x007A1AE0), the same.
 /// The interruptible byte is 0 (`SubAction::SubAction` 0x00742120 clears it, and the animation's creators leave it).
-/// `saved_data` gives a command's saved ints and flags, the save's layout.
+/// `saved_data` gives a command's data in the save's layout, of which the animation's is [`play_animation_start`]'s copy.
 pub fn live_subactions(
     command: &CommandData,
     until: Option<f32>,
     animating: Option<(&PlayingAnimation, (f32, f32))>,
     kept: Option<&Subaction>,
     now: f32,
-    saved_data: &dyn Fn(&CommandData) -> (Vec<i32>, Vec<i32>),
+    saved_data: &dyn Fn(&CommandData) -> DataArrays,
 ) -> Option<Vec<Subaction>> {
     let ms = |seconds: f32| (seconds * 1000.0).round() as i32;
     match command.kind {
@@ -802,7 +834,7 @@ pub fn live_subactions(
             let (playing, (began, seconds)) = animating?;
             let length = ms(seconds).max(0);
             let elapsed = ms((now - began).max(0.0)).min(length);
-            let (mut ints, bools) = saved_data(command);
+            let (mut ints, floats, bools) = play_animation_start(&saved_data(command));
             ints.resize(ints.len().max(4), 0);
             ints[0] = playing.animation;
             ints[3] = i32::from(playing.phase().unwrap_or(0));
@@ -817,14 +849,17 @@ pub fn live_subactions(
                 flags,
                 // What a load put back stands as read, the sub-action's own bytes (CoreSubaction, the interruptible byte,
                 // LastTimeIndex, the delay): nothing in the exe's runner (0x0073CB60) moves them.
-                // A new one has CoreSubaction set: `Commands::PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0 to
-                // `AddSubAction` (0x0073D4D0, which stores it at +4), and the command's flag 7 is never set (0x0066FC20).
-                flag: kept.is_none_or(|k| k.flag),
+                // A new one's CoreSubaction is the start's: `Commands::PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0
+                // (`SETZ` at 0x0074497B) to `AddSubAction` (0x0073D4D0, which stores it at +4): set for a script's command
+                // (0x0066FC20 sets no flag 7), clear for the idle twitch's (0x006AB6E0 sets it).
+                flag: kept.map_or(!command.flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG), |k| {
+                    k.flag
+                }),
                 interruptable: kept.map_or(0, |k| k.interruptable),
                 last_ms: kept.map_or(0, |k| k.last_ms),
                 delay_ms: kept.map_or(0, |k| k.delay_ms),
-                // The data's other arrays (the four floats of an animation) as read.
-                floats: kept.map(|k| k.floats.clone()).unwrap_or_default(),
+                // The data's other arrays (the four floats of an animation) as read, a new one's the start's.
+                floats: kept.map_or(floats, |k| k.floats.clone()),
                 objects: kept.map(|k| k.objects.clone()).unwrap_or_default(),
                 strings: kept.map(|k| k.strings.clone()).unwrap_or_default(),
                 vectors: kept.map(|k| k.vectors.clone()).unwrap_or_default(),
@@ -1079,10 +1114,10 @@ mod tests {
 
     /// What the save layout makes of an animation command's data: the app's `saved_from_command`, here as the test needs it
     /// (ints 5, 1, 0, 1: animation 5, one loop, not play-next).
-    fn saved(command: &CommandData) -> (Vec<i32>, Vec<i32>) {
+    fn saved(command: &CommandData) -> DataArrays {
         let int = |i: usize| command.ints.get(i).copied().unwrap_or(0);
-        (
-            vec![
+        DataArrays {
+            ints: vec![
                 int(0),
                 0,
                 int(1),
@@ -1092,8 +1127,9 @@ mod tests {
                 0,
                 if command.ints.len() > 3 && int(3) == 0 { 2 } else { 0 },
             ],
-            vec![0, 0, 0, 0, i32::from(int(2) != 0)],
-        )
+            flags: vec![0, 0, 0, 0, i32::from(int(2) != 0)],
+            ..DataArrays::default()
+        }
     }
 
     /// A sub-action with a start delay does not run until the delay is spent (`RunCurrentCommand` 0x0073CB60, 0x0073CBCD..
@@ -1190,6 +1226,129 @@ mod tests {
         assert_eq!(subs[0].kind, SUBACTION_ANIMATION);
         assert!(subs[0].flag);
         assert_eq!((subs[0].interruptable, subs[0].last_ms, subs[0].delay_ms), (0, 0, 0));
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870): the play's sub-action data is a new array given the command's ints 0, 2, 4,
+    /// 5 and 7 (0x007448E5 to 0x0074493F), float 3 (0x00744956) and flag 4 (0x0074496A) alone, each set growing its array:
+    /// 8 ints (1, 3 and 6 left 0), 4 floats, 5 flags. A field past the command's array is read as 0.
+    #[test]
+    fn play_animation_start_0x00744870_copies_ints_0_2_4_5_7_float_3_and_flag_4() {
+        let record = DataArrays {
+            ints: vec![10, 11, 12, 13, 14, 15, 16, 17, 18],
+            floats: vec![1.0, 2.0, 3.0, 4.5, 6.0],
+            flags: vec![1, 1, 1, 1, 1, 1, 1, 1],
+            strings: vec!["tree".into()],
+            ..DataArrays::default()
+        };
+        let (ints, floats, flags) = play_animation_start(&record);
+        assert_eq!(ints, [10, 0, 12, 0, 14, 15, 0, 17]);
+        assert_eq!(floats, [0.0, 0.0, 0.0, 4.5]);
+        assert_eq!(flags, [0, 0, 0, 0, 1]);
+        let (ints, floats, flags) = play_animation_start(&DataArrays::default());
+        assert_eq!(ints, [0; 8]);
+        assert_eq!(floats, [0.0; 4]);
+        assert_eq!(flags, [0; 5]);
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870): the sub-action's byte +4 is GetFlag(7) == 0 (`SETZ` at 0x0074497B): set for
+    /// a script's PlayAnimation, clear for one with flag 7 (the idle twitch's), and a twitch under way gives way to a soft
+    /// clear where a script's play does not.
+    #[test]
+    fn play_animation_start_0x00744870_core_byte_is_flag_7_clear() {
+        let script = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 0, 0, 1],
+            ..CommandData::default()
+        };
+        let mut twitch = script.clone();
+        twitch.set_flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG, true);
+        let core = |c: &CommandData| {
+            let playing = PlayingAnimation::resumed(c, 5, 0);
+            live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
+                c.to_saved().data
+            })
+            .expect("an animation is kept")[0]
+                .flag
+        };
+        assert!(core(&script));
+        assert!(!core(&twitch));
+        for (command, gives_way) in [(script, false), (twitch, true)] {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.add_command(c, command);
+            assert!(w.start_next(c).is_some());
+            w.clear_current_command(c, false, false);
+            assert_eq!(w.get(c).unwrap().current.is_none(), gives_way);
+        }
+    }
+
+    /// A PlayAnimation command with the tree `name` (string 0) and the tree `kind` (the exe's int 1).
+    fn tree_play(name: &str, kind: i32) -> CommandData {
+        CommandData {
+            kind: PLAY_ANIMATION,
+            ints: crate::commands::animation::command_ints(5, kind),
+            strings: vec![name.into()],
+            ..CommandData::default()
+        }
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870): with a tree name, kinds 0 and 1 add sub-action 5 at the front (`PUSH 1` at
+    /// 0x00744A2F), carried out as the command starts; kind 2 at the back (`PUSH 0` at 0x00744A17), when the animation is done.
+    #[test]
+    fn play_animation_start_0x00744870_puts_the_tree_first_for_kinds_0_and_1_and_last_for_2() {
+        use crate::animation::trees::{APPLY, APPLY_FIRST, REMOVE};
+        use crate::world::properties::TreeOrder;
+        for (kind, first) in [(APPLY, true), (APPLY_FIRST, true), (REMOVE, false)] {
+            assert_eq!(
+                crate::performing::animation_tree_order(&tree_play("t", kind)),
+                Some((TreeOrder::Apply { kind, name: "t".into() }, first)),
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870): an empty tree name (`JZ` at 0x007449C2) or a kind other than 0, 1 or 2
+    /// (`JNZ` at 0x00744A11) adds no tree sub-action.
+    #[test]
+    fn play_animation_start_0x00744870_adds_no_tree_for_an_empty_name_or_another_kind() {
+        use crate::animation::trees::{APPLY_FIRST, REMOVE};
+        assert_eq!(
+            crate::performing::animation_tree_order(&tree_play("", APPLY_FIRST)),
+            None
+        );
+        for kind in [-1, REMOVE + 1, 7] {
+            assert_eq!(
+                crate::performing::animation_tree_order(&tree_play("t", kind)),
+                None,
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870) then `CSSubActionHandler::PlayAnimation` (0x007A4390): a new play's saved
+    /// sub-action is the start's copy (8 ints, 4 floats, the play-next flag 4) with the handler's writes over it, int 0 the
+    /// animation playing, int 3 the phase and flag 0 set. The command's tree kind (its int 1) is not in it.
+    #[test]
+    fn play_animation_start_0x00744870_a_new_plays_saved_data_is_the_starts_copy() {
+        use crate::animation::trees::REMOVE;
+        let mut play = tree_play("t", REMOVE);
+        play.ints[2] = 1;
+        let playing = PlayingAnimation::resumed(&play, 9, 2);
+        let subs = live_subactions(
+            &play,
+            None,
+            Some((&playing, (0.0, 1.0))),
+            None,
+            0.5,
+            &|c: &CommandData| c.to_saved().data,
+        )
+        .expect("an animation is kept");
+        let s = &subs[0];
+        assert_eq!(s.ints.len(), 8);
+        assert_eq!((s.ints[0], s.ints[1], s.ints[3]), (9, 0, 2));
+        assert_eq!(s.floats, [0.0; 4]);
+        assert_eq!(s.flags, [true, false, false, false, true]);
+        assert!(s.strings.is_empty());
     }
 
     /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
