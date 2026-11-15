@@ -361,10 +361,14 @@ impl Functions<'_> {
             // past the list answers OBJECT_INVALID): handler (DAOLib dev/script_commands)
             GET_COMMAND_INT | GET_COMMAND_FLOAT | GET_COMMAND_OBJECT => {
                 // GetCommandObject is 550 (0x0066EF20: -1 for a null command)
+                // GetCommandInt (0x0066EC70): both pops first (0x0066EC8E, 0x0066ECAF), then the command's int by
+                // `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8, `CommandData::get_integer`) over the exe's layout:
+                // a wait's int 0 its milliseconds. A null command skips the read and pushes 0 (ESI cleared at
+                // 0x0066EC82, `JZ` at 0x0066ECBE); so does an index past the list or negative.
                 let c = self.pop_command(m)?;
                 let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 m.push(match command {
-                    GET_COMMAND_INT => Value::Int(c.ints.get(index).copied().unwrap_or(0)),
+                    GET_COMMAND_INT => Value::Int(c.get_integer(index)),
                     GET_COMMAND_FLOAT => Value::Float(c.floats.get(index).copied().unwrap_or(0.0)),
                     // A jump to a location's object 0 is its area (0x00670010, `CommandData::object`).
                     _ => Value::Object(c.object(index)),

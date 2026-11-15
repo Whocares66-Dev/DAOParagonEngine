@@ -791,6 +791,108 @@ fn getcommandpriority_0x0066ec10_leaves_the_command_as_it_is() {
     assert_eq!(w.get(c).unwrap().commands, queued_before);
 }
 
+/// GetCommandInt (544) of `v` at `index`, the stack it leaves.
+fn get_command_int(w: &mut World, by: u32, v: &Value, index: i32) -> Vec<Value> {
+    call(w, by, crate::vm::commands::GET_COMMAND_INT, &[v.clone(), I(index)])
+}
+
+/// GETCOMMANDINT (0x0066EC70): `CDataArrays::GetInteger` (0x00A5A220 at 0x0066ECC8) of the exe's block, where CommandWait
+/// (0x0066FDB0) keeps the whole milliseconds in int 0: 1.5 s reads 1500, 0.25 s 250.
+#[test]
+fn getcommandint_0x0066ec70_a_waits_int_0_is_its_milliseconds() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (seconds, ms) in [(1.5, 1500), (0.25, 250), (0.0, 0)] {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+        assert_eq!(get_command_int(&mut w, c, &wait, 0), [I(ms)], "{seconds}");
+        assert_eq!(get_command_int(&mut w, c, &wait, 1), [I(0)], "{seconds}");
+    }
+}
+
+/// GETCOMMANDINT (0x0066EC70): the constructors' ints in the exe's layout: CommandAttack's forced result is int 2
+/// (0x0066E710), ints 0 and 1 0; a use-ability's ability int 0 (0x006701B0); CommandMoveToLocation sets no int
+/// (0x0066F080), so its int 0 reads 0 whatever the run.
+#[test]
+fn getcommandint_0x0066ec70_reads_the_constructors_ints_in_the_exes_layout() {
+    use crate::vm::commands::COMMAND_MOVE_TO_LOCATION;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(7)]).remove(0);
+    for (index, value) in [(0, 0), (1, 0), (2, 7), (3, 0)] {
+        assert_eq!(
+            get_command_int(&mut w, c, &attack, index),
+            [I(value)],
+            "attack int {index}"
+        );
+    }
+    let id = w.keep(EngineData::Command(CommandData {
+        kind: USE_ABILITY,
+        ints: vec![12],
+        floats: vec![-1.0],
+        objects: vec![c],
+        ..CommandData::default()
+    }));
+    let ability = Value::Engine(Engine { kind: COMMAND, id });
+    assert_eq!(get_command_int(&mut w, c, &ability, 0), [I(12)]);
+    let here = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    let walk = call(&mut w, c, COMMAND_MOVE_TO_LOCATION, &[here, I(1), I(0)]).remove(0);
+    assert_eq!(get_command_int(&mut w, c, &walk, 0), [I(0)]);
+}
+
+/// GETCOMMANDINT (0x0066EC70): `CDataArrays::GetInteger` (0x00A5A220) answers 0 past the list and for a negative index.
+#[test]
+fn getcommandint_0x0066ec70_past_the_end_or_negative_reads_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    for index in [1, 8, 1000, -1, i32::MIN] {
+        assert_eq!(get_command_int(&mut w, c, &wait, index), [I(0)], "{index}");
+    }
+}
+
+/// GETCOMMANDINT (0x0066EC70): a null command skips the read (`JZ` at 0x0066ECBE) and pushes ESI's 0 (0x0066EC82), at
+/// any index.
+#[test]
+fn getcommandint_0x0066ec70_a_null_command_reads_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    for v in [none, null] {
+        for index in [0, 2, -1] {
+            assert_eq!(get_command_int(&mut w, c, &v, index), [I(0)], "{index}");
+        }
+    }
+}
+
+/// GETCOMMANDINT (0x0066EC70): the command is popped first (0x0066EC8E), the index second (0x0066ECAF), and one int alone
+/// pushed (0x0066ECD6).
+#[test]
+fn getcommandint_0x0066ec70_pops_the_command_then_the_index_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(5)]).remove(0);
+    let stack = get_command_int(&mut w, c, &attack, 2);
+    assert_eq!(stack, [I(5)]);
+}
+
+/// GETCOMMANDINT (0x0066EC70): the read is of the handler's own copy, released at 0x0066ECF3: the script's command and its
+/// queued copy keep their data, and read the same again.
+#[test]
+fn getcommandint_0x0066ec70_leaves_the_command_as_it_is() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.5)]).remove(0);
+    add(&mut w, c, &wait);
+    let before = command(&w, &wait);
+    let queued_before = w.get(c).unwrap().commands.clone();
+    for _ in 0..2 {
+        assert_eq!(get_command_int(&mut w, c, &wait, 0), [I(1500)]);
+    }
+    assert_eq!(command(&w, &wait), before);
+    assert_eq!(w.get(c).unwrap().commands, queued_before);
+}
+
 #[test]
 fn queue_indices_are_their_low_16_bits() {
     let mut w = World::default();

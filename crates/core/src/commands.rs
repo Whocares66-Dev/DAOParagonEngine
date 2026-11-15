@@ -319,6 +319,14 @@ impl CommandData {
         put(&mut self.flags, index, false, value);
     }
 
+    /// Its integer `index` as the exe's parameter block holds it (`CDataArrays::GetInteger` 0x00A5A220): the ints of
+    /// [`Self::to_saved`]'s layout, where a wait keeps its whole milliseconds in int 0 (`CommandWait` 0x0066FDB0), an
+    /// attack its forced result in int 2 (0x0066E710), an animation its eight ints (0x0066FC20) and a move to a location
+    /// none (0x0066F080); 0 past the list. `GetCommandInt` (0x0066EC70) reads it.
+    pub fn get_integer(&self, index: usize) -> i32 {
+        self.to_saved().data.ints.get(index).copied().unwrap_or(0)
+    }
+
     /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
     pub fn set_int(&mut self, index: usize, value: i32) {
         put(&mut self.ints, index, 0, value);
