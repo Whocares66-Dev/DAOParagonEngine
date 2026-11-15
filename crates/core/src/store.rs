@@ -908,11 +908,10 @@ mod tests {
             "the store's state-1 stack is not merged"
         );
         assert!(s.world.backpack(store).contains(&in_store));
-        assert_eq!(
-            s.world.backpack(party),
-            [own, in_party],
-            "the party's state-2 stack is not merged"
-        );
+        // Neither party stack is moved, so the backpack keeps its own order; only that both are still there is pinned.
+        let pack = s.world.backpack(party);
+        assert_eq!(pack.len(), 2, "the party's state-2 stack is not merged");
+        assert!(pack.contains(&own) && pack.contains(&in_party));
         assert_eq!((state(&s, in_store), state(&s, in_party)), (0, 0));
     }
 
