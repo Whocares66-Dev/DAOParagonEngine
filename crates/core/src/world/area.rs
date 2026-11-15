@@ -1054,4 +1054,41 @@ mod store_tests {
         assert!(world.get(before + 1).is_none());
         assert_eq!(world.add(ObjectType::Waypoint, "w1", "w1", 0, Vec3::ZERO), before + 2);
     }
+
+    fn loads() -> Option<TemplateLocals> {
+        Some(TemplateLocals {
+            script: "store_core".to_owned(),
+            locals: Locals::default(),
+        })
+    }
+
+    /// `CCArea::ReadStoreList` (0x0067AC00): a store that loads joins the area, the add-to-area slot +0xF8 called with the
+    /// area and the store's location (`PUSH EBX` / `LEA EAX,[ESI + 0x120]` at 0x0067AD22, 0x0067AE09): it is the area's
+    /// object, where it was read, under its tag and template.
+    #[test]
+    fn read_store_list_0x0067ac00_a_loaded_store_joins_the_area_at_its_place() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", 0, Vec3::ZERO);
+        let at = Vec3::new(3.0, 4.0, 1.0);
+        let id = add_store(&mut world, area, "store_x", "store_tpl", at, true, loads(), |_| {})
+            .expect("a store whose template loads is placed");
+        let o = world.get(id).expect("the store is in the world");
+        assert_eq!((o.area, o.position), (area, at));
+        assert_eq!((o.tag.as_str(), o.resref.as_str()), ("store_x", "store_tpl"));
+        assert!(o.active);
+    }
+
+    /// 0x0067AC00: the stores are made one after another in the list's order (0x0067AD2C, 0x0067AE1C), each taking its id at
+    /// its construction: their ids rise in that order, and one deleted between two (0x0067AD17) keeps its id spent.
+    #[test]
+    fn read_store_list_0x0067ac00_stores_take_ids_in_list_order_past_a_failed_one() {
+        let mut world = World::default();
+        let first = add_store(&mut world, 0, "s1", "s1", Vec3::ZERO, true, loads(), |_| {}).unwrap();
+        let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, |_| {});
+        let third = add_store(&mut world, 0, "s3", "s3", Vec3::ZERO, true, loads(), |_| {}).unwrap();
+        assert_eq!(failed, None);
+        assert_eq!(third, first + 2);
+        assert!(world.get(first + 1).is_none());
+        assert_eq!(world.get(third).map(|o| o.tag.as_str()), Some("s3"));
+    }
 }

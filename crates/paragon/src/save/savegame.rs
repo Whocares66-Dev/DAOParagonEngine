@@ -2678,6 +2678,84 @@ mod tests {
         assert_eq!(wps, [("wp_kept", Vec3::new(9.0, 9.0, 0.0))]);
     }
 
+    /// The file's area with two stores of the .are's StoreList, `store_a` and `store_b`.
+    fn area_with_file_stores() -> Area {
+        let store = |tag: &str| {
+            let mut p = file_trigger(tag, -1, [0.0, 0.0, 0.0]).placed;
+            p.saved = None;
+            p
+        };
+        Area {
+            stores: vec![store("store_a"), store("store_b")],
+            ..file_area()
+        }
+    }
+
+    /// `CCArea::ReadStoreList` (0x0067AC00): with a save struct holding SavegameAreaStores (16017, `PUSH 0x3e91` at
+    /// 0x0067AC62) the stores are the save's alone, in its order (0x0067AD2C), and the .are's StoreList is never read
+    /// (0x0067AD39 `JMP 0x0067ae2c`).
+    #[test]
+    fn read_store_list_0x0067ac00_a_saved_area_takes_the_saves_stores_alone() {
+        let mut area = area_with_file_stores();
+        let saved = daolib_sys::save::SavedArea {
+            whole: true,
+            stores: vec![
+                SavedStore {
+                    template: "store_b".into(),
+                    tag: "store_b".into(),
+                    position: [4.0, 5.0, 0.0],
+                    ..Default::default()
+                },
+                SavedStore {
+                    template: "store_c".into(),
+                    tag: "store_c".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let stores: Vec<(&str, Vec3, bool)> = area
+            .stores
+            .iter()
+            .map(|s| (s.tag.as_str(), s.at, s.saved.is_some()))
+            .collect();
+        assert_eq!(
+            stores,
+            [
+                ("store_b", Vec3::new(4.0, 5.0, 0.0), true),
+                ("store_c", Vec3::ZERO, true)
+            ]
+        );
+        // A stores field present but empty still takes the save's branch (the field's BlockRef is not null at 0x0067AC87,
+        // the count 0 leaves at 0x0067AC9E `JBE 0x0067ae2c`): the area has no store, none of the .are's.
+        let mut area = area_with_file_stores();
+        let empty = daolib_sys::save::SavedArea {
+            whole: true,
+            ..Default::default()
+        };
+        overlay_area(&mut area, &empty, 1);
+        assert!(area.stores.is_empty());
+    }
+
+    /// 0x0067AC00: a save struct without the stores field (0x0067AC87 `JZ 0x0067ad3e`; a save of Paragon's from before its
+    /// lists were whole, which kept a count) reads the .are's StoreList: the file's stores stay, in their order.
+    #[test]
+    fn read_store_list_0x0067ac00_a_struct_without_the_field_reads_the_are_list() {
+        let mut area = area_with_file_stores();
+        let saved = daolib_sys::save::SavedArea {
+            whole: false,
+            ..Default::default()
+        };
+        overlay_area(&mut area, &saved, 1);
+        let tags: Vec<(&str, bool)> = area
+            .stores
+            .iter()
+            .map(|s| (s.tag.as_str(), s.saved.is_some()))
+            .collect();
+        assert_eq!(tags, [("store_a", false), ("store_b", false)]);
+    }
+
     /// A saved region comes back as its class makes it (16112, `PUSH 0x3ef0` at 0x00687C26 into `CCTrigger::Create`
     /// 0x0067A690's cases 3 to 5): a music region with its states and delays, a sounds region with its preset and sounds, each
     /// outline its saved points laid at its place (`CCTrigger::LoadFromStruct` 0x0079A7E0); and the area's sound objects are
