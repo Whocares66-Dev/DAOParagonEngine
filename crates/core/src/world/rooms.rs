@@ -1024,6 +1024,97 @@ mod tests {
         assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1291, 1278));
     }
 
+    fn door(pair: (i32, i32), blocks: bool) -> Door {
+        Door { pair, blocks }
+    }
+
+    /// `CCArea::GetDoorsBetweenRooms` 0x0068510C-0x00685121: the pair is ordered before the lookup, so either order of
+    /// the rooms finds the same doors.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_either_order_finds_the_same_doors() {
+        let doors = [door((3, 7), true)];
+        assert!(pair_blocked(&doors, 3, 7));
+        assert!(pair_blocked(&doors, 7, 3));
+        let open = [door((3, 7), false)];
+        assert!(!pair_blocked(&open, 3, 7));
+        assert!(!pair_blocked(&open, 7, 3));
+    }
+
+    /// 0x00685131: only the doors registered for exactly this pair are found; one sharing a single room, or between
+    /// other rooms, is not.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_finds_only_the_pairs_doors() {
+        let others = [door((3, 8), true), door((2, 7), true), door((4, 5), true)];
+        assert!(!pair_blocked(&others, 3, 7), "no door of (3, 7): the step is taken");
+        let mixed = [door((3, 7), true), door((3, 8), false), door((4, 5), false)];
+        assert!(
+            pair_blocked(&mixed, 3, 7),
+            "open doors of other pairs do not open (3, 7)"
+        );
+    }
+
+    /// 0x00685140: a pair with no doors registered gives none, and the walk does not take it as blocked.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_no_doors_registered_is_not_blocked() {
+        assert!(!pair_blocked(&[], 3, 7));
+        assert!(!pair_blocked(&[], 3, 3));
+    }
+
+    /// 0x0068519D/0x006851A3: an id that names no placeable now is left out; it is no door, blocking or not.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_an_id_naming_no_placeable_is_left_out() {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 90;
+        o.state.insert(ROOM_1, 3);
+        o.state.insert(ROOM_2, 7);
+        o.state.insert(crate::PLACEABLE_STATE, 2);
+        let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
+        let gone = id + 1000;
+        assert!(world.get(gone).is_none());
+        let doors_of = |ids: &[u32]| -> Vec<Door> {
+            ids.iter()
+                .filter_map(|&i| world.get(i))
+                .filter_map(|o| door_of(o, blocks))
+                .collect()
+        };
+        assert!(!pair_blocked(&doors_of(&[gone]), 3, 7), "only a gone id: no door");
+        assert!(
+            pair_blocked(&doors_of(&[gone, id]), 3, 7),
+            "the gone id does not count as open"
+        );
+    }
+
+    /// 0x00685170-0x006851BD: every resolved door is returned, so the pair blocks only while all of them block.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_blocks_only_while_every_door_blocks() {
+        let all_shut = [door((3, 7), true), door((3, 7), true), door((3, 7), true)];
+        assert!(pair_blocked(&all_shut, 7, 3));
+        let last_open = [door((3, 7), true), door((3, 7), true), door((3, 7), false)];
+        assert!(!pair_blocked(&last_open, 7, 3));
+        let first_open = [door((3, 7), false), door((3, 7), true)];
+        assert!(!pair_blocked(&first_open, 3, 7));
+    }
+
+    /// A door with one room unset (-1, registered at 0x00750C19) is found from either side. The exe orders the pair
+    /// unsigned (0x0068510F), so -1 is the higher room; the order only makes one key, so it is found either way round.
+    #[test]
+    fn get_doors_between_rooms_0x00685100_a_door_to_no_room_is_found_from_either_side() {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 90;
+        o.state.insert(ROOM_1, -1);
+        o.state.insert(ROOM_2, 7);
+        o.state.insert(crate::PLACEABLE_STATE, 2);
+        let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
+        let doors: Vec<Door> = door_of(world.get(id).unwrap(), blocks).into_iter().collect();
+        assert!(pair_blocked(&doors, -1, 7));
+        assert!(pair_blocked(&doors, 7, -1));
+        assert!(!pair_blocked(&doors, 7, 8));
+    }
+
     /// `CCArea::GetRoomById` (0x0067B430): an area with no room list (+0x658 null, 0x0067B43B) finds no room for any id.
     #[test]
     fn an_area_without_rooms_finds_no_room_for_any_id() {
