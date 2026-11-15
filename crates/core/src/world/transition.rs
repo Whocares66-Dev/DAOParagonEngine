@@ -1421,4 +1421,37 @@ mod area_list_step_tests {
         assert!(w.get(d).is_some(), "the other list's area stays");
         assert!(w.get(w.module()).is_some(), "the module stays");
     }
+
+    /// `CSAreaList::WriteNextAreaToSave` 0x006FA5C0: the swap's walk visits each entry of the list once (the cursor +0xC8
+    /// stepped at 0x006FA639), so every area of the list is written, none twice.
+    #[test]
+    fn csarealist_write_next_area_to_save_0x006fa5c0_writes_each_area_of_the_list_once() {
+        let (mut w, a) = campaign();
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
+        let written = crate::transition::areas_to_let_go(&w, "d");
+        assert_eq!(written, [a, b, c]);
+        let mut once = written.clone();
+        once.dedup();
+        assert_eq!(once, written);
+    }
+
+    /// 0x006FA5C3 to 0x006FA621: the walk is over this list's own entries (+0xB8 to +0xBC): an area of another list is
+    /// not written with it.
+    #[test]
+    fn csarealist_write_next_area_to_save_0x006fa5c0_writes_only_the_lists_areas() {
+        let (mut w, a) = campaign();
+        let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
+        assert_eq!(w.get(d).unwrap().list, "m");
+        let written = crate::transition::areas_to_let_go(&w, "d");
+        assert_eq!(written, [a]);
+        assert!(!written.contains(&d));
+    }
+
+    /// 0x006FA5EF: a list with no entry writes nothing: with no area the hero is in and no list known, none is written.
+    #[test]
+    fn csarealist_write_next_area_to_save_0x006fa5c0_an_empty_list_writes_nothing() {
+        let w = World::default();
+        assert!(crate::transition::areas_to_let_go(&w, "d").is_empty());
+    }
 }
