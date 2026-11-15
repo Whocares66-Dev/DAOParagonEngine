@@ -4022,6 +4022,21 @@ pub(crate) mod tests {
         );
     }
 
+    /// `CCArea::GetGridHeightAt` (0x0073DE20) through `GetCellHeight` (0x00A473A0): past the far edge `CellHeight`
+    /// (0x00A492D0) answers 0, not the last cell's height (only the near side clamps). A grid of no rows or columns answers 0
+    /// everywhere (0x00A473BB, 0x00A473C1).
+    #[test]
+    fn get_grid_height_at_0x0073de20_answers_0_past_the_far_edge_and_on_an_empty_grid() {
+        let g = placed_counted();
+        assert_eq!(g.grid_height_at(Vec2::new(101.3, 10.0)), 3.0, "the last column");
+        assert_eq!(g.grid_height_at(Vec2::new(101.4, 10.0)), 0.0, "past the last column");
+        assert_eq!(g.grid_height_at(Vec2::new(100.0, 10.9)), 0.0, "past the last row");
+        for (rows, columns) in [(0, 2), (2, 0)] {
+            let empty = heighted(rows, columns, vec![16; 4]);
+            assert_eq!(empty.grid_height_at(Vec2::new(0.25, 0.25)), 0.0, "{rows} by {columns}");
+        }
+    }
+
     /// A 10 by 10 grid of 0.5 m cells, all kind 0 but a wall of kind 7 across column 5 from row 2 up,
     /// and one kind 7 cell a creature stands on at (2, 2).
     fn grid() -> WalkGrid {
