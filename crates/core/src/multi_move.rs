@@ -1049,12 +1049,43 @@ mod tests {
         assert_eq!(slots.primary().path, vec![Vec3::ZERO]);
     }
 
-    /// Selecting the primary leaves the alternate's in-use byte, so the alternate is still had.
+    /// `SelectPrimaryPath` (0x00A632C0, +0x10 = +0x14): with the alternate current, the primary is current after it; what
+    /// is written to the current path goes to the primary.
     #[test]
-    fn selecting_the_primary_keeps_the_alternate_had() {
-        let mut slots = PathSlots::new(vec![1]);
-        slots.create_alternate_path();
+    fn select_primary_path_0x00a632c0_makes_the_primary_current() {
+        let primary = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut slots = two_slots(primary.clone(), vec![Vec3::new(2.0, 0.0, 0.0)]);
         slots.select_primary_path();
+        assert_eq!(slots.current().path, primary);
+        slots.current().next = 0;
+        assert_eq!(slots.primary().next, 0, "the current path is the primary");
+    }
+
+    /// `SelectPrimaryPath` (0x00A632C0) writes only +0x10: the alternate (+0x18) keeps its route and next waypoint, and its
+    /// in-use byte (+0x1C) stays set, so it is still had (`HasAlternatePath` 0x007A23A0) and current again once created.
+    #[test]
+    fn select_primary_path_0x00a632c0_leaves_the_alternate_and_its_in_use_byte() {
+        let ahead = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0)];
+        let mut slots = two_slots(vec![Vec3::ZERO], ahead.clone());
+        slots.select_primary_path();
+        assert!(slots.has_alternate_path());
+        slots.create_alternate_path();
+        assert_eq!(slots.current().path, ahead);
+        assert_eq!(slots.current().next, 1);
+    }
+
+    /// `SelectPrimaryPath` (0x00A632C0) with the primary already current changes nothing, and again changes nothing.
+    #[test]
+    fn select_primary_path_0x00a632c0_with_the_primary_current_changes_nothing() {
+        let mut slots = PathSlots::new(vec![1, 2]);
+        slots.select_primary_path();
+        assert_eq!(slots.current(), &mut vec![1, 2]);
+        assert_eq!(slots.primary(), &vec![1, 2]);
+        assert!(!slots.has_alternate_path());
+        let mut slots = two_slots(vec![Vec3::ZERO], vec![Vec3::new(2.0, 0.0, 0.0)]);
+        slots.select_primary_path();
+        slots.select_primary_path();
+        assert_eq!(slots.current().path, vec![Vec3::ZERO]);
         assert!(slots.has_alternate_path());
     }
 
