@@ -741,4 +741,84 @@ mod tests {
         let flags: Vec<_> = c.groups.iter().flat_map(|g| &g.entries).map(|e| e.updated).collect();
         assert_eq!(flags, [true, false, false, true]);
     }
+
+    /// Every entry's Updated, group by group.
+    fn entry_flags(c: &Codex) -> Vec<Vec<bool>> {
+        c.groups
+            .iter()
+            .map(|g| g.entries.iter().map(|e| e.updated).collect())
+            .collect()
+    }
+
+    /// The entry read is no longer Updated (0x006EEAF1).
+    #[test]
+    fn mark_read_clears_the_entry() {
+        let mut c = journal_of(&[&[true, true]]);
+        c.handle_message_mark_codex_as_read_message("cod_1");
+        assert!(!c.groups[0].entries[1].updated);
+    }
+
+    /// The loop leaves at the first group holding the resref (0x006EEAC4): the same resref in a later group stays Updated.
+    #[test]
+    fn mark_read_clears_only_the_first_group_holding_it() {
+        // Both groups' first entry is cod_0.
+        let mut c = journal_of(&[&[false, true], &[true]]);
+        c.handle_message_mark_codex_as_read_message("cod_0");
+        assert_eq!(entry_flags(&c), [vec![false, true], vec![true]]);
+        assert!(c.groups[1].updated && c.updated);
+    }
+
+    /// Within a group FindEntry gives the first match (0x006EC827): a second entry of that resref stays Updated.
+    #[test]
+    fn mark_read_clears_only_the_first_entry_of_that_resref() {
+        let mut c = journal_of(&[&[true, true]]);
+        c.groups[0].entries[1].resref = "cod_0".to_owned();
+        c.handle_message_mark_codex_as_read_message("cod_0");
+        assert_eq!(entry_flags(&c), [vec![false, true]]);
+        assert!(c.groups[0].updated);
+    }
+
+    /// The resref is matched exactly (0x004C0DE0): another case finds nothing.
+    #[test]
+    fn mark_read_matches_the_resref_exactly() {
+        let mut c = journal_of(&[&[true]]);
+        c.handle_message_mark_codex_as_read_message("COD_0");
+        assert!(c.groups[0].entries[0].updated && c.groups[0].updated && c.updated);
+    }
+
+    /// No other entry is written (0x006EEAF1 the only entry store).
+    #[test]
+    fn mark_read_leaves_every_other_entry() {
+        let mut c = journal_of(&[&[true, false, true], &[false, true]]);
+        c.handle_message_mark_codex_as_read_message("cod_2");
+        assert_eq!(entry_flags(&c), [vec![true, false, false], vec![false, true]]);
+    }
+
+    /// The refresh after the clear (0x006EEB00): a group whose only Updated entry was read stops being Updated, one with another
+    /// stays, and the journal follows its groups.
+    #[test]
+    fn mark_read_refreshes_the_groups_and_the_journal() {
+        let mut c = journal_of(&[&[true, true], &[false]]);
+        c.handle_message_mark_codex_as_read_message("cod_0");
+        assert!(c.groups[0].updated && c.updated);
+        c.handle_message_mark_codex_as_read_message("cod_1");
+        assert!(!c.groups[0].updated && !c.updated);
+    }
+
+    /// Not found, nothing is cleared but the refresh still runs (0x006EEAD7; 0x006EEAFE with no groups): stale flags are
+    /// recomputed.
+    #[test]
+    fn mark_read_of_a_missing_entry_still_refreshes() {
+        let mut c = journal_of(&[&[true], &[false]]);
+        c.groups[0].updated = false;
+        c.groups[1].updated = true;
+        c.updated = false;
+        c.handle_message_mark_codex_as_read_message("cod_9");
+        assert_eq!(entry_flags(&c), [vec![true], vec![false]]);
+        assert!(c.groups[0].updated && !c.groups[1].updated && c.updated);
+
+        let mut empty = journal_of(&[]);
+        empty.handle_message_mark_codex_as_read_message("cod_0");
+        assert!(!empty.updated);
+    }
 }

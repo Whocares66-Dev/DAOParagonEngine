@@ -657,6 +657,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065A590,ScriptCommand::GETCREATURERACIALTYPE,changed,False,,b10-1114-221807-44076,0.42,1.5
 0x0065A600,ScriptCommand::SETCREATURERACIALTYPE,changed,False,,b10-1114-221807-44076,0.73,1.8
 0x0065B920,ScriptCommand::GETGROUPHOSTILITY,changed,False,,b10-1114-221807-44076,0.62,1.6
+0x0065B9A0,ScriptCommand::SETGROUPHOSTILITY,changed,False,,b11-1114-224756-44076,0.75,2.7
+0x0065BAA0,ScriptCommand::GETGROUPID,changed,True,,b11-1114-224756-44076,1.45,3.4
+0x0065BB00,ScriptCommand::SETGROUPID,changed,True,,b11-1114-224756-44076,1.42,3.3
+0x0065BB70,ScriptCommand::SETREACTIONOVERRIDE,changed,True,,b11-1114-224756-44076,1.5,3.0
+0x0065BBE0,ScriptCommand::RESETREACTION,changed,False,,b11-1114-224756-44076,0.39,1.1
 0x0065C760,CGameEffect::Prepare,changed,True,,b6-1114-153311-32464,2.03,5.3
 0x00665030,ScriptCommand::REVEALCURRENTMAP,changed,True,True,b5-1112-204331-10424,3.34,5.1
 0x00665060,ScriptCommand::WORLDMAPSTARTTRAVELLING,changed,True,False,b2-1112-214109-10424,5.43,9.1
@@ -1136,7 +1141,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006EBBF0,Journal::IsInCompletedPlots,changed,True,True,b3-1114-110546-26000,1.12,3.4
 0x006EC420,PlotGroup::PlotGroup,changed,False,,b7-1114-160827-32464,0.32,1.0
 0x006EC7D0,CodexGroup::FindEntry,same,False,,by-hand-1114,0.0,0.0
+0x006EC880,CodexGroup::RefreshUpdated,changed,False,,b6-1114-225747-44076,0.28,1.2
+0x006EC900,CodexGroup::ClearUpdated,changed,False,,b6-1114-225747-44076,0.14,0.7
+0x006ED620,Journal::HandleMessage_MarkAllCodexAsReadMessage,changed,False,,b6-1114-225747-44076,0.22,0.9
+0x006ED6C0,Journal::RefreshCodexUpdated,changed,False,,b6-1114-225747-44076,0.17,0.6
 0x006ED770,Journal::WriteToSave,changed,True,,b3-1114-144947-32464,3.32,5.4
+0x006EEA50,Journal::HandleMessage_MarkCodexAsReadMessage,changed,False,,b6-1114-225747-44076,0.28,1.1
 0x006EF5E0,Journal::RemovePlot,changed,False,,b10-1114-210958-44076,0.51,1.1
 0x006F1CF0,Journal::AddEntry,same,False,,by-hand-1114,0.0,0.0
 0x006F1DF0,Journal::AddPlotGroup,changed,False,,b7-1114-160827-32464,0.29,1.0
@@ -1478,7 +1488,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0075CE00,PlotManager::WriteToSave,changed,False,,b7-1114-164754-32464,0.61,1.6
 0x0075DB80,PlotManager::LoadPlotResources,changed,True,,b7-1114-164754-32464,3.58,6.7
 0x0075E850,PlotManager::FindPlot,changed,True,False,b4-1112-231042-10424,4.02,10.5
+0x0075EA60,PlotManager::GetPlotFlag,changed,False,,b12-1114-223607-44076,3.74,2.9
 0x0075ED50,PlotManager::GetPlotName,same,False,,by-hand-1114,0.0,0.0
+0x0075EE60,PlotManager::GetRootPlotName,changed,False,,b12-1114-223607-44076,3.32,1.8
+0x0075F160,PlotManager::GetRootPlotResRef,changed,False,,b12-1114-223607-44076,3.15,1.5
+0x0075F640,PlotManager::HasFlag,changed,False,,b12-1114-223607-44076,3.06,2.0
+0x0075F7E0,PlotManager::SetPlotFlag,changed,True,,b12-1114-223607-44076,6.99,11.8
 0x00760460,PartyFollow::SetCatchUp,changed,True,False,b3-1112-220545-10424,2.87,8.4
 0x00760520,PartyFollow::GetSlotLength,changed,True,True,b3-1112-220545-10424,0.82,3.1
 0x007605B0,PartyFollow::SlotLocation,changed,True,,b8-1114-142044-32464,5.91,10.3
