@@ -457,14 +457,16 @@ pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3
 fn miss_way(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
     let d = a - p;
     let dn = d.normalized();
-    let across = (-dn).cross(Vec3::Z).normalized();
-    // About dn by +angle: across stays at right angles to dn, so the turn is cos t across + sin t (dn x across).
-    let turned = dn.cross(across);
-    let angle = crate::math::angle::degrees_to_radians(angle_degrees);
-    let (sin, cos) = angle.sin_cos();
+    let back = -dn;
+    let across = back.cross(Vec3::Z).normalized();
+    // About -dn by -angle, the degrees negated before they are made radians (the `NEG` at 0x007E77D1, the `FMUL` at
+    // 0x007E77DF), by the exe's own two calls (0x007E77F1, 0x007E780B).
+    let turn = Quat::from_axis_angle(back, crate::math::angle::degrees_to_radians(-angle_degrees));
+    let offset = turn.rotate(across);
     let length = d.length();
     let size = (unit * (length / MISS_SCATTER_SPAN).min(1.0)).max(MISS_SCATTER_LEAST);
-    let aim = a + (across * cos + turned * sin) * size;
+    // The offset is added to the aim before the place is taken off (`ADDPS` 0x007E7934, `SUBPS` 0x007E7939).
+    let aim = offset * size + a;
     (aim - p).normalized()
 }
 
