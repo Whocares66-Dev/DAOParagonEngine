@@ -1376,7 +1376,8 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     };
     // The signed angle as `SignedAngleBetween` answers it (0x006713F0), from -180 to 180, added to each end as a float
     // (0x00671406, 0x0067141C) before the ring wraps the sums: not [`ring_facing`]'s 0 to 360, which would put a sum the
-    // exe has at 0 on the closed range's 360 (an owner facing -90 asked for 90 to 450 is 0 to 360, the whole ring).
+    // exe has at 0 on the closed range's 360 (an arc from a negative facing's own negation to a turn past it is 0 to
+    // 360, the whole ring, not 360 to 360, nobody).
     let face = o.orientation.signed_angle_between(Vec3::Y);
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = arc_length(start, end);
@@ -7289,9 +7290,11 @@ mod tests {
         assert_eq!(creatures_in_ring(&w, owner, -90.0, -81.0, false, 0), [north]);
     }
 
-    /// 0x006713F0 then 0x00671406, 0x0067141C: the angle added is `SignedAngleBetween`'s own, -90 for an owner facing -X,
-    /// not one brought into 0 to 360, and the ring wraps the sums after (`WrapAngle` 0x007CAD20, closed at 360). So 90 to
-    /// 450 is 0 to 360, the whole ring from place 0, and -270 to 90 is 0 to 0, no place.
+    /// 0x006713F0 then 0x00671406, 0x0067141C: the angle added is `SignedAngleBetween`'s own, negative for an owner
+    /// facing -X (near -90, not -90 itself: the exe's degrees per radian, 0x00AF0E50, is not exact), not one brought into
+    /// 0 to 360, and the ring wraps the sums after (`WrapAngle` 0x007CAD20, closed at 360). An arc from the angle's
+    /// negation starts on exactly 0, and one to 360 less the angle ends on exactly 360 (the float sum's error is at most
+    /// half a step there): 0 to 360, the whole ring from place 0. The ends are taken from the angle so the sums are exact.
     #[test]
     fn get_creatures_in_melee_ring_0x006712f0_adds_the_signed_angle_before_the_ring_wraps() {
         use Value::{Float as F, Int as I, Object as O};
@@ -7302,11 +7305,13 @@ mod tests {
         );
         let owner = ring_owner(&mut w, area, 0, &[&[(0, first), (20, half)]]);
         w.get_mut(owner).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
-        let whole = run_in_melee_ring(&mut w, owner, &[O(owner), F(90.0), F(450.0), I(0)]).unwrap();
+        let face = Vec3::new(-1.0, 0.0, 0.0).signed_angle_between(Vec3::Y);
+        assert!(face < 0.0, "{face}");
+        let (start, end) = (-face, 360.0 - face);
+        assert_eq!((start + face, end + face), (0.0, FULL_TURN));
+        let whole = run_in_melee_ring(&mut w, owner, &[O(owner), F(start), F(end), I(0)]).unwrap();
         assert_eq!(pushed_ids(&whole), [first, half]);
-        let none = run_in_melee_ring(&mut w, owner, &[O(owner), F(-270.0), F(90.0), I(0)]).unwrap();
-        assert!(pushed_ids(&none).is_empty());
-        assert_eq!(creatures_in_ring(&w, owner, 90.0, 450.0, false, 0), [first, half]);
+        assert_eq!(creatures_in_ring(&w, owner, start, end, false, 0), [first, half]);
     }
 
     /// 0x007CC6F9 (`JNC`, unsigned) through the command: a ring past the owner's count, or a negative one, finds nobody,
