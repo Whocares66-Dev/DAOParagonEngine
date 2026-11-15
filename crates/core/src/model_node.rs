@@ -134,17 +134,31 @@ pub fn lod_of_band(band: Option<i32>) -> usize {
 pub const CLONE_UNAVAILABLE_LEVELS: u8 = 0xE;
 
 /// The level of detail a band draws with a holder's unavailable levels (`mask`, holder +0x15C, set by `SetUnavailableLevels`):
-/// the first level of the band's row not unavailable. Level 1 is always unavailable (0x00A5CB10's `| 2`).
+/// [`lod_level_from_band`]'s level, drawn at level 0 where that is -1 (no band and no level of band 0's row free).
 pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
-    let unavailable: u8 = level_bit(1) | mask;
-    let row = band
+    lod_level_from_band(band, mask).unwrap_or(0)
+}
+
+/// `AnimBase::LodLevelFromBand` (slot 0x44, 0x00A5D5D0): the level a model holder takes for a band with its unavailable
+/// levels (`mask`, holder +0x15C). The levels are read with level 1 always set (`AnimBase::UnavailableLevels` 0x00A5CB10 at
+/// 0x00A5D5D5, [`crate::LEVEL_1_UNAVAILABLE`]); the band's row of g_modelLodOrder is `LodManager::LevelOrderRow`'s
+/// (0x00617020), no band (-1) taking band 0's row (0x00617024); the first level of the row not unavailable is taken
+/// (0x00A5D5F0-0x00A5D608), and with none free the band itself (EBP kept, 0x00A5D606). None is the level -1: no band
+/// with no level of its row free. Whether the level differs from the one held, and the reload it then makes (0x00A5D60A-
+/// 0x00A5D621), are the holder's ([`crate::party::set_band`]).
+///
+/// Left: a band past 3, which `LevelOrderRow` reads past the table with (0x0061702B): the band pass hands 0 to 3
+/// ([`crate::party::band_of`]), a deactivation 3 (`party::DEACTIVATED_BAND`, 0x00698DE9) and `RestoreLodState` a kept
+/// level, 0 to 3 or -1 ([`crate::World::restore_lod_state`]).
+pub fn lod_level_from_band(band: Option<i32>, mask: u8) -> Option<usize> {
+    let unavailable = crate::LEVEL_1_UNAVAILABLE | mask;
+    let band = band
         .and_then(|b| usize::try_from(b).ok())
-        .filter(|&b| b < 4)
-        .unwrap_or(0);
-    MODEL_LOD_ORDER[row]
+        .filter(|&b| b < MODEL_LOD_ORDER.len());
+    MODEL_LOD_ORDER[band.unwrap_or(0)]
         .into_iter()
         .find(|&lod| unavailable & level_bit(lod) == 0)
-        .unwrap_or(row)
+        .or(band)
 }
 
 #[cfg(test)]
@@ -447,6 +461,51 @@ mod tests {
         let only_2 = crate::forced_unavailable_levels(LOD_2);
         for band in BANDS {
             assert_eq!(lod_of_band_unavailable(Some(band), only_2), LOD_2 as usize);
+        }
+    }
+
+    /// The row is walked in g_modelLodOrder's order (0x00A5D5F0-0x00A5D608), passing over each unavailable level and
+    /// always over level 1 (0x00A5CB10 at 0x00A5D5D5): band 3's row 3, 2, 1, 0 without 3 is 2, without 3 and 2 is 0; band
+    /// 2's row 2, 1, 0, 3 without 2 is 0; band 0's row without 0 is 2; band 1 is 0 with nothing else unavailable.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_takes_the_rows_first_free_level() {
+        assert_eq!(lod_level_from_band(Some(0), 0), Some(0));
+        assert_eq!(lod_level_from_band(Some(1), 0), Some(0));
+        assert_eq!(lod_level_from_band(Some(2), 0), Some(2));
+        assert_eq!(lod_level_from_band(Some(3), 0), Some(3));
+        assert_eq!(lod_level_from_band(Some(3), level_bit(3)), Some(2));
+        assert_eq!(lod_level_from_band(Some(3), level_bit(3) | level_bit(2)), Some(0));
+        assert_eq!(lod_level_from_band(Some(2), level_bit(2)), Some(0));
+        assert_eq!(lod_level_from_band(Some(0), level_bit(0)), Some(2));
+        // Level 1 already in the mask changes nothing: it is unavailable either way.
+        assert_eq!(lod_level_from_band(Some(1), crate::LEVEL_1_UNAVAILABLE), Some(0));
+    }
+
+    /// No level of the row free: the loop runs out (0x00A5D601-0x00A5D606) and the band itself is the level, level 1 too.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_no_level_free_keeps_the_band() {
+        for band in 0..4 {
+            assert_eq!(
+                lod_level_from_band(Some(band), crate::MODEL_LEVELS),
+                Some(band as usize)
+            );
+        }
+    }
+
+    /// No band (-1) reads band 0's row (`LevelOrderRow` 0x00617024): band 0's first free level, and with none free the band
+    /// -1 itself (None), which is drawn at level 0.
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_no_band_reads_band_0s_row() {
+        for band in [None, Some(-1)] {
+            assert_eq!(lod_level_from_band(band, 0), Some(0), "{band:?}");
+            assert_eq!(lod_level_from_band(band, level_bit(0)), Some(2), "{band:?}");
+            assert_eq!(
+                lod_level_from_band(band, crate::forced_unavailable_levels(3)),
+                Some(3),
+                "{band:?}"
+            );
+            assert_eq!(lod_level_from_band(band, crate::MODEL_LEVELS), None, "{band:?}");
+            assert_eq!(lod_of_band_unavailable(band, crate::MODEL_LEVELS), 0, "{band:?}");
         }
     }
 }

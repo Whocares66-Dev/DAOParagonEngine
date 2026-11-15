@@ -4735,6 +4735,20 @@ mod lod_state_tests {
         assert_eq!(w.get(c).unwrap().saved_unavailable_levels, 0);
     }
 
+    /// A kept -1 (+0x428 as constructed, 0x006999A5) is handed to slot 0x144 as the band -1, which the model's choice reads
+    /// as band 0's row (`LevelOrderRow` 0x00617024, in `LodLevelFromBand` 0x00A5D5D0): with the restored levels leaving
+    /// level 0 free, the creature draws level 0 and its AI level is chosen on it (base 2, +2).
+    #[test]
+    fn restore_lod_state_0x006952c0_a_kept_minus_1_draws_band_0s_level() {
+        let mut w = World::default();
+        let c = modelled_creature(&mut w, 3);
+        crate::party::set_band(&mut w, c, Some(3));
+        assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
+        w.restore_lod_state(c);
+        assert_eq!(crate::party::band(&w, c), Some(0));
+        assert_eq!(crate::party::ai_level(&w, c), 4);
+    }
+
     /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
     #[test]
     fn restore_lod_state_0x006952c0_is_run_by_the_release() {

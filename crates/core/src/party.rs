@@ -971,10 +971,10 @@ pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
 /// (holder slot 0x60, `GetAnimation` 0x0069A000) is handed the band through its slot 0x44 (`AnimBase::LodLevelFromBand`
 /// 0x00A5D5D0, CALL at 0x00695E53), which stores at +0x150 not the band but the level it draws: the first of the band's row
 /// of g_modelLodOrder that the object's unavailable levels leave free
-/// ([`crate::model_node::lod_of_band_unavailable`]), and answers whether that level is another than the one held
+/// ([`crate::model_node::lod_level_from_band`]), and answers whether that level is another than the one held
 /// (0x00A5D60A). Only then does the creature run `UpdateAILevel` (0x0069F1AC). So a band whose level is the one held, as
-/// any band of a cut actor pinned to one level, changes nothing. None for no band (no model: the answer 0 at 0x00695E2B,
-/// nothing stored).
+/// any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept [`crate::world::NO_MODEL_LEVEL`]
+/// handed back by [`World::restore_lod_state`]): band 0's row, and the level -1, none stored, where no level of it is free.
 ///
 /// Left: the band replaced by 0 while `EclipseGame` +0x258 is set (0x00695E0C-0x00695E14). That byte is cleared by the
 /// constructor (0x0040DF06) and set only by `EclipseGame::ProcessCommandLineOption` (0x00404B10, at 0x00404E25) in its
@@ -987,7 +987,7 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
     }
     let Some(c) = world.get_mut(o) else { return };
     // The level the model takes for the band (CALL 0x00A5CB10 at 0x00A5D5D5, the row walked at 0x00A5D5F0).
-    let level = band.map(|b| crate::model_node::lod_of_band_unavailable(Some(b), c.unavailable_levels) as i32);
+    let level = crate::model_node::lod_level_from_band(band, c.unavailable_levels).map(|l| l as i32);
     if c.state.get(AI_BAND).copied() == level {
         return;
     }
@@ -6910,13 +6910,17 @@ mod tests {
         w.add(ObjectType::Creature, "banded", "", here, Vec3::ZERO)
     }
 
-    /// Fixture: a creature of the hero's area, alive or dead, in combat (base 2) or not (base 1), handed `band`.
+    /// Fixture: a creature of the hero's area, alive or dead, in combat (base 2) or not (base 1), drawn at `band`'s level:
+    /// None is the level -1, which the model holds for no band with no level free (0x00A5D5D0).
     fn adjusted(dead: bool, in_combat: bool, band: Option<i32>) -> i32 {
         let mut w = World::default();
         let c = banded_creature(&mut w);
         w.set_dead_for_test(c, dead);
         if in_combat {
             w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        }
+        if band.is_none() {
+            w.get_mut(c).unwrap().unavailable_levels = crate::MODEL_LEVELS;
         }
         set_band(&mut w, c, band);
         chosen_ai_level(&w, c)
@@ -7037,14 +7041,36 @@ mod tests {
         }
     }
 
-    /// No model: the answer 0 and nothing stored (0x00695E2B), so no UpdateAILevel either.
+    /// No band (-1) is band 0's row (`LodManager::LevelOrderRow` 0x00617024): the model takes band 0's first free level and,
+    /// that being another than the one held, the creature runs UpdateAILevel with its bonus (0x00A5D628).
     #[test]
-    fn set_model_lod_level_0x00695e00_no_model_stores_nothing() {
+    fn lod_level_from_band_0x00a5d5d0_no_band_stores_band_0s_level() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        w.get_mut(c).unwrap().area = OTHER_AREA;
+        set_band(&mut w, c, None);
+        assert_eq!(band(&w, c), Some(0));
+        assert_eq!(ai_level(&w, c), 3);
+        let pinned = banded_creature(&mut w);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::forced_unavailable_levels(3);
+        set_band(&mut w, pinned, None);
+        assert_eq!(band(&w, pinned), Some(3));
+        assert_eq!(ai_level(&w, pinned), 1);
+    }
+
+    /// No band with every level unavailable keeps the band -1 as the level (0x00A5D606): another than a level held, so it
+    /// is stored and UpdateAILevel runs with no bonus; the same -1 again is the level held and changes nothing (0x00A5D630).
+    #[test]
+    fn lod_level_from_band_0x00a5d5d0_no_band_with_no_level_free_is_level_minus_1() {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        set_band(&mut w, c, Some(0));
+        assert_eq!(ai_level(&w, c), 3);
+        w.get_mut(c).unwrap().unavailable_levels = crate::MODEL_LEVELS;
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), None);
+        assert_eq!(ai_level(&w, c), 1);
+        w.get_mut(c).unwrap().area = OTHER_AREA;
+        set_band(&mut w, c, None);
         assert_eq!(ai_level(&w, c), 1);
     }
 
