@@ -824,33 +824,151 @@ fn constructors_as_the_exe_fills_them() {
     assert_eq!(command(&w, &talk).kind, START_CONVERSATION);
 }
 
+/// InteractWithObject's arguments: the creature, the target, the id, pose, loops, bPlayExit and bSkipReposition.
+fn interact_args(creature: u32, target: u32, ints: [i32; 5]) -> Vec<Value> {
+    let mut args = vec![O(creature), O(target)];
+    args.extend(ints.map(I));
+    args
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): the creature's own call (0x0065C219, `PUSH 0x1` the initiator) queues an interact
+/// (type 37, `QueueInteractCommand` 0x006A3920) at the front: object 0 the target, ints 0 to 2 the id, pose and loops as
+/// popped, flag 2 the initiator, flag 4 bPlayExit, flag 1 bSkipReposition.
 #[test]
-fn interaction_on_both_creatures_or_none() {
+fn interactwithobject_0x0065c110_queues_the_initiators_interact_in_front() {
+    use super::interact::{FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [3, 1, -1, 1, 1]),
+    );
+    let mine = w.get(c).unwrap().commands.front().cloned().unwrap();
+    assert_eq!(mine.kind, INTERACT);
+    assert_eq!((mine.objects.clone(), mine.ints.clone()), (vec![chair], vec![3, 1, -1]));
+    assert!(mine.flags[FLAG_INITIATOR] && mine.flags[FLAG_PLAY_EXIT] && mine.flags[FLAG_SKIP]);
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): a target that is a creature (`GetCreatureById` at 0x0065C229) is given its own
+/// interact (0x0065C259, `PUSH ESI` 0 the initiator): object 0 the creature, the same ints and flags 1 and 4, flag 2 clear.
+#[test]
+fn interactwithobject_0x0065c110_a_creature_target_gets_the_partners_interact() {
+    use super::interact::{FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP};
     let mut w = World::default();
     let c = creature(&mut w);
     let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    call(&mut w, c, INTERACT_WITH_OBJECT, &interact_args(c, t, [3, 1, -1, 1, 0]));
+    let theirs = w.get(t).unwrap().commands.front().cloned().unwrap();
+    assert_eq!(theirs.kind, INTERACT);
+    assert_eq!((theirs.objects.clone(), theirs.ints.clone()), (vec![c], vec![3, 1, -1]));
+    assert!(!theirs.flags[FLAG_INITIATOR]);
+    assert!(theirs.flags[FLAG_PLAY_EXIT] && !theirs.flags[FLAG_SKIP]);
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): a target that is no creature (`JZ` at 0x0065C230) is given nothing; the creature still
+/// has its own interact.
+#[test]
+fn interactwithobject_0x0065c110_a_placeable_target_gets_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
     let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-    let args = |a: u32, b: u32| [O(a), O(b), I(3), I(1), I(-1), I(1), I(0)];
-    call(&mut w, c, INTERACT_WITH_OBJECT, &args(c, t));
-    let mine = w.get(c).unwrap().commands[0].clone();
-    let theirs = w.get(t).unwrap().commands[0].clone();
-    assert_eq!(mine.ints, [3, 1, -1]);
-    assert_eq!((mine.objects[0], mine.flags[2], mine.flags[4]), (t, true, true));
-    assert_eq!((theirs.objects[0], theirs.flags[2]), (c, false));
-    // A placeable starts nothing, even with a creature as its target.
-    call(&mut w, c, INTERACT_WITH_OBJECT, &args(chair, t));
-    assert_eq!(w.get(t).unwrap().commands.len(), 1);
-    // One interacting already takes the new values with no new command.
+    call(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [3, 1, -1, 1, 0]),
+    );
+    assert!(w.get(chair).unwrap().commands.is_empty());
+    assert_eq!(w.get(c).unwrap().commands.front().map(|q| q.kind), Some(INTERACT));
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): a first object that is no creature (`GetCreatureById` 0x005D58C0 at 0x0065C1E8 null,
+/// `JZ` at 0x0065C1EF), a placeable, an id not there or OBJECT_INVALID, queues nothing for either, a creature target too.
+#[test]
+fn interactwithobject_0x0065c110_no_creature_first_queues_nothing() {
+    let mut w = World::default();
+    let t = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    for o in [chair, OBJECT_INVALID, 0x7FFF_0000] {
+        call(&mut w, t, INTERACT_WITH_OBJECT, &interact_args(o, t, [3, 1, -1, 1, 0]));
+        assert!(w.get(t).unwrap().commands.is_empty(), "object {o:#x}");
+    }
+    assert!(w.get(chair).unwrap().commands.is_empty());
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): bPlayExit and bSkipReposition are tested nonzero (`SETNZ` at 0x0065C1F5 and
+/// 0x0065C1FC): 2 and -1 set them, 0 clears them.
+#[test]
+fn interactwithobject_0x0065c110_the_flags_are_any_nonzero() {
+    use super::interact::{FLAG_PLAY_EXIT, FLAG_SKIP};
+    for (exit, skip, want) in [(2, -1, true), (0, 0, false)] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(
+            &mut w,
+            c,
+            INTERACT_WITH_OBJECT,
+            &interact_args(c, chair, [3, 1, -1, exit, skip]),
+        );
+        let mine = w.get(c).unwrap().commands.front().cloned().unwrap();
+        assert_eq!(
+            (mine.flags[FLAG_PLAY_EXIT], mine.flags[FLAG_SKIP]),
+            (want, want),
+            "{exit} {skip}"
+        );
+    }
+}
+
+/// `ForScript_InteractWithObject` (0x006A9390): a creature already interacting (current type 37, 0x006A93C2) takes the new
+/// id, pose, loops and play-exit (0x006A939F-0x006A93B7) and is queued no new command.
+#[test]
+fn interactwithobject_0x0065c110_one_interacting_takes_the_values_with_no_new_command() {
+    use super::interact::FLAG_PLAY_EXIT;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [3, 1, -1, 0, 0]),
+    );
     w.start_next(c);
     call(
         &mut w,
         c,
         INTERACT_WITH_OBJECT,
-        &[O(c), O(chair), I(9), I(2), I(4), I(0), I(0)],
+        &interact_args(c, chair, [9, 2, 4, 1, 0]),
     );
     let o = w.get(c).unwrap();
-    assert_eq!(o.commands.len(), 0);
-    assert_eq!(o.current.as_ref().unwrap().ints, [9, 2, 4]);
+    assert!(o.commands.is_empty());
+    let current = o.current.as_ref().unwrap();
+    assert_eq!(current.ints, [9, 2, 4]);
+    assert!(current.flags[FLAG_PLAY_EXIT]);
+}
+
+/// INTERACTWITHOBJECT (0x0065C110): the creature, the target, then the id, pose, loops, bPlayExit and bSkipReposition are
+/// popped in that order (0x0065C126 to 0x0065C1D0), and nothing is pushed (0x0065C25E returns 0).
+#[test]
+fn interactwithobject_0x0065c110_pops_in_order_and_pushes_nothing() {
+    use super::interact::{FLAG_PLAY_EXIT, FLAG_SKIP};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    let stack = call(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &interact_args(c, chair, [5, 6, 7, 0, 1]),
+    );
+    assert!(stack.is_empty(), "{stack:?}");
+    let mine = w.get(c).unwrap().commands.front().cloned().unwrap();
+    assert_eq!((mine.objects.clone(), mine.ints.clone()), (vec![chair], vec![5, 6, 7]));
+    assert_eq!((mine.flags[FLAG_PLAY_EXIT], mine.flags[FLAG_SKIP]), (false, true));
 }
 
 /// `QueueInteractCommand` (0x006A3920) queues through `QueueCommand` with the override -1, so commands.gda's row 37 (Interact,
