@@ -451,8 +451,8 @@ impl Functions<'_> {
         self.unapply_item_properties(creature, item);
     }
 
-    /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0): object 0 the item, int 0
-    /// the slot, int 1 bit 7 of the global inventory flags. First, as the creature's item-equipped and
+    /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0, `OnItemUnequipped`
+    /// 0x006C19F0): object 0 the item, int 0 the slot, and for EQUIP alone int 1 bit 7 of the global inventory flags. First, as the creature's item-equipped and
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
@@ -500,7 +500,13 @@ impl Functions<'_> {
         e.creator = creature;
         e.target = creature;
         e.objects = vec![item];
-        e.ints = vec![slot, i32::from(self.world.inventory_flags & EQUIP_EVENT_FLAG != 0)];
+        // EQUIP's int 1 is bit 7 of the global inventory flags (0x006C194B); UNEQUIP carries the slot alone (`OnItemUnequipped`
+        // 0x006C19F0 sets int 0 at 0x006C1B59 and no int 1).
+        e.ints = if kind == EVENT_EQUIP {
+            vec![slot, i32::from(self.world.inventory_flags & EQUIP_EVENT_FLAG != 0)]
+        } else {
+            vec![slot]
+        };
         if let Err(error) = self.run_on_object(creature, e) {
             self.log.push(format!("event {kind} of {creature}: {error}"));
         }

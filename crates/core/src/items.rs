@@ -137,8 +137,9 @@ pub(crate) const DELIVER_NOW: u32 = 0x400;
 /// 0x202 (DAOLib dev/ITEMS.md).
 pub(crate) const NO_AMMO: u32 = 0x200;
 
-/// Bit 7 of the global inventory flags, which `CCCreature::OnItemEquipped` (0x006C16E0) hands the EQUIP and UNEQUIP events as
-/// their int 1. Nothing read sets it, so it is 0 unless a host does.
+/// Bit 7 of the global inventory flags, which `CCCreature::OnItemEquipped` (0x006C16E0) hands the EQUIP event as its int 1
+/// (0x006C194B); `OnItemUnequipped` (0x006C19F0) gives UNEQUIP no int 1. The inventory screen's equip sets it
+/// ([`equip_item_gui`]).
 pub(crate) const EQUIP_EVENT_FLAG: u32 = 0x80;
 
 /// script.ldf's `GET_ITEMS_OPTION_*`.
@@ -1319,6 +1320,45 @@ mod items_tests {
         r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().made = true;
         assert!(r.with(|f| f.equip(c, arrows, 2, -1)));
         assert_eq!(r.slot(c, 2), Some(arrows));
+        assert_eq!(r.w.get(c).unwrap().locals.ints.get("kind"), None);
+    }
+
+    /// `OnItemUnequipped` (0x006C19F0, 0x006C1B2D-0x006C1B7D): UNEQUIP (12) delivered at once to the creature, its creator the
+    /// creature, object 0 the item and int 0 the slot; no int 1 is set, so the flags' bit 7 does not reach it and the
+    /// script reads 0 there.
+    #[test]
+    fn on_item_unequipped_0x006c19f0_delivers_unequip_with_the_slot_alone() {
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        let int = |r: &Rig, name: &str| r.w.get(c).unwrap().locals.ints.get(name).copied();
+        let object = |r: &Rig, name: &str| r.w.get(c).unwrap().locals.objects.get(name).copied();
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 1));
+        r.w.inventory_flags |= EQUIP_EVENT_FLAG;
+        assert!(r.unequip(c, sword));
+        assert_eq!(int(&r, "kind"), Some(super::EVENT_UNEQUIP));
+        assert_eq!((int(&r, "int0"), int(&r, "int1")), (Some(1), Some(0)));
+        assert_eq!(object(&r, "object0"), Some(sword));
+        assert_eq!(object(&r, "creator"), Some(c));
+    }
+
+    /// 0x006C1ADE: a creature with event 12 switched off hears no UNEQUIP; 0x006C1AF2: made ammunition raises none.
+    #[test]
+    fn on_item_unequipped_0x006c19f0_raises_no_unequip_switched_off_or_for_made_ammunition() {
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 0));
+        r.w.set_event_enabled(c, super::EVENT_UNEQUIP, false);
+        assert!(r.unequip(c, sword));
+        assert_eq!(r.w.get(c).unwrap().locals.ints.get("kind"), Some(&EVENT_EQUIP));
+
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        let arrows = r.item(ARROWS);
+        r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().made = true;
+        assert!(r.with(|f| f.equip(c, arrows, 2, -1)));
+        assert!(r.with(|f| f.unequip(c, arrows)));
         assert_eq!(r.w.get(c).unwrap().locals.ints.get("kind"), None);
     }
 

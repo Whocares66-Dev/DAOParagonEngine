@@ -2940,6 +2940,55 @@ fn on_item_equipped_0x006c16e0_a_stealthed_party_members_hand_item_gets_the_stea
     assert!(!abilities(f.world, theirs).contains(&STEALTH_ABILITY));
 }
 
+/// `OnItemUnequipped` (0x006C19F0): the item's stats come off its wearer (`ApplyItemStats` with scale -1, 0x006C1A5D): the
+/// kite shield's defense goes back to 0.
+#[test]
+fn on_item_unequipped_0x006c19f0_takes_the_items_stats_off() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, KITE_SHIELD);
+    w.get_mut(shield).unwrap().item.as_mut().unwrap().material = 60;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert_eq!(defense(f.world), 5.0);
+    assert!(f.unequip(c, shield));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
+    assert_eq!(defense(f.world), 0.0);
+}
+
+/// 0x006C1A6F-0x006C1A84: the appearance slot is cleared (`ClearInventorySlot` 0x007489C0) unless the creature is dead with a
+/// body bag holding loot (`HasLootableBodyBag` 0x006AB100), whose slot keeps the item's look.
+#[test]
+fn on_item_unequipped_0x006c19f0_clears_the_appearance_slot_unless_a_lootable_corpse() {
+    use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let look = |w: &World| {
+        w.get(c)
+            .unwrap()
+            .creature
+            .slot_looks
+            .get_slot_base_item(slot_of_inventory_slot(SLOT_MAIN))
+    };
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert!(f.unequip(c, sword));
+    assert_eq!(look(f.world), NO_BASE_ITEM);
+    // Dead, with an item in its bag: the slot keeps the sword's look.
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    f.world.set_dead_for_test(c, true);
+    f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+    let loot = made(f.world, LONGSWORD);
+    f.put_in(bag, loot);
+    assert!(f.unequip(c, sword));
+    assert_eq!(look(f.world), LONGSWORD as u16);
+}
+
 #[test]
 fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack() {
     // 0x007977D0 phase 2: `CCCreature::Equip` answering 0 (CALL 0x007979C5, the zero test) sends the item to the backpack
