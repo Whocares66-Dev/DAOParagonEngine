@@ -535,6 +535,8 @@ impl SaveView {
 
     /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
     /// only the looks are taken, whether the saves are listed again): creation's ImportHero and UpdateHeroAppearance.
+    /// - ImportItemIssues (+0x170) is cleared first, whatever follows (`MOV byte ptr [EAX], 0x0` at 0x006D1863 and the
+    ///   attribute's notice through slot +0x24 at 0x006D186D, as [`SaveView::set_flag_0x170`] does).
     /// - The hero list's entry becomes the current hero, its name and its folder (CurrentHero +0xC8, CurrentHeroDir +0xE4,
     ///   0x006D18B4 and 0x006D1903; `hero` here is the folder the list is keyed by). An index past the list reads through
     ///   the list's default pointer (0x006D1891 taken: 0x00C357C8, no entry), which nothing the movie sends reaches; the
@@ -554,6 +556,7 @@ impl SaveView {
         refresh_saves: impl FnOnce(&mut SaveView),
         import: impl FnOnce(&SaveEntry) -> Option<String>,
     ) -> bool {
+        self.set_flag_0x170(false);
         if let Some(h) = self.heroes.get(hero) {
             self.hero = h.folder.clone();
         }
@@ -2478,6 +2481,160 @@ mod tests {
             folder: folder.into(),
             ..Default::default()
         }
+    }
+
+    /// A save listed for loading from `load`.
+    fn save_at(load: &str) -> SaveEntry {
+        SaveEntry {
+            load: load.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850) clears ImportItemIssues (+0x170) first (0x006D1863, notice at 0x006D186D),
+    /// whether the call then loads nothing, fails or imports.
+    #[test]
+    fn import_hero_from_save_0x006d1850_clears_import_item_issues_first() {
+        let mut v = SaveView {
+            heroes: vec![listed("Aeducan", "Aeducan")],
+            ..Default::default()
+        };
+        v.set_flag_0x170(true);
+        assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert!(!v.import_item_issues, "cleared with nothing loaded");
+
+        v.files = vec![save_at("Aeducan/Slot_1")];
+        v.set_flag_0x170(true);
+        assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| None));
+        assert!(!v.import_item_issues, "cleared when the import fails");
+
+        v.set_flag_0x170(true);
+        assert!(v.import_hero_from_save(0, 0, false, |_| {}, |_| Some("Aeducan".into())));
+        assert!(!v.import_item_issues, "cleared when the import succeeds");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): the entry at the hero index becomes the current hero, CurrentHeroDir its folder
+    /// (+0x98, 0x006D1903) and CurrentHero its Name (+0x70, 0x006D18B4), even when the load that follows fails.
+    #[test]
+    fn import_hero_from_save_0x006d1850_makes_the_chosen_hero_current() {
+        let mut v = SaveView {
+            hero: "Aeducan".into(),
+            heroes: vec![
+                listed("Aeducan", "Aeducan"),
+                listed("Lyna: the Dalish", "Lyna_ the Dalish"),
+            ],
+            files: vec![save_at("Lyna_ the Dalish/Slot_1")],
+            ..Default::default()
+        };
+        assert!(!v.import_hero_from_save(1, 0, false, |_| {}, |_| None));
+        assert_eq!(v.hero, "Lyna_ the Dalish", "CurrentHeroDir");
+        assert_eq!(v.current_hero(), "Lyna: the Dalish", "CurrentHero");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): with the refresh argument set (0x006D1905), `RefreshSaves` (0x006D1160, the call at
+    /// 0x006D190E) runs after the hero is chosen, so it lists the new hero's saves and the save index is read from that
+    /// list; unset, the list is not made again.
+    #[test]
+    fn import_hero_from_save_0x006d1850_lists_the_chosen_heros_saves_when_asked() {
+        let mut v = SaveView {
+            hero: "Aeducan".into(),
+            heroes: vec![listed("Aeducan", "Aeducan"), listed("Surana", "Surana")],
+            files: vec![save_at("Aeducan/Slot_1")],
+            ..Default::default()
+        };
+        let mut listed_for = None;
+        let mut asked = None;
+        assert!(v.import_hero_from_save(
+            1,
+            0,
+            true,
+            |v| {
+                listed_for = Some(v.hero.clone());
+                v.files = vec![save_at(&format!("{}/Slot_2", v.hero))];
+            },
+            |e| {
+                asked = Some(e.load.clone());
+                Some("Surana".into())
+            },
+        ));
+        assert_eq!(
+            listed_for.as_deref(),
+            Some("Surana"),
+            "the saves listed are the chosen hero's"
+        );
+        assert_eq!(
+            asked.as_deref(),
+            Some("Surana/Slot_2"),
+            "the save is read from the list made again"
+        );
+
+        let mut asked = None;
+        assert!(v.import_hero_from_save(
+            0,
+            0,
+            false,
+            |_| unreachable!("not asked to list again"),
+            |e| {
+                asked = Some(e.load.clone());
+                Some("Aeducan".into())
+            },
+        ));
+        assert_eq!(asked.as_deref(), Some("Surana/Slot_2"), "the list is left as it was");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): an empty save list (0x006D1925, 0x006D192F) or a save index at or past its length
+    /// (0x006D194E) answers false with nothing loaded; the chosen hero stays current.
+    #[test]
+    fn import_hero_from_save_0x006d1850_loads_nothing_past_the_saves() {
+        let mut v = SaveView {
+            heroes: vec![listed("Aeducan", "Aeducan"), listed("Surana", "Surana")],
+            ..Default::default()
+        };
+        assert!(!v.import_hero_from_save(1, 0, false, |_| {}, |_| unreachable!("no saves listed")));
+        assert_eq!(v.hero, "Surana");
+        v.files = vec![save_at("Surana/Slot_1"), save_at("Surana/Slot_2")];
+        assert!(!v.import_hero_from_save(1, 2, false, |_| {}, |_| unreachable!("the index is the length")));
+        assert!(!v.import_hero_from_save(1, 7, false, |_| {}, |_| unreachable!("the index is past the length")));
+        assert_eq!(v.hero, "Surana");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): the save loaded is the one at the save index (`At` at 0x006D1983 and 0x006D1991);
+    /// a failed load, parse or import (0x006D19C5, 0x006D19D0, 0x006D19EB) answers false and leaves CurrentHeroDir the
+    /// chosen hero's folder.
+    #[test]
+    fn import_hero_from_save_0x006d1850_loads_the_save_at_the_index() {
+        let mut v = SaveView {
+            heroes: vec![listed("Surana", "Surana")],
+            files: vec![save_at("Surana/Slot_1"), save_at("Surana/Slot_2")],
+            ..Default::default()
+        };
+        let mut asked = None;
+        let found = v.import_hero_from_save(
+            0,
+            1,
+            false,
+            |_| {},
+            |e| {
+                asked = Some(e.load.clone());
+                None
+            },
+        );
+        assert!(!found);
+        assert_eq!(asked.as_deref(), Some("Surana/Slot_2"));
+        assert_eq!(v.hero, "Surana", "a failed import leaves the chosen hero's folder");
+    }
+
+    /// `ImportHeroFromSave` (0x006D1850): a done import makes the folder made for the imported hero (`CreateCharacterFolder`
+    /// 0x00645FC0) CurrentHeroDir (0x006D1A2C) and answers true (0x006D1A2E).
+    #[test]
+    fn import_hero_from_save_0x006d1850_a_done_import_makes_its_folder_current() {
+        let mut v = SaveView {
+            heroes: vec![listed("Surana", "Surana")],
+            files: vec![save_at("Surana/Slot_1")],
+            ..Default::default()
+        };
+        assert!(v.import_hero_from_save(0, 0, false, |_| {}, |_| Some("Surana_1".into())));
+        assert_eq!(v.hero, "Surana_1");
     }
 
     /// `ResetForPregame` (0x006D0720) with no hero listed: CurrentHero and CurrentHeroDir are both set empty (0x006D077C,
