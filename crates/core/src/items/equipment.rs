@@ -753,16 +753,8 @@ impl Functions<'_> {
         // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
         let (main, off) = self.hands(creature);
         let record = crate::animation::trees::choose_weapon_set_record(main, off);
-        // `SetWeaponSetRecord` (0x007C3600): WS and OW are 1, DW 2, TW 3, any other 0.
-        let style = match record {
-            0 | 1 => 1,
-            3 => 2,
-            2 => 3,
-            _ => 0,
-        };
         if let Some(o) = self.world.get_mut(creature) {
-            o.state.insert(WEAPON_STYLE, style);
-            o.state.insert(WEAPON_RECORD, record);
+            crate::world::creature::set_weapon_set_record(o, record);
         }
     }
 

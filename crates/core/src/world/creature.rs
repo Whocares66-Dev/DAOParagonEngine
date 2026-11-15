@@ -170,6 +170,21 @@ pub fn weapon_style(o: &crate::world::Object) -> i32 {
 /// `RefreshWeaponStyleTrees` 0x006B8D40): -1 none (the made default), 0 OW, 1 WS, 2 TW, 3 DW. `WeaponsDrawn` asks for both hands
 /// of 1 and 3.
 pub const WEAPON_RECORD: &str = "weapon_record";
+
+/// `CCCombatData::SetWeaponSetRecord` (0x007C3600): the record's id kept as the creature's weapon-set record (+0x1C,
+/// 0x007C3611), and the weapon style made of it (+0x5C): OW (0) and WS (1) 1 (0x007C3666), DW (3) 2 (0x007C3641), TW (2)
+/// 3, any other (the none record, -1) 0 (the `SETNZ`/`SUB 1`/`AND 3` at 0x007C364E..0x007C365E). The record's tree names
+/// it copies (+0x20, +0x3C) are the id's ([`crate::animation::trees::weapon_set_trees`]).
+pub fn set_weapon_set_record(o: &mut crate::world::Object, record: i32) {
+    let style = match record {
+        0 | 1 => 1,
+        3 => 2,
+        2 => 3,
+        _ => 0,
+    };
+    o.state.insert(WEAPON_STYLE, style);
+    o.state.insert(WEAPON_RECORD, record);
+}
 /// The instance's or template's `WeaponsDrawn` (`CCCombatData` +0x0A), the state the idle re-check brings the hands back to.
 pub const TEMPLATE_DRAWN: &str = "weapons_drawn";
 
@@ -1577,6 +1592,60 @@ mod tests {
     use crate::vm::value::Value;
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
+
+    /// A creature in a new world, for `SetWeaponSetRecord`'s tests: its record and style after `record` is set.
+    fn record_and_style(record: i32) -> (Option<i32>, i32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        super::set_weapon_set_record(o, record);
+        (o.state.get(super::WEAPON_RECORD).copied(), super::weapon_style(o))
+    }
+
+    /// `SetWeaponSetRecord` (0x007C3600): the record's id is kept as the creature's weapon-set record (+0x1C, 0x007C3611),
+    /// each of OW 0, WS 1, TW 2, DW 3 and the none record -1, and a later record replaces it.
+    #[test]
+    fn set_weapon_set_record_0x007c3600_keeps_the_records_id() {
+        for record in [0, 1, 2, 3, -1] {
+            assert_eq!(record_and_style(record).0, Some(record), "{record}");
+        }
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        super::set_weapon_set_record(o, 2);
+        super::set_weapon_set_record(o, -1);
+        assert_eq!(o.state.get(super::WEAPON_RECORD), Some(&-1));
+        assert_eq!(super::weapon_style(o), 0);
+    }
+
+    /// `SetWeaponSetRecord` (0x007C3600): an OW (0) or WS (1) record sets the weapon style to 1 (the compares at 0x007C3628
+    /// and 0x007C3630 to 0x007C3666).
+    #[test]
+    fn set_weapon_set_record_0x007c3600_ow_and_ws_are_style_1() {
+        assert_eq!(record_and_style(0).1, 1);
+        assert_eq!(record_and_style(1).1, 1);
+    }
+
+    /// `SetWeaponSetRecord` (0x007C3600): a DW record (3) sets the weapon style to 2 (0x007C3638, 0x007C3641).
+    #[test]
+    fn set_weapon_set_record_0x007c3600_dw_is_style_2() {
+        assert_eq!(record_and_style(3).1, 2);
+    }
+
+    /// `SetWeaponSetRecord` (0x007C3600): a TW record (2) sets the weapon style to 3 (`(0 - 1) & 3`, 0x007C364E..0x007C365E).
+    #[test]
+    fn set_weapon_set_record_0x007c3600_tw_is_style_3() {
+        assert_eq!(record_and_style(2).1, 3);
+    }
+
+    /// `SetWeaponSetRecord` (0x007C3600): any other record, the none record -1 among them, sets the weapon style to 0
+    /// (`(1 - 1) & 3`, 0x007C364E..0x007C365E).
+    #[test]
+    fn set_weapon_set_record_0x007c3600_any_other_record_is_style_0() {
+        for record in [-1, 4, 7, 100] {
+            assert_eq!(record_and_style(record).1, 0, "{record}");
+        }
+    }
 
     /// apr_base's `HasTurnAttacks` by row: row 10 set (1), row 11 set to another non-zero value (2), row 12 cleared (0), any
     /// other row without the cell.
