@@ -5055,6 +5055,20 @@ mod camera_tests {
         assert!(near(rig.orientation, z_turn(-90.0)), "{:?}", rig.orientation);
     }
 
+    /// CameraRig::UpdateLookAt 0x006C3048..0x006C3054: the aim is taken from the rig's blended place (+0x80) as this substep's
+    /// position blend left it, not from the place the frame began at: a blend that ends past the focus turns the rig back.
+    #[test]
+    fn camera_rig_update_look_at_0x006c3010_aims_from_the_blended_place() {
+        let mut rig = Rig::default();
+        rig.place = [0.0; 4];
+        rig.set_position([20.0, 0.0, 0.0, 0.0], 0.01, 0);
+        rig.start_look_at(u32::MAX, [0.0; 4], Some([10.0, 0.0, 0.0, 0.0]));
+        rig.update_blends(0.01);
+        // From (20, 0, 0) the focus is at -x, bearing 90; from the origin it would be at +x, bearing -90.
+        assert_eq!(rig.blended, [20.0, 0.0, 0.0, 0.0]);
+        assert!(near(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
+    }
+
     /// CameraRig::Update 0x006C4C60, 0x006C4CB2: a frame of dt is 1 + trunc(dt / 0.015) substeps, so a whole multiple of 0.015 has a
     /// last one of no length (the float 0.15 is a little over the double 0.15: 11 substeps, the last of 6e-9 s).
     #[test]
