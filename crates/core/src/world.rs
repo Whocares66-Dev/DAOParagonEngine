@@ -3006,7 +3006,7 @@ impl World {
                     // The load over (the state's active byte cleared, so `IsFinished` 0x006C51E0 answers true): the controller's take,
                     // the stack first, so a conversation or a cut asked during the load follows it directly, else the base slot.
                     self.interface.loading.active = false;
-                    self.take_mode_request(); // `TakeRequest`, CALL 0x00641D89 of `SwitchMode`
+                    self.take_mode_request(true); // `TakeRequest`, CALL 0x00641D89 of `SwitchMode`
                 }
             }
             return;
@@ -3088,7 +3088,8 @@ impl World {
     /// take goes on to the next request, else to the base slot; the mode is not switched, as `AcceptData` returns false.
     pub fn refuse_conversation(&mut self) {
         if std::mem::take(&mut self.conversation_taken) {
-            self.take_mode_request();
+            // A refused `AcceptData` from the stack goes round the take again, its gate asked again (0x00640DEC to 0x00640C70).
+            self.take_mode_request(self.base_request_open());
         }
     }
 
@@ -3146,7 +3147,7 @@ impl World {
     /// on the stack by then and is the one taken (5 to 5, one event 60), with no explore between. A no-op in any other mode.
     pub fn leave_cutscene(&mut self) {
         if self.interface.game_mode == GameMode::Cutscene {
-            self.take_mode_request();
+            self.take_mode_request(true);
         }
     }
 
@@ -3170,7 +3171,7 @@ impl World {
             }
         };
         if self.interface.game_mode == GameMode::Dialog {
-            self.take_mode_request_with(&mut once);
+            self.take_mode_request_with(true, &mut once);
         }
         once(self);
     }
@@ -3183,16 +3184,38 @@ impl World {
     /// a screen's or the start menu's while interruptible, are not modelled: their gate is [`GameMode::take_request`]
     /// (0x00640CAE), which waits on [`crate::interface::Interface::set_game_mode`] filing the request instead of switching at once), and a host's load
     /// clears them.
-    fn take_mode_request(&mut self) {
-        self.take_mode_request_with(&mut |_| {});
+    ///
+    /// `base_open` is the take's gate with the stack empty ([`Self::base_request_open`]): the gate is asked again before every
+    /// request (the loop back to 0x00640C80 after a drop, and after a refused `AcceptData` from 0x00640DEC), so where only the
+    /// stack opened it (an interruptible mode, not finished) a take whose requests were all dropped ends with nothing taken
+    /// (0x00640CC1 to 0x00640D86, false at 0x00640E2B) and the base slot waits.
+    fn take_mode_request(&mut self, base_open: bool) {
+        self.take_mode_request_with(base_open, &mut |_| {});
+    }
+
+    /// Whether the take's gate is open with the stack empty (`TakeRequest` 0x00640C60, 0x00640C80..0x00640CC1 with no request
+    /// waiting): no mode, a base mode, or the mode finished. A cutscene and a conversation are finished whenever a take runs
+    /// under them, as the host's word at their end makes it (`Self::leave_cutscene`, `Self::leave_dialogue`), and a load once
+    /// its state's active byte is clear (`IsFinished` 0x006C51E0); the other modes' slots are the interface's
+    /// ([`crate::interface::Interface::takes_base_request_now`]).
+    fn base_request_open(&self) -> bool {
+        match self.interface.game_mode {
+            GameMode::Cutscene | GameMode::Dialog => true,
+            GameMode::Loading => self.interface.loading.is_finished(),
+            _ => self.interface.takes_base_request_now(),
+        }
     }
 
     /// [`Self::take_mode_request`], `leave` run inside the old mode's leave where the take switches the mode: the controller's
     /// update makes the switch (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode` at 0x00641F9A) once the mode is
     /// finished.
-    fn take_mode_request_with(&mut self, leave: &mut dyn FnMut(&mut World)) {
+    fn take_mode_request_with(&mut self, base_open: bool, leave: &mut dyn FnMut(&mut World)) {
         loop {
             let Some(request) = self.interface.mode_requests.pop_front() else {
+                // Only the stack opened the gate, and it is empty now: nothing is taken (0x00640CC1, 0x00640D86).
+                if !base_open {
+                    return;
+                }
                 let base = self.interface.base_mode;
                 // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
                 // (0x00640D45). The slot keeps its mode; its force word is zeroed once taken (0x00641EB7).
@@ -3295,7 +3318,7 @@ impl World {
     pub fn leave_movie(&mut self) {
         if self.interface.game_mode == GameMode::Movie {
             self.interface.movie.finish();
-            self.take_mode_request();
+            self.take_mode_request(true);
         }
     }
 
@@ -3550,7 +3573,7 @@ impl World {
         // The controller's update takes a waiting request first (`GameModeController::Update` 0x00641F90, the CALL to `SwitchMode`
         // 0x00641D30 at 0x00641F9A), before the world's pass.
         if self.interface.mode_request_waiting() && self.interface.takes_request_now() {
-            self.take_mode_request();
+            self.take_mode_request(self.base_request_open());
         }
         if self.held {
             let behind = elapsed - self.now;
@@ -8558,6 +8581,157 @@ mod tests {
         w.interface.tutorials.paused = true;
         assert!(w.set_paused(false));
         assert!(w.interface.tutorials.paused);
+    }
+
+    /// Every event waiting dropped, so a test sees only what comes after.
+    fn drain_events(w: &mut World) {
+        while w.next_due_to().is_some() {}
+    }
+
+    /// `GameModeController::TakeRequest` (0x00640C60), the gate at 0x00640C80..0x00640CC1: under a cutscene (no base mode,
+    /// not finished, not interruptible) a request waits across updates; under a base mode the update takes it.
+    #[test]
+    fn take_request_0x00640c60_waits_under_a_cutscene_and_takes_under_a_base_mode() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Cutscene, true);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(1.0);
+        w.tick(2.0);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert_eq!(w.interface.mode_requests.len(), 1);
+
+        let mut w = World::default();
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+    }
+
+    /// `TakeRequest` (0x00640C60) takes the oldest request on the stack (the back, 0x00640CDF, popped at 0x00640D0F) before
+    /// the base slot; the requests behind it stay.
+    #[test]
+    fn take_request_0x00640c60_takes_the_oldest_stacked_request_first() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.interface.set_game_mode(GameMode::Gui, false);
+        w.interface.set_game_mode(GameMode::Combat, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.interface.mode_requests.len(), 1);
+        assert_eq!(w.interface.mode_requests[0].mode, GameMode::Gui);
+    }
+
+    /// `TakeRequest` (0x00640C60) with the stack empty takes the base slot (+0x8C, copied at 0x00640D17), which it does not
+    /// empty: the base mode stands for the next take.
+    #[test]
+    fn take_request_0x00640c60_takes_the_base_slot_and_keeps_it() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Combat, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+        assert_eq!(w.interface.base_mode, GameMode::Combat);
+    }
+
+    /// `TakeRequest` (0x00640C60): an unforced request for the current mode is dropped (0x00640D45). From the stack the take
+    /// goes on to the next (0x00640D4C back to 0x00640C80); from the base slot it ends with nothing taken (0x00640D86).
+    #[test]
+    fn take_request_0x00640c60_drops_an_unforced_request_for_the_current_mode() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Dialog, false);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert!(w.interface.mode_requests.is_empty());
+
+        let mut w = World::default();
+        drain_events(&mut w);
+        w.interface.set_game_mode(GameMode::Explore, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(w.next_due_to().is_none(), "no switch, no event 60");
+    }
+
+    /// `TakeRequest` (0x00640C60): a forced request (+8 set) is taken even for the current mode (0x00640D3E), so the mode is
+    /// entered again and its change event raised.
+    #[test]
+    fn take_request_0x00640c60_takes_a_forced_request_for_the_current_mode() {
+        let mut w = World::default();
+        drain_events(&mut w);
+        w.interface.set_game_mode(GameMode::Explore, true);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(w.next_due_to().is_some(), "the switch's event 60");
+    }
+
+    /// `TakeRequest` (0x00640C60) asks the gate again after a drop (the loop to 0x00640C80): under a screen (interruptible,
+    /// not finished) only the stack opened it, so once its one request, for the screen itself, is dropped, the take answers
+    /// false (0x00640CC1 to 0x00640D86) and the base slot is not taken.
+    #[test]
+    fn take_request_0x00640c60_under_an_interruptible_mode_never_falls_to_the_base_slot() {
+        let mut w = World::default();
+        w.enter_gui_mode(false);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        w.interface.set_game_mode(GameMode::Gui, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Gui, "the screen stays");
+        assert!(w.interface.mode_requests.is_empty(), "the request was dropped");
+        w.tick(2.0);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+    }
+
+    /// `TakeRequest` (0x00640C60) under a finished mode: the gate stays open with the stack empty (0x00640C92), so dropping
+    /// the only stacked request falls back to the base slot.
+    #[test]
+    fn take_request_0x00640c60_under_a_finished_mode_falls_to_the_base_slot_after_a_drop() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Dialog, false);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+    }
+
+    /// `TakeRequest` (0x00640C60): a conversation refused by `AcceptData` (false at 0x00640DC4, from the stack) is not taken;
+    /// the take goes round again (0x00640DEC to 0x00640C70) to the next request, else, the mode finished, the base slot.
+    #[test]
+    fn take_request_0x00640c60_goes_on_past_a_refused_conversation() {
+        let request = || crate::interface::ConversationRequest {
+            owner: 7,
+            tag: "talker".to_owned(),
+            file: "talk".to_owned(),
+            forced: false,
+        };
+        let mut w = World::default();
+        w.switch_mode(GameMode::Cutscene, true);
+        w.ask_conversation(request());
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.leave_cutscene();
+        assert!(w.conversation.is_some(), "the conversation is the host's to start");
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        w.refuse_conversation();
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+
+        let mut w = World::default();
+        w.switch_mode(GameMode::Cutscene, true);
+        w.ask_conversation(request());
+        w.leave_cutscene();
+        w.refuse_conversation();
+        assert_eq!(w.interface.game_mode, GameMode::Explore, "the base slot");
+    }
+
+    /// `TakeRequest` (0x00640C60) hands a stacked request's data to its mode before the switch (`AcceptData`, slot 5, at
+    /// 0x00640DC4): a cut asked for during a conversation is the host's to play as the cutscene mode is entered.
+    #[test]
+    fn take_request_0x00640c60_hands_a_cut_over_with_its_request() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.load_cutscene("cut_a".to_owned(), Vec::new());
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert_eq!(w.cutscene.as_deref(), Some("cut_a"));
     }
 
     /// `HostilityRow::Load` (0x0064BD20) takes the row's group from 0x4043 (0x0064BD53) and adds every group of the list

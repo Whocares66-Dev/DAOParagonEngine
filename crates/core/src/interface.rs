@@ -671,6 +671,19 @@ impl Interface {
     /// host's (`World::mode_request_waits`), so a request waits under it until the host takes it. The party picker is finished
     /// when its +0x98 is set ([`Self::picker_finished`], `IsFinished` 0x0076AAB0).
     pub fn takes_request_now(&self) -> bool {
+        self.take_gate(!self.mode_requests.is_empty())
+    }
+
+    /// The take's gate with the stack empty (`GameModeController::TakeRequest` 0x00640C60, the gate at 0x00640C80 with
+    /// `VectorEmpty_Shift4` true at 0x00640CBA): whether the mode is taken from by its slots 10 and 11 alone (no mode, a base
+    /// mode, finished), so the base slot (+0x8C) may be taken (0x00640D17). An interruptible mode that is not finished takes
+    /// only from the stack: once that is empty the take answers false (0x00640CC1 to 0x00640D86) and the base slot waits.
+    pub fn takes_base_request_now(&self) -> bool {
+        self.take_gate(false)
+    }
+
+    /// [`GameMode::take_request`] for the current mode, with `stack_waiting` for the stack's state.
+    fn take_gate(&self, stack_waiting: bool) -> bool {
         let interruptible = match self.game_mode {
             GameMode::Gui | GameMode::Pregame => true,
             // `GameModeCharGen::IsInterruptible`: `CMP byte [ECX+0x86], AL` / `SETZ AL` at 0x00719262.
@@ -683,8 +696,7 @@ impl Interface {
             GameMode::CharGen => self.chargen.finished,    // `IsFinished` 0x00719250: MOV AL, [ECX + 0x86]
             _ => false,
         };
-        self.game_mode
-            .take_request(finished, interruptible, !self.mode_requests.is_empty())
+        self.game_mode.take_request(finished, interruptible, stack_waiting)
     }
 }
 
