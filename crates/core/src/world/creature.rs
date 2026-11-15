@@ -404,13 +404,14 @@ const CREATURE_ONLY: &[u16] = &[
     SET_CREATURE_GENDER,
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
-/// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory and 0x0065CD54
-/// GetActiveWeaponSet).
+/// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
+/// GetActiveWeaponSet and 0x00661464 GetPackage).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
     SET_COMBAT_STATE,
     GET_COMBAT_STATE,
     GET_CREATURE_TREASURE_CATEGORY,
     GET_ACTIVE_WEAPON_SET,
+    GET_PACKAGE,
 ];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
@@ -4577,6 +4578,71 @@ mod tests {
         crate::set_selection(&mut w, a, false);
         assert_eq!(is_controlled(&mut w, a), [I(1)]);
         assert_eq!(is_controlled(&mut w, b), [I(0)]);
+    }
+
+    /// `GetPackage` (0x00661430, command 317) of `o`, asked by the hero.
+    fn get_package(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::vm::commands::GET_PACKAGE, &[O(o)])
+    }
+
+    /// `GetPackage` (0x00661430): a creature answers the package it holds (+0x7E8, read at 0x00661466).
+    #[test]
+    fn getpackage_0x00661430_a_creature_answers_its_package() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("package", 7);
+        assert_eq!(get_package(&mut w, c), [I(7)]);
+        w.get_mut(c).unwrap().state.insert("package", 12);
+        assert_eq!(get_package(&mut w, c), [I(12)]);
+    }
+
+    /// `GetPackage` (0x00661430): `GetCreatureById` answers null for any other kind, and the `JZ` at 0x00661464 pushes the 0 it
+    /// starts with (0x0066143D), whatever package value the object holds.
+    #[test]
+    fn getpackage_0x00661430_answers_0_for_a_non_creature() {
+        let (mut w, area) = crate::test_support::world();
+        for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            w.get_mut(o).unwrap().state.insert("package", 7);
+            assert_eq!(get_package(&mut w, o), [I(0)], "{kind:?}");
+        }
+        w.get_mut(area).unwrap().state.insert("package", 7);
+        assert_eq!(get_package(&mut w, area), [I(0)]);
+    }
+
+    /// `GetPackage` (0x00661430): an id naming nothing (destroyed, never made, the invalid id) answers 0 (`JZ` at 0x00661464).
+    #[test]
+    fn getpackage_0x00661430_an_id_naming_nothing_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let gone = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(gone).unwrap().state.insert("package", 7);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(get_package(&mut w, o), [I(0)], "{o}");
+        }
+    }
+
+    /// `GetPackage` (0x00661430): a creature given no package answers 0.
+    #[test]
+    fn getpackage_0x00661430_a_creature_without_one_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.remove("package");
+        assert_eq!(get_package(&mut w, c), [I(0)]);
+    }
+
+    /// `GetPackage` (0x00661430) reads the package (+0x7E8), not the AI package beside it (+0x7EC, GetPackageAI 0x00661490).
+    #[test]
+    fn getpackage_0x00661430_reads_the_package_not_the_ai_package() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("package", 3);
+        w.get_mut(c).unwrap().state.insert("package_ai", 9);
+        assert_eq!(get_package(&mut w, c), [I(3)]);
+        let ai_only = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(ai_only).unwrap().state.insert("package_ai", 9);
+        assert_eq!(get_package(&mut w, ai_only), [I(0)]);
     }
 
     /// A creature holding `effects`.
