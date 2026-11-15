@@ -658,7 +658,9 @@ impl Functions<'_> {
                 // placeable); what is equipped is a separate location (+0xBE0) and stays.
                 let from = m.pop_object()?;
                 let to = m.pop_object()?;
-                if from != to {
+                // The handler (0x00666020) moves nothing unless both are item possessors (GetItemPossessorById 0x005D5C20,
+                // the JZs at 0x0066608A and 0x0066608E): an area or an item, as source or target, is left as it is.
+                if from != to && self.possessor(from) && self.possessor(to) {
                     for item in self.held(from, OPTION_BACKPACK) {
                         self.move_into(item, to);
                     }

@@ -2903,6 +2903,96 @@ fn script_command_moveitem_0x00665ef0_pushes_nothing() {
     assert!(call(&mut w, &data, from, MOVE_ITEM, &[O(from), O(to), O(sword)]).is_empty());
 }
 
+/// MoveAllItems (0x00666020) pops the source, then the target (0x00666035, 0x0066605C); ForScript_MoveAllItems is called
+/// on the target's possessor (0x00666099) with the source's id: the first's items go into the second.
+#[test]
+fn script_command_moveallitems_0x00666020_moves_the_firsts_items_into_the_second() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
+    assert_eq!(w.get(to).unwrap().inventory, [sword]);
+    assert!(w.get(from).unwrap().inventory.is_empty());
+}
+
+/// A source that holds no items (GetItemPossessorById 0x005D5C20 null, JZ at 0x0066608A): nothing moves.
+#[test]
+fn script_command_moveallitems_0x00666020_moves_nothing_from_a_source_not_a_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    for source in [area, sword, OBJECT_INVALID] {
+        call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(source), O(to)]);
+        assert!(w.get(to).unwrap().inventory.is_empty());
+    }
+    assert_eq!(w.get(from).unwrap().inventory, [sword]);
+}
+
+/// A target that holds no items (JZ at 0x0066608E), an area or an item: nothing moves, the source keeps its items.
+#[test]
+fn script_command_moveallitems_0x00666020_moves_nothing_into_a_target_not_a_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, _, sword) = two_chests(&mut w, 5);
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let other = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    w.get_mut(other).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: 2,
+        stack: 1,
+        ..ItemTemplate::default()
+    }));
+    for target in [area, other, OBJECT_INVALID] {
+        call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(target)]);
+        assert_eq!(w.get(from).unwrap().inventory, [sword]);
+        assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, from);
+    }
+    assert!(w.get(area).unwrap().inventory.is_empty());
+}
+
+/// The source's own item location (vtable +0x18, 0x007635CC) alone moves: a creature's backpack goes, what it wears stays.
+#[test]
+fn script_command_moveallitems_0x00666020_leaves_the_sources_equipment() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let worn = made(&mut w, 2);
+    let carried = made(&mut w, 2);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, worn, SLOT_MAIN, -1));
+        f.put_in(c, carried);
+    }
+    call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(c), O(chest)]);
+    assert_eq!(w.backpack(chest).to_vec(), [carried]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&worn));
+}
+
+/// No inventory flag is set around the move (no write of g_inventoryFlags in 0x00666020 or 0x00763570): a target with no
+/// room refuses the item, which stays in the source, and the flags are as they were.
+#[test]
+fn script_command_moveallitems_0x00666020_keeps_the_targets_room_test() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    w.inventory_flags = NO_ALERT;
+    call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
+    assert!(w.get(to).unwrap().inventory.is_empty());
+    assert_eq!(w.get(from).unwrap().inventory, [sword]);
+    assert_eq!(w.inventory_flags, NO_ALERT);
+}
+
+/// The handler returns 0 with nothing pushed (XOR EAX,EAX at 0x006660A9), whether it moved or not.
+#[test]
+fn script_command_moveallitems_0x00666020_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (from, to, _) = two_chests(&mut w, 5);
+    assert!(call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(OBJECT_INVALID), O(to)]).is_empty());
+    assert!(call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]).is_empty());
+}
+
 /// `CanAddChecked` (0x007611A0) answers true while the global inventory flags hold 0x100 (0x007611A0..0x007611AE), before
 /// the destination's own `CanAdd` is asked: a sword goes into a chest with no room under that flag alone.
 #[test]
