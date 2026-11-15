@@ -5757,6 +5757,106 @@ mod tests {
         assert!((kept - RIG_PITCH).abs() < 1e-3, "{kept}");
     }
 
+    /// Fixture: a camera whose focus ease (`VectorEase` at the controller's +0x130) runs from `from` over 1 s, not begun.
+    fn easing_from(from: Vec3) -> Camera {
+        Camera {
+            easing: Some((from, 0.0, 1.0)),
+            eased_at: Some(from),
+            ..Camera::default()
+        }
+    }
+
+    /// `VectorEase::Update` (0x0076F817..0x0076F844): half the length in, the place is the sine curve's midpoint, halfway
+    /// from where the ease began to the creature.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_half_the_length_is_halfway() {
+        let mut cam = easing_from(Vec3::ZERO);
+        let at = cam.step_ease(Vec3::new(4.0, 2.0, 0.0), 0.5).expect("the ease runs");
+        assert!((at - Vec3::new(2.0, 1.0, 0.0)).length() < 1e-5, "{at:?}");
+    }
+
+    /// `SineEaseVector` (0x0076EE60): the way is (1 + sin(pi s - pi/2)) / 2, so a quarter through is under 15%.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_follows_the_sine_curve() {
+        let mut cam = easing_from(Vec3::ZERO);
+        let at = cam.step_ease(Vec3::new(10.0, 0.0, 0.0), 0.25).expect("the ease runs");
+        let want = 10.0 * (1.0 - std::f32::consts::FRAC_1_SQRT_2) / 2.0;
+        assert!((at.x - want).abs() < 1e-4, "{at:?}");
+        assert!(at.x < 1.5);
+    }
+
+    /// `StepFocusEase` (0x0076FB83) writes the ease's `to` (+0x140) from the creature before each step: a creature that
+    /// moves is what the ease heads for.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_heads_for_the_creature_where_it_is_now() {
+        let mut cam = easing_from(Vec3::ZERO);
+        cam.step_ease(Vec3::new(4.0, 0.0, 0.0), 0.25);
+        let at = cam.step_ease(Vec3::new(0.0, 8.0, 0.0), 0.25).expect("the ease runs");
+        assert!((at - Vec3::new(0.0, 4.0, 0.0)).length() < 1e-5, "{at:?}");
+    }
+
+    /// `VectorEase::Update` writes only the place, the elapsed, the share and the running byte (+0x30, +0x50..+0x58):
+    /// where the ease began stays.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_keeps_where_the_ease_began() {
+        let from = Vec3::new(1.0, 2.0, 3.0);
+        let mut cam = easing_from(from);
+        cam.step_ease(Vec3::new(9.0, 9.0, 9.0), 0.3);
+        cam.step_ease(Vec3::new(5.0, 5.0, 5.0), 0.3);
+        assert_eq!(cam.easing.map(|e| e.0), Some(from));
+    }
+
+    /// `VectorEase::Update` (0x0076F84B..0x0076F85B): at or past the length the share is 1, the place is the creature's
+    /// and the running byte is cleared.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_lands_on_the_creature_and_stops() {
+        let live = Vec3::new(4.0, 2.0, 1.0);
+        for dt in [1.0, 3.0] {
+            let mut cam = easing_from(Vec3::ZERO);
+            cam.step_ease(live, dt);
+            assert_eq!(cam.easing, None, "dt {dt}");
+            assert_eq!(cam.eased_at, Some(live), "dt {dt}");
+        }
+    }
+
+    /// `UpdateFocus` (0x007712C7) reads the running byte after the step: short of the end the focus is the eased place.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_short_of_the_end_gives_the_eased_place() {
+        let mut cam = easing_from(Vec3::ZERO);
+        let at = cam.step_ease(Vec3::new(4.0, 0.0, 0.0), 0.9);
+        assert!(cam.easing.is_some());
+        assert_eq!(at, cam.eased_at);
+        assert!(at.is_some());
+    }
+
+    /// `UpdateFocus` (0x007712C7..0x007712CF): on the step that ends the ease the byte is already clear, so that frame's
+    /// focus is not the eased place.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_the_ending_step_gives_no_eased_focus() {
+        let mut cam = easing_from(Vec3::ZERO);
+        assert_eq!(cam.step_ease(Vec3::new(4.0, 0.0, 0.0), 1.0), None);
+    }
+
+    /// `VectorEase::Update`'s guard (0x0076F808..0x0076F815): an ease not running is not stepped and gives no place.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_no_ease_is_not_stepped() {
+        let mut cam = Camera::default();
+        assert_eq!(cam.step_ease(Vec3::new(4.0, 0.0, 0.0), 0.5), None);
+        assert_eq!(cam.easing, None);
+    }
+
+    /// `VectorEase::Update` (0x0076F81A..0x0076F825): the elapsed accumulates, so two half steps end the ease as one whole
+    /// one does.
+    #[test]
+    fn vector_ease_update_0x0076f7f0_steps_accumulate() {
+        let live = Vec3::new(4.0, 2.0, 0.0);
+        let mut cam = easing_from(Vec3::ZERO);
+        assert!(cam.step_ease(live, 0.5).is_some());
+        assert_eq!(cam.step_ease(live, 0.5), None);
+        assert_eq!(cam.easing, None);
+        assert_eq!(cam.eased_at, Some(live));
+    }
+
     /// Fixture: a camera at the eased zoom `zoom` with the setting `setting`, its own height 1, and, when `ramp` is given,
     /// a running height ramp whose last value is that.
     fn pivot_camera(zoom: f32, setting: f32, ramp: Option<f32>) -> Camera {
