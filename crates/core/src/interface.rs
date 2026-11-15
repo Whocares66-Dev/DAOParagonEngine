@@ -297,7 +297,7 @@ pub struct Interface {
     pub cheat_used: bool,
     pub completion: f32,
     /// The sky parameters scripts set on the controlled creature's area (`SetAtmosphere` 0x00664A10 by parameter id,
-    /// `SetAtmosphereRGB` 0x00664D60 by colour id), in the order first set; `ResetAtmosphere` (0x00664E80) empties it. The host
+    /// `SetAtmosphereRGB` 0x00664D60 by colour id, the sun's and the clouds' as the SetAtmosphere ids of their floats), in the order first set; `ResetAtmosphere` (0x00664E80) empties it. The host
     /// writes them over the area's live sky block (`Sky.h` offsets, the block's changed flag at +0x84).
     pub atmosphere: Vec<(i32, [f32; 3])>,
     /// The scoreboards the scripts fill for the host's screens: the general list (appended), the championship and the

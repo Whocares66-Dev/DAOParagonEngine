@@ -200,6 +200,19 @@ const GUIS: &[(u16, u8, &str)] = &[
 /// script.ldf's `EVENT_TYPE_TRAINING_BEGIN`.
 const TRAINING_BEGIN: i32 = 1059;
 
+/// SetAtmosphereRGB's sun colour (`SUB ECX, 0x14; JZ` at 0x00664DE5: the case at 0x00664E4C).
+pub const SUN_COLOUR: i32 = 20;
+/// SetAtmosphereRGB's cloud colour (`SUB ECX, 1; JZ` at 0x00664DEA: the case at 0x00664E25).
+pub const CLOUD_COLOUR: i32 = 21;
+/// SetAtmosphereRGB's fog colour (`SUB ECX, 2; JZ` at 0x00664DEF: the case at 0x00664DFF).
+pub const FOG_COLOUR: i32 = 23;
+/// The SetAtmosphere ids whose floats the sun colour writes: block +0x28, +0x2C, +0x30 (0x00664E50..0x00664E5E), the
+/// offsets SetAtmosphere's cases 0, 1 and 2 write (0x00664A8B, 0x00664AA3, 0x00664ABB).
+pub const SUN_COLOUR_FLOATS: [i32; 3] = [0, 1, 2];
+/// The SetAtmosphere ids whose floats the cloud colour writes: block +0x68, +0x6C, +0x70 (0x00664E29..0x00664E37), the
+/// offsets SetAtmosphere's cases 11, 12 and 13 write (0x00664B7B, 0x00664B93, 0x00664BAB).
+pub const CLOUD_COLOUR_FLOATS: [i32; 3] = [11, 12, 13];
+
 impl Functions<'_> {
     /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
     /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
@@ -286,7 +299,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): kept for the host to apply
+    /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of the
+    /// block (a colour that shares SetAtmosphere's floats is set as those ids, [`SUN_COLOUR_FLOATS`]), kept for the host to apply
     /// over the area's sky; the last value of a parameter wins. The area is `ScriptBackend::GetControlledArea` (0x0062FD10, called
     /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
     /// such creature or a creature in no area, and the handlers then do nothing.
@@ -305,9 +319,9 @@ impl Functions<'_> {
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if command == SET_ATMOSPHERE_RGB {
             // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
-            // the clouds' (21) and the fog's (23) colour on the controlled creature's area, which
-            // the atmosphere here does not take yet; any other parameter fails the script (the
-            // handler returns -640).
+            // the clouds' (21) and the fog's (23) colour on the controlled creature's area; any other
+            // parameter fails the script (the handler returns -640). A cell that is no int, then three
+            // that are no floats, fail it with -639 (0x00664D76).
             let param = m.pop_int()?;
             let mut rgb = [0.0; 3];
             for c in &mut rgb {
@@ -318,10 +332,21 @@ impl Functions<'_> {
             if area.is_none() {
                 return Ok(());
             }
-            if !matches!(param, 20 | 21 | 23) {
-                return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour"));
+            // The sun's and the clouds' colours are the three floats of the block that SetAtmosphere's ids write (the same
+            // offsets): each channel is set as that id, so either command's later write is the one the sky keeps. The fog's
+            // (+0x00..+0x08, 0x00664E03..0x00664E10) is written by no SetAtmosphere id and stays one entry.
+            let channels = match param {
+                SUN_COLOUR => SUN_COLOUR_FLOATS,
+                CLOUD_COLOUR => CLOUD_COLOUR_FLOATS,
+                FOG_COLOUR => {
+                    self.set_atmosphere(param, rgb);
+                    return Ok(());
+                }
+                _ => return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour (-640)")), // 0x00664DF4
+            };
+            for (id, value) in channels.into_iter().zip(rgb) {
+                self.set_atmosphere(id, [value, 0.0, 0.0]);
             }
-            self.set_atmosphere(param, rgb);
             return Ok(());
         }
         if command == ADD_GENERAL_SCOREBOARD_ENTRY {
@@ -1692,6 +1717,120 @@ mod atmosphere_tests {
         let hero = w.hero();
         let stack = crate::test_support::call_counted(&mut w, hero, SET_ATMOSPHERE, &[I(3), F(1.0), I(77)], 2);
         assert_eq!(stack, [I(77)]);
+    }
+
+    use super::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
+
+    /// The stored value of a sky entry, by its id.
+    fn sky(w: &World, id: i32) -> Option<[f32; 3]> {
+        w.interface.atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1)
+    }
+
+    fn rgb(w: &mut World, id: i32, [r, g, b]: [f32; 3]) -> Result<(), String> {
+        run(w, SET_ATMOSPHERE_RGB, &[I(id), F(r), F(g), F(b)])
+    }
+
+    /// SETATMOSPHERE_RGB 0x00664D60, id 20 (0x00664E4C): the three floats go to block +0x28, +0x2C and +0x30, SetAtmosphere's
+    /// ids 0, 1 and 2, in the order popped.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_sun_writes_the_floats_of_ids_0_to_2() {
+        let (mut w, _area) = world();
+        assert!(rgb(&mut w, SUN_COLOUR, [0.1, 0.2, 0.3]).is_ok());
+        assert_eq!(SUN_COLOUR_FLOATS, [0, 1, 2]);
+        assert_eq!(sky(&w, 0), Some([0.1, 0.0, 0.0]));
+        assert_eq!(sky(&w, 1), Some([0.2, 0.0, 0.0]));
+        assert_eq!(sky(&w, 2), Some([0.3, 0.0, 0.0]));
+        assert_eq!(w.interface.atmosphere.len(), 3);
+    }
+
+    /// 0x00664D60, id 21 (0x00664E25): the floats go to block +0x68, +0x6C and +0x70, SetAtmosphere's ids 11, 12 and 13.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_clouds_write_the_floats_of_ids_11_to_13() {
+        let (mut w, _area) = world();
+        assert!(rgb(&mut w, CLOUD_COLOUR, [0.4, 0.5, 0.6]).is_ok());
+        assert_eq!(CLOUD_COLOUR_FLOATS, [11, 12, 13]);
+        assert_eq!(sky(&w, 11), Some([0.4, 0.0, 0.0]));
+        assert_eq!(sky(&w, 12), Some([0.5, 0.0, 0.0]));
+        assert_eq!(sky(&w, 13), Some([0.6, 0.0, 0.0]));
+        assert_eq!(w.interface.atmosphere.len(), 3);
+    }
+
+    /// 0x00664D60 and 0x00664A10 write the same floats: the later write of either command is the value kept.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_shares_its_floats_with_set_atmosphere() {
+        let (mut w, _area) = world();
+        rgb(&mut w, SUN_COLOUR, [0.1, 0.2, 0.3]).unwrap();
+        run(&mut w, SET_ATMOSPHERE, &[I(1), F(0.9)]).unwrap();
+        assert_eq!(
+            sky(&w, 1),
+            Some([0.9, 0.0, 0.0]),
+            "SetAtmosphere after the colour changes its green"
+        );
+        run(&mut w, SET_ATMOSPHERE, &[I(12), F(0.7)]).unwrap();
+        rgb(&mut w, CLOUD_COLOUR, [0.4, 0.5, 0.6]).unwrap();
+        assert_eq!(
+            sky(&w, 12),
+            Some([0.5, 0.0, 0.0]),
+            "the colour after SetAtmosphere replaces it"
+        );
+        assert_eq!(w.interface.atmosphere.len(), 6);
+    }
+
+    /// 0x00664D60, id 23 (0x00664DFF): block +0x00..+0x08, no SetAtmosphere id's: one entry of the three floats, a later set
+    /// replacing it; a SetAtmosphere write leaves it alone.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_fog_is_its_own_three_floats() {
+        let (mut w, _area) = world();
+        assert!(rgb(&mut w, FOG_COLOUR, [0.1, 0.2, 0.3]).is_ok());
+        assert_eq!(sky(&w, FOG_COLOUR), Some([0.1, 0.2, 0.3]));
+        rgb(&mut w, FOG_COLOUR, [0.7, 0.8, 0.9]).unwrap();
+        assert_eq!(sky(&w, FOG_COLOUR), Some([0.7, 0.8, 0.9]));
+        run(&mut w, SET_ATMOSPHERE, &[I(0), F(5.0)]).unwrap();
+        assert_eq!(sky(&w, FOG_COLOUR), Some([0.7, 0.8, 0.9]));
+        assert_eq!(w.interface.atmosphere.len(), 2);
+    }
+
+    /// 0x00664D60: with an area, any id but 20, 21 and 23 returns -640 (0x00664DF4) and sets nothing.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_any_other_id_fails_and_sets_nothing() {
+        let (mut w, _area) = world();
+        for id in [22, 19, 24, 0, 1, 11, -1, i32::MIN] {
+            assert!(rgb(&mut w, id, [1.0, 1.0, 1.0]).is_err(), "id {id}");
+        }
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664D60: with no controlled area (`JZ` at 0x00664DD1) any id, a good one included, returns 0 and sets nothing.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_no_area_sets_nothing() {
+        let (mut w, _area) = world();
+        w.party_state.selection.clear();
+        for id in [SUN_COLOUR, CLOUD_COLOUR, FOG_COLOUR, 22, -1] {
+            assert!(rgb(&mut w, id, [1.0, 1.0, 1.0]).is_ok(), "id {id}");
+        }
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664D60: a first cell that is no int, or any of the three after it that is no float, fails with -639 (0x00664D76).
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_a_bad_cell_fails_the_command() {
+        let (mut w, _area) = world();
+        assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[F(20.0), F(1.0), F(1.0), F(1.0)]).is_err());
+        assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(SUN_COLOUR), I(1), F(1.0), F(1.0)]).is_err());
+        assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(SUN_COLOUR), F(1.0), I(1), F(1.0)]).is_err());
+        assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(FOG_COLOUR), F(1.0), F(1.0), I(1)]).is_err());
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664D60 stores the floats as popped (FLD, FSTP), with no clamp, and pushes nothing.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_stores_unclamped_and_pushes_nothing() {
+        let (mut w, _area) = world();
+        let hero = w.hero();
+        let cells = [I(FOG_COLOUR), F(-2.0), F(300.0), F(0.0), I(77)];
+        let stack = crate::test_support::call_counted(&mut w, hero, SET_ATMOSPHERE_RGB, &cells, 4);
+        assert_eq!(stack, [I(77)]);
+        assert_eq!(sky(&w, FOG_COLOUR), Some([-2.0, 300.0, 0.0]));
     }
 }
 
