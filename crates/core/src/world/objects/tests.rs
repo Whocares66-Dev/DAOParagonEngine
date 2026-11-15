@@ -5490,6 +5490,83 @@ fn get_placeable_popup_text_0x0065f2e0_anything_not_a_placeable_answers_empty() 
     }
 }
 
+/// GetPlaceableState run over `under` then the object: what the stack holds after.
+fn get_placeable_state(world: &mut World, under: i32, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            int(under),
+            object(o),
+            Op::Action {
+                command: GET_PLACEABLE_STATE,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableState (0x0065F590): a placeable answers the state it holds (+0x658, the MOVZX at 0x0065F5C7).
+#[test]
+fn get_placeable_state_0x0065f590_a_placeable_answers_its_state() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 3);
+    assert_eq!(get_placeable_state(&mut world, 9, p), [Value::Int(9), Value::Int(3)]);
+}
+
+/// A placeable whose state was never set answers 0, its constructor's state.
+#[test]
+fn get_placeable_state_0x0065f590_a_state_never_set_is_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_state(&mut world, 9, p), [Value::Int(9), Value::Int(0)]);
+}
+
+/// `GetPlaceableById` (0x005D5B40) null, the `JZ` at 0x0065F5C5: a creature holding a state, an area, the module and no
+/// object answer -1 (`OR ESI, -1` at 0x0065F59D).
+#[test]
+fn get_placeable_state_0x0065f590_anything_not_a_placeable_answers_minus_1() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert(PLACEABLE_STATE, 2);
+    let module = world.module();
+    for o in [c, area, module, OBJECT_INVALID] {
+        assert_eq!(
+            get_placeable_state(&mut world, 9, o),
+            [Value::Int(9), Value::Int(-1)],
+            "object {o}"
+        );
+    }
+}
+
+/// StackPopObject (0x0065F5A0) takes the one object and StackPushInteger (0x0065F5D5) gives one int: the values beneath
+/// stay, in their order.
+#[test]
+fn get_placeable_state_0x0065f590_pops_one_object_and_pushes_one_int() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 1);
+    let got = run(
+        &mut world,
+        0,
+        vec![
+            int(5),
+            float(2.5),
+            object(p),
+            Op::Action {
+                command: GET_PLACEABLE_STATE,
+                args: 1,
+            },
+        ],
+    );
+    assert_eq!(got, [Value::Int(5), Value::Float(2.5), Value::Int(1)]);
+}
+
 /// StackPopObject (0x0065F32A) takes the one object and StackPushString (0x0065F37F) gives one string: the value beneath
 /// stays under it.
 #[test]
