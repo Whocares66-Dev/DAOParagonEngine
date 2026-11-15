@@ -267,23 +267,14 @@ impl Functions<'_> {
         };
         let wearer = self.wearer(item);
         // `ForScript_RemoveItemProperty` (0x006B3540): whether it was the property shown, then `RemovePropertyEffects`
-        // (0x00757CF0: its visual off the item), `RemoveProperty` (0x007562E0), and the last on-hit property shown in its
+        // (0x00757CF0: its effect off the wearer, its visual off the item), `RemoveProperty` (0x007562E0), and the last on-hit property shown in its
         // place where it was.
         // With no holder creature only `CCItem::RemoveProperty` runs (the branch at 0x006653E0 over `GetCreatureById` of the
         // item's +0x4A8, the wearer here): the visual's removal and the last on-hit visual's re-application need one.
         // `IsCurrentVfxProperty`'s call 0x006B35C1, `RemovePropertyEffects`' 0x006B35CE.
         let was_shown = wearer.is_some() && self.is_current_vfx_property(item, id); // 0x006B35C1
         if let Some(wearer) = wearer {
-            // `RemovePropertyEffects` (0x00757CF0) takes the property's effect (+0x6BC at the index) off the wearer first
-            // (`RemoveMatchingEffects` by id, 0x00757D81), then its visual off the item.
-            let effect = self
-                .item(item)
-                .and_then(|i| i.props.property_effects.get(at).copied())
-                .unwrap_or(-1);
-            if effect > 0 {
-                self.remove_effect(wearer, effect);
-            }
-            self.remove_property_effect_vfx(item, at); // 0x006B35CE
+            self.remove_property_effects(item, wearer, at); // 0x006B35CE
         }
         let Some(i) = self.item_mut(item) else {
             return false;

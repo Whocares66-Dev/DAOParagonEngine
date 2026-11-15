@@ -172,12 +172,29 @@ impl Functions<'_> {
         }
     }
 
-    /// `CCItem::RemovePropertyEffects` (0x00757CF0)'s part for the visual: the effect kept for the property at an index off the
-    /// item's own holder, its id forgotten, and the shown property let go where it is this one.
-    pub(crate) fn remove_property_effect_vfx(&mut self, item: u32, index: usize) {
+    /// `CCItem::RemovePropertyEffects` (0x00757CF0): the effect kept for the property at an index (+0x6BC) off the creature
+    /// (`RemoveMatchingEffects` by `IdIs`, the protected ones too, 0x00757D81) and its id forgotten (-1, 0x00757DAE); then
+    /// the property's visual (+0x6CC) off the item's own holder with its keep byte (+0x75) on, so the visual goes at once
+    /// (0x00757E04..0x00757E0D), its id forgotten (0x00757E3B); and the shown property (+0x6D8) let go where it is this one
+    /// (0x00757E6E). The item's slot +0x64 after (0x00757E8D) is `Stub::NoOp` for a `CCItem`.
+    pub(crate) fn remove_property_effects(&mut self, item: u32, creature: u32, index: usize) {
+        let effect = self
+            .item(item)
+            .and_then(|i| i.props.property_effects.get(index).copied())
+            .unwrap_or(-1);
+        let filter = EffectFilter::default().require(Test::Id(effect));
+        self.remove_matching_effects(creature, filter, true);
+        if let Some(slot) = self
+            .item_mut(item)
+            .and_then(|i| i.props.property_effects.get_mut(index))
+        {
+            *slot = -1;
+        }
         let id = self.property_vfx_id(item, index);
-        let filter = EffectFilter::default().require(Test::Id(id));
-        self.remove_matching_effects(item, filter, true);
+        super::apply::keeping(self, item, |f| {
+            let filter = EffectFilter::default().require(Test::Id(id));
+            f.remove_matching_effects(item, filter, true);
+        });
         self.set_property_vfx_id(item, index, -1);
         let property = self.item_properties(item).get(index).map(|p| p.0);
         if let (Some(property), Some(i)) = (property, self.item_mut(item))
@@ -355,14 +372,152 @@ mod tests {
     #[test]
     fn is_current_vfx_property_is_false_once_the_shown_visual_is_taken_off() {
         let mut w = World::default();
-        let (_, item) = worn(&mut w, 2, &[(10, 3)]);
+        let (hero, item) = worn(&mut w, 2, &[(10, 3)]);
         let data = Tables;
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         assert!(f.is_current_vfx_property(item, 10));
-        f.remove_property_effect_vfx(item, 0);
+        f.remove_property_effects(item, hero, 0);
         assert!(!f.is_current_vfx_property(item, 10));
         assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
+    }
+
+    /// A worn item with an on-hit (10) and a passive (12) property, whose kept effects on the hero are 900 (an equipped
+    /// one) and 901, and an effect 902 on the hero that no property keeps.
+    fn kept(w: &mut World) -> (u32, u32) {
+        let (hero, item) = worn(w, 2, &[(10, 3), (12, 1)]);
+        let effect = |id, duration_type| super::super::EffectData {
+            id,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type,
+            ..Default::default()
+        };
+        w.get_mut(hero).unwrap().effects = vec![
+            effect(900, DURATION_EQUIPPED),
+            effect(901, DURATION_EQUIPPED),
+            effect(902, 0),
+        ];
+        w.get_mut(item).unwrap().item.as_mut().unwrap().props.property_effects = vec![900, 901];
+        (hero, item)
+    }
+
+    fn ids(w: &World, holder: u32) -> Vec<i32> {
+        w.get(holder).unwrap().effects.iter().map(|e| e.id).collect()
+    }
+
+    /// The effect kept at the index (+0x6BC) comes off the creature by its id (`IdIs`, 0x00757D6E), the protected ones
+    /// too (PUSH 1 at 0x00757D77): the equipped effect 900 goes.
+    #[test]
+    fn remove_property_effects_takes_the_kept_effect_off_the_creature_protected_too() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.remove_property_effects(item, hero, 0);
+        assert!(!ids(f.world, hero).contains(&900));
+    }
+
+    /// Only the effect of the kept id comes off the creature: the other property's (901) and one no property keeps (902) stay.
+    #[test]
+    fn remove_property_effects_leaves_the_creatures_other_effects() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.remove_property_effects(item, hero, 0);
+        assert_eq!(ids(f.world, hero), [901, 902]);
+    }
+
+    /// The kept effect's id at the index is -1 after (0x00757DAE); the other index keeps its own.
+    #[test]
+    fn remove_property_effects_forgets_the_kept_effect_id() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.remove_property_effects(item, hero, 0);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [-1, 901]);
+    }
+
+    /// The item's two property visuals, their pictures made (engine int 2 the row, as `ApplyVisualEffect` 0x007A00A0 writes).
+    fn shown_both(f: &mut Functions<'_>, item: u32) -> (i32, i32) {
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        f.apply_passive_property_vfx(item, item, 1, 12);
+        let (on_hit, passive) = (f.property_vfx_id(item, 0), f.property_vfx_id(item, 1));
+        for e in &mut f.world.get_mut(item).unwrap().effects {
+            e.engine.ints = vec![0, 0, 5000];
+            e.visual_stopped = false;
+        }
+        f.world.pictures.stops.clear();
+        (on_hit, passive)
+    }
+
+    /// The visual kept at the index (+0x6CC) comes off the item's own holder with its keep byte (+0x75) on
+    /// (0x00757E04..0x00757E0D): its picture is stopped at once, no cessation played.
+    #[test]
+    fn remove_property_effects_takes_the_visual_off_the_item_at_once() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let (on_hit, _) = shown_both(&mut f, item);
+        f.remove_property_effects(item, hero, 0);
+        assert!(!ids(f.world, item).contains(&on_hit));
+        assert_eq!(f.world.pictures.stops, [(item, on_hit, true)]);
+    }
+
+    /// The item's other visual, another property's, stays on it.
+    #[test]
+    fn remove_property_effects_leaves_the_items_other_visuals() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let (_, passive) = shown_both(&mut f, item);
+        f.remove_property_effects(item, hero, 0);
+        assert_eq!(ids(f.world, item), [passive]);
+    }
+
+    /// The visual's id at the index is -1 after (0x00757E3B); the other index keeps its own.
+    #[test]
+    fn remove_property_effects_forgets_the_visual_id() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let (_, passive) = shown_both(&mut f, item);
+        f.remove_property_effects(item, hero, 0);
+        assert_eq!(f.property_vfx_id(item, 0), -1);
+        assert_eq!(f.property_vfx_id(item, 1), passive);
+    }
+
+    /// The property at the index being the shown one (+0x6D8), the shown property becomes NO_PROPERTY_VFX and its power
+    /// (+0x6DC) 0 (0x00757E6E..0x00757E80).
+    #[test]
+    fn remove_property_effects_lets_the_shown_property_go_when_it_is_this_one() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        f.remove_property_effects(item, hero, 0);
+        let shown = &f.item(item).unwrap().property_vfx;
+        assert_eq!((shown.current, shown.power), (NO_PROPERTY_VFX, 0));
+    }
+
+    /// Another property's removal (JNZ at 0x00757E74) leaves the shown property and its power as they were.
+    #[test]
+    fn remove_property_effects_keeps_the_shown_property_when_it_is_another() {
+        let mut w = World::default();
+        let (hero, item) = kept(&mut w);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        f.remove_property_effects(item, hero, 1);
+        let shown = &f.item(item).unwrap().property_vfx;
+        assert_eq!((shown.current, shown.power), (10, 3));
     }
 }
