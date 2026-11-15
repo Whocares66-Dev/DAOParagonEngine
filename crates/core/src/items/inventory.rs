@@ -916,9 +916,15 @@ impl Functions<'_> {
     /// is filled to its maximum and the walk goes on with what is left on the item. Answers whether the item is used up;
     /// if not it is placed with what is left.
     pub(crate) fn merge_onto_stacks(&mut self, to: u32, item: u32) -> bool {
+        self.merge_onto(to, item).is_some()
+    }
+
+    /// [`Self::merge_onto_stacks`]'s walk, answering the stack that took the last of the item (the move's item, +0x1C, set
+    /// to it at 0x00762356 and 0x007624B2), none where the item is not used up.
+    fn merge_onto(&mut self, to: u32, item: u32) -> Option<u32> {
         // Flag bit 0 (`g_inventoryFlags & 1`, 0x0076231D) skips every merge: straight to placement.
         if self.world.inventory_flags & NO_MERGE != 0 {
-            return false;
+            return None;
         }
         for onto in self.world.backpack(to).to_vec() {
             // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
@@ -931,7 +937,7 @@ impl Functions<'_> {
                 continue;
             };
             if there.props.infinite {
-                return true;
+                return Some(onto);
             }
             let most = self.max_stack(onto);
             let sum = there.stack + arriving.stack;
@@ -939,13 +945,13 @@ impl Functions<'_> {
                 i.stack = sum.min(most);
             }
             if sum <= most {
-                return true;
+                return Some(onto);
             }
             if let Some(i) = self.item_mut(item) {
                 i.stack = sum - most;
             }
         }
-        false
+        None
     }
 
     /// The destination's `CanAdd` (the wrapper 0x007611A0 over `Backpack::CanAdd` 0x007CA890, under the `Inventory`'s
@@ -1114,8 +1120,9 @@ impl Functions<'_> {
     /// copper into the party's Inventory (the party object's, or a pool member's, which is the same) is added whole to
     /// the party's purse and the item deleted, with no INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call
     /// to 0x00763390, ItemPossessor::OnItemAdded, which raises it; DAOLib dev/ITEMS.md,
-    /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way
-    /// with the event raised (what does not fit is placed); a recipe into an Inventory is learnt and deleted
+    /// "Copper made by it"; the absence of the raise is [I]); an item merging whole onto stacks is gone the same way,
+    /// the owner's OnItemAdded told of the stack that took the last of it (0x00762589: the event's item, the party's
+    /// newly-acquired mark and ability are that stack's; what does not fit is placed); a recipe into an Inventory is learnt and deleted
     /// (`learn_recipe`); else it is placed, the event raised. Answers whether an item was placed or merged (true),
     /// false when it was consumed as money or a recipe.
     pub(crate) fn add_item(&mut self, item: u32, to: u32) -> bool {
@@ -1132,7 +1139,15 @@ impl Functions<'_> {
             self.world.destroy(item);
             return false;
         }
-        let consumed = self.merge_onto_stacks(to, item);
+        let merged = self.merge_onto(to, item);
+        let consumed = merged.is_some();
+        // What the owner's OnItemAdded is told of (the move's item, pushed at 0x00762589): the item placed, or the stack
+        // that took the last of an item merged whole, which is destroyed before the owner is told (its slot 0x198 at
+        // 0x00762354 and 0x007624B0).
+        let told = merged.unwrap_or(item);
+        if consumed {
+            self.world.destroy(item);
+        }
         let mut placed = false;
         if !consumed {
             // Placed at `FindLocationFor`'s index through the list's slot 0x38 (`ListItemLocation::InsertItem` 0x007CAC30: the
@@ -1159,27 +1174,26 @@ impl Functions<'_> {
                 i.props.stacking_group = group;
             }
         }
-        self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
+        self.inventory_event(EVENT_INVENTORY_ADDED, to, told);
         // `CCParty`'s OnItemAdded, after the party's own raise (CALL 0x006313AA): the backpack's entries (0x00761220) not
         // below its limit (+0x28, the JL at 0x006313D8) mark the pack full (0x006313DA), whatever the global flags.
         if self.world.pack_of(to) == party && self.world.backpack_entries(party) as i32 >= self.world.max_slots(party) {
             self.world.party_state.inventory_full = true;
         }
         self.placeable_on_item_added(to);
-        // The party's OnItemAdded marks the item newly acquired unless the flags hold 0x40 (0x006313A0; ITEMS.md). A
-        // merged item is gone, so the mark is on the placed ones only [I].
-        if !consumed
-            && self.world.inventory_flags & NO_NEW_MARK == 0
+        // The party's OnItemAdded marks the item it is told of newly acquired unless the flags hold 0x40 (the JNZ at
+        // 0x00631435, the item's +0x620 set at 0x00631448): the item placed, or the stack a merged one went onto.
+        if self.world.inventory_flags & NO_NEW_MARK == 0
             && self.world.pack_of(to) == party
-            && let Some(i) = self.item_mut(item)
+            && let Some(i) = self.item_mut(told)
         {
             i.newly_acquired = true;
         }
         // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
         // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
         // global flags hold 0x2 or 0x4 (the 0x4 test inside the 0x2 branch, 0x006313E8), and 0x00629620 makes it only
-        // outside the loading mode (GM_LOADING 9) and when none is up (0x00628500(3)). That a merge onto a stack goes
-        // through the same slot is [I].
+        // outside the loading mode (GM_LOADING 9) and when none is up (0x00628500(3)). A merge onto a stack goes
+        // through the same slot (`ItemLocation::Add`'s tail 0x00762558, reached from both merges).
         if self.world.inventory_flags & (NO_EVENTS | NO_ALERT) == 0
             && self.world.pack_of(to) == party
             && self.world.interface.game_mode != GameMode::Loading
@@ -1188,13 +1202,10 @@ impl Functions<'_> {
         }
         // Last, the party's OnItemAdded gives the pool the item's ability (`AddItemAbilityToMembers`, CALL 0x00631460, after
         // the events, the alert and the newly-acquired mark): an INVENTORY_ADDED delivered at once runs before the pool has
-        // it, and the controlled creature's INVENTORY_ADDED is queued before its ABILITY_ACQUIRED. A merged item is gone,
-        // so it gives none, as before [I].
-        if placed && self.world.pack_of(to) == party {
-            crate::party::item_abilities::on_item_added(self.world, item);
-        }
-        if consumed {
-            self.world.destroy(item);
+        // it, and the controlled creature's INVENTORY_ADDED is queued before its ABILITY_ACQUIRED. For a merged item it is
+        // the stack's ability that is given, which the pool has unless the hero has no source of it for the stack's tag.
+        if (placed || consumed) && self.world.pack_of(to) == party {
+            crate::party::item_abilities::on_item_added(self.world, told);
         }
         true
     }
@@ -2156,6 +2167,57 @@ mod tests {
         assert!(!seen.iter().any(|d| d == "1"), "{:?}", f.log);
         drop(f);
         assert!(has(&w, controlled, ABILITY));
+    }
+
+    /// Fixture: a base item that stacks.
+    const STACKING: i32 = 2;
+
+    /// bitm_base where `STACKING` alone stacks.
+    struct Stacks;
+
+    impl Data for Stacks {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == STACKING {
+                99
+            } else {
+                1
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The function acts on the item it is given, and `ItemLocation::Add` (0x00762240) gives it the stack an item merged
+    /// whole onto (the move's item, pushed at 0x00762589) after destroying the arriving one (0x00762354, 0x007624B0):
+    /// INVENTORY_ADDED's object 0 and the newly-acquired mark are the surviving stack's.
+    #[test]
+    fn on_item_added_0x006313a0_is_told_of_the_stack_a_merged_item_went_onto() {
+        let (mut w, _) = crate::test_support::world();
+        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        let stack_of = |w: &mut World, size: i32| {
+            let i = item(w, NO_ITEM_ABILITY, "p");
+            let data = w.get_mut(i).unwrap().item.as_mut().unwrap();
+            data.base_item = STACKING;
+            data.stack = size;
+            i
+        };
+        let add = |w: &mut World, i: u32, bits: u32| {
+            let mut f = Functions::new(w);
+            f.data = Some(&Stacks);
+            assert!(f.with_flags(bits, |f| f.move_into(i, party)));
+        };
+        let (held, arriving) = (stack_of(&mut w, 3), stack_of(&mut w, 2));
+        add(&mut w, held, NO_EVENTS | NO_NEW_MARK);
+        assert!(!newly_acquired(&w, held));
+        add(&mut w, arriving, 0);
+        assert!(w.get(arriving).is_none());
+        assert_eq!(w.get(held).unwrap().item.as_ref().unwrap().stack, 5);
+        assert_eq!(added(&mut w), [(party, held), (controlled, held)]);
+        assert!(newly_acquired(&w, held));
     }
 }
 
