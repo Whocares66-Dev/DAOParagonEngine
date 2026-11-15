@@ -1290,4 +1290,33 @@ mod tests {
         assert!(loot.failed);
         assert!(loot.moved.is_empty());
     }
+
+    /// `MoveItemList` 0x00762D60 starts its success byte at 1, so an empty container's take is no failure: the JNZ at
+    /// 0x006A205B is taken and nothing flashes.
+    #[test]
+    fn acquire_all_items_0x006a1fd0_does_not_flash_for_an_empty_container() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot, Loot::default());
+    }
+
+    /// The take runs under the global flags or'd with 0x424 (0x006A2018): its 0x4 keeps back the party's "Items received"
+    /// alert that a plain add into a pool member raises. The flags as they were are put back after (0x006A2118).
+    #[test]
+    fn acquire_all_items_0x006a1fd0_raises_no_alert_and_restores_the_flags() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        // Without the flags, an item added to the member raises the alert.
+        s.give(hero, "vial", 1);
+        assert!(crate::party::take_items_alert(&mut s.world));
+        let sword = s.give(chest, "sword", 1);
+        s.world.inventory_flags = super::super::NO_MERGE;
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot.moved, [sword]);
+        assert!(s.world.backpack(s.world.pack_of(hero)).contains(&sword));
+        assert!(!crate::party::take_items_alert(&mut s.world));
+        assert_eq!(s.world.inventory_flags, super::super::NO_MERGE);
+    }
 }
