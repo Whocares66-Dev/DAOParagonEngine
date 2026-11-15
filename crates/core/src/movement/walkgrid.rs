@@ -1815,11 +1815,13 @@ impl WalkGrid {
     /// the caller 0x00A4D8E0 passes in as `*outBlock`, read at 0x00A4A0D6-0x00A4A0E9) is in the last column, only the
     /// left two are tried: the right two, from a super node in the last column, would wrap to the next row, and that
     /// test is the goal's, not the node's. A candidate block is the raw index `base + dc + dr * columns`; off the grid
-    /// it has no entrances (EntranceCount, 0x00A49CC0).
-    fn find_child_entrance(&self, node: (u32, u8), goal_block: u32) -> Option<(u32, u8)> {
-        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
-        let base = CHILD_BLOCKS_PER_SIDE * (node.0 as i32 % second.columns)
-            + CHILD_BLOCKS_PER_SIDE * (node.0 as i32 / second.columns) * first.columns;
+    /// it has no entrances (EntranceCount, 0x00A49CC0). The base is 2 * (columns * (block / wide) + block % wide), `wide`
+    /// the first level's columns halved rounding up (0x00A4A089-0x00A4A0C4), not the second level's own columns. An
+    /// entrance is matched by its parent byte ([`Self::parent_entrance`], 0x00A4A124), so on a grid of one level none is.
+    pub fn find_child_entrance(&self, node: (u32, u8), goal_block: u32) -> Option<(u32, u8)> {
+        let first = self.levels.first()?;
+        let (wide, super_block) = ((first.columns + 1) / 2, node.0 as i32);
+        let base = CHILD_BLOCKS_PER_SIDE * (first.columns * (super_block / wide) + super_block % wide);
         let left_only =
             first.columns % CHILD_BLOCKS_PER_SIDE == 1 && goal_block as i32 % first.columns == first.columns - 1;
         [(0, 0), (0, 1), (1, 0), (1, 1)]
@@ -1827,11 +1829,8 @@ impl WalkGrid {
             .filter(|&(dc, _)| dc == 0 || !left_only)
             .find_map(|(dc, dr)| {
                 let block = u32::try_from(base + dc + dr * first.columns).ok()?;
-                let k = first
-                    .blocks
-                    .get(block as usize)?
-                    .iter()
-                    .position(|e| e.parent == node.1 as i32)?;
+                let count = first.blocks.get(block as usize)?.len();
+                let k = (0..count).find(|&k| self.parent_entrance(block, k as u8) == Some(node.1))?;
                 Some((block, k as u8))
             })
     }
@@ -6726,6 +6725,75 @@ pub(crate) mod tests {
         );
         let mask = HashMap::from([(0, 1)]);
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// A grid of two levels: the first `columns` by `rows` blocks, block b's entrances with the parent bytes
+    /// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
+    fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
+        let mut g = make(vec![0u8; 100], 10);
+        let entrance = |parent: i32| Entrance {
+            column: 1,
+            row: 1,
+            edges: Vec::new(),
+            parent,
+        };
+        let first = (0..(columns * rows) as usize)
+            .map(|b| {
+                parents
+                    .get(b)
+                    .map_or(Vec::new(), |ps| ps.iter().copied().map(entrance).collect())
+            })
+            .collect();
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells: 4,
+                columns,
+                rows,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: second_columns,
+                rows: (rows + 1) / 2,
+                blocks: Vec::new(),
+            },
+        ]);
+        g
+    }
+
+    /// `FindChildEntrance` (0x00A4A0A7-0x00A4A13C): the children top left, bottom left, top right, bottom right (blocks
+    /// 0, 4, 1, 5 under super block 0 of a 4-wide level), each's entrances in order, the first whose parent byte is the
+    /// super entrance; none matching any child is -1, -1 (0x00A4A14F).
+    #[test]
+    fn find_child_entrance_0x00a4a080_takes_the_first_match_in_child_order() {
+        let g = child_grid(4, 2, 2, &[&[2], &[0, 1], &[], &[], &[3, 0, 0], &[1]]);
+        assert_eq!(g.find_child_entrance((0, 0), 0), Some((4, 1)));
+        assert_eq!(g.find_child_entrance((0, 1), 0), Some((1, 1)));
+        assert_eq!(g.find_child_entrance((0, 2), 0), Some((0, 0)));
+        assert_eq!(g.find_child_entrance((0, 3), 0), Some((4, 0)));
+        assert_eq!(g.find_child_entrance((0, 4), 0), None);
+    }
+
+    /// 0x00A4A089-0x00A4A0C4: the base is 2 * (columns * (block / wide) + block % wide), `wide` the first level's 3
+    /// columns halved up, 2, not the second level's own count (1 here): super block 2's children are 6, 9, 7 and 10.
+    #[test]
+    fn find_child_entrance_0x00a4a080_base_is_the_first_levels_columns_halved_up() {
+        let mut parents: Vec<&[i32]> = vec![&[]; 12];
+        parents[9] = &[0];
+        let g = child_grid(3, 4, 1, &parents);
+        assert_eq!(g.find_child_entrance((2, 0), 0), Some((9, 0)));
+        assert_eq!(g.find_child_entrance((1, 0), 0), None);
+    }
+
+    /// 0x00A4A124-0x00A4A12D: the match is `ParentEntrance`'s unsigned byte against the super entrance, so an entrance
+    /// with no parent (0xFF) is super entrance 255's; on a grid of one level `ParentEntrance` is -1 and none matches.
+    #[test]
+    fn find_child_entrance_0x00a4a080_matches_the_parent_byte() {
+        let mut g = child_grid(4, 2, 2, &[&[-1, 0]]);
+        assert_eq!(g.find_child_entrance((0, NO_PARENT_ENTRANCE), 0), Some((0, 0)));
+        assert_eq!(g.find_child_entrance((0, 0), 0), Some((0, 1)));
+        g.levels = Arc::new(vec![g.levels[0].clone()]);
+        assert_eq!(g.find_child_entrance((0, 0), 0), None);
     }
 
     /// A 32 by 32 grid of two levels: the first `columns` by 2 blocks of `block_cells` cells, the second
