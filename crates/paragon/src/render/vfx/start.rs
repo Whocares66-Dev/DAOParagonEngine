@@ -916,7 +916,12 @@ pub(crate) fn start_paperdoll_effects(
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     figures: Query<
-        (Entity, &crate::world::level::Paperdoll, &PaperEffects),
+        (
+            Entity,
+            Option<&crate::world::level::Paperdoll>,
+            Option<&crate::world::level::ClipTree>,
+            &PaperEffects,
+        ),
         (Without<PaperEffectsStarted>, With<Children>),
     >,
     children: Query<&Children>,
@@ -925,13 +930,17 @@ pub(crate) fn start_paperdoll_effects(
     roots: Query<Entity, With<LevelRoot>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
-    for (owner, figure, rows) in &figures {
-        if !figure.drawn {
-            continue;
-        }
+    for (owner, figure, tree, rows) in &figures {
+        // The paperdoll's figure once it is drawn; a party picker's stage clone (`GameModePartyPicker::CreateStageClone`
+        // 0x007662A0 makes the same call, at 0x007664E0) once its draw has given it its tree.
+        let appearance = match (figure, tree) {
+            (Some(figure), _) if figure.drawn => figure.appearance,
+            (None, Some(tree)) => tree.appearance,
+            _ => continue,
+        };
         commands.entity(owner).insert(PaperEffectsStarted);
-        let size = if figure.appearance > 0 {
-            library.space_of(&install.0, figure.appearance)
+        let size = if appearance > 0 {
+            library.space_of(&install.0, appearance)
         } else {
             0.0
         };

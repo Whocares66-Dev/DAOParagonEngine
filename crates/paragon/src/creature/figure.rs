@@ -325,7 +325,6 @@ mod tests {
         // A party picker clone's held crust effect (picker_stage.rs): placed on the clone's hooks and taken away by
         // the crust system or with the clone.
         ("PickerPose", Home::Own),
-        ("CloneOf", Home::Creature),
     ];
 
     /// The words of a struct's fields, comments left out.

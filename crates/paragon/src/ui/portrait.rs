@@ -650,6 +650,7 @@ fn make(
                 look,
                 cube: rig.cube.clone(),
                 drawn: false,
+                posed: false,
             },
             ChildOf(scene),
         ))
@@ -727,7 +728,7 @@ fn make(
 
 /// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them, the
 /// paperdoll's own, another's as the world draws it, else its template's in what it wears).
-fn sitter_look(
+pub(crate) fn sitter_look(
     install: &daolib_sys::Index,
     world: &paragon_core::World,
     member: u32,

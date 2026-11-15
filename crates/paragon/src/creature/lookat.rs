@@ -212,6 +212,9 @@ pub struct LookAt {
     /// What it wrote to each bone last and the delta that was, to take the delta off again where the
     /// animation did not write the bone anew.
     written: HashMap<Entity, (Quat, Quat)>,
+    /// Run by its owner's own update and not by the creatures' pass ([`look_at`]): a party picker's stage clone
+    /// (`PartyPickerEntry::Update` 0x00765880 calls `UpdateLookAt` on its clone, on the mode's clock).
+    by_owner: bool,
 }
 
 /// The look-at of a creature drawn with these bones (by name in lower case): the three parts' settings from the look_at table,
@@ -292,6 +295,7 @@ pub fn make(
         on: true,
         in_conv: false,
         written: HashMap::default(),
+        by_owner: false,
     })
 }
 
@@ -335,11 +339,87 @@ impl LookAt {
             on: true,
             in_conv: false,
             written: HashMap::default(),
+            by_owner: false,
         }
     }
 }
 
 impl LookAt {
+    /// The look-at of a creature its owner runs, enabled as `GameModePartyPicker::CreateStageClone` (0x007662A0) enables its
+    /// clone's (`LookAt::Enable` 0x006CAB00 at 0x0076645C: automatic mode, the parts' turns forgotten): [`look_at`] leaves it
+    /// to [`Self::update_by_owner`].
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub(crate) fn enabled_by_owner(mut self) -> Self {
+        self.by_owner = true;
+        self.aim.enable(&mut self.parts);
+        self
+    }
+
+    /// `CCCreature::UpdateLookAt` (0x0069EAF0) for a creature its owner updates, the party picker's stage clone
+    /// (`PartyPickerEntry::Update` 0x00765880): `LookAt::Update` (0x006CAD80) in automatic mode for a live owner drawn at its
+    /// level 0. `at` is the owner's place and turn and `pose` its model as last drawn (its eyes' hook), `slots` the four
+    /// candidates' places (a stage clone's: core's `stage_clone_look_slots`), `dt` the owner's clock's step. The first
+    /// candidate near enough and in front is aimed at, the turn speed's multiplier drawn as a target is found or lost, the
+    /// parts turned and their clips' deltas put on the bones.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub(crate) fn update_by_owner<F: bevy::ecs::query::QueryFilter>(
+        &mut self,
+        at: &Transform,
+        pose: Option<&ModelPose>,
+        slots: [Option<paragon_core::math::Vec3>; 4],
+        dt: f32,
+        random: &mut paragon_core::random::Randoms,
+        bones: &mut Query<&mut Transform, F>,
+    ) {
+        // UpdateLookAt runs LookAt::Update only with the creature's byte +0x76C set.
+        if !self.aim.is_updating() || self.aim.mode != Mode::Automatic {
+            return;
+        }
+        let facing = at.rotation.to_euler(EulerRot::ZXY).0;
+        let placement = object_eye_placement(
+            pose.filter(|pose| !pose.hooks.is_empty()),
+            at.translation.core(),
+            Vec3::new(-facing.sin(), facing.cos(), 0.0).core(),
+            Some(&self.parts),
+            None,
+        );
+        let forward = self.aim.place(
+            placement.position,
+            placement.rotation.unwrap_or(CoreQuat::IDENTITY),
+            placement.up.unwrap_or(CoreQuat::IDENTITY),
+        );
+        let globals = self.globals;
+        let target = pick(placement.position, forward, slots, globals.slot_limits());
+        if let Some(k) = self.glance.acquire(target.is_some(), &globals, random) {
+            self.parts.set_turn_speed_multiplier(k);
+        }
+        self.aim.set_target_position(target);
+        let rotation = self.aim.recompute_target_rotation();
+        let rest = self.parts.apply(rotation, dt);
+        self.aim.finish_apply(rest);
+        self.write(bones);
+    }
+
+    /// The parts' clips' deltas put on the bones, each over what the animation left there: where a bone still holds what was
+    /// written last, the delta that was is taken off first.
+    fn write<F: bevy::ecs::query::QueryFilter>(&mut self, bones: &mut Query<&mut Transform, F>) {
+        let mut deltas_now = deltas(&self.head, &self.parts.head);
+        deltas_now.extend(deltas(&self.eyes, &self.parts.eyes));
+        deltas_now.extend(deltas(&self.body, &self.parts.body));
+        for (bone, delta) in deltas_now {
+            let Ok(mut transform) = bones.get_mut(bone) else {
+                continue;
+            };
+            let base = match self.written.get(&bone) {
+                Some((out, last)) if transform.rotation == *out => last.inverse() * *out,
+                _ => transform.rotation,
+            };
+            let out = delta * base;
+            transform.rotation = out;
+            self.written.insert(bone, (out, delta));
+        }
+    }
+
     /// The look-at put back to neutral, as a creature's death hook does (`SEffectsHolder_OnDeath` 0x006B3620, for a SimulateDeath's
     /// holder): no conversation partner, no glance, no cut's tracking, both parts looking straight ahead and none turning.
     pub fn neutral(&mut self) {
@@ -460,6 +540,10 @@ pub(crate) fn look_at(
         })
         .collect();
     for (of, mut look, lods) in &mut figures {
+        // Its owner's own update runs it (`update_by_owner`).
+        if look.by_owner {
+            continue;
+        }
         // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it.
         let entity = of.0;
         let (Ok((object, acting)), Ok(at)) = (creatures.get(entity), bones.get(entity).copied()) else {
@@ -748,23 +832,7 @@ pub(crate) fn look_at(
                 look.on = false;
             }
         }
-        let mut deltas_now = deltas(&look.head, &look.parts.head);
-        deltas_now.extend(deltas(&look.eyes, &look.parts.eyes));
-        deltas_now.extend(deltas(&look.body, &look.parts.body));
-        for (bone, delta) in deltas_now {
-            let Ok(mut transform) = bones.get_mut(bone) else {
-                continue;
-            };
-            // The animation wrote the bone anew, or did not: where it still holds what was written
-            // last, the delta that was is taken off first.
-            let base = match look.written.get(&bone) {
-                Some((out, last)) if transform.rotation == *out => last.inverse() * *out,
-                _ => transform.rotation,
-            };
-            let out = delta * base;
-            transform.rotation = out;
-            look.written.insert(bone, (out, delta));
-        }
+        look.write(&mut bones);
     }
     // What was asked this frame is seen (drained without waking what watches the world).
     let asked = world.bypass_change_detection();

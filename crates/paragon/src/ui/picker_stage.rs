@@ -14,17 +14,15 @@
 //!
 //! What is done here, as the first working pass: the camp stays the one area the app has (the area's resources are
 //! global), so the stage is a place 3 km from it in the same world, under the level's root, seen by the one camera while the
-//! picker is up (the sky follows the camera). The clones are copies of the followers' figures (as the portraits' studio
-//! copies a figure, gui_portrait.rs), standing as they stood, not the engine's fresh creatures with their blend trees; the
+//! picker is up (the sky follows the camera). The clones are `CreateStageClone`'s (0x007662A0, core's `create_stage_clone`):
+//! each a figure of its own drawn from the follower's looks with its helmet off (as the portraits' studio draws its sitter,
+//! portrait.rs), its look-at on the stage's camera (`look`), wearing the follower's paperdoll effects; not yet the engine's
+//! blend trees; the
 //! poses (673 to 676) and the sounds are made; the crust effects are `crust` below; the unavailable tint is `lighting`'s. The stage's own set is
 //! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
 //! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
 //! looks at"). The stage is the current area while the picker is up (0x00707040, core's `make_stage_current`): the frame
 //! takes its layout's effects and its grade, and the set and the clones its atmosphere's fog, the area's again at the close.
-//!
-//! Found while making it: a clone's skins name the source's bones (the entity mapping of the copy did not reach
-//! `SkinnedMesh::joints`), so the bodies were drawn in the camp and only the weapons (on the clone's own bones) at the
-//! stage; `reveal` puts each joint on the clone's bone at the same place in the tree.
 //!
 //! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
 //! (`panels::party`), on the picker's rig; `camera` places that rig and runs its blends.
@@ -112,7 +110,14 @@ impl Plugin for PickerStagePlugin {
                 Update,
                 (clones, activate, reveal, animate, poses, crust, lighting).chain(),
             )
-            .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write));
+            .add_systems(PostUpdate, camera.in_set(crate::camera::CameraSystems::Write))
+            // After the clips are written and before the bones' places are made, as the creatures' look-at is.
+            .add_systems(
+                PostUpdate,
+                look.after(bevy::app::AnimationSystems)
+                    .after(crate::creature::lookat::look_at)
+                    .before(bevy::transform::TransformSystems::Propagate),
+            );
     }
 }
 
@@ -198,14 +203,17 @@ fn row(install: &daolib_sys::Index, tag: &str) -> Row {
 }
 
 /// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
-/// closes (Leave, 0x0076BEC0).
+/// closes (Leave, 0x0076BEC0). Each is `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's
+/// `create_stage_clone`): a figure of its own drawn from the source's looks without its helmet (a posed
+/// [`crate::world::level::Sitter`]: its level 0 alone, its look-at enabled), wearing the source's paperdoll effects where
+/// the source is drawn (`sources`).
 fn clones(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
     install: Res<Install>,
     mut stage: ResMut<PickerStage>,
     root: Query<Entity, With<LevelRoot>>,
-    sources: Query<(Entity, &ScriptObject, &Transform), (Without<PickerClone>, With<Children>)>,
+    sources: Query<&ScriptObject, (Without<PickerClone>, With<Children>)>,
     existing: Query<Entity, With<PickerClone>>,
     mut commands: Commands,
 ) {
@@ -257,7 +265,7 @@ fn clones(
     };
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
     // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
-    use paragon_core::panels::party::{StageEntry, StageMark, StageMarks, sort_and_place_entries};
+    use paragon_core::panels::party::{StageEntry, StageMark, StageMarks, create_stage_clone, sort_and_place_entries};
     let mut entries: Vec<StageEntry> = ids
         .into_iter()
         .map(|id| {
@@ -295,39 +303,45 @@ fn clones(
         if id == world.0.hero() {
             stage.hero = Some((at, forward));
         }
-        let Some((source, _, local)) = sources.iter().find(|(_, o, _)| o.0 == id) else {
-            info!("party picker: stage: no figure for {tag} ({id})");
-            continue;
-        };
-        let clone = commands
-            .entity(source)
-            .clone_and_spawn_with_opt_in(|b| {
-                b.linked_cloning(true).allow::<(
-                    Transform,
-                    Visibility,
-                    Name,
-                    Mesh3d,
-                    bevy::mesh::skinning::SkinnedMesh,
-                    bevy::camera::visibility::DynamicSkinnedMeshBounds,
-                    bevy::animation::AnimationTargetId,
-                    MeshMaterial3d<crate::render::material::DaoStatic>,
-                    bevy::mesh::MeshTag,
-                    MeshMaterial3d<crate::render::material::DaoCharacter>,
-                    MeshMaterial3d<StandardMaterial>,
-                    ChildOf,
-                    Children,
-                )>();
-            })
-            .id();
-        commands.entity(clone).insert((
+        // The source's looks (the hero's own head for the hero: the load runs with the source's player byte, 0x007663DA)
+        // and its visual effects where it has a model (0x007664B7).
+        let (file, mut look) = crate::ui::portrait::sitter_look(&install.0, &world.0, id, None);
+        let held: Option<Vec<i64>> = sources
+            .iter()
+            .any(|o| o.0 == id)
+            .then(|| object.effects.iter().filter_map(paragon_core::visual_of).collect());
+        let worn = look
+            .as_mut()
+            .map(|l| std::mem::take(&mut l.equipment))
+            .unwrap_or_default();
+        let made = create_stage_clone(
+            worn,
+            |item: &daolib_sys::LookItem| item.slot,
+            held.as_deref(),
+            |row| install.0.effect_row(row).is_ok_and(|r| r.show_in_paper_doll),
+            look.as_ref().map_or(object.appearance, |l| l.appearance),
+        );
+        if let Some(look) = look.as_mut() {
+            look.equipment = made.wears;
+        }
+        commands.spawn((
+            Name::new(format!("party picker clone {tag}")),
             Transform {
                 translation: at + OFFSET,
                 rotation: Quat::from_rotation_z(yaw),
-                scale: local.scale,
+                scale: Vec3::ONE,
             },
             Visibility::Inherited,
             PickerClone(id),
-            CloneOf(source),
+            // No probe of the camp's: the stage's lights are `lighting`'s.
+            crate::world::level::Sitter {
+                file,
+                look,
+                cube: String::new(),
+                drawn: false,
+                posed: true,
+            },
+            crate::render::vfx::PaperEffects(made.effects),
             ChildOf(root),
         ));
         info!(
@@ -337,51 +351,27 @@ fn clones(
     }
 }
 
-/// The copies shown: whatever the source's parts were hidden for (the area's own visibility passes over its figures) is
-/// not the clone's. Once, when the copy has its meshes.
+/// A clone's figure is drawn and its materials are its own. Once, when the clone has its meshes.
 #[derive(Component)]
 struct Revealed;
 
-/// The figure a clone was copied from, to put the clone's skins on the clone's own bones.
-#[derive(Component)]
-struct CloneOf(Entity);
-
 fn reveal(
-    figures: Query<(Entity, &CloneOf), (With<PickerClone>, Without<Revealed>)>,
+    figures: Query<Entity, (With<PickerClone>, Without<Revealed>)>,
     children: Query<&Children>,
-    mut skins: Query<&mut bevy::mesh::skinning::SkinnedMesh>,
     meshes: Query<(), With<Mesh3d>>,
-    mut seen: Query<&mut Visibility>,
     mut materials: Query<&mut MeshMaterial3d<crate::render::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
     mut static_materials: Query<&mut MeshMaterial3d<crate::render::material::DaoStatic>>,
     mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
     mut commands: Commands,
 ) {
-    for (figure, source) in &figures {
+    for figure in &figures {
         let parts: Vec<Entity> = children.iter_descendants(figure).collect();
-        // The copy's skins name the source's bones (the clone's entity mapping did not reach them): each joint is put on
-        // the clone's bone at the same place in the tree.
-        let from: Vec<Entity> = std::iter::once(source.0)
-            .chain(children.iter_descendants(source.0))
-            .collect();
-        let to: Vec<Entity> = std::iter::once(figure).chain(parts.iter().copied()).collect();
-        let map: std::collections::HashMap<Entity, Entity> = from.into_iter().zip(to).collect();
         if !parts.iter().any(|p| meshes.contains(*p)) {
             continue;
         }
         for part in parts {
-            if let Ok(mut skin) = skins.get_mut(part) {
-                for joint in &mut skin.joints {
-                    if let Some(own) = map.get(joint) {
-                        *joint = *own;
-                    }
-                }
-            }
-            if let Ok(mut v) = seen.get_mut(part) {
-                *v = Visibility::Inherited;
-            }
-            // Each its own material: the area's lights are positions in its own place, and the stage is a place of its own.
+            // Each its own material (the clones drawn together share theirs): the entry's tint is the clone's alone.
             if let Ok(mut handle) = materials.get_mut(part)
                 && let Some(material) = characters.get(&handle.0).cloned()
             {
@@ -553,10 +543,15 @@ fn animate(
     install: Res<Install>,
     world: Res<ScriptWorld>,
     tree: Res<SharedTree>,
-    figures: Query<(Entity, &PickerClone, &CloneOf), (With<Revealed>, Without<PickerPose>)>,
-    sources: Query<(&crate::world::level::ClipTree, &crate::world::level::ClipRest)>,
-    children: Query<&Children>,
-    targets: Query<(), With<bevy::animation::AnimationTargetId>>,
+    figures: Query<
+        (
+            Entity,
+            &PickerClone,
+            &crate::world::level::ClipTree,
+            &crate::world::level::ClipRest,
+        ),
+        (With<Revealed>, Without<PickerPose>),
+    >,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut commands: Commands,
@@ -566,10 +561,7 @@ fn animate(
         let Some(picker) = t.picker.as_ref() else { return };
         (picker.chosen.clone(), picker.locked.clone())
     };
-    for (figure, PickerClone(id), source) in &figures {
-        let Ok((look, rest)) = sources.get(source.0) else {
-            continue;
-        };
+    for (figure, PickerClone(id), look, rest) in &figures {
         let Some(object) = world.0.get(*id) else { continue };
         let mut row = row(&install.0, &object.tag);
         // The poses' animations and sounds: `ReadEntryRows` (0x00767830), the creature's tag as it is in the module's table.
@@ -642,12 +634,7 @@ fn animate(
             row.blend_tree,
             rows.iter().map(|r| r.0).collect::<Vec<_>>()
         );
-        // The copy's bones are driven by this figure's player.
-        for bone in children.iter_descendants(figure) {
-            if targets.contains(bone) {
-                commands.entity(bone).insert(bevy::animation::AnimatedBy(figure));
-            }
-        }
+        // The clone's bones are this figure's player's (its draw made them its targets).
         commands.entity(figure).insert((
             AnimationPlayer::default(),
             AnimationGraphHandle(graphs.add(graph)),
@@ -909,6 +896,57 @@ fn lighting(
                 }
             }
         }
+    }
+}
+
+/// The clones' look-at, toward the stage's camera: `GameModePartyPicker::CreateStageClone` (0x007662A0) enables each
+/// clone's and puts the mode's look target in its slot 2 (core's `stage_clone_look_slots`), the object the mode's update
+/// keeps at its rig's place (0x0076CC08), and each entry's update runs it (`PartyPickerEntry::Update` 0x00765880,
+/// `UpdateLookAt`) on the mode's clock, the real one. The clone's eyes are its model's hooks as last drawn.
+fn look(
+    time: Res<Time<Real>>,
+    stage: Res<PickerStage>,
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    clones: Query<(), With<PickerClone>>,
+    roots: Query<&GlobalTransform, With<LevelRoot>>,
+    children: Query<&Children>,
+    hooks: Query<(&crate::creature::model_parts::CrustHook, &GlobalTransform)>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
+    mut bones: Query<&mut Transform, Without<crate::creature::lookat::LookAt>>,
+) {
+    if !stage.placed {
+        return;
+    }
+    let target = {
+        let t = tree.0.lock().unwrap();
+        let Some(picker) = t.picker.as_ref() else { return };
+        let [x, y, z, _] = picker.rig.place;
+        Vec3::new(x, y, z) + OFFSET
+    };
+    let Ok(root) = roots.single() else { return };
+    let to_level = root.affine().inverse();
+    let slots = paragon_core::panels::party::stage_clone_look_slots(Some(target.core()));
+    let dt = time.delta_secs();
+    let random = &mut world.bypass_change_detection().0.random;
+    for (of, mut look) in &mut figures {
+        if !clones.contains(of.0) {
+            continue;
+        }
+        let Ok(at) = bones.get(of.0).copied() else { continue };
+        let pose = paragon_core::animation::look_at::ModelPose {
+            hooks: children
+                .iter_descendants(of.0)
+                .filter_map(|part| hooks.get(part).ok())
+                .map(|(hook, global)| {
+                    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
+                    let place = to_level.transform_point3(global.translation());
+                    (i32::from(hook.0), place.core(), turn.core())
+                })
+                .collect(),
+            turn: at.rotation.core(),
+        };
+        look.update_by_owner(&at, Some(&pose), slots, dt, random, &mut bones);
     }
 }
 

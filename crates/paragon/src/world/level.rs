@@ -6113,7 +6113,8 @@ pub struct Paperdoll {
 
 /// The figure a portrait photographs (gui_portrait.rs): drawn by `draw_sitters` into its entity from the looks given, a
 /// creature of its own that nothing moves or lights (no clips, no walker, no look-at, no level of detail chosen: its
-/// level 0 meshes alone, inferred, #169), on the parent the studio puts it under.
+/// level 0 meshes alone, inferred, #169), on the parent the studio puts it under. A party picker's stage clone
+/// (picker_stage.rs) is one too, `posed`.
 #[derive(Component)]
 pub struct Sitter {
     /// The template or model named where there are no looks.
@@ -6122,6 +6123,10 @@ pub struct Sitter {
     /// The portrait probe's reflection cube, its only probe (whose irradiance is zero).
     pub cube: String,
     pub drawn: bool,
+    /// Whether its owner plays clips on it and runs its look-at (`GameModePartyPicker::CreateStageClone` 0x007662A0: the
+    /// clone's animation base and its look-at, enabled): its bones are clip targets of a player on its own entity, which
+    /// is given its [`ClipTree`], and its figure its look-at (`LookAt::enabled_by_owner`). The portrait's sitter has neither.
+    pub posed: bool,
 }
 
 /// Each sitter not yet drawn: its figure under it, lit by no lamp and its probe's cube alone (the studio sets its
@@ -6188,12 +6193,23 @@ pub fn draw_sitters(
             &sitter.file,
             sitter.look.as_ref(),
             &lighting,
-            None,
+            sitter.posed.then_some(entity),
         );
         commands
             .entity(built.figure)
             .remove::<crate::creature::model_lod::ModelLods>();
         commands.entity(entity).insert(ClipRest(built.rest.clone()));
+        if let Some(appearance) = built.appearance.filter(|_| sitter.posed) {
+            commands.entity(entity).insert(ClipTree {
+                appearance,
+                gender: built.gender,
+            });
+            // No seed: `make` draws nothing from it.
+            let look = crate::creature::lookat::make(&install.0, appearance, built.gender, &built.look_bones, 0);
+            if let Some(look) = look {
+                commands.entity(built.figure).insert(look.enabled_by_owner());
+            }
+        }
         info!("portrait sitter {}: {} meshes", sitter.file, built.drawn);
     }
 }
