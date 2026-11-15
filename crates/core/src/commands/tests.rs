@@ -3376,3 +3376,55 @@ fn vector_0x0064f0a0_fails_on_a_pop_that_fails_and_pushes_nothing() {
     assert!(result.is_err(), "the stack runs dry at z");
     assert!(stack.is_empty());
 }
+
+/// GetAreaFromLocation (`ScriptCommand::GETAREAFROMLOCATION` 0x00650F90): the location's area (+0x20, 0x00650FBA) pushed as
+/// an object as stored, whatever the id is: an area's, a creature's, OBJECT_INVALID.
+#[test]
+fn getareafromlocation_0x00650f90_pushes_the_locations_area_as_stored() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for stored in [area, c, OBJECT_INVALID, 12345] {
+        let l = Functions::new(&mut w).keep_location(Location {
+            area: stored,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing: 45.0,
+            orientation: None,
+        });
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_AREA_FROM_LOCATION, &[l]),
+            [O(stored)],
+            "area {stored}"
+        );
+    }
+    // GetLocation's location of an object reads back its area.
+    let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_AREA_FROM_LOCATION, &[l]),
+        [O(area)]
+    );
+}
+
+/// GetAreaFromLocation (0x00650F90): a top cell that is not a location (StackPopEngineStructure's type check, 0x00A2F67F),
+/// another engine structure among them, or an empty stack (0x00A2F665) fails the command (-0x27F, 0x00650FAE), nothing pushed.
+#[test]
+fn getareafromlocation_0x00650f90_fails_on_a_cell_not_a_location() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    for cells in [vec![I(9), O(c)], vec![I(9), wait], vec![I(9), I(1)], vec![]] {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: crate::vm::commands::GET_AREA_FROM_LOCATION,
+            args: 1,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_err(), "{cells:?}");
+        // A failed run puts the stack back to its start (RunLoadedScript 0x00A31DFA): no object pushed.
+        assert!(machine.stack().is_empty(), "nothing pushed: {:?}", machine.stack());
+    }
+}
