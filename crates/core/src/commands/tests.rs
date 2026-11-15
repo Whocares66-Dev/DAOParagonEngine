@@ -3275,21 +3275,44 @@ fn geteventresource_0x00659090_pops_event_then_index_and_pushes_its_name() {
     }
 }
 
-/// GetEventResource (0x00659090): `CScriptEvent::GetResource` (0x0069C0F0) compares the index unsigned with the count,
-/// so an index at or past the end, a negative one, or an event with no resources, pushes the empty resource.
+/// `CScriptEvent::GetResource` (0x0069C0F0): an index below the count answers the name at that index, as it is
+/// (`ECDynArray::GetOrDefault` 0x0069BD60 at 0x0069C140), the last one too.
 #[test]
-fn geteventresource_0x00659090_out_of_range_index_pushes_empty() {
+fn getresource_0x0069c0f0_index_in_range_answers_its_name() {
     let mut w = World::default();
     let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg"]);
-    for i in [2, 3, -1, i32::MIN] {
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(0)]),
+        [Value::Resource("a.utc".into())]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[ev, I(1)]),
+        [Value::Resource("b.dlg".into())]
+    );
+}
+
+/// `CScriptEvent::GetResource` (0x0069C0F0): an event with no resources (+0x48 null, `JZ` at 0x0069C116, or with no
+/// storage, `JZ` at 0x0069C11D) answers the shared empty string for any index, 0 too.
+#[test]
+fn getresource_0x0069c0f0_no_resources_answers_empty() {
+    let mut w = World::default();
+    let (c, none) = event_with_resources(&mut w, &[]);
+    for i in [0, 1, -1] {
+        let got = call(&mut w, c, GET_EVENT_RESOURCE, &[none.clone(), I(i)]);
+        assert_eq!(got, [Value::Resource("".into())], "{i}");
+    }
+}
+
+/// `CScriptEvent::GetResource` (0x0069C0F0): the index is compared unsigned with the count (`JNC` at 0x0069C13D), so an
+/// index at or past the end, and a negative one, answer the empty string, not a name before the list.
+#[test]
+fn getresource_0x0069c0f0_index_past_the_end_or_negative_answers_empty() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg"]);
+    for i in [2, 3, -1, -2, i32::MIN, i32::MAX] {
         let got = call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(i)]);
         assert_eq!(got, [Value::Resource("".into())], "{i}");
     }
-    let (c, none) = event_with_resources(&mut w, &[]);
-    assert_eq!(
-        call(&mut w, c, GET_EVENT_RESOURCE, &[none, I(0)]),
-        [Value::Resource("".into())]
-    );
 }
 
 /// GetEventResource (0x00659090): a refused name is replaced by the empty string in the handler's own copy
