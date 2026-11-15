@@ -866,8 +866,10 @@ impl Host for Functions<'_> {
                 let o = self.world.get(object);
                 m.push(text(
                     o.map(|o| {
-                        if command == GET_RES_REF && o.kind == ObjectType::Party {
-                            // The party has no slot 0x18 and is neither an area nor the module: the empty resref (0x006595EA).
+                        if command == GET_RES_REF && !o.kind.has_script_state() {
+                            // GetResRef (0x006594E0): an object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by
+                            // its type byte alone, an area's (4, slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the
+                            // party, a world map and a pin are none of these: the empty resref (`JNZ 0x00659641` at 0x006595EA).
                             String::new()
                         } else if command == GET_RES_REF {
                             // GetResRef (0x006594E0): the wide string at +0x1CC, the resref the creature was loaded from
@@ -1610,6 +1612,94 @@ mod tests {
 
     fn string(t: &str) -> Vec<Value> {
         vec![Value::String(Arc::from(t))]
+    }
+
+    /// Runs `GetResRef(object)` and answers the stack it leaves.
+    fn get_res_ref(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(object),
+                Op::Action {
+                    command: GET_RES_REF,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// GetResRef 0x006594E0: an object through slot 0x18 pushes the wide string at +0x1CC (0x00659595), the resref it was
+    /// loaded from, as stored.
+    #[test]
+    fn get_res_ref_0x006594e0_an_object_answers_its_resref() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        for kind in [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+            ObjectType::Store,
+            ObjectType::Sound,
+        ] {
+            let o = world.add(kind, "tag", "Gen_Res01", area, Vec3::ZERO);
+            assert_eq!(get_res_ref(&mut world, O(o)).unwrap(), string("Gen_Res01"), "{kind:?}");
+        }
+    }
+
+    /// An area (type byte 4) pushes its own ResRef, through slot 8 (+0x80, 0x006595B9), not its tag.
+    #[test]
+    fn get_res_ref_0x006594e0_an_area_answers_its_resref() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "camp_tag", "camp_res", world.module(), Vec3::ZERO);
+        assert_eq!(get_res_ref(&mut world, O(area)).unwrap(), string("camp_res"));
+    }
+
+    /// The module (type byte 3) pushes its own ResRef, through slot 0x1C (+0x80, 0x006595F5).
+    #[test]
+    fn get_res_ref_0x006594e0_the_module_answers_its_resref() {
+        let mut world = World::default();
+        let module = world.module();
+        world.get_mut(module).unwrap().resref = "single player".into();
+        assert_eq!(get_res_ref(&mut world, O(module)).unwrap(), string("single player"));
+    }
+
+    /// An object with no slot 0x18 and a type byte other than 4 or 3, a world map (0x13) or a pin (0x11), pushes the empty
+    /// string (`JNZ 0x00659641` at 0x006595EA), whatever it was made from.
+    #[test]
+    fn get_res_ref_0x006594e0_a_world_map_and_a_pin_answer_empty() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "m", "world_map", area, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "map_pin", area, Vec3::ZERO);
+        assert_eq!(get_res_ref(&mut world, O(map)).unwrap(), string(""));
+        assert_eq!(get_res_ref(&mut world, O(pin)).unwrap(), string(""));
+    }
+
+    /// An id GetGameObjectById does not answer pushes the empty string (`JZ 0x00659641` at 0x00659579): OBJECT_INVALID,
+    /// an id never made, an object destroyed.
+    #[test]
+    fn get_res_ref_0x006594e0_an_id_not_there_answers_empty() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "res", area, Vec3::ZERO);
+        assert_eq!(get_res_ref(&mut world, O(OBJECT_INVALID)).unwrap(), string(""));
+        assert_eq!(get_res_ref(&mut world, O(c + 1000)).unwrap(), string(""));
+        world.destroy(c);
+        assert_eq!(get_res_ref(&mut world, O(c)).unwrap(), string(""));
+    }
+
+    /// A value that is not an object fails StackPopObject and the script (-639, 0x0065955B).
+    #[test]
+    fn get_res_ref_0x006594e0_a_non_object_fails_the_script() {
+        let mut world = World::default();
+        assert!(get_res_ref(&mut world, I(1)).is_err());
+        assert!(get_res_ref(&mut world, Value::String(Arc::from("res"))).is_err());
     }
 
     /// GetTag 0x006596A0: an object through slot 0x18 answers its tag (+0xB8, 0x0065973B), as stored.
