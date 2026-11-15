@@ -7230,4 +7230,125 @@ mod get_m2da_rows_tests {
         assert_eq!(in_trigger(&mut w, c, t).len(), 1);
         assert_eq!(in_trigger(&mut w, OBJECT_INVALID, t).len(), 1);
     }
+
+    /// `ScriptCommand::IsPerceivingOrInAOE` (0x0066E040) as `command` (IsPerceiving or IsInAOE) of `o` and `other`, the creature
+    /// then the other id as the script gives them (StackPopObject at 0x0066E051, then at 0x0066E071): the stack it leaves.
+    fn perceiving_or_in_aoe(w: &mut World, command: u16, o: u32, other: u32) -> Vec<Value> {
+        let hero = w.hero();
+        crate::test_support::call(w, hero, command, &[Value::Object(o), Value::Object(other)])
+    }
+
+    /// The two commands the handler serves: the one 0xAA names (the `CMP` at 0x0066E08E) and IsInAOE.
+    const PERCEIVING_OR_IN_AOE: [u16; 2] = [crate::script_commands::IS_PERCEIVING, crate::script_commands::IS_IN_AOE];
+
+    /// 0x0066E051 then 0x0066E071: the creature is the cell on top, the other id under it; asked the other way round, the
+    /// other creature's own (empty) lists are read.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_pops_the_creature_then_the_other() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.perceived.push(b);
+        w.get_mut(c).unwrap().creature.regions.push(b);
+        for command in PERCEIVING_OR_IN_AOE {
+            assert_eq!(
+                perceiving_or_in_aoe(&mut w, command, c, b),
+                [Value::Int(1)],
+                "{command}"
+            );
+            assert_eq!(
+                perceiving_or_in_aoe(&mut w, command, b, c),
+                [Value::Int(0)],
+                "{command}"
+            );
+        }
+    }
+
+    /// IsPerceiving (0xAA): `std::set::Contains` (0x008704D0, at 0x0066E0AB) over the creature's perceived set (+0xC18) as
+    /// it stands: 0 before the other is in it, 1 while it is, 0 once it is out.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_is_perceiving_reads_the_perceived_set() {
+        use crate::script_commands::IS_PERCEIVING;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        let d = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(0)]);
+        w.get_mut(c).unwrap().creature.perceived.extend([b, d]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(1)]);
+        w.get_mut(c).unwrap().creature.perceived.retain(|&x| x != b);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, b), [Value::Int(0)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, d), [Value::Int(1)]);
+    }
+
+    /// IsPerceiving looks the other id up in the set alone (no `GetCreatureById` of it): an id listed answers 1 though it is
+    /// a placeable or names nothing, as one whose creature is gone does.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_the_perceived_id_is_not_looked_up() {
+        use crate::script_commands::IS_PERCEIVING;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let gone = 0x7FFF_0000;
+        w.get_mut(c).unwrap().creature.perceived.extend([p, gone]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, p), [Value::Int(1)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, gone), [Value::Int(1)]);
+        assert_eq!(
+            perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, 0x7FFF_0001),
+            [Value::Int(0)]
+        );
+    }
+
+    /// The `JNZ` at 0x0066E09A: IsInAOE reads the trigger and area-of-effect list (+0xBA8, `IsInsideTriggerOrAOE` 0x006AE2B0),
+    /// IsPerceiving the perceived set; an id in one list only is in for its own command alone.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_each_command_reads_its_own_list() {
+        use crate::script_commands::{IS_IN_AOE, IS_PERCEIVING};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
+        let seen = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().creature.regions.push(aoe);
+        w.get_mut(c).unwrap().creature.perceived.push(seen);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [Value::Int(1)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, aoe), [Value::Int(0)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_PERCEIVING, c, seen), [Value::Int(1)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, seen), [Value::Int(0)]);
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066E08C: for either command a placeable, an area, the module,
+    /// the party and an id of nothing answer 0, whatever their lists hold.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_anything_not_a_creature_answers_0() {
+        let (mut w, area) = world();
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let x = w.get_mut(p).unwrap();
+        x.creature.perceived.push(b);
+        x.creature.regions.push(b);
+        for command in PERCEIVING_OR_IN_AOE {
+            for o in [p, area, w.module(), w.party(), 0x7FFF_0000] {
+                assert_eq!(
+                    perceiving_or_in_aoe(&mut w, command, o, b),
+                    [Value::Int(0)],
+                    "{command} {o}"
+                );
+            }
+        }
+    }
+
+    /// StackPushInteger (0x0066E0C4) on every path: one int and nothing more.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_pushes_one_int() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        for command in PERCEIVING_OR_IN_AOE {
+            assert_eq!(perceiving_or_in_aoe(&mut w, command, c, b).len(), 1);
+            w.get_mut(c).unwrap().creature.perceived.push(b);
+            w.get_mut(c).unwrap().creature.regions.push(b);
+            assert_eq!(perceiving_or_in_aoe(&mut w, command, c, b).len(), 1);
+            assert_eq!(perceiving_or_in_aoe(&mut w, command, OBJECT_INVALID, b).len(), 1);
+        }
+    }
 }

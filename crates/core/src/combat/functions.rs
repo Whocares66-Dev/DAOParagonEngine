@@ -222,11 +222,14 @@ impl Functions<'_> {
             // Perception: the list is kept by perception.rs's update (the host calls it) and
             // TriggerPerception. GetNearestObject*'s nCheckPerceived reads the same set: membership
             // in the source creature's perceived list (+0xC18), creature.rs's `nearest`.
+            // IsPerceiving (command 170, `ScriptCommand::IsPerceivingOrInAOE` 0x0066E040): the perceiver found by
+            // `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066E08C), the other id only looked for in its perceived set
+            // (`std::set::Contains` 0x008704D0 on +0xC18 at 0x0066E0AB), whatever it names, a creature gone too.
             IS_PERCEIVING => {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let creature = |id| self.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-                let yes = creature(a) && creature(b) && self.creature_data(a).is_some_and(|c| c.perceived.contains(&b));
+                let yes = creature(a) && self.creature_data(a).is_some_and(|c| c.perceived.contains(&b));
                 m.push(Value::Int(yes.into()));
             }
             IS_PERCEIVING_HOSTILES => {
