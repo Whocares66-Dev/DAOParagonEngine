@@ -323,6 +323,40 @@ mod tests {
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 
+    /// A layout chunked or not (EnvAreaChunkIsChunk, 3122).
+    fn layout(chunked: bool) -> daolib_sys::LevelLayout {
+        daolib_sys::LevelLayout { chunked, ..default() }
+    }
+
+    /// `IAreaLayout::Load` stores 2 at +0x7C for a layout not chunked (0x005D1A7B), which 0x0067B87B answers true.
+    #[test]
+    fn a_layout_not_chunked_is_a_level_of_rooms() {
+        assert!(Cutoff::of(Some(&layout(false))).rooms());
+    }
+
+    /// A chunked layout's +0x7C is 1 (0x005D168E): not a level of rooms.
+    #[test]
+    fn a_chunked_layout_is_not_a_level_of_rooms() {
+        assert!(!Cutoff::of(Some(&layout(true))).rooms());
+    }
+
+    /// No layout (+0x658 null, 0x0067B877): not a level of rooms.
+    #[test]
+    fn no_layout_is_not_a_level_of_rooms() {
+        assert!(!Cutoff::of(None).rooms());
+    }
+
+    /// The function only reads: asked again, the answer is the same.
+    #[test]
+    fn asking_whether_a_level_is_of_rooms_changes_nothing() {
+        for chunked in [false, true] {
+            let cutoff = Cutoff::of(Some(&layout(chunked)));
+            let first = cutoff.rooms();
+            assert_eq!(cutoff.rooms(), first);
+            assert_eq!(cutoff.rooms(), !chunked);
+        }
+    }
+
     /// The level's cutoff system off (+0x4C clear).
     fn off(world: &mut World) {
         world.resource_mut::<Cutoff>().enabled = false;
