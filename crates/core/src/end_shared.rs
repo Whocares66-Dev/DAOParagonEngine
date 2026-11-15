@@ -475,6 +475,27 @@ mod tests {
         );
     }
 
+    /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46 taken) has
+    /// neither the pause nor `ClearRootMotionFlags`; nothing is asked of the host for its body.
+    #[test]
+    fn an_attacks_end_on_an_object_that_is_no_creature_clears_nothing() {
+        let mut world = crate::World::default();
+        let area = world.add(
+            crate::ObjectType::Area,
+            "a",
+            "a",
+            world.module(),
+            crate::math::Vec3::ZERO,
+        );
+        let door = world.add(crate::ObjectType::Placeable, "d", "d", area, crate::math::Vec3::ZERO);
+        let attack = crate::commands::CommandData {
+            kind: crate::commands::ATTACK,
+            ..Default::default()
+        };
+        world.command_ended(door, &attack, crate::FAILED, false);
+        assert!(world.command_ends.is_empty());
+    }
+
     /// A command's end (any kind) asks the host to destroy the shooter's loaded projectile and clears the look-at's byte.
     #[test]
     fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {

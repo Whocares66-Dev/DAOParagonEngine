@@ -114,8 +114,12 @@ impl AttackState {
             f.world.melee.release(object, None);
             // An ability put in its place plays its own clips, perhaps already this frame: standing here would put the
             // pause over its cast. So does an ExecuteEffect (its effect's pose).
+            // Otherwise the clear ends the attack through `AttackEnd` (0x00746B30) with its status, `CLEARED` (not 1): a
+            // ranged attacker has its pause played, as at any end that did not succeed.
             if current.is_some_and(|c| c.1 == USE_ABILITY || c.1 == crate::EXECUTE_EFFECT) {
                 host.drop_path();
+            } else if crate::attack_end(crate::CLEARED, crate::has_ranged_weapon(f, object)) {
+                host.pause_at_end();
             } else {
                 host.stand_at_end();
             }
@@ -846,6 +850,100 @@ mod tests {
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.asked, ["stand_at_end"]);
         assert_eq!(host.lines.len(), 1);
+    }
+
+    /// Fixture tables: apr_base (2) names every row's CombatModelTree "combat_humanoid"; bitm_base (6) gives base item 10
+    /// Type 6, a bow.
+    struct BowTables;
+
+    impl crate::Data for BowTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 6 && column == "Type" && row == 10).then_some(6)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "CombatModelTree").then(|| "combat_humanoid".into())
+        }
+    }
+
+    /// The attacker given a bow (base item 10 of [`BowTables`]) in its main hand.
+    fn give_bow(world: &mut World, attacker: u32) {
+        let bow = world.add(ObjectType::Item, "bow", "bow", crate::OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(bow).unwrap().item = Some(crate::ItemData::of(&crate::ItemTemplate {
+            base_item: 10,
+            stack: 1,
+            ..Default::default()
+        }));
+        world.get_mut(attacker).unwrap().equipped.insert(crate::SLOT_MAIN, bow);
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30) runs for a cleared attack too, with its status COMMAND_FAILED_COMMAND_CLEARED
+    /// (not 1, 0x00746B48): a ranged weapon's attacker (`HasRangedWeapon` 0x006A2AD0 is 1) has its pause played
+    /// (slot 0xB0, row 1, 0x00746B7A), not the bare stand.
+    #[test]
+    fn attack_end_0x00746b30_a_cleared_ranged_attacker_plays_its_pause() {
+        let mut world = World::default();
+        let (attacker, _, state) = attacking(&mut world, 0);
+        give_bow(&mut world, attacker);
+        world.clear_all_commands(attacker);
+        let mut host = host();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&BowTables);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["pause_at_end"]);
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30): a ranged weapon's attacker whose attack fails (the target gone, -7, not 1) has
+    /// its pause played (0x00746B5A-0x00746B7A).
+    #[test]
+    fn attack_end_0x00746b30_a_ranged_attackers_failure_plays_its_pause() {
+        let mut world = World::default();
+        let (attacker, target, state) = attacking(&mut world, 0);
+        give_bow(&mut world, attacker);
+        world.destroy(target);
+        let mut host = host();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&BowTables);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["pause_at_end"]);
+        assert!(
+            host.lines
+                .last()
+                .unwrap()
+                .ends_with(&format!(": {}", crate::TARGET_DESTROYED))
+        );
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30) asks the weapon as the attack ends (0x00746B50), not as it began: an attack begun
+    /// as a melee one whose attacker holds a bow when it fails has the pause.
+    #[test]
+    fn attack_end_0x00746b30_asks_the_weapon_held_at_the_end() {
+        let mut world = World::default();
+        let (attacker, target, state) = attacking(&mut world, 0);
+        assert!(state.ranged.is_none(), "begun as a melee attack");
+        give_bow(&mut world, attacker);
+        world.destroy(target);
+        let mut host = host();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&BowTables);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["pause_at_end"]);
+    }
+
+    /// `Commands::AttackEnd` (0x00746B30): where `HasRangedWeapon` (0x006A2AD0) is not 1 (a bow held but no rules tables,
+    /// 0x006A2B04) the failed attack plays no pause (0x00746B58 taken): the body stands.
+    #[test]
+    fn attack_end_0x00746b30_no_ranged_weapon_plays_no_pause() {
+        let mut world = World::default();
+        let (attacker, target, state) = attacking(&mut world, 0);
+        give_bow(&mut world, attacker);
+        world.destroy(target);
+        let mut host = host();
+        let mut f = Functions::new(&mut world);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert_eq!(host.asked, ["stand_at_end"]);
     }
 
     /// A use that has taken the attack's place plays its own clips: the attack lets its path go and plays nothing over it.
