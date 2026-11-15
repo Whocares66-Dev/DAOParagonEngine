@@ -5409,6 +5409,35 @@ mod id_pool_tests {
 mod tests {
     use super::*;
 
+    /// `ScriptBackend::ForScript_SetLocalInt` (0x00703DB0) with the flag set: the value is stored at +0xC (0x00703DCE) and
+    /// the changed byte (+0x10) is set (0x00703DD3), so `WriteToSave` writes the variable. An existing value is overwritten.
+    #[test]
+    fn for_script_set_local_int_0x00703db0_flag_set_stores_and_marks_changed() {
+        let mut l = Locals::default();
+        l.ints.declare("N".to_owned(), 1);
+        l.ints.set_local("N".to_owned(), 5, true);
+        assert_eq!(l.ints.get("N"), Some(&5));
+        assert!(l.ints.is_changed("N"));
+        assert_eq!(l.write_to_save(), [("N".to_owned(), SavedVar::Int(5))]);
+    }
+
+    /// `ScriptBackend::ForScript_SetLocalInt` (0x00703DB0) with the flag clear: the value is stored (0x00703DCE), but the
+    /// changed byte is left as it was (`JZ` at 0x00703DD1). An unmarked variable stays out of the save, and one already
+    /// marked stays marked.
+    #[test]
+    fn for_script_set_local_int_0x00703db0_flag_clear_leaves_the_changed_byte() {
+        let mut l = Locals::default();
+        l.ints.set_local("FRESH".to_owned(), 2, false);
+        assert_eq!(l.ints.get("FRESH"), Some(&2));
+        assert!(!l.ints.is_changed("FRESH"));
+        assert!(l.write_to_save().is_empty());
+        l.ints.set_local("MARKED".to_owned(), 3, true);
+        l.ints.set_local("MARKED".to_owned(), 4, false);
+        assert_eq!(l.ints.get("MARKED"), Some(&4));
+        assert!(l.ints.is_changed("MARKED"), "a set byte is not cleared");
+        assert_eq!(l.write_to_save(), [("MARKED".to_owned(), SavedVar::Int(4))]);
+    }
+
     fn unix_now() -> u64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
