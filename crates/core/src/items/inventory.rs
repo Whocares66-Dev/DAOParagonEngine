@@ -3762,6 +3762,81 @@ mod tests {
         w.get_mut(plot_arriving).unwrap().item.as_mut().unwrap().plot = true;
         assert!(can_add_with(&mut w, c, plot_arriving, 0));
     }
+
+    fn group_of(w: &World, i: u32) -> f32 {
+        w.get(i).unwrap().item.as_ref().unwrap().props.stacking_group
+    }
+
+    /// `ListItemLocation::InsertItem` (0x007CAC30) puts the item at the location's index (InsertAt 0x007CAC46): beside an
+    /// alike entry that is the entry's own index, so the item comes just before it and the entries from it on move down.
+    #[test]
+    fn insert_item_0x007cac30_puts_the_item_just_before_the_alike_entry() {
+        let (mut w, chest) = chest();
+        let x = held_item(&mut w, chest, "b", 1.0);
+        let y = held_item(&mut w, chest, "a", 3.0);
+        let z = held_item(&mut w, chest, "c", 5.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        add_to(&mut w, chest, arriving, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(w.get(chest).unwrap().inventory, [x, arriving, y, z]);
+    }
+
+    /// At the end-of-list index (`GetItemCount`, `FindLocationFor`'s place with no match) the item goes after every entry.
+    #[test]
+    fn insert_item_0x007cac30_at_the_count_puts_the_item_last() {
+        let (mut w, chest) = chest();
+        let x = held_item(&mut w, chest, "b", 1.0);
+        let y = held_item(&mut w, chest, "c", 2.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        add_to(&mut w, chest, arriving, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(w.get(chest).unwrap().inventory, [x, y, arriving]);
+    }
+
+    /// With the merge skipped (flag bit 0, [`NO_MERGE`]) a stackable item's place is the stack's own location: it is
+    /// inserted at that stack's index, just before it, in its group, and neither size changes.
+    #[test]
+    fn insert_item_0x007cac30_a_stack_place_unmerged_goes_just_before_the_stack() {
+        let (mut w, chest) = chest();
+        let other = held_item(&mut w, chest, "b", 1.0);
+        let held = held_stack(&mut w, chest, 3);
+        set_group(&mut w, held, 2.0);
+        let arriving = loose_stack(&mut w, 4);
+        add_to(&mut w, chest, arriving, NO_MERGE | NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(w.get(chest).unwrap().inventory, [other, arriving, held]);
+        assert_eq!((size(&w, held), size(&w, arriving)), (3, 4));
+        assert_eq!(group_of(&w, arriving), 2.0);
+    }
+
+    /// The item's StackingGroupID (+0x600) is set to the location's word 1 (0x007CAC74-0x007CAC81), whatever it held: the
+    /// alike entry's group beside it, the last entry's plus 1 at the end, 1 in an empty list.
+    #[test]
+    fn insert_item_0x007cac30_sets_the_items_group_to_the_locations() {
+        let (mut w, chest) = chest();
+        let first = item(&mut w, NO_ITEM_ABILITY, "a");
+        set_group(&mut w, first, 9.0);
+        add_to(&mut w, chest, first, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(group_of(&w, first), 1.0, "an empty list's");
+        held_item(&mut w, chest, "b", 6.0);
+        let last = item(&mut w, NO_ITEM_ABILITY, "c");
+        add_to(&mut w, chest, last, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(group_of(&w, last), 7.0, "the last entry's plus 1");
+        let beside = item(&mut w, NO_ITEM_ABILITY, "b");
+        set_group(&mut w, beside, 2.0);
+        add_to(&mut w, chest, beside, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(group_of(&w, beside), 6.0, "the alike entry's");
+    }
+
+    /// The count (+0x18, set from the array's length at 0x007CAC68) is one more after each insert, wherever it goes.
+    #[test]
+    fn insert_item_0x007cac30_grows_the_list_by_one() {
+        let (mut w, chest) = chest();
+        held_item(&mut w, chest, "b", 1.0);
+        for tag in ["b", "c"] {
+            let before = w.get(chest).unwrap().inventory.len();
+            let arriving = item(&mut w, NO_ITEM_ABILITY, tag);
+            add_to(&mut w, chest, arriving, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+            assert_eq!(w.get(chest).unwrap().inventory.len(), before + 1, "{tag}");
+        }
+    }
 }
 
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
