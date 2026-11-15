@@ -3681,6 +3681,18 @@ fn request_target_asks_for_the_script_aim_in_explore_only() {
 /// experience table (0xA4) are walked from index 0 while each XP cell is read and at most the properties table's (0x62)
 /// row 19 Max; the last index passed is the answer. `xp` gives each row's XP (none: the cell unread), `cap` the Max cell.
 fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
+    max_level_after(
+        xp,
+        cap,
+        vec![Op::Action {
+            command: GET_MAX_LEVEL,
+            args: 0,
+        }],
+    )
+}
+
+/// The ops run (then `Retn`) over the same tables as [`max_level`]: the stack left.
+fn max_level_after(xp: &'static [Option<i32>], cap: Option<f32>, mut ops: Vec<Op>) -> Vec<Value> {
     struct Tables {
         xp: &'static [Option<i32>],
         cap: Option<f32>,
@@ -3712,16 +3724,8 @@ fn max_level(xp: &'static [Option<i32>], cap: Option<f32>) -> Vec<Value> {
     let mut world = World::default();
     let mut functions = Functions::new(&mut world);
     functions.data = Some(&tables);
-    let script = Arc::new(Script::assemble(
-        "test",
-        vec![
-            Op::Action {
-                command: GET_MAX_LEVEL,
-                args: 0,
-            },
-            Op::Retn,
-        ],
-    ));
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
@@ -3740,6 +3744,36 @@ fn ccparty_0x0063a3c0_max_level_is_the_last_row_index_under_the_cap() {
         [Value::Int(1)]
     );
     assert_eq!(max_level(&[Some(0), None, Some(200)], Some(300.0)), [Value::Int(0)]);
+}
+
+/// `ScriptCommand::GETMAXLEVEL` 0x00662F00 pops nothing and pushes one int (StackPushInteger at 0x00662F1F) over the cells
+/// already there.
+#[test]
+fn getmaxlevel_0x00662f00_pops_nothing_and_pushes_one_int() {
+    let stack = max_level_after(
+        &[Some(0), Some(100)],
+        Some(300.0),
+        vec![
+            int(7),
+            s("x"),
+            Op::Action {
+                command: GET_MAX_LEVEL,
+                args: 0,
+            },
+        ],
+    );
+    assert_eq!(stack, [Value::Int(7), Value::String(Arc::from("x")), Value::Int(1)]);
+}
+
+/// 0x00662F12 reads the party's stored +0xC4 at each call: two calls in a row answer the same level.
+#[test]
+fn getmaxlevel_0x00662f00_answers_the_same_level_each_call() {
+    let call = || Op::Action {
+        command: GET_MAX_LEVEL,
+        args: 0,
+    };
+    let stack = max_level_after(&[Some(0), Some(100), Some(200)], Some(250.0), vec![call(), call()]);
+    assert_eq!(stack, [Value::Int(2), Value::Int(2)]);
 }
 
 /// The max level stays the constructor's 0 (+0xC4 at 0x0063A4D8) where the Max cell is unread (`JZ` at 0x0063B7AD) or the
