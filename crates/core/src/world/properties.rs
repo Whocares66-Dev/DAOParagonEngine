@@ -3381,6 +3381,44 @@ mod tests {
         assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, CURRENT), NON_DEPLETABLE_CURRENT);
     }
 
+    /// `CreatureProperties::ResetToDefaults` (0x00795C10) walks the set by index (ESI from 0, 0x00795D8C): constitution
+    /// (6) is reset before health (7), so health's SetCurrent (0x0079C8D0) clamps within a total that has already lost
+    /// constitution's share (`Formula_Health` 0x0079CEA0), not within the one the old constitution gave.
+    #[test]
+    fn reset_to_defaults_0x00795c10_resets_an_attribute_before_the_depletable_it_feeds() {
+        use crate::vm::value::Value::Object as O;
+        const CONSTITUTION: i32 = 6;
+        /// The EngineLink of `Formula_Health` (0x0079CEA0).
+        const HEALTH_LINK: i32 = 6;
+        let row = |kind, min, link| Row {
+            kind,
+            min,
+            max: 9999.0,
+            link,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut w = World {
+            property_rows: Some(Arc::new(Rows::from([
+                (CONSTITUTION, row(Kind::Attribute, 0.0, 0)),
+                (crate::combat::HEALTH, row(Kind::Depletable, 50.0, HEALTH_LINK)),
+            ]))),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        // Constitution 30 adds 100 to health's total: 200 - 30 + 100.
+        restore_property(&mut w, c, CONSTITUTION, 30.0, 0.0, None);
+        restore_property(&mut w, c, crate::combat::HEALTH, 200.0, -30.0, Some(150.0));
+        run(&mut w, CLEAR_CREATURE_PROPERTIES, vec![O(c)]);
+        assert_eq!(property(&w, c, CONSTITUTION, BASE), 0.0);
+        assert_eq!(
+            property_total(&w, c, crate::combat::HEALTH),
+            20.0,
+            "the default 50 less 30"
+        );
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 20.0);
+    }
+
     #[test]
     fn an_abilitys_passive_goes_on_the_modifiers_and_off_again() {
         use crate::vm::machine::{Machine, Op, Script};
