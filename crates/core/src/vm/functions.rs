@@ -1552,6 +1552,55 @@ mod tests {
         assert_eq!(e.strings, start.strings);
     }
 
+    /// `ScriptCommand::SETEVENTOBJECT` (0x00650A10) run with these cells, the first on top.
+    fn set_event_object_cells(world: &mut World, cells: &[Value]) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_EVENT_OBJECT,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// SETEVENTOBJECT 0x00650A10 pops the event (0x00650A1F), the index (0x00650A3E), then the object (0x00650A52): a
+    /// cell of the wrong type in any of the three fails the command (-639, 0x00650A28).
+    #[test]
+    fn set_event_object_0x00650a10_a_failed_pop_fails_the_command() {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(with_objects(&[10])));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        assert!(set_event_object_cells(&mut world, &[e.clone(), Value::Int(0), Value::Object(7)]).is_ok());
+        assert!(set_event_object_cells(&mut world, &[Value::Int(0), Value::Int(0), Value::Object(7)]).is_err());
+        assert!(set_event_object_cells(&mut world, &[e.clone(), Value::Float(0.0), Value::Object(7)]).is_err());
+        assert!(set_event_object_cells(&mut world, &[e, Value::Int(0), Value::Int(7)]).is_err());
+    }
+
+    /// SETEVENTOBJECT 0x00650A10 writes its popped copy and pushes that (0x00650A7A): the event the script passed in
+    /// keeps its objects, and the pushed one is a different event.
+    #[test]
+    fn set_event_object_0x00650a10_leaves_the_event_passed_in() {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(with_objects(&[10, 11])));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        let stack = set_event_object_cells(&mut world, &[e, Value::Int(0), Value::Object(99)]).unwrap();
+        let [Value::Engine(Engine { kind, id: pushed })] = stack.as_slice() else {
+            panic!("one event pushed: {stack:?}");
+        };
+        assert_eq!(*kind, EVENT);
+        match world.engine(id) {
+            Some(EngineData::Event(old)) => assert_eq!(old.objects, [10, 11]),
+            other => panic!("no event: {other:?}"),
+        }
+        match world.engine(*pushed) {
+            Some(EngineData::Event(new)) => assert_eq!(new.objects, [99, 11]),
+            other => panic!("no event: {other:?}"),
+        }
+    }
+
     /// Runs `SetEventString(start, index, value)` and answers the event it pushes back.
     fn set_event_string(start: EventData, index: i32, value: &str) -> EventData {
         let mut world = World::default();
