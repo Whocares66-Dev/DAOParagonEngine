@@ -216,6 +216,20 @@ pub struct SavedState {
     resume: usize,
     globals: Vec<Value>,
     locals: Vec<Value>,
+    /// The calls' returns as the frame was taken (`StackPopCommand` 0x00A2FD10 copies the depth at VM +0x1750 and the
+    /// returns at +0x175C, 0x00A2FE07..0x00A2FE6E), which `RunScriptSituation` (0x00A320B0) puts back (0x00A32141..
+    /// 0x00A3219D) and runs on without the -1 a fresh run pushes (`RunLoadedScript`'s `keep` 1, 0x00A321E8).
+    calls: Vec<usize>,
+}
+
+/// What the last `STORE_STATE` left on the machine for the command taking the action: the code it resumes at and its
+/// two sizes (VM +0x195C, +0x1960, +0x1964, which `StackPopCommand` 0x00A2FD10 reads).
+#[derive(Clone, Debug)]
+struct StoredState {
+    script: Arc<Script>,
+    resume: usize,
+    bp: i32,
+    sp: i32,
 }
 
 /// Why a script stopped: the script, the instruction's offset, and what went wrong.
@@ -239,7 +253,8 @@ pub trait Host {
     /// Carries out command `command`. Its `args` arguments are on top of the stack, the first on
     /// top (the compiler pushes them last first; a vector is three cells, z on top); the host
     /// pops them and pushes the result, if the command has one. A command taking an action
-    /// takes the frame `STORE_STATE` saved before it with [`Machine::take_state`].
+    /// makes its frame of the `STORE_STATE` before it with [`Machine::stack_pop_command`], once its other arguments are
+    /// popped.
     fn call(&mut self, machine: &mut Machine, command: u16, args: u8) -> Result<(), String>;
 
     /// `WAITFOR`: runs `state` after `seconds`. None but the client's implementer does this.
@@ -284,7 +299,7 @@ pub struct Machine {
     stack: Vec<Value>,
     bp: usize,
     calls: Vec<usize>,
-    state: Option<SavedState>,
+    state: Option<StoredState>,
     /// The instructions a run may take.
     pub budget: u64,
     /// The object the script runs for: what `OBJECT_SELF` is.
@@ -362,7 +377,7 @@ impl Machine {
         self.bp = saved.globals.len();
         self.stack = saved.globals;
         self.stack.extend(saved.locals);
-        self.calls.clear();
+        self.calls = saved.calls;
         self.delayed = false;
         let script = saved.script;
         let (entry_len, entry_bp) = (self.stack.len(), self.bp);
@@ -402,9 +417,22 @@ impl Machine {
         ))
     }
 
-    /// The frame the last `STORE_STATE` saved, for the command that takes it.
-    pub fn take_state(&mut self) -> Option<SavedState> {
-        self.state.take()
+    /// `CVirtualMachine::StackPopCommand` (0x00A2FD10): the frame a command taking an action (or WAITFOR) makes of the
+    /// last `STORE_STATE`. The cells are copied now, as the command runs (`SaveStack` 0x00A2FB90 at 0x00A2FDC7, with
+    /// that `STORE_STATE`'s two sizes), so a global the command's other arguments changed is saved changed; with them
+    /// the code to resume at (+0x195C into the situation's +8, 0x00A2FD6D), the script (its name, 0x00A2FDE5) and the
+    /// calls' returns (0x00A2FDFA..0x00A2FE6E). The run's entry depth it keeps too (+0x1754, 0x00A2FDEC) is the depth
+    /// `RunLoadedScript` tests, which a run here never leaves ([`Machine::run_loaded_script`]).
+    pub fn stack_pop_command(&mut self) -> Result<SavedState, String> {
+        let stored = self.state.take().ok_or("no STORE_STATE before the action")?;
+        let (globals, locals) = self.save_stack(stored.sp, stored.bp)?;
+        Ok(SavedState {
+            script: stored.script,
+            resume: stored.resume,
+            globals,
+            locals,
+            calls: self.calls.clone(),
+        })
     }
 
     /// The stack as it stands (what a script left: a conditional's answer).
@@ -720,19 +748,19 @@ impl Machine {
                 self.bp = usize::try_from(bp).map_err(|_| format!("RESTOREBP to {bp}"))?;
             }
             Op::StoreState { resume, bp, sp } => {
-                let (globals, locals) = self.save_stack(*sp, *bp)?;
+                // Only kept: the frame is made when the command pops it ([`Machine::stack_pop_command`]).
                 let resume = Self::jump(script, instruction.offset, i32::from(*resume))?;
-                self.state = Some(SavedState {
+                self.state = Some(StoredState {
                     script: script.clone(),
                     resume,
-                    globals,
-                    locals,
+                    bp: *bp,
+                    sp: *sp,
                 });
             }
             Op::Nop => {}
             Op::WaitFor => {
                 let seconds = self.pop_float()?;
-                let state = self.state.take().ok_or("WAITFOR with no state stored before it")?;
+                let state = self.stack_pop_command()?; // 0x00A31A07
                 host.wait_for(seconds, state)?;
                 // The implementer took the frame (0x00A31AF4 clears the byte at +0x1758): the run keeps nothing on the stack.
                 self.delayed = true;
@@ -1045,7 +1073,7 @@ mod tests {
                     });
                 }
                 (2, 0) => machine.push(Value::Int(42)),
-                (3, 0) => self.saved.push(machine.take_state().ok_or("no saved action")?),
+                (3, 0) => self.saved.push(machine.stack_pop_command()?),
                 _ => return Err(format!("no command {command} with {args}")),
             }
             Ok(())
@@ -1429,12 +1457,19 @@ mod tests {
     /// The frame `STORE_STATE` saves (`SaveStack` 0x00A2FB90) after `setup`, with `resumed` as the action's code, and
     /// the machine and host it was saved with.
     fn stored(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>) -> (Machine, Recorder, SavedState) {
+        popped(setup, bp, sp, resumed, vec![])
+    }
+
+    /// As [`stored`], with `between` run after the `STORE_STATE` and before the command pops the frame
+    /// (`StackPopCommand` 0x00A2FD10).
+    fn popped(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>, between: Vec<Op>) -> (Machine, Recorder, SavedState) {
         let skip: u32 = resumed.iter().map(Op::encoded_size).sum();
         let mut ops = setup;
         ops.push(Op::StoreState { resume: 0x10, bp, sp });
         ops.push(Op::Jmp(6 + skip as i32 + 2));
         ops.extend(resumed);
         ops.push(Op::Retn);
+        ops.extend(between);
         ops.push(Op::Action {
             command: PRINT_OBJECT,
             args: 0,
@@ -1549,6 +1584,148 @@ mod tests {
         let (_, _, saved) = stored(two_globals_one_local(), 7, 7, vec![]);
         assert_eq!(saved.globals, ints(&[2]));
         assert_eq!(saved.locals, ints(&[3]));
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_copies_the_cells_as_the_command_pops_them() {
+        let setup = vec![Op::Const(Value::Int(5))];
+        let (_, _, saved) = popped(setup, 0, 4, vec![], vec![Op::IncISp(-4)]);
+        assert_eq!(
+            saved.locals,
+            ints(&[6]),
+            "the cell as the command found it, not as STORE_STATE did"
+        );
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_takes_the_last_store_states_sizes() {
+        let setup = vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(2)),
+            // An earlier STORE_STATE, resuming at the next instruction, whose sizes the later one replaces.
+            Op::StoreState {
+                resume: 10,
+                bp: 0,
+                sp: 8,
+            },
+        ];
+        let (_, _, saved) = stored(setup, 0, 4, vec![]);
+        assert_eq!(saved.locals, ints(&[2]));
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_resumes_at_the_code_store_state_marked() {
+        let setup = vec![
+            Op::Const(Value::Int(1)),
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
+        ];
+        let resumed = vec![
+            Op::Const(Value::Int(7)),
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
+        ];
+        let (mut machine, mut host, saved) = stored(setup, 0, 0, resumed);
+        assert_eq!(host.printed, ["1"], "the action's code is jumped over in the run");
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["1", "7"], "only the action's code runs on resume");
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_keeps_the_script_it_was_taken_in() {
+        let (_, _, saved) = stored(vec![], 0, 0, vec![]);
+        assert_eq!(saved.script.name, "stored");
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_keeps_the_calls_so_the_action_returns_into_its_caller() {
+        // main: JSR F, then prints 1. F: STORE_STATE, the action (prints 2), the command taking it.
+        let print = || Op::Action {
+            command: PRINT_FLOAT,
+            args: 1,
+        };
+        let script = Arc::new(Script::assemble(
+            "calls",
+            vec![
+                Op::Jsr(19),
+                Op::Const(Value::Int(1)),
+                print(),
+                Op::Retn,
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 0,
+                },
+                Op::Jmp(19),
+                Op::Const(Value::Int(2)),
+                print(),
+                Op::Retn,
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        assert_eq!(host.printed, ["1"]);
+        let saved = host.saved.pop().unwrap();
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(
+            host.printed,
+            ["1", "2", "1"],
+            "the action's RETN goes back into main after the JSR"
+        );
+    }
+
+    /// A host keeping what WAITFOR hands it.
+    #[derive(Default)]
+    struct Waiter {
+        waits: Vec<(f32, SavedState)>,
+    }
+
+    impl Host for Waiter {
+        fn call(&mut self, _: &mut Machine, command: u16, _: u8) -> Result<(), String> {
+            Err(format!("no command {command}"))
+        }
+
+        fn wait_for(&mut self, seconds: f32, state: SavedState) -> Result<(), String> {
+            self.waits.push((seconds, state));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stack_pop_command_0x00a2fd10_hands_waitfor_its_frame_and_the_run_keeps_no_stack() {
+        let script = Arc::new(Script::assemble(
+            "wait",
+            vec![
+                Op::Const(Value::Int(5)),
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 0,
+                    sp: 4,
+                },
+                Op::Jmp(8),
+                Op::Retn,
+                Op::Const(Value::Float(1.5)),
+                Op::WaitFor,
+                Op::Retn,
+            ],
+        ));
+        let mut host = Waiter::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        let (seconds, saved) = host.waits.pop().unwrap();
+        assert_eq!(seconds, 1.5);
+        assert_eq!(saved.locals, ints(&[5]), "the seconds popped before the frame is made");
+        assert!(machine.stack().is_empty());
     }
 
     /// `ClientAIMaster::DiscardDelayedPayload` (0x00649990): a dropped delayed event of kind 1 with a payload has it
