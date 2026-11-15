@@ -4210,21 +4210,27 @@ fn screen_message(
             // until the mode is over (`World::mode_request_waits`); it is shown then ([`screen_keys`] sends it again). The last
             // one asked wins: the handler calls `GameModeGUI::SetScreen` (0x0060B2B7) at each request, though the mode request
             // waits, and it only overwrites the mode's screen field (+0x14, 0x007183C0).
-            if tree.game_mode.is_dialog_or_cutscene() && tree.front_end == 2 && name.starts_with("SetFullScreenGUI") {
-                tree.pending_screen = Some(args.trim().to_owned());
+            let asked = Screen::named(args);
+            // The toggle hides the scene on top of the stack without getting to the show (0x0060F2A0).
+            let hides = !name.starts_with("SetFullScreenGUI") && asked.is_some_and(|screen| tree.top() == screen);
+            // The key N and a script's open alike, after the toggle's hide (0x0060B260, `world_map_refused`): the refusal
+            // comes before the mode's request and the mode's screen (`JZ` at 0x0060B299 over 0x0060B2A7 and 0x0060B2C2), so
+            // a refused map asked under a conversation is not kept, and the screen kept before it stays.
+            if !hides && world_map_refused(asked, world.0.interface.world_map.gui_status) {
+                debug!("gui: the world map's GUI status is 0: no world map");
+                return true;
+            }
+            let status = world.0.interface.world_map.gui_status;
+            if name.starts_with("SetFullScreenGUI") && tree.keep_full_screen_request(args, status) {
                 return true;
             }
             if tree.game_mode.is_dialog_or_cutscene() || tree.front_end != 2 {
                 return true;
             }
-            match Screen::named(args) {
+            match asked {
                 // The screen up is hidden (its `FinishScene` first, as a hide does).
-                Some(screen) if tree.top() == screen && !name.starts_with("SetFullScreenGUI") => {
+                Some(_) if hides => {
                     tree.closing = true;
-                }
-                // The key N and a script's open alike, after the toggle's hide (0x0060B260, `world_map_refused`).
-                Some(screen) if world_map_refused(Some(screen), world.0.interface.world_map.gui_status) => {
-                    debug!("gui: the world map's GUI status is 0: no world map");
                 }
                 Some(screen) => {
                     tree.show_screen(screen);

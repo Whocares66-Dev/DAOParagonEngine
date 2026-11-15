@@ -66,6 +66,19 @@ pub fn world_map_refused(asked: Option<Screen>, gui_status: i32) -> bool {
 }
 
 impl Tree {
+    /// `GUI::DragonAgeGUISystem::HandleMessage_SetFullScreenGUIMessage` (0x0060B260) under a conversation or a cutscene:
+    /// the mode's request waits there, and `GameModeGUI::SetScreen` (0x0060B2C2) still stores the scene, so the last one
+    /// asked is kept for the mode's end. The refusal comes first (`JZ` at 0x0060B299, over the request and the store): a
+    /// refused world map is not kept and the scene kept before it stays. True where the scene was kept.
+    pub fn keep_full_screen_request(&mut self, name: &str, gui_status: i32) -> bool {
+        let waits = self.front_end == IN_GAME && self.game_mode.is_dialog_or_cutscene();
+        if !waits || world_map_refused(Screen::named(name), gui_status) {
+            return false;
+        }
+        self.pending_screen = Some(name.trim().to_owned());
+        true
+    }
+
     /// Whether a movie's scene is up as the engine has its screen: movies are up only while the engine has their screen
     /// open (a scene shown, hidden again): the inventory's, for the loot panel, while a container is.
     pub fn screen_open(&self, name: &str) -> bool {
@@ -848,28 +861,48 @@ mod tests {
     #[test]
     fn handle_message_set_full_screen_gui_message_0x0060b260_keeps_the_screen_while_the_mode_waits() {
         use super::super::mode_effects::gui_screen_to_show;
-        let (journal, inventory) = (scenes::def(Screen::Journal).id, scenes::def(Screen::Inventory).id);
         for mode in [GameMode::Dialog, GameMode::Cutscene] {
-            assert_eq!(gui_screen_to_show(mode, journal), None, "{mode:?}");
+            let mut t = Tree {
+                front_end: 2,
+                game_mode: mode,
+                screen: Screen::Inventory,
+                ..Tree::default()
+            };
+            assert!(t.keep_full_screen_request("Journal", 0), "{mode:?}");
+            assert_eq!(t.pending_screen.as_deref(), Some("Journal"));
+            // Kept, not shown: the screen up is as it was.
+            assert_eq!(t.top(), Screen::Inventory);
+            assert_eq!(gui_screen_to_show(mode, scenes::def(Screen::Journal).id), None);
+            // A later request overwrites the mode's screen.
+            assert!(t.keep_full_screen_request("WorldMap", 1));
+            assert_eq!(t.pending_screen.as_deref(), Some("WorldMap"));
         }
-        assert_eq!(gui_screen_to_show(GameMode::Gui, inventory), Some(inventory));
-    }
-
-    /// The toggle (0x0060F2A0) hides the scene on top before calling 0x0060B260, so a map up on top is hidden by N at the
-    /// status 0; a map under another screen is refused by the show (nothing changes).
-    #[test]
-    fn handle_message_toggle_full_screen_gui_message_0x0060f2a0_hides_the_top_map_before_the_refusal() {
+        // In the GUI mode nothing waits: the screen is shown.
         let mut t = Tree {
             front_end: 2,
-            screen: Screen::WorldMap,
+            game_mode: GameMode::Gui,
             ..Tree::default()
         };
-        assert_eq!(t.top(), Screen::WorldMap);
-        t.handle_message_hide_gui_screen_message("WorldMap");
-        assert!(t.closing);
-        t.pushed.push(Screen::MainMenu);
-        assert_ne!(t.top(), Screen::WorldMap);
-        assert!(world_map_refused(Some(Screen::WorldMap), 0));
+        assert!(!t.keep_full_screen_request("Journal", 0));
+        assert_eq!(t.pending_screen, None);
+        let journal = scenes::def(Screen::Journal).id;
+        assert_eq!(gui_screen_to_show(GameMode::Gui, journal), Some(journal));
+    }
+
+    /// 0x0060B260: the refusal (`JZ` at 0x0060B299) jumps over the mode's request (0x0060B2A7) and the screen's store
+    /// (0x0060B2C2), so a refused world map asked while a screen waits leaves that screen waiting.
+    #[test]
+    fn handle_message_set_full_screen_gui_message_0x0060b260_refuses_before_the_screen_is_kept() {
+        let mut t = Tree {
+            front_end: 2,
+            game_mode: GameMode::Dialog,
+            ..Tree::default()
+        };
+        assert!(!t.keep_full_screen_request("WorldMap", 0));
+        assert_eq!(t.pending_screen, None);
+        assert!(t.keep_full_screen_request("Store", 0));
+        assert!(!t.keep_full_screen_request("WorldMap", 0));
+        assert_eq!(t.pending_screen.as_deref(), Some("Store"));
     }
 
     #[test]
