@@ -704,6 +704,39 @@ mod tests {
         }
     }
 
+    /// `CScriptEvent::CScriptEvent` (0x0069BAC0): a new event's creator (+0x24) is -1 (0x0069BB03).
+    #[test]
+    fn cscript_event_0x0069bac0_has_no_creator() {
+        assert_eq!(EventData::new(7).creator, crate::vm::value::OBJECT_INVALID);
+    }
+
+    /// 0x0069BB06: a new event's target (+0x28) is -1, left for the dispatcher to make the receiver.
+    #[test]
+    fn cscript_event_0x0069bac0_has_no_target() {
+        assert_eq!(EventData::new(7).target, crate::vm::value::OBJECT_INVALID);
+    }
+
+    /// 0x0069BAE9 (`CDataArrays::CDataArrays` 0x00A59E10): every data array of a new event is empty.
+    #[test]
+    fn cscript_event_0x0069bac0_carries_no_data() {
+        let e = EventData::new(7);
+        assert_eq!(e.kind, 7);
+        assert!(e.ints.is_empty());
+        assert!(e.floats.is_empty());
+        assert!(e.objects.is_empty());
+        assert!(e.locations.is_empty());
+        assert!(e.effects.is_empty());
+        assert_eq!(e.plain, None);
+    }
+
+    /// 0x0069BB09: the event's string (+0x2C) is constructed empty, so a new event has no string or resource.
+    #[test]
+    fn cscript_event_0x0069bac0_has_no_string() {
+        let e = EventData::new(7);
+        assert!(e.strings.is_empty());
+        assert!(e.resources.is_empty());
+    }
+
     /// `CCObject::IsEventEnabled` (0x00698490): the disabled set (+0x28C) starts empty, so a type never switched off is
     /// enabled (the count 0, 0x006984D5).
     #[test]
