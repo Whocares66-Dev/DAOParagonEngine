@@ -74,7 +74,7 @@ pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut
 
 /// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750, the part of `CCObject::RemoveVisualEffects` 0x006978C0 that is the holder's, CALL
 /// at 0x006978C6): over the holder's effects not marked invalid (the matcher `InvalidWordIs` 0), `RemoveVisualEffectKeep`
-/// (0x007A0200: `RemoveVisualEffect` 0x007A0150, then the answer 3, so the effect stays listed and valid), which kills a visual
+/// (0x007A0210: `RemoveVisualEffect` 0x007A0150, then the answer 3, so the effect stays listed and valid), which kills a visual
 /// made. It stops those of the types whose start `ApplyVisualEffect` makes again ([`VISUAL_HANDLER_TYPES`]); the held visuals of the
 /// other types (`StartEffectVisual` 0x0079FC10) are drawn by the host only for an active object (render/vfx/start.rs), and
 /// `ResumeEffects` (0x006978F0) starts them with the object's activation.
