@@ -24,7 +24,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::effect_light::LightSim;
 use paragon_core::held_pictures;
-use paragon_core::visual_effect::{DURATION, EffectObjects, ModelOf, model_object_id};
+use paragon_core::visual_effect::{
+    DURATION, EffectObjects, ItemModelObject, ModelOf, WearerModel, get_model_object, model_object_id,
+};
 use std::sync::Arc;
 
 /// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
@@ -519,19 +521,22 @@ pub(crate) fn start_effects(
         return;
     }
     let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
-    // A weapon or shield its wielder has equipped is an owner of its own for the effects added to the item
-    // (AddItemVisualEffect): the drawn model, by the slot (inventory 0 and 1, the appearance's 3 and 4).
-    // By item: its wearer, whose id the weapon model answers for the item's crust rows (`model_object_id`).
+    // A weapon, shield or ammunition its wielder has equipped is an owner of its own for the effects added to the item
+    // (AddItemVisualEffect): the weapon model `get_model_object` gives it (`CCItem::GetModelObject` 0x00753E70), drawn by
+    // its appearance slot. By item: its wearer, whose id the weapon model answers for the item's crust rows
+    // (`model_object_id`).
     let mut items: HashMap<u32, u32> = HashMap::new();
     let mut wielded_now: Vec<u32> = Vec::new();
     for (entity, object) in &objects {
         let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), world.0.get(object.0)) else {
             continue;
         };
-        for (inventory, slot) in [(0, 3), (1, 4)] {
-            if let Some(&item) = creature.equipped.get(&inventory)
-                && let Some(w) = wielded.0.iter().find(|w| w.slot == slot)
-            {
+        for &item in creature.equipped.values() {
+            let ItemModelObject::Weapon(slot) = get_model_object(item, Some(&creature.equipped), WearerModel::Wields)
+            else {
+                continue;
+            };
+            if let Some(w) = wielded.0.iter().find(|w| w.slot == i32::from(slot)) {
                 drawn.insert(item, w.holder);
                 items.insert(item, object.0);
                 if rewielded.contains(&entity) {

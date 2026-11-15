@@ -174,6 +174,62 @@ pub enum ModelOf {
     Item { wearer: Option<u32> },
 }
 
+/// The wearer's model as `CCItem::GetModelObject` (0x00753E70) reads it: the wearer's slot +0x60 (CALL at 0x00753F56) and, for a
+/// model it gives, whether that model wields (its +0x10 bit 2, the test at 0x00753F6D: an `AnimBaseWield`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WearerModel {
+    /// The slot gives no model (the test at 0x00753F58).
+    None,
+    /// A model that wields weapons.
+    Wields,
+    /// A model that wields none.
+    Other,
+}
+
+/// What `CCItem::GetModelObject` (0x00753E70) answers for an item: the model its effects' crust is made over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemModelObject {
+    /// No model: the item has no wearer (+0x4A8 of -1, `XOR EAX,EAX` at 0x00753E82) or its wearer has no model (0x00753F5C).
+    None,
+    /// The wearer's weapon model of this appearance slot (`AnimBaseWield::GetWeapon` 0x00A66B40, CALL at 0x00753F76), which is
+    /// none where the slot holds no weapon model (its null at 0x00A66B57).
+    Weapon(u8),
+    /// The wearer's own model (`CCObject::GetModelObject` 0x006958D0, the jump at 0x00753F8C).
+    Wearer,
+}
+
+/// The wield slots `CCItem::GetModelObject` (0x00753E70) finds the item in, in the order it tries them, each with the
+/// appearance slot of its weapon model: the main hand (`ItemIn(0)` at 0x00753EAC) the main hand's 3 (0x00753EFF), the off hand
+/// (`ItemIn(1)` at 0x00753EBF) and the ranged ammunition (`ItemIn(2)` at 0x00753ED2) the off hand's 4 (0x00753F45).
+const WIELD_SLOTS: [(i32, u8); 3] = [
+    (crate::items::SLOT_MAIN, 3),
+    (crate::items::SLOT_OFFHAND, 4),
+    (crate::items::SLOT_RANGEDAMMO, 4),
+];
+
+/// `CCItem::GetModelObject` (0x00753E70): the model an item's effects are made over, given its wearer's equipped items by
+/// inventory slot (none for an item no one wears) and the wearer's model. An item in a wield slot of a wielding model is its
+/// weapon model of that slot's appearance slot; any other item worn, or a wield slot's item on a model that wields none, is
+/// the wearer's own model.
+pub fn get_model_object(
+    item: u32,
+    wearer: Option<&std::collections::BTreeMap<i32, u32>>,
+    model: WearerModel,
+) -> ItemModelObject {
+    let Some(equipped) = wearer else {
+        return ItemModelObject::None;
+    };
+    let wield_slot = WIELD_SLOTS
+        .iter()
+        .find(|(inventory, _)| equipped.get(inventory) == Some(&item))
+        .map(|&(_, slot)| slot);
+    match (model, wield_slot) {
+        (WearerModel::None, _) => ItemModelObject::None,
+        (WearerModel::Wields, Some(slot)) => ItemModelObject::Weapon(slot),
+        _ => ItemModelObject::Wearer,
+    }
+}
+
 /// The id the model an owner's slot 0x10C gives answers (the model's slot 0x3C, CALL at 0x0079E98E), or none where the
 /// slot gives no model.
 ///
@@ -280,6 +336,136 @@ mod tests {
         let e = EffectObjects::create(ITEM, true, model_object_id(ITEM, ModelOf::Item { wearer: None }));
         assert_eq!(e.crust_target, None);
         assert!(!e.is_of(WEARER));
+    }
+
+    use crate::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
+    use std::collections::BTreeMap;
+
+    /// Fixture: a chest slot (inventory slot 4), no wield slot.
+    const CHEST: i32 = 4;
+
+    fn worn(slots: &[(i32, u32)]) -> BTreeMap<i32, u32> {
+        slots.iter().copied().collect()
+    }
+
+    /// 0x00753E79-0x00753E82: an item no one wears gives no model, whatever the model would be.
+    #[test]
+    fn get_model_object_gives_none_for_an_item_with_no_wearer() {
+        for model in [WearerModel::Wields, WearerModel::Other, WearerModel::None] {
+            assert_eq!(get_model_object(ITEM, None, model), ItemModelObject::None);
+        }
+    }
+
+    /// 0x00753F58-0x00753F63: a wearer whose slot +0x60 gives no model gives none, the item in a wield slot or not.
+    #[test]
+    fn get_model_object_gives_none_where_the_wearer_has_no_model() {
+        for slot in [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO, CHEST] {
+            let equipped = worn(&[(slot, ITEM)]);
+            assert_eq!(
+                get_model_object(ITEM, Some(&equipped), WearerModel::None),
+                ItemModelObject::None,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// 0x00753EFF: an item in the main hand of a wielding model is the weapon model of appearance slot 3.
+    #[test]
+    fn get_model_object_gives_the_main_hand_weapon_model_slot_three() {
+        let equipped = worn(&[(SLOT_MAIN, ITEM)]);
+        assert_eq!(
+            get_model_object(ITEM, Some(&equipped), WearerModel::Wields),
+            ItemModelObject::Weapon(3)
+        );
+    }
+
+    /// 0x00753F45 from 0x00753F25: an item in the off hand is the weapon model of appearance slot 4.
+    #[test]
+    fn get_model_object_gives_the_off_hand_weapon_model_slot_four() {
+        let equipped = worn(&[(SLOT_MAIN, OTHER), (SLOT_OFFHAND, ITEM)]);
+        assert_eq!(
+            get_model_object(ITEM, Some(&equipped), WearerModel::Wields),
+            ItemModelObject::Weapon(4)
+        );
+    }
+
+    /// 0x00753F27-0x00753F45: the ranged ammunition is the weapon model of appearance slot 4 as well, with the off hand empty or
+    /// holding another item.
+    #[test]
+    fn get_model_object_gives_the_ranged_ammunition_the_slot_four_weapon_model() {
+        for equipped in [
+            worn(&[(SLOT_MAIN, OTHER), (SLOT_RANGEDAMMO, ITEM)]),
+            worn(&[(SLOT_MAIN, OTHER), (SLOT_OFFHAND, WEARER), (SLOT_RANGEDAMMO, ITEM)]),
+        ] {
+            assert_eq!(
+                get_model_object(ITEM, Some(&equipped), WearerModel::Wields),
+                ItemModelObject::Weapon(4),
+                "{equipped:?}"
+            );
+        }
+    }
+
+    /// 0x00753ED7-0x00753F43: slots 0, 1 and 2 are tried in order by id; empty slots and other items are passed over, and an
+    /// item in none of them is not a weapon. The other items in the wield slots are each their own slot's.
+    #[test]
+    fn get_model_object_tries_the_wield_slots_in_order_by_id() {
+        let equipped = worn(&[(SLOT_MAIN, OTHER), (SLOT_OFFHAND, WEARER), (CHEST, ITEM)]);
+        assert_eq!(
+            get_model_object(OTHER, Some(&equipped), WearerModel::Wields),
+            ItemModelObject::Weapon(3)
+        );
+        assert_eq!(
+            get_model_object(WEARER, Some(&equipped), WearerModel::Wields),
+            ItemModelObject::Weapon(4)
+        );
+        assert_eq!(
+            get_model_object(ITEM, Some(&equipped), WearerModel::Wields),
+            ItemModelObject::Wearer
+        );
+        assert_eq!(
+            get_model_object(ITEM, Some(&BTreeMap::new()), WearerModel::Wields),
+            ItemModelObject::Wearer
+        );
+    }
+
+    /// 0x00753F8C: an item worn outside the wield slots is the wearer's own model, on a wielding model or not.
+    #[test]
+    fn get_model_object_gives_an_item_worn_elsewhere_the_wearers_model() {
+        let equipped = worn(&[(CHEST, ITEM)]);
+        for model in [WearerModel::Wields, WearerModel::Other] {
+            assert_eq!(get_model_object(ITEM, Some(&equipped), model), ItemModelObject::Wearer);
+        }
+    }
+
+    /// 0x00753F6D-0x00753F71: a wield slot's item on a model that wields nothing is the wearer's own model.
+    #[test]
+    fn get_model_object_gives_a_wield_slots_item_on_a_model_that_wields_nothing_the_wearers_model() {
+        for slot in [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO] {
+            let equipped = worn(&[(slot, ITEM)]);
+            assert_eq!(
+                get_model_object(ITEM, Some(&equipped), WearerModel::Other),
+                ItemModelObject::Wearer,
+                "slot {slot}"
+            );
+        }
+    }
+
+    /// 0x00753F76 into 0x00A66B40: the answer for a wield slot names the appearance slot alone, as GetWeapon is asked; whether
+    /// that slot holds a weapon model is the caller's to find (none, GetWeapon's null at 0x00A66B57), so the off hand and
+    /// the ammunition ask for the same slot.
+    #[test]
+    fn get_model_object_asks_for_the_appearance_slot_not_a_weapon() {
+        let off = worn(&[(SLOT_OFFHAND, ITEM)]);
+        let ammo = worn(&[(SLOT_RANGEDAMMO, ITEM)]);
+        assert_eq!(
+            get_model_object(ITEM, Some(&off), WearerModel::Wields),
+            get_model_object(ITEM, Some(&ammo), WearerModel::Wields)
+        );
+        assert_eq!(
+            crate::animation::character::slot_of_inventory_slot(SLOT_RANGEDAMMO),
+            4,
+            "the appearance slot the ammunition's looks go in"
+        );
     }
 
     /// An effect no game object placed is no object's: no removal matches it by id.
