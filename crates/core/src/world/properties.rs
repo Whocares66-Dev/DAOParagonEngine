@@ -2294,6 +2294,18 @@ mod tests {
         }
     }
 
+    /// `CreatureProperty::GetCurrent` (0x00795940, FLD [0x00AE2E00]): a property that does not override slot 0x24 (simple,
+    /// attribute, derived, the party-wide simple ones) answers -1.0, a current stored under it notwithstanding.
+    #[test]
+    fn get_current_0x00795940_of_a_property_not_depletable_is_minus_one() {
+        let (w, c) = mirrored();
+        for id in [1, 15, DERIVED, PARTY_SIMPLE] {
+            assert_eq!(property_current(&w, c, id), -1.0, "property {id}");
+        }
+        // Only the depletable overrides it with its stored current.
+        assert_eq!(property_current(&w, c, 7), 5.0);
+    }
+
     /// `CreatureProperties::GetCurrent` (0x006437A0): an id from 1000 to 1999 reads the creature's own heroic set (index
     /// id - 1000, 0x00643804), a heroic depletable answering that creature's current.
     #[test]
