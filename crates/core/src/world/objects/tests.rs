@@ -5520,6 +5520,21 @@ fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiato
     assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
 }
 
+/// `GameModeDialogData::Create` (0x0068CEE0): the force byte is the caller's (0x0068CF6A). `CCObject::BeginConversation`
+/// passes 0 (`PUSH 0x0` at 0x0069773F), so its conversation is filed unforced (`world.conversations`), never as the forced
+/// slideshow request.
+#[test]
+fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, talker, ""),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
+    assert_eq!(world.interface.slideshow, None);
+}
+
 /// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled creature
 /// as the initiator (0x0065DAA5, then the initiator pushed at 0x0065DAE7).
 #[test]
