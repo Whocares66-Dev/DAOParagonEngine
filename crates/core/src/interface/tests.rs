@@ -1810,6 +1810,117 @@ fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
     assert_eq!(w.cutscenes_asked[0].0, "bhmcs_intro.cut");
 }
 
+/// LoadCutscene's arguments in the exe's pop order: a resource (0x0066D2A3), an object (0x0066D2E3), an int
+/// (0x0066D322), the tags array (0x0066D336), the objects array (0x0066D34A) and an int (0x0066D35E).
+fn load_cutscene_args(
+    cut: &str,
+    player: u32,
+    immediately: i32,
+    tags: &[&str],
+    objects: &[u32],
+    weapons: i32,
+) -> Vec<Value> {
+    vec![
+        Value::Resource(Arc::from(cut)),
+        Value::Object(player),
+        Value::Int(immediately),
+        Value::Array(
+            crate::vm::strings::STRINGS,
+            tags.iter().map(|t| Value::String(Arc::from(*t))).collect(),
+        ),
+        Value::Array(
+            crate::combat::OBJECTS,
+            objects.iter().map(|&o| Value::Object(o)).collect(),
+        ),
+        Value::Int(weapons),
+    ]
+}
+
+/// LoadCutscene (0x0066D230) pops its six arguments and no more: a value the script pushed below them stays on the stack,
+/// and the script goes on to its end.
+#[test]
+fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    let args = load_cutscene_args("cut", c, 1, &["a"], &[c], 0);
+    let mut ops = vec![Op::Const(Value::Int(99))];
+    ops.extend(args.iter().rev().cloned().map(Op::Const));
+    ops.push(Op::Action {
+        command: LOAD_CUTSCENE,
+        args: 6,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [Value::Int(99)], "only the six arguments are popped");
+    assert_eq!(w.cutscenes_asked, [("cut".to_owned(), vec![("a".to_owned(), c)])]);
+}
+
+/// LoadCutscene binds each tag of the fourth argument to the object at the same index of the fifth (the loop at
+/// 0x0066D493-0x0066D4EA, BindObjectIdToActorByTag 0x007E3390), in the tags' order.
+#[test]
+fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
+    use crate::combat::tests::call;
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(
+        &mut w,
+        c,
+        LOAD_CUTSCENE,
+        &load_cutscene_args("cut", c, 1, &["first", "second", "third"], &[b, a, c], 0),
+    );
+    assert_eq!(
+        w.cutscenes_asked,
+        [(
+            "cut".to_owned(),
+            vec![
+                ("first".to_owned(), b),
+                ("second".to_owned(), a),
+                ("third".to_owned(), c)
+            ]
+        )]
+    );
+}
+
+/// LoadCutscene reads none of oPlayer, bPlayImmediately and bActorsHaveWeapons after popping them: the cut asked for and
+/// its bindings are the same whatever they hold.
+#[test]
+fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
+    use crate::combat::tests::call;
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
+    call(
+        &mut w,
+        c,
+        LOAD_CUTSCENE,
+        &load_cutscene_args("cut", c, 1, &["t"], &[c], 0),
+    );
+    call(
+        &mut w,
+        c,
+        LOAD_CUTSCENE,
+        &load_cutscene_args("cut", other, 0, &["t"], &[c], 1),
+    );
+    call(
+        &mut w,
+        c,
+        LOAD_CUTSCENE,
+        &load_cutscene_args("cut", OBJECT_INVALID, 7, &["t"], &[c], -3),
+    );
+    assert_eq!(w.cutscenes_asked.len(), 3);
+    assert!(w.cutscenes_asked.iter().all(|r| *r == w.cutscenes_asked[0]));
+    assert_eq!(
+        w.interface.game_mode,
+        World::default().interface.game_mode,
+        "asking switches no mode"
+    );
+}
+
 /// LoadCutscene only asks: the mode is requested once the host has the cut loaded (#367 review 3.4), so a cut that
 /// fails to read switches nothing and fires no event 60.
 #[test]

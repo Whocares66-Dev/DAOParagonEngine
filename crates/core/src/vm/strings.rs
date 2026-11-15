@@ -269,7 +269,7 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
 }
 
 /// The type byte of a string array.
-const STRINGS: u8 = 0x42;
+pub(crate) const STRINGS: u8 = 0x42;
 
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
