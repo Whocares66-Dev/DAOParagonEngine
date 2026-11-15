@@ -85,6 +85,21 @@ mod tests {
         assert_eq!(body_emitter_at(at, None), Vec3::new(10.0, 20.0, 1.9));
     }
 
+    // 0x006AA604: the float 0.9 at 0x00AF91D0 is the rise where the appearance object (+0x7B0) is null; x and y are kept.
+    #[test]
+    fn a_creature_with_no_appearance_raises_its_body_emitter_by_the_fixed_lift() {
+        let at = Vec3::new(-3.0, 7.0, 2.0);
+        assert_eq!(
+            body_emitter_at(at, None),
+            Vec3::new(-3.0, 7.0, 2.0 + EMITTER_LIFT_NO_RECORD)
+        );
+        assert_eq!(
+            body_emitter_at(at, Some(0.0)),
+            at,
+            "a height of 0 raises nothing: the 0.9 is only for no appearance"
+        );
+    }
+
     // 0x006AA684..0x006AA6AC: the main hand's place where the model holds one, else the body emitter's (already raised).
     #[test]
     fn the_weapon_emitter_is_the_main_hands_place_else_the_bodys() {
@@ -121,6 +136,34 @@ mod tests {
         assert!(!drawn);
         assert!(c.update(0.2, || 99));
         assert!((c.0 - 0.498).abs() < 1e-6, "{}", c.0);
+    }
+
+    // InitMembers 0x006B4070 leaves +0xA04 at 0: the first update with any time passed runs it out and draws.
+    #[test]
+    fn the_first_update_runs_out_the_countdown_init_members_leaves() {
+        let mut c = EmitterReverbCountdown::default();
+        assert_eq!(c.0, 0.0);
+        assert!(c.update(0.001, || 0));
+        assert!((f64::from(c.0) - REVERB_BASE_SECS).abs() < 1e-6);
+        // With no time passed the 0 is not below 0, so nothing is drawn yet.
+        let mut still = EmitterReverbCountdown::default();
+        assert!(!still.update(0.0, || panic!("not drawn")));
+    }
+
+    // 0x006AA6FE..0x006AA729: rand() % 100 (0x006AA709) times 0.002 (0x00B0FC00) plus 0.3 (0x00B0FBF8): 0.3 to 0.498 s.
+    #[test]
+    fn the_countdown_is_drawn_from_rand_mod_100() {
+        let drawn = |n: u32| {
+            let mut c = EmitterReverbCountdown(-1.0);
+            assert!(c.update(0.0, || n));
+            f64::from(c.0)
+        };
+        let secs = |n: u32| f64::from(n % REVERB_DRAWS) * REVERB_STEP_SECS + REVERB_BASE_SECS;
+        for n in [0, 1, 50, 99, 100, 199, 0x7FFF] {
+            assert!((drawn(n) - secs(n)).abs() < 1e-6, "{n}");
+        }
+        assert!((drawn(100) - 0.3).abs() < 1e-6, "100 wraps to 0");
+        assert!((drawn(99) - 0.498).abs() < 1e-6);
     }
 
     // 0x006AA6F5: 0 is not below 0, so a countdown at exactly 0 waits for the next update.

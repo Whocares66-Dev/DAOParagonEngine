@@ -1305,6 +1305,34 @@ mod tests {
             assert!((at.expect("3-D") - expected).length() < 1e-4, "{v}: {at:?}");
             assert_eq!(preset, "cave", "{v}");
         }
+        // SetReverbPresetName 0x005B76B0 keeps the name on the body's emitter (0x005B7704).
+        assert_eq!(app.world().resource::<Voices>().0[&entity].body_reverb_preset, "cave");
+    }
+
+    /// 0x006AA548..0x006AA580: in a dialog or a cutscene the emitters are placed from the model's place (`AnimBase::GetPosition`
+    /// 0x00A5D9B0), which for a creature acting in a cut is not its object's: the drawn entity's place is the one taken.
+    #[test]
+    fn an_acting_creatures_emitters_follow_its_model_not_its_object() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let height = install.table_number("apr_base.gda", 1, "Height").expect("a height") as f32;
+        let (mut app, entity) = emitter_app(install, false);
+        let id = app.world().get::<ScriptObject>(entity).unwrap().0;
+        // The cut moved the model; the object stays where it was.
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .get_mut(id)
+            .unwrap()
+            .position = paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        app.update();
+        let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
+        let expected = Vec3::new(10.0, 20.0, height * 0.5);
+        assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
     }
 
     /// 0x006AA74C: the controlled creature's emitters are placed but their sounds are given no preset, and the countdown is drawn
