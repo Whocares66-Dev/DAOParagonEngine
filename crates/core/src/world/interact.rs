@@ -431,18 +431,28 @@ mod tests {
         }
     }
 
+    /// `CCTrigger::ContainsPoint` 0x00799130: with no vertices the loop is skipped (JLE at 0x00799146) and a count of 0 is
+    /// even.
     #[test]
-    fn contains_point_counts_the_edges_above_the_point() {
-        let square = [
-            Vec2::new(0.0, 0.0),
-            Vec2::new(4.0, 0.0),
-            Vec2::new(4.0, 4.0),
-            Vec2::new(0.0, 4.0),
-        ];
-        assert!(contains_point(Vec2::new(2.0, 2.0), &square));
-        assert!(!contains_point(Vec2::new(5.0, 2.0), &square));
-        assert!(!contains_point(Vec2::new(2.0, -1.0), &square));
-        // A concave outline: the notch is outside.
+    fn contains_point_0x00799130_an_empty_outline_holds_nothing() {
+        assert!(!contains_point(Vec2::new(0.0, 0.0), &[]));
+        assert!(!contains_point(Vec2::new(1.0, 1.0), &[]));
+    }
+
+    /// 0x00799130: the edges above the point along +y are counted, and an odd count holds it.
+    #[test]
+    fn contains_point_0x00799130_a_square_holds_its_inside_only() {
+        assert!(contains_point(Vec2::new(2.0, 2.0), &SQUARE));
+        assert!(contains_point(Vec2::new(0.5, 3.5), &SQUARE));
+        assert!(!contains_point(Vec2::new(5.0, 2.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(-1.0, 2.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(2.0, -1.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(2.0, 5.0), &SQUARE));
+    }
+
+    /// 0x00799130 is even-odd: under a notch two edges lie above the point (out), under an arm one does (in).
+    #[test]
+    fn contains_point_0x00799130_a_concave_outline_leaves_its_notch_out() {
         let notch = [
             Vec2::new(0.0, 0.0),
             Vec2::new(6.0, 0.0),
@@ -454,28 +464,95 @@ mod tests {
             Vec2::new(0.0, 6.0),
         ];
         assert!(contains_point(Vec2::new(1.0, 5.0), &notch));
+        assert!(contains_point(Vec2::new(5.0, 5.0), &notch));
+        assert!(contains_point(Vec2::new(3.0, 1.0), &notch));
         assert!(!contains_point(Vec2::new(3.0, 5.0), &notch));
-        assert!(!contains_point(Vec2::new(1.0, 1.0), &[] as &[Vec2]));
     }
 
-    /// `CCTrigger::ContainsPoint` 0x00799130: the ray runs along +y, so a point level with a vertex's x gets the extra count
-    /// of 0x007992EA to 0x0079930C, and a vertical edge adds none of its own (0x0079918E).
+    /// 0x00799130: an edge counts only for a point strictly below it (FCOMP / JP at 0x007991D3). On the square's top edge
+    /// no edge is above the point (out); on its bottom edge the top one still is (in).
     #[test]
-    fn contains_point_ties_at_a_vertex_and_a_vertical_edge() {
-        let square = [
+    fn contains_point_0x00799130_a_point_on_an_edge_is_not_below_it() {
+        assert!(!contains_point(Vec2::new(2.0, 4.0), &SQUARE));
+        assert!(contains_point(Vec2::new(2.0, 0.0), &SQUARE));
+    }
+
+    /// 0x00799130: a vertical edge (equal x, JNP at 0x0079918E) adds no count of its own. Below the square's corners only
+    /// the vertex counts (0x007992DD to 0x0079930C) and the top edge's closed end come to three: held. The vertical side
+    /// above the point would make it four.
+    #[test]
+    fn contains_point_0x00799130_a_vertical_edge_counts_nothing() {
+        assert!(contains_point(Vec2::new(4.0, -1.0), &SQUARE));
+        assert!(contains_point(Vec2::new(0.0, -1.0), &SQUARE));
+    }
+
+    /// 0x00799130: a flat edge's x range is closed at its start and open at its end, whichever way it runs (+x at
+    /// 0x00799292 and 0x0079929E, -x at 0x007992C6 and 0x007992D2). Under a roof's apex only one of the two roof edges
+    /// counts; the apex's vertex count adds the second, so the point is out, the roof running either way round.
+    #[test]
+    fn contains_point_0x00799130_a_flat_edge_is_half_open_in_x() {
+        let roof = [
             Vec2::new(0.0, 0.0),
-            Vec2::new(4.0, 0.0),
-            Vec2::new(4.0, 4.0),
+            Vec2::new(8.0, 0.0),
+            Vec2::new(8.0, 4.0),
+            Vec2::new(4.0, 5.0),
             Vec2::new(0.0, 4.0),
         ];
-        // On the left side (x = 0): the top edge is not counted (the point is not past next.x = 0) but the vertex corrections
-        // at (0, 4) and (0, 0) each add one, so the count is even: outside.
-        assert!(!contains_point(Vec2::new(0.0, 2.0), &square));
-        // On the right side (x = 4): the correction at (4, 4) and the top edge's closed end (cur.x >= px) count: outside.
-        assert!(!contains_point(Vec2::new(4.0, 2.0), &square));
-        assert!(contains_point(Vec2::new(2.0, 2.0), &square));
-        // A point above the square is below no edge.
-        assert!(!contains_point(Vec2::new(2.0, 5.0), &square));
+        assert!(!contains_point(Vec2::new(4.0, 2.0), &roof));
+        assert!(contains_point(Vec2::new(2.0, 2.0), &roof));
+        assert!(contains_point(Vec2::new(6.0, 2.0), &roof));
+        let reversed = [
+            Vec2::new(0.0, 4.0),
+            Vec2::new(4.0, 5.0),
+            Vec2::new(8.0, 4.0),
+            Vec2::new(8.0, 0.0),
+            Vec2::new(0.0, 0.0),
+        ];
+        assert!(!contains_point(Vec2::new(4.0, 2.0), &reversed));
+        assert!(contains_point(Vec2::new(2.0, 2.0), &reversed));
+        assert!(contains_point(Vec2::new(6.0, 2.0), &reversed));
+    }
+
+    /// 0x00799130: a steep edge (|dy| > |dx|) is bounded by its y at the point's x instead of x: running up it counts for
+    /// cur.y <= y < next.y (0x0079922F, 0x0079929E), running down for next.y < y <= cur.y (0x0079925D, 0x0079926A). Under a
+    /// steep roof's apex only the falling edge counts, plus the apex's vertex count: out. Beside it, one edge: in.
+    #[test]
+    fn contains_point_0x00799130_a_steep_edge_is_half_open_in_y() {
+        let spire = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 4.0),
+            Vec2::new(1.0, 8.0),
+            Vec2::new(0.0, 4.0),
+        ];
+        assert!(!contains_point(Vec2::new(1.0, 2.0), &spire));
+        assert!(contains_point(Vec2::new(0.5, 2.0), &spire));
+        assert!(contains_point(Vec2::new(1.5, 2.0), &spire));
+        assert!(!contains_point(Vec2::new(1.0, 9.0), &spire));
+    }
+
+    /// 0x00799130: when the point's x is the next vertex's, one more is counted if p.y < next.y or p.y <= cur.y
+    /// (0x007992DD to 0x0079930C). On the square's left side the two corners add two and no edge counts. On its right
+    /// side the corner and the top edge's closed end add two. Both are out.
+    #[test]
+    fn contains_point_0x00799130_a_point_level_with_a_vertex_counts_it() {
+        assert!(!contains_point(Vec2::new(0.0, 2.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(4.0, 2.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(0.0, 4.0), &SQUARE));
+        assert!(!contains_point(Vec2::new(4.0, 4.0), &SQUARE));
+    }
+
+    /// 0x00799130: the last vertex runs back to the first (index 0 at count - 1, 0x0079916D to 0x00799174). In this
+    /// triangle only the closing edge lies above the point. A point inside is held whichever way the vertices run.
+    #[test]
+    fn contains_point_0x00799130_the_outline_closes_on_its_first_vertex() {
+        let triangle = [Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), Vec2::new(2.0, 4.0)];
+        assert!(contains_point(Vec2::new(1.0, 1.0), &triangle));
+        let reversed = [Vec2::new(2.0, 4.0), Vec2::new(4.0, 0.0), Vec2::new(0.0, 0.0)];
+        assert!(contains_point(Vec2::new(1.0, 1.0), &reversed));
+        let clockwise = [SQUARE[3], SQUARE[2], SQUARE[1], SQUARE[0]];
+        assert!(contains_point(Vec2::new(2.0, 2.0), &clockwise));
+        assert!(!contains_point(Vec2::new(5.0, 2.0), &clockwise));
     }
 
     const SQUARE: [Vec2; 4] = [
