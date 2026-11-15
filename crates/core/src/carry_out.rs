@@ -2107,6 +2107,65 @@ mod tests {
         assert_eq!(ends(&mut w, c), [(crate::TURN, crate::TURN_DISABLED)]);
     }
 
+    // `Commands::JumpToObjectStart` (0x007426D0): sub-action 32 (`PUSH 0x20` at 0x0074272D, JumpToObject 0x007A3C80) added
+    // with a copy of the command's data (`CDataArrays_copy` 0x00A5B4A0 of command+4), and 1 answered.
+
+    /// A live creature at the origin with a jump queued to waypoints at `at`, in order: the creature and the waypoints.
+    fn jumping_to(at: &[Vec3]) -> (World, u32, Vec<u32>) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let objects: Vec<u32> = at
+            .iter()
+            .map(|&p| w.add(ObjectType::Waypoint, "wp", "wp", area, p))
+            .collect();
+        w.add_command(
+            c,
+            CommandData {
+                kind: crate::JUMP_TO_OBJECT,
+                objects: objects.clone(),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c, objects)
+    }
+
+    /// 0x0074272D: the start adds sub-action 32, the jump: the creature is put at the object (no walk grid to ask for a safe
+    /// spot), and the command ends in success.
+    #[test]
+    fn jump_to_object_start_0x007426d0_adds_the_jump_sub_action() {
+        let there = Vec3::new(3.0, 4.0, 0.0);
+        let (mut w, c, _) = jumping_to(&[there]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(w.get(c).unwrap().position, there);
+        assert!(host.carrying.searching.is_none(), "a jump does not walk");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+    }
+
+    /// 0x00742713..0x0074271D: the sub-action's data is a copy of the command's, so the jump goes to the command's object 0,
+    /// not any other of its objects.
+    #[test]
+    fn jump_to_object_start_0x007426d0_jumps_to_the_commands_object_0() {
+        let (first, second) = (Vec3::new(3.0, 0.0, 0.0), Vec3::new(-5.0, 2.0, 0.0));
+        let (mut w, c, _) = jumping_to(&[first, second]);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(w.get(c).unwrap().position, first);
+    }
+
+    /// 0x0074273E `MOV EAX, 0x1`: the start itself ends nothing; the command's end is the jump's own, queued by the head
+    /// of the next step, and there is one.
+    #[test]
+    fn jump_to_object_start_0x007426d0_answers_1_and_ends_nothing_itself() {
+        let (mut w, c, _) = jumping_to(&[Vec3::new(1.0, 1.0, 0.0)]);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+    }
+
     // `CSSubActionHandler::SwitchWeaponSet` (0x007A1ED0), sub-action 22 of `CommandSwitchWeaponSets`: the command's int 0 to
     // `CCCreature::ForScript_SwitchWeaponSet` (0x006A8FA0), then 1, the command done.
 
