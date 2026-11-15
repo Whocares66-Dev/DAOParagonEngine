@@ -4471,6 +4471,59 @@ mod tests {
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
     }
 
+    /// GetShowSpecialMoveFloaties (0x00666340): with the option on, ClientOptions +0xF8 read (CALL 0x00838210 at
+    /// 0x0066634C), zero-extended (0x00666357) and pushed as the int 1 (CALL 0x00A2D650 at 0x0066635B).
+    #[test]
+    fn get_show_special_move_floaties_0x00666340_pushes_1_when_on() {
+        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::World::default();
+        w.interface.show_special_move_floaties = true;
+        let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(1)]);
+    }
+
+    /// GetShowSpecialMoveFloaties (0x00666340): with the option off, the int 0.
+    #[test]
+    fn get_show_special_move_floaties_0x00666340_pushes_0_when_off() {
+        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::World::default();
+        w.interface.show_special_move_floaties = false;
+        let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(0)]);
+    }
+
+    /// GetShowSpecialMoveFloaties (0x00666340) pops nothing: the cells beneath stay, one cell is added, and the
+    /// script goes on (0 returned once the push succeeds, 0x00666360..0x00666369).
+    #[test]
+    fn get_show_special_move_floaties_0x00666340_pops_nothing_and_succeeds() {
+        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::World::default();
+        w.interface.show_special_move_floaties = true;
+        let cells = [I(7), Value::Float(2.5)];
+        let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &cells);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(7), Value::Float(2.5), I(1)]);
+    }
+
+    /// The option is read afresh at each call (0x0066634C): a change between two calls shows in the second.
+    #[test]
+    fn get_show_special_move_floaties_0x00666340_follows_the_option() {
+        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::World::default();
+        w.interface.show_special_move_floaties = false;
+        assert_eq!(
+            run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]).1,
+            [I(0)]
+        );
+        w.interface.show_special_move_floaties = true;
+        assert_eq!(
+            run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]).1,
+            [I(1)]
+        );
+    }
+
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_LOC_NAME;
