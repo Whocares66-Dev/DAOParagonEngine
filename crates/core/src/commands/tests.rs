@@ -6698,10 +6698,17 @@ fn set_local_command_0x0066e3f0_keeps_nothing_for_the_party_or_an_id_not_found()
     let c = creature(&mut w);
     let party = w.party();
     let wait = wait_for(&mut w, c, 1.0);
-    set_local_command(&mut w, c, party, "CMD", &wait, None);
-    if let Some(p) = w.get(party) {
-        assert!(p.locals.commands.is_empty());
-    }
+    // The name is there already, so only the party's class keeps the command out.
+    w.get_mut(party)
+        .unwrap()
+        .locals
+        .commands
+        .insert("CMD".into(), CommandData::default());
+    set_local_command(&mut w, c, party, "CMD", &wait, Some(&Declared));
+    set_local_command(&mut w, c, party, "OTHER", &wait, None);
+    let p = w.get(party).unwrap();
+    assert_eq!(p.locals.commands["CMD"].kind, 0);
+    assert!(!p.locals.commands.contains_key("OTHER"));
     set_local_command(&mut w, c, 0x0012_3456, "CMD", &wait, None);
     assert!(w.get(0x0012_3456).is_none());
     assert!(w.get(c).unwrap().locals.commands.is_empty());
