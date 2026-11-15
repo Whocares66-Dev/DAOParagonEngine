@@ -2415,7 +2415,8 @@ fn the_talk_table_answers_a_string_id() {
                 command: GET_STRING_BY_STRING_ID,
                 args: 1,
             },
-            // GetTlkTableString(42, 1), (42, 0): the gender is not read by the lookup (0x00654C1A); GetM2DAColumns(98).
+            // GetTlkTableString(42, 1), (42, 0): the exe hands CTlkTable::GetString the id with a constant 0 (PUSH EBX at
+            // 0x00654C1A), so both answer the same string; GetM2DAColumns(98).
             int(1),
             int(42),
             Op::Action {
