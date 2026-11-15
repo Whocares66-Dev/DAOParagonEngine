@@ -2357,11 +2357,11 @@ impl Host for Hook {
                 None
             }
             // "<row of sound_gui> <column>": the interface's sound (`GuiFSCommand::PlayGUISound` 0x0051BB60, core's
-            // `gui_fs_command_play_gui_sound`; gamesound.rs plays it). The column trimmed is `GUIManager::PlayGUISound`'s
-            // `ECString::Trim` (0x00522C30).
+            // `gui_fs_command_play_gui_sound`; gamesound.rs plays it). The column goes as it was cut: trimming it is
+            // `GUIManager::PlayGUISound`'s (0x00522C30, core's `play_gui_sound`).
             "PlayGUISound" => {
                 let (row, column) = paragon_core::gui_fs_command_play_gui_sound(args);
-                self.sounds.push(row, column.trim());
+                self.sounds.push(row, column);
                 None
             }
             // The input's groups: the movie's contexts and the messages each lets through (input/contexts.rs).

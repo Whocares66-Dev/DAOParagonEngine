@@ -646,6 +646,17 @@ mod tests {
         assert_eq!(t.play(6, "Click").as_deref(), Some(" "));
     }
 
+    /// `GuiFSCommand::PlayGUISound` (0x0051BB60) hands the column on as it cut it, untrimmed (0x0051BBFC); the trim at
+    /// 0x00522CB9 is what takes the spaces a movie's argument leaves around it.
+    #[test]
+    fn play_gui_sound_0x00522c30_trims_the_column_the_movie_command_cut() {
+        let t = Table::new(&[(5, "click", "gui/a")]);
+        let (row, column) = gui_fs_command_play_gui_sound("5  Click\t ");
+        assert_eq!((row, column), (5, " Click\t "));
+        assert_eq!(t.play(row, column).as_deref(), Some("gui/a"));
+        assert_eq!(t.asked(), vec![(5, "click".to_owned())]);
+    }
+
     /// `GuiFSCommand::PlayGUISound` 0x0051BB60 cuts at the first space (0x0051BBAE): the row before it, the column all of
     /// what follows (`substr(pos + 1)`, 0x0051BBE5), later spaces and all.
     #[test]
