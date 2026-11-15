@@ -682,17 +682,10 @@ pub enum TreeOrder {
     WeaponTrees { equip: bool },
 }
 
-/// One definition row of a properties table, as the heroic tables' loops read it: the row present (None where the table
-/// ends or has a gap), then [`made_row`]: its `Type` string giving the class the property is made as (ATTRIBUTE, SIMPLE,
-/// DEPLETABLE or DERIVED, any other a simple one), its `EngineLink` the link, and the Min and Max `SetLimitsFromRow` sets.
-/// `regen` is the creature table's own: its two regeneration effect columns.
-fn definition_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Option<Row> {
-    data.m2da_string(table, "Type", id, "")?;
-    Some(made_row(data, table, id, regen))
-}
-
-/// The property `CreatureProperty::Create` (0x00796230) makes of a table's row and `SetLimitsFromRow` (0x0079C390) limits:
-/// a row whose Type cell is empty is made as any other string is, a simple one.
+/// The property `CreatureProperty::Create` (0x00796230) makes of a definitions table's row and `SetLimitsFromRow`
+/// (0x0079C390) limits: its `Type` string giving the class (ATTRIBUTE, SIMPLE, DEPLETABLE or DERIVED; any other, an empty
+/// cell too, a simple one), its `EngineLink` the link, and its Min and Max. `regen` is the creature table's own: its two
+/// regeneration effect columns.
 fn made_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Row {
     let kind = data.m2da_string(table, "Type", id, "").unwrap_or_default();
     let kind = match kind.to_ascii_uppercase().as_str() {
@@ -719,10 +712,31 @@ fn made_row(data: &dyn Data, table: i32, id: i32, regen: bool) -> Row {
 /// row's ID. Each takes its row's Type, EngineLink, Min and Max, and its NonCombatEffect and CombatEffect (0x00796616 on;
 /// both 0 leaves the constructor's 0, 0x0079CA4E).
 fn load_definitions(data: &dyn Data, rows: &mut Rows) {
-    for index in 0..data.m2da_rows(TABLE, "").unwrap_or(0) {
-        let id = data.m2da_row_id(TABLE, index, "").unwrap_or(index);
-        rows.insert(index, made_row(data, TABLE, id, true));
+    made_rows(data, TABLE, 0, true, rows);
+}
+
+/// A property for each of a definitions table's rows up to its row count, made of the row ([`made_row`]) at `first` plus the
+/// row's index: the order `Create` pushes them in (0x007965CC, 0x007967C2, 0x007968CC).
+fn made_rows(data: &dyn Data, table: i32, first: i32, regen: bool, rows: &mut Rows) {
+    for index in 0..data.m2da_rows(table, "").unwrap_or(0) {
+        let id = data.m2da_row_id(table, index, "").unwrap_or(index);
+        rows.insert(first + index, made_row(data, table, id, regen));
     }
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0), its first half: the creature's heroic properties, one per row
+/// of HeroicStats (table 0x10D, its row count at 0x0079672D) pushed onto the creature's second vector (+0x10) by `Create`
+/// (0x007967C2), so its id is 1000 plus the row's index, its class, link and limits the row's as properties.gda's are made
+/// (no regeneration columns are read). A row with no Type is a simple property, and a later row is still read.
+fn load_heroic_definitions(data: &dyn Data, rows: &mut Rows) {
+    made_rows(data, TABLE_HEROIC, HEROIC_FIRST, false, rows);
+}
+
+/// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0), its second half, run only for the hero (`CMP byte [ESP+0xA4], 1`
+/// at 0x00796809): HeroicPartyStats' rows (table 0x10E, its row count at 0x0079683A) pushed onto the one party-wide
+/// `s_partyProperties` (0x007968CC), each id 2000 plus the row's index, made as the heroic ones are.
+fn load_party_definitions(data: &dyn Data, rows: &mut Rows) {
+    made_rows(data, TABLE_HEROIC_PARTY, PARTY_FIRST, false, rows);
 }
 
 impl Functions<'_> {
@@ -737,15 +751,9 @@ impl Functions<'_> {
             None => {
                 let mut rows = Rows::new();
                 load_definitions(data, &mut rows);
-                // The heroic definitions' rows (ids 1000 up, by row of the table), the creature's own set: read whatever the
-                // creature (`LoadHeroicDefinitions` 0x007966D0, the table 0x10D loop from 0x00796720), each row's Type and EngineLink
-                // handed to the property's making as the creature table's are (0x007967C2).
-                for i in 0..256 {
-                    let Some(row) = definition_row(data, TABLE_HEROIC, i, false) else {
-                        break;
-                    };
-                    rows.insert(HEROIC_FIRST + i, row);
-                }
+                // The heroic definitions' rows (ids 1000 up), the creature's own set: read whatever the creature
+                // (`LoadHeroicDefinitions` 0x007966D0, the table 0x10D loop from 0x00796720).
+                load_heroic_definitions(data, &mut rows);
                 Arc::new(rows)
             }
         };
@@ -754,13 +762,7 @@ impl Functions<'_> {
         // filled once and kept, as the static vector is.
         let hero_set_up = self.world.is_hero(self.world.hero()); // `EnsurePartyData`'s isHero argument (0x0071CCD0)
         if !self.world.party_rows_loaded && hero_set_up {
-            let rows = Arc::make_mut(&mut rows);
-            for i in 0..256 {
-                let Some(row) = definition_row(data, TABLE_HEROIC_PARTY, i, false) else {
-                    break;
-                };
-                rows.insert(PARTY_FIRST + i, row);
-            }
+            load_party_definitions(data, Arc::make_mut(&mut rows));
             self.world.party_rows_loaded = true;
         }
         self.world.property_rows = Some(rows.clone());
@@ -4542,6 +4544,13 @@ mod tests {
                     _ => None,
                 }
             }
+            /// One row in each heroic table, its ID its index.
+            fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+                matches!(table, TABLE_HEROIC | TABLE_HEROIC_PARTY).then_some(1)
+            }
+            fn m2da_row_id(&self, _: i32, index: i32, _: &str) -> Option<i32> {
+                Some(index)
+            }
         }
         let mut w = World::default();
         let hero = w.hero();
@@ -4557,6 +4566,152 @@ mod tests {
         f.world.get_mut(hero).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
         assert!(f.property_rows().contains_key(&PARTY_FIRST));
     }
+    /// Definitions tables whose row IDs are not their indices. properties.gda: four attributes, Min 0, Max 1000. HeroicStats
+    /// (IDs 5, 6, 7): an attribute linked to defense (link 2) with Max 15, one with no Type and Min -5, a depletable whose
+    /// row has regeneration columns. HeroicPartyStats (IDs 3, 4): a simple one with Max 50, one with no Type.
+    struct HeroicDefinitions;
+
+    /// [`HeroicDefinitions`]' heroic row IDs, by index.
+    const HEROIC_IDS: [i32; 3] = [5, 6, 7];
+    /// [`HeroicDefinitions`]' party row IDs, by index.
+    const PARTY_IDS: [i32; 2] = [3, 4];
+
+    impl Data for HeroicDefinitions {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_HEROIC, "EngineLink", 5) => Some(2),
+                (TABLE_HEROIC, "NonCombatEffect", 7) => Some(14),
+                (TABLE_HEROIC, "CombatEffect", 7) => Some(28),
+                _ => Some(0),
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_HEROIC, "Max", 5) => Some(15.0),
+                (TABLE_HEROIC, "Min", 6) => Some(-5.0),
+                (TABLE_HEROIC_PARTY, "Max", 3) => Some(50.0),
+                (_, "Min", _) => Some(0.0),
+                (_, "Max", _) => Some(1000.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let kind = match (table, column, row) {
+                (TABLE, "Type", _) => "ATTRIBUTE",
+                (TABLE_HEROIC, "Type", 5) => "attribute",
+                (TABLE_HEROIC, "Type", 7) => "Depletable",
+                (TABLE_HEROIC_PARTY, "Type", 3) => "simple",
+                _ => return None,
+            };
+            Some(kind.into())
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            match table {
+                TABLE => Some(4),
+                TABLE_HEROIC => Some(HEROIC_IDS.len() as i32),
+                TABLE_HEROIC_PARTY => Some(PARTY_IDS.len() as i32),
+                _ => None,
+            }
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            let index = usize::try_from(index).ok()?;
+            match table {
+                TABLE => Some(index as i32),
+                TABLE_HEROIC => HEROIC_IDS.get(index).copied(),
+                TABLE_HEROIC_PARTY => PARTY_IDS.get(index).copied(),
+                _ => None,
+            }
+        }
+    }
+
+    /// A world whose properties are [`HeroicDefinitions`]' rows, read by `load_property_rows` with its hero set up or not,
+    /// and a creature in it.
+    fn heroic_defined(hero: bool) -> (World, u32) {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        if !hero {
+            let h = w.hero();
+            w.get_mut(h).unwrap().state.remove(crate::world::CHAR_TYPE);
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&HeroicDefinitions);
+        load_property_rows(&mut f);
+        (w, c)
+    }
+
+    /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): a heroic property per row of table 0x10D up to its row count
+    /// (0x0079672D), pushed in the table's order (0x007967C2): its id is 1000 plus the row's index, not the row's ID.
+    #[test]
+    fn load_heroic_definitions_0x007966d0_makes_a_heroic_property_per_row_at_its_index() {
+        let (w, _) = heroic_defined(true);
+        let kinds: Vec<i32> = (0..4).map(|i| property_kind(&w, HEROIC_FIRST + i)).collect();
+        assert_eq!(
+            kinds,
+            [
+                PROPERTY_TYPE_ATTRIBUTE,
+                PROPERTY_TYPE_SIMPLE,
+                PROPERTY_TYPE_DEPLETABLE,
+                0
+            ]
+        );
+        for id in HEROIC_IDS {
+            assert_eq!(property_kind(&w, HEROIC_FIRST + id), 0, "{id}");
+        }
+    }
+
+    /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): a row with no Type is made a simple property (Create's last
+    /// branch, 0x00796230) and the rows after it are still read (the loop runs to the count, 0x007967FF), in both tables.
+    #[test]
+    fn load_heroic_definitions_0x007966d0_makes_a_simple_property_of_a_row_with_no_type_and_reads_on() {
+        let (w, _) = heroic_defined(true);
+        assert_eq!(property_kind(&w, HEROIC_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+        assert_eq!(property_kind(&w, HEROIC_FIRST + 2), PROPERTY_TYPE_DEPLETABLE);
+        assert_eq!(property_kind(&w, PARTY_FIRST + 1), PROPERTY_TYPE_SIMPLE);
+    }
+
+    /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): each heroic and party property takes its row's EngineLink
+    /// (0x007967AF) and its Min and Max (`SetLimitsFromRow`, 0x007967D2 and 0x007968DC).
+    #[test]
+    fn load_heroic_definitions_0x007966d0_takes_each_rows_link_and_limits() {
+        let (mut w, c) = heroic_defined(true);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&HeroicDefinitions);
+        assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(0.0));
+        // Link 2: property 2's total above 10, within the row's Max of 15.
+        f.set_property(c, 2, BASE, 15.0);
+        assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(5.0));
+        f.set_property(c, 2, BASE, 40.0);
+        assert_eq!(f.property(c, HEROIC_FIRST, TOTAL), Some(15.0));
+        f.set_property(c, HEROIC_FIRST + 1, BASE, -20.0);
+        assert_eq!(f.property(c, HEROIC_FIRST + 1, TOTAL), Some(-5.0));
+        f.set_property(c, PARTY_FIRST, BASE, 100.0);
+        assert_eq!(f.property(c, PARTY_FIRST, TOTAL), Some(50.0));
+    }
+
+    /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0) reads no regeneration columns: a heroic depletable whose row has
+    /// NonCombatEffect and CombatEffect keeps the constructor's 0 (0x0079CA4E).
+    #[test]
+    fn load_heroic_definitions_0x007966d0_gives_no_regeneration() {
+        let (w, c) = heroic_defined(true);
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), HEROIC_FIRST + 2), Some((0, 0)));
+    }
+
+    /// `CreatureProperties::LoadHeroicDefinitions` (0x007966D0): only for the hero (`CMP byte [ESP+0xA4], 1` at 0x00796809) are
+    /// table 0x10E's rows made the party-wide properties, 2000 plus each row's index (0x007968CC); the heroic ones are made
+    /// either way.
+    #[test]
+    fn load_heroic_definitions_0x007966d0_makes_the_party_properties_for_the_hero_only() {
+        let (w, _) = heroic_defined(false);
+        assert_eq!(property_kind(&w, HEROIC_FIRST), PROPERTY_TYPE_ATTRIBUTE);
+        assert_eq!(property_kind(&w, PARTY_FIRST), 0);
+        let (w, _) = heroic_defined(true);
+        let kinds: Vec<i32> = (0..3).map(|i| property_kind(&w, PARTY_FIRST + i)).collect();
+        assert_eq!(kinds, [PROPERTY_TYPE_SIMPLE, PROPERTY_TYPE_SIMPLE, 0]);
+        for id in PARTY_IDS {
+            assert_eq!(property_kind(&w, PARTY_FIRST + id), 0, "{id}");
+        }
+    }
+
     /// `CreatureProperty::Create` (0x00796230): the class by the upper-cased Type string; DERIVED has its own, and a string it does
     /// not know makes a simple property (its last branch, 0x00796230).
     #[test]
@@ -4574,9 +4729,7 @@ mod tests {
                 (column == "Type").then(|| types.get(usize::try_from(row).ok()?).map(|t| (*t).to_string()))?
             }
         }
-        let kinds: Vec<Kind> = (0..5)
-            .map(|i| definition_row(&Types, TABLE, i, false).unwrap().kind)
-            .collect();
+        let kinds: Vec<Kind> = (0..5).map(|i| made_row(&Types, TABLE, i, false).kind).collect();
         assert_eq!(
             kinds,
             [
