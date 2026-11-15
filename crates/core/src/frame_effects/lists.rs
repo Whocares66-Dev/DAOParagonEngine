@@ -1768,6 +1768,58 @@ mod tests {
         assert!(plan.targets.is_empty());
     }
 
+    /// `copying` with a layer.
+    fn copying_at(id: &str, layer: i32) -> Instance {
+        let program = Program {
+            layer,
+            ..Arc::unwrap_or_clone(copying_into(id, id, "4", "4"))
+        };
+        Instance::new(Arc::new(program), Owner::Game)
+    }
+
+    /// TriggerEvent 0x00456E70 passes the event to the first manager (0x00456EB0), the area's list (0x00456EC0), then the
+    /// last manager (0x00456ECB), whatever the layers: a last list's low layer still draws after an area's high one.
+    #[test]
+    fn trigger_event_0x00456e70_runs_first_then_area_then_last() {
+        let mut effects = Effects::default();
+        effects.last.push(copying_at("last", 1));
+        effects.area.push(copying_at("area", 20));
+        effects.first.push(copying_at("first", 40));
+        assert_eq!(ran(&effects.plan()), ["first", "area", "last"]);
+    }
+
+    /// With no area's list (0x00C1E8B0 null, skipped at 0x00456EBD) the two managers still get the event.
+    #[test]
+    fn trigger_event_0x00456e70_without_an_area_runs_the_two_managers() {
+        let mut effects = Effects::default();
+        effects.first.push(copying_at("first", 0));
+        effects.last.push(copying_at("last", 0));
+        effects.begin_frame(1.0, false);
+        assert_eq!(ran(&effects.plan()), ["first", "last"]);
+        assert_eq!((effects.first[0].time, effects.last[0].time), (1.0, 1.0));
+    }
+
+    /// The frame's start goes through the same three Draws: each list's running effects advance, and an area's list
+    /// switched off (Draw's own test at 0x00456C14) is passed over while the managers' go on.
+    #[test]
+    fn trigger_event_0x00456e70_the_frames_start_reaches_every_list() {
+        let mut effects = Effects::default();
+        effects.first.push(copying_at("first", 0));
+        effects.area.push(copying_at("area", 0));
+        effects.last.push(copying_at("last", 0));
+        effects.begin_frame(0.5, false);
+        assert_eq!(
+            (effects.first[0].time, effects.area[0].time, effects.last[0].time),
+            (0.5, 0.5, 0.5)
+        );
+        effects.set_area_enabled(false);
+        effects.begin_frame(0.5, false);
+        assert_eq!(
+            (effects.first[0].time, effects.area[0].time, effects.last[0].time),
+            (1.0, 0.5, 1.0)
+        );
+    }
+
     /// A cut's action lives while given, each its own instance, enabled by its actor.
     #[test]
     fn a_cuts_effects() {
