@@ -243,8 +243,15 @@ impl Functions<'_> {
     ///   kept, and raises EVENT_TYPE_TRAINING_BEGIN (0x423, 1059) with the session as int 0, delivered at once to the
     ///   controlled creature (0x00692FD6..0x0069304D: GetControlledCreature then DeliverEventScript; none, nothing), the
     ///   script engineevents.gda names (genev_tutorial);
-    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the game unpaused in explore or combat
-    ///   (0x00693140) and the tutorial's input mode popped, the host's.
+    /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode popped (the
+    ///   host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the full-screen GUI mode
+    ///   (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does character creation (0xB,
+    ///   +0x85, 0x00693109), so their leaves unpause; the party picker's (0xC) is its scene's (`GUIPartyPicker` +0xC0,
+    ///   0x0069312F), which the host's tree holds ([`crate::interface::tree::Tree::training_ended`]).
+    ///
+    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::World::set_paused`]): the begin pauses before the
+    /// session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared (0x00693064, 0x00693140), so the
+    /// training's refusal of an unpause never meets its own ending.
     ///
     /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
     /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
@@ -274,19 +281,24 @@ impl Functions<'_> {
             ui.completed_training |= 1u32 << ((old - 1) & 31);
         }
         if mode == 0 {
-            // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), and in explore or combat unpauses
-            // (`SetPaused(0, 0)`, 0x00693140).
+            // The ending clears every GUI highlight (0x0069307B, 0x0060EAE0), then works by the game mode (0x006930BE).
+            ui.training_mode = 0; // 0x00693064
             ui.gui_highlights = [None; GUI_HIGHLIGHTS];
-            ui.training_mode = 0;
-            if ui.game_mode.is_explore_or_combat() {
-                ui.paused = false;
+            let game_mode = ui.game_mode; // GetGameMode, CALL 0x005D5E70 at 0x006930BE
+            match game_mode {
+                GameMode::Explore | GameMode::Combat => {
+                    self.world.set_paused(false); // `SetPaused(0, 0)`, 0x00693140
+                }
+                GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
+                GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
+                _ => {}
             }
             return Ok(());
         }
         if ui.game_mode.is_explore_or_combat() {
-            ui.paused = true;
+            self.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
-        ui.training_mode = mode;
+        self.world.interface.training_mode = mode; // 0x00692FD0
         let controlled = crate::party::controlled(self.world);
         if self.world.get(controlled).is_some() {
             let mut event = crate::vm::events::EventData::new(TRAINING_BEGIN);

@@ -775,6 +775,9 @@ fn hud_on_mode_change(
     let ui = &mut world.0.interface;
     t.report_screens(ui);
     if last_training.is_some_and(|last| last != training) {
+        if training == 0 {
+            t.training_ended(ui.game_mode); // `ForScript_SetTrainingMode` 0x00692E90, 0x0069312F
+        }
         ui.on_game_mode_changed();
     }
     *last_training = Some(training);

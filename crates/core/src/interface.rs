@@ -325,7 +325,6 @@ pub struct Interface {
     pub target_required: bool,
     pub show_special_move_floaties: bool,
     pub plot_assist: i32,
-    pub paused: bool,
     /// The sound functions' requests to the host's audio, in order, until the host takes them.
     /// A soundset line (`SoundRequest::SoundSet`) is chosen by the host as the exe's backend does
     /// (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks;
@@ -757,7 +756,6 @@ impl Default for Interface {
             target_required: false,
             show_special_move_floaties: false,
             plot_assist: 0,
-            paused: false,
             sounds: Vec::new(),
             floaties: Vec::new(),
             movie_calls: Vec::new(),
