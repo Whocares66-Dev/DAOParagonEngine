@@ -442,7 +442,8 @@ mod tests {
         assert!(w.plot_actions.new_set);
     }
 
-    /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell that does not read.
+    /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
+    /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
 
     impl crate::world::game::Data for Defines {
@@ -473,7 +474,7 @@ mod tests {
         a
     }
 
-    /// 0x006FDA69: the rows are table 0x8E's; another table's are not read.
+    /// 0x006FDA69: `FindTable(0x8E)`: the actions come from table 0x8E's rows alone; another table's rows make none.
     #[test]
     fn load_army_infos_from_gda_0x006fda30_reads_plotactiondefines() {
         assert_eq!(PLOT_ACTION_DEFINES, 0x8E);
@@ -525,7 +526,7 @@ mod tests {
         assert_eq!(a.get_plot_action_state(2), 0, "not an action");
     }
 
-    /// 0x006FDAC0: a row whose ID or ActionSet does not read is passed by.
+    /// 0x006FDABE-0x006FDAC0 (`AND BL, AL; JZ`): a row where either getter answers false is passed by.
     #[test]
     fn load_army_infos_from_gda_0x006fda30_a_cell_missing_is_passed_by() {
         let a = loaded(vec![(None, Some(1)), (Some(5), None), (Some(6), Some(1))]);
