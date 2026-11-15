@@ -1686,7 +1686,9 @@ fn release(
         }
     });
     // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with the mapped
-    // creature's own active byte (`IsActive`, slot 0x6C of the holder at +0x70), true with no creature mapped.
+    // creature's `IsActive` (slot 0x6C of the holder at +0x70, CALL at 0x007D44E7, 0x00699FA0: active with no deactivation
+    // pending), true with no creature mapped (`GetMappedCreature` 0x007CDD10: the actor's object id, +0x1C0, through
+    // `GetCreatureById` 0x005D58C0, which answers none for an object that is no creature).
     for i in 0..playing.actors.len() {
         if playing.cut.actors[i]
             .actions
@@ -1696,7 +1698,8 @@ fn release(
             let active = playing.actors[i]
                 .object
                 .and_then(|object| world.0.get(object))
-                .is_none_or(|o| o.active);
+                .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+                .is_none_or(|o| o.is_active());
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
         }
     }
@@ -4608,6 +4611,110 @@ mod tests {
             assert!(world.effects_requests.is_empty(), "visible {visible}");
             assert_eq!(acted.out_of_scene, visible);
         }
+    }
+
+    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0), run by each ChangeVisibility action's destructor (0x007DBAE0)
+    /// as the cut is let go: one actor with `changes` ChangeVisibility actions, mapped to an object of `kind` that `set` shapes,
+    /// its model in the scene or out of it as `out`. Answers the effects asked of that object at the release.
+    fn reset_visibility(
+        kind: paragon_core::ObjectType,
+        set: impl FnOnce(&mut paragon_core::Object),
+        out: bool,
+        changes: usize,
+    ) -> Vec<paragon_core::HolderEffects> {
+        let mut ecs = World::new();
+        let mut world = ScriptWorld::default();
+        let area = world.0.add(
+            paragon_core::ObjectType::Area,
+            "area",
+            "area",
+            world.0.module(),
+            Vec3::ZERO.core(),
+        );
+        let object = world.0.add(kind, "c", "c", area, Vec3::ZERO.core());
+        set(world.0.get_mut(object).unwrap());
+        let change = CutsceneAction {
+            kind_type: CHANGE_VISIBILITY,
+            ..Default::default()
+        };
+        let cut = Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                actions: vec![change; changes],
+                ..Default::default()
+            }],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        playing.actors[0].entity = Some(ecs.spawn(Transform::default()).id());
+        playing.actors[0].object = Some(object);
+        playing.actors[0].out_of_scene = out;
+        world.0.effects_requests.clear();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let mut commands = Commands::new(&mut queue, &ecs);
+        release(&mut commands, playing, &mut world, None);
+        queue.apply(&mut ecs);
+        world
+            .0
+            .effects_requests
+            .iter()
+            .filter(|(o, _)| *o == object)
+            .map(|(_, what)| *what)
+            .collect()
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is active (`IsActive`, CALL at 0x007D44E7) is set
+    /// visible (pushed to `SetVisible` 0x007D4220 at 0x007D44EC): one a ChangeVisibility hid is put back in the scene and its
+    /// effects run again.
+    #[test]
+    fn reset_0x007d44d0_an_active_creature_is_shown_again() {
+        let effects = reset_visibility(paragon_core::ObjectType::Creature, |o| o.active = true, true, 1);
+        assert_eq!(effects, [paragon_core::HolderEffects::Apply]);
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): a mapped creature that is not active is set not visible, so its model in
+    /// the scene is taken out and the creature's effects are taken off.
+    #[test]
+    fn reset_0x007d44d0_an_inactive_creature_is_hidden() {
+        let effects = reset_visibility(paragon_core::ObjectType::Creature, |o| o.active = false, false, 1);
+        assert_eq!(effects, [paragon_core::HolderEffects::Remove]);
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): the value is `IsActive` (0x00699FA0, +0x2C5 set and +0x421 clear), not the
+    /// active byte alone, so an active creature with a deactivation pending is hidden.
+    #[test]
+    fn reset_0x007d44d0_a_deactivation_pending_counts_as_inactive() {
+        let effects = reset_visibility(
+            paragon_core::ObjectType::Creature,
+            |o| {
+                o.active = true;
+                o.deactivating = true;
+            },
+            false,
+            1,
+        );
+        assert_eq!(effects, [paragon_core::HolderEffects::Remove]);
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0): with no creature mapped (`GetMappedCreature` 0x007CDD10 through
+    /// `GetCreatureById` 0x005D58C0, which answers none for an object that is no creature) the actor is set visible (`PUSH 0x1`
+    /// at 0x007D44F7), whatever the object's own activity: an inactive placeable in the scene is not hidden.
+    #[test]
+    fn reset_0x007d44d0_no_mapped_creature_is_shown() {
+        let effects = reset_visibility(paragon_core::ObjectType::Placeable, |o| o.active = false, false, 1);
+        assert!(effects.is_empty(), "shown, as it already was: {effects:?}");
+    }
+
+    /// `ActionChangeVisibility::Reset` (0x007D44D0) runs once for each ChangeVisibility action (each one's destructor,
+    /// 0x007DBAE0), but `SetVisible` (0x007D4220) leaves a model already as asked alone: two actions take the effects off once.
+    /// An actor with no ChangeVisibility action has no Reset of it.
+    #[test]
+    fn reset_0x007d44d0_once_for_each_action_changes_what_one_does() {
+        let inactive = |o: &mut paragon_core::Object| o.active = false;
+        let two = reset_visibility(paragon_core::ObjectType::Creature, inactive, false, 2);
+        assert_eq!(two, [paragon_core::HolderEffects::Remove]);
+        let none = reset_visibility(paragon_core::ObjectType::Creature, inactive, false, 0);
+        assert!(none.is_empty());
     }
 
     /// `Actor::Advance` (0x007DA1E0), `UpdateBetweenCategories` (0x007D8610) and `ActionHeadtracking::Update` (0x007D0D00): an
