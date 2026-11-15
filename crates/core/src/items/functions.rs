@@ -426,7 +426,7 @@ impl Functions<'_> {
                     }
                     // The PlotItems' pass (0x007404D8) with the count as given, its items appended to the same move.
                     let mut left = n;
-                    for item in plot {
+                    for &item in &plot {
                         if left <= 0 {
                             break; // 0x00761BFD
                         }
