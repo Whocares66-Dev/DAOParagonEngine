@@ -339,6 +339,23 @@ impl CommandData {
         self.to_saved().data.floats.get(index).copied().unwrap_or(0.0)
     }
 
+    /// Sets its float `index` (`CDataArrays::SetFloat` 0x00A5B7D0), as `SetCommandFloat` (0x0066EE60) does: the floats
+    /// before it kept or 0.0 (`std::vector<float>::resize` to index + 1 when the index is not below the size, the
+    /// compare unsigned). A negative index resizes to index + 1 as unsigned, 0 for -1: the floats are cleared and the
+    /// value, written to the shared default (`ECDynArray<float>::s_default`), is lost.
+    ///
+    /// A wait keeps no float in the exe's layout (its time is int 0's milliseconds, `CommandWait` 0x0066FDB0), so a set
+    /// never changes its time; Paragon's float 0 holds that time ([`Self::to_saved`]), so the set is not kept at all.
+    pub fn set_float(&mut self, index: i32, value: f32) {
+        if self.kind == WAIT {
+            return;
+        }
+        match usize::try_from(index) {
+            Ok(i) => put(&mut self.floats, i, 0.0, value),
+            Err(_) => self.floats.clear(),
+        }
+    }
+
     /// Sets its integer `index` (`CDataArrays::SetInteger` 0x00A5B710), the integers before it kept or 0.
     pub fn set_int(&mut self, index: usize, value: i32) {
         put(&mut self.ints, index, 0, value);

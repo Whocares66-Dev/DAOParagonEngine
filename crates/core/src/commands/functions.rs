@@ -485,20 +485,24 @@ impl Functions<'_> {
                 m.pop_int()?;
             }
             // SetCommandFloat (0x0066EE60, commands.md), SetCommandObject (0x0066EFC0): the command with an
-            // argument set, returned. A null command is returned as it is; a negative index
+            // argument set, returned. All three pops come first (0x0066EE89, 0x0066EEA9, 0x0066EEBD); a null command
+            // skips the set (`JZ` at 0x0066EECC) and is returned as it is; the set is on the handler's copy, pushed
+            // (`StackPushEngineStructure` 0x00A2D920 at 0x0066EEF0, a new command here) and then released (0x0066EF0C,
+            // the drop), so the command the script passed is not changed. A negative index
             // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
             // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
             // of 0 for -1: commands.md).
+            // Left: the -0x27E of a push out of memory (0x0066EEF9): `Machine::push` cannot fail.
             SET_COMMAND_FLOAT | SET_COMMAND_OBJECT => {
                 let mut c = self.pop_command(m)?;
                 let value = m.pop()?;
                 let index = m.pop_int()?;
                 if c.kind != 0 {
                     match (command, value, usize::try_from(index)) {
-                        (547, Value::Float(_), Err(_)) => c.floats.clear(),
+                        // 0x0066EEDE: CDataArrays::SetFloat on the command's data (`CommandData::set_float`).
+                        (SET_COMMAND_FLOAT, Value::Float(v), _) => c.set_float(index, v),
                         // 0x0066F03D: CDataArrays::SetObject resizes the objects to index + 1 (0 for -1) and loses the value.
                         (SET_COMMAND_OBJECT, Value::Object(_), Err(_)) => c.objects.clear(),
-                        (547, Value::Float(v), Ok(i)) => put(&mut c.floats, i, 0.0, v),
                         (551, Value::Object(v), Ok(i)) => c.set_object(i, v),
                         (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
                     }

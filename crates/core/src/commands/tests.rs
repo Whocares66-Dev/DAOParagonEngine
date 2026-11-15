@@ -1246,7 +1246,7 @@ fn setcommandresult_0x0065c0b0_pops_the_object_then_the_int_and_pushes_nothing()
 }
 
 #[test]
-fn set_command_int_changes_nothing_set_command_float_returns_it() {
+fn set_command_int_changes_nothing() {
     let mut w = World::default();
     let c = creature(&mut w);
     let anim = call(&mut w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]).remove(0);
@@ -1254,13 +1254,115 @@ fn set_command_int_changes_nothing_set_command_float_returns_it() {
     assert_eq!(command(&w, &anim).ints[0], 640);
     // A negative index is no failure.
     call(&mut w, c, SET_COMMAND_INT, &[anim, I(7), I(-1)]);
-    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
-    let set = call(&mut w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(2)]).remove(0);
-    assert_eq!(command(&w, &set).floats, [1.0, 0.0, 5.0]);
-    // The copy keeps the command's number.
-    assert_eq!(command(&w, &set).id, command(&w, &wait).id);
-    let cleared = call(&mut w, c, SET_COMMAND_FLOAT, &[wait, F(5.0), I(-1)]).remove(0);
+}
+
+/// CommandMoveToObject(self, FALSE, 1.0, FALSE, 3.0): a command whose floats are the exe's, [3.0, 1.0] (0x0066F260).
+fn move_with_floats(w: &mut World, c: u32) -> Value {
+    let v = call(w, c, COMMAND_MOVE_TO_OBJECT, &[O(c), I(0), F(1.0), I(0), F(3.0)]).remove(0);
+    assert_eq!(command(w, &v).floats, [3.0, 1.0]);
+    v
+}
+
+/// SetCommandFloat(c, f, i): the command returned by `ScriptCommand::SETCOMMANDFLOAT` (0x0066EE60).
+fn set_command_float(w: &mut World, c: u32, v: &Value, value: f32, index: i32) -> Value {
+    let mut stack = call(w, c, SET_COMMAND_FLOAT, &[v.clone(), F(value), I(index)]);
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    stack.remove(0)
+}
+
+/// An index inside the list replaces that float and keeps the others (`CDataArrays::SetFloat` 0x00A5B7D0 at 0x0066EEDE),
+/// and GetCommandFloat (0x0066EDB0) reads it back.
+#[test]
+fn set_command_float_0x0066ee60_replaces_a_float_inside_the_list() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = move_with_floats(&mut w, c);
+    let set = set_command_float(&mut w, c, &v, 5.0, 1);
+    assert_eq!(command(&w, &set).floats, [3.0, 5.0]);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[set, I(1)]),
+        [F(5.0)]
+    );
+}
+
+/// An index at or past the end grows the list to index + 1 with 0.0 (`std::vector<float>::resize` in 0x00A5B7D0), the
+/// value at the index.
+#[test]
+fn set_command_float_0x0066ee60_grows_the_list_with_zeros() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = move_with_floats(&mut w, c);
+    let set = set_command_float(&mut w, c, &v, 5.0, 4);
+    assert_eq!(command(&w, &set).floats, [3.0, 1.0, 0.0, 0.0, 5.0]);
+    let at_end = set_command_float(&mut w, c, &v, 6.0, 2);
+    assert_eq!(command(&w, &at_end).floats, [3.0, 1.0, 6.0]);
+}
+
+/// Index -1 resizes the floats to index + 1 as unsigned, 0: the floats are cleared and the value, written to the shared
+/// default (`ECDynArray<float>::s_default`), is lost.
+#[test]
+fn set_command_float_0x0066ee60_index_minus_one_clears_the_floats() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = move_with_floats(&mut w, c);
+    let cleared = set_command_float(&mut w, c, &v, 5.0, -1);
     assert!(command(&w, &cleared).floats.is_empty());
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[cleared, I(0)]),
+        [F(0.0)]
+    );
+}
+
+/// A null command (GetCurrentCommand with none under way) skips the set (`JZ` at 0x0066EECC) and comes back null
+/// (`StackPushEngineStructure(2, 0)` at 0x0066EEF0): type 0, no float.
+#[test]
+fn set_command_float_0x0066ee60_returns_a_null_command_as_it_is() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let null = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let set = set_command_float(&mut w, c, &null, 5.0, 0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[set.clone()]),
+        [I(0)]
+    );
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[set, I(0)]),
+        [F(0.0)]
+    );
+}
+
+/// The command is popped first (0x0066EE89), then the float (0x0066EEA9), then the index (0x0066EEBD). The set is on the
+/// handler's own copy, pushed (0x0066EEF0) and released (0x0066EF0C): the command passed is unchanged, and the one
+/// returned keeps its number.
+#[test]
+fn set_command_float_0x0066ee60_pops_in_order_and_returns_a_copy() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = move_with_floats(&mut w, c);
+    let set = set_command_float(&mut w, c, &v, 5.0, 0);
+    assert_eq!(command(&w, &set).floats, [5.0, 1.0]);
+    assert_eq!(command(&w, &v).floats, [3.0, 1.0]);
+    assert_eq!(command(&w, &set).id, command(&w, &v).id);
+    assert_eq!(command(&w, &set).kind, MOVE_TO_OBJECT);
+}
+
+/// A wait keeps its time in int 0 as milliseconds (`CommandWait` 0x0066FDB0, `SetInteger(0, ..)` at 0x0066FE83), apart
+/// from the floats: no float set, at any index nor -1, changes it.
+#[test]
+fn set_command_float_0x0066ee60_never_changes_a_waits_time() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    for index in [0, 2, -1] {
+        let set = set_command_float(&mut w, c, &wait, 5.0, index);
+        assert_eq!(
+            call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[set.clone(), I(0)]),
+            [I(1000)],
+            "{index}"
+        );
+        assert_eq!(command(&w, &set).kind, WAIT, "{index}");
+        assert_eq!(command(&w, &set).floats, command(&w, &wait).floats, "{index}");
+    }
 }
 
 /// CommandMoveToMultiLocations(places, bRun, nFirst, bLoop) at 0x00673280, its places at the given positions.
@@ -5572,11 +5674,13 @@ fn getlocalcommand_0x00657500_reads_an_areas_and_the_modules_table() {
 fn getlocalcommand_0x00657500_pushes_a_copy() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.get_mut(c)
-        .unwrap()
-        .locals
-        .commands
-        .insert("next".into(), stored_wait());
+    // A move to an object, whose floats are the exe's (a wait keeps none, its time is int 0).
+    let stored = CommandData {
+        kind: MOVE_TO_OBJECT,
+        floats: vec![1.5],
+        ..CommandData::default()
+    };
+    w.get_mut(c).unwrap().locals.commands.insert("next".into(), stored);
     let v = get_local_command(&mut w, c, c, "next");
     let changed = call(&mut w, c, SET_COMMAND_FLOAT, &[v, F(9.0), I(0)]).remove(0);
     assert_eq!(command(&w, &changed).floats, [9.0]);
