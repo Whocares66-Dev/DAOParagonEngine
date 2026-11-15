@@ -1343,6 +1343,92 @@ fn store_follower_inventory_0x00638eb0_makes_the_placeable_interactive_with_noth
     assert!(w.backpack(chest).is_empty());
 }
 
+/// The hero's sword stored by StorePartyInventory into the chest, which then also holds an item put in it (no note) and one
+/// noted as a creature's; the ids (sword, added, theirs, owner).
+fn restore_party_fixture(w: &mut World, data: &Tables, chest: u32) -> (u32, u32, u32, u32) {
+    use crate::party::selection::StoredItem;
+    let hero = w.hero();
+    let sword = give(w, data, hero, "sword");
+    call(w, data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    let added = give(w, data, chest, "shield");
+    let theirs = give(w, data, chest, "greatsword");
+    let owner = creature(w);
+    w.party_state.stored_items.insert(
+        theirs,
+        StoredItem {
+            owner,
+            slot: 0,
+            weapon_set: 0,
+        },
+    );
+    (sword, added, theirs, owner)
+}
+
+/// The handler (0x00665DF0) calls 0x00639070 only for a placeable (GetPlaceableById 0x005D5B40, JZ at 0x00665E39).
+#[test]
+fn restore_party_inventory_0x00639070_does_nothing_for_an_object_not_a_placeable() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let (sword, _, _, _) = restore_party_fixture(&mut w, &data, chest);
+    let other = creature(&mut w);
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(other)]);
+    assert!(w.backpack(chest).contains(&sword));
+    assert!(w.backpack(w.party()).is_empty());
+}
+
+/// An item of the chest (+0x678) whose note (+0x434, find at 0x0063914C) names the party (CMP at 0x0063919A) goes back into
+/// the party's backpack (MoveItemToSlot 0x00762C40, CALL at 0x00639232).
+#[test]
+fn restore_party_inventory_0x00639070_moves_the_partys_noted_items_back() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let (sword, _, _, _) = restore_party_fixture(&mut w, &data, chest);
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.backpack(w.party()).to_vec(), [sword]);
+    assert!(!w.backpack(chest).contains(&sword));
+}
+
+/// An item with no note (find answers end, JZ at 0x00639165), as one the player put in, stays in the chest.
+#[test]
+fn restore_party_inventory_0x00639070_leaves_an_unnoted_item() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let (_, added, _, _) = restore_party_fixture(&mut w, &data, chest);
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
+    assert!(w.backpack(chest).contains(&added));
+    assert!(!w.backpack(w.party()).contains(&added));
+}
+
+/// An item noted with another owner (JNZ at 0x0063919C), a follower's stored equipment, stays in the chest, its note kept.
+#[test]
+fn restore_party_inventory_0x00639070_leaves_another_owners_item_and_its_note() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let (_, _, theirs, owner) = restore_party_fixture(&mut w, &data, chest);
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
+    assert!(w.backpack(chest).contains(&theirs));
+    assert_eq!(w.party_state.stored_items.get(&theirs).map(|s| s.owner), Some(owner));
+}
+
+/// The move out of the chest is `CCPlaceable::OnItemRemoved` (0x0074FC60), which forgets the note (ForgetStoredItem
+/// 0x00636250): an item moved back has none left.
+#[test]
+fn restore_party_inventory_0x00639070_forgets_each_moved_items_note() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let (sword, _, theirs, _) = restore_party_fixture(&mut w, &data, chest);
+    assert!(w.party_state.stored_items.contains_key(&sword));
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
+    assert!(!w.party_state.stored_items.contains_key(&sword));
+    assert_eq!(w.party_state.stored_items.keys().copied().collect::<Vec<_>>(), [theirs]);
+}
+
+/// g_inventoryFlags is ORed with 0x100 around the moves (0x006391EE..0x006391FE) and put back as it was (0x00639267).
+#[test]
+fn restore_party_inventory_0x00639070_restores_the_inventory_flags() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    restore_party_fixture(&mut w, &data, chest);
+    w.inventory_flags = NO_ALERT;
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.inventory_flags, NO_ALERT);
+    assert_eq!(w.inventory_flags & NO_WRAPPER_CHECK, 0);
+}
+
 #[test]
 fn loaded_from_a_template() {
     let data = Tables::new();
