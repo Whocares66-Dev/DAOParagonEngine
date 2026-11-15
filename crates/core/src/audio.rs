@@ -1928,6 +1928,81 @@ mod mixer_tests {
         assert_eq!(of("dog_ambient"), effects);
     }
 
+    // ApplyVolumeOptions 0x005BC373..0x005BC40B: the voice gain goes to the table at 0x00BF9820's four and to CRambient_ss
+    // and hespith_duck; 0x005BC46B..0x005BC6C9: the effects gain to the twelve named after; neither crosses to the other.
+    #[test]
+    fn apply_volume_options_gives_the_voice_and_the_effects_gains_their_own_categories() {
+        /// Fixture: the music option's gain.
+        const MUSIC: f32 = 0.2;
+        /// Fixture: the voice option's gain.
+        const DIALOG: f32 = 0.3;
+        /// Fixture: the effects option's gain.
+        const EFFECTS: f32 = 0.1;
+        let of = |category: &str| voice_category_gain(false, category, MUSIC, DIALOG, EFFECTS);
+        for c in VOICE_CATEGORIES {
+            assert_eq!(of(c), DIALOG, "{c}");
+        }
+        for c in [
+            "footsteps",
+            "movement",
+            "gui",
+            "combat",
+            "vfx",
+            "placeables",
+            "ambient",
+            "vfxambient",
+            "unducked",
+            "cutscene",
+            "amb_oneshots",
+            "dog_main",
+        ] {
+            assert_eq!(of(c), EFFECTS, "{c}");
+        }
+        assert_eq!(voice_category_gain(true, "voconversation", MUSIC, DIALOG, EFFECTS), MUSIC);
+    }
+
+    // 0x005BC754..0x005BC7AD: a music option changed to -60 dB or less (a slider below 0.01, or disabled: the float at
+    // 0x00AFEBBC) stops OnCombatMusic and OnExploreMusic.
+    #[test]
+    fn a_silenced_music_option_stops_both_music_ducking_events() {
+        for silent in [slider_gain(0.0), crate::audio::voice::options_gain(true, false, 10.0)] {
+            assert_eq!(silent, 0.0);
+            let mut m = MusicDucks::default();
+            m.apply_volume_options(1.0);
+            m.play_sound(ON_COMBAT_MUSIC);
+            m.play_sound(ON_EXPLORE_MUSIC);
+            m.play_sound(ON_DEATH);
+            m.apply_volume_options(silent);
+            assert_eq!(m.playing(), vec![ON_DEATH], "the game modes' events play on");
+        }
+    }
+
+    // JP at 0x005BC75F: an audible music option (the slider's lowest step above its foot) stops nothing.
+    #[test]
+    fn an_audible_music_option_stops_neither_ducking_event() {
+        let mut m = MusicDucks::default();
+        m.apply_volume_options(1.0);
+        m.play_sound(ON_EXPLORE_MUSIC);
+        let quiet = slider_gain(0.01);
+        assert!(quiet > 0.0);
+        m.apply_volume_options(quiet);
+        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
+    }
+
+    // 0x005BC6E1..0x005BC6F0 and 0x005BC7BF..0x005BC7D3: only a changed option acts; the same one again does nothing, so an
+    // event played after a silencing is not stopped by the same silent option applied again. A NaN always differs.
+    #[test]
+    fn the_same_music_option_applied_again_does_nothing() {
+        let mut m = MusicDucks::default();
+        m.apply_volume_options(0.0);
+        m.play_sound(ON_COMBAT_MUSIC);
+        m.apply_volume_options(0.0);
+        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
+        m.apply_volume_options(f32::NAN);
+        m.apply_volume_options(0.0);
+        assert!(m.playing().is_empty(), "after the NaN the silent option is a change again");
+    }
+
     // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or none,
     // keeps it all. Only spaces go (`ReplaceAll(" ", "")`): a tab stays.
     #[test]
@@ -2800,9 +2875,31 @@ pub struct MusicDucks {
     pub track: Option<String>,
     pub instances: Vec<(u32, &'static str)>,
     next: u32,
+    /// The music's options gain the last [`MusicDucks::apply_volume_options`] applied (the manager's +0x66 and +0x70, the
+    /// disabled byte and the slider, kept at 0x005BC7BF..0x005BC7D3); none before the first.
+    options_gain: Option<f32>,
 }
 
 impl MusicDucks {
+    /// `SoundManager::ApplyVolumeOptions` (0x005BC2F0), its music block: where the music's option differs from the one last
+    /// applied (the slider by `FUCOMPP`, a NaN differing, or the disabled byte: 0x005BC6E1..0x005BC6F0) the controller takes
+    /// the new gain, and where the option's dB is -60 or less (the double at 0x00AFEE58, `TEST AH,0x41` at 0x005BC75C;
+    /// a disabled music is -60, the float at 0x00AFEBBC) both music ducking events are stopped (`ForScript_StopSound`
+    /// 0x005BA100 of `OnCombatMusic`, then `OnExploreMusic`, 0x005BC77E and 0x005BC7AD). The option comes here as its gain
+    /// (`DecibelsToGain` 0x005B6110 of that dB, the controller's +0x84), which is 0 exactly where the dB is -60 or less
+    /// ([`decibels_to_gain`]'s floor of 0.001), so a silent gain stands for the test; a change between two silent options
+    /// stops what is already stopped, as [`MusicDucks::update_ducks`] plays neither while the gain is 0.
+    pub fn apply_volume_options(&mut self, music_gain: f32) {
+        if self.options_gain == Some(music_gain) {
+            return;
+        }
+        self.options_gain = Some(music_gain);
+        if music_gain == 0.0 {
+            self.stop_sound(ON_COMBAT_MUSIC);
+            self.stop_sound(ON_EXPLORE_MUSIC);
+        }
+    }
+
     /// `MusicController::UpdateDucks` (0x005BCCD0): nothing unless the track sounding, or whether one does, has changed
     /// (0x005BCD2F, 0x005BCD3E). Then with `main` sounding `OnExploreMusic` plays and `OnCombatMusic` stops, with `combat`
     /// the other way round, but only while the music's options gain (+0x84) is above 0 (0x005BCD69, 0x005BCDE9): at or

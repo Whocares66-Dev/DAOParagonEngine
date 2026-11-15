@@ -83,6 +83,8 @@ fn duck(
     for path in ducking_engine_events(mode, virtual_time.is_paused()) {
         on.push((Source::Engine(path), None));
     }
+    // `ApplyVolumeOptions` (0x005BC2F0): a music option silenced stops the music's ducking events.
+    ducking.0.music.apply_volume_options(volumes.music);
     ducking
         .0
         .update_ducking(mixer.mode, music.sounding_track(&mixer), volumes.music);
