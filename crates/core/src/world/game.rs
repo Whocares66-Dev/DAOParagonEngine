@@ -1920,4 +1920,70 @@ mod tests {
             "{stack:?}"
         );
     }
+
+    /// A script that pushes 7, then `arg`, then calls SetCreaturesGlobalMaxTimeBeforeDecay: whether the run ended
+    /// without an error, and the stack it leaves.
+    fn set_time_before_decay(world: &mut crate::world::World, arg: Value) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(arg),
+                Op::Action {
+                    command: SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// 0x00665662: the popped int is stored as the global time before decay ([0x00C021C4]), in milliseconds as given;
+    /// the handler returns 0 (0x00665668) and pushes nothing, the cell beneath left where it was.
+    #[test]
+    fn set_creatures_time_before_decay_0x00665630_stores_the_int_and_pushes_nothing() {
+        assert_eq!(arity(SET_CREATURES_GLOBAL_MAX_TIME_BEFORE_DECAY), Some(1));
+        let mut world = crate::world::World::default();
+        let (run, stack) = set_time_before_decay(&mut world, Value::Int(90_000));
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!(world.decay.total_ms, 90_000.0);
+    }
+
+    /// The store replaces the 60000 ms default ([`crate::combat::decay::TOTAL_MS`]) that the decay reads, and any int is
+    /// stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call replaces it.
+    #[test]
+    fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
+        let mut world = crate::world::World::default();
+        assert_eq!(world.decay.total_ms, crate::combat::decay::TOTAL_MS);
+        assert_eq!(world.decay.saved_total(false), None);
+        set_time_before_decay(&mut world, Value::Int(5000));
+        assert_eq!(world.decay.total_ms, 5000.0);
+        // The save keeps the time once a script changed the default (SavegameCreatureTimeBeforeDecay).
+        assert_eq!(world.decay.saved_total(false), Some(5000));
+        set_time_before_decay(&mut world, Value::Int(0));
+        assert_eq!(world.decay.total_ms, 0.0);
+        set_time_before_decay(&mut world, Value::Int(-1));
+        assert_eq!(world.decay.total_ms, -1.0);
+        set_time_before_decay(&mut world, Value::Int(i32::MAX));
+        assert_eq!(world.decay.total_ms, f64::from(i32::MAX));
+    }
+
+    /// 0x0066564A: when StackPopInteger (0x00A2F3C0) fails, the command fails (0xFFFFFD81, 0x0066564C) and the global
+    /// is left as it was.
+    #[test]
+    fn set_creatures_time_before_decay_0x00665630_fails_without_an_int_and_keeps_the_global() {
+        let mut world = crate::world::World::default();
+        set_time_before_decay(&mut world, Value::Int(30_000));
+        let (run, _) = set_time_before_decay(&mut world, Value::String(Arc::from("90000")));
+        assert!(!run);
+        assert_eq!(world.decay.total_ms, 30_000.0);
+        let (run, _) = set_time_before_decay(&mut world, Value::Float(1.0));
+        assert!(!run);
+        assert_eq!(world.decay.total_ms, 30_000.0);
+    }
 }
