@@ -1708,12 +1708,12 @@ mod tests {
         };
         assert_eq!(sized.field(&["SizeX"]).as_deref(), Some("2"));
         assert_eq!(sized.field(&["SizeY"]).as_deref(), Some("3"));
-        let unsized = ItemView {
+        let rowless = ItemView {
             size: crate::get_inventory_size(&SizedBase, 9),
             ..attribute_item()
         };
-        assert_eq!(unsized.field(&["SizeX"]).as_deref(), Some("-1"));
-        assert_eq!(unsized.field(&["SizeY"]).as_deref(), Some("-1"));
+        assert_eq!(rowless.field(&["SizeX"]).as_deref(), Some("-1"));
+        assert_eq!(rowless.field(&["SizeY"]).as_deref(), Some("-1"));
     }
 
     /// 0x00754C48: AbilityID is the attribute +0x660 as the item holds it: `NO_ITEM_ABILITY` for none, and 0 or any other
