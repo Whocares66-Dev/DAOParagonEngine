@@ -4198,8 +4198,8 @@ pub(crate) mod tests {
         assert!(found.distance(probe) < NEAR, "{found:?} against {probe:?}");
     }
 
-    /// A grid of 0.5 m cells, 40 a side, all blocked but the cells given (row, column); a point is free only at a free
-    /// cell's centre, so each one the search may land on is plain.
+    /// A grid of 0.5 m cells, 40 a side, all blocked but the cells given (row, column): a point is free only within a free
+    /// cell, so where the search may land is plain.
     fn blocked_but(free: &[(i32, i32)]) -> WalkGrid {
         let mut g = make(vec![8u8; 40 * 40], 40);
         for &(row, column) in free {
@@ -4269,13 +4269,19 @@ pub(crate) mod tests {
 
     #[test]
     fn nearest_free_0x0073e7f0_ends_in_get_safe_location_about_at_itself() {
-        // Nothing along the direction is free but `at` itself: GetSafeLocation about `at` (0x0073EA3E, minimum radius 0)
-        // answers `at`. Its test is the same ray: refused there, nothing is found.
+        // The ray passes `at` alone, and no row reaches `at` (each lies a step or more along the direction): only
+        // GetSafeLocation about `at` (0x0073EA3E, minimum radius 0, the same IsLocationSafe) can answer it, and does where
+        // `at`'s cell is free. The first probe, on the free cell's edge, is free by IsFree (0x00A46FC0) but refused by the
+        // ray. With `at` blocked, the ray alone does not make it the answer: nothing is found.
+        let only_at = |at: Vec2| move |p: Vec2| p.distance(at) < 1e-4;
         let g = blocked_but(&[(20, 10)]);
         let at = g.centre(20, 10).xy();
-        let found = g.nearest_free(at, Vec2::X, 3.0, Mover::default()).expect("at itself");
+        let found = g
+            .nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &only_at(at))
+            .expect("at itself");
         assert!(found.distance(at) < 1e-4, "{found:?}");
-        let refused = g.nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &|p| p.distance(at) > 1e-4);
+        let walled = blocked_but(&[]);
+        let refused = walled.nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &only_at(at));
         assert_eq!(refused, None);
     }
 

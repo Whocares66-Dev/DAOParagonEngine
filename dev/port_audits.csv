@@ -1954,6 +1954,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FCA50,ArmyControl::FindArmyInfoById,same,False,,by-hand-1114,0.0,0.0
 0x006FCF40,ScriptBackend::ForScript_SETPLOTACTIONCOOLDOWN,changed,False,,b11-1115-004414-44076,3.21,2.3
 0x006FD020,ScriptBackend::ForScript_GetPlotActionState,changed,False,,b3-1115-112943-49640,0.49,1.1
+0x006FD050,ScriptBackend::ForScript_SetPlotActionCount,changed,False,,b7-1115-135559-7880,0.54,0.9
+0x006FD080,ScriptBackend::ForScript_GetPlotActionCount,changed,False,,b7-1115-135559-7880,0.4,0.6
 0x006FD0B0,ArmyInfo::ReadFromSave,changed,True,,b6-1114-205902-44076,1.59,2.6
 0x006FD150,ScriptBackend::ForScript_SetPlotActionState,changed,False,,b11-1115-004414-44076,2.97,2.2
 0x006FDA30,ArmyControl::LoadArmyInfosFromGda,changed,True,,b11-1115-004414-44076,2.55,4.9
@@ -1980,7 +1982,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00703DB0,ScriptBackend::ForScript_SetLocalInt,changed,False,,b9-1115-131404-39804,0.91,1.4
 0x00703E70,ScriptBackend::ForScript_SetLocalObject,changed,False,,b7-1115-004551-44076,0.65,2.3
 0x00703EB0,ScriptBackend::ForScript_SetLocalLocation,changed,False,,b12-1115-130655-39804,0.84,1.1
+0x00703F50,ScriptBackend::ForScript_SetLocalPlayer,same,False,,b1-1115-135339-7880,0.49,0.7
 0x00704020,ScriptBackend::ForScript_SetLocalCommand,changed,False,,b4-1115-112739-49640,0.72,2.2
+0x00704200,ScriptBackend::ForScript_SetLocalResource,changed,False,,b1-1115-135339-7880,0.84,1.0
 0x00704240,ScriptVariableTable::ReadFromGff3,changed,True,,b10-1115-080655-49640,7.66,9.7
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
 0x007072E0,SharedCharacterStage::SharedCharacterStage,changed,False,True,b3-1112-232147-10424,1.45,4.3
@@ -2350,6 +2354,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074F900,CCPlaceable::RaiseTrapTriggeredEvent,changed,True,,b1-1114-122057-26884,2.59,3.4
 0x0074F9D0,CCPlaceable::ForScript_SetPlaceableState,changed,False,,b7-1114-213825-44076,2.94,4.7
 0x0074FBD0,CCPlaceable::ForScript_SetTrapDetected,changed,True,,b1-1114-125237-26884,1.84,4.3
+0x0074FC10,CCPlaceable::ForScript_SetPlaceableActionResult,changed,False,,b1-1115-135339-7880,1.21,1.4
 0x0074FC60,CCPlaceable::OnItemRemoved,changed,False,,b3-1115-043020-49640,0.91,2.7
 0x0074FCC0,CCPlaceable::HandleMessage_AcquireItemMessage,changed,False,,b5-1114-235855-44076,0.6,2.2
 0x0074FE30,CCPlaceable::LoadFromStruct,changed,False,,b7-1115-051241-49640,1.36,3.5
@@ -2452,6 +2457,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0075F350,PlotManager::GetPlotAllowPausing,changed,False,,b8-1114-234115-44076,0.88,1.9
 0x0075F420,PlotManager::GetFlagName,same,False,,b6-1115-065148-49640,0.36,1.5
 0x0075F640,PlotManager::HasFlag,changed,False,,b12-1114-223607-44076,3.06,2.0
+0x0075F710,ScriptBackend::ForScript_GetPlotFlagRewardId,same,False,,b1-1115-135339-7880,0.77,0.8
 0x0075F7E0,PlotManager::SetPlotFlag,changed,True,,b12-1114-223607-44076,6.99,11.8
 0x00760460,PartyFollow::SetCatchUp,changed,True,False,b3-1112-220545-10424,2.87,8.4
 0x00760520,PartyFollow::GetSlotLength,changed,True,True,b3-1112-220545-10424,0.82,3.1
@@ -2740,6 +2746,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A9BD0,CSSubActionHandler::MoveToMultiLocations,changed,True,,b5-1115-061314-49640,3.65,8.4
 0x007AA200,CSSubActionHandler::ApproachRanged,changed,True,,b3-1114-233308-44076,2.71,4.9
 0x007AAC10,CSSubActionHandler::ExecuteEffect,changed,True,,b3-1115-062730-49640,8.53,13.6
+0x007ABD00,CScriptLocation::CScriptLocation,changed,False,,b1-1115-135339-7880,0.61,0.7
 0x007ABEC0,PartyTacticEntry::Reset,changed,True,True,b3-1112-151136-22880,1.72,3.5
 0x007AC000,PartyTactics::TargetTypeToAbilityTargetBit,changed,False,True,b1-1112-152258-22880,0.62,2.3
 0x007ACDF0,PartyTacticEntry::RefreshItem,changed,True,True,b1-1112-152258-22880,2.05,4.4
