@@ -996,6 +996,111 @@ mod tests {
         w.get(c).unwrap().creature.regions.clone()
     }
 
+    /// A living creature standing at `at` in an area holding a sphere area of effect of radius 1 at the origin and a
+    /// walked trigger over (-1..1, -1..1): (world, area, creature, trigger, area of effect).
+    fn affecting_world(at: Vec3) -> (World, u32, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, at);
+        w.set_dead_for_test(c, false);
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 1.0,
+            ..AoeData::default()
+        });
+        (w, area, c, trigger, aoe)
+    }
+
+    /// Slot +0x180 of an area of effect (0x0073F084) holds for the creature's position: it is affecting.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_lists_an_area_of_effect_holding_the_position() {
+        let (w, _, c, _, aoe) = affecting_world(Vec3::new(0.0, 0.0, 0.5));
+        assert!(regions_at(&w, c).contains(&aoe));
+    }
+
+    /// An area of effect's test is in 3D: right above its centre but past its radius, it is not listed.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_leaves_an_area_of_effect_not_holding_the_position() {
+        let (w, _, c, _, aoe) = affecting_world(Vec3::new(0.0, 0.0, 2.0));
+        assert!(!regions_at(&w, c).contains(&aoe));
+    }
+
+    /// A trigger's slot +0x180 (0x00799130) counts crossings of its outline in x and y: far above it, it holds.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_lists_a_trigger_by_its_outline_whatever_the_height() {
+        let (w, _, c, trigger, _) = affecting_world(Vec3::new(0.5, 0.0, 50.0));
+        assert_eq!(regions_at(&w, c), [trigger]);
+    }
+
+    /// Outside both the trigger's outline and the sphere: nothing listed.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_leaves_a_trigger_outside_its_outline() {
+        let (w, _, c, _, _) = affecting_world(Vec3::new(2.0, 0.0, 0.0));
+        assert!(regions_at(&w, c).is_empty());
+    }
+
+    /// Only the creature's own area's +0x1C0 vector is walked: a region of another area holding the place is not listed.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_walks_only_the_creatures_own_area() {
+        let (mut w, _, c, trigger, aoe) = affecting_world(Vec3::new(0.5, 0.0, 0.0));
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let far = w.add(ObjectType::AreaOfEffect, "f", "f", other, Vec3::ZERO);
+        w.get_mut(far).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 1.0,
+            ..AoeData::default()
+        });
+        let far_trigger = w.add(ObjectType::Trigger, "g", "g", other, Vec3::ZERO);
+        let outline = w.triggers[0].1.clone();
+        w.triggers.push((far_trigger, outline));
+        let mut want = vec![trigger, aoe];
+        want.sort_unstable();
+        assert_eq!(regions_at(&w, c), want);
+    }
+
+    /// VectorContains (0x0073F033) keeps each region once: holding both, each is listed exactly once.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_lists_each_region_once() {
+        let (w, _, c, trigger, aoe) = affecting_world(Vec3::new(0.5, 0.0, 0.0));
+        let set = regions_at(&w, c);
+        assert_eq!(set.len(), 2);
+        assert_eq!(set.iter().filter(|&&r| r == trigger).count(), 1);
+        assert_eq!(set.iter().filter(|&&r| r == aoe).count(), 1);
+    }
+
+    /// The answer (EBX, 1 only once one is pushed at 0x0073F092) gates `RefreshTriggerMembership`'s diff (0x006B301F):
+    /// nothing found and an empty old set raises nothing; one found is stored and sent ENTER.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_answers_whether_any_was_found() {
+        let (mut w, _, c, trigger, _) = affecting_world(Vec3::new(2.0, 0.0, 0.0));
+        refresh_trigger_membership(&mut w, c);
+        assert!(crossings(&mut w).is_empty());
+        assert!(regions(&w, c).is_empty());
+        w.get_mut(c).unwrap().position = Vec3::new(0.5, 0.0, 50.0);
+        refresh_trigger_membership(&mut w, c);
+        assert_eq!(regions(&w, c), [trigger]);
+        assert_eq!(crossings(&mut w), [(trigger, ENTER)]);
+    }
+
+    /// A member whose object is gone (GetObjectById null, 0x0073F073) is skipped, not listed.
+    #[test]
+    fn get_areas_of_effect_affecting_0x0073efe0_skips_a_member_gone() {
+        let (mut w, _, c, trigger, aoe) = affecting_world(Vec3::new(0.5, 0.0, 0.0));
+        w.destroy(aoe);
+        assert_eq!(regions_at(&w, c), [trigger]);
+    }
+
     /// Slot +0x17C with 0 at 0x006AE1C2: a region left is sent EXIT, the creature its target, and the set is stored.
     #[test]
     fn update_trigger_set_0x006ae100_sends_exit_to_a_region_left() {
