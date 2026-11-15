@@ -148,26 +148,38 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
             let lists = campaign.areas.len();
             world.set_packages(campaign.packages.clone());
-            // The tree's order, which a list's load builds its areas in (`CSAreaList::ReadAreas` 0x006FBFF0), each entry with
-            // the Area_ID its list's file gives it, which `CSAreaList::LoadAreas` (0x006FABB0) makes the area under.
-            let mut list_ids: std::collections::HashMap<String, Vec<(String, Option<u32>)>> = Default::default();
-            world.list_order = paragon_core::transition::ListOrder(
+            // Each list's entries as `CSAreaList::ReadAreas` (0x006FBFF0) reads them from its file, in the file's order, which
+            // the list's load builds its areas in, each with the Area_ID `CSAreaList::LoadAreas` (0x006FABB0) makes the area
+            // under; an entry is named by the tag the tree gives its area. A list with no file keeps the tree's areas of it.
+            let tag_of = |resref: &str| {
                 campaign
                     .areas
                     .iter()
+                    .find(|a| a.resref.eq_ignore_ascii_case(resref))
                     .map(|a| {
-                        let name = if a.tag.is_empty() { &a.resref } else { &a.tag };
-                        let ids = list_ids
-                            .entry(a.list.clone())
-                            .or_insert_with(|| area_list_ids(install, &a.list));
-                        let id = ids
-                            .iter()
-                            .find(|(area, _)| area.eq_ignore_ascii_case(&a.resref))
-                            .and_then(|(_, id)| *id);
-                        paragon_core::transition::ListEntry::read(name, &a.list, id)
+                        if a.tag.is_empty() {
+                            a.resref.clone()
+                        } else {
+                            a.tag.clone()
+                        }
                     })
-                    .collect(),
-            );
+            };
+            let mut lists_read: Vec<&str> = Vec::new();
+            let mut entries = Vec::new();
+            for a in &campaign.areas {
+                if lists_read.contains(&a.list.as_str()) {
+                    continue;
+                }
+                lists_read.push(&a.list);
+                match area_list_elements(install, &a.list) {
+                    Some(elements) => entries.extend(paragon_core::transition::read_areas(&a.list, &elements, tag_of)),
+                    None => entries.extend(campaign.areas.iter().filter(|b| b.list == a.list).map(|b| {
+                        let name = if b.tag.is_empty() { &b.resref } else { &b.tag };
+                        paragon_core::transition::ListEntry::read(name, &b.list, None)
+                    })),
+                }
+            }
+            world.list_order = paragon_core::transition::ListOrder(entries);
             world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
                 [(a.resref, a.list.clone()), (a.tag, a.list)]
                     .into_iter()
@@ -194,26 +206,25 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     world
 }
 
-/// An area list's entries as its own file gives them (`<list>.lst`, GFF V3.2: the `CResLST` a `CSAreaList` is, 0x006FA260):
-/// each element of its Area_List by its Area_Name, with its Area_ID where it has one (`CSAreaList::ReadAreas` 0x006FBFF0
-/// reads the two at 0x006FC0F8 and 0x006FC130). None for a list with no file.
-fn area_list_ids(install: &daolib_sys::Index, list: &str) -> Vec<(String, Option<u32>)> {
-    let Some(file) = install
+/// An area list's file's Area_List (`<list>.lst`, GFF V3.2: the `CResLST` a `CSAreaList` is, 0x006FA260), its elements in
+/// order, each its Area_Name and its Area_ID where it has them (`CSAreaList::ReadAreas` 0x006FBFF0 reads the two at
+/// 0x006FC130 and 0x006FC0F8; `transition::read_areas` makes the entries). None for a list with no file.
+fn area_list_elements(install: &daolib_sys::Index, list: &str) -> Option<Vec<(Option<String>, Option<u32>)>> {
+    let file = install
         .read(&format!("{list}.lst"))
         .ok()
-        .and_then(|bytes| daolib_sys::Gff3::parse(&bytes).ok())
-    else {
-        return Vec::new();
-    };
-    (0..file.count("Area_List"))
-        .filter_map(|i| {
-            let area = file.text(&format!("Area_List[{i}]/Area_Name"))?;
-            let id = file
-                .int(&format!("Area_List[{i}]/Area_ID"))
-                .and_then(|id| u32::try_from(id).ok());
-            Some((area, id))
-        })
-        .collect()
+        .and_then(|bytes| daolib_sys::Gff3::parse(&bytes).ok())?;
+    Some(
+        (0..file.count("Area_List"))
+            .map(|i| {
+                let area = file.text(&format!("Area_List[{i}]/Area_Name"));
+                let id = file
+                    .int(&format!("Area_List[{i}]/Area_ID"))
+                    .and_then(|id| u32::try_from(id).ok());
+                (area, id)
+            })
+            .collect(),
+    )
 }
 
 /// The single player campaign's module name: the one module Paragon's module load makes ([`world_of_campaign`]).

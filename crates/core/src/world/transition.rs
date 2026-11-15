@@ -65,12 +65,11 @@ pub fn same_list(current: Option<&str>, target: Option<&str>) -> bool {
     current.is_some() && current == target
 }
 
-/// The campaign's areas in its tree's order, each by its tag with its list: the order a list's entries are read in
-/// (`CSAreaList::ReadAreas` 0x006FBFF0 pushes each Area_List element at 0x006FC15C), which its load builds them in and its
-/// area step walks them in ([`World::current_list_entries`]). Inferred: the exe reads the entries from the list's Area_List
-/// in file order (Area_ID and Area_Name lowered, 0x006FC135), or with none from `ResMan::ListNames` over the OVERRIDE module
-/// folder's `are` resources (0x006FC202); the campaign tree's order stands for both. Each entry's id is the Area_ID of its
-/// element in the list's own file (`<list>.lst`, the `CResLST` the list is: 0x006FA260), read by the host.
+/// Every area list's entries, each by its area's tag with its list: the order a list's entries are read in
+/// ([`read_areas`], `CSAreaList::ReadAreas` 0x006FBFF0, from the list's own file `<list>.lst`, the `CResLST` the list is:
+/// 0x006FA260), which its load builds them in and its area step walks them in ([`World::current_list_entries`]). A list
+/// with no file, whose entries the exe would take from `ResMan::ListNames` over the OVERRIDE module folder's `are`
+/// resources (0x006FC202), has the campaign tree's areas of it in the tree's order, naming no id.
 #[derive(Clone, Debug, Default)]
 pub struct ListOrder(pub Vec<ListEntry>);
 
@@ -99,6 +98,28 @@ impl ListEntry {
             id: area_id.filter(|id| *id != NO_AREA_ID),
         }
     }
+}
+
+/// `CSAreaList::ReadAreas` (0x006FBFF0): the entries of the list `list` read from its file's Area_List, in the file's order
+/// (the loop 0x006FC0D0-0x006FC165, element `index` from 0). `elements` are the Area_List's elements, each its Area_Name where
+/// the element has that field and its Area_ID where it has that one: an element with no Area_Name is passed over (the found
+/// flag tested at 0x006FC14A), one with no Area_ID names no id (the default [`NO_AREA_ID`] pushed at 0x006FC0E5). The name
+/// is lowered (`CResRef::CopyLowered` 0x00A2A090 at 0x006FC145), and the entry names its area by the tag `tag_of` gives that
+/// resource (the campaign's tree), by the lowered name where it gives none. The list read anew, its old entries are gone
+/// (the resize to 0 at 0x006FC076).
+pub fn read_areas(
+    list: &str,
+    elements: &[(Option<String>, Option<u32>)],
+    tag_of: impl Fn(&str) -> Option<String>,
+) -> Vec<ListEntry> {
+    elements
+        .iter()
+        .filter_map(|(name, id)| {
+            let name = name.as_deref()?.to_ascii_lowercase();
+            let area = tag_of(&name).filter(|t| !t.is_empty()).unwrap_or(name);
+            Some(ListEntry::read(&area, list, *id))
+        })
+        .collect()
 }
 
 impl ListOrder {
@@ -1271,6 +1292,105 @@ mod area_list_step_tests {
             assert_eq!(crate::transition::area_named(&w, tag), None, "{tag} is not built");
         }
         assert!(w.get(a).is_none() && w.get(b).is_none());
+    }
+
+    /// Area_List elements as a list's file holds them: each its Area_Name and Area_ID where it has them.
+    fn element(name: Option<&str>, id: Option<u32>) -> (Option<String>, Option<u32>) {
+        (name.map(str::to_owned), id)
+    }
+
+    /// `CSAreaList::ReadAreas` 0x006FBFF0 pushes the elements in the file's order (the loop 0x006FC0D0-0x006FC165).
+    #[test]
+    fn read_areas_0x006fbff0_keeps_the_file_order() {
+        let entries = crate::transition::read_areas(
+            "l",
+            &[
+                element(Some("c"), None),
+                element(Some("a"), None),
+                element(Some("b"), None),
+            ],
+            |_| None,
+        );
+        let names: Vec<&str> = entries.iter().map(|e| e.area.as_str()).collect();
+        assert_eq!(names, ["c", "a", "b"]);
+        assert!(entries.iter().all(|e| e.list == "l"));
+    }
+
+    /// An element with no Area_Name is passed over (the found flag at 0x006FC14A), the ones after it still read.
+    #[test]
+    fn read_areas_0x006fbff0_skips_an_element_with_no_area_name() {
+        let entries = crate::transition::read_areas(
+            "l",
+            &[
+                element(Some("a"), Some(1)),
+                element(None, Some(2)),
+                element(Some("b"), Some(3)),
+            ],
+            |_| None,
+        );
+        let got: Vec<(&str, Option<u32>)> = entries.iter().map(|e| (e.area.as_str(), e.id)).collect();
+        assert_eq!(got, [("a", Some(1)), ("b", Some(3))]);
+    }
+
+    /// Each entry holds its element's Area_ID; with none, the default pushed at 0x006FC0E5 (`NO_AREA_ID`) names no id.
+    #[test]
+    fn read_areas_0x006fbff0_an_element_with_no_area_id_names_none() {
+        let entries = crate::transition::read_areas(
+            "l",
+            &[
+                element(Some("a"), Some(7)),
+                element(Some("b"), None),
+                element(Some("c"), Some(crate::transition::NO_AREA_ID)),
+            ],
+            |_| None,
+        );
+        let ids: Vec<Option<u32>> = entries.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [Some(7), None, None]);
+    }
+
+    /// The name is lowered (`CResRef::CopyLowered` 0x00A2A090 at 0x006FC145); the tree's tag for it, looked up by the lowered
+    /// name, names the entry where the tree has one.
+    #[test]
+    fn read_areas_0x006fbff0_lowers_the_area_name() {
+        let entries = crate::transition::read_areas(
+            "l",
+            &[element(Some("Den100AR"), None), element(Some("LOT100AR"), None)],
+            |name| (name == "lot100ar").then(|| "lot100ar_lothering".to_owned()),
+        );
+        let names: Vec<&str> = entries.iter().map(|e| e.area.as_str()).collect();
+        assert_eq!(names, ["den100ar", "lot100ar_lothering"]);
+    }
+
+    /// The list read anew holds only this read's entries (the resize to 0 at 0x006FC076), which its step walks.
+    #[test]
+    fn read_areas_0x006fbff0_replaces_the_entries_held_before() {
+        let mut w = World::default();
+        w.list_order = crate::transition::ListOrder(crate::transition::read_areas(
+            "l",
+            &[element(Some("old"), None)],
+            |_| None,
+        ));
+        w.list_order = crate::transition::ListOrder(crate::transition::read_areas(
+            "l",
+            &[element(Some("b"), None), element(Some("a"), None)],
+            |_| None,
+        ));
+        w.set_area_lists([("a", "l"), ("b", "l")].map(|(a, l)| (a.to_string(), l.to_string())));
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.enter(a);
+        assert_eq!(w.current_list_entries(), ["b", "a"]);
+    }
+
+    /// After the read the step starts at the first entry (+0xC4 and +0xC8 zeroed at 0x006FC361): entering the list read
+    /// leaves the cursor at 0, wherever the last list's was.
+    #[test]
+    fn read_areas_0x006fbff0_the_step_starts_at_the_first_entry() {
+        let (mut w, [a, _, _, d]) = two_lists();
+        w.enter(a);
+        assert!(update_step(&mut Functions::new(&mut w)));
+        assert_eq!(w.area_cursor, 1);
+        w.enter(d);
+        assert_eq!(w.area_cursor, 0);
     }
 
     /// Only the dropped list's areas go: another list's area and the module are not among them.
