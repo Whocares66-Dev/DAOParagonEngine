@@ -2611,10 +2611,10 @@ impl Driver {
             }
             match grid.end_nodes(self.start, self.goal) {
                 // No coarse level: the fine search alone.
-                None if grid.levels.is_empty() => self.active = true,
+                None if grid.levels.is_empty() => self.setup(Vec::new()),
                 None => return Slice::NoPath,
-                // 7: one node for both ends, the leg in this call.
-                Some((from, to)) if from == to => self.active = true,
+                // 7: one node for both ends, the route emptied (0x00A4DA66) and the leg in this call.
+                Some((from, to)) if from == to => self.setup(Vec::new()),
                 Some((from, to)) => {
                     if self.supers.is_empty()
                         && let Some(route) = grid.super_setup(from, to, self.start, self.goal, m)
@@ -2629,8 +2629,7 @@ impl Driver {
                     }
                     return match grid.first_setup(from, to, self.start, self.goal, &self.supers, m) {
                         Some(nodes) => {
-                            self.nodes = nodes;
-                            self.active = true;
+                            self.setup(nodes);
                             Slice::Searching
                         }
                         None => Slice::NoPath,
@@ -2651,6 +2650,17 @@ impl Driver {
             return Slice::Partial;
         }
         self.leg(grid, m, far)
+    }
+
+    /// What `Pathfinding::Pathfinder::Setup` (0x00A4D8E0) leaves for the legs once it has a route (the 4 at 0x00A4DD22)
+    /// or one node for both ends (the 7 at 0x00A4DA5B): the first level's route, start first (empty for the 7), the
+    /// route index at 0 (+0x2C), so the next leg starts from the walk's start (RunLeg 0x00A4D303 reads P+0x50 at index
+    /// 0), and the active byte set. A re-setup with its super route kept (the call after a 6) so starts the legs over.
+    fn setup(&mut self, nodes: Vec<(u32, u8)>) {
+        self.nodes = nodes;
+        self.index = 0;
+        self.at = self.start;
+        self.active = true;
     }
 
     /// A leg (0x00A4D1F0): see [`Driver::step`].
@@ -8939,6 +8949,107 @@ pub(crate) mod tests {
         // 25 nodes are planned whole.
         let g = strip(25);
         assert!(matches!(g.coarse_route((1, 1), (1, 8 * 25 - 3)), Coarse::Route(_)));
+    }
+
+    /// Setup (0x00A4D8E0, 0x00A4D9DB to 0x00A4D9ED) answers 8 when an end's cell has no region: here the goal is in block
+    /// 8, which has no entrances. Nothing is planned and there is no route.
+    #[test]
+    fn setup_0x00a4d8e0_an_end_with_no_region_is_no_route() {
+        let g = three_blocks(&[(3, 6)], 0);
+        assert!(g.region_of(12, 12).is_none());
+        assert!(matches!(g.coarse_route((2, 1), (12, 12)), Coarse::Nowhere));
+        assert!(g.search_route((2, 1), (12, 12), Mover::default()).is_none());
+        assert!(g.search_route((12, 12), (2, 1), Mover::default()).is_none());
+    }
+
+    /// Setup (0x00A4DA43 to 0x00A4DA94) answers 7 when both ends are in one block and region. The route is empty and
+    /// the fine search runs from the start in the same driver call, so the first leg is on call 1 with no 4 before it.
+    #[test]
+    fn setup_0x00a4d8e0_both_ends_in_one_region_run_the_fine_search_in_the_same_call() {
+        let g = three_blocks(&[(3, 6)], 0);
+        assert!(matches!(g.coarse_route((1, 1), (3, 3)), Coarse::Same));
+        let found = g.search_route((1, 1), (3, 3), Mover::default()).expect("a search");
+        assert!(found.complete);
+        assert_eq!(found.first_leg, 1);
+        assert_eq!(found.cells.last(), Some(&(3, 3)));
+    }
+
+    /// Setup goes straight to the first level (0x00A4DAB1 to 0x00A4DB02) on a grid of one level, or when both ends
+    /// share a parent node. That is one 4 before the first leg, on call 2. Ends whose parents differ on two levels
+    /// get the second level's search first: two 4s, the first leg on call 3.
+    #[test]
+    fn setup_0x00a4d8e0_one_level_or_one_parent_plans_the_first_level_in_one_call() {
+        let g = strip(8);
+        let far = (1, 8 * 8 - 3);
+        let two = g.search_route((1, 1), far, Mover::default()).expect("a search");
+        assert_eq!(two.first_leg, 3);
+        // Blocks 0 and 1 are both under super block 0, entrance 0: the same parent node.
+        let near = g.search_route((1, 1), (1, 6), Mover::default()).expect("a search");
+        assert_eq!(near.first_leg, 2);
+        let mut one = g.clone();
+        Arc::make_mut(&mut one.levels).truncate(1);
+        let flat = one.search_route((1, 1), far, Mover::default()).expect("a search");
+        assert_eq!(flat.first_leg, 2);
+        assert!(flat.complete);
+    }
+
+    /// No first-level route between the ends' nodes clears the active byte and answers 5 (0x00A4DD1A): with block 0's
+    /// entrance cut from every other, there is no route and no path.
+    #[test]
+    fn setup_0x00a4d8e0_no_first_level_route_is_no_path() {
+        let mut g = three_blocks(&[(3, 6)], 0);
+        Arc::make_mut(&mut g.levels)[0].blocks[0][0].edges.clear();
+        assert!(matches!(g.coarse_route((2, 1), (2, 13)), Coarse::Nowhere));
+        assert!(g.search_route((2, 1), (2, 13), Mover::default()).is_none());
+    }
+
+    /// Setup's 4 sets the route index to 0 (0x00A4DD28), so the first leg after it starts from the walk's start and
+    /// runs to the route's first node. After a door's 6 on the first leg, the super route stays (a search under way,
+    /// 0x0073D6E0), so the next call re-runs the first level's setup (a 4). With the door opened meanwhile, the call
+    /// after that is the first leg again: from the exact start to block 1's entrance (1, 6), not on to a later node.
+    #[test]
+    fn setup_0x00a4d8e0_a_re_setup_after_a_door_starts_the_legs_over_from_the_start() {
+        let mut shut = strip(8);
+        for r in 0..8 {
+            shut.set_kind(r, 4, KIND_WALL);
+        }
+        shut.set_kind(1, 4, KIND_DOOR);
+        let mut open = shut.clone();
+        open.set_kind(1, 4, 0);
+        let (a, b) = (shut.centre(1, 1).xy(), shut.centre(1, 8 * 8 - 3).xy());
+        let mut search = None;
+        let mut rng = Randoms::default();
+        let mut ask = |g: &WalkGrid, search: &mut Option<PathSearch>| {
+            g.request(
+                search,
+                a,
+                b,
+                Mover::default(),
+                Some(0),
+                &|_| false,
+                None,
+                None,
+                &mut rng,
+            )
+            .answer
+        };
+        assert_eq!(ask(&shut, &mut search), Answer::Searching, "the second level's search");
+        assert_eq!(ask(&shut, &mut search), Answer::Searching, "the first level's");
+        assert!(
+            matches!(ask(&shut, &mut search), Answer::Barred(_)),
+            "the first leg's door"
+        );
+        assert_eq!(
+            ask(&open, &mut search),
+            Answer::Searching,
+            "the first level's setup again"
+        );
+        let Answer::Path { points, done: false } = ask(&open, &mut search) else {
+            panic!("the first leg again");
+        };
+        assert_eq!(points.first().map(|p| p.xy()), Some(a));
+        let last = open.cell_of(points.last().expect("points").xy());
+        assert!(last.1 < 6, "the leg to (1, 6): {points:?}");
     }
 
     /// The direction code of a step as the engine stores it (0x00A552E0), and the cells of a path where it changes.
