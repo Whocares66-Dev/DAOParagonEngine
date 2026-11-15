@@ -1562,6 +1562,101 @@ mod items_tests {
         assert!(r.w.get(made).is_none());
     }
 
+    /// A rig with one template, "blade": a sword whose own Tag is `tag`; and a creature to hold what is made.
+    fn blade_rig(tag: &str) -> (Rig, u32) {
+        let mut r = Rig::new();
+        r.rows.templates.insert(
+            "blade".into(),
+            ItemTemplate {
+                base_item: SWORD,
+                stack: 1,
+                tag: tag.into(),
+                ability: -1,
+                ..Default::default()
+            },
+        );
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        (r, c)
+    }
+
+    /// CreateItemOnObject (212) of one "blade" onto `c` with `tag`: the item made.
+    fn create_blade(r: &mut Rig, c: u32, tag: &str) -> u32 {
+        let made = r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("blade"), O(c), I(1), text(tag), I(0), I(1)],
+        );
+        let [O(item)] = made[..] else { panic!("{made:?}") };
+        item
+    }
+
+    /// `CCItem::CreateFromTemplate` (0x00757EB0) makes an item and loads the named template over it (`LoadTemplate` through
+    /// the slot +0x1C0, 0x00757F1E): the item answered is an item with the template's fields and resref.
+    #[test]
+    fn create_from_template_0x00757eb0_makes_an_item_of_the_template() {
+        let (mut r, c) = blade_rig("blade_tag");
+        let item = create_blade(&mut r, c, "");
+        assert_ne!(item, OBJECT_INVALID);
+        let o = r.w.get(item).unwrap();
+        assert_eq!(o.kind, ObjectType::Item);
+        assert_eq!(o.item.as_ref().unwrap().base_item, SWORD);
+        assert_eq!(o.tag, "blade_tag");
+    }
+
+    /// Where the template does not load (0x00757F22), the item made is destroyed (its slot 0 with 1, 0x00757FA8) and none is
+    /// answered (0x00757FAA): no object is left behind.
+    #[test]
+    fn create_from_template_0x00757eb0_leaves_nothing_without_a_template() {
+        let (mut r, c) = blade_rig("blade_tag");
+        let before = r.w.ids().len();
+        let made = r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("nothing"), O(c), I(1), text("named"), I(0), I(1)],
+        );
+        assert_eq!(made, [O(OBJECT_INVALID)]);
+        assert_eq!(r.w.ids().len(), before);
+        assert!(r.w.backpack(c).is_empty());
+        assert_eq!(r.w.by_tag("named", 0), None);
+    }
+
+    /// An empty tag (its length +0x14 is 0, 0x00757F28) skips the tag step: the item keeps the template's own Tag, which the
+    /// load read (it is called with no tag, 0x00757F0F), and is found by it.
+    #[test]
+    fn create_from_template_0x00757eb0_with_no_tag_keeps_the_templates() {
+        let (mut r, c) = blade_rig("blade_tag");
+        let item = create_blade(&mut r, c, "");
+        assert_eq!(r.w.get(item).unwrap().tag, "blade_tag");
+        assert_eq!(r.w.by_tag("blade_tag", 0), Some(item));
+    }
+
+    /// A tag given replaces the template's (SetTag 0x00757F65): the item is found by the new tag and not by the old, and it
+    /// goes before every other object of that tag (its entry removed at 0x00757F59 and inserted at the lower bound of the tag,
+    /// 0x00757F85).
+    #[test]
+    fn create_from_template_0x00757eb0_registers_the_given_tag_as_the_newest() {
+        let (mut r, c) = blade_rig("blade_tag");
+        let older = r.w.add(ObjectType::Placeable, "named", "chest", r.area, Vec3::ZERO);
+        let item = create_blade(&mut r, c, "named");
+        assert_eq!(r.w.get(item).unwrap().tag, "named");
+        assert_eq!(r.w.by_tag("named", 0), Some(item));
+        assert_eq!(r.w.by_tag("named", 1), Some(older));
+        assert_eq!(r.w.by_tag("blade_tag", 0), None);
+    }
+
+    /// `CCObject::SetTag` (0x00696590) takes "player" only for the hero: an item asked for it keeps its template's tag, and the
+    /// re-registration (0x00757F85) still runs under that tag, so the item is the newest of it.
+    #[test]
+    fn create_from_template_0x00757eb0_refuses_player_for_an_item() {
+        let (mut r, c) = blade_rig("blade_tag");
+        let first = create_blade(&mut r, c, "");
+        let item = create_blade(&mut r, c, "player");
+        assert_eq!(r.w.get(item).unwrap().tag, "blade_tag");
+        assert_eq!(r.w.by_tag("blade_tag", 0), Some(item));
+        assert_eq!(r.w.by_tag("blade_tag", 1), Some(first));
+        assert!(r.w.tagged("player").iter().all(|&o| o != item));
+    }
+
     /// `CCItem::CreateItemsFromTemplate` (0x007595A0) through CreateItemOnObject (212): a count of 1 (0x00759612) is one item
     /// with the template's own stack; a larger count of an item that stacks (0x00759621) is split into full stacks and the
     /// rest (0x0075963A, 0x007596AD); one that does not stack (0x00759621) is that many items (0x00759719). No template
