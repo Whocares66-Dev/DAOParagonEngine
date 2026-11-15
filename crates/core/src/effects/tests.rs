@@ -597,6 +597,26 @@ fn removals_leave_equipped_innate_death_and_as_asked() {
     assert_eq!(kinds(&w, far).len(), 6);
 }
 
+/// RemoveEffectsByCreator (0x00674690) walks the area's list (+0x690 at 0x0067471F) in its x order, not the order the objects
+/// were made in: each holder's removal stops its visual as it goes (`RaiseRemoveEffect` 0x007A0840 into 0x007A0150), so the
+/// host is handed the stops holder by holder, the lower x first.
+#[test]
+fn remove_effects_by_creator_0x00674690_walks_the_area_list_in_x_order() {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::new(9.0, 0.0, 0.0));
+    let right = w.add(ObjectType::Creature, "r", "", area, Vec3::new(5.0, 0.0, 0.0));
+    let left = w.add(ObjectType::Creature, "l", "", area, Vec3::new(1.0, 0.0, 0.0));
+    for (holder, id) in [(right, FIRST_ID), (left, SECOND_ID)] {
+        let mut e = held(SCRIPTED_TYPE, DURATION_PERMANENT, 0, c, id);
+        e.engine.ints = vec![0, 0, START_ROW];
+        w.get_mut(holder).unwrap().effects.push(e);
+    }
+    call(&mut w, c, crate::vm::commands::REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+    assert_eq!(w.pictures.stops, [(left, SECOND_ID, false), (right, FIRST_ID, false)]);
+    assert!(effect_on(&w, left).is_empty() && effect_on(&w, right).is_empty());
+}
+
 /// GetEffectsByCreator (0x00673FB0, collecting by 0x00A64950): the creator's area alone, valid effects only, an
 /// ability of 0 any and any other value (a negative too) exactly.
 #[test]

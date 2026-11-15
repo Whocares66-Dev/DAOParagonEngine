@@ -379,16 +379,9 @@ impl Functions<'_> {
                 else {
                     return Ok(());
                 };
-                let here: Vec<u32> = self
-                    .world
-                    .ids()
-                    .into_iter()
-                    .filter(|&id| {
-                        self.world
-                            .get(id)
-                            .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
-                    })
-                    .collect();
+                // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`area_by_x`), so
+                // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
+                let here = crate::world::creature::area_by_x(self.world, area);
                 for id in here {
                     self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
                 }
@@ -5383,6 +5376,170 @@ mod tests {
             let h = handle(&mut w, held(1, DURATION_TEMPORARY));
             call(&mut w, c, REMOVE_EFFECT, &[O(d), h]);
             assert_eq!((ids(&w, c), ids(&w, d)), (vec![1], vec![]));
+        }
+    }
+
+    mod remove_effects_by_creator {
+        use super::super::super::{
+            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
+        };
+        use crate::Value::{Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::REMOVE_EFFECTS_BY_CREATOR;
+        use crate::test_support::{call, creature, world};
+        use crate::world::ObjectType;
+        use crate::{EffectData, OBJECT_INVALID, World};
+
+        fn by(id: i32, creator: u32) -> EffectData {
+            EffectData {
+                id,
+                kind: 1013,
+                creator,
+                duration_type: DURATION_TEMPORARY,
+                ..EffectData::default()
+            }
+        }
+
+        fn put(w: &mut World, o: u32, effects: Vec<EffectData>) {
+            w.get_mut(o).unwrap().effects = effects;
+        }
+
+        fn ids(w: &World, o: u32) -> Vec<i32> {
+            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+        }
+
+        /// The creator popped first (0x006746C2), the ability second (0x006746E6); nothing pushed.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_pops_creator_then_ability() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, c, vec![EffectData { ability: 5, ..by(1, c) }, by(2, c)]);
+            assert!(call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(5)]).is_empty());
+            assert_eq!(ids(&w, c), [2]);
+        }
+
+        /// The creator's area id (+0x254) through `GetAreaById` (0x00674716): objects in another area keep their effects.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_searches_the_creators_area_alone() {
+            let (mut w, area) = world();
+            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let near = creature(&mut w, area, 0, Vec3::ZERO);
+            let far = creature(&mut w, elsewhere, 0, Vec3::ZERO);
+            put(&mut w, near, vec![by(1, c)]);
+            put(&mut w, far, vec![by(2, c)]);
+            call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+            assert_eq!((ids(&w, near), ids(&w, far)), (vec![], vec![2]));
+        }
+
+        /// Only the listed objects' holders (+0x70 at 0x006747AD) are called: the area's own effects by the creator stay.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_leaves_the_areas_own_effects() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, area, vec![by(1, c)]);
+            put(&mut w, c, vec![by(2, c)]);
+            call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+            assert_eq!((ids(&w, area), ids(&w, c)), (vec![1], vec![]));
+        }
+
+        /// `CreatorIs` (0x006517D0 at 0x00674778): another creator's effects, and those with none, stay.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_removes_only_the_creators_effects() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, d, vec![by(1, c), by(2, d), by(3, OBJECT_INVALID)]);
+            call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+            assert_eq!(ids(&w, d), [2, 3]);
+        }
+
+        /// `JZ` at 0x00674787: an ability of 0 adds no filter; any other, -1 too, is matched exactly (`AbilityIs` 0x006517F0).
+        #[test]
+        fn remove_effects_by_creator_0x00674690_ability_zero_is_any_else_exact() {
+            let all = |c: u32| {
+                vec![
+                    by(1, c),
+                    EffectData { ability: 7, ..by(2, c) },
+                    EffectData {
+                        ability: -1,
+                        ..by(3, c)
+                    },
+                ]
+            };
+            for (ability, left) in [(0, vec![]), (7, vec![1, 3]), (-1, vec![1, 2])] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                put(&mut w, c, all(c));
+                call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(ability)]);
+                assert_eq!(ids(&w, c), left, "ability {ability}");
+            }
+        }
+
+        /// RemoveMatchingEffects with flag 0 (PUSH EBX at 0x006747A7): equipped, innate and death effects stay.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_protected_durations_stay() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(
+                &mut w,
+                c,
+                vec![
+                    by(1, c),
+                    EffectData {
+                        duration_type: DURATION_PERMANENT,
+                        ..by(2, c)
+                    },
+                    EffectData {
+                        duration_type: DURATION_EQUIPPED,
+                        ..by(3, c)
+                    },
+                    EffectData {
+                        duration_type: DURATION_INNATE,
+                        ..by(4, c)
+                    },
+                    EffectData {
+                        duration_type: DURATION_DEATH,
+                        ..by(5, c)
+                    },
+                ],
+            );
+            call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+            assert_eq!(ids(&w, c), [3, 4, 5]);
+        }
+
+        /// EndEffect (0x007A0A90): a valid effect is ended and leaves its holder; one already invalid is passed over.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_ends_valid_effects_and_passes_over_invalid_ones() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(
+                &mut w,
+                c,
+                vec![
+                    EffectData {
+                        invalid: true,
+                        ..by(1, c)
+                    },
+                    by(2, c),
+                ],
+            );
+            call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
+            assert_eq!(ids(&w, c), [1]);
+        }
+
+        /// `JZ` at 0x00674701: a creator `GetObjectById` does not answer (no object, an area, the module) removes nothing,
+        /// and the command succeeds.
+        #[test]
+        fn remove_effects_by_creator_0x00674690_a_creator_not_a_game_object_removes_nothing() {
+            let (mut w, area) = world();
+            let module = w.module();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            for creator in [9999, area, module] {
+                put(&mut w, c, vec![by(1, creator)]);
+                assert!(call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(creator), I(0)]).is_empty());
+                assert_eq!(ids(&w, c), [1], "creator {creator}");
+            }
         }
     }
 }
