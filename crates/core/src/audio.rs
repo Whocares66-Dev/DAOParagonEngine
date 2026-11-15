@@ -5015,6 +5015,75 @@ mod tests {
         assert!(!s.playing && s.active);
     }
 
+    /// 0x007C1FFE: an object with an event instance (+0x440) has its playing flag (+0x4A1) cleared, and the host is told
+    /// there is an event to stop (CALL 0x005B9330 at 0x007C2005).
+    #[test]
+    fn stop_sound_object_0x007c1ff0_with_an_instance_clears_the_playing_flag_and_stops_the_event() {
+        let mut s = SoundObjectState {
+            playing: true,
+            in_world: true,
+            has_instance: true,
+            ..Default::default()
+        };
+        assert!(s.stop_sound_object());
+        assert!(!s.playing);
+        assert!(s.has_instance && s.in_world, "the instance is stopped, not deleted");
+    }
+
+    /// 0x007C1FFA: without an instance the stop touches nothing, whatever the flags hold.
+    #[test]
+    fn stop_sound_object_0x007c1ff0_without_an_instance_changes_nothing() {
+        for (active, playing, in_world) in [(false, false, false), (true, true, true), (false, true, false)] {
+            let before = SoundObjectState {
+                active,
+                playing,
+                in_world,
+                has_instance: false,
+            };
+            let mut s = before;
+            assert!(!s.stop_sound_object());
+            assert_eq!(s, before);
+        }
+    }
+
+    /// 0x007C1FF0 never writes Active (+0x4A0): an active object stopped stays active, and the tick (0x007C2173) starts it
+    /// again; an inactive one stopped stays inactive and is not started.
+    #[test]
+    fn stop_sound_object_0x007c1ff0_leaves_active_so_the_tick_restarts_an_active_object() {
+        let mut s = SoundObjectState {
+            active: true,
+            playing: true,
+            in_world: true,
+            has_instance: true,
+        };
+        s.stop_sound_object();
+        assert!(s.active);
+        assert!(s.ai_update_plays(GameMode::Explore));
+        let mut s = SoundObjectState {
+            active: false,
+            playing: true,
+            in_world: true,
+            has_instance: true,
+        };
+        s.stop_sound_object();
+        assert!(!s.active);
+        assert!(!s.ai_update_plays(GameMode::Explore));
+    }
+
+    /// The playing flag is a latch: a second stop of an object with an instance keeps it cleared and stops the event again.
+    #[test]
+    fn stop_sound_object_0x007c1ff0_a_second_stop_keeps_the_flag_cleared() {
+        let mut s = SoundObjectState {
+            playing: true,
+            in_world: true,
+            has_instance: true,
+            ..Default::default()
+        };
+        assert!(s.stop_sound_object());
+        assert!(s.stop_sound_object());
+        assert!(!s.playing);
+    }
+
     // `CCSoundObject::SetActive` (0x007C2190): the value Active already holds (`CMP` / `JZ` at 0x007C219A) changes nothing,
     // plays and stops nothing, whatever the other flags.
     #[test]

@@ -13,9 +13,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00424030,CGameEffect::SetInvalidWord,same,False,,by-hand-1114,0.0,0.0
 0x00451790,Renderer::ShadowMaps::Partition::SetUmbraCameraParameters,changed,True,True,b3-1113-033804-28440,3.03,6.3
 0x004524D0,Math::Matrix4x4f::OrthographicOffCenter,changed,False,True,b3-1113-033804-28440,5.39,7.9
+0x00452A90,Renderer::ShadowMaps::SetLightDirection,changed,False,,b7-1115-142330-7880,1.16,2.0
 0x00453240,Renderer::ShadowMaps::Partition::FitProjection,changed,True,False,b3-1113-033804-28440,4.54,7.1
 0x00453440,Renderer::ShadowMaps::StartPartition,changed,False,True,b3-1113-033804-28440,3.24,4.4
 0x004534A0,Renderer::ShadowMaps::Partition::ComputeLightSpaceBounds,changed,True,True,b3-1113-033804-28440,2.36,5.4
+0x00453710,Renderer::ShadowMaps::Partition::BeginFrame,changed,True,,b7-1115-142330-7880,1.79,3.8
+0x00453740,Renderer::ShadowMaps::UpdateSplits,changed,True,,b7-1115-142330-7880,1.39,3.4
+0x00453900,Renderer::ShadowMaps::Update,changed,True,,b7-1115-142330-7880,2.76,6.0
+0x00454BD0,Renderer::IPartitionUmbraCommander::MarkObjectInPartition,changed,True,,b7-1115-142330-7880,2.59,5.4
 0x00455850,Stub::NoOp_4,changed,True,True,b4-1112-194333-21452,1.06,2.2
 0x00455D50,Renderer::CacheFrameParameters,changed,True,True,b4-1113-041541-28440,1.71,7.0
 0x00456EE0,Renderer::FrameBufferEffects::BlendValuesFrom,changed,True,False,b5-1113-031724-28440,2.45,6.8
@@ -1088,10 +1093,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065FE60,ScriptCommand::GETPLOTGUID,changed,True,,b12-1115-134150-7880,1.89,2.4
 0x0065FFB0,ScriptCommand::GETPLOTFLAGNAME,changed,False,,b4-1115-043737-49640,0.57,1.4
 0x00660100,ScriptCommand::GETPLOTREWARDID,changed,False,,b5-1115-082106-49640,0.98,2.0
+0x00660200,ScriptCommand::GetPartyPlotFlag,changed,True,,b12-1115-143506-7880,2.48,4.0
 0x00660390,ScriptCommand::GETPLOTNAME,changed,False,,b4-1115-043737-49640,0.67,1.6
 0x006604D0,ScriptCommand::GETCURRENTEFFECT,changed,True,,b10-1115-102918-49640,2.76,5.6
 0x00660580,ScriptCommand::SETISCURRENTEFFECTVALID,changed,True,,b10-1115-102918-49640,2.3,4.1
 0x00660650,ScriptCommand::SetEffectEngineValue,changed,True,,b7-1115-114204-49640,2.27,3.9
+0x006608F0,ScriptCommand::GETARRAYSIZE,changed,False,,b12-1115-143506-7880,1.9,1.9
 0x00660A20,ScriptCommand::ISHERO,changed,False,,b1-1115-083101-49640,0.47,1.7
 0x00660AA0,ScriptCommand::GETHERO,changed,False,,b4-1115-043737-49640,0.57,1.4
 0x00660AE0,ScriptCommand::GETCONTROLLED,changed,True,,b3-1115-010100-44076,1.23,2.6
@@ -1099,6 +1106,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00660C90,ScriptCommand::ISCONTROLLED,changed,False,,b11-1115-000204-44076,0.6,1.5
 0x00660CF0,ScriptCommand::ISFOLLOWER,changed,True,,b10-1115-052601-49640,0.99,2.5
 0x00660D60,ScriptCommand::SHOWDEATHSCREEN,changed,False,,b10-1115-014521-44076,0.79,1.4
+0x00660DC0,ScriptCommand::SETDEATHHINT,changed,True,,b12-1115-143506-7880,2.36,4.0
+0x00660EE0,ScriptCommand::SETLOADHINT,changed,True,,b12-1115-143506-7880,2.11,3.9
 0x00660FF0,ScriptCommand::SETCONTROLLABLE,changed,False,,b9-1115-013922-44076,0.57,1.6
 0x00661050,ScriptCommand::SETPRIMARYCONTROLLED,changed,True,,b9-1115-013922-44076,1.46,3.0
 0x006610D0,ScriptCommand::ADJUSTFOLLOWERAPPROVAL,changed,True,,b9-1115-013922-44076,2.07,3.6
@@ -1127,6 +1136,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00662A00,ScriptCommand::EFFECTIMPACT,changed,False,,b4-1115-135507-7880,0.74,1.7
 0x00662BB0,ScriptCommand::EffectModifyProperty,changed,False,,b4-1115-135507-7880,4.08,1.5
 0x00662DB0,ScriptCommand::SHOWFLOATYICON,changed,False,,b1-1115-054906-49640,0.72,1.4
+0x00662EA0,ScriptCommand::SETCANLEVELUP,changed,False,,b12-1115-143506-7880,0.81,1.1
 0x00662F00,ScriptCommand::GETMAXLEVEL,changed,False,,b10-1115-014521-44076,0.86,1.4
 0x00662F40,ScriptCommand::OPENCHANTERSGUI,changed,False,,b12-1115-100632-49640,0.7,2.3
 0x00663030,ScriptCommand::SHOWGENERALSCOREBOARDGUI,changed,True,,b7-1115-023038-46700,3.28,5.3
@@ -2656,6 +2666,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00799350,CCTriggerAudioMusicVolume::SetEnterState,changed,True,True,b6-1112-211527-10424,2.54,3.2
 0x00799380,CCTriggerAudioMusicVolume::OnEnter,changed,False,,b2-1115-135546-7880,0.29,0.8
 0x00799850,CCTrigger::RaiseEnterOrExitEvent,changed,False,,b8-1114-221535-44076,0.39,1.4
+0x00799A80,CCTriggerAudioMusicVolume::OnExit,changed,False,,b4-1115-145111-7880,0.31,1.0
 0x00799AD0,CCTriggerAudioMusicVolume::ReadFields,changed,True,True,b6-1112-211527-10424,2.5,4.5
 0x00799B90,CCTriggerAudioVolume::WriteSoundListToSave,changed,False,True,b3-1113-110008-18144,1.41,6.3
 0x00799FA0,CCTriggerAudioMusicVolume::SaveToStruct,cannot,False,False,b6-1113-013114-46964,0.28,0.8
@@ -2665,7 +2676,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079A9D0,CCTriggerAudioReverb::LoadFromStruct,changed,False,True,b3-1113-110008-18144,1.14,3.4
 0x0079AAA0,CCTriggerAudioMusicVolume::LoadFromStruct,changed,False,False,b1-1113-021728-40724,1.59,2.8
 0x0079AB40,CCTriggerAudioVolume::LoadFromStruct,changed,True,False,b3-1113-110008-18144,2.57,6.6
+0x0079AB70,CCTriggerAudioReverb::OnExit,changed,False,,b4-1115-145111-7880,0.38,1.2
 0x0079AF30,Stub::ReturnThis,changed,False,True,b4-1112-182241-48028,0.54,1.9
+0x0079AF50,CCTriggerAudioReverb::~CCTriggerAudioReverb,changed,False,,b4-1115-145111-7880,0.22,0.8
+0x0079B3D0,CCTriggerAudioReverb::OnEnter,changed,False,,b4-1115-145111-7880,0.19,0.6
 0x0079B6B0,CCTrigger::SetLocation,changed,True,,b12-1115-102409-49640,2.49,5.5
 0x0079BDF0,CAIEvent::GetSaveStructType,changed,False,,b3-1114-144947-32464,1.13,1.7
 0x0079BF10,CAIEvent::WriteToSave,changed,False,,b10-1114-154628-32464,0.79,1.9
@@ -2875,6 +2889,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007BE490,GUI::GUIPaperdoll::WriteCharFile,changed,True,False,b5-1112-190750-48028,4.2,4.3
 0x007C11D0,GUI::GUIPaperdoll::CommandCreateMorph::Execute,changed,True,False,b4-1113-110947-18144,4.24,13.3
 0x007C1390,GUI::GUIPaperdoll::CommandApplyMorph::Execute,changed,True,False,b3-1113-124808-18144,6.02,19.8
+0x007C1FF0,ScriptBackend::ForScript_StopSoundObject,changed,False,,b4-1115-145111-7880,0.52,1.4
 0x007C2090,CCSoundObject::SetActive,changed,False,True,b6-1112-211527-10424,2.37,3.4
 0x007C2150,CCSoundObject::AIUpdate,cannot,False,True,b6-1112-211527-10424,2.26,2.8
 0x007C2190,CCSoundObject::SetActive,changed,False,,b10-1115-100835-49640,0.42,1.3

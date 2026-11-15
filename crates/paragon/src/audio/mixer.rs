@@ -1759,6 +1759,19 @@ mod tests {
         assert!((voice::fade_rate(m.voices[&id].stop_after, 0.0) - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
     }
 
+    // ForScript_StopSoundObject 0x007C1FF0 stops the object's event with Stop(false) (PUSH 0x0 at 0x007C1FFC): the voice
+    // the app stops for it (`Mixer::stop_event`) fades out by its own fade-out, not at once.
+    #[test]
+    fn stop_sound_object_0x007c1ff0_fades_the_event_by_its_own_fade_out() {
+        /// Fixture: the voice's own fade-out, seconds.
+        const FADE: f32 = 0.75;
+        let mut m = test_mixer();
+        let id = sounding_voice(&mut m, FADE);
+        m.stop_event(id);
+        assert!(m.is_stopping(id) && m.alive(id), "fading, not cut");
+        assert!((live(&m, id).rate - 1.0 / FADE).abs() < 1e-2);
+    }
+
     // StopEvent 0x005BE655: a null event (an id holding no voice) is not touched and nothing is stopped.
     #[test]
     fn stop_event_on_no_event_stops_nothing() {
