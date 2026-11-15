@@ -1177,7 +1177,7 @@ mod tests {
         DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_AREA, GET_ATTACK_TARGET, GET_COMMAND_QUEUE_SIZE,
         GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_FLOAT,
         GET_LOCAL_INT, GET_OBJECT_BY_TAG, GET_TAG, HANDLE_EVENT, HANDLE_EVENT_STRING, INT_TO_STRING, PRINT_OBJECT,
-        PRINT_STRING, SET_LOCAL_INT, SIGNAL_EVENT,
+        PRINT_STRING, SET_LOCAL_FLOAT, SET_LOCAL_INT, SIGNAL_EVENT,
     };
     use crate::vm::events::dispatch;
     use crate::vm::machine::{Op, Script};
@@ -2629,6 +2629,207 @@ mod tests {
         let (r, stack) = set_local_int(&mut world, &[F(1.5)], O(c), st("N"), I(5));
         assert!(r.is_ok());
         assert_eq!(stack, [F(1.5)]);
+    }
+
+    /// SetLocalFloat (0x00656420) run on its own: the float, the name, then the object pushed (the object on top), with
+    /// `below` under them and `data` as the host's; the run's result and the stack it leaves.
+    fn set_local_float(
+        world: &mut World,
+        data: Option<&dyn crate::world::game::Data>,
+        below: &[Value],
+        object: Value,
+        name: Value,
+        value: Value,
+    ) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+        let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+        ops.extend([
+            Op::Const(value),
+            Op::Const(name),
+            Op::Const(object),
+            Op::Action {
+                command: SET_LOCAL_FLOAT,
+                args: 3,
+            },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let mut f = Functions::new(world);
+        f.data = data;
+        let result = machine.run(&script, &mut f);
+        (result, machine.stack().to_vec())
+    }
+
+    /// SetLocalFloat (0x00656420): the object, the name, then the float popped; the float stored as given, which
+    /// GetLocalFloat (0x00656290) gives back, and a second set overwrites it.
+    #[test]
+    fn set_local_float_0x00656420_stores_the_float_under_the_name() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        set_local_float(&mut world, None, &[], O(c), st("F"), F(2.75))
+            .0
+            .unwrap();
+        assert_eq!(world.get(c).unwrap().locals.floats.get("F"), Some(&2.75));
+        assert_eq!(call(&mut world, a, GET_LOCAL_FLOAT, &[O(c), st("F")]), [F(2.75)]);
+        set_local_float(&mut world, None, &[], O(c), st("F"), F(-0.125))
+            .0
+            .unwrap();
+        assert_eq!(world.get(c).unwrap().locals.floats.get("F"), Some(&-0.125));
+    }
+
+    /// SetLocalFloat (0x00656420): the store's flag 1 (0x00656549) sets the variable's changed byte, a declared
+    /// variable's too.
+    #[test]
+    fn set_local_float_0x00656420_marks_the_variable_changed() {
+        use crate::world::LocalKind;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        world.get_mut(c).unwrap().locals.floats.declare("D".to_owned(), 1.0);
+        assert!(!world.get(c).unwrap().locals.is_changed(LocalKind::Float, "D"));
+        set_local_float(&mut world, None, &[], O(c), st("D"), F(2.0)).0.unwrap();
+        assert!(world.get(c).unwrap().locals.is_changed(LocalKind::Float, "D"));
+    }
+
+    /// SetLocalFloat (0x00656420): create 0 (0x0065654B): with the locals declared first, a name the float table does not
+    /// hold is not made, and a declared one is overwritten.
+    #[test]
+    fn set_local_float_0x00656420_creates_no_variable() {
+        struct Declared;
+        impl crate::world::game::Data for Declared {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn locals_declared_first(&self) -> bool {
+                true
+            }
+        }
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.floats.declare("KNOWN".to_owned(), 1.0);
+        // Declared as an int alone: the float table does not hold it.
+        l.ints.declare("INT".to_owned(), 1);
+        for name in ["NEW", "INT"] {
+            set_local_float(&mut world, Some(&Declared), &[], O(c), st(name), F(7.5))
+                .0
+                .unwrap();
+            assert!(world.get(c).unwrap().locals.floats.get(name).is_none(), "{name}");
+        }
+        set_local_float(&mut world, Some(&Declared), &[], O(c), st("KNOWN"), F(7.5))
+            .0
+            .unwrap();
+        assert_eq!(world.get(c).unwrap().locals.floats.get("KNOWN"), Some(&7.5));
+    }
+
+    /// SetLocalFloat (0x00656420): the float table alone (type 2); a name held as an int, string or object keeps it.
+    #[test]
+    fn set_local_float_0x00656420_writes_the_float_table_alone() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.ints.insert("V".to_owned(), 3);
+        l.strings.insert("V".to_owned(), "s".to_owned());
+        l.objects.insert("V".to_owned(), a);
+        set_local_float(&mut world, None, &[], O(c), st("V"), F(9.5)).0.unwrap();
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.floats.get("V"), Some(&9.5));
+        assert_eq!(l.ints.get("V"), Some(&3));
+        assert_eq!(l.strings.get("V").map(String::as_str), Some("s"));
+        assert_eq!(l.objects.get("V"), Some(&a));
+    }
+
+    /// SetLocalFloat (0x00656420): an area (type byte 4, 0x006564E7) and the module (3, 0x006564FC) are written in their
+    /// own tables.
+    #[test]
+    fn set_local_float_0x00656420_writes_an_areas_and_the_modules_own_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        set_local_float(&mut world, None, &[], O(a), st("F"), F(1.5)).0.unwrap();
+        set_local_float(&mut world, None, &[], O(module), st("F"), F(2.5))
+            .0
+            .unwrap();
+        assert_eq!(world.get(a).unwrap().locals.floats.get("F"), Some(&1.5));
+        assert_eq!(world.get(module).unwrap().locals.floats.get("F"), Some(&2.5));
+    }
+
+    /// SetLocalFloat (0x00656420): the party, a world map and a pin have no table (`JZ` at 0x00656514): nothing is
+    /// written and the script goes on.
+    #[test]
+    fn set_local_float_0x00656420_writes_nothing_on_an_object_with_no_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            let (r, _) = set_local_float(&mut world, None, &[], O(o), st("F"), F(5.0));
+            assert!(r.is_ok(), "{o:x}");
+            assert!(world.get(o).unwrap().locals.floats.get("F").is_none(), "{o:x}");
+        }
+    }
+
+    /// SetLocalFloat (0x00656420): an id GetGameObjectById does not find writes nothing, with no error (0x006564E2).
+    #[test]
+    fn set_local_float_0x00656420_writes_nothing_for_an_id_not_found() {
+        let mut world = World::default();
+        for o in [0xDEAD, OBJECT_INVALID] {
+            let (r, _) = set_local_float(&mut world, None, &[], O(o), st("F"), F(5.0));
+            assert!(r.is_ok(), "{o:x}");
+        }
+        assert!(world.get(0xDEAD).is_none());
+    }
+
+    /// SetLocalFloat (0x00656420): a failed pop of the object (0x00656485), the name (0x006564B0) or the float
+    /// (0x006564CC) fails the script; the float's comes before the lookup, so an object not found fails the same.
+    #[test]
+    fn set_local_float_0x00656420_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        assert!(
+            set_local_float(&mut world, None, &[], I(1), st("F"), F(5.0)).0.is_err(),
+            "object"
+        );
+        assert!(
+            set_local_float(&mut world, None, &[], O(c), I(1), F(5.0)).0.is_err(),
+            "name"
+        );
+        assert!(
+            set_local_float(&mut world, None, &[], O(c), st("F"), I(5)).0.is_err(),
+            "float"
+        );
+        assert!(
+            set_local_float(&mut world, None, &[], O(0xDEAD), st("F"), I(5))
+                .0
+                .is_err(),
+            "float, no object"
+        );
+        assert!(world.get(c).unwrap().locals.floats.get("F").is_none());
+        assert!(world.get(c).unwrap().locals.ints.get("F").is_none());
+    }
+
+    /// SetLocalFloat (0x00656420) pushes nothing: what was under its arguments is left as it was.
+    #[test]
+    fn set_local_float_0x00656420_pushes_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let (r, stack) = set_local_float(&mut world, None, &[I(4)], O(c), st("F"), F(5.0));
+        assert!(r.is_ok());
+        assert_eq!(stack, [I(4)]);
     }
 
     /// GetArea (223, 0x00655000): the object's own area dword (+0x254, 0x00655048), whoever asks and whatever its kind;
