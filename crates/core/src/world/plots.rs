@@ -126,7 +126,7 @@ pub const PLOT_GROUP_TYPE: i32 = 14;
 /// copied: the active list's (0x4079) through `UpdateEntry` (a name already listed takes the text, else the entry is filed,
 /// parts waiting in the third list following their quest), the completed list's (0x407A) the same with Updated forced to 1 and then
 /// `CompletePlot(resref, false)` (so a completed quest's descendants go with it), the third list's (0x408A) through `AddEntry`
-/// (its six fields alone);
+/// (its six fields alone: resref, title, text, parent, area tag and offer; no group, completed byte or Updated);
 /// then the saved story text (0x407F, `story_text`: its string id, `u32::MAX` for none), and last `SetActivePlot` of the saved
 /// marked resref (0x407E). The groups are the caller's, already in the journal.
 pub fn read_from_save(
@@ -146,10 +146,11 @@ pub fn read_from_save(
         f.update_or_file(entry);
         f.complete_plot(&resref, false);
     }
-    // The third list (0x006F7BCC to 0x006F7E35) reads only the resref, title, text, parent, group and offer of each entry
+    // The third list (0x006F7BCC to 0x006F7E35) reads only the resref, title, text, parent, area tag and offer of each entry
     // (0x407E, 0x407B, 0x407C, 0x407D, 0x4080, 0x409D) and gives them to `AddEntry` (0x006F1CF0, the call at 0x006F7DB0), which
-    // sets those six alone: the completed byte, the area and Updated stay `JournalEntry::JournalEntry`'s (false, "", false),
-    // whatever the save holds there.
+    // sets those six alone (+0x58, +0x80, +0xB4, +0xE8, AreaTag +0x110 at 0x006F1DAB, +0x180): the completed byte (0x408B), the
+    // group (0x408C, PlotGroup +0x148) and Updated (0x409C) are never read there and stay `JournalEntry::JournalEntry`'s
+    // (false, "", false), whatever the save holds.
     f.world
         .journal
         .bare
@@ -158,7 +159,7 @@ pub fn read_from_save(
             title: e.title,
             text: e.text,
             parent: e.parent,
-            group: e.group,
+            area: e.area,
             offer_id: e.offer_id,
             ..Default::default()
         }));
@@ -2138,8 +2139,8 @@ mod journal_tests {
     }
 
     /// `Journal::ReadFromSave` (0x006F7290) passes each saved quest's area tag (16512) and offer (16541) to an active entry
-    /// (`UpdateEntry` 0x006F77BA), which keeps both. An orphan in the third list (`AddEntry` 0x006F7DB0) keeps the offer (+0x180,
-    /// 0x006F1D7F) but not the area, which that loop never reads.
+    /// (`UpdateEntry` 0x006F77BA), which keeps both. An orphan in the third list (`AddEntry` 0x006F7DB0) keeps both too: the area
+    /// tag (0x4080) at +0x110 (0x006F1DAB) and the offer at +0x180 (0x006F1DC1).
     #[test]
     fn read_from_save_keeps_a_quests_area_tag_and_offer_0x006f1d7f() {
         /// Fixture: the tag and offer the saved quests carry.
@@ -2169,7 +2170,27 @@ mod journal_tests {
         );
         assert_eq!(
             w.journal.bare.iter().map(kept).collect::<Vec<_>>(),
-            [(String::new(), OFFER.into())]
+            [(AREA.into(), OFFER.into())]
+        );
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290): a saved active entry lacking the offer (0x409D, 0x006F762D), the group (0x408C,
+    /// 0x006F76D0), the completed byte (0x408B, 0x006F7685) and Updated (0x409C, 0x006F7754) is filed with "", "", false and false.
+    #[test]
+    fn journal_read_from_save_0x006f7290_files_absent_fields_as_their_defaults() {
+        let saved = JournalEntry {
+            resref: "q".into(),
+            title: Some(5),
+            text: Some(6),
+            ..Default::default()
+        };
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        crate::world::plots::read_from_save(&mut f, vec![saved], vec![], vec![], u32::MAX, "");
+        let e = &w.journal.active[0];
+        assert_eq!(
+            (e.offer_id.as_str(), e.group.as_str(), e.completed, e.updated),
+            ("", "", false, false)
         );
     }
 
@@ -2226,8 +2247,8 @@ mod journal_tests {
     }
 
     /// `Journal::ReadFromSave` (0x006F7290): a saved third-list entry is re-added by `AddEntry` (0x006F7DB0) with resref, title,
-    /// text, parent, group and offer alone (0x006F1CF0). Completed, area and Updated are the constructor's false, "" and false,
-    /// whatever the save holds.
+    /// text, parent, area tag (0x4080, +0x110 at 0x006F1DAB) and offer alone (0x006F1CF0). Completed (0x408B), the group (0x408C)
+    /// and Updated (0x409C) are never read there: they are the constructor's false, "" and false, whatever the save holds.
     #[test]
     fn journal_read_from_save_0x006f7290_re_adds_the_third_list_by_its_six_fields() {
         let mut w = World::default();
@@ -2245,7 +2266,7 @@ mod journal_tests {
             [JournalEntry {
                 completed: false,
                 updated: false,
-                area: String::new(),
+                group: String::new(),
                 ..full("part", "missing", true)
             }]
         );
@@ -2272,7 +2293,7 @@ mod journal_tests {
     }
 
     /// `Journal::ReadFromSave` (0x006F7290) calls `SetActivePlot` with the saved resref last (0x006F81F5). It overrides the first
-    /// quest that filing marked: a saved second quest is marked, and a saved "" leaves none marked.
+    /// quest that filing marked: a saved second quest is marked, and a saved "" or a resref not listed leaves none marked.
     #[test]
     fn journal_read_from_save_0x006f7290_marks_the_saved_resref_last() {
         let load = |marked: &str| {
@@ -2290,6 +2311,7 @@ mod journal_tests {
         };
         assert_eq!(load("b"), "b");
         assert_eq!(load(""), "");
+        assert_eq!(load("not_listed"), "");
     }
 
     /// The marked quest is always one in the active list or none (SetActivePlot 0x006F4080).

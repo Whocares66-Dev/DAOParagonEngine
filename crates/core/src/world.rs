@@ -510,7 +510,7 @@ impl Default for Journal {
 const JOURNAL_CONVERSATIONS: usize = 25;
 
 /// A journal entry as `Journal::WriteToSave` (0x006ED770) writes it: the six fields every list writes (resref 0x407E, title
-/// 0x407B, text 0x407C, parent 0x407D, group 0x4080, and the completed byte 0x408B and area 0x408C where the struct has them),
+/// 0x407B, text 0x407C, parent 0x407D, area tag 0x4080, and the completed byte 0x408B and group 0x408C where the struct has them),
 /// and the two only the active list (PlotList, +0x58) writes: Updated (0x409C, +0x170, at 0x006ED991) and the offer (0x409D,
 /// +0x180, at 0x006ED905). The completed list's loop (0x006ED9FE to 0x006EDB26) and the third list's (0x006EDBB4 to 0x006EDCE0)
 /// write neither: `None` there.
