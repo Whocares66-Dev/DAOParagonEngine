@@ -454,12 +454,25 @@ impl Functions<'_> {
     /// EQUIP or UNEQUIP, delivered at once to the creature (`CCCreature::OnItemEquipped` 0x006C16E0, `OnItemUnequipped`
     /// 0x006C19F0): object 0 the item, int 0 the slot, and for EQUIP alone int 1 bit 7 of the global inventory flags. First, as the creature's item-equipped and
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
+    ///
+    /// For EQUIP this is `OnItemEquipped` from 0x006C17F2 on, in the exe's order: the appearance's slot (0x006C1801), the
+    /// weapon style and its trees (0x006C1808, 0x006C1812), the model's rebuild (`SetAppearance`, 0x006C1841), the wielded
+    /// weapons (0x006C1850), the item's effects replayed or, in a weapon slot, its stealth and ghost treatments (0x006C1855),
+    /// the passives for the weapon condition (0x006C18A8), then the event where the creature has type 11 enabled
+    /// (`IsEventEnabled`, 0x006C18B1: the delivery's gate) and the item is not made ammunition (+0x5D0, 0x006C18C5). What comes
+    /// before, the two-hander's unequips and the stats, is the move's ([`Self::equip_move`]); a load's on-equip has no stats to add.
+    ///
+    /// Left, having nothing to do here: the equipment attribute's slot +0x24 (0x006C17C5) is `Stub::ReturnZero` 0x004137B0 for
+    /// a creature; `SetAppearance`'s weapon-slot byte (0x006C1837) only picks the model's scene control, LOD and load steps,
+    /// the host's; the party's byte +0x4AA set for the hero (0x006C19C3) is read by the inventory screen's close alone
+    /// (0x00731691, 0x00731A55) to draw and save the hero's portrait again, the host's interface; `ItemMove`'s destructor
+    /// (0x006C1757, 0x006C17A1) and the event's allocation (0x006C18E0) are memory.
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
         // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the
         // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
         // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
-        // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1790) and cleared
+        // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1801) and cleared
         // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
         let (base_item, variation, heraldry, material) = self.item(item).map_or((0, 0, 0, 0), |i| {
             (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
@@ -491,7 +504,19 @@ impl Functions<'_> {
                 crate::world::creature::refresh_wielded_weapons(o, slot);
             }
         }
-        self.weapons_changed(creature);
+        if kind == EVENT_EQUIP {
+            // After the model's rebuild and the wielded weapons (0x006C1855, the weapon byte made at 0x006C1817 to 0x006C1829):
+            // outside the weapons' slots (main hand, off hand, ranged) the item's effect record is replayed (holder slot 0x14
+            // with 0, `SEffectsHolder::ApplyAllEffects` 0x007A17D0, CALL EDX at 0x006C1864); in them the item gets the stealth
+            // and ghost treatments of a hand item (0x006C1881, 0x006C1893). Neither is inside the +0xC58 test that keeps a
+            // loading creature's item stats off, so a load's on-equip does both.
+            if WEAPON_SLOTS.contains(&slot) {
+                self.hand_item_equipped(creature, item);
+            } else {
+                self.replay_item_effects(item); // CALL EDX at 0x006C1864
+            }
+        }
+        self.weapons_changed(creature); // CALL 0x006C18A8
         // The event is gated on the item's +0x5D0 (DAOLib dev/ITEMS.md, "EVENT_TYPE_EQUIP"): made ammunition raises none.
         if self.is_made(item) {
             return;
@@ -879,18 +904,9 @@ impl Functions<'_> {
             {
                 self.unequip(creature, main); // CALL 0x006C1798
             }
+            // The item's stats and properties, outside a load (+0xC58 is 0: 0x006C17E4, 0x006C17ED); the rest of the on-equip,
+            // from the appearance's slot (0x006C1801) to EQUIP, is [`Self::equip_event`]'s.
             self.add_stats(creature, item);
-            // Outside the weapons' slots (main hand, off hand, ranged: `OnItemEquipped` 0x006C16E0's `weapon` test) the item's
-            // effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859), before the stats' recompute and EQUIP
-            // (effect_access.md, AddItemVisualEffect). A weapon's replays nothing: its record is the model's, which the host
-            // draws with it, with the stealth and ghost treatments of a hand item (`ApplyHandItemStealth`,
-            // `ApplyGhostVfxToItem`). 0x006A0F10 is `SetEffectsActive`, a cutscene actor's show and hide, not an equip hook.
-            if !WEAPON_SLOTS.contains(&slot) {
-                self.replay_item_effects(item);
-            } else {
-                // The stealth and ghost treatments of a hand item (0x006C1881, 0x006C1889).
-                self.hand_item_equipped(creature, item);
-            }
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
         // The add to the equipment makes ammunition for a launcher (Equipment slot 21, 0x00797D10).

@@ -231,12 +231,11 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // The same on-equip works the weapon condition out again and moves the conditional passives with it
             // (`0x0071B970` at `0x006C18A8`, outside the creature +0xC58 test that keeps a restored creature's items'
             // stats off: properties.rs, `restore_passives`; #303).
-            // The on-equip's replay of the item's record (holder slot 5, 0x006C1859) outside the weapons' slots runs on a
-            // load's equip too: 0x006C16E0's +0xC58 test keeps only the stats (0x0071B3C0, 0x00759A40) off a restored
-            // creature, the replay is after it, before 0x0071B970 (#318).
-            if !WEAPON_SLOTS.contains(&slot) {
-                f.replay_item_effects(id);
-            }
+            // The on-equip's replay of the item's record (holder slot 5, 0x006C1859) outside the weapons' slots, and a hand
+            // item's stealth and ghost treatments (0x006C1881, 0x006C1893), run on a load's equip too: 0x006C16E0's +0xC58
+            // test keeps only the stats (0x0071B3C0, 0x00759A40) off a restored creature, they are after it, before
+            // 0x0071B970 (#318); the creature's stealth and ghost are read before its equipment (0x006BED06, 0x006BED8A, the
+            // equipment at 0x006BEF69 of 0x006BE980). `equip_event` does them.
             // The on-equip ends in EQUIP (event 0xB) delivered at once, with the slot and the equip-by-player bit (0x80 of
             // 0x00C371B4: a load has 0x40 and not it), unless the item is made ammunition (0x006C16E0: IsEventEnabled(0xB),
             // then +0x5D0). The Equipment's add callback calls the on-equip for an item the add did not merge into a

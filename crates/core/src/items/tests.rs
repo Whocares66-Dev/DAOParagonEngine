@@ -3032,6 +3032,99 @@ fn on_item_equipped_0x006c16e0_a_stealthed_party_members_hand_item_gets_the_stea
     assert!(!abilities(f.world, theirs).contains(&STEALTH_ABILITY));
 }
 
+/// The hand item's treatment (0x006C1855-0x006C1893) comes after the model's rebuild (`SetAppearance`, CALL at 0x006C1841,
+/// whose `BuildModel` stops and replays the hand items' effects for a combat humanoid, 0x006BDD7E): the ghost effect just
+/// added is not there for the rebuild to replay, so its visual starts once.
+#[test]
+fn on_item_equipped_0x006c16e0_adds_the_hand_items_effect_after_the_models_rebuild() {
+    use crate::effects::GHOST_ABILITY;
+    let mut data = Tables::new();
+    // Appearance 1: a combat humanoid whose model kind is not the row 0's.
+    data.strings.insert(
+        (TABLE_APPEARANCE, "combatmodeltree".into(), 1),
+        "combat_humanoid.anb".into(),
+    );
+    let (mut w, c) = rigged(&data);
+    {
+        let o = w.get_mut(c).unwrap();
+        o.appearance = 1;
+        o.active = true;
+        o.state.insert("ghost", 1);
+    }
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    let ghost: Vec<i32> = f
+        .world
+        .get(sword)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| e.ability == GHOST_ABILITY)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(ghost.len(), 1);
+    let started = f
+        .world
+        .applied_visuals
+        .iter()
+        .filter(|(holder, id, _)| *holder == sword && *id == ghost[0])
+        .count();
+    assert_eq!(
+        started, 1,
+        "the rebuild does not replay the effect the on-equip adds after it"
+    );
+}
+
+/// A load's on-equip (the Equipment loader's add, 0x00797D10) gives a hand item its treatment too: 0x006C1855-0x006C1893
+/// lie outside the +0xC58 test (0x006C17CE) that keeps the stats off, and the creature's ghost flag is read before its
+/// equipment (0x006BED8A, then 0x006BEF69 of 0x006BE980). A stowed set's item runs no on-equip and gets none.
+#[test]
+fn on_item_equipped_0x006c16e0_a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
+    use crate::effects::GHOST_ABILITY;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    w.get_mut(c).unwrap().state.insert("ghost", 1);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let saved = SavedItem {
+        resref: "sword".into(),
+        stack: 1,
+        ..SavedItem::default()
+    };
+    let held = restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 0,
+        },
+    )
+    .unwrap();
+    let stowed = restore_item(
+        &mut f,
+        c,
+        &saved,
+        Holding::Slot {
+            slot: SLOT_MAIN,
+            set: 1,
+        },
+    )
+    .unwrap();
+    let ghosts = |w: &World, item: u32| {
+        w.get(item)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.ability == GHOST_ABILITY)
+            .count()
+    };
+    assert_eq!(ghosts(f.world, held), 1);
+    assert_eq!(ghosts(f.world, stowed), 0);
+}
+
 /// `OnItemUnequipped` (0x006C19F0): the item's stats come off its wearer (`ApplyItemStats` with scale -1, 0x006C1A5D): the
 /// kite shield's defense goes back to 0.
 #[test]
