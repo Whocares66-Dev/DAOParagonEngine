@@ -1141,6 +1141,107 @@ mod tests {
         assert!(is_not_deathblowing(&world, queued));
     }
 
+    /// A top effect of a scripted type with an animation, a priority, a duration type and a creator.
+    fn shown(duration_type: i32) -> EffectData {
+        EffectData {
+            id: 1,
+            kind: 1027,
+            animation: 7,
+            priority: 5,
+            duration_type,
+            creator: 9,
+            ..EffectData::default()
+        }
+    }
+
+    /// A creature showing `e` as its top effect, queued an ExecuteEffect for it (`QueueExecuteEffect` 0x00695F20, through
+    /// `CCCreature::Update`'s own queuing): the command it got.
+    fn queued_for(world: &mut World, c: u32, e: EffectData) -> CommandData {
+        world.get_mut(c).unwrap().effects.push(e);
+        assert!(update_execute_effect(world, c));
+        world.get(c).unwrap().commands[0].clone()
+    }
+
+    /// `QueueExecuteEffect` (0x00695F20): an ExecuteEffect (0x20) in front of the queue (front 1, 0x00695FB6), ahead of what
+    /// was queued.
+    #[test]
+    fn queue_execute_effect_0x00695f20_puts_an_execute_effect_in_front() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let behind = CommandData {
+            is_static: true,
+            ..command(crate::commands::WAIT)
+        };
+        world.get_mut(c).unwrap().commands.push_back(behind);
+        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        assert_eq!(queued.kind, EXECUTE_EFFECT);
+        let kinds: Vec<i32> = world.get(c).unwrap().commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [EXECUTE_EFFECT, crate::commands::WAIT]);
+    }
+
+    /// The command is static (argument 4, 0x00695FB4) and not the player's (argument 5, 0x00695FB2).
+    #[test]
+    fn queue_execute_effect_0x00695f20_queues_it_static_and_not_the_players() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        assert!(queued.is_static);
+        assert!(!queued.player_issued);
+    }
+
+    /// commands.gda's add behaviour for ExecuteEffect (override -1, 0x00695FB0; row 32 is 2): a hard clear first, the command
+    /// under way and the queued ones that are not static dropped, the static ones kept.
+    #[test]
+    fn queue_execute_effect_0x00695f20_hard_clears_what_is_not_static() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let kept = CommandData {
+            is_static: true,
+            ..command(crate::commands::PLAY_ANIMATION)
+        };
+        let o = world.get_mut(c).unwrap();
+        o.current = Some(command(crate::commands::WAIT));
+        o.commands.push_back(command(crate::commands::ATTACK));
+        o.commands.push_back(kept);
+        queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        let o = world.get(c).unwrap();
+        assert!(o.current.is_none());
+        let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, [EXECUTE_EFFECT, crate::commands::PLAY_ANIMATION]);
+    }
+
+    /// An INSTANT effect (0x00695F71): int 1 its animation (+0x34), int 2 its animation priority (`GetAnimationPriority`
+    /// 0x00A65380).
+    #[test]
+    fn queue_execute_effect_0x00695f20_gives_an_instant_effects_animation_and_priority() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let e = shown(DURATION_INSTANT);
+        let queued = queued_for(&mut world, c, e.clone());
+        assert_eq!(queued.ints.get(1), Some(&e.animation));
+        assert_eq!(queued.ints.get(2), Some(&animation_priority(&e)));
+    }
+
+    /// An INSTANT effect's creator (+0x40) is object 1 (0x00695FA9).
+    #[test]
+    fn queue_execute_effect_0x00695f20_gives_an_instant_effects_creator_as_object_1() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let e = shown(DURATION_INSTANT);
+        let queued = queued_for(&mut world, c, e.clone());
+        assert_eq!(queued.objects.get(1), Some(&e.creator));
+    }
+
+    /// Any other duration type fills nothing (`JNZ` at 0x00695F7D).
+    #[test]
+    fn queue_execute_effect_0x00695f20_gives_no_data_for_an_effect_that_is_not_instant() {
+        let mut world = World::default();
+        let c = idle(&mut world);
+        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        assert!(queued.ints.is_empty());
+        assert!(queued.objects.is_empty());
+    }
+
     /// An empty list gives type 0 (0x0073C60A), not the deathblow's: not deathblowing.
     #[test]
     fn is_not_deathblowing_0x006953c0_is_true_with_no_command() {
