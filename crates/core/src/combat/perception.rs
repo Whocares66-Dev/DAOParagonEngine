@@ -1747,6 +1747,32 @@ mod tests {
         assert!(perceives(&w, me, friend));
     }
 
+    /// `CCCreature::TriggerPerception` (0x006B32A0) answers 0 for the perceiver itself (its own id, 0x006B32B5), with no
+    /// event and nothing put in its set.
+    #[test]
+    fn trigger_perception_0x006b32a0_refuses_the_perceiver_itself() {
+        let (mut w, _, me, _) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(me)]), [I(0)]);
+        assert!(events(&mut w).is_empty());
+        assert!(!perceives(&w, me, me));
+    }
+
+    /// `TriggerPerception` (0x006B32A0) asks no line of sight (`CanPerceive` 0x006A2BB0 has none): a hostile the update
+    /// does not take with every ray blocked is taken by it, with its APPEAR and an answer of 1.
+    #[test]
+    fn trigger_perception_0x006b32a0_asks_no_sight() {
+        let (mut w, _, me, foe) = setup(1, Vec3::new(10.0, 0.0, 0.0));
+        perceive(&mut w, BLIND);
+        assert!(
+            !perceives(&w, me, foe),
+            "the update's newcomer scan asks the ray of a hostile"
+        );
+        events(&mut w);
+        assert_eq!(call(&mut w, me, TRIGGER_PERCEPTION, &[O(me), O(foe)]), [I(1)]);
+        assert!(perceives(&w, me, foe));
+        assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 0, 0, 0])]);
+    }
+
     /// Scripts by name, from a table.
     struct Table(std::collections::HashMap<String, Arc<Script>>);
 
