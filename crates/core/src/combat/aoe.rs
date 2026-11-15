@@ -1007,16 +1007,21 @@ impl Functions<'_> {
 
     /// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. For one in that area already it does nothing
     /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
-    /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place, its rectangle's corners laid again, and
-    /// the join's scan runs (ENTER to those inside).
+    /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place (`SetPosition` 0x00695540 at 0x00696FD4,
+    /// in no area then, so its scan does nothing) and the area, joining its lists as the latest (`CCArea::AddObject`
+    /// 0x0068BF90 at 0x00697001, [`crate::world::add_to_object_lists`]); its rectangle's corners are laid again, and
+    /// the join's scan runs (ENTER to those inside). The cells one at a location counts on the area's walk grid
+    /// (0x007E6286-0x007E63B5) are [`sync_walk_grid`]'s, which the host runs on the grid it holds.
     fn join_area(&mut self, aoe: u32, area: u32, at: Vec3) {
         if self.world.get(aoe).is_none_or(|o| o.area == area) {
             return;
         }
         remove_from_area(self, aoe);
         if let Some(o) = self.world.get_mut(aoe) {
-            o.area = area;
             o.position = at;
+        }
+        crate::world::add_to_object_lists(self.world, aoe, area);
+        if let Some(o) = self.world.get_mut(aoe) {
             let facing = o.facing();
             if let Some(a) = o.aoe.as_mut() {
                 a.place_corners(at, facing);
@@ -3811,6 +3816,20 @@ mod tests {
         place(&mut w, aoe);
         assert!(listed(&w, owner, aoe));
         assert_eq!(scanned(&mut w), [(ENTER, owner)]);
+    }
+
+    /// `CCArea::AddObject` (0x0068BF90 at 0x00697001, in `CCObject::SetLocation`): it joins the area's lists as the latest,
+    /// so in the area's x list it comes before an object of the same x that joined after it was made.
+    #[test]
+    fn set_location_0x007e60d0_joins_the_areas_lists_as_the_latest() {
+        let (mut w, area, _, _, aoe) = placing(false);
+        let later = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 0.0, 0.0));
+        place(&mut w, aoe);
+        let by_x: Vec<u32> = crate::world::creature::area_by_x(&w, area)
+            .into_iter()
+            .filter(|id| [aoe, later].contains(id))
+            .collect();
+        assert_eq!(by_x, [aoe, later]);
     }
 
     /// An open walk grid of 20 by 20 cells of 0.5 m (padding 0.25, base at the origin): cell (r, c)'s position is
