@@ -6599,6 +6599,40 @@ fn command_death_blow_0x0066e860_makes_a_new_command_each_call() {
     assert_eq!((a.ints, b.ints), (vec![0], vec![1]));
 }
 
+/// CommandDeathBlow (0x0066E860) pops the object (0x0066E8A4) then the int (0x0066E8D1), and a second object only with
+/// more than 2 arguments (`CMP argc, 2; JLE` at 0x0066E8DA), which replaces the target (0x0066E8EC); it pushes the
+/// command alone (0x0066E983), whatever lies under its arguments left as it is.
+#[test]
+fn command_death_blow_0x0066e860_pops_its_arguments_alone_and_pushes_one_command() {
+    use crate::vm::machine::{Op, Script};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let other = w.add(ObjectType::Creature, "u", "u", w.module(), Vec3::ZERO);
+    for (args, target) in [(2, t), (3, other)] {
+        let mut ops = vec![Op::Const(I(7)), Op::Const(O(other))];
+        ops.extend([
+            Op::Const(I(1)),
+            Op::Const(O(t)),
+            Op::Action {
+                command: crate::vm::commands::COMMAND_DEATH_BLOW,
+                args,
+            },
+            Op::Retn,
+        ]);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut m = Machine::default();
+        m.caller = c;
+        m.run(&script, &mut Functions::new(&mut w)).unwrap();
+        let stack = m.stack().to_vec();
+        // With 2 arguments the object under them stays; with 3 it is popped as the target.
+        let under: &[Value] = if args == 2 { &[I(7), O(other)] } else { &[I(7)] };
+        assert_eq!(&stack[..stack.len() - 1], under, "{args} arguments");
+        let made = command(&w, stack.last().unwrap());
+        assert_eq!((made.kind, made.object(0), made.ints), (DEATHBLOW, target, vec![1]));
+    }
+}
+
 /// Game data whose objects' locals are declared first (`Data::locals_declared_first`), as the host's are.
 struct Declared;
 
