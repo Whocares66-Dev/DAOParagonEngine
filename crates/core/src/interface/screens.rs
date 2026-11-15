@@ -968,7 +968,7 @@ mod tests {
     /// `CloseScene(4)`): the conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for
     /// explore.
     #[test]
-    fn leave_0x00692450_hides_the_conversation_scene() {
+    fn leave_0x00692450_closes_the_conversation_scene() {
         let tree = |mode| Tree {
             front_end: 2,
             game_mode: mode,

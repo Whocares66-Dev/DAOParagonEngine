@@ -21,6 +21,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00453740,Renderer::ShadowMaps::UpdateSplits,changed,True,,b7-1115-142330-7880,1.39,3.4
 0x00453900,Renderer::ShadowMaps::Update,changed,True,,b7-1115-142330-7880,2.76,6.0
 0x00454BD0,Renderer::IPartitionUmbraCommander::MarkObjectInPartition,changed,True,,b7-1115-142330-7880,2.59,5.4
+0x00454D70,Renderer::IPartitionUmbraCommander::MarkNodeInPartition,changed,False,,b7-1115-153513-7880,0.66,1.8
 0x00455850,Stub::NoOp_4,changed,True,True,b4-1112-194333-21452,1.06,2.2
 0x00455D50,Renderer::CacheFrameParameters,changed,True,True,b4-1113-041541-28440,1.71,7.0
 0x00456EE0,Renderer::FrameBufferEffects::BlendValuesFrom,changed,True,False,b5-1113-031724-28440,2.45,6.8
@@ -511,6 +512,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00606A70,GUI::DragonAgeGUISystem::HandleMessage_GoToItemMessage,same,False,,fork-guisystem,,
 0x00606C60,GUI::DragonAgeGUISystem::SetFollowerForGui,same,False,,fork-guisystem,,
 0x00606CA0,GUI::DragonAgeGUISystem::ShowHud,same,False,,fork-guisystem,,
+0x00606CF0,GUI::DragonAgeGUISystem::CloseHud,changed,False,,b9-1115-152555-7880,0.42,1.1
 0x00606D50,GUI::DragonAgeGUISystem::HideHud,same,False,,fork-guisystem,,
 0x00606DB0,GUI::DragonAgeGUISystem::IsFullScreenPanelShown,changed,False,,fork-guisystem,,
 0x00606F10,ControlledCreatureId,changed,False,,b4-1114-122057-26884,3.12,1.2
@@ -533,6 +535,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060BA20,GUI::DragonAgeGUISystem::HandleMessage_TestSoundSetMessage,changed,True,,fork-guisystem,,
 0x0060BA80,GUI::DragonAgeGUISystem::ShowPendingDialogBox,changed,True,False,b4-1112-213158-10424,5.66,10.4
 0x0060BB60,GUI::DragonAgeGUISystem::HandleMessage_ShowDialogBoxMessage,same,False,,fork-guisystem,,
+0x0060BC60,GUI::DragonAgeGUISystem::OnGameModeChanged,changed,False,,b9-1115-152555-7880,0.46,1.6
 0x0060BDE0,GUI::DragonAgeGUISystem::ClampToMapRadius,changed,True,False,b2-1112-205952-10424,2.18,8.0
 0x0060C670,GUI::DragonAgeGUISystem::HandleMessage_ShowContainerGUIMessage,changed,True,False,b5-1112-204331-10424,2.18,4.8
 0x0060C700,GUI::DragonAgeGUISystem::HandleMessage_GoToLevelUpMessage,same,False,,fork-guisystem,,
@@ -546,6 +549,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060EA60,GUI::DragonAgeGUISystem::SetGuiHighlight,changed,False,,b7-1115-023038-46700,0.67,2.2
 0x0060EAE0,GUI::DragonAgeGUISystem::SetAllGuiHighlights,changed,False,,b7-1115-023038-46700,0.71,2.0
 0x0060ED40,GUI::DragonAgeGUISystem::HandleMessage_InvokeCallbackMessage,changed,True,,fork-guisystem,,
+0x0060F1E0,GUI::DragonAgeGUISystem::PopFullScreen,changed,True,,b9-1115-152555-7880,1.28,2.5
 0x0060F240,GUI::DragonAgeGUISystem::PopAllFullScreens,same,False,,fork-guisystem,,
 0x0060F270,GUI::DragonAgeGUISystem::HandleMessage_PopGUIScreenMessage,same,False,,fork-guisystem,,
 0x0060F2A0,GUI::DragonAgeGUISystem::HandleMessage_ToggleFullScreenGUIMessage,same,False,,fork-guisystem,,
@@ -554,6 +558,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0060F9A0,GUI::DragonAgeGUISystem::RegisterHandler_StartDraggingMessage,changed,True,True,b1-1112-163341-48472,1.18,37.0
 0x0060FA30,GUI::DragonAgeGUISystem::RegisterHandler_StopDraggingMessage,changed,False,True,b1-1112-163341-48472,0.78,3.4
 0x0060FAF0,GUI::DragonAgeGUISystem::HandleMessage_HideGUIScreenMessage,changed,True,True,b2-1112-214109-10424,2.53,8.0
+0x00610860,GUI::DragonAgeGUISystem::ShowConversation,changed,False,,b9-1115-152555-7880,0.3,0.7
+0x00610870,GUI::DragonAgeGUISystem::CloseConversation,changed,True,,b9-1115-152555-7880,0.85,1.8
 0x00610B50,GUI::DragonAgeGUISystem::GetShowBookBack,changed,False,True,b6-1112-213836-10424,1.15,4.3
 0x00610D20,GUI::DragonAgeGUISystem::HandleMessage_PushGUIScreenMessage,changed,True,,fork-guisystem,,
 0x00611780,GUI::DragonAgeGUISystem::HandleMessage_DisplayLastFullScreenGUIMessage,changed,False,,fork-guisystem,,
@@ -741,6 +747,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00646280,SaveGame::Write,changed,True,,b3-1115-141615-7880,4.2,10.4
 0x00648B70,World::ClassifyHit,changed,True,,b8-1115-042801-49640,1.67,4.9
 0x00648BD0,World::CollectRayHits,changed,True,,b2-1115-135546-7880,2.94,6.5
+0x00648C00,World::OverlapSphere,changed,False,,b3-1115-151120-7880,0.51,1.5
 0x00648C60,World::RaycastClosest,same,False,,b8-1115-045946-49640,1.77,4.4
 0x00648DA0,World::IsRayClear,changed,False,,b9-1115-062734-49640,0.47,2.0
 0x006490B0,World::SweepCapsuleNearest,changed,False,,b9-1115-062734-49640,0.96,3.4
@@ -1948,6 +1955,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C3960,CameraRig::RemoveBehaviour,changed,False,True,b3-1112-175739-48028,0.67,2.3
 0x006C3C80,CameraRig::SetNearFadeTarget,changed,True,False,b5-1113-021815-40724,0.83,2.7
 0x006C3D60,CameraRig::ReleaseAllBehaviours,changed,False,True,b3-1112-175739-48028,0.51,1.7
+0x006C4130,CameraRig::FadeNearbyObjects,changed,True,,b3-1115-151120-7880,4.29,8.6
 0x006C4430,CameraRig::AddBehaviour,changed,False,True,b3-1112-180823-48028,1.33,3.3
 0x006C4A00,CameraRig::StartLookAt,changed,False,True,b3-1112-180823-48028,0.91,2.3
 0x006C4C60,CameraRig::Update,changed,True,,b8-1115-084108-49640,2.39,4.6
