@@ -4296,10 +4296,14 @@ fn spawn_model_tree(
             // skin's in its alpha slot.
             let mut tint = item.copied().unwrap_or(tinted.params.tint_mask);
             if let Some(skin) = skin {
-                tint[0].w = skin[0].w;
-                tint[1].w = skin[1].w;
-                tint[8] = skin[8];
-                tint[9] = skin[9];
+                use paragon_core::animation::character::{
+                    TINT_BLOCK_DEFAULT_COLOUR, TINT_MASK_SKIN_LABELS, copy_tint_block_to_tint_mask_colors,
+                };
+                let block = TINT_MASK_SKIN_LABELS
+                    .map(|label| convert::tint_label(&skin, label).map_or(TINT_BLOCK_DEFAULT_COLOUR, |v| v.to_array()));
+                let mut colours = tint.map(|v| v.to_array());
+                copy_tint_block_to_tint_mask_colors(&mut colours, block);
+                tint = colours.map(Vec4::from_array);
             }
             tinted.params.tint_mask = tint;
             // Read by Weapon1.psh alone (`character_material`); a heraldry row with no texture leaves the material's.

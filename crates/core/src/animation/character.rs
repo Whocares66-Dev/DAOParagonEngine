@@ -79,6 +79,36 @@ pub fn apply_tattoo_tint_parameters(parameters: &mut [[f32; 4]], block: [[f32; 4
     }
 }
 
+/// The tint-file labels behind the four tint block values `CopyTintBlockToTintMaskColors` (0x006AB2A0) reads, in the order it
+/// writes them: the alpha of the block's +0x1C and +0x2C (its floats at +0x28 and +0x38) and its +0x3C and +0x7C, which
+/// `TintFile::Load` (0x00749600) fills from 0x36B8, 0x36B9, 0x36B6 and 0x36B7 (0x007496B9, 0x007496DE, 0x007497AA, 0x00749877):
+/// the opacities and the tint mask's alpha channel's diffuse and specular colours, the skin's.
+pub const TINT_MASK_SKIN_LABELS: [u32; 4] = [14008, 14009, 14006, 14007];
+
+/// `CopyTintBlockToTintMaskColors` (0x006AB2A0): a part's `mml_vTintMaskColours` takes a tint block's skin, the tint mask's alpha
+/// channel: element 0's alpha the block's float at +0x28 (0x006AB2C0), element 1's its float at +0x38 (0x006AB2E1), and elements 8
+/// and 9 its +0x3C and +0x7C copied whole (`VectorUA4f::VectorUA4f` 0x00933D70 at 0x006AB336, 0x006AB35F); each only where the
+/// array already holds that element (the count against 0, 1, 8 and 9: 0x006AB2BC, 0x006AB2D9, 0x006AB30C, 0x006AB33B), and an
+/// array the part lacks is left as it is (0x006AB2AB). The rest of the array, the red, green and blue channels' colours and the
+/// opacities' other components, is the part's own. `block` is the four values in that order, each the whole vector of the file's
+/// label ([`TINT_MASK_SKIN_LABELS`]), of which the first two give their alpha alone. `CCCreature::CopyNeckTintToBody` (0x006B7400)
+/// calls it for the head morph's skin on the chest's, gloves' and boots' nodes ([`takes_morph_skin`]).
+pub fn copy_tint_block_to_tint_mask_colors(colours: &mut [[f32; 4]], block: [[f32; 4]; 4]) {
+    let [diffuse_opacity, specular_opacity, alpha_diffuse, alpha_specular] = block;
+    if let Some(element) = colours.get_mut(0) {
+        element[3] = diffuse_opacity[3];
+    }
+    if let Some(element) = colours.get_mut(1) {
+        element[3] = specular_opacity[3];
+    }
+    if let Some(element) = colours.get_mut(8) {
+        *element = alpha_diffuse;
+    }
+    if let Some(element) = colours.get_mut(9) {
+        *element = alpha_specular;
+    }
+}
+
 /// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
 /// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
@@ -432,6 +462,100 @@ mod tests {
         let before = looks;
         looks.load_from_struct(&[]);
         assert_eq!(looks, before);
+    }
+
+    /// A part's tint mask colours, element i all i, and a block whose four vectors are 100, 200, 300 and 400 plus their
+    /// component, so every value says where it came from.
+    fn skin_case() -> ([[f32; 4]; 10], [[f32; 4]; 4]) {
+        let colours = std::array::from_fn(|i| [i as f32; 4]);
+        let block = std::array::from_fn(|v| std::array::from_fn(|c| (100 * (v + 1) + c) as f32));
+        (colours, block)
+    }
+
+    /// 0x006AB2C0: element 0's alpha takes the block's +0x28, the diffuse opacity's (label 14008) fourth component; its x, y
+    /// and z stay the part's.
+    #[test]
+    fn copy_tint_block_sets_element_zeros_alpha_to_the_diffuse_opacitys() {
+        let (mut colours, block) = skin_case();
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        assert_eq!(colours[0], [0.0, 0.0, 0.0, 103.0]);
+        assert_eq!(TINT_MASK_SKIN_LABELS[0], 14008);
+    }
+
+    /// 0x006AB2E1: element 1's alpha takes the block's +0x38, the specular opacity's (label 14009) fourth component.
+    #[test]
+    fn copy_tint_block_sets_element_ones_alpha_to_the_specular_opacitys() {
+        let (mut colours, block) = skin_case();
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        assert_eq!(colours[1], [1.0, 1.0, 1.0, 203.0]);
+        assert_eq!(TINT_MASK_SKIN_LABELS[1], 14009);
+    }
+
+    /// 0x006AB336: element 8 is the block's +0x3C whole, the alpha channel's diffuse colour (label 14006).
+    #[test]
+    fn copy_tint_block_copies_the_alpha_diffuse_into_element_eight() {
+        let (mut colours, block) = skin_case();
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        assert_eq!(colours[8], block[2]);
+        assert_eq!(TINT_MASK_SKIN_LABELS[2], 14006);
+    }
+
+    /// 0x006AB35F: element 9 is the block's +0x7C whole, the alpha channel's specular colour (label 14007).
+    #[test]
+    fn copy_tint_block_copies_the_alpha_specular_into_element_nine() {
+        let (mut colours, block) = skin_case();
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        assert_eq!(colours[9], block[3]);
+        assert_eq!(TINT_MASK_SKIN_LABELS[3], 14007);
+    }
+
+    /// The red, green and blue channels' colours, elements 2 to 7, are never written.
+    #[test]
+    fn copy_tint_block_leaves_the_colour_channels_the_parts() {
+        let (mut colours, block) = skin_case();
+        let before = colours;
+        copy_tint_block_to_tint_mask_colors(&mut colours, block);
+        assert_eq!(colours[2..8], before[2..8]);
+    }
+
+    /// The count against 0, 1, 8 and 9 (0x006AB2BC, 0x006AB2D9, 0x006AB30C, 0x006AB33B): an array of eight takes the
+    /// opacities' alphas alone and stays eight long; one of nine takes element 8 too but not 9.
+    #[test]
+    fn copy_tint_block_writes_only_the_elements_the_array_holds() {
+        let (full, block) = skin_case();
+        let mut eight = full[..8].to_vec();
+        copy_tint_block_to_tint_mask_colors(&mut eight, block);
+        assert_eq!(eight.len(), 8);
+        assert_eq!(eight[0], [0.0, 0.0, 0.0, 103.0]);
+        assert_eq!(eight[1], [1.0, 1.0, 1.0, 203.0]);
+        assert_eq!(eight[2..], full[2..8]);
+        let mut nine = full[..9].to_vec();
+        copy_tint_block_to_tint_mask_colors(&mut nine, block);
+        assert_eq!(nine.len(), 9);
+        assert_eq!(nine[8], block[2]);
+        let mut one = full[..1].to_vec();
+        copy_tint_block_to_tint_mask_colors(&mut one, block);
+        assert_eq!(one, vec![[0.0, 0.0, 0.0, 103.0]]);
+    }
+
+    /// 0x006AB2AB: a part without the array, or with it empty, is left as it is.
+    #[test]
+    fn copy_tint_block_leaves_an_empty_array_empty() {
+        let (_, block) = skin_case();
+        let mut none: Vec<[f32; 4]> = Vec::new();
+        copy_tint_block_to_tint_mask_colors(&mut none, block);
+        assert!(none.is_empty());
+    }
+
+    /// CopyNeckTintToBody (0x006B7400) copies the morph's skin to the chest's, gloves' and boots' nodes alone.
+    #[test]
+    fn the_morph_skin_goes_to_the_chest_gloves_and_boots() {
+        for node in CHEST_NODES.into_iter().chain(["GlovesM1", "BootsM1"]) {
+            assert!(takes_morph_skin(node), "{node}");
+        }
+        for node in ["HelmetM1", "CloakM1", "FaceM1", "HairM1"] {
+            assert!(!takes_morph_skin(node), "{node}");
+        }
     }
 
     /// RebuildAppearanceFromEquipment (0x006C1BF0) sets the look again (SetAppearance 0x006C1400) only where IsDifferentFrom
