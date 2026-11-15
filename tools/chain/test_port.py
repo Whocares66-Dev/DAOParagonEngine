@@ -349,7 +349,7 @@ class Rules(unittest.TestCase):
 
         def cargo(*args, cwd=None, env=None):
             if args[0] == "clippy":
-                linted.append(args[args.index("-p") + 1])
+                linted.append(" ".join(args[args.index("-p") + 1:][:1] + args[args.index("--all-targets") + 1:]))
             return 0, ""
 
         diff = "diff --git a/crates/paragon/src/creature/gore.rs b/crates/paragon/src/creature/gore.rs\n+a\n"
@@ -357,7 +357,7 @@ class Rules(unittest.TestCase):
                 port, cargo=cargo, sh=lambda *a, cwd=None: (0, "" if "lint.py" in " ".join(a) or "rules.py" in " ".join(a) else diff),
                 run_tests=lambda wt, env, tests: []):
             port.batch_check(d, {}, os.path.join(d, "log"), [], "base")
-        self.assertEqual(linted, ["paragon-core", "paragon"])
+        self.assertEqual(linted, ["paragon-core", "paragon --features remote"])
 
     def test_the_files_of_a_diff(self):
         self.assertEqual(port.files_of("diff --git a/crates/core/src/x.rs b/crates/core/src/x.rs\n+a\n"), ["crates/core/src/x.rs"])

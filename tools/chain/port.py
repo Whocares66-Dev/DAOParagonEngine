@@ -635,7 +635,9 @@ def batch_check(wt, env, log, tests, since):
                      "your answer why the rule is wrong):\n" + out[-FINDINGS:])
     compiled = True
     for p in packages:
-        clippy = ("clippy", "--keep-going", "-p", p, "--all-targets")
+        # The app with the train's features (gate.sh: --features paragon/remote): linted without them, the code only the
+        # remote control calls (scripting.rs's queue_player_order) is dead, and every batch touching the app failed on it.
+        clippy = ("clippy", "--keep-going", "-p", p, "--all-targets") + (("--features", "remote") if p == "paragon" else ())
         rc, out = cargo(*clippy, cwd=wt, env=env)
         if rc:
             compiled = False
