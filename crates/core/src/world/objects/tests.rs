@@ -5577,6 +5577,50 @@ fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiato
     assert_eq!(world.conversations, [(initiator, talker, "own".to_string())]);
 }
 
+/// BeginConversation (0x0065D9A0): the target as its own initiator asks for the conversation with the controlled creature
+/// as the initiator (0x0065DAA5, then the initiator pushed at 0x0065DAE7).
+#[test]
+fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
+    let mut world = World::default();
+    let (talker, _) = talker_and_initiator(&mut world);
+    let controlled = crate::party::controlled(&world);
+    assert_ne!(controlled, talker);
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], talker, talker, ""),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(controlled, talker, "own".to_string())]);
+}
+
+/// BeginConversation (0x0065D9A0): an area as the target is not found by `GetObjectById` (0x005D5BE0, slot 0x18 null) and
+/// answers 0, asking nothing, though it is active and has a conversation that opens.
+#[test]
+fn begin_conversation_0x0065d9a0_of_an_area_answers_0() {
+    let mut world = World::default();
+    let (_, initiator) = talker_and_initiator(&mut world);
+    let area = world.add(ObjectType::Area, "a2", "a2", world.module(), Vec3::ZERO);
+    world.set_dead_for_test(area, false);
+    world.get_mut(area).unwrap().strings.insert("dialog", "own".into());
+    assert_eq!(
+        begin_conversation(&mut world, &["own"], initiator, area, ""),
+        [Value::Int(0)]
+    );
+    assert!(world.conversations.is_empty());
+}
+
+/// BeginConversation (0x0065D9A0): the name given is cut at its first '.' before it is opened (0x0065DA73): "other.dlg"
+/// opens "other".
+#[test]
+fn begin_conversation_0x0065d9a0_opens_the_name_cut_at_its_dot() {
+    let mut world = World::default();
+    let (talker, initiator) = talker_and_initiator(&mut world);
+    assert_eq!(
+        begin_conversation(&mut world, &["other"], initiator, talker, "other.dlg"),
+        [Value::Int(1)]
+    );
+    assert_eq!(world.conversations, [(initiator, talker, "other".to_string())]);
+}
+
 /// `~CCObject` (0x0069A140): a destroyed object has its visual effects removed gracefully (`RemoveEffectsOfObject(id, true)`
 /// 0x0079EC20, at 0x0069A440) and its floaties cleared by the host's layer. A placeable here: a creature's own destructor
 /// has destroyed its effects before (0x006BB37C).

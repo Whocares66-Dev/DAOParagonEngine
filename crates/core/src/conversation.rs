@@ -601,8 +601,8 @@ pub fn speaker_of(world: &World, owner: u32, tag: &str) -> u32 {
 }
 
 /// What `ScriptCommand::BEGINCONVERSATION` (0x0065D9A0) asks of the target (`CCObject::BeginConversation` 0x006976B0): the
-/// initiator, the controlled creature where it is the target itself (0x0065DA8B); none where the target does not exist, is
-/// not active (`IsActive`, slot 0x6C of its +0x70, at 0x0065DACD; the object's own +0x2C5 test after it is the same flag)
+/// initiator, the controlled creature where it is the target itself (0x0065DA8B); none where the target does not exist (or
+/// is an area, the module or the party, which `GetObjectById` 0x005D5BE0 does not find), is not active (`IsActive`, slot 0x6C of its +0x70, at 0x0065DACD; the object's own +0x2C5 test after it is the same flag)
 /// or is dead (`IsDead` 0x00695300): the command then answers 0 and no conversation is asked for.
 pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
     // initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
@@ -613,7 +613,9 @@ pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) 
     };
     // 0x0065DAC0 `cmp esi, edi; jz push0` (GetObjectById null); 0x0065DACD `call [edx+0x6c]` (IsActive), 0x0065DACF
     // `test al, al; jz push0`; 0x0065DAD5 `call 0x00695300` (IsDead), 0x0065DADA `test eax, eax; jnz push0`.
-    let o = world.get(target)?;
+    // `GetObjectById` (0x005D5BE0, called at 0x0065DAB9) answers its slot 0x18, null for an area, the module or the
+    // party: `World::object`.
+    let o = world.object(target)?;
     (o.is_active() && !world.is_dead(target)).then_some(initiator)
 }
 
@@ -2183,26 +2185,90 @@ mod tests {
         assert_eq!(passed, 0, "an opening shown sets the count to 0");
     }
 
-    /// BEGINCONVERSATION (0x0065D9A0): a target that is missing (0x0065DAC0), inactive (0x0065DACF) or dead (0x0065DADA) asks
-    /// nothing; the target as its own initiator stands for the controlled creature (0x0065DAA5); the name is cut at its first
-    /// '.'.
-    #[test]
-    fn begin_conversation_asks_only_of_a_live_active_target() {
-        let mut world = World::default();
+    /// A live, active creature for BEGINCONVERSATION to ask.
+    fn live_target(world: &mut World) -> u32 {
         let target = world.add(ObjectType::Creature, "t", "t", 0, Vec3::ZERO);
         world.set_dead_for_test(target, false);
+        target
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): the target as its own initiator (the `CMP` at 0x0065DA99) stands for the controlled
+    /// creature (`GetControlledCreatureId` 0x005D5CA0, called at 0x0065DAA5).
+    #[test]
+    fn begin_conversation_0x0065d9a0_target_as_initiator_is_the_controlled_creature() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
+        assert_ne!(target, crate::party::controlled(&world));
         assert_eq!(
             begin_conversation_initiator(&world, target, target),
             Some(crate::party::controlled(&world))
         );
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): any other initiator is passed on as given (0x0065DADE).
+    #[test]
+    fn begin_conversation_0x0065d9a0_passes_another_initiator_as_given() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
+        let other = live_target(&mut world);
+        assert_eq!(begin_conversation_initiator(&world, other, target), Some(other));
         assert_eq!(begin_conversation_initiator(&world, 77, target), Some(77));
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): a target `GetObjectById` (0x005D5BE0) does not find asks nothing (the `JZ` at
+    /// 0x0065DAC2): an id naming nothing, and an area or the module, whose slot 0x18 answers null, active or not.
+    #[test]
+    fn begin_conversation_0x0065d9a0_a_target_get_object_by_id_misses_asks_nothing() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
+        assert_eq!(begin_conversation_initiator(&world, target, target + 1000), None);
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        world.set_dead_for_test(area, false);
+        world.set_dead_for_test(module, false);
+        assert!(world.get(area).unwrap().is_active());
+        assert_eq!(begin_conversation_initiator(&world, target, area), None);
+        assert_eq!(begin_conversation_initiator(&world, target, module), None);
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): an inactive target (`IsActive`, slot 0x6C of +0x70, the `JZ` at 0x0065DAD1) asks nothing.
+    #[test]
+    fn begin_conversation_0x0065d9a0_an_inactive_target_asks_nothing() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
         world.get_mut(target).unwrap().active = false;
         assert_eq!(begin_conversation_initiator(&world, 77, target), None);
-        world.get_mut(target).unwrap().active = true;
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): a dead target (`ForScript_IsDead` 0x00695300, health at or below 0; the `JNZ` at
+    /// 0x0065DADC) asks nothing.
+    #[test]
+    fn begin_conversation_0x0065d9a0_a_dead_target_asks_nothing() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
         world.set_dead_for_test(target, true);
         assert_eq!(begin_conversation_initiator(&world, 77, target), None);
-        assert_eq!(begin_conversation_initiator(&world, 77, 12345), None);
+    }
+
+    /// BEGINCONVERSATION (0x0065D9A0): the name is cut at its first '.' (`find('.')` at 0x0065DA64, `Left` at 0x0065DA73);
+    /// one with no '.' is kept whole, an empty one stays empty.
+    #[test]
+    fn begin_conversation_0x0065d9a0_cuts_the_name_at_its_first_dot() {
         assert_eq!(conversation_name("den211_leliana.dlg"), "den211_leliana");
+        assert_eq!(conversation_name("a.b.c"), "a");
+        assert_eq!(conversation_name("plain"), "plain");
+        assert_eq!(conversation_name(""), "");
+    }
+
+    /// `CCObject::BeginConversation` (0x006976B0): an empty name opens the target's own conversation (+0x3D8, 0x0069771C);
+    /// a name given is opened as it is (0x0069772E).
+    #[test]
+    fn begin_conversation_0x0065d9a0_an_empty_name_opens_the_targets_own() {
+        let mut world = World::default();
+        let target = live_target(&mut world);
+        world.get_mut(target).unwrap().strings.insert("dialog", "own".into());
+        assert_eq!(conversation_to_open(&world, target, ""), "own");
+        assert_eq!(conversation_to_open(&world, target, "other"), "other");
     }
 
     /// A conversation file is told by its header, its resource named with .dlg, dialogue mode begun once, and the creature told
