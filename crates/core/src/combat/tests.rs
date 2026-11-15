@@ -9875,3 +9875,63 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
     w.get_mut(c).unwrap().creature.perceived = vec![gone, seen];
     assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
 }
+
+/// ClearThreatTable (0x00673030) pops one object (0x00673043) and pushes nothing (0x00673078): the cell beneath is all that
+/// is left, a creature's call and no object's alike.
+#[test]
+fn clear_threat_table_0x00673030_pops_one_object_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().creature.threat = vec![(c, 1.0, 0.0)];
+    for o in [c, OBJECT_INVALID] {
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: CLEAR_THREAT_TABLE,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(7)]);
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for is skipped (the `JZ` at 0x00673066): a placeable keeps
+/// what its data holds, and no object clears nothing.
+#[test]
+fn clear_threat_table_0x00673030_leaves_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().creature.threat = vec![(c, 2.0, 1.0)];
+    w.get_mut(c).unwrap().creature.threat = vec![(p, 3.0, 0.0)];
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(p)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(OBJECT_INVALID)]);
+    assert_eq!(w.get(p).unwrap().creature.threat, [(c, 2.0, 1.0)]);
+    assert_eq!(w.get(c).unwrap().creature.threat, [(p, 3.0, 0.0)]);
+}
+
+/// Only the popped creature's table (its +0xC60, 0x00673068) is resized: the calling script's owner and another creature
+/// keep theirs.
+#[test]
+fn clear_threat_table_0x00673030_clears_only_the_popped_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(a), O(c), F(4.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(b), O(c), F(3.0)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(a)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(a)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(b), O(c)]), [F(3.0)]);
+}
