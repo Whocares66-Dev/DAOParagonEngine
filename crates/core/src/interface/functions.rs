@@ -1884,6 +1884,100 @@ mod tests {
         }
     }
 
+    /// Runs `cells` pushed in order, then each of `commands` (with its argument count), then `Retn` in `w`: whether the run
+    /// succeeded and the stack left.
+    fn run_party_picker_status(w: &mut crate::World, cells: &[Value], commands: &[(u16, u8)]) -> (bool, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.extend(commands.iter().map(|&(command, args)| Op::Action { command, args }));
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let ran = machine.run(&script, &mut Functions::new(w)).is_ok();
+        (ran, machine.stack().to_vec())
+    }
+
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 pops one int (StackPopInteger, CALL 0x00A2F3C0 at 0x00663673)
+    /// and no more: the cell under it stays, and the command's arity is 1.
+    #[test]
+    fn set_party_picker_gui_status_0x00663660_pops_one_int() {
+        use crate::vm::commands::SET_PARTY_PICKER_GUI_STATUS;
+        let mut w = crate::World::default();
+        let (ran, stack) = run_party_picker_status(
+            &mut w,
+            &[Value::String("kept".into()), I(2)],
+            &[(SET_PARTY_PICKER_GUI_STATUS, 1)],
+        );
+        assert!(ran, "the command does not fail");
+        assert_eq!(stack, [Value::String("kept".into())]);
+        assert_eq!(super::arity(SET_PARTY_PICKER_GUI_STATUS), Some(1));
+    }
+
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 stores the int as given in the party's attribute (+0x74, the
+    /// setter at 0x0066369D), with no clamp: GetPartyPickerGUIStatus (0x006636B0, `Attribute::Get` on party+0x74) answers it
+    /// back for 0, 2, a negative or any other value.
+    #[test]
+    fn set_party_picker_gui_status_0x00663660_stores_the_int_as_given() {
+        use crate::vm::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
+        for status in [0, 1, 2, 3, -5, 1000] {
+            let mut w = crate::World::default();
+            let (ran, stack) = run_party_picker_status(
+                &mut w,
+                &[I(status)],
+                &[(SET_PARTY_PICKER_GUI_STATUS, 1), (GET_PARTY_PICKER_GUI_STATUS, 0)],
+            );
+            assert!(ran, "status {status}");
+            assert_eq!(stack, [I(status)], "GetPartyPickerGUIStatus answers what was set");
+            assert_eq!(w.interface.party_picker, status);
+        }
+    }
+
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660: the attribute holds one value, so a second call replaces the
+    /// first.
+    #[test]
+    fn set_party_picker_gui_status_0x00663660_a_later_call_replaces_the_status() {
+        use crate::vm::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
+        let mut w = crate::World::default();
+        let (ran, stack) = run_party_picker_status(
+            &mut w,
+            &[I(1), I(2)],
+            &[
+                (SET_PARTY_PICKER_GUI_STATUS, 1),
+                (SET_PARTY_PICKER_GUI_STATUS, 1),
+                (GET_PARTY_PICKER_GUI_STATUS, 0),
+            ],
+        );
+        assert!(ran);
+        assert_eq!(stack, [I(1)], "the second call's value, the cell pushed first");
+        assert_eq!(w.interface.party_picker, 1);
+    }
+
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 answers 0 on success (`XOR EAX, EAX` at 0x0066369F) and pushes
+    /// nothing: the script runs on to what follows.
+    #[test]
+    fn set_party_picker_gui_status_0x00663660_returns_zero_and_pushes_nothing() {
+        use crate::vm::commands::SET_PARTY_PICKER_GUI_STATUS;
+        let mut w = crate::World::default();
+        let (ran, stack) = run_party_picker_status(&mut w, &[I(2)], &[(SET_PARTY_PICKER_GUI_STATUS, 1)]);
+        assert!(ran, "the command does not fail");
+        assert!(stack.is_empty(), "{stack:?}");
+    }
+
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660: a top cell that is no int, or an empty stack, fails the pop
+    /// (`JNZ` at 0x0066367A not taken) and the command answers -639 (0xFFFFFD81, 0x0066367C) before the store: the script
+    /// fails and the status set before stays.
+    #[test]
+    fn set_party_picker_gui_status_0x00663660_fails_without_an_int_and_keeps_the_status() {
+        use crate::vm::commands::SET_PARTY_PICKER_GUI_STATUS;
+        for cells in [vec![Value::Float(2.0)], vec![Value::String("2".into())], Vec::new()] {
+            let mut w = crate::World::default();
+            w.interface.party_picker = 2;
+            let (ran, _) = run_party_picker_status(&mut w, &cells, &[(SET_PARTY_PICKER_GUI_STATUS, 1)]);
+            assert!(!ran, "{cells:?}: the script fails");
+            assert_eq!(w.interface.party_picker, 2, "{cells:?}: the status is kept");
+        }
+    }
+
     /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 only files the request (`GameModeController::SetGameMode` 0x006414A0
     /// switches nothing): the mode is unchanged after the call, and the controller's update takes it.
     #[test]
