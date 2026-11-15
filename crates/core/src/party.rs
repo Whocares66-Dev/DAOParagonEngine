@@ -314,12 +314,12 @@ pub fn is_active_party_member(world: &World, o: u32) -> bool {
 
 /// `CCCreature::IsPickable` (0x006BA810, the creature's slot 0x190): its interactive byte (+0x42C) with no stealth (+0x7F0), or
 /// else the cached in-party byte (+0x4F8, [`in_party`]): a stealthed or non-interactive party member is still pickable
-/// (the second test, 0x006BA822 to 0x006BA82F).
+/// (the second test, 0x006BA822 to 0x006BA82F). The rule is [`crate::floaty_stats::is_pickable`]'s; this reads its inputs.
 pub fn is_pickable(world: &World, o: u32) -> bool {
     let Some(obj) = world.get(o) else { return false };
     let interactive = obj.state.get("interactive").copied().unwrap_or(1) != 0;
     let stealth = obj.state.get("stealth").copied().unwrap_or(0) != 0;
-    (interactive && !stealth) || in_party(world, o)
+    crate::floaty_stats::is_pickable(interactive, stealth, in_party(world, o))
 }
 
 /// `CCParty::IsNonPartyFollower` (0x00631870): whether the non-party followers' list (party +0x260, `AddNonPartyFollower`)
@@ -12725,6 +12725,11 @@ mod party_tests {
         assert!(crate::is_pickable(&w, member));
         w.get_mut(member).unwrap().state.insert("interactive", 0);
         assert!(crate::is_pickable(&w, member));
+        // Out of stealth, the interactive byte alone decides an outsider (0x006BA817).
+        w.get_mut(foe).unwrap().state.insert("stealth", 0);
+        assert!(crate::is_pickable(&w, foe));
+        w.get_mut(foe).unwrap().state.insert("interactive", 0);
+        assert!(!crate::is_pickable(&w, foe));
     }
 
     /// `CCParty::Load` (0x00637D50) reads no saved active list: each creature it loads has `SetFollowerState` (0x0063B9A0) called,

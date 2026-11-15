@@ -656,6 +656,34 @@ mod floaty_stats_tests {
         assert!(creature_stats_floaty(StatsInputs { force: true, ..none }));
     }
 
+    /// 0x006BA820: interactive (+0x42C) with no stealth (+0x7F0) answers 1 at 0x006BA834, in the party or not.
+    #[test]
+    fn an_interactive_creature_without_stealth_is_pickable() {
+        assert!(is_pickable(true, false, false));
+        assert!(is_pickable(true, false, true));
+    }
+
+    /// 0x006BA817: not interactive goes to the in-party byte, which answers 0 outside the party (0x006BA831).
+    #[test]
+    fn a_creature_not_interactive_outside_the_party_is_not_pickable() {
+        assert!(!is_pickable(false, false, false));
+        assert!(!is_pickable(false, true, false));
+    }
+
+    /// 0x006BA820: stealth (+0x7F0 non-zero) goes to the in-party byte even for an interactive creature.
+    #[test]
+    fn a_stealthed_creature_outside_the_party_is_not_pickable() {
+        assert!(!is_pickable(true, true, false));
+    }
+
+    /// 0x006BA82F: the in-party byte (+0x4F8) makes a member pickable through stealth and a cleared interactive byte.
+    #[test]
+    fn a_party_member_is_pickable_through_stealth_and_non_interactive() {
+        assert!(is_pickable(true, true, true));
+        assert!(is_pickable(false, false, true));
+        assert!(is_pickable(false, true, true));
+    }
+
     /// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever else.
     #[test]
     fn update_interaction_marker_needs_a_pickable_creature() {
