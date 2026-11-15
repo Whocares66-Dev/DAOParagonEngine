@@ -2440,8 +2440,6 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     assert_eq!(death_shown(&world, kept), Some((250, false)));
 }
 
-/// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within
-/// 150 ms (DAOLib dev/script_commands/aoe.md).
 /// A death effect on an immortal creature makes it mortal before it is prepared (0x0065CA20).
 #[test]
 fn a_death_effect_makes_an_immortal_creature_mortal() {
@@ -3218,6 +3216,92 @@ fn fire_projectile_0x00661c70_gives_add_projectile_no_area() {
     );
     assert_eq!(w.get(homing).unwrap().area, b);
     assert_eq!(w.get(plain).unwrap().area, b);
+}
+
+/// `SetIndividualImpactAOEEvent` (0x0065C580): caster, target, ability, location and nBaseDelay popped in that order
+/// (0x0065C5BF-0x0065C631), nothing pushed: the 7 under them is left alone.
+#[test]
+fn set_individual_impact_aoe_event_0x0065c580_pops_five_and_pushes_nothing() {
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: Vec3::ZERO,
+        facing: 0.0,
+        orientation: None,
+    });
+    let args = [O(me), O(me), I(12), l, I(0)];
+    let mut ops = vec![Op::Const(I(7))];
+    ops.extend(args.iter().rev().cloned().map(Op::Const));
+    ops.push(Op::Action {
+        command: crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        args: 5,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = me;
+    machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+    assert_eq!(machine.stack(), [I(7)]);
+}
+
+/// `SetIndividualImpactAOEEvent` (0x0065C580) queues to OBJECT_SELF (0x0065C71E/0x0065C71F), not to the target or
+/// caster it names: the event is delivered to the caller.
+#[test]
+fn set_individual_impact_aoe_event_0x0065c580_is_delivered_to_object_self() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let caster = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let them = world.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: Vec3::ZERO,
+        facing: 0.0,
+        orientation: None,
+    });
+    call(
+        &mut world,
+        me,
+        crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        &[O(caster), O(them), I(12), l, I(0)],
+    );
+    world.now = 0.15;
+    let (to, q) = world.next_due_to().unwrap();
+    assert_eq!((to, q.event.kind, q.event.creator), (me, 1066, me));
+    assert_eq!(q.event.objects[..2], [caster, them]);
+}
+
+/// The delay is nBaseDelay + rand() % 150 milliseconds (0x0065C720-0x0065C72F): with 1000 it is not due before 1 s,
+/// and due by 1.15 s.
+#[test]
+fn set_individual_impact_aoe_event_0x0065c580_is_due_base_delay_plus_under_150_ms() {
+    use crate::combat::tests::call;
+    use Value::{Int as I, Object as O};
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+        area,
+        position: Vec3::ZERO,
+        facing: 0.0,
+        orientation: None,
+    });
+    let start = world.now;
+    call(
+        &mut world,
+        me,
+        crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        &[O(me), O(me), I(12), l, I(1000)],
+    );
+    world.now = start + 0.999;
+    assert!(world.next_due().is_none(), "not before nBaseDelay");
+    world.now = start + 1.15;
+    assert_eq!(world.next_due().map(|q| q.event.kind), Some(1066));
 }
 
 #[test]
