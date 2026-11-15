@@ -1619,6 +1619,38 @@ mod tests {
         assert!(!w.hostile(3, 5) && !w.hostile(0, 1) && !w.hostile(1, 2));
     }
 
+    /// `CCCreature::GetWeaponStyle` (0x006A3C30): a creature's style is its combat data's +0x5C as it was last written
+    /// (0x006A3C3A), read raw and never worked out from the hands: with no weapon equipped, a stored 3 is still 3. The
+    /// script command (GetObjectProperty 0x00668A20) answers the same.
+    #[test]
+    fn get_weapon_style_reads_the_stored_style() {
+        use super::{WEAPON_STYLE, weapon_style};
+        use crate::vm::commands::GET_WEAPON_STYLE;
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for style in [1, 2, 3] {
+            w.get_mut(c).unwrap().state.insert(WEAPON_STYLE, style);
+            assert_eq!(weapon_style(w.get(c).unwrap()), style);
+            assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(c)]), [I(style)]);
+        }
+    }
+
+    /// `CCCreature::GetWeaponStyle` (0x006A3C30): no combat data (+0xC60 null, 0x006A3C38 `JZ`) answers 0 (0x006A3C3E);
+    /// so does a creature whose style was never written, and through the script command anything that is not a creature,
+    /// even one holding a style.
+    #[test]
+    fn get_weapon_style_without_one_is_zero() {
+        use super::{WEAPON_STYLE, weapon_style};
+        use crate::vm::commands::GET_WEAPON_STYLE;
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert(WEAPON_STYLE, 2);
+        assert_eq!(weapon_style(w.get(c).unwrap()), 0);
+        assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(p)]), [I(0)]);
+    }
+
     /// SetTeamID (0x0065BC30): the team is stored only where the object's area (slot 0xA0) is found (0x0065BC94 `JZ`);
     /// an object in no area keeps its team, and GetTeam's join order takes no number for it.
     #[test]
