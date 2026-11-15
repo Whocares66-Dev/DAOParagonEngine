@@ -10823,7 +10823,15 @@ mod tests {
         w.switch_mode(GameMode::Cutscene, true);
         assert!(w.take_area_entries_released());
         assert!(!w.take_area_entries_released(), "taken once");
+        // The cut takes no request while it plays: it is left first, for the standing base mode.
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(
+            !w.take_area_entries_released(),
+            "explore's enter after the cut asks none"
+        );
         w.switch_mode(GameMode::Dialog, true);
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
         assert!(w.take_area_entries_released(), "the dialogue's enter asks it too");
     }
 
