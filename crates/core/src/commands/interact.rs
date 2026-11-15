@@ -15,7 +15,7 @@
 //! The host passes the partner's +0x130 as it holds it (`Object::orientation`).
 
 use super::CommandData;
-use crate::math::{Quat, Vec2, Vec3};
+use crate::math::{Quat, Vec3};
 use crate::world::game::Data;
 
 /// syncplaceableanimations (0x7B): a placeable partner's rows (Enter, Pose1..3, Exit, and the placement columns).
@@ -384,13 +384,14 @@ pub fn plan_start(choice: Reposition, partner: Vec3) -> (Stage, Option<Turn>, Op
     }
 }
 
-/// The way the walk's end turns the creature to (`here` its place), on the ground: none for no turn; for the partner, the way
-/// to its position (`partner`), or the outer none where the object is gone (sub-action 39: the object gone, -1).
-pub fn turn_way(turn: Option<Turn>, partner: Option<Vec2>, here: Vec2) -> Option<Option<Vec3>> {
+/// The way the walk's end turns the creature to (`here` its place): none for no turn; for the partner, the unit way to its
+/// turn goal (`partner`, [`crate::turn_goal`]) as `TurnToObject` (0x007A69E0) hands it to `TurnToward`
+/// ([`crate::turn_to_object_way`]), or the outer none where the object is gone (sub-action 39: the object gone, -1).
+pub fn turn_way(turn: Option<Turn>, partner: Option<Vec3>, here: Vec3) -> Option<Option<Vec3>> {
     match turn {
         None => Some(None),
         Some(Turn::Facing(way)) => Some(Some(way)),
-        Some(Turn::Partner) => partner.map(|p| Some(Vec3::new(p.x - here.x, p.y - here.y, 0.0))),
+        Some(Turn::Partner) => partner.map(|p| Some(crate::turn_to_object_way(p, here))),
     }
 }
 
@@ -471,10 +472,10 @@ impl Interacting {
     /// The walk is done (or none was needed), the creature at `here`: the turn, then the animation. The turn to the partner is
     /// `TurnToObject`'s (0x007A69E0): `partner_goal` its position for a ranged owner, else its strike point
     /// ([`crate::turn_goal`]); none where the partner is gone or the owner dead (-1).
-    pub fn after_walk(&mut self, partner_goal: Option<Vec3>, here: Vec2) -> AfterWalk {
+    pub fn after_walk(&mut self, partner_goal: Option<Vec3>, here: Vec3) -> AfterWalk {
         match self.stage {
             Stage::Walking => {
-                let Some(way) = turn_way(self.turn, partner_goal.map(|g| g.xy()), here) else {
+                let Some(way) = turn_way(self.turn, partner_goal, here) else {
                     return AfterWalk::Failed;
                 };
                 match way {
@@ -667,17 +668,37 @@ mod tests {
         );
     }
 
-    /// Sub-action 39 (`TurnToObject` 0x007A69E0): the way to the partner from where the walk ended, on the ground; none
-    /// where the partner is gone; no turn where none was planned.
+    /// Sub-action 39 (`TurnToObject` 0x007A69E0): the unit way (`Vector3::Normalized` at 0x007A6AB5) to the partner's goal
+    /// from where the walk ended; +x for a goal on the creature; none where the partner is gone (-1, 0x007A6A44); no turn
+    /// where none was planned.
     #[test]
-    fn the_turn_to_the_partner_is_the_way_to_it() {
-        let here = Vec2::new(1.0, 1.0);
+    fn turn_to_object_0x007a69e0_the_turn_to_the_partner_is_the_unit_way_to_it() {
+        let here = Vec3::new(1.0, 1.0, 2.0);
+        let way = turn_way(Some(Turn::Partner), Some(Vec3::new(4.0, 5.0, 2.0)), here);
+        assert!(near3(way.unwrap().unwrap(), Vec3::new(0.6, 0.8, 0.0)), "{way:?}");
         assert_eq!(
-            turn_way(Some(Turn::Partner), Some(Vec2::new(4.0, 5.0)), here),
-            Some(Some(Vec3::new(3.0, 4.0, 0.0)))
+            turn_way(Some(Turn::Partner), Some(here), here),
+            Some(Some(Vec3::new(1.0, 0.0, 0.0)))
         );
         assert_eq!(turn_way(Some(Turn::Partner), None, here), None);
         assert_eq!(turn_way(None, None, here), Some(None));
+        // The walk's end goes on to that turn, or fails with the partner gone.
+        let walked = || Interacting {
+            command: 1,
+            partner: 2,
+            spot: None,
+            stage: Stage::Walking,
+            turn: Some(Turn::Partner),
+            sequence: Interaction::default(),
+            ends: 0.0,
+        };
+        let mut st = walked();
+        assert_eq!(
+            st.after_walk(Some(Vec3::new(1.0, 3.0, 2.0)), here),
+            AfterWalk::Turn(Vec3::new(0.0, 1.0, 0.0))
+        );
+        assert_eq!(st.stage, Stage::Turning);
+        assert_eq!(walked().after_walk(None, here), AfterWalk::Failed);
     }
 
     #[test]

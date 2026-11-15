@@ -422,7 +422,7 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
             w.path.last()
         )
     });
-    match st.after_walk(goal, here.xy()) {
+    match st.after_walk(goal, here) {
         AfterWalk::Failed => cx.f.world.complete(object, crate::FAILED),
         AfterWalk::Turn(a) => {
             c.moving = true;
