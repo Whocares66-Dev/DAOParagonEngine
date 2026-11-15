@@ -4567,9 +4567,11 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
+        let before = (pool(&w), members(&w), follower_state(&w, f));
         for o in [f, hero, outside, OBJECT_INVALID] {
             assert_eq!(call(&mut w, hero, GET_FOLLOW_PARTY_LEADER, &[O(o)]), [I(0)], "{o}");
         }
+        assert_eq!((pool(&w), members(&w), follower_state(&w, f)), before);
         assert!(for_script_get_follow_party_leader(&w, outside));
     }
 
