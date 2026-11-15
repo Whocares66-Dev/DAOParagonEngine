@@ -2231,6 +2231,86 @@ fn mark_for_removal_0x007e6850_a_marked_projectile_is_not_in_flight() {
     assert!(crate::drawn_projectile(world.get(good).unwrap(), None).is_some());
 }
 
+/// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying at
+/// 10 m/s. The measured row's model loads with a box 0.9 long and 0.2 wide; the others' models do not load and have no box.
+struct ModelRows;
+
+/// Fixture: the row whose model loads and is measured.
+const MEASURED_ROW: i32 = 4;
+
+impl crate::world::game::Data for ModelRows {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+        (table == PROJECTILES_TABLE && matches!(column, "InitialSpeed" | "TopSpeed")).then_some(10.0)
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn projectile_length(&self, projectile: i32) -> Option<f32> {
+        (projectile == MEASURED_ROW).then_some(0.9)
+    }
+    fn projectile_width(&self, projectile: i32) -> Option<f32> {
+        (projectile == MEASURED_ROW).then_some(0.2)
+    }
+    fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
+        Some(projectile == MEASURED_ROW)
+    }
+}
+
+/// Fires a projectile of `row` from a placeable in an area, with [`ModelRows`] at hand.
+fn fire_model_row(world: &mut World, row: i32) -> u32 {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let mut f = Functions::new(world);
+    f.data = Some(&ModelRows);
+    f.fire_projectile(row, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me)
+}
+
+/// `CProjectile::LoadModel` (0x007E7390): a row whose model loads is not marked for removal (the success path at 0x007E7494
+/// calls no `MarkForRemoval`). The projectile keeps the model box's length (+0x46C, 0x007E7610) and width (+0x470,
+/// 0x007E7633) in its flight.
+#[test]
+fn load_model_0x007e7390_a_loaded_model_keeps_its_length_and_width() {
+    let mut world = World::default();
+    let p = fire_model_row(&mut world, MEASURED_ROW);
+    let projectile = world.get(p).unwrap().projectile.as_ref().unwrap();
+    assert!(!projectile.marked_for_removal);
+    assert!(projectile.in_flight());
+    let flight = projectile.flight.as_ref().unwrap();
+    assert_eq!(flight.length, 0.9);
+    assert_eq!(flight.width, 0.2);
+}
+
+/// `CProjectile::LoadModel` (0x007E7390): a failed load jumps past the measurement (the branch at 0x007E746D), so the length
+/// and the width keep the constructor's 0, and the projectile is marked for removal.
+#[test]
+fn load_model_0x007e7390_a_failed_model_leaves_length_and_width_zero() {
+    let mut world = World::default();
+    let p = fire_model_row(&mut world, BROKEN_ROW);
+    let projectile = world.get(p).unwrap().projectile.as_ref().unwrap();
+    assert!(projectile.marked_for_removal);
+    let flight = projectile.flight.as_ref().unwrap();
+    assert_eq!(flight.length, 0.0);
+    assert_eq!(flight.width, 0.0);
+}
+
+/// `CProjectile::LoadModel` (0x007E7390): row 0 loads nothing and marks nothing (the `JZ` at 0x007E73D9). No projectile of
+/// row 0 is made either: the script's fire returns none and adds no object, although row 0's model would not load.
+#[test]
+fn load_model_0x007e7390_row_0_makes_and_marks_nothing() {
+    let mut world = World::default();
+    let p = fire_model_row(&mut world, 0);
+    assert_eq!(p, OBJECT_INVALID);
+    assert!(
+        world
+            .ids()
+            .into_iter()
+            .all(|id| world.get(id).unwrap().kind != ObjectType::Projectile)
+    );
+}
+
 /// A projectile's model is drawn while it flies (+0x448 2: launched, not landed, not marked for removal), in its own area
 /// only while that is shown (its start puts the model in that area's scene, `AddModelToArea` 0x007E69B0); one in no area (a
 /// script's fired with no creature controlled in an area, a host with no areas) is drawn wherever the area shown is.
