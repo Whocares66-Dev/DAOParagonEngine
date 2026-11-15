@@ -249,7 +249,13 @@ pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -
     Ok(price)
 }
 
-/// The buyer buys `n` of an item from the store (BuyItemMessage): the price charged.
+/// `Store::BuyItem` (0x007ECF00): the buyer buys `n` of an item from the store (BuyItemMessage), the price charged. The
+/// exe's answer is the last move's success byte (0x007ED1DA); here it is the price or the refusal.
+///
+/// Left: the null creature and null item tests (0x007ECF4D, 0x007ECF55), which its only caller
+/// `Store::HandleMessage_BuyItemMessage` (0x007ED340) rules out before the call (0x007ED391); and the
+/// `Store.FlashFullOverlay` callback of a refused move (0x007ED118..0x007ED17B), which is the host's to send on `NoRoom`
+/// (the app's store screen).
 pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> Result<i32, Refused> {
     if f.world.get(store).is_none_or(|s| s.kind != ObjectType::Store) {
         return Err(Refused::NotAStore);
@@ -1159,6 +1165,55 @@ mod tests {
         assert!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok());
         assert_eq!(s.world.inventory_flags, crate::items::NO_MERGE);
         assert_eq!(BUY_ITEM_FLAGS, 0x404);
+    }
+
+    /// `Store::BuyItem` (0x007ED1D4): the flags are put back after a purchase the buyer's backpack refused too, the restore
+    /// being past the failure's branch.
+    #[test]
+    fn buy_item_puts_the_inventory_flags_back_after_a_refused_move() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        for _ in 0..crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", hero, 1, "", true));
+        }
+        let sword = s.world_first(store);
+        let before = s.world.inventory_flags;
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Err(Refused::NoRoom));
+        assert_eq!(s.world.inventory_flags, before);
+    }
+
+    /// `Store::BuyItem` (0x007ECFA2): the 0x4 of the flags 0x404 holds back the party's "Items received" alert (`CCParty`
+    /// OnItemAdded 0x006313A0), which an add into the party's inventory without it raises.
+    #[test]
+    fn buy_item_raises_no_items_received_alert() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        s.with(|f| f.create_items("arrows", hero, 1, "", true));
+        assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
+        s.world.interface.items_alert = false;
+        s.world.set_money(hero, 1000);
+        let sword = s.world_first(store);
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
+        assert!(s.world.backpack(hero).contains(&sword));
+        assert!(!s.world.interface.items_alert);
+        assert_eq!(s.purse(), 990);
+    }
+
+    /// `Store::BuyItem` (0x007ECF64, 0x007ECFD6): a count under 1 is priced as one (`GetBuyPrice` 0x007EB7D5) and the removal
+    /// takes the whole item (`ItemLocation::Remove`, the `JLE` at 0x00761AA5; -1 is the stack, 0x00761A94).
+    #[test]
+    fn buy_item_of_a_count_under_one_takes_the_whole_item_at_the_price_of_one() {
+        for n in [0, -1] {
+            let mut s = scene(stock_of(&[("arrows", 3, false)], |_| {}));
+            let (store, hero) = (s.store, s.hero);
+            let arrows = s.world_first(store);
+            assert_eq!(s.with(|f| buy(f, store, hero, arrows, n)), Ok(16), "n {n}");
+            assert!(s.world.backpack(store).is_empty(), "n {n}");
+            assert_eq!(s.world.backpack(hero), [arrows], "n {n}");
+            assert_eq!(stack(&s.world, arrows), 3, "n {n}");
+            assert_eq!(s.purse(), 984, "n {n}");
+        }
     }
 
     /// `Store::HandleMessage_SellItemMessage` (0x007EC740) refuses a message whose creature is missing (0x007EC883).
