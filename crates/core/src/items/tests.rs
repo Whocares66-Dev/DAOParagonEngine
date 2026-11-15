@@ -4542,6 +4542,46 @@ fn a_template_load_gives_a_negative_ability_the_no_ability_value() {
     }
 }
 
+/// `CCItem::InitDefaults` (0x00752E90): a new item shows no property visual, its current property 200000 (0x00752FD8)
+/// and its power 0 (0x00752FE2), whatever properties its template lists.
+#[test]
+fn init_defaults_0x00752e90_a_new_item_shows_no_property_visual() {
+    let i = ItemData::of(&ItemTemplate {
+        properties: vec![(1, 2)],
+        ..ItemTemplate::default()
+    });
+    assert_eq!(i.property_vfx.current, crate::effects::NO_PROPERTY_VFX);
+    assert_eq!(i.property_vfx.power, 0);
+    assert!(i.property_vfx.effects.is_empty());
+}
+
+/// `CCItem::InitDefaults` (0x00752E90): a new item's possessor is -1 (0x00752F5C): no one holds it.
+#[test]
+fn init_defaults_0x00752e90_a_new_item_has_no_owner() {
+    let i = ItemData::of(&ItemTemplate::default());
+    assert_eq!(i.owner, OBJECT_INVALID);
+}
+
+/// `CCItem::InitDefaults` (0x00752E90): newly acquired (+0x620), made (+0x5D0), damaged (+0x5E0), the trade state (+0x5C0)
+/// and infinite (+0x650) start at 0.
+#[test]
+fn init_defaults_0x00752e90_a_new_item_starts_with_its_flags_clear() {
+    let i = ItemData::of(&ItemTemplate::default());
+    assert!(!i.newly_acquired && !i.made && !i.damaged && !i.props.infinite);
+    assert_eq!(i.trade, 0);
+}
+
+/// `CCItem::InitDefaults` (0x00752E90): Cost (+0x5A8), BaseCost (+0x5B8), InvSubgroup (+0x5BC) and RecipeID (+0x670) start
+/// at 0, so a template holding none leaves them 0.
+#[test]
+fn init_defaults_0x00752e90_a_new_item_starts_with_its_counts_at_zero() {
+    let i = ItemData::of(&ItemTemplate::default());
+    assert_eq!(
+        (i.value, i.base_cost, i.sub_group, i.props.crafting_recipe),
+        (0, 0, 0, 0)
+    );
+}
+
 /// Tables where material type 70 is materialrules row 9: a Cost multiplier of 4 and three rune slots; and the template
 /// "plain" of that material and a Cost of 25.
 fn material_70() -> Tables {
