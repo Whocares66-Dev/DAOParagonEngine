@@ -199,6 +199,31 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     f.world.interface.quickbar_cursor.insert(o, next);
 }
 
+/// The quickbar part of the creature's client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once a frame
+/// for every creature whose client update runs this frame ([`crate::world::World::client_secs`]: on `ClientAIMaster`'s list
+/// and past the throttle) and gets into its Combatant = 0 block
+/// ([`crate::creature_update::client_update_combatant_block`]): one step of the usable marks
+/// ([`update_quickbar_usable`], CALL 0x006BD6B0), then the bar's rebuild ([`rebuild_movie_quick_slots`], CALL 0x006BD6BE).
+/// Both do nothing for a creature without the party's data. So the controlled creature and the selected character, shown,
+/// take two steps a frame where the party's GUI pass runs too ([`update_quickbars`]), and one in the modes where it does not.
+/// `seconds` is the frame's, asked of the client pass only for whether the creature's update runs.
+pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
+    let ids: Vec<u32> = f
+        .world
+        .ids()
+        .into_iter()
+        .filter(|&o| has_party_data(f.world, o))
+        .collect();
+    for o in ids {
+        if f.world.client_secs(o, seconds).is_some()
+            && crate::creature_update::client_update_combatant_block(f.world, o)
+        {
+            update_quickbar_usable(f, o); // CALL 0x006BD6B0
+            rebuild_movie_quick_slots(f.world, o); // CALL 0x006BD6BE
+        }
+    }
+}
+
 /// The quickbar part of `CCParty::UpdateMemberGuiStats` (0x0062FD60, each frame of the explore, combat, GUI and creation
 /// modes' updates: `GameModeExplore::Update` 0x00712F90, which `GameModeCombat::Update` 0x0076E6C0 calls, `GameModeGUI`
 /// 0x00717FA0, `GameModeCharGen` 0x007193C0): [`update_quickbar_usable`] for each member of the active party in its order,
@@ -1059,6 +1084,70 @@ mod tests {
             .filter(|(_, q)| q.event.kind == crate::PARTY_MONEY_CHANGED)
             .map(|(to, q)| (to, q.event.creator, q.event.ints))
             .collect()
+    }
+
+    /// `CCCreature::RefreshIsInParty` (0x006BD4D0), its Combatant = 0 block: the creature's quickbar takes one step of its
+    /// usable marks (CALL 0x006BD6B0) and its dirty bar is rebuilt (CALL 0x006BD6BE), each client update that runs; a
+    /// creature without the party's data gets neither.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_steps_and_rebuilds_the_quickbar() {
+        let (mut w, hero, member, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.interface.quickbars.remove(&member);
+        w.interface.selected_char = None;
+        assert!(w.interface.quickbars[&hero].dirty, "fixture: a new bar is dirty");
+        w.slice.set_client_pass([(hero, Some(0.1)), (member, Some(0.1))]);
+        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
+        assert!(!w.interface.quickbars[&hero].dirty, "the rebuild ran");
+        assert!(!w.interface.quickbar_cursor.contains_key(&member));
+        assert!(!w.interface.quickbars.contains_key(&member));
+        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2), "one step each update");
+    }
+
+    /// 0x006BD4DF: a frame `ThrottleUpdate` holds back returns before the block, so the quickbar takes no step and stays
+    /// dirty; the next update that passes takes one step, not the frames it missed.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_a_throttled_frame_leaves_the_quickbar() {
+        let (mut w, hero, _, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        for _ in 0..3 {
+            w.slice.set_client_pass([(hero, None)]);
+            update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        }
+        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
+        assert!(w.interface.quickbars[&hero].dirty);
+        w.slice.set_client_pass([(hero, Some(0.4))]);
+        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&1));
+        assert!(!w.interface.quickbars[&hero].dirty);
+    }
+
+    /// 0x006BD600 `JNZ 0x006BD6E8`: a creature whose Combatant (+0xBD4) is set skips the block, the quickbar's step
+    /// (0x006BD6B0) and rebuild (0x006BD6BE) with it.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_a_combatant_takes_no_quickbar_step() {
+        let (mut w, hero, _, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.get_mut(hero).unwrap().state.insert("combatant", 1);
+        w.slice.set_client_pass([(hero, Some(0.1))]);
+        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        assert!(!w.interface.quickbar_cursor.contains_key(&hero));
+        assert!(w.interface.quickbars[&hero].dirty);
+    }
+
+    /// The step of the client update (0x006BD6B0) and the step of the party's GUI pass (`UpdateMemberGuiStats`, CALL
+    /// 0x0062FE23) are two calls of `UpdateQuickbarUsable` on the same cursor (+0x1BC): the controlled creature's moves
+    /// twice in a frame that runs both.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_and_the_gui_pass_step_the_same_cursor() {
+        let (mut w, hero, _, _) = gui_party();
+        w.interface.quickbars.insert(hero, Quickbar::default());
+        w.slice.set_client_pass([(hero, Some(0.1))]);
+        update_quickbars_in_client_update(&mut Functions::new(&mut w), 0.1);
+        update_quickbars(&mut Functions::new(&mut w));
+        assert_eq!(w.interface.quickbar_cursor.get(&hero), Some(&2));
     }
 
     /// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FD8F-0x0062FDA7): outside camp the pass walks the active party

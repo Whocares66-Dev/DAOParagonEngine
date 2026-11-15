@@ -922,9 +922,10 @@ pub(crate) fn run_scripts(
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     // The client pass's parts (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160): the cooldowns' tick (`TickCooldowns`
-    // 0x0071CA70) and the shown corpses' decay (0x006BD58C).
+    // 0x0071CA70), the shown corpses' decay (0x006BD58C) and the quickbar's step and rebuild (0x006BD6B0, 0x006BD6BE).
     paragon_core::tick_cooldowns(functions.world, time.delta_secs());
     paragon_core::decay_corpses_shown(&mut functions, time.delta_secs());
+    paragon_core::update_quickbars_in_client_update(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }

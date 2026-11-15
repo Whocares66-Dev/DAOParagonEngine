@@ -155,12 +155,6 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
     }
 }
 
-/// Whether the update gets into the `Combatant` (+0xBD4) = 0 block, where perception is.
-#[cfg(test)]
-pub(crate) fn updates_combatant(world: &World, id: u32) -> bool {
-    updates(world, id) && state(world, id, "combatant") == 0
-}
-
 /// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into its
 /// `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes, the
 /// cooldowns, the quickbar, the selection ring, the pool member's state and the hand items' stealth. That is the creature's
@@ -1156,9 +1150,10 @@ mod tests {
         let statue_block = |w: &World| crate::world_update::turn_of(w, c).is_some_and(|t| t.statue_block);
         assert!(statue_block(&w) && !updates(&w, far));
         w.get_mut(c).unwrap().state.insert("statue", 1);
-        assert!(updates_combatant(&w, c) && !statue_block(&w));
+        let combatant_block = |w: &World| crate::world_update::turn_of(w, c).is_some_and(|t| t.combatant_block);
+        assert!(combatant_block(&w) && !statue_block(&w));
         w.get_mut(c).unwrap().state.insert("combatant", 1);
-        assert!(updates(&w, c) && !updates_combatant(&w, c));
+        assert!(updates(&w, c) && !combatant_block(&w));
     }
 
     /// `Audio::ShouldPlayMovementSound` 0x007C4A80: only a medium or small creature drawn at the lowest level of detail goes
