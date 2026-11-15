@@ -3682,6 +3682,39 @@ mod tests {
         assert!(!pulled.zoom_blocked);
     }
 
+    /// `CameraRig::GetBehaviourCentre` (0x006C2950, the ADDPS at 0x006C2992): the orbit's centre is the followed point plus
+    /// the behaviour's offset, lane by lane: the focus raised by the pivot's height in z, which the tactical test orbits at
+    /// the far radius and casts its ray back to.
+    #[test]
+    fn get_behaviour_centre_0x006c2950_is_the_focus_plus_the_offset() {
+        struct Asked(std::cell::RefCell<(Vec<Vec3>, Vec<(Vec3, Vec3)>)>);
+        impl Sweeps for Asked {
+            fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+                None
+            }
+            fn ray_clear(&self, from: Vec3, to: Vec3, _: u32) -> bool {
+                self.0.borrow_mut().1.push((from, to));
+                true
+            }
+            fn sphere_clear(&self, at: Vec3, _: f32, _: u32) -> bool {
+                self.0.borrow_mut().0.push(at);
+                true
+            }
+        }
+        let focus = Vec3::new(3.0, -4.0, 2.0);
+        let cam = Camera {
+            focus: Some(focus),
+            ..tactical_zoom()
+        };
+        let scene = Asked(std::cell::RefCell::new((Vec::new(), Vec::new())));
+        assert!(cam.tactical_view_clear(Some(&scene), true));
+        let centre = focus + Vec3::new(0.0, 0.0, cam.get_pivot_offset());
+        let place = centre + from_spherical(FAR_RADIUS, cam.yaw, cam.pitch);
+        let (spheres, rays) = scene.0.into_inner();
+        assert_eq!(spheres, vec![place]);
+        assert_eq!(rays, vec![(place, centre)]);
+    }
+
     const NO_INPUT: ZoomInput = ZoomInput {
         notches: 0.0,
         sensitivity: 2.0,
