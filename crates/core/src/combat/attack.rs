@@ -1589,8 +1589,9 @@ pub struct DeathblowChoice {
 ///     (0x00745F79, 0x00746178);
 ///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the plain
 ///     death (0x00745F92); `target_playing` is the host's row of it;
-///   - else the row [`pick_random_animation`] finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty `Neck_Model` in the target's
-///     apr_base row; the option's byte 0x00838210 is not identified, the game's default is on), `PiercingType`, `Position`,
+///   - else the row [`pick_random_animation`] finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty
+///     `Neck_Model` in the target's apr_base row; the option's byte 0x00838210 is not identified, the game's default is on),
+///     `PiercingType`, `Position`,
 ///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
 ///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`]) and `WeaponWield` (the attacker's weapon style, 0
 ///     at a Position).
@@ -1687,6 +1688,11 @@ pub fn deathblow_choice(
 }
 
 /// Table 102's row for a deathblow's five columns ([`pick_random_animation`]; 0 for none), and the key.
+///
+/// The rows are read here at each lookup, 1 to [`SYNC_DEATH_ROWS`], a cell that does not read as 0. The exe reads them once,
+/// in `Load` (0x00A3B240, rows 1 to the table's count), and files no row one of whose cells does not read (`ReadRowColumns`
+/// 0x00A3AEF0, the `JZ` at 0x00A3B3B7): that is `Load`'s reading of the table, not the lookup's, and is not ported here; it
+/// differs only for a table with a row short of a cell, which would be filed here as a row of 0 in that column.
 fn sync_death_match(
     data: &dyn crate::world::game::Data,
     partsbased: i32,
@@ -4618,6 +4624,55 @@ mod tests {
         let rows = [(5, sync_key(0, 0, 1, 0, 0)), (6, sync_key(1, 0, 0, 1, 1))];
         assert_eq!(animation_of(&rows, sync_key(0, 0, 0, 2, 0), 1), (5, 1, 0));
         assert_eq!(animation_of(&rows, sync_key(2, 0, 0, 1, 1), 1), (0, 0, 0));
+    }
+
+    /// Table 102 of three rows, every other row and column reading nothing: row 2 blunt (PiercingType 0) in one weapon
+    /// (WeaponWield 1), row 4 a blade (1) in one weapon, row 6 a blade in WeaponWield 2.
+    struct WeaponRows;
+
+    impl crate::world::game::Data for WeaponRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != TABLE_SYNC_DEATH {
+                return None;
+            }
+            match (row, column) {
+                (2, "PiercingType") => Some(0),
+                (4 | 6, "PiercingType") => Some(1),
+                (2 | 4, "WeaponWield") => Some(1),
+                (6, "WeaponWield") => Some(2),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `Commands::DeathblowStart` (the call at 0x0074613F) looks a deathblow with no target up by the attacker's
+    /// PiercingType and weapon style, everything of the target's 0: a blade (the item's 1) in one weapon finds the blunt
+    /// row before its own, a blunt weapon (the item's 2, the table's 0) only the blunt row with no draw, and a blade in
+    /// WeaponWield 2 only that row.
+    #[test]
+    fn pick_random_animation_0x00a3a510_a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
+        let choice = |standin: (i32, i32), roll: u32| {
+            let mut w = World::default();
+            let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&WeaponRows);
+            let mut drawn = 0;
+            let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some(standin), None, None, &mut || {
+                drawn += 1;
+                roll
+            });
+            (choice.row, drawn)
+        };
+        assert_eq!(choice((1, 1), 0), (2, 1));
+        assert_eq!(choice((1, 1), 1), (4, 1));
+        assert_eq!(choice((2, 1), 1), (2, 0));
+        assert_eq!(choice((1, 2), 1), (6, 0));
     }
 
     /// The two hands' results are animated as one (`Combat::MergeAttackResults` 0x0069F530): a critical is a hit, a lone
