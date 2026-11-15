@@ -177,6 +177,78 @@ mod tests {
         );
     }
 
+    fn collect(rows: &[(i32, &str, &str)], list: &str, module: &str) -> Vec<String> {
+        let rows: Vec<(i32, String, String)> = rows.iter().map(|&(i, a, s)| (i, a.to_owned(), s.to_owned())).collect();
+        list_scripts_of(&rows, list, module)
+    }
+
+    /// 0x006FBBD4 (0x004C0AA0): a row of "any", in any ASCII case, gives its script to every list.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_an_any_row_gives_its_script_to_every_list() {
+        let rows = [(1, "any", "a"), (2, "AnY", "b")];
+        for list in ["l1", "l2", "any_other"] {
+            assert_eq!(collect(&rows, list, SINGLE_PLAYER), ["a", "b"]);
+        }
+    }
+
+    /// 0x006FBBE9 (0x004C0A50): a row of the list's own name, in any ASCII case, gives its script to that list alone;
+    /// a name that is a prefix of it, or has it as one, does not.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_a_row_of_the_lists_name_gives_its_script_to_that_list_only() {
+        let rows = [
+            (1, "CAM100AR", "mine"),
+            (2, "cam100", "short"),
+            (3, "cam100ar_x", "long"),
+        ];
+        assert_eq!(collect(&rows, "cam100ar", SINGLE_PLAYER), ["mine"]);
+        assert!(collect(&rows, "pre01al", SINGLE_PLAYER).is_empty());
+    }
+
+    /// 0x006FBBB2-0x006FBCB6: the rows walked by index, so "any" and named rows interleave in the table's order.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_keeps_the_tables_row_order_across_any_and_named_rows() {
+        let rows = [
+            (1, "l", "first"),
+            (2, "any", "second"),
+            (3, "other", "x"),
+            (4, "l", "third"),
+            (5, "any", "fourth"),
+        ];
+        assert_eq!(
+            collect(&rows, "l", SINGLE_PLAYER),
+            ["first", "second", "third", "fourth"]
+        );
+    }
+
+    /// 0x006FBC27-0x006FBC72: the memory band's script, in any ASCII case, is collected only while the module's name is
+    /// "Single Player" in any ASCII case.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_the_memory_band_is_collected_only_in_single_player() {
+        let rows = [(1, "any", MEMORY_BAND), (2, "any", "MEM000_AddItem")];
+        assert_eq!(collect(&rows, "l", SINGLE_PLAYER), [MEMORY_BAND, "MEM000_AddItem"]);
+        assert_eq!(collect(&rows, "l", "SINGLE PLAYER"), [MEMORY_BAND, "MEM000_AddItem"]);
+        assert!(collect(&rows, "l", "Awakening").is_empty());
+        assert!(collect(&rows, "l", "Single Player 2").is_empty());
+        assert!(collect(&rows, "l", "").is_empty());
+    }
+
+    /// 0x006FBC3A: a script other than the memory band is collected whatever the module's name.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_other_scripts_are_collected_in_any_module() {
+        let rows = [(1, "any", "prm000_add_x"), (2, "l", "mem000_additem_2")];
+        for module in [SINGLE_PLAYER, "Awakening", ""] {
+            assert_eq!(collect(&rows, "l", module), ["prm000_add_x", "mem000_additem_2"]);
+        }
+    }
+
+    /// A list no row names, with no "any" rows, collects nothing.
+    #[test]
+    fn collect_prc_scripts_0x006fba00_a_list_no_row_names_collects_nothing() {
+        let rows = [(1, "other", "x"), (2, "another", "y")];
+        assert!(collect(&rows, "l", SINGLE_PLAYER).is_empty());
+        assert!(collect(&[], "l", SINGLE_PLAYER).is_empty());
+    }
+
     /// Whether a row of AreaListName `area` is taken for the list `list` (0x004C0AA0 over 0x004C0350).
     fn taken(area: &str, list: &str) -> bool {
         let rows = [(1, area.to_owned(), "s".to_owned())];
