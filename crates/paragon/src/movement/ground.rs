@@ -848,7 +848,22 @@ impl Ground {
             return false;
         };
         let Some(to) = self.room_of(world, b) else { return false };
-        self.0.chunked || from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
+        self.seen_from(from).intersects(self.own_of(to))
+    }
+
+    /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen): its own bit
+    /// (`RoomMask::SetOwn` of its index, 0x00A29030), none for a room the layout gives no index; every bit for a terrain
+    /// chunk, the layout chunk and where the level has no room list, which `IRoomLayout::BuildVisibilityMasks`
+    /// (0x00A28FC0) builds with no layout (-1 over both halves, 0x00A29097), as [`Ground::seen_from`].
+    pub fn own_of(&self, room: i32) -> paragon_core::RoomMask {
+        use paragon_core::RoomMask;
+        if self.0.sees.is_empty() || self.0.chunked || room == paragon_core::room_rules::LAYOUT_CHUNK {
+            return RoomMask::ALL;
+        }
+        self.0
+            .index
+            .get(&room)
+            .map_or(RoomMask::default(), |&i| RoomMask::set_own(i).0)
     }
 
     /// The rooms a room sees, as its mask holds them (room +0x288, the half `KDCreatureBranch::Set` 0x0067F960 keeps of
@@ -1660,6 +1675,45 @@ mod tests {
         let ground = scene(&[(1101, &[1102])]);
         assert_eq!(ground.room_of(&w, a), Some(paragon_core::room_rules::LAYOUT_CHUNK));
         assert!(ground.views(&w, a, b));
+    }
+
+    /// `CRoom::SeesRoom` 0x00A285D0 tests the seen room's own bit (+0x278) against the viewer room's seen half (+0x288):
+    /// a room on the viewer's list that the layout gives no index has no bit, so it is not viewed though listed.
+    #[test]
+    fn a_listed_room_is_viewed_by_its_own_bit() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[1103, 1200]), (1103, &[])]);
+        put(&g, &w, &[(a, Some(1101)), (b, Some(1103))]);
+        assert!(g.views(&w, a, b));
+        assert!(g.seen_from(1101).intersects(g.own_of(1103)));
+        put(&g, &w, &[(b, Some(1200))]);
+        assert!(!g.views(&w, a, b), "1200 is listed but holds no index");
+    }
+
+    /// The layout chunk's masks are every bit on both halves (0x00A29097): from it every indexed room is viewed, and a
+    /// creature in it is viewed from every room, listed or not.
+    #[test]
+    fn the_layout_chunk_views_and_is_viewed_by_every_room() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[]), (1103, &[])]);
+        let chunk = paragon_core::room_rules::LAYOUT_CHUNK;
+        put(&g, &w, &[(a, Some(chunk)), (b, Some(1103))]);
+        assert!(g.views(&w, a, b));
+        assert!(g.views(&w, b, a));
+        assert_eq!(g.own_of(chunk), paragon_core::RoomMask::ALL);
+    }
+
+    /// A room the layout gives no index has no own bit (`RoomMask::SetOwn` 0x0067B890 of -1): no room views a creature in
+    /// it, not even a creature in the same room.
+    #[test]
+    fn a_room_with_no_index_is_viewed_by_no_one() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[1400])]);
+        put(&g, &w, &[(a, Some(1400)), (b, Some(1400))]);
+        assert_eq!(g.own_of(1400), paragon_core::RoomMask::default());
+        assert!(!g.views(&w, a, b));
+        put(&g, &w, &[(a, Some(1101))]);
+        assert!(!g.views(&w, a, b), "1101 lists 1400, which has no bit");
     }
 
     /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m

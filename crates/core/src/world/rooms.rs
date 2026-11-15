@@ -805,6 +805,14 @@ impl RoomMask {
         let own = Self::from_index(index);
         (own, if index == -1 { Self(0) } else { own })
     }
+
+    /// `RoomMask::Intersects` (0x0067A3C0): whether `self`, the rooms a room sees (its pair's second half, +0x10 of the
+    /// room's +0x278), shares a room with `other` (a whole mask, as `CRoom::SeesRoom` 0x00A285D0 hands it the other
+    /// room's own half, +0x278). The exe ANDs the two four words a pair of words at a time and answers at the first
+    /// overlap; any shared bit of the 128 is the same answer.
+    pub fn intersects(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
 }
 
 #[cfg(test)]
@@ -820,6 +828,32 @@ mod room_mask_tests {
         assert_eq!(RoomMask::from_index(128), RoomMask::default());
         assert_eq!(RoomMask::set_own(5), (RoomMask::from_index(5), RoomMask::from_index(5)));
         assert_eq!(RoomMask::set_own(-1), (RoomMask::default(), RoomMask::default()));
+    }
+
+    /// `RoomMask::Intersects` 0x0067A3C0 ANDs both pairs of words: a shared room in either half of the 128 is an overlap.
+    #[test]
+    fn a_shared_room_in_either_half_intersects() {
+        let seen = RoomMask(RoomMask::from_index(3).0 | RoomMask::from_index(100).0);
+        assert!(seen.intersects(RoomMask::from_index(3)));
+        assert!(seen.intersects(RoomMask::from_index(100)));
+        assert!(RoomMask::from_index(127).intersects(RoomMask::ALL));
+    }
+
+    /// Masks with bits set but none in common do not intersect (0x0067A3EC).
+    #[test]
+    fn masks_sharing_no_room_do_not_intersect() {
+        let seen = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(64).0);
+        assert!(!seen.intersects(RoomMask::from_index(1)));
+        assert!(!seen.intersects(RoomMask::from_index(65)));
+        assert!(!RoomMask::from_index(63).intersects(RoomMask::from_index(64)));
+    }
+
+    /// An empty mask meets nothing, the every-room mask included, on either side.
+    #[test]
+    fn an_empty_mask_intersects_nothing() {
+        assert!(!RoomMask::default().intersects(RoomMask::ALL));
+        assert!(!RoomMask::ALL.intersects(RoomMask::default()));
+        assert!(!RoomMask::default().intersects(RoomMask::default()));
     }
 
     /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
