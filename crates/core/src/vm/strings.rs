@@ -98,8 +98,17 @@ fn string_left(s: &str, n: i32) -> String {
     from_units(&u[..unsigned(n).min(u.len())])
 }
 
-/// `SubString` (0x006503F0): `min(count, len - start)` units from `start`, both unsigned; nothing where `start` is past the
-/// end, the rest of the string where `count` is negative or too long.
+/// `SubString` (0x006503F0): `std::wstring::substr(start, count)` (0x004C3250 at 0x006504B3), which is
+/// `min(count, len - start)` units from `start`, both unsigned: the rest of the string where `count` is negative or too
+/// long, nothing where `start` is the length itself.
+///
+/// Left: a `start` past the end (a negative one among them). The exe's `substr` throws `std::out_of_range` there (as
+/// [`crate::ec_string::trim`] has it), and the handler has no catch, only its unwind frame (0x00AA4BA8, which destroys
+/// the two strings); neither have `ExecuteCommand` (0x0064DD60), `RunLoadedScript` (0x00A31D00), `RunScript`
+/// (0x00A31E70) nor `RunScriptSituation` (0x00A320B0). So the exe pushes no string and the script goes no further: there
+/// is no answer of the exe's to port, and a script that got there would not have shipped running. The empty string here
+/// stands in for it and is not the exe's. [I: 0x004C3250's own code is not in the facts store; it is the library's
+/// `substr` by the decompile's name, and where the throw lands above the virtual machine was not read.]
 fn sub_string(s: &str, start: i32, count: i32) -> String {
     let u = units(s);
     let start = unsigned(start);
@@ -1085,8 +1094,6 @@ mod tests {
         assert_eq!(string_left("abc", 2), "ab");
         assert_eq!(string_right("abc", 2), "bc");
         assert_eq!(sub_string("abcd", 1, -1), "bcd");
-        assert_eq!(sub_string("abcd", 5, 1), "");
-        assert_eq!(sub_string("abcd", -1, 1), "");
         assert_eq!(insert_string("ad", "bc", 1), "abcd");
         assert_eq!(insert_string("ad", "bc", 2), "adbc");
         assert_eq!(insert_string("ad", "bc", 3), "ad");
@@ -1632,6 +1639,98 @@ mod tests {
             let ints_out = machine.stack().iter().filter(|v| matches!(v, Value::Int(_))).count();
             assert!(ints_out <= ints_in, "{:?}", machine.stack());
             assert!(!machine.stack().contains(&Value::Int(1)), "{:?}", machine.stack());
+        }
+    }
+
+    /// SubString 0x006503F0 run as a script runs it, the count pushed first, then the start, the string on top, under a
+    /// marker int: the whole stack after it.
+    fn sub_string_stack(t: &str, start: i32, count: i32) -> Vec<Value> {
+        run(vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(Value::Int(count)),
+            Op::Const(Value::Int(start)),
+            s(t),
+            Op::Action {
+                command: SUB_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ])
+    }
+
+    /// The string is popped first (0x00650447), the start second (0x00650483), the count third (0x00650497): with the
+    /// two ints swapped "abcdef" from 1 for 3 would be "def", not "bcd".
+    #[test]
+    fn sub_string_0x006503f0_pops_the_string_then_the_start_then_the_count() {
+        assert_eq!(sub_string_stack("abcdef", 1, 3), [Value::Int(9), text("bcd")]);
+        assert_eq!(sub_string_stack("abcdef", 3, 1), [Value::Int(9), text("d")]);
+    }
+
+    /// One string is pushed in the three arguments' place (0x006504E0), `substr(start, count)` (0x006504B3): the units
+    /// from `start`, `count` of them, counted in UTF-16 units; the cell below stays.
+    #[test]
+    fn sub_string_0x006503f0_pushes_one_string_of_count_units_from_start() {
+        assert_eq!(sub_string_stack("abcd", 0, 4), [Value::Int(9), text("abcd")]);
+        assert_eq!(sub_string_stack("abcd", 2, 1), [Value::Int(9), text("c")]);
+        // A character outside the Basic Multilingual Plane is two units: "b" is unit 3.
+        assert_eq!(sub_string_stack("a\u{1F600}bc", 3, 1), [Value::Int(9), text("b")]);
+        assert_eq!(
+            sub_string_stack("a\u{1F600}bc", 1, 2),
+            [Value::Int(9), text("\u{1F600}")]
+        );
+    }
+
+    /// The count goes to `substr` as it is, an unsigned size (0x006504A0): a negative one, or one past what is left,
+    /// gives the rest of the string from the start.
+    #[test]
+    fn sub_string_0x006503f0_a_negative_or_too_long_count_gives_the_rest() {
+        assert_eq!(sub_string_stack("abcd", 1, -1), [Value::Int(9), text("bcd")]);
+        assert_eq!(sub_string_stack("abcd", 1, i32::MIN), [Value::Int(9), text("bcd")]);
+        assert_eq!(sub_string_stack("abcd", 2, 100), [Value::Int(9), text("cd")]);
+        assert_eq!(sub_string_stack("abcd", 0, i32::MAX), [Value::Int(9), text("abcd")]);
+    }
+
+    /// A start that is the string's length is not past the end: the empty string, pushed without failure. So is a count
+    /// of 0 anywhere inside.
+    #[test]
+    fn sub_string_0x006503f0_a_start_at_the_end_or_a_count_of_0_gives_the_empty_string() {
+        assert_eq!(sub_string_stack("abcd", 4, 2), [Value::Int(9), text("")]);
+        assert_eq!(sub_string_stack("abcd", 4, -1), [Value::Int(9), text("")]);
+        assert_eq!(sub_string_stack("", 0, 1), [Value::Int(9), text("")]);
+        assert_eq!(sub_string_stack("abcd", 1, 0), [Value::Int(9), text("")]);
+    }
+
+    /// A failed pop of the string (0x0065044E), the start (0x0065048A) or the count (0x0065049E) fails the command, which
+    /// pushes no string.
+    #[test]
+    fn sub_string_0x006503f0_fails_on_a_failed_pop_and_pushes_nothing() {
+        for cells in [
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Float(1.0)),
+            ],
+            vec![Op::Const(Value::Int(1)), Op::Const(Value::Float(0.0)), s("abc")],
+            vec![Op::Const(Value::Float(1.0)), Op::Const(Value::Int(0)), s("abc")],
+            vec![Op::Const(Value::Int(0)), s("abc")],
+        ] {
+            let mut ops = cells;
+            ops.push(Op::Action {
+                command: SUB_STRING,
+                args: 3,
+            });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            // The result of any of these would be a string the arguments do not hold: "a", "ab" or "abc" is never left
+            // as a new cell, and no string is on top.
+            assert!(
+                !matches!(machine.stack().last(), Some(Value::String(_))),
+                "{:?}",
+                machine.stack()
+            );
         }
     }
 
