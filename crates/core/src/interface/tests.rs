@@ -5413,3 +5413,87 @@ fn the_achievements_sorted_come_back_and_replace_the_sets() {
     assert_eq!(later.achievements, ui.achievements);
     assert_eq!(later.achievement_counts, ui.achievement_counts);
 }
+
+/// `GameModeController::SetGameMode` (0x006414A0) switches nothing in the call: a base mode and a stack mode are both
+/// filed, and the current mode stays until the controller's update takes them.
+#[test]
+fn set_game_mode_0x006414a0_switches_nothing_in_the_call() {
+    let mut w = World::default();
+    let before = w.interface.game_mode;
+    w.interface.set_game_mode(GameMode::Combat, true);
+    w.interface.set_game_mode(GameMode::Movie, false);
+    assert_eq!(w.interface.game_mode, before);
+}
+
+/// `SetGameMode` (0x006414A0): a base mode (slot +0x28, `JNZ` at 0x006414E4) is written to the base slot with its force
+/// (0x00641666..0x00641672), replacing the request it held; the next take acts on the last one.
+#[test]
+fn set_game_mode_0x006414a0_files_a_base_mode_in_the_base_slot_replacing_the_last() {
+    let mut w = World::default();
+    w.interface.set_game_mode(GameMode::Combat, true);
+    w.interface.set_game_mode(GameMode::Dead, false);
+    assert_eq!(
+        (w.interface.base_mode, w.interface.base_force, w.interface.base_pending),
+        (GameMode::Dead, false, true)
+    );
+    assert!(w.interface.mode_requests.is_empty());
+    w.tick(1.0);
+    assert_eq!(w.interface.game_mode, GameMode::Dead);
+}
+
+/// `SetGameMode` (0x006414A0): a base mode whose +0x68 byte is set (combat) turns saving off as it is asked for, before any
+/// take (0x006416B2..0x006416C8); explore's leaves the flag as it was.
+#[test]
+fn set_game_mode_0x006414a0_turns_saving_off_for_a_no_saving_base_mode_at_once() {
+    let mut w = World::default();
+    w.interface.saving_flag = true;
+    w.interface.set_game_mode(GameMode::Explore, false);
+    assert!(w.interface.saving_flag);
+    w.interface.set_game_mode(GameMode::Combat, false);
+    assert!(!w.interface.saving_flag);
+    assert_ne!(w.interface.game_mode, GameMode::Combat, "not taken yet");
+    w.interface.set_game_mode(GameMode::Explore, false);
+    assert!(!w.interface.saving_flag, "explore's request does not turn it back on");
+}
+
+/// `SetGameMode(-1, ...)` (0x006414A0): straight to the base slot's store (`JZ` at 0x006414CF), its force word with it
+/// (0x00641672), replacing a waiting request's force; no saving test (0x006416AA), nothing on the stack.
+#[test]
+fn set_game_mode_0x006414a0_files_minus_one_with_its_force_in_the_base_slot() {
+    let mut w = World::default();
+    w.interface.set_game_mode(GameMode::Combat, true);
+    w.interface.saving_flag = true;
+    w.interface.set_game_mode(GameMode::Invalid, false);
+    assert_eq!(
+        (w.interface.base_mode, w.interface.base_force),
+        (GameMode::Invalid, false)
+    );
+    assert!(w.interface.saving_flag);
+    assert!(w.interface.mode_requests.is_empty());
+}
+
+/// `SetGameMode` (0x006414A0): a mode that is no base mode goes on the controller's stack with its force (`InsertRequest`
+/// at 0x006415B6), and the base slot is left as it was.
+#[test]
+fn set_game_mode_0x006414a0_puts_a_stack_mode_on_the_stack_leaving_the_base_slot() {
+    let mut w = World::default();
+    let base = (w.interface.base_mode, w.interface.base_force, w.interface.base_pending);
+    w.interface.set_game_mode(GameMode::PartyPicker, true);
+    assert_eq!(
+        (w.interface.base_mode, w.interface.base_force, w.interface.base_pending),
+        base
+    );
+    let filed: Vec<_> = w.interface.mode_requests.iter().map(|r| (r.mode, r.force)).collect();
+    assert_eq!(filed, [(GameMode::PartyPicker, true)]);
+}
+
+/// `SetGameMode` (0x006414A0) files with `InsertRequest(request, 0)` (0x00641220: at the front of a non-empty stack) and the
+/// take reads the back, so the stack is first in, first out: the first asked is the first taken.
+#[test]
+fn set_game_mode_0x006414a0_stack_requests_are_taken_first_in_first_out() {
+    let mut w = World::default();
+    w.interface.set_game_mode(GameMode::Movie, false);
+    w.interface.set_game_mode(GameMode::Pregame, false);
+    let order: Vec<_> = w.interface.mode_requests.iter().map(|r| r.mode).collect();
+    assert_eq!(order, [GameMode::Movie, GameMode::Pregame]);
+}

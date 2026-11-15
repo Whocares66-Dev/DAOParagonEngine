@@ -599,7 +599,9 @@ impl Interface {
     /// `SwitchMode` 0x00641D30) takes it when [`GameMode::take_request`] lets it.
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
         if mode == GameMode::Invalid {
+            // The base slot's store takes the request whole, its force word too (`MOV [ESI + 0x94], ECX` at 0x00641672).
             self.base_mode = mode;
+            self.base_force = force;
             return;
         }
         if mode.is_base() {
