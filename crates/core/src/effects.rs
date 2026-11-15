@@ -69,6 +69,15 @@ pub const FLAG_DISABLE_SKILLS: i32 = 32;
 pub const FLAG_DISABLE_ITEMS: i32 = 64;
 pub const FLAG_DISABLE_INPUT: i32 = 128;
 
+/// `CGameEffect::ConsidersHostile` (0x00A653B0): whether an effect of type `kind` counts as hostile, its effects.gda
+/// (table 0x88) `BConsiderHostile` (column hash 0x1F420294) at the type's row not 0, through `GetEffectsTableInt`
+/// (0x00A65260) with the default 0: false with no tables, no row or no cell.
+pub fn considers_hostile(data: Option<&dyn crate::world::game::Data>, kind: i32) -> bool {
+    data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "BConsiderHostile", kind, ""))
+        .unwrap_or(0)
+        != 0
+}
+
 /// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, `EffectList::GetEffectFlags`
 /// 0x00A646E0 OR-ing each listed effect's +0x3C and skipping the invalid ones, +0x48 not 0) with, for a creature, its base flags (0x006A9000: its appearance record's row +0xA0 of the table at
 /// 0x00C0CB78, effect_access.md, "GetEffectsFlags"): 0 for an area, the module or an object not there. The word is

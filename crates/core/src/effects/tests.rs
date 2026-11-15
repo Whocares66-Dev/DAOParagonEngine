@@ -6852,3 +6852,57 @@ fn is_held_or_non_visual_effect_0x0079f380_a_conjure_effect_is_held_for_the_fit(
     assert!(!e.held());
     assert!(e.is_held_or_non_visual_effect());
 }
+
+/// An effects table whose `BConsiderHostile` is 1 for type 1058, -1 for 1059, 2 for 1060 and 0 for 1012; type 1061 has
+/// other columns but no `BConsiderHostile`, and another table holds the column for 1012.
+struct HostileRows;
+impl crate::world::game::Data for HostileRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column, row) {
+            (TABLE_EFFECTS, "BConsiderHostile", 1058) => Some(1),
+            (TABLE_EFFECTS, "BConsiderHostile", 1059) => Some(-1),
+            (TABLE_EFFECTS, "BConsiderHostile", 1060) => Some(2),
+            (TABLE_EFFECTS, "BConsiderHostile", 1012) => Some(0),
+            (TABLE_EFFECTS, "IgnoreDeath", 1061) => Some(1),
+            (_, "BConsiderHostile", 1012) if table != TABLE_EFFECTS => Some(1),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `CGameEffect::ConsidersHostile` 0x00A653B0: the effects table's (0x88) `BConsiderHostile` at the type's own row,
+/// any value not 0 hostile (NEG/SBB/NEG at 0x00A653BC): 1, -1 and 2 alike.
+#[test]
+fn considers_hostile_0x00a653b0_is_any_nonzero_value_at_the_types_row() {
+    assert!(considers_hostile(Some(&HostileRows), 1058));
+    assert!(considers_hostile(Some(&HostileRows), 1059));
+    assert!(considers_hostile(Some(&HostileRows), 1060));
+}
+
+/// A type whose `BConsiderHostile` is 0 is not hostile, though another table holds a 1 at its row.
+#[test]
+fn considers_hostile_0x00a653b0_a_zero_is_not_hostile() {
+    assert!(!considers_hostile(Some(&HostileRows), 1012));
+}
+
+/// A type with no row, or a row with no `BConsiderHostile` cell, keeps the default 0 (`PUSH 0x0` at 0x00A653B0 into
+/// `GetEffectsTableInt` 0x00A65260, read back at 0x00A65294): not hostile.
+#[test]
+fn considers_hostile_0x00a653b0_a_missing_row_or_cell_is_not_hostile() {
+    assert!(!considers_hostile(Some(&HostileRows), 1061));
+    assert!(!considers_hostile(Some(&HostileRows), 77));
+}
+
+/// With no rules or no effects table (JZ at 0x00A6526A and 0x00A6527B) every type is not hostile.
+#[test]
+fn considers_hostile_0x00a653b0_without_tables_is_not_hostile() {
+    for kind in [1058, 1059, 1060, 1012] {
+        assert!(!considers_hostile(None, kind));
+    }
+}

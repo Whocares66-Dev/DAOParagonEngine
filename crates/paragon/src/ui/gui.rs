@@ -1381,8 +1381,7 @@ fn refresh_tree(
             abilities: o.abilities.clone(),
             tactics: paragon_core::tactics_of(w, id),
             effects: effect_icons(&o.effects, w.now, |kind| {
-                use paragon_core::Data;
-                data.m2da_int(136, "BConsiderHostile", kind, "").unwrap_or(0) != 0
+                paragon_core::considers_hostile(Some(&data), kind)
             }),
             quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
             id,
