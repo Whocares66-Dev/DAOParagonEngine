@@ -3309,3 +3309,219 @@ mod play_animation_end_tests {
         assert_eq!(o.commands.len(), 2);
     }
 }
+
+/// The command handler's tables as `CSCommandHandler::Initialize` (0x00747480) fills them: each type's end handler, every one
+/// reaching `Commands::EndShared` (0x00746900); the types `GetMovementMode` (0x00745250) answers; the deathblow table.
+#[cfg(test)]
+mod command_handler_initialize_tests {
+    use crate::animation::sync_align::REVERSE_RATE;
+    use crate::combat::CastRecord;
+    use crate::commands::{
+        COMMAND_COMPLETE, DEATHBLOW, DRIVE, EXECUTE_EFFECT, FLY, MOVE_TO_OBJECT, PLAY_ANIMATION, SUCCESSFUL,
+        USE_ABILITY, WAIT,
+    };
+    use crate::math::Vec3;
+    use crate::movement::{INTERACTION_COUNT, set_controller_interaction_count};
+    use crate::test_support::{creature, world};
+    use crate::world::World;
+    use crate::{CommandData, FAILED};
+
+    /// The command types with an end in the table: 1 to 42 but 34 and 35, which `Initialize` leaves 0 (no store at +0x88 or
+    /// +0x8C).
+    fn handled_types() -> impl Iterator<Item = i32> {
+        (1..=42).filter(|t| !matches!(t, 34 | 35))
+    }
+
+    fn of(kind: i32) -> CommandData {
+        CommandData {
+            kind,
+            ..CommandData::default()
+        }
+    }
+
+    /// The COMMAND_COMPLETEs waiting, each as its type and status.
+    fn completes(w: &mut World) -> Vec<(i32, i32)> {
+        std::iter::from_fn(|| w.next_due())
+            .filter(|q| q.event.kind == COMMAND_COMPLETE)
+            .map(|q| (q.event.ints[0], q.event.ints[1]))
+            .collect()
+    }
+
+    /// Every type's end reaches EndShared (the stores of 0x00746900, e.g. 0x00747528, and each own end's chain to it): the
+    /// command is kept as the previous one and COMMAND_COMPLETE goes out with its type and status.
+    #[test]
+    fn initialize_0x00747480_every_types_end_reaches_end_shared() {
+        for kind in handled_types() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let _ = completes(&mut w);
+            w.command_ended(c, &of(kind), SUCCESSFUL, true);
+            assert_eq!(
+                w.get(c).unwrap().previous.as_ref().map(|d| d.kind),
+                Some(kind),
+                "type {kind}"
+            );
+            assert!(w.commands_ended.contains(&c), "type {kind}");
+            assert_eq!(completes(&mut w), [(kind, SUCCESSFUL)], "type {kind}");
+        }
+    }
+
+    /// EndShared resets a creature's cast record (0x00746AB8) at the end of every type, not only a use's.
+    #[test]
+    fn initialize_0x00747480_every_types_end_resets_the_cast_record() {
+        for kind in handled_types() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().creature.cast.ability = 7;
+            w.command_ended(c, &of(kind), SUCCESSFUL, false);
+            assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET, "type {kind}");
+        }
+    }
+
+    /// UseAbility's end is `UseAbilityEnd` (slot 0x64, 0x0074750F): a use that did not succeed has its conjure visual taken
+    /// down by the ability (0x00746C29); one that succeeded, and another type's failure, do not.
+    #[test]
+    fn initialize_0x00747480_a_use_abilitys_end_is_use_ability_end() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let use_of = CommandData {
+            kind: USE_ABILITY,
+            ints: vec![10],
+            ..CommandData::default()
+        };
+        w.command_ended(c, &use_of, SUCCESSFUL, false);
+        assert!(w.failed_uses.is_empty());
+        w.command_ended(c, &of(WAIT), FAILED, false);
+        assert!(w.failed_uses.is_empty());
+        w.command_ended(c, &use_of, FAILED, false);
+        assert_eq!(w.failed_uses, [(c, 10)]);
+    }
+
+    /// The interaction count a creature's end leaves, from 0.
+    fn count_after(kind: i32, status: i32) -> Option<i32> {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_controller_interaction_count(&mut w, c, 0);
+        w.command_ended(c, &of(kind), status, false);
+        w.get(c).unwrap().state.get(INTERACTION_COUNT).copied()
+    }
+
+    /// Deathblow's end is `DeathblowEnd` (slot 0x98, 0x00747774): whatever the status, the controller counted in again (1).
+    #[test]
+    fn initialize_0x00747480_a_deathblows_end_is_deathblow_end() {
+        for status in [SUCCESSFUL, FAILED] {
+            assert_eq!(count_after(DEATHBLOW, status), Some(1), "status {status}");
+        }
+        assert_eq!(
+            count_after(WAIT, SUCCESSFUL),
+            Some(0),
+            "a wait's end is EndShared alone"
+        );
+    }
+
+    /// ExecuteEffect's end is `ExecuteEffectEnd` (slot 0x80, 0x00747643): whatever the status, the controller counted in
+    /// again (1).
+    #[test]
+    fn initialize_0x00747480_an_execute_effects_end_is_execute_effect_end() {
+        for status in [SUCCESSFUL, FAILED] {
+            assert_eq!(count_after(EXECUTE_EFFECT, status), Some(1), "status {status}");
+        }
+    }
+
+    /// Fly's end is `FlyEnd` (slot 0xA8, 0x007477D4): whatever the status, the controller's collision enabled again, its
+    /// interaction count 1.
+    #[test]
+    fn initialize_0x00747480_a_flys_end_is_fly_end() {
+        for status in [SUCCESSFUL, FAILED] {
+            assert_eq!(count_after(FLY, status), Some(1), "status {status}");
+        }
+    }
+
+    /// PlayAnimation's end is `PlayAnimationEnd` (slot 0x38, 0x0074771A): a creature's running sync rate is reversed; a
+    /// wait's end leaves it running.
+    #[test]
+    fn initialize_0x00747480_a_play_animations_end_is_play_animation_end() {
+        let rate_after = |kind: i32| {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let partner = creature(&mut w, area, 0, Vec3::ZERO);
+            let r = w.sync_align_mut(c).record_mut();
+            r.creature = Some(partner);
+            r.a = Some(1);
+            r.b = Some(2);
+            r.rate = 1.0;
+            w.command_ended(c, &of(kind), SUCCESSFUL, false);
+            w.sync_aligns[&c].record().unwrap().rate
+        };
+        assert_eq!(rate_after(PLAY_ANIMATION), REVERSE_RATE);
+        assert_eq!(rate_after(WAIT), 1.0);
+    }
+
+    /// Drive's end is MoveToObject's (`MoveToObjectEnd` 0x00746DD0 at +0x84, 0x00747597, as at +0x54, 0x00747580): an end
+    /// that is not a success drops the walk, a success does not, for both alike.
+    #[test]
+    fn initialize_0x00747480_a_drives_end_is_move_to_objects() {
+        for kind in [DRIVE, MOVE_TO_OBJECT] {
+            for (status, drops) in [(SUCCESSFUL, false), (FAILED, true)] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                w.command_ended(c, &of(kind), status, false);
+                assert_eq!(w.walk_drops.contains(&c), drops, "type {kind}, status {status}");
+            }
+        }
+    }
+
+    /// `GetMovementMode` (0x00745250) for a listed type, as Drive's start (type 0x21) stores it as int 2: 1 in combat
+    /// (`IsInCombat`, the state equal to 1), else 1 with the template's WeaponsDrawn and 2 without.
+    #[test]
+    fn initialize_0x00747480_a_listed_types_start_stores_the_movement_mode() {
+        let mode = |combat: i32, drawn: i32| {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let o = w.get_mut(c).unwrap();
+            o.state.insert("combat_state", combat);
+            o.state.insert(crate::world::creature::TEMPLATE_DRAWN, drawn);
+            let mut command = of(DRIVE);
+            crate::drive::drive_start(&w, c, &mut command);
+            command.ints[crate::drive::MOVEMENT_MODE]
+        };
+        assert_eq!(mode(1, 0), 1);
+        assert_eq!(mode(0, 1), 1);
+        assert_eq!(mode(0, 0), 2);
+        assert_eq!(mode(2, 0), 2, "a combat state other than 1 is not combat");
+    }
+
+    /// The deathblow table is 102 (`PUSH 0x66` at 0x00747AFB), its row read by the five columns of the three lists; a row
+    /// missing any of them is not filed (`Load` 0x00A3B240, `ReadRowColumns` 0x00A3AEF0).
+    #[test]
+    fn initialize_0x00747480_loads_the_deathblow_table_102_by_its_five_columns() {
+        struct Deaths(&'static [&'static str]);
+        impl crate::world::game::Data for Deaths {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 102 && row == 1 && self.0.contains(&column)).then_some(3)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        assert_eq!(crate::combat::attack::TABLE_SYNC_DEATH, 102);
+        let columns = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
+        let read = |d: &Deaths| {
+            crate::swing::CombatAnimTable::read_table_row_columns(
+                d,
+                crate::combat::attack::TABLE_SYNC_DEATH,
+                1,
+                columns,
+            )
+        };
+        assert_eq!(read(&Deaths(&columns)), Some([3; 5]));
+        assert_eq!(
+            read(&Deaths(&["PiercingType", "Position", "Appearance", "WeaponWield"])),
+            None,
+            "no Partsbased"
+        );
+    }
+}
