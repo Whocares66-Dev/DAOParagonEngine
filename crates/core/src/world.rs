@@ -7706,6 +7706,64 @@ mod tests {
         assert!(!w.hostile(10, 3));
     }
 
+    /// `GetGroupHostility` (0x0064B9A0): a group asked of itself answers false before any row is looked up (`JZ` at
+    /// 0x0064B9AC), whatever its row holds or a save listed.
+    #[test]
+    fn get_group_hostility_0x0064b9a0_a_group_is_never_hostile_to_itself() {
+        let mut w = World::default();
+        for g in [0, 1, 2, 7] {
+            assert!(!w.hostile(g, g), "{g}");
+        }
+        w.set_hostile(7, 3, true);
+        w.set_hostile(7, 7, true);
+        assert!(!w.hostile(7, 7));
+        w.restore_hostility(&[(5, vec![5, 2])]);
+        assert!(w.hostile(5, 2));
+        assert!(!w.hostile(5, 5));
+    }
+
+    /// `GetGroupHostility` (0x0064B9A0): the higher group's row is asked about the lower (0x0064B9AE..0x0064B9C2), so the
+    /// order of the two groups never changes the answer, a pair set either way round reading hostile both ways.
+    #[test]
+    fn get_group_hostility_0x0064b9a0_answers_the_same_either_way_round() {
+        let mut w = World::default();
+        w.set_hostile(4, 9, true);
+        w.set_hostile(15, 6, true);
+        for (a, b) in [(4, 9), (6, 15)] {
+            assert!(w.hostile(a, b), "{a} {b}");
+            assert!(w.hostile(b, a), "{b} {a}");
+        }
+        assert!(!w.hostile(4, 6));
+        assert!(!w.hostile(6, 4));
+    }
+
+    /// `GetGroupHostility` (0x0064B9A0): where the higher group has no row (`FindHostilityRow` 0x0064B830 null, `JZ` at
+    /// 0x0064B9BC) the answer is false: a load whose rows do not hold the higher group leaves its pairs not hostile.
+    #[test]
+    fn get_group_hostility_0x0064b9a0_answers_false_without_the_higher_groups_row() {
+        let mut w = World::default();
+        w.restore_hostility(&[(10, vec![3])]);
+        assert!(w.hostile(3, 10));
+        assert!(!w.hostile(3, 11));
+        assert!(!w.hostile(11, 3));
+        assert!(!w.hostile(0, 1));
+        assert!(!w.hostile(2, 1));
+    }
+
+    /// `GetGroupHostility` (0x0064B9A0): with the higher group's row found, the answer is whether it holds the lower
+    /// (`IsHostileTo` 0x0064B810): set hostile reads true, set not hostile again reads false, the row kept.
+    #[test]
+    fn get_group_hostility_0x0064b9a0_answers_whether_the_row_holds_the_lower() {
+        let mut w = World::default();
+        w.set_hostile(12, 4, true);
+        w.set_hostile(12, 5, true);
+        assert!(w.hostile(4, 12));
+        assert!(w.hostile(5, 12));
+        w.set_hostile(4, 12, false);
+        assert!(!w.hostile(12, 4));
+        assert!(w.hostile(12, 5));
+    }
+
     /// `RemoveHostileGroup` (0x0064BB10) takes a held group out of the row (found at 0x0064BB1E, removed at 0x0064BB2C), so
     /// `SetGroupHostility`'s not-hostile set (0x0064C0DA) leaves the pair not hostile, asked either way round.
     #[test]
