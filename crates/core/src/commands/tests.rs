@@ -3251,6 +3251,105 @@ fn geteventresource_0x00659090_leaves_the_event_unchanged() {
     assert_eq!(event(&w, &ev).resources, ["rules_core", "a.utc"]);
 }
 
+/// Location(area, position, facing) run by a script for `caller`: the stack it leaves, the pushes in script order
+/// (the vector as its three floats, z on top, so `pop_vector` takes x, y, z).
+fn location_command(w: &mut World, caller: u32, area: u32, position: Vec3, facing: f32) -> Vec<Value> {
+    use crate::vm::machine::{Op, Script};
+    let ops = vec![
+        Op::Const(F(facing)),
+        Op::Const(F(position.x)),
+        Op::Const(F(position.y)),
+        Op::Const(F(position.z)),
+        Op::Const(O(area)),
+        Op::Action {
+            command: crate::vm::commands::LOCATION,
+            args: 3,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = caller;
+    machine.run(&script, &mut Functions::new(w)).unwrap();
+    machine.stack().to_vec()
+}
+
+/// Location (0x0065ACE0): the area (0x0065AD23), then the position (0x0065AD4F), then the facing (0x0065AD63) are popped,
+/// and one location is pushed (`StackPushEngineStructure` at 0x0065ADD9), the stack holding nothing else.
+#[test]
+fn location_0x0065ace0_pops_area_position_facing_and_pushes_one_location() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let got = location_command(&mut w, c, area, Vec3::new(1.0, 2.0, 3.0), 30.0);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let l = location(&w, &got[0]);
+    assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 3.0)));
+}
+
+/// Location (0x0065ACE0): the area is the id as popped (+0x20 at 0x0065AD91), looked up nowhere: OBJECT_INVALID and a
+/// creature's id are kept, and GetAreaFromLocation reads them back.
+#[test]
+fn location_0x0065ace0_keeps_the_area_id_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for area in [OBJECT_INVALID, c, 12345] {
+        let l = location_command(&mut w, c, area, Vec3::ZERO, 0.0).remove(0);
+        let got = call(&mut w, c, crate::vm::commands::GET_AREA_FROM_LOCATION, &[l]);
+        assert_eq!(got, [O(area)]);
+    }
+}
+
+/// Location (0x0065ACE0): the position is the vector as given (`MOVAPS` to +0x0 at 0x0065AD9A), and
+/// GetPositionFromLocation reads it back.
+#[test]
+fn location_0x0065ace0_keeps_the_position_as_given() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = Vec3::new(-4.5, 1e6, 0.125);
+    let l = location_command(&mut w, c, OBJECT_INVALID, p, 0.0).remove(0);
+    let got = call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[l]);
+    assert_eq!(got, [F(p.x), F(p.y), F(p.z)]);
+}
+
+/// Location (0x0065ACE0): the orientation (+0x10, 0x0065ADCF) is `Vector3::FromAngle` (0x004EAE30) of the facing as given
+/// with its y negated (`FMUL -1.0` at 0x0065ADBA), bit for bit: script facing 0 is (-0, -1, 0), and 90's tiny y keeps
+/// FromAngle's own magnitude, negated. SetLocation copies that vector to the object raw.
+#[test]
+fn location_0x0065ace0_orientation_is_from_angle_with_y_negated() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for facing in [0.0f32, 90.0, -45.0, 270.0, 1000.0] {
+        let mut want = Vec3::from_angle(facing);
+        want.y = -want.y;
+        let l = location_command(&mut w, c, area, Vec3::ZERO, facing).remove(0);
+        assert_eq!(location(&w, &l).vector(), want, "{facing}");
+        let got = call(&mut w, c, GET_ORIENTATION_FROM_LOCATION, std::slice::from_ref(&l));
+        assert_eq!(got, [F(want.x), F(want.y), F(want.z)], "{facing}");
+        call(&mut w, c, SET_LOCATION, &[O(c), l]);
+        assert_eq!(w.get(c).unwrap().orientation, want, "{facing}");
+    }
+    let mut zero = Vec3::from_angle(0.0);
+    zero.y = -zero.y;
+    assert_eq!(zero.y, -1.0);
+    assert!(zero.x == 0.0 && zero.x.is_sign_negative());
+}
+
+/// Location (0x0065ACE0): the facing goes to FromAngle unwrapped, and GetFacingFromLocation (0x0065B630) reads the
+/// script facing back from -180 to 180: 270 reads -90, -200 reads 160.
+#[test]
+fn location_0x0065ace0_facing_reads_back_within_a_half_turn() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (given, read) in [(30.0f32, 30.0f32), (270.0, -90.0), (-200.0, 160.0), (0.0, 0.0)] {
+        let l = location_command(&mut w, c, OBJECT_INVALID, Vec3::ZERO, given).remove(0);
+        let got = call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]);
+        let [F(f)] = got[..] else { panic!("{got:?}") };
+        assert!((f - read).abs() < 1e-3, "{given}: {f}");
+    }
+}
+
 /// SetEventResource(ev, index, name) run by a script for `caller`: the one value pushed, an event.
 fn set_event_resource(w: &mut World, caller: u32, ev: &Value, index: i32, name: &str) -> Value {
     let mut got = call(

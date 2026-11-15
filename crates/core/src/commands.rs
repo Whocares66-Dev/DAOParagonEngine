@@ -78,8 +78,9 @@ pub struct Location {
     pub facing: f32,
     /// The orientation vector where it is not the flat unit direction of `facing`, which is all a place made from a facing has
     /// (the exe's `CScriptLocation` holds a vector, DAOLib dev/script_commands/locations.md): `Some` for the default location's
-    /// empty vector (0, 0, 0: `IsLocationValid` reads it, `GetOrientationFromLocation` gives it) and for a normalized one with a
-    /// z (`SetLocationOrientation`). Every writer of `facing` clears it.
+    /// empty vector (0, 0, 0: `IsLocationValid` reads it, `GetOrientationFromLocation` gives it), for a normalized one with a
+    /// z (`SetLocationOrientation`), for an object's own (`Location::of`) and for the script command Location's (0x0065ACE0:
+    /// `FromAngle` of the script facing, y negated). Every writer of `facing` clears it.
     pub orientation: Option<Vec3>,
 }
 

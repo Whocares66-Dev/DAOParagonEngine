@@ -4,7 +4,7 @@ use super::queue::queue_index;
 use super::{
     ATTACK, COMMAND, CommandData, DEATHBLOW, EQUIP_ITEM, FLAG_DEACTIVATE, FLAG_RUN, FLY, INTERACT, JUMP_TO_LOCATION,
     JUMP_TO_OBJECT, LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
-    START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT, mirror_facing, put,
+    START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY, USE_OBJECT, WAIT, put,
 };
 use crate::math::Vec3;
 use crate::vm::commands::{
@@ -186,19 +186,28 @@ impl Functions<'_> {
                 let z = m.pop_float()?;
                 m.push_vector(Vec3::new(x, y, z));
             }
-            // Location 0x0065ACE0: handler (DAOLib dev/script_commands)
+            // Location 0x0065ACE0: handler (DAOLib dev/script_commands). The pops are the area (0x0065AD23), the position
+            // (0x0065AD4F) and the facing (0x0065AD63); the new `CScriptLocation` (0x007ABD00) takes the area as popped,
+            // looked up nowhere (+0x20, 0x0065AD91), the position (+0x0, 0x0065AD9A) and, as its orientation (+0x10,
+            // 0x0065ADCF), `Vector3::FromAngle` (0x004EAE30 at 0x0065ADB1) of the facing as given with its y negated
+            // (`FMUL -1.0` at 0x0065ADBA): the script facing's (-sin a, -cos a, 0), kept as that vector, so its readers
+            // (GetFacingFromLocation, SetLocation) have the exe's bits, not those of the engine angle's own FromAngle.
+            // Left: the -0x27E of a push out of memory (0x0065ADE2): `Machine::push` cannot fail. The failed operator new
+            // (0x0065AD82) and the delete after the push (0x0065AE02): memory management, the location a value here.
             LOCATION_COMMAND => {
                 let area = m.pop_object()?;
                 let position = m.pop_vector()?;
                 let facing = m.pop_float()?;
-                // Location (posorient/locations.md): the orientation is the script facing's (-sin a, -cos a), kept
-                // here as the engine angle.
-                let v = self.keep_location(Location {
-                    area,
-                    position,
-                    facing: mirror_facing(facing),
-                    orientation: None,
-                });
+                let mut orientation = Vec3::from_angle(facing);
+                orientation.y = -orientation.y;
+                let v = self.keep_location(
+                    Location {
+                        area,
+                        position,
+                        ..Location::default()
+                    }
+                    .with_vector(orientation),
+                );
                 m.push(v);
             }
             IS_LOCATION_VALID => {
