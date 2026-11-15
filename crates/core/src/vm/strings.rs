@@ -767,6 +767,57 @@ mod tests {
         }
     }
 
+    /// StringToVector 0x0064FAD0 of one string cell, under a marker int: the whole stack after it.
+    fn string_to_vector(t: &str) -> Vec<Value> {
+        let act = Op::Action {
+            command: STRING_TO_VECTOR,
+            args: 1,
+        };
+        run(vec![Op::Const(Value::Int(9)), s(t), act, Op::Retn])
+    }
+
+    /// The string's cell is replaced by the vector's three float cells, x first; what lay below is untouched.
+    #[test]
+    fn string_to_vector_replaces_the_string_with_three_float_cells() {
+        let stack = string_to_vector("");
+        assert_eq!(stack.len(), 4, "{stack:?}");
+        assert_eq!(stack[0], Value::Int(9));
+        assert!(stack[1..].iter().all(|v| matches!(v, Value::Float(_))), "{stack:?}");
+    }
+
+    /// The exe formats into the string with printf ("%f %f %f", Format 0x004C3030 at 0x0064FB68) where it meant scanf,
+    /// so the string is never read: the vector is (0, 0, 0) whatever it holds.
+    #[test]
+    fn string_to_vector_is_the_zero_vector_whatever_the_string() {
+        let zero = [Value::Int(9), Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)];
+        for t in ["1 2 3", "1.5 -2.25 300", "0.000000 1.000000 2.000000", "  7", "abc", ""] {
+            assert_eq!(string_to_vector(t), zero, "{t:?}");
+        }
+    }
+
+    /// A top cell that is not a string fails StackPopString 0x00A2F4C0, a resource's 0x60 tag too, and the command with
+    /// it (-639 at 0x0064FB48): no vector is pushed.
+    #[test]
+    fn string_to_vector_fails_without_a_string_and_pushes_no_vector() {
+        let tops = [Value::Resource("1 2 3".into()), Value::Int(1), Value::Float(1.0)];
+        for top in tops {
+            let mut world = World::default();
+            let act = Op::Action {
+                command: STRING_TO_VECTOR,
+                args: 1,
+            };
+            let script = Arc::new(Script::assemble("test", vec![Op::Const(top), act, Op::Retn]));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(machine.stack().len() <= 1, "{:?}", machine.stack());
+            assert!(
+                !machine.stack().iter().any(|v| *v == Value::Float(0.0)),
+                "{:?}",
+                machine.stack()
+            );
+        }
+    }
+
     /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
     /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
     #[test]
