@@ -812,6 +812,69 @@ fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures()
     assert!(crate::held_pictures(&w, c).is_empty(), "stopped in a conversation");
 }
 
+/// Holds a type 2 effect of the duration given, its int 0 the script's 77, on `c` with the LootShimmer option as given, and
+/// answers it as listed.
+fn type_2_held(w: &mut World, c: u32, duration_type: i32, shimmer_on: bool) -> EffectData {
+    w.interface.loot_shimmer = shimmer_on;
+    let mut e = held(super::apply::TYPE_2, duration_type, 0, c, FIRST_ID);
+    e.ints = vec![77];
+    Functions::new(w).hold_effect(c, e);
+    w.get(c).unwrap().effects.last().unwrap().clone()
+}
+
+/// `ApplyEffectType2` (0x007A01A0): `SetInteger(0, 0x47B)` on the effect (CALL at 0x007A01B5) before the option is read:
+/// its int 0 is the shimmer's row, whatever was there, with the option on or off.
+#[test]
+fn apply_effect_type_2_0x007a01a0_writes_its_row_into_int_0_either_way() {
+    for shimmer_on in [false, true] {
+        let mut w = World::default();
+        let c = creature(&mut w, "");
+        let e = type_2_held(&mut w, c, DURATION_INNATE, shimmer_on);
+        assert_eq!(e.ints.first(), Some(&super::apply::TYPE_2_ROW), "option {shimmer_on}");
+    }
+}
+
+/// `ApplyEffectType2` (0x007A01A0) with the LootShimmer byte 0 (the `JZ` at 0x007A01CD to 0x007A01E1): it answers 0 and
+/// makes no visual; the effect is listed valid.
+#[test]
+fn apply_effect_type_2_0x007a01a0_starts_no_visual_with_the_option_off() {
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    let e = type_2_held(&mut w, c, DURATION_INNATE, false);
+    assert!(!e.invalid);
+    assert_eq!(e.engine.ints.get(2).copied().unwrap_or(0), 0);
+    assert!(w.applied_visuals.is_empty());
+    assert!(crate::held_pictures(&w, c).is_empty());
+}
+
+/// `ApplyEffectType2` (0x007A01A0) with the option on answers `ApplyVisualEffect`'s (CALL 0x007A00A0 at 0x007A01D7): the
+/// visual of the row made on the holder (engine int 2 the row) and handed to the host; the effect valid.
+#[test]
+fn apply_effect_type_2_0x007a01a0_starts_its_visual_with_the_option_on() {
+    use super::apply::TYPE_2_ROW;
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    let e = type_2_held(&mut w, c, DURATION_INNATE, true);
+    assert!(!e.invalid);
+    assert_eq!(e.engine.ints.get(2), Some(&TYPE_2_ROW));
+    assert_eq!(w.applied_visuals, [(c, FIRST_ID, TYPE_2_ROW)]);
+}
+
+/// `ApplyEffectType2` (0x007A01A0) answers `ApplyVisualEffect`'s refusal, 1 (0x007A00E4: an instant visual its holder's
+/// far model level does not start), and `EffectsManager::AddEffect` (0x007A1920) lists the effect invalid on a 1. With the
+/// option off the visual is not asked, the answer is 0 and the effect is valid.
+#[test]
+fn apply_effect_type_2_0x007a01a0_a_refused_visual_makes_the_effect_invalid() {
+    for (shimmer_on, invalid) in [(true, true), (false, false)] {
+        let mut w = World::default();
+        let c = creature(&mut w, "");
+        w.model_levels.insert(c, FAR_LEVEL);
+        let e = type_2_held(&mut w, c, DURATION_INSTANT, shimmer_on);
+        assert_eq!(e.invalid, invalid, "option {shimmer_on}");
+        assert!(w.applied_visuals.is_empty(), "option {shimmer_on}");
+    }
+}
+
 /// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
 #[test]
 fn collect_matching_effects_keeps_the_list_order() {
