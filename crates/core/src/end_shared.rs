@@ -311,6 +311,30 @@ mod tests {
         assert_eq!(h, RootHold::default());
     }
 
+    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0): `RootMotion::Start` (0x00A65BD0, the call at 0x00A5FAB7) runs only after
+    /// a play that succeeds (the test at 0x00A5FA72). The early return for a looping animation already playing (0x00A5FA21)
+    /// skips Start even when the play would succeed. Both keep the held clip, its clock and its end time.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_starts_root_motion_only_on_a_successful_play() {
+        let held = RootHold {
+            clip: true,
+            time_ms: 700,
+            end_ms: 300,
+            ..Default::default()
+        };
+        let mut h = held;
+        h.played(false, false, false);
+        assert_eq!(h, held, "a failed play keeps the old clip held");
+        h.played(true, true, false);
+        assert_eq!(h, held, "the loop already playing is not started again");
+        h.played(true, false, false);
+        assert_eq!(
+            (h.clip, h.time_ms, h.end_ms),
+            (false, 0, 300),
+            "a successful play starts the hold over"
+        );
+    }
+
     /// `CCCreature::ResetRootMotion` (0x006A2150) of a creature with no animation, or an animation whose root motion holds
     /// nothing (the JZ at 0x006A215D, then 0x00A65CF5): nothing is reset and nothing is made.
     #[test]

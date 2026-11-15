@@ -836,6 +836,90 @@ mod tests {
         assert_eq!(player.animation(b).unwrap().seek_time(), 0.0);
     }
 
+    /// `AnimBase::PlayCurrentAnimation` (0x00A5F9C0, the return at 0x00A5FA21): a looping animation asked for again in its
+    /// tree is not played again. Its time and weight tween stay as they were, and the clip it replaced is not faded or
+    /// released a second time.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_a_loop_asked_again_returns_at_once() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        set.play(&mut player, ROW_A, a, Duration::from_secs(1)).repeat();
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        player.animation_mut(a).unwrap().set_seek_time(0.5);
+        set.take_released();
+        let tween = set.tweens[&a];
+        set.play(&mut player, ROW_A, a, BLEND_TWO_AND_A_HALF);
+        assert_eq!(player.animation(a).unwrap().seek_time(), 0.5);
+        assert_eq!(player.animation(a).unwrap().repeat_mode(), RepeatAnimation::Forever);
+        assert_eq!(set.tweens[&a], tween, "the tween is not set again");
+        assert!(set.take_released().is_empty());
+        assert_eq!(set.releasing, [b]);
+        assert_eq!(set.main(), Some(a));
+    }
+
+    /// 0x00A5F9C0: a one-shot asked for again is played from its start, and since neither the animation nor its tree
+    /// changed (0x00A5FAEE-0x00A5FAFA), nothing is faded: not the clip itself, not anything else.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_a_one_shot_asked_again_restarts_unfaded() {
+        let (_, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        player.animation_mut(b).unwrap().set_seek_time(0.5);
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1));
+        assert_eq!(player.animation(b).unwrap().seek_time(), 0.0);
+        assert!(set.releasing.is_empty());
+        assert!(set.take_released().is_empty());
+        assert_eq!(set.tweens[&b].weight(), 1.0, "the clip keeps its weight of 1");
+    }
+
+    /// 0x00A5F9C0 plays the current clip at weight 1.0 (0x00A5FA4C, 0x00A5FAD3) over the blend (+0x14C): a clip never
+    /// played starts from its tween's start and is at 1 when the blend is over, linearly.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_plays_its_clip_to_weight_one_over_the_blend() {
+        let (a, _) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::from_secs(1));
+        assert_eq!(set.tweens[&a].weight(), WeightTween::START);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        assert_eq!(set.tweens[&a].weight(), 1.0);
+    }
+
+    /// 0x00A5F9C0 with no blend curve (`SetWeightById(previous, 0.0, blend)` at 0x00A5FBA9): when the animation changes, the
+    /// previous clip goes to 0 over the blend from the weight it has. A clip at 0.5 is out in half the blend.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_fades_the_previous_clip_from_its_weight() {
+        let (a, b) = nodes();
+        let c = AnimationNodeIndex::new(3);
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.play(&mut player, ROW_C, c, Duration::from_secs(1)).repeat();
+        assert!(set.is_releasing(b));
+        assert!((set.tweens[&b].weight() - 0.5).abs() < 1e-5);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        assert!((set.tweens[&b].weight() - 0.25).abs() < 1e-5);
+        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        assert!(set.tweens[&b].is_out());
+    }
+
+    /// 0x00A5F9C0 fades the previous clip only while its tree is still among the set's (`StringList::Contains` at 0x00A5FB84,
+    /// the jump at 0x00A5FB8B): a previous clip no longer on the player is not faded or released.
+    #[test]
+    fn play_current_animation_0x00a5f9c0_fades_no_previous_clip_that_is_gone() {
+        let (a, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
+        player.stop(a);
+        set.play(&mut player, ROW_B, b, Duration::from_secs(1));
+        assert!(!set.is_releasing(a));
+        assert!(set.take_released().is_empty());
+        assert_eq!(set.main(), Some(b));
+    }
+
     /// The chain follows TransitionTo to the first loop: ROW_A to its loop ROW_C; a row with none goes to the pause; a row with
     /// no clip ends it.
     #[test]
