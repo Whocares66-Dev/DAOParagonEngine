@@ -2930,6 +2930,18 @@ fn get_effects_flags_0x00a64740_no_effects_is_the_appearance_base() {
     );
 }
 
+/// 0x006A901B: the record's +0xA0 is returned whole, unmasked: bits outside the known flags, the sign bit too, reach
+/// the caller, ORed with the effects'.
+#[test]
+fn get_default_effect_flags_0x006a9000_returns_the_whole_word() {
+    let mut world = World::default();
+    let c = flagged_creature(&mut world, vec![]);
+    let word = i32::MIN | 0x0012_3400;
+    assert_eq!(effects_flags(&world, Some(&DefaultFlags(word)), c), word);
+    world.get_mut(c).unwrap().effects = vec![flagged(1, 1, false)];
+    assert_eq!(effects_flags(&world, Some(&DefaultFlags(word)), c), word | 1);
+}
+
 /// 0x006A900A: no appearance record, or no cell in its row: a base of 0, the effects alone.
 #[test]
 fn get_effects_flags_0x00a64740_no_appearance_word_is_a_base_of_0() {
