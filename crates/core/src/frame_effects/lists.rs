@@ -1702,4 +1702,103 @@ mod tests {
         effects.set_cut_effects(&[]);
         assert!(effects.last.is_empty());
     }
+
+    /// The area's list for `FB_SETEFFECTRESOURCE` (0x00651880): two floats and a vector on "da_Tint", and a second effect
+    /// whose float shares a name.
+    fn script_area() -> Effects {
+        let tint = Arc::new(Program {
+            id: "da_Tint".to_owned(),
+            layer: 0,
+            min_lod: 0,
+            available: false,
+            floats: vec![
+                FloatResource {
+                    name: "Amount".to_owned(),
+                    value: 1.0,
+                },
+                FloatResource {
+                    name: "Other".to_owned(),
+                    value: 2.0,
+                },
+            ],
+            vectors: vec![("Colour".to_owned(), [1.0, 2.0, 3.0, 4.0])],
+            requires: Vec::new(),
+            targets: Vec::new(),
+            steps: Vec::new(),
+        });
+        let mut effects = Effects::default();
+        effects.area.push(Instance::new(tint, Owner::Game));
+        effects
+            .area
+            .push(Instance::new(named("da_fade", 0, 0, false), Owner::Game));
+        effects
+    }
+
+    /// `FrameBufferEffects::Find` (0x00456CA0 at 0x00651941) takes the effect's name in any case; an effect not found
+    /// (JZ at 0x0065194C) changes nothing.
+    #[test]
+    fn fb_set_effect_resource_0x00651880_finds_the_effect_in_any_case() {
+        let mut effects = script_area();
+        effects.script_set_resource("DA_TINT", "Amount", 7.0);
+        assert_eq!(effects.area[0].get("Amount"), 7.0);
+        effects.script_set_resource("da_missing", "Amount", 9.0);
+        effects.script_set_resource("da_missing", "Value", 9.0);
+        assert_eq!(effects.area[0].get("Amount"), 7.0);
+        assert_eq!(effects.area[1].get("Value"), 1.0);
+    }
+
+    /// `FindResource` (0x004602D0, a std::map find) takes the resource's name exactly: another case is no resource and
+    /// nothing is set (0x00651958).
+    #[test]
+    fn fb_set_effect_resource_0x00651880_names_the_resource_exactly() {
+        let mut effects = script_area();
+        effects.script_set_resource("da_Tint", "amount", 7.0);
+        effects.script_set_resource("da_Tint", "Missing", 7.0);
+        assert_eq!(effects.area[0].get("Amount"), 1.0);
+        assert_eq!(effects.area[0].get("Other"), 2.0);
+    }
+
+    /// Only a float (type 3, CMP at 0x0065195A) is written: a vector of the name, or the runtime `Time` the effect keeps
+    /// apart from its floats, is left.
+    #[test]
+    fn fb_set_effect_resource_0x00651880_writes_only_a_float() {
+        let mut effects = script_area();
+        effects.area[0].time = 3.0;
+        effects.script_set_resource("da_Tint", "Colour", 7.0);
+        effects.script_set_resource("da_Tint", "Time", 7.0);
+        assert_eq!(effects.area[0].vectors, [[1.0, 2.0, 3.0, 4.0]]);
+        assert_eq!(effects.area[0].time, 3.0);
+    }
+
+    /// `FBFloat32Resource::SetValue` (0x0045ED90): the value as given, no clamp, any running ramp stopped (+0x54 cleared).
+    #[test]
+    fn fb_set_effect_resource_0x00651880_sets_the_value_as_given_and_stops_a_ramp() {
+        let mut effects = script_area();
+        effects.area[0].floats[0].ramp = Some(ramp(0.0, 2.0, 1.0));
+        effects.script_set_resource("da_Tint", "Amount", -50.0);
+        assert!(effects.area[0].floats[0].ramp.is_none());
+        assert_eq!(effects.area[0].get("Amount"), -50.0);
+        effects.script_set_resource("da_Tint", "Amount", 1.0e6);
+        assert_eq!(effects.area[0].get("Amount"), 1.0e6);
+    }
+
+    /// Only the named resource of the first effect found is written: its other float, the other effect and the other lists
+    /// are left.
+    #[test]
+    fn fb_set_effect_resource_0x00651880_touches_nothing_else() {
+        let mut effects = script_area();
+        effects
+            .first
+            .push(Instance::new(named("da_Tint", 0, 0, false), Owner::Game));
+        effects
+            .last
+            .push(Instance::new(named("da_fade", 0, 0, false), Owner::Game));
+        effects.script_set_resource("da_Tint", "Amount", 7.0);
+        effects.script_set_resource("da_fade", "Value", 8.0);
+        assert_eq!(effects.area[0].get("Amount"), 7.0);
+        assert_eq!(effects.area[0].get("Other"), 2.0);
+        assert_eq!(effects.area[1].get("Value"), 8.0);
+        assert_eq!(effects.first[0].get("Value"), 1.0);
+        assert_eq!(effects.last[0].get("Value"), 1.0);
+    }
 }

@@ -3405,6 +3405,41 @@ fn status_lines_keep_their_order_and_repeats() {
     assert_eq!(lines, [("one", 1), ("two", 2), ("one", 1)]);
 }
 
+/// `FB_SETEFFECTRESOURCE` (0x00651880): the effect's name, the resource's name, then the float popped; a pop that fails
+/// (StackPopString 0x00A2F4C0, StackPopFloat 0x00A2F410) fails the command with -639 (0x006518FE), nothing set.
+#[test]
+fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
+    let call = |world: &mut World, pushed: Vec<Op>| {
+        let mut ops = pushed;
+        ops.push(Op::Action {
+            command: crate::vm::commands::FB_SET_EFFECT_RESOURCE,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(world);
+        machine.run(&script, &mut functions).map_err(|e| e.to_string())
+    };
+    let mut world = World::default();
+    let pushed = vec![Op::Const(Value::Float(0.5)), s("Amount"), s("da_tint")];
+    assert!(call(&mut world, pushed).is_ok());
+    assert_eq!(
+        world.interface.fb_effect_resources,
+        [("da_tint".to_owned(), "Amount".to_owned(), 0.5)]
+    );
+    for pushed in [
+        vec![Op::Const(Value::Float(0.5)), s("Amount"), int(1)], // the effect no string
+        vec![Op::Const(Value::Float(0.5)), int(1), s("da_tint")], // the resource no string
+        vec![int(1), s("Amount"), s("da_tint")],                 // the value no float
+        vec![s("Amount"), s("da_tint")],                         // the value missing
+    ] {
+        let mut world = World::default();
+        assert!(call(&mut world, pushed).is_err());
+        assert!(world.interface.fb_effect_resources.is_empty());
+    }
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
