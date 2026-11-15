@@ -692,6 +692,23 @@ mod tests {
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
     }
 
+    /// `ShowConversation` (0x00610860) is `ShowScene(4)` alone: the cut's enter brings up the Conversation scene, not the
+    /// Slideshow (0x30, slot 0x90's 0x00610880), and the HUD is not brought up with it.
+    #[test]
+    fn show_conversation_0x00610860_shows_the_conversation_scene_alone() {
+        let t = Tree {
+            front_end: IN_GAME,
+            game_mode: GameMode::Cutscene,
+            hud: crate::views::hud_on_mode(GameMode::Cutscene, false, false, 0),
+            ..Tree::default()
+        };
+        assert!(t.screen_open("conversation"));
+        assert!(!t.screen_open("slideshow"));
+        for name in MAIN_INTERFACE {
+            assert!(!t.screen_open(name), "{name} up in a cutscene");
+        }
+    }
+
     /// `PopFullScreen` (0x0060F1E0): the stack's top alone is taken off (`Back` of +0x1E4, then the end moved down by one,
     /// 0x0060F227); the one under it is on top again and the rest stays, in order.
     #[test]
