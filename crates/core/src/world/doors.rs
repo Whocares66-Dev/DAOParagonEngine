@@ -240,6 +240,33 @@ pub fn door_open(door: bool, blocks: bool, scene_on: bool) -> bool {
     door && !blocks && !scene_on
 }
 
+/// When the host stores a door's fade scale ([`set_door_fade_scale`]): as its open alpha changes ([`door_open`]), and for
+/// every door as a conversation or a cutscene begins or ends, `GameModeController::ShowRoofsForScene` (0x006403F0) calling
+/// `UpdateDoorCollision` (0x0074E850) on each placeable of the area. Its argument is the game mode's own test with
+/// `restore` (0x0064045B-0x0064046E), so as the scene begins (mode 4 or 5, 0) the door is opaque, and as it ends (1) it
+/// is drawn by its state: what [`door_open`] gives with the scene's flag. The write replaces an alpha effect left since.
+#[derive(Clone, Debug, Default)]
+pub struct DoorFadeWrites {
+    given: std::collections::HashMap<u32, bool>,
+    in_scene: bool,
+}
+
+impl DoorFadeWrites {
+    /// The frame's scene flag (a conversation or a cutscene on): as it changes every door is due a write.
+    pub fn scene(&mut self, on: bool) {
+        if std::mem::replace(&mut self.in_scene, on) != on {
+            self.given.clear();
+        }
+    }
+
+    /// The door `o`, drawn open or not: its fade scale stored when due.
+    pub fn door(&mut self, o: &mut Object, open: bool) {
+        if self.given.insert(o.id, open) != Some(open) {
+            set_door_fade_scale(o, open);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -555,6 +582,67 @@ mod tests {
     fn facing_zero_is_along_plus_y() {
         let Vec2 { x, y } = facing_direction(0.0);
         assert!(x.abs() < 1e-6 && (y - 1.0).abs() < 1e-6);
+    }
+
+    /// Fixture: a fade an alpha effect left on a door.
+    const EFFECT_FADE: f32 = 0.25;
+
+    /// A door in a world of its own, its fade scale left by an alpha effect.
+    fn door_with_effect() -> (crate::World, u32) {
+        let mut world = crate::World::default();
+        let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
+        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
+        (world, id)
+    }
+
+    /// `ShowRoofsForScene` (0x0064045B-0x0064046E, 0x0074E880-0x0074E8B3): as a scene begins (argument 0, mode 4 or 5) a
+    /// door that does not block is opaque; as it ends (argument 1) it is drawn open; one that blocks is opaque both times.
+    #[test]
+    fn show_roofs_for_scene_makes_doors_opaque_in_the_scene_and_open_after() {
+        let (mut world, id) = door_with_effect();
+        let mut writes = DoorFadeWrites::default();
+        writes.scene(true);
+        writes.door(world.get_mut(id).unwrap(), door_open(true, false, true));
+        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
+        writes.scene(false);
+        writes.door(world.get_mut(id).unwrap(), door_open(true, false, false));
+        assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
+        for on in [true, false] {
+            let (mut world, id) = door_with_effect();
+            let mut writes = DoorFadeWrites::default();
+            writes.scene(on);
+            writes.door(world.get_mut(id).unwrap(), door_open(true, true, on));
+            assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
+        }
+    }
+
+    /// Every door is written again at each scene edge, its alpha unchanged or not, over an alpha effect left since; with no
+    /// edge and no change nothing is written.
+    #[test]
+    fn show_roofs_for_scene_rewrites_every_door_over_an_alpha_effect() {
+        let (mut world, id) = door_with_effect();
+        let mut writes = DoorFadeWrites::default();
+        writes.door(world.get_mut(id).unwrap(), false);
+        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
+        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
+        writes.scene(false);
+        writes.door(world.get_mut(id).unwrap(), false);
+        assert_eq!(world.get(id).unwrap().fade_scale, EFFECT_FADE);
+        writes.scene(true);
+        writes.door(world.get_mut(id).unwrap(), false);
+        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
+        world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
+        writes.scene(false);
+        writes.door(world.get_mut(id).unwrap(), false);
+        assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
+    }
+
+    /// `UpdateDoorCollision` (0x0074E854) acts on BaseType 1 alone: a placeable that is not a door is never drawn open.
+    #[test]
+    fn show_roofs_for_scene_leaves_a_placeable_not_a_door_shut() {
+        for on in [true, false] {
+            assert!(!door_open(false, false, on));
+        }
     }
 
     #[test]

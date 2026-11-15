@@ -19,8 +19,8 @@ use crate::vector::{ToCore, ToGlam};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
-    TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot, no_patch_spot_reach,
-    patch_index, set_door_fade_scale, stamps_with, trap_step, walk_patch_stamp,
+    DoorFadeWrites, TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot,
+    no_patch_spot_reach, patch_index, stamps_with, trap_step, walk_patch_stamp,
 };
 use std::sync::Arc;
 
@@ -523,9 +523,10 @@ pub(crate) fn update_door_collision(
     cutscenes: Res<crate::conversation::cutscene::Cutscenes>,
     placeables: Query<&ScriptObject, With<PlaceableRest>>,
     mut doors: Local<HashMap<i32, bool>>,
-    mut given: Local<HashMap<u32, bool>>,
+    mut writes: Local<DoorFadeWrites>,
 ) {
     let on = cutscenes.playing.is_some() || dialogue.speaker(&world).is_some();
+    writes.scene(on);
     for object in &placeables {
         let Some(o) = world.0.get(object.0) else { continue };
         let door = *doors
@@ -538,11 +539,8 @@ pub(crate) fn update_door_collision(
         let blocks =
             o.active && crate::scripting::install_data::placeable_blocks(&install.0, o.appearance, state) == Some(true);
         let open = door_open(door, blocks, on);
-        if given.get(&object.0) != Some(&open) {
-            given.insert(object.0, open);
-            if let Some(o) = world.0.get_mut(object.0) {
-                set_door_fade_scale(o, open);
-            }
+        if let Some(o) = world.0.get_mut(object.0) {
+            writes.door(o, open);
         }
     }
 }

@@ -135,9 +135,18 @@ pub(super) fn fade_roofs(
     mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
     added: Query<(), Added<CutAway>>,
     mut assets: FadeAssets,
+    mut in_scene: Local<bool>,
 ) {
     let reset = resets.read().count() > 0;
+    // `ShowRoofsForScene` (0x006403F0) as a conversation or a cutscene begins (the value kept, the roofs shown) and as it
+    // ends (the kept value given back).
+    let on = scene.on();
+    if std::mem::replace(&mut *in_scene, on) != on {
+        fade.show_roofs_for_scene(!on);
+    }
     match game.eye_and_focus() {
+        // The explore controller's update (0x0076F5A0) is its mode's: none runs in a conversation or a cutscene.
+        Some(_) if on => {}
         Some((eye, focus)) => {
             // 0x0076F5A0: the fade started as the test's answer changes, at once on a reset.
             fade.follow(eye.z - focus.z > cutoff.height, reset, time.delta_secs());
@@ -145,7 +154,7 @@ pub(super) fn fade_roofs(
         // Another camera: the fade let go, the meshes shown again below.
         None => *fade = RoofFade(paragon_core::camera::RoofFade::released(fade.shown)),
     }
-    let given = if scene.on() { 1.0 } else { fade.value };
+    let given = fade.value;
     if scene_cutoff.0 != given {
         scene_cutoff.0 = given;
     }

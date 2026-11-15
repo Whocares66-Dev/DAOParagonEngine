@@ -1475,6 +1475,9 @@ pub struct RoofFade {
     to: f32,
     length: f32,
     time: f32,
+    /// The value kept while a conversation or a cutscene shows the roofs (+0xC0), given back as it ends
+    /// ([`RoofFade::show_roofs_for_scene`]).
+    saved: f32,
     pub shown: f32,
 }
 
@@ -1487,6 +1490,7 @@ impl Default for RoofFade {
             to: 1.0,
             length: 0.0,
             time: 0.0,
+            saved: 1.0,
             shown: 1.0,
         }
     }
@@ -1518,6 +1522,26 @@ impl RoofFade {
         if length <= 0.0 {
             self.value = self.to;
         }
+    }
+
+    /// `GameModeController::ShowRoofsForScene` (0x006403F0), the roofs' side: as a conversation or a cutscene begins
+    /// (`GameModeDialog::BeginConversation` 0x006913E0, `GameModeCutscene::Enter` 0x00692980: `restore` false) the value
+    /// is kept (+0xC0) and the roofs shown at once (1); as it ends (`GameModeDialog::Leave` 0x006910D0,
+    /// `GameModeCutscene::Leave` 0x00692450: `restore` true) the kept value is given back at once. Either way the fade
+    /// runs from the value it had (+0xB0) to the new one (+0xB4) over no time (+0xB8 and +0xC4 0), stopped (+0xCC clear),
+    /// so a fade under way is dropped; the controller's own answer (`above`, its +0x9C) is left as it is.
+    pub fn show_roofs_for_scene(&mut self, restore: bool) {
+        let to = if restore {
+            self.saved
+        } else {
+            self.saved = self.value;
+            1.0
+        };
+        self.from = self.value;
+        self.to = to;
+        self.length = 0.0;
+        self.time = 0.0;
+        self.value = to;
     }
 
     /// 0x005CC4D0: the step, eased by 0x005CBC90.
@@ -3225,6 +3249,71 @@ mod tests {
         assert_eq!(fade.value, 0.0);
         fade.follow(false, true, 0.0);
         assert_eq!(fade.value, 1.0);
+    }
+
+    /// A fade halfway to 0 over 1 s, the camera above.
+    fn halfway_down() -> RoofFade {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, 0.0);
+        fade.start(true, 1.0);
+        fade.step(0.5);
+        assert!((fade.value - 0.5).abs() < 1e-6);
+        fade
+    }
+
+    /// `ShowRoofsForScene(false)` (0x00640415-0x0064044A): the value is kept and the roofs are shown at once.
+    #[test]
+    fn show_roofs_for_scene_shows_the_roofs_at_once_as_a_scene_begins() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
+        fade.show_roofs_for_scene(false);
+        assert_eq!(fade.value, 1.0);
+    }
+
+    /// `ShowRoofsForScene(true)` (0x006403F9-0x0064040F): the value kept as the scene began is given back at once, whatever
+    /// the value was in between.
+    #[test]
+    fn show_roofs_for_scene_gives_back_the_kept_value_as_a_scene_ends() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        fade.show_roofs_for_scene(false);
+        fade.value = 0.7;
+        fade.show_roofs_for_scene(true);
+        assert_eq!(fade.value, 0.0);
+        let mut fade = halfway_down();
+        fade.show_roofs_for_scene(false);
+        fade.show_roofs_for_scene(true);
+        assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
+    }
+
+    /// 0x00640435-0x0064044A: the fade is left stopped (length and time 0, +0xCC clear), so a fade under way is dropped:
+    /// steps after either call leave the value where it is set.
+    #[test]
+    fn show_roofs_for_scene_drops_a_fade_under_way() {
+        let mut fade = halfway_down();
+        fade.show_roofs_for_scene(false);
+        fade.step(0.25);
+        assert_eq!(fade.value, 1.0);
+        fade.show_roofs_for_scene(true);
+        fade.step(10.0);
+        assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
+    }
+
+    /// The function writes no answer of the explore controller's (+0x9C): the camera still above after a restore starts no
+    /// fade until the answer changes.
+    #[test]
+    fn show_roofs_for_scene_leaves_the_controllers_answer() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        fade.show_roofs_for_scene(false);
+        assert!(fade.above);
+        fade.show_roofs_for_scene(true);
+        assert!(fade.above);
+        fade.follow(true, false, 0.1);
+        assert_eq!(fade.value, 0.0);
+        fade.follow(false, false, 0.1);
+        assert!(fade.value > 0.0 && fade.value < 1.0);
     }
 
     /// `SineFade::Advance` (0x005CC4D0): a length of 0 or under, or NaN, never moves the fade.
