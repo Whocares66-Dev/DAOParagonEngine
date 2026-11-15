@@ -1364,14 +1364,20 @@ mod tests {
         assert_eq!(talk_waits(&w, 9999, &mut false), Err(FAILED), "gone");
         w.get_mut(t).unwrap().state.insert("health", 0);
         assert_eq!(talk_waits(&w, t, &mut false), Err(FAILED), "dead at the first step");
-        // Dead by the second step.
+        // Dead by the second step: the failure ends the command in that step (`StepCommands` 0x0073D320's
+        // `ClearCurrentCommand(result)`), its COMMAND_COMPLETE sent at once, and nothing is said.
         let (mut w, c, t, mut host) = talk_begun();
         w.get_mut(t).unwrap().state.insert("health", 0);
         step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
-        assert!(dialogues(&mut w).is_empty(), "nothing is said");
-        assert!(w.finished(c));
-        w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::START_CONVERSATION, FAILED)]);
+        assert!(w.get(c).unwrap().current.is_none(), "ended in its step");
+        let due = w.take_due_for_test();
+        assert!(
+            !due.iter().any(|(_, e)| e.kind == EVENT_TYPE_DIALOGUE),
+            "nothing is said"
+        );
+        assert!(due.iter().any(|(_, e)| {
+            e.kind == crate::COMMAND_COMPLETE && e.ints.get(..2) == Some(&[crate::START_CONVERSATION, FAILED][..])
+        }));
     }
 
     /// `CSSubActionHandler::Talk` (0x007A3700): the first run sets flag 0 (`SetFlag(0,1)` at 0x007A3769) and answers 0: in

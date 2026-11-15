@@ -1453,6 +1453,14 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
         return;
     }
     match super::wait_end(command, now) {
+        // `CSSubActionHandler::Wait` (0x007A20C0) runs in the step that starts it (`StepCommands` 0x0073D320 runs the command
+        // after `StartNextCommand`): a wait of no milliseconds has nothing left (`RemainingMs` 0x007A1AE0 answers 0 for a
+        // Length not above 0) and is done on that first run.
+        Some(until) if until <= now => {
+            cx.f.world.complete(object, SUCCESSFUL);
+            announce(host, format!("{now:.2} s: object {object} completes its command"));
+            host.play_pause();
+        }
         Some(until) => host.parts().0.until = Some(until),
         None => cx.f.world.complete(object, crate::FAILED),
     }
