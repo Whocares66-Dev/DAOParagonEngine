@@ -287,11 +287,25 @@ fn begin_targeting(
     item: u32,
     target_type: i32,
 ) {
+    let cell = |worksheet: i32, row: i32, column: &str| number(install, worksheet, row, column);
+    begin_targeting_from(interface, &cell, targeting, ability, caster, item, target_type);
+}
+
+/// [`begin_targeting`] over the tables' cells as `cell(worksheet, row, column)` gives them.
+fn begin_targeting_from(
+    interface: &mut paragon_core::Interface,
+    cell: &dyn Fn(i32, i32, &str) -> Option<f32>,
+    targeting: &mut AbilityTargeting,
+    ability: i32,
+    caster: u32,
+    item: u32,
+    target_type: i32,
+) {
     if interface.refuses_targeting() {
         return;
     }
-    let int = |column: &str| number(install, ABILITIES, ability, column).map_or(0, |n| n as i32);
-    let float = |column: &str| number(install, ABILITIES, ability, column).unwrap_or(0.0);
+    let int = |column: &str| cell(ABILITIES, ability, column).map_or(0, |n| n as i32);
+    let float = |column: &str| cell(ABILITIES, ability, column).unwrap_or(0.0);
     let idx = int("AOE_Idx");
     let shape = if idx > 0 {
         AimShape::Circle
@@ -303,7 +317,7 @@ fn begin_targeting(
         }
     };
     let (mut size, mut length) = match shape {
-        AimShape::Circle if idx > 0 => (number(install, PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
+        AimShape::Circle if idx > 0 => (cell(PERSISTENT, idx, "Radius").unwrap_or(0.0), 0.0),
         AimShape::Circle => (float("AOE_Param1"), 0.0),
         AimShape::Cone => (float("AOE_Param1"), float("AOE_Param2")),
         AimShape::Creature => (10.0, 10.0),
@@ -316,7 +330,7 @@ fn begin_targeting(
     if scale == 0.0 {
         (size, length, scale) = (10.0, 10.0, 1.0);
     }
-    let reach = number(install, RANGES, int("Range"), "PrimaryRange").unwrap_or(0.0);
+    let reach = cell(RANGES, int("Range"), "PrimaryRange").unwrap_or(0.0);
     targeting.generation = targeting.generation.wrapping_add(1);
     targeting.aim = Some(Aim {
         ability,
@@ -880,5 +894,132 @@ mod tests {
         let me = Vec3::new(1.0, 2.0, 0.0);
         assert!(!out_of_reach(&aim, me + Vec3::new(3.0, 4.0, 100.0), me));
         assert!(out_of_reach(&aim, me + Vec3::new(3.0, 4.5, 0.0), me));
+    }
+
+    /// Fixture: the caster, the item and the ability's TargetType given to BeginTargeting.
+    const CASTER: u32 = 11;
+    const ITEM: u32 = 12;
+    const TARGET_TYPE: i32 = 4;
+
+    /// Tables with no cell at all.
+    fn no_cells(_: i32, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+
+    /// A script's RequestTarget up as the aim, as `begin_script_targeting` makes it.
+    fn script_aim(targeting: &mut AbilityTargeting) {
+        let request = paragon_core::ScriptTarget {
+            target_type: TARGET_GROUND,
+            event: 1,
+            caller: OBJECT_INVALID,
+            receiver: OBJECT_INVALID,
+            text: String::new(),
+            size: SIZE,
+        };
+        begin_script_targeting(targeting, request, CASTER);
+    }
+
+    /// `GameModeExplore::BeginTargeting` 0x0070BA30, the JZ at 0x0070BA69 not taken: with ClientOptions +0x614 set it shows
+    /// "Target Required" and returns before `ResetAbilityTargeting` (0x0070BAC6), so the aim already up stays as it was.
+    #[test]
+    fn begin_targeting_0x0070ba30_with_the_option_set_keeps_the_aim_up() {
+        let mut interface = paragon_core::Interface {
+            target_required: true,
+            ..Default::default()
+        };
+        let mut targeting = AbilityTargeting::default();
+        script_aim(&mut targeting);
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        let aim = targeting.aim.as_ref().expect("the earlier aim stays");
+        assert_eq!(aim.ability, 0);
+        assert!(aim.script.is_some());
+        assert_eq!(interface.floaties.len(), 1, "\"Target Required\" shown");
+    }
+
+    /// 0x0070BAE2, 0x0070BB04, 0x0070BB16, 0x0070BB1C: with the option clear nothing is shown and the aim keeps the ability,
+    /// its TargetType, the caster and the item as given.
+    #[test]
+    fn begin_targeting_0x0070ba30_keeps_the_ability_caster_item_and_target_type() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        let aim = targeting.aim.as_ref().expect("the aim begun");
+        assert_eq!(
+            (aim.ability, aim.caster, aim.item, aim.target_type),
+            (ABILITY, CASTER, ITEM, TARGET_TYPE)
+        );
+        assert!(interface.floaties.is_empty());
+    }
+
+    /// `ResetAbilityTargeting` (0x0070AB60, called at 0x0070BAC6) clears the whole aim first: a script's request up before is
+    /// gone, its target type and receiver with it, and the new aim is a new one (a new mark).
+    #[test]
+    fn begin_targeting_0x0070ba30_replaces_a_scripts_request_wholly() {
+        let mut interface = paragon_core::Interface::default();
+        let mut targeting = AbilityTargeting::default();
+        script_aim(&mut targeting);
+        let before = targeting.aim.as_ref().unwrap().generation;
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        let aim = targeting.aim.as_ref().unwrap();
+        assert!(aim.script.is_none());
+        assert_eq!(aim.ability, ABILITY);
+        assert_eq!(aim.target_type, TARGET_TYPE);
+        assert_ne!(aim.generation, before);
+    }
+
+    /// The targeting attribute set to 1 (slot 0x54 at 0x0070BB2C): the mode is in targeting mode (0x0070B4E0) once the aim
+    /// begins, and not when the option refused it.
+    #[test]
+    fn begin_targeting_0x0070ba30_puts_the_mode_in_targeting_mode() {
+        let mut targeting = AbilityTargeting::default();
+        let mut refusing = paragon_core::Interface {
+            target_required: true,
+            ..Default::default()
+        };
+        begin_targeting_from(
+            &mut refusing,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        assert!(!targeting.is_in_targeting_mode());
+        let mut interface = paragon_core::Interface::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        assert!(targeting.is_in_targeting_mode());
     }
 }
