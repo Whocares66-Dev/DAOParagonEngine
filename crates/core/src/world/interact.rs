@@ -182,6 +182,23 @@ pub fn set_glow(level: GlowLevel, hostile: bool) -> Option<[f32; 3]> {
     }
 }
 
+/// `CCPlaceable` slot 0x1B8's colour at level 1 (`SetGlow::s_glowColorMode1`, 0x00C0CBCC).
+pub const PLACEABLE_GLOW_LIT: [f32; 3] = [70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0];
+/// `CCPlaceable` slot 0x1B8's colour at level 2, a detected trap (`SetGlow::s_glowColorMode2`, 0x00C0CBD8).
+pub const PLACEABLE_GLOW_TRAPPED: [f32; 3] = [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0];
+
+/// `CCPlaceable::SetGlow` (0x0074BD00), the placeable's slot 0x1B8: the colour its model (+0x70's slot 0x60,
+/// `GetAnimation`; with none nothing is set, as a placeable with no meshes here) is given through its slot 0x24 for
+/// `level`. Level 0 gives `Vector3::Zero` (0x004D4F10), black; 1 [`PLACEABLE_GLOW_LIT`]; 2 [`PLACEABLE_GLOW_TRAPPED`].
+/// The tint's alpha argument is 0 each time (`PUSH 0x0`); the model keeps the object's own alpha.
+pub fn placeable_set_glow(level: GlowLevel) -> [f32; 3] {
+    match level {
+        GlowLevel::None => [0.0; 3],
+        GlowLevel::Lit => PLACEABLE_GLOW_LIT,
+        GlowLevel::Trapped => PLACEABLE_GLOW_TRAPPED,
+    }
+}
+
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
@@ -936,5 +953,81 @@ mod tests {
     fn cccreature_set_glow_0x006a1b80_level_2_sets_nothing() {
         assert_eq!(set_glow(GlowLevel::Trapped, true), None);
         assert_eq!(set_glow(GlowLevel::Trapped, false), None);
+    }
+
+    /// Level 0 (0x0074BD4D) gives `Vector3::Zero` (0x004D4F10): black.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_level_0_is_black() {
+        assert_eq!(placeable_set_glow(GlowLevel::None), [0.0; 3]);
+    }
+
+    /// Level 1 (0x0074BD39) pushes 0x00C0CBCC: (70, 70, 170)/255.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_level_1_is_blue() {
+        assert_eq!(placeable_set_glow(GlowLevel::Lit), PLACEABLE_GLOW_LIT);
+        assert_eq!(PLACEABLE_GLOW_LIT, [70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0]);
+    }
+
+    /// Level 2 (0x0074BD25) pushes 0x00C0CBD8: (130, 40, 40)/255.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_level_2_is_red() {
+        assert_eq!(placeable_set_glow(GlowLevel::Trapped), PLACEABLE_GLOW_TRAPPED);
+        assert_eq!(PLACEABLE_GLOW_TRAPPED, [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0]);
+    }
+
+    /// `UpdateGlow` (0x006965E0) hands a placeable only 0, 1 or 2; each gets a colour, none is left unset, and the three
+    /// differ.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_every_level_update_glow_gives_is_drawn() {
+        let each = [GlowLevel::None, GlowLevel::Lit, GlowLevel::Trapped].map(placeable_set_glow);
+        assert_ne!(each[0], each[1]);
+        assert_ne!(each[1], each[2]);
+        assert_ne!(each[0], each[2]);
+    }
+
+    fn glowing_placeable(world: &mut World) -> u32 {
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.shown_in_room = true;
+        o.active = true;
+        o.deactivating = false;
+        o.state.insert("interactive", 1);
+        id
+    }
+
+    /// A placeable with a detected trap (+0x5EC) gets level 2 from `UpdateGlow` whatever its marks, and so the trap's red,
+    /// not the lit blue, even with the key held.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_a_detected_trap_glows_red_over_the_key() {
+        let mut world = World::default();
+        let p = glowing_placeable(&mut world);
+        world.get_mut(p).unwrap().state.insert("trap_detected", 1);
+        let key = GlowMarks {
+            key: true,
+            ..GlowMarks::default()
+        };
+        let o = world.get(p).unwrap();
+        assert_eq!(
+            placeable_set_glow(update_glow(o, true, true, key)),
+            PLACEABLE_GLOW_TRAPPED
+        );
+        assert_eq!(
+            placeable_set_glow(update_glow(o, true, true, GlowMarks::default())),
+            PLACEABLE_GLOW_TRAPPED
+        );
+    }
+
+    /// A placeable out of view (slot 0x1A4 false) gets level 0 from `UpdateGlow` and so black, trapped or lit.
+    #[test]
+    fn ccplaceable_set_glow_0x0074bd00_out_of_view_is_black() {
+        let mut world = World::default();
+        let p = glowing_placeable(&mut world);
+        world.get_mut(p).unwrap().state.insert("trap_detected", 1);
+        let key = GlowMarks {
+            key: true,
+            ..GlowMarks::default()
+        };
+        let o = world.get(p).unwrap();
+        assert_eq!(placeable_set_glow(update_glow(o, true, false, key)), [0.0; 3]);
     }
 }

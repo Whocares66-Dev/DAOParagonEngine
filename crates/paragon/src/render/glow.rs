@@ -44,10 +44,6 @@ use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use paragon_core::GameMode;
 
-/// `CCPlaceable` slot 0x1B8's colours: level 1 (0x00C0CBCC) and 2 (0x00C0CBD8).
-const PLACEABLE: Vec3 = Vec3::new(70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0);
-const TRAPPED: Vec3 = Vec3::new(130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0);
-
 /// The glow's two globals: the key's byte (0x00C3525C) and the object under the cursor (0x00C36048).
 #[derive(Resource, Default)]
 pub struct ObjectGlow {
@@ -186,7 +182,7 @@ fn colour_of(
     aimed: &[u32],
     id: u32,
 ) -> Vec3 {
-    use paragon_core::use_rules::{GlowLevel, GlowMarks, can_glow, update_glow};
+    use paragon_core::use_rules::{GlowMarks, can_glow, update_glow};
     let Some(o) = w.get(id) else { return Vec3::ZERO };
     let controlled = paragon_core::controlled(w);
     let marks = GlowMarks {
@@ -203,11 +199,13 @@ fn colour_of(
             // Slot 0x19C, `CCObject::CanGlow` (0x00695640), and slot 0x1A4 (0x0074CA70), its rooms' state in view
             // (0x0074D8C0 makes it and +0x23C, set from the same state when it is in view or seen before).
             let in_view = crate::input::controls::placeable_in_view(w, ground, rooms, id);
-            match update_glow(o, can_glow(o, in_view), in_view, marks) {
-                GlowLevel::None => Vec3::ZERO,
-                GlowLevel::Lit => PLACEABLE,
-                GlowLevel::Trapped => TRAPPED,
-            }
+            // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
+            Vec3::from_array(paragon_core::use_rules::placeable_set_glow(update_glow(
+                o,
+                can_glow(o, in_view),
+                in_view,
+                marks,
+            )))
         }
         paragon_core::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
