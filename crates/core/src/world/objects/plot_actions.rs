@@ -667,6 +667,90 @@ mod tests {
         assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
     }
 
+    /// `GETPLOTACTIONSTATE` (0x006659E0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
+    /// host's tables: whether the call succeeded and the stack after.
+    fn run_get_plot_action_state(
+        w: &mut crate::world::World,
+        pushed: &[crate::Value],
+        data: Option<&Defines>,
+    ) -> (bool, Vec<crate::Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::GET_PLOT_ACTION_STATE,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("get", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(w);
+        if let Some(d) = data {
+            f.data = Some(d);
+        }
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// One int popped (0x006659EF), the action's state pushed (0x00665A2A) over the value below: what SetPlotActionState
+    /// stored, 0 and negatives too.
+    #[test]
+    fn get_plot_action_state_0x006659e0_pushes_the_stored_state() {
+        use crate::Value::Int as I;
+        for state in [1, 7, -3, 0] {
+            let (mut w, _, _) = army();
+            w.plot_actions.set_state(2, state);
+            let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9), I(2)], None);
+            assert!(ok);
+            assert_eq!(stack, [I(9), I(state)], "{state}");
+        }
+    }
+
+    /// An action of the list no script set answers the constructor's state, 0.
+    #[test]
+    fn get_plot_action_state_0x006659e0_an_unset_action_answers_0() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(2)], None);
+        assert!(ok);
+        assert_eq!(stack, [I(0)]);
+    }
+
+    /// An id the list lacks answers 0 (`FindArmyInfoById` 0x006FCA50 null in 0x006FD020), a state stored for it or not.
+    #[test]
+    fn get_plot_action_state_0x006659e0_an_unknown_action_answers_0() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        w.plot_actions.states.insert(9, 4);
+        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9)], None);
+        assert!(ok);
+        assert_eq!(stack, [I(0)]);
+    }
+
+    /// A non-int fails the call (0xFFFFFD81 at 0x006659F8) and nothing is pushed.
+    #[test]
+    fn get_plot_action_state_0x006659e0_a_non_int_fails_and_pushes_nothing() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9), crate::Value::Float(1.0)], None);
+        assert!(!ok);
+        assert!(!stack.contains(&I(1)));
+        assert!(stack.len() <= 2);
+    }
+
+    /// The action list is plotactiondefines' ([`PLOT_ACTION_DEFINES`]): as the first plot-action command a script runs,
+    /// an action that table defines is found and its state answered.
+    #[test]
+    fn get_plot_action_state_0x006659e0_reads_the_loaded_table() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        w.plot_actions = PlotActions::default();
+        w.plot_actions.read_from_save(4, 3, 0, None);
+        let defines = Defines(vec![(Some(4), Some(2))]);
+        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(4)], Some(&defines));
+        assert!(ok);
+        assert_eq!(stack, [I(3)]);
+    }
+
     /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell whose getter (the table's slot
     /// +0x48, 0x006FDAA6 and 0x006FDABC) answers false.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
