@@ -247,13 +247,13 @@ impl paragon_core::Data for InstallData<'_> {
             .map(|clip| clip.length)
     }
 
-    /// Whether the clip plays on a loop: the clip node's flag in the creature's trees, `~flags & 1`
-    /// (`AnimBase::IsAnimationLooping` 0x00A5E940 to `ModelAnimationTree::IsLooping` 0x00813CA0). A clip the trees have no node
-    /// for answers false, as the exe's tree does; with no trees at all (no model loaded) the answer is none, so the caller
-    /// takes the Animations table's `Type` bit 0 (`GdaTables::AnimTypeHasFlag` 0x005CA610).
-    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> Option<bool> {
+    /// What the creature's trees say of the row's own clip (core's `animation::is_animation_looping` decides): none with no
+    /// trees at all (no model loaded); none inside where no tree has the row's own clip (`FindTreeNameForClip` 0x00A5E730
+    /// asks by the row's name, so a clip found only by its Replacement is none); else the node's `~flags & 1`.
+    fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> paragon_core::animation::ClipNodeLoops {
         let node = self.install.anim_clip_flags(appearance, gender, row)?;
-        Some(paragon_core::animation::trees::is_looping(node) == Some(true))
+        let own = self.install.anim_clip_exact(appearance, gender, row).is_some();
+        Some(paragon_core::animation::trees::is_looping(node.filter(|_| own)))
     }
 
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE` 0x00674C80:
@@ -324,7 +324,7 @@ impl paragon_core::Data for InstallData<'_> {
 
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
     /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
-    /// (`~flags & 1`, a clip it has no node for answering false); with no tree the animation table's Type bit decides.
+    /// (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping` decides from it.
     fn placeable_transition(&self, appearance: i32, from: i32, to: i32) -> Option<paragon_core::PlaceableTransition> {
         let (controller, tree) = crate::world::doors::controller_of(self.install, appearance)?;
         let animation = crate::world::doors::animation_of(self.install, &controller, from, to)?;
@@ -338,7 +338,7 @@ impl paragon_core::Data for InstallData<'_> {
             tree_loops: self
                 .install
                 .anim_clip_flags_in_tree(&tree, animation)
-                .map(|node| paragon_core::animation::trees::is_looping(node) == Some(true)),
+                .map(paragon_core::animation::trees::is_looping),
         })
     }
 

@@ -57,7 +57,7 @@ impl Functions<'_> {
             let transition = self
                 .data
                 .and_then(|d| d.placeable_transition(appearance, old, state).map(|t| (d, t)))
-                .map(|(d, t)| t.tree_loops.unwrap_or_else(|| anim_type_has_flag(d, t.animation, 1)));
+                .map(|(d, t)| crate::animation::is_animation_looping(d, t.animation, t.tree_loops));
             let Some(p) = self.world.get_mut(o) else { return };
             match transition {
                 Some(false) => _ = p.state.insert(PLACEABLE_TRANSITION, 1),
@@ -2232,7 +2232,7 @@ mod rules {
         fn placeable_transition(&self, appearance: i32, _: i32, to: i32) -> Option<crate::PlaceableTransition> {
             (appearance == 1 && to == 1).then_some(crate::PlaceableTransition {
                 animation: 20,
-                tree_loops: Some(false),
+                tree_loops: Some(Some(false)),
             })
         }
         fn use_points(&self, appearance: i32) -> Vec<Vec3> {
@@ -2557,15 +2557,16 @@ mod placeable_rule_tests {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column) {
                 (93, "RemoveWhenDead") => Some(i32::from(row == 5)),
-                (0, "Type") => Some(i32::from(row == 21)),
+                (0, "Type") => Some(i32::from(matches!(row, 21..=23))),
                 _ => None,
             }
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
             (table == 2 && column == "PerSpace" && row == 7).then_some(0.5)
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            // Only row 22 has an AnimName.
+            (table == 0 && column == "AnimName" && row == 22).then(|| "named".to_owned())
         }
         fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
             (appearance == 1 && (0..3).contains(&state)).then_some([1, 0, 0, 0, 0, 0, 0])
@@ -2578,12 +2579,22 @@ mod placeable_rule_tests {
             match (from, to) {
                 (0, 1) => Some(PlaceableTransition {
                     animation: 20,
-                    tree_loops: Some(false),
+                    tree_loops: Some(Some(false)),
                 }),
                 // No tree: the animation table's Type bit 0 decides (row 21 has it).
                 (1, 2) => Some(PlaceableTransition {
                     animation: 21,
                     tree_loops: None,
+                }),
+                // A tree with no node for the named row 22, whose Type has bit 0.
+                (2, 0) => Some(PlaceableTransition {
+                    animation: 22,
+                    tree_loops: Some(None),
+                }),
+                // A tree whose node loops, for row 23, which has no AnimName.
+                (2, 1) => Some(PlaceableTransition {
+                    animation: 23,
+                    tree_loops: Some(Some(true)),
                 }),
                 _ => None,
             }
@@ -2621,6 +2632,27 @@ mod placeable_rule_tests {
         call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(1)]);
         assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_STATE), Some(&1));
         assert!(!is_usable_now(w.get(p).unwrap()), "the transition [0][1] does not loop");
+    }
+
+    /// The transition's loop is `AnimBase::IsAnimationLooping` (0x00A5E940) over the placeable's tree: a clip the tree has no node
+    /// for takes the table's Type bit 0 (0x00A5E9AA), so the looping transition clears the byte (0x0074FA5B); a row with no
+    /// AnimName does not loop whatever its node says (0x00A5E966), so the byte is set (0x0074FA4D).
+    #[test]
+    fn set_placeable_state_0x0065ee60_asks_is_animation_looping_0x00a5e940_of_the_transition() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        let start = |w: &mut World| {
+            let o = w.get_mut(p).unwrap();
+            o.state.insert(PLACEABLE_STATE, 2);
+            o.state.insert(PLACEABLE_TRANSITION, 1);
+        };
+        start(&mut w);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(0)]);
+        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_TRANSITION), None);
+        start(&mut w);
+        w.get_mut(p).unwrap().state.remove(PLACEABLE_TRANSITION);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(1)]);
+        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_TRANSITION), Some(&1));
     }
 
     /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60) passes the instant flag clear (`PUSH 0x0` at 0x0065EEAC): the state the
@@ -2813,8 +2845,9 @@ mod placeable_rule_tests {
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            // Every animation row has a name, so a model's tree decides (`AnimBase::IsAnimationLooping` 0x00A5E966).
+            (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
         }
         fn string(&self, id: i32) -> Option<String> {
             Some(format!("s{id}"))
@@ -2843,7 +2876,7 @@ mod placeable_rule_tests {
             };
             Some(PlaceableTransition {
                 animation: 30,
-                tree_loops: Some(loops),
+                tree_loops: Some(Some(loops)),
             })
         }
     }

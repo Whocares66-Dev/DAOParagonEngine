@@ -49,13 +49,13 @@ pub(crate) fn human_spaces(world: &mut crate::World) -> crate::vm::functions::Fu
     f
 }
 
-/// A placeable's transition animation: its animation row, and whether the clip loops by its node in the placeable's own tree
-/// (`CCObject::IsAnimationLooping` 0x00695390), none where the placeable has no tree and the animation table's Type bit decides
-/// (`CCObject::IsAnimationLooping` 0x00695390).
+/// A placeable's transition animation: its animation row, and what the placeable's own tree says of its clip for
+/// `CCObject::IsAnimationLooping` (0x00695390, to `AnimBase::IsAnimationLooping` 0x00A5E940): none where the placeable has no
+/// tree, `Some(None)` where the tree has no node for the clip, else the node's flag ([`crate::animation::ClipNodeLoops`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlaceableTransition {
     pub animation: i32,
-    pub tree_loops: Option<bool>,
+    pub tree_loops: crate::animation::ClipNodeLoops,
 }
 
 pub trait Data {
@@ -144,11 +144,11 @@ pub trait Data {
     fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
         None
     }
-    /// Whether the clip an animation row plays in a creature's own tree loops by the clip node's own flag
-    /// (`AnimBase::IsAnimationLooping` 0x00A5E940 to `ModelAnimationTree::IsLooping` 0x00813CA0: `~flags & 1` of the node
-    /// `FindTreeNameForClip` finds); none where the host has no trees, or the clip is not in the creature's (the table's
-    /// `Type` bit 0 then decides).
-    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<bool> {
+    /// What a creature's model says of the row's own clip, for `AnimBase::IsAnimationLooping` (0x00A5E940,
+    /// [`crate::animation::is_animation_looping`]): none where the host has no trees (no model), `Some(None)` where no tree of
+    /// the creature's has the row's own clip (its Replacement is not followed), else the node's flag (`ModelAnimationTree::IsLooping`
+    /// 0x00813CA0: `~flags & 1` of the node `FindTreeNameForClip` 0x00A5E730 finds).
+    fn clip_loops(&self, _appearance: i32, _gender: i32, _row: i32) -> crate::animation::ClipNodeLoops {
         None
     }
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;

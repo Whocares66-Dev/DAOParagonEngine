@@ -48,6 +48,32 @@ pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: 
     }
 }
 
+/// The mask `AnimBase::IsAnimationLooping` (0x00A5E940) asks the Animations table's `Type` with (`GdaTables::AnimTypeHasFlag`,
+/// `PUSH 0x1` at 0x00A5E9A7 and 0x00A5E9C3): bit 0, the row loops.
+pub const ANIM_TYPE_LOOPS: i32 = 1;
+
+/// What an object's model says of the clip of an animation row, for [`is_animation_looping`]: `None` where the object has no
+/// model (`AnimBase` +0x18's +4 null, 0x00A5E947); `Some(None)` where none of its trees has the row's own clip
+/// (`FindTreeNameForClip` 0x00A5E730 null); `Some(Some(loops))` the clip node's flag in the first tree that has it
+/// (`IsAnimationNodeLooping`, the model's slot 0x78, to `ModelAnimationTree::IsLooping` 0x00813CA0: see
+/// [`trees::is_looping`]).
+pub type ClipNodeLoops = Option<Option<bool>>;
+
+/// `AnimBase::IsAnimationLooping` (0x00A5E940): whether the clip of an animation row loops. With no model, the Animations
+/// table's `Type` has [`ANIM_TYPE_LOOPS`] (`AnimTypeHasFlag` 0x005CA610, 0x00A5E9C6: false for row 0). With one, a row with
+/// no AnimName (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5E966) does not loop; else the clip node's own flag in
+/// the first tree that has the clip decides (0x00A5E998), and where no tree has it the table's bit again (0x00A5E9AA).
+pub fn is_animation_looping(data: &dyn crate::world::game::Data, row: i32, model: ClipNodeLoops) -> bool {
+    let type_loops = || crate::world::objects::placeables::anim_type_has_flag(data, row, ANIM_TYPE_LOOPS);
+    let Some(node) = model else {
+        return type_loops();
+    };
+    if rows::name_or_empty(data, row).is_empty() {
+        return false;
+    }
+    node.unwrap_or_else(type_loops)
+}
+
 /// `CCCreature::AnimationLength` (0x00694E50): the length in ms of the clip a creature plays for an animation row. 0 for a
 /// creature with no animation object (`animated` false: its +0x154 null, the test at 0x00694E56), whatever the row; else
 /// the object's [`get_node_length_by_id`] (the tail jump at 0x00694E5A) of the row, with its own node's length in seconds
@@ -204,6 +230,144 @@ mod tests {
     const CLIP_SECONDS: f32 = 2.2679;
     /// Fixture: `CLIP_SECONDS` in whole milliseconds.
     const CLIP_MS: i32 = 2267;
+
+    /// Fixture: an Animations table (worksheet 0) of rows with a Type and, where given, an AnimName; and the model's answer
+    /// for a creature's clip.
+    struct AnimRows {
+        rows: &'static [(i32, i32, Option<&'static str>)],
+        model: ClipNodeLoops,
+    }
+
+    impl crate::world::game::Data for AnimRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column) {
+                (0, "Type") => self.rows.iter().find(|r| r.0 == row).map(|r| r.1),
+                // The swings' table: a reader that took it first would see a loop here.
+                (104, "Type") => Some(ANIM_TYPE_LOOPS),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 0 && column == "AnimName")
+                .then(|| self.rows.iter().find(|r| r.0 == row).and_then(|r| r.2))
+                .flatten()
+                .map(str::to_owned)
+        }
+        fn clip_loops(&self, _: i32, _: i32, _: i32) -> ClipNodeLoops {
+            self.model
+        }
+    }
+
+    /// Fixture: a named row of Type 1, a loop.
+    const LOOP_ROW: i32 = 5;
+    /// Fixture: a named row of Type 4096, no loop.
+    const ONCE_ROW: i32 = 6;
+    /// Fixture: a named row of Type 4097, a loop.
+    const HIGH_LOOP_ROW: i32 = 7;
+    /// Fixture: a row of Type 1 with no AnimName.
+    const UNNAMED_LOOP_ROW: i32 = 8;
+    /// Fixture: a row the table lacks.
+    const MISSING_ROW: i32 = 9;
+    /// Fixture: the rows above, and row 0 of Type 1.
+    const TABLE: &[(i32, i32, Option<&str>)] = &[
+        (0, 1, Some("zero")),
+        (LOOP_ROW, 1, Some("loop")),
+        (ONCE_ROW, 4096, Some("once")),
+        (HIGH_LOOP_ROW, 4097, Some("high")),
+        (UNNAMED_LOOP_ROW, 1, None),
+    ];
+
+    fn rows(model: ClipNodeLoops) -> AnimRows {
+        AnimRows { rows: TABLE, model }
+    }
+
+    /// 0x00A5E947 `JZ 0x00A5E9BF`: with no model the answer is `AnimTypeHasFlag(row, 1)` (0x00A5E9C6), the Type's bit 0
+    /// alone; the AnimName is not asked, so an unnamed row of Type 1 loops.
+    #[test]
+    fn is_animation_looping_0x00a5e940_with_no_model_takes_the_type_bit() {
+        let d = rows(None);
+        assert!(is_animation_looping(&d, LOOP_ROW, None));
+        assert!(!is_animation_looping(&d, ONCE_ROW, None));
+        assert!(is_animation_looping(&d, HIGH_LOOP_ROW, None));
+        assert!(is_animation_looping(&d, UNNAMED_LOOP_ROW, None));
+    }
+
+    /// `AnimTypeHasFlag` 0x005CA616 `JBE`: row 0 never loops, though its Type has bit 0.
+    #[test]
+    fn is_animation_looping_0x00a5e940_row_0_never_loops_with_no_model() {
+        assert!(!is_animation_looping(&rows(None), 0, None));
+    }
+
+    /// `AnimTypeHasFlag` 0x005CA63E: a row the table lacks has no Type, and does not loop.
+    #[test]
+    fn is_animation_looping_0x00a5e940_a_missing_row_does_not_loop_with_no_model() {
+        assert!(!is_animation_looping(&rows(None), MISSING_ROW, None));
+    }
+
+    /// 0x00A5E966 `JZ 0x00A5E9E2`: with a model, a row with no AnimName does not loop, whatever its Type and its node.
+    #[test]
+    fn is_animation_looping_0x00a5e940_with_a_model_a_row_with_no_name_does_not_loop() {
+        let d = rows(None);
+        assert!(!is_animation_looping(&d, UNNAMED_LOOP_ROW, Some(Some(true))));
+        assert!(!is_animation_looping(&d, UNNAMED_LOOP_ROW, Some(None)));
+        assert!(!is_animation_looping(&d, MISSING_ROW, Some(Some(true))));
+    }
+
+    /// 0x00A5E998 then `SETNZ` at 0x00A5E99F: a tree that has the clip decides by its node's flag
+    /// (`ModelAnimationTree::IsLooping` 0x00813CA0), over the table's bit either way.
+    #[test]
+    fn is_animation_looping_0x00a5e940_the_clips_node_decides_over_the_table() {
+        let d = rows(None);
+        let once = trees::is_looping(Some(trees::NODE_PLAYS_ONCE));
+        let looping = trees::is_looping(Some(0));
+        assert!(!is_animation_looping(&d, LOOP_ROW, Some(once)));
+        assert!(is_animation_looping(&d, ONCE_ROW, Some(looping)));
+        assert!(is_animation_looping(&d, LOOP_ROW, Some(looping)));
+        assert!(!is_animation_looping(&d, ONCE_ROW, Some(once)));
+    }
+
+    /// 0x00A5E98D `JZ 0x00A5E9A7`: where no tree has the clip (`FindTreeNameForClip` 0x00A5E730 null) the table's bit 0
+    /// decides (0x00A5E9AA), not false.
+    #[test]
+    fn is_animation_looping_0x00a5e940_no_tree_with_the_clip_takes_the_type_bit() {
+        let d = rows(None);
+        assert!(is_animation_looping(&d, LOOP_ROW, Some(None)));
+        assert!(is_animation_looping(&d, HIGH_LOOP_ROW, Some(None)));
+        assert!(!is_animation_looping(&d, ONCE_ROW, Some(None)));
+    }
+
+    /// 0x00A5E983: the tree is looked for by the row's own name, so a row whose own clip no tree has is `Some(None)` and takes
+    /// its own Type bit; the bit is the Animations table's (worksheet 0, `CRules::GetInt(0, ..)` 0x005CA637), not table 104's.
+    #[test]
+    fn is_animation_looping_0x00a5e940_reads_the_rows_own_type_in_the_animations_table() {
+        let d = rows(None);
+        assert!(!is_animation_looping(&d, ONCE_ROW, Some(None)));
+        assert!(!is_animation_looping(&d, ONCE_ROW, None));
+    }
+
+    /// `CCObject::IsAnimationLooping` 0x00695390 over a creature: the host's model answer goes through this rule. A clip no
+    /// tree has falls to the row's Type bit; a node decides over it; no model takes the bit.
+    #[test]
+    fn cc_object_is_animation_looping_0x00695390_asks_is_animation_looping_0x00a5e940() {
+        let loops = |model: ClipNodeLoops, row: i32| {
+            let mut world = crate::World::default();
+            let c = world.add(crate::ObjectType::Creature, "c", "", 0, crate::math::Vec3::ZERO);
+            let d = rows(model);
+            let mut f = crate::Functions::new(&mut world);
+            f.data = Some(&d);
+            f.animation_loops(c, row)
+        };
+        assert!(loops(Some(None), LOOP_ROW));
+        assert!(!loops(Some(None), ONCE_ROW));
+        assert!(!loops(Some(Some(false)), LOOP_ROW));
+        assert!(loops(Some(Some(true)), ONCE_ROW));
+        assert!(!loops(Some(Some(true)), UNNAMED_LOOP_ROW));
+        assert!(loops(None, UNNAMED_LOOP_ROW));
+        assert!(!loops(None, 0));
+    }
 
     /// `AnimBase::GetAnimationTime` 0x00A5F1E0: the time played in whole milliseconds, truncated (0x00A5F21A, 0x008E34F0); 0
     /// for no clip playing (0x00A5F9B5).

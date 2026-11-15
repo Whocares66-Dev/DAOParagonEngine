@@ -1702,22 +1702,22 @@ impl crate::world::game::Data for NodeFlag {
     fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
         None
     }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
+    fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+        // The row has a name, so with a model the tree decides (0x00A5E966).
+        (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
     }
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
         KnockdownRows.animation_length(appearance, gender, row)
     }
-    fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
-        self.0
+    fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+        self.0.map(Some)
     }
 }
 
 #[test]
 fn a_clip_that_plays_once_lengthens_a_temporary_effect_and_a_looping_one_does_not() {
-    // AnimBase::IsAnimationLooping 0x00A5E940 answers by the clip node's own flag (flag 1: plays once; a clip the tree has
-    // no node for loops not), and only with no tree does the Animations table's Type bit 0 decide (the knockdown's Type
-    // is 4096, no loop). The apply lengthens a TEMPORARY effect by its clip unless the clip loops (0x007A1244).
+    // AnimBase::IsAnimationLooping 0x00A5E940 answers by the clip node's own flag (flag 1: plays once), and with no model the
+    // Animations table's Type bit 0 decides (the knockdown's Type is 4096, no loop). The apply lengthens a TEMPORARY effect by its clip unless the clip loops (0x007A1244).
     let ends_after = |loops: Option<bool>| {
         let mut world = World::default();
         let keeper = creature(&mut world, "keeper");
@@ -5111,14 +5111,14 @@ fn a_temporary_effect_is_lengthened_by_its_clip_unless_the_clips_own_node_loops(
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 0 && column == "AnimName").then(|| format!("anim{row}"))
         }
         fn animation_length(&self, a: i32, g: i32, row: i32) -> Option<f32> {
             OverwhelmRows.animation_length(a, g, row)
         }
-        fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
-            Some(true)
+        fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+            Some(Some(true))
         }
     }
     let mut world = World::default();

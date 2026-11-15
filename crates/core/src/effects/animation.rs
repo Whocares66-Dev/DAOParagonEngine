@@ -333,22 +333,16 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
 }
 
 impl Functions<'_> {
-    /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the clip node's own
-    /// flag in the creature's tree where the host can say (`AnimBase::IsAnimationLooping`), else the table's `Type` bit 0
-    /// (anim_combat's, then anim_base's: the exe's no-tree and clip-not-in-the-tree fallback, `AnimTypeHasFlag(row, 1)`).
+    /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
+    /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
+    /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
     pub fn animation_loops(&self, creature: u32, row: i32) -> bool {
-        const ANIM_BASE: i32 = 0;
-        const ANIM_COMBAT: i32 = 104;
         let Some(data) = self.data else { return false };
-        let node = self.world.get(creature).and_then(|o| {
+        let model = self.world.get(creature).and_then(|o| {
             let gender = o.state.get("gender").copied().unwrap_or(1);
             data.clip_loops(o.appearance, gender, row)
         });
-        node.unwrap_or_else(|| {
-            data.m2da_int(ANIM_COMBAT, "Type", row, "")
-                .or_else(|| data.m2da_int(ANIM_BASE, "Type", row, ""))
-                .is_some_and(|t| t & 1 != 0)
-        })
+        crate::animation::is_animation_looping(data, row, model)
     }
 
     /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
@@ -795,11 +789,12 @@ mod tests {
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::commands::animation::TABLE_ANIMATIONS && column == "AnimName")
+                .then(|| format!("anim{row}"))
         }
-        fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
-            self.tree
+        fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
+            self.tree.map(Some)
         }
     }
 
