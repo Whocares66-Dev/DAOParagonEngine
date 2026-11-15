@@ -606,6 +606,77 @@ mod tests {
         assert!(world.placed.contains(&hero), "the app moves the drawn hero to it");
     }
 
+    /// The light loading's kind (`GameModeLoading::UpdateLightLoading` 0x006C8420, the routine of kind 5).
+    const LIGHT_LOADING: i32 = crate::interface::mode_effects::LoadKind::LightLoading as i32;
+    /// The area load steps' kind, which the light loading's last step sets (0x006C8689).
+    const AREA_LOAD_STEPS: i32 = crate::interface::mode_effects::LoadKind::AreaLoadSteps as i32;
+
+    /// `UpdateLightLoading` (0x006C8420) step 0xD: `PlaceParty` (CALL 0x006C8647) puts the controlled creature at the arrival
+    /// point itself, facing the arrival's way.
+    #[test]
+    fn update_light_loading_0x006c8420_places_the_controlled_creature_at_the_arrival() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world.get_mut(hero).unwrap().area = area;
+        world.begin_loading(LIGHT_LOADING);
+        let arrival = Arrival {
+            at: Vec3::new(4.0, 6.0, 1.0),
+            right: Vec3::new(0.0, -1.0, 0.0),
+            ahead: Vec3::new(1.0, 0.0, 0.0),
+            facing: 90.0,
+        };
+        place_party(&mut world, arrival, |_, _, spot| Some(spot));
+        let o = world.get(hero).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 6.0, 1.0)));
+        assert!((o.facing() - 90.0).abs() < 1e-3, "{}", o.facing());
+    }
+
+    /// `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (+0x14B := 1 at 0x006C8650): entered, the
+    /// loading mode runs no LOD update (its enter clears the gate, 0x006C5953); once the party is placed it does.
+    #[test]
+    fn update_light_loading_0x006c8420_sets_the_lod_gate_after_the_party_is_placed() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world.get_mut(hero).unwrap().area = area;
+        world.begin_loading(LIGHT_LOADING);
+        assert!(!world.should_update_lod(false));
+        place_party(&mut world, arrival(), |_, _, spot| Some(spot));
+        world.set_loading_lod();
+        assert!(world.should_update_lod(false));
+    }
+
+    /// `UpdateLightLoading` step 0xE: the kind becomes 6, the area load steps (SetLoadKind through slot 0x38, 0x006C868D), whose
+    /// case begins the fade; with no loading mode there is no load whose kind it sets.
+    #[test]
+    fn update_light_loading_0x006c8420_ends_in_the_area_load_steps() {
+        let mut world = World::default();
+        world.begin_loading(LIGHT_LOADING);
+        assert_eq!(world.interface.loading_kind, LIGHT_LOADING);
+        assert!(world.begin_area_load_steps(), "BeginFade of kind 6");
+        assert_eq!(world.interface.loading_kind, AREA_LOAD_STEPS);
+        let mut idle = World::default();
+        let before = idle.interface.loading_kind;
+        assert!(!idle.begin_area_load_steps());
+        assert_eq!(idle.interface.loading_kind, before);
+    }
+
+    /// The light loading's kind (5) shows the world map as its load screen, as SetLoadKind's case for 5 calls
+    /// `UseWorldMapAsScreen` (0x006C64AC), the same as the area transition's kind 7 (0x006C64CF) that the host begins with; kind 6
+    /// leaves the screen as it was.
+    #[test]
+    fn update_light_loading_0x006c8420_uses_the_world_map_as_the_screen() {
+        let transition = crate::interface::mode_effects::LoadKind::AreaTransition as i32;
+        for kind in [LIGHT_LOADING, transition] {
+            let mut world = World::default();
+            world.begin_loading(kind);
+            assert!(world.interface.loading_world_map_asked, "kind {kind}");
+            world.begin_area_load_steps();
+            assert!(world.interface.loading_world_map_asked, "kind 6 keeps the screen");
+        }
+    }
+
     /// The tests' tables: the post-campaign entry table's cells by (table, column hash, row).
     #[derive(Default)]
     struct Cells(std::collections::HashMap<(i32, u32, i32), String>);
