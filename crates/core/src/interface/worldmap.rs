@@ -832,8 +832,13 @@ impl Functions<'_> {
                 }
             }
             // SetWorldMapPrimary 0x00664F50 (ForScript_SetWorldMapPrimary 0x00700D80) and SetWorldMapSecondary 0x00664F90 (ForScript_SetWorldMapSecondary 0x00700DB0, which takes -1 as none): the map by id (null when it is not a map), then the pins' refresh (0x00700A90).
+            // A failed pop fails the script (-639). With no module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at
+            // 0x00664F7A and 0x00664FBA): the object is popped and nothing is set or refreshed.
             SET_WORLD_MAP_PRIMARY | SET_WORLD_MAP_SECONDARY => {
                 let map = m.pop_object()?;
+                if self.world.get(self.world.module()).is_none() {
+                    return Ok(true);
+                }
                 let wm = &mut self.world.interface.world_map;
                 let map = if wm.maps.contains_key(&map) {
                     map
@@ -1729,6 +1734,102 @@ mod tests {
             vec![Value::Int(9), Value::Object(lothering), Value::Object(lothering)],
         )
         .unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
+    }
+
+    /// Runs `SetWorldMapPrimary` over `cells`, given bottom first (the last is the one popped), and gives the stack the
+    /// script leaves, or its error.
+    fn set_primary(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_PRIMARY,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x00664F50: a cell that is no object fails the script (-639 at 0x00664F64) and the primary map is not touched.
+    #[test]
+    fn set_world_map_primary_0x00664f50_fails_on_a_cell_that_is_no_object() {
+        let (mut w, map, ..) = world();
+        w.interface.world_map.primary = map;
+        for cell in [Value::Int(map as i32), Value::String("wm_wow".into())] {
+            assert!(set_primary(&mut w, vec![cell.clone()]).is_err(), "{cell:?}");
+            assert_eq!(w.interface.world_map.primary, map, "{cell:?}");
+        }
+    }
+
+    /// 0x00664F50 → 0x00700D80: with a module a map becomes the primary (+0x68); the secondary is not touched.
+    #[test]
+    fn set_world_map_primary_0x00664f50_sets_a_map_as_the_primary() {
+        let (mut w, map, _, _, other, _) = two_maps();
+        w.interface.world_map.secondary = other;
+        assert!(set_primary(&mut w, vec![Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.primary, map);
+        assert_eq!(w.interface.world_map.secondary, other);
+        assert!(set_primary(&mut w, vec![Value::Object(other)]).is_ok());
+        assert_eq!(w.interface.world_map.primary, other);
+    }
+
+    /// 0x00700D80: an id that is no map (a pin, the module, none) makes GetMapObjectById 0x005D5A00 give null, and the setter
+    /// takes it untested: the primary is cleared.
+    #[test]
+    fn set_world_map_primary_0x00664f50_clears_the_primary_for_an_id_that_is_no_map() {
+        let (mut w, map, camp, ..) = world();
+        for id in [camp, w.module(), OBJECT_INVALID] {
+            w.interface.world_map.primary = map;
+            assert!(set_primary(&mut w, vec![Value::Object(id)]).is_ok(), "{id}");
+            assert_eq!(w.interface.world_map.primary, OBJECT_INVALID, "{id}");
+        }
+    }
+
+    /// 0x00700D80 → RefreshPlayerPins 0x00700A90 (0x00700DA5): on the new primary, the pin whose area is the current area's
+    /// tag becomes the player's pin.
+    #[test]
+    fn set_world_map_primary_0x00664f50_refreshes_the_player_pins() {
+        let (mut w, map, camp, lothering) = world();
+        let area = w.add(
+            ObjectType::Area,
+            "lot100ar_lothering",
+            "lot100ar_lothering",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        assert!(set_primary(&mut w, vec![Value::Object(map)]).is_ok());
+        assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    /// 0x00664F50: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x00664F7A): the object is popped, the command
+    /// succeeds, and neither the primary nor the player pins change.
+    #[test]
+    fn set_world_map_primary_0x00664f50_does_nothing_without_a_module() {
+        let (mut w, map, camp, _, other, _) = two_maps();
+        w.interface.world_map.primary = other;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        let module = w.module();
+        w.destroy(module);
+        let stack = set_primary(&mut w, vec![Value::Object(map)]).expect("no module is no error");
+        assert!(stack.is_empty(), "the object is popped");
+        assert_eq!(w.interface.world_map.primary, other);
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
+        // An id that is no map does not clear it either.
+        assert!(set_primary(&mut w, vec![Value::Object(OBJECT_INVALID)]).is_ok());
+        assert_eq!(w.interface.world_map.primary, other);
+    }
+
+    /// 0x00664F50: success returns 0 (0x00664F87) with nothing pushed: what lay under the object is all that is left.
+    #[test]
+    fn set_world_map_primary_0x00664f50_pushes_nothing() {
+        let (mut w, map, ..) = world();
+        let stack = set_primary(&mut w, vec![Value::Int(9), Value::Object(map)]).unwrap();
         assert_eq!(stack, [Value::Int(9)]);
     }
 
