@@ -2205,15 +2205,73 @@ mod orientation_tests {
         assert_eq!(w.get(area).unwrap().orientation, before);
     }
 
-    /// `SetOrientation` (0x00655340): an area is found by `GetGameObjectById` but its slot 0x18 answers null (0x006553AD), so
-    /// nothing is stored: its orientation stays as it was.
+    /// `SetOrientation` (0x00655340): an area, the module and the party are found by `GetGameObjectById` but their slot 0x18
+    /// answers null (0x006553AD), so nothing is stored: the vector each holds stays.
     #[test]
-    fn set_orientation_0x00655340_leaves_an_area_alone() {
+    fn set_orientation_0x00655340_leaves_an_area_the_module_and_the_party_alone() {
         let (mut w, area) = world();
+        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
         let before = Vec3::new(0.0, 1.0, 0.0);
-        w.get_mut(area).unwrap().orientation = before;
-        call_with_vector(&mut w, area, SET_ORIENTATION, Vec3::new(3.0, 0.0, 0.0));
-        assert_eq!(w.get(area).unwrap().orientation, before);
+        for o in [area, w.module(), party] {
+            w.get_mut(o).unwrap().orientation = before;
+            call_with_vector(&mut w, o, SET_ORIENTATION, Vec3::new(3.0, 0.0, 0.0));
+            assert_eq!(w.get(o).unwrap().orientation, before, "{o}");
+        }
+    }
+
+    /// `SetOrientation` (0x00655340): an id that finds nothing (0x006553A0) stores nothing and the command still succeeds
+    /// (0x006553F1): the script runs on and the caller's own vector is as it was.
+    #[test]
+    fn set_orientation_0x00655340_of_no_object_does_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let before = Vec3::new(0.0, 1.0, 0.0);
+        w.get_mut(c).unwrap().orientation = before;
+        let cells = [
+            Value::Object(crate::OBJECT_INVALID),
+            Value::Float(0.0),
+            Value::Float(0.0),
+            Value::Float(3.0),
+        ];
+        let left = call_counted(&mut w, c, SET_ORIENTATION, &cells, 2);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(w.get(c).unwrap().orientation, before);
+    }
+
+    /// `SetOrientation` (0x00655340): the object popped first (0x00655363), then the vector (0x00655383), and nothing
+    /// pushed: the cell under the arguments is all that stays, and the vector's cells are x, y, z in the order pushed.
+    #[test]
+    fn set_orientation_0x00655340_pops_an_object_and_a_vector_and_pushes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let under = Value::Int(7);
+        // The cells from the top down: the object, then z, y, x.
+        let cells = [
+            Value::Object(c),
+            Value::Float(0.0),
+            Value::Float(4.0),
+            Value::Float(3.0),
+            under.clone(),
+        ];
+        let left = call_counted(&mut w, c, SET_ORIENTATION, &cells, 2);
+        assert_eq!(left, [under]);
+        assert!(near(w.get(c).unwrap().orientation, Vec3::new(0.6, 0.8, 0.0)));
+    }
+
+    /// `SetOrientation` (0x00655340) stores `Vector3::Normalized`'s answer (0x00451A30, called at 0x006553D5): a vector of
+    /// squared length 1e-6 or less, the zero vector too, is (1, 0, 0) whatever its direction; a longer one keeps its
+    /// direction at length 1.
+    #[test]
+    fn set_orientation_0x00655340_stores_a_tiny_vector_as_east() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for tiny in [Vec3::ZERO, Vec3::new(0.0, 5e-4, 0.0), Vec3::new(0.0, 0.0, -5e-4)] {
+            w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+            call_with_vector(&mut w, c, SET_ORIENTATION, tiny);
+            assert_eq!(w.get(c).unwrap().orientation, Vec3::new(1.0, 0.0, 0.0), "{tiny:?}");
+        }
+        call_with_vector(&mut w, c, SET_ORIENTATION, Vec3::new(0.0, 2e-3, 0.0));
+        assert!(near(w.get(c).unwrap().orientation, Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// `GetOrientation` (0x00655290): an object's +0x130 pushed as stored (0x00655307), a short or tilted vector not
