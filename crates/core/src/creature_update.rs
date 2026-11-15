@@ -84,9 +84,10 @@ pub const IS_SUMMONED_CREATURE: &str = "is_summoned_creature";
 pub const SUMMONED_CREATURE_ID: &str = "summoned_creature_id";
 
 /// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL at
-/// 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block.
+/// 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block
+/// ([`client_update_combatant_block`]).
 pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
-    if updates_combatant(world, id) {
+    if client_update_combatant_block(world, id) {
         refresh_pool_member_state(world, data, id);
     }
 }
@@ -155,8 +156,18 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
 }
 
 /// Whether the update gets into the `Combatant` (+0xBD4) = 0 block, where perception is.
+#[cfg(test)]
 pub(crate) fn updates_combatant(world: &World, id: u32) -> bool {
     updates(world, id) && state(world, id, "combatant") == 0
+}
+
+/// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into its
+/// `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes, the
+/// cooldowns, the quickbar, the selection ring, the pool member's state and the hand items' stealth. That is the creature's
+/// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::party::client_listed`]), not
+/// `CCCreature::Update`'s, so none of [`updates`]' tests (the AI level list, active, the slice's budget, a hold) applies.
+pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
+    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature) && state(world, id, "combatant") == 0
 }
 
 fn state(world: &World, id: u32, key: &str) -> i32 {
@@ -550,10 +561,10 @@ pub fn ambient_idle_row(
 }
 
 /// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
-/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute): see
-/// [`crate::effects::refresh_hand_item_stealth`].
+/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute, [`client_update_combatant_block`]):
+/// see [`crate::effects::refresh_hand_item_stealth`].
 pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
-    if updates_combatant(world, id) {
+    if client_update_combatant_block(world, id) {
         crate::effects::refresh_hand_item_stealth(&mut crate::vm::functions::Functions::new(world), id);
     }
 }
@@ -573,6 +584,51 @@ mod tests {
         let area = w.get(hero).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         (w, c)
+    }
+
+    /// `CCCreature::RefreshIsInParty` (0x006BD4D0): past the throttle, its last block (0x006BD600) tests the Combatant field
+    /// alone, so a creature `CCCreature::Update` does not run (inactive, in no AI level list, skipped by the slice's budget)
+    /// still has its pool state refreshed (CALL 0x006BD6DC, the dirty byte +0xC3D cleared) and its hand items' stealth
+    /// (CALL 0x006BD6E3, the dirty byte +0x7F8 cleared).
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_member_block_tests_combatant_alone() {
+        let mut w = World::default();
+        let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
+        w.get_mut(far).unwrap().active = false;
+        assert!(!updates(&w, far), "CCCreature::Update would not run it");
+        assert!(client_update_combatant_block(&w, far));
+        let o = w.get_mut(far).unwrap();
+        o.creature.timers.effects_dirty = true;
+        o.creature.timers.stealth_dirty = true;
+        refresh_pool_member_state_in_update(&mut w, None, far);
+        refresh_hand_item_stealth(&mut w, far);
+        let t = &w.get(far).unwrap().creature.timers;
+        assert!(!t.effects_dirty, "RefreshPoolMemberState ran (0x006BBCE6)");
+        assert!(!t.stealth_dirty, "RefreshHandItemStealth ran");
+    }
+
+    /// 0x006BD600 `JNZ 0x006BD6E8`: a creature whose Combatant (+0xBD4) is set skips the block; both dirty bytes stay set.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_a_combatant_skips_the_member_block() {
+        let (mut w, c) = setup();
+        let o = w.get_mut(c).unwrap();
+        o.state.insert("combatant", 1);
+        o.creature.timers.effects_dirty = true;
+        o.creature.timers.stealth_dirty = true;
+        assert!(!client_update_combatant_block(&w, c));
+        refresh_pool_member_state_in_update(&mut w, None, c);
+        refresh_hand_item_stealth(&mut w, c);
+        let t = &w.get(c).unwrap().creature.timers;
+        assert!(t.effects_dirty && t.stealth_dirty);
+    }
+
+    /// The block is a `CCCreature`'s: an object that is no creature, or none, does not get into it.
+    #[test]
+    fn refresh_is_in_party_0x006bd4d0_member_block_is_a_creatures() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        assert!(!client_update_combatant_block(&w, p));
+        assert!(!client_update_combatant_block(&w, crate::OBJECT_INVALID));
     }
 
     /// A world for `RefreshPoolMemberState` (0x006BBCB0): the hero, in the pool and controlled, with a quickbar, its

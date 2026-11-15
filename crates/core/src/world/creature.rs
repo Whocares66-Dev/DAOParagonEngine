@@ -4315,6 +4315,62 @@ mod creature_tests {
         }
     }
 
+    /// RefreshIsInParty 0x006BD4D0 at 0x006BD5B0-0x006BD5BD: `FLD 0.7; FCOMPP; TEST AH, 0x41; JNZ off`, so on only for
+    /// 0.7 > darkness: a NaN darkness (unordered, C0 and C3 set) is off, as exactly 0.7 is.
+    #[test]
+    fn refresh_is_in_party_0x006bd5ba_a_nan_darkness_is_not_shown() {
+        use crate::room_rules::DARK_SEEN_BEFORE;
+        let mut w = World::default();
+        let c = creature(&mut w);
+        set_shown_in_room(&mut w, c, true);
+        refresh_shown_in_room(&mut w, c, Some(f32::NAN));
+        assert!(!shown_in_room(&w, c));
+        refresh_shown_in_room(&mut w, c, Some(0.69));
+        assert!(shown_in_room(&w, c));
+        refresh_shown_in_room(&mut w, c, Some(DARK_SEEN_BEFORE));
+        assert!(!shown_in_room(&w, c));
+    }
+
+    /// RefreshIsInParty 0x006BD598 `JZ 0x006BD5D2`: with +0x23D clear the flag is not made at all, left on or off as it
+    /// stands, whatever the room's darkness, and nothing wakes.
+    #[test]
+    fn refresh_is_in_party_0x006bd598_without_automatic_showing_leaves_the_flag() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().shown_automatic = false;
+        for darkness in [Some(0.0), Some(1.0), None] {
+            assert!(!refresh_shown_in_room(&mut w, c, darkness));
+            assert!(!shown_in_room(&w, c), "left off, darkness {darkness:?}");
+        }
+        set_shown_in_room(&mut w, c, true);
+        for darkness in [Some(1.0), None, Some(0.0)] {
+            assert!(!refresh_shown_in_room(&mut w, c, darkness));
+            assert!(shown_in_room(&w, c), "left on, darkness {darkness:?}");
+        }
+    }
+
+    /// RefreshIsInParty 0x006BD5A1 `JZ 0x006BD5C3`: with +0x23D set and no room (+0x41C null) the flag is turned off.
+    #[test]
+    fn refresh_is_in_party_0x006bd5a1_no_room_turns_the_flag_off() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        set_shown_in_room(&mut w, c, true);
+        assert!(!refresh_shown_in_room(&mut w, c, None));
+        assert!(!shown_in_room(&w, c));
+    }
+
+    /// RefreshIsInParty 0x006BD5D0 through slot 0x134 (`SetShownInRoom` 0x006A0EA0): the refresh answers a turn to on, for the
+    /// host to wake the throttle, once; on again, or off, wakes nothing.
+    #[test]
+    fn refresh_is_in_party_0x006bd5d0_wakes_the_throttle_only_on_a_turn_on() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        assert!(refresh_shown_in_room(&mut w, c, Some(0.0)));
+        assert!(!refresh_shown_in_room(&mut w, c, Some(0.5)));
+        assert!(!refresh_shown_in_room(&mut w, c, Some(1.0)));
+        assert!(refresh_shown_in_room(&mut w, c, Some(0.25)));
+    }
+
     /// `CCCreature::SetAnimationPaused` (0x0069F590) pausing (a nonzero byte, the JZ at 0x0069F5AA not taken) disables the
     /// creature's look-at (`LookAt::Disable` 0x006C9E60 at 0x0069F5AC) and does not enable it.
     #[test]
