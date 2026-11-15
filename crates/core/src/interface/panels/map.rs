@@ -60,6 +60,33 @@ pub fn plot_pin_area(world: &crate::World) -> Option<u32> {
     Some(crate::controlled_area(world))
 }
 
+/// `Journal::RebuildPlotDestinations` (0x006F20E0): the plot destination pins, each an object id with its tag's tooltip and
+/// active mark. Nothing with the PlotAssist option off (`g_ClientOptions + 0xA8`, 0x006F2153) or without a player
+/// ([`plot_pin_area`], 0x006F219E). Else the journal's destination map in its key order, each tag's tooltip and mark by
+/// [`destination_tip`] against the active plot's name (`GetActivePlotName` 0x006EB4C0, the journal's marked quest), then
+/// every object with the tag in the tag index's order (`ForScript_GetObjectByTag` from 0 until -1, 0x006F23F5) that is in
+/// the controlled creature's area (+0x254, 0x006F2453) and active (+0x70 slot 0x6C, 0x006F2449), of whatever kind.
+pub fn rebuild_plot_destinations(
+    w: &World,
+    plot_assist: bool,
+    root: &dyn Fn(&str) -> (u32, String),
+    text: &dyn Fn(u32) -> String,
+) -> Vec<(u32, String, bool)> {
+    let Some(area) = plot_pin_area(w).filter(|_| plot_assist) else {
+        return Vec::new();
+    };
+    let mut pins = Vec::new();
+    for (tag, guids) in &w.interface.plot_destinations {
+        let (tooltip, active) = destination_tip(guids, &w.journal.marked, root, text);
+        for id in w.tagged(tag) {
+            if w.get(id).is_some_and(|o| o.area == area && o.is_active()) {
+                pins.push((id, tooltip.clone(), active));
+            }
+        }
+    }
+    pins
+}
+
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
 pub const MINIMAP_RADIUS: f32 = 73.0;
 
@@ -1184,6 +1211,103 @@ mod tests {
             (text(u32::MAX), true)
         );
         assert!(!destination_tip(&guids(&["quest"]), "", &root, &text).1);
+    }
+
+    use super::rebuild_plot_destinations;
+    use crate::ObjectType;
+    use crate::math::Vec3;
+
+    /// A world whose hero (the controlled creature) stands in an area, and the journal's active plot "quest".
+    fn plot_world() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.journal.marked = "quest".to_owned();
+        (w, area)
+    }
+
+    fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {
+        rebuild_plot_destinations(w, plot_assist, &root, &text)
+    }
+
+    /// 0x006F2153: with the PlotAssist option off there are no destination pins.
+    #[test]
+    fn rebuild_plot_destinations_is_empty_with_plot_assist_off() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), true)]);
+        assert!(rebuild(&w, false).is_empty());
+    }
+
+    /// 0x006F219E: without a player there are no destination pins.
+    #[test]
+    fn rebuild_plot_destinations_is_empty_without_a_player() {
+        let (mut w, area) = plot_world();
+        w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
+        assert!(rebuild(&w, true).is_empty());
+    }
+
+    /// 0x006F2453: an object is pinned only in the controlled creature's area; one with the tag elsewhere is not.
+    #[test]
+    fn rebuild_plot_destinations_pins_only_the_controlled_area() {
+        let (mut w, area) = plot_world();
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let here = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "door", "door", elsewhere, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        assert_eq!(rebuild(&w, true), [(here, "t2".to_owned(), true)]);
+    }
+
+    /// 0x006F2449: an inactive object with the tag gets no pin.
+    #[test]
+    fn rebuild_plot_destinations_skips_an_inactive_object() {
+        let (mut w, area) = plot_world();
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"]))];
+        w.get_mut(door).unwrap().active = false;
+        assert!(rebuild(&w, true).is_empty());
+    }
+
+    /// 0x006F2482: every pinned object of a tag carries that tag's tooltip and mark; a tag no GUID of which is the active
+    /// plot's root keeps the first GUID's name, unmarked.
+    #[test]
+    fn rebuild_plot_destinations_gives_each_pin_its_tags_tooltip_and_mark() {
+        let (mut w, area) = plot_world();
+        let a = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "door", "door", area, Vec3::ZERO);
+        let c = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![
+            ("chest".into(), guids(&["other"])),
+            ("door".into(), guids(&["other", "sub"])),
+        ];
+        assert_eq!(
+            rebuild(&w, true),
+            [
+                (c, "t4".to_owned(), false),
+                // The tag index's order (`World::tagged`): the last registered first.
+                (b, "t2".to_owned(), true),
+                (a, "t2".to_owned(), true),
+            ]
+        );
+    }
+
+    /// 0x006F24E1: the tags are walked in the map's order, each tag's objects in the tag index's order, and an object of
+    /// any kind with the tag is pinned (a waypoint as well as a placeable).
+    #[test]
+    fn rebuild_plot_destinations_walks_the_map_then_each_tags_objects() {
+        let (mut w, area) = plot_world();
+        let way = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        w.interface.plot_destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
+        assert_eq!(
+            rebuild(&w, true),
+            [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
+        );
     }
 }
 

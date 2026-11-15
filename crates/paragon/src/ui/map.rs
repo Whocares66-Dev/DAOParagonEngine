@@ -525,27 +525,22 @@ fn pins(
                 givers.extend(object(id, names));
             }
         }
-        for (tag, guids) in &w.interface.plot_destinations {
-            let (tooltip, active) = paragon_core::panels::map::destination_tip(
-                guids,
-                &w.journal.marked,
-                &|guid| paragon_core::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
-                &|name| talks.string(name).unwrap_or_default(),
-            );
-            for id in w.tagged(tag) {
-                if w.get(id).is_some_and(|o| o.area == plot_area && o.is_active())
-                    && let Some((id, object)) = object(id, names)
-                {
-                    destinations.push((
-                        id,
-                        DestinationView {
-                            object,
-                            tooltip: tooltip.clone(),
-                            active,
-                        },
-                    ));
-                }
-            }
+    }
+    for (id, tooltip, active) in paragon_core::panels::map::rebuild_plot_destinations(
+        w,
+        plot_assist,
+        &|guid| paragon_core::root_plot_of(&|n| crate::scripting::plots::plot(install, n), guid),
+        &|name| talks.string(name).unwrap_or_default(),
+    ) {
+        if let Some((id, object)) = object(id, names) {
+            destinations.push((
+                id,
+                DestinationView {
+                    object,
+                    tooltip,
+                    active,
+                },
+            ));
         }
     }
     for &id in &ids {
