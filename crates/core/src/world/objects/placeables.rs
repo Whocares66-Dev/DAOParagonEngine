@@ -2612,6 +2612,73 @@ mod placeable_rule_tests {
         p
     }
 
+    /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60): a placeable is given the state through `ForScript_SetPlaceableState`
+    /// (0x0074F9D0, called at 0x0065EEB1), its transition [0][1] played.
+    #[test]
+    fn set_placeable_state_0x0065ee60_sets_a_placeables_state() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(1)]);
+        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_STATE), Some(&1));
+        assert!(!is_usable_now(w.get(p).unwrap()), "the transition [0][1] does not loop");
+    }
+
+    /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60) passes the instant flag clear (`PUSH 0x0` at 0x0065EEAC): the state the
+    /// placeable already has changes nothing (0x0074F9F2), not even the stored state's being written.
+    #[test]
+    fn set_placeable_state_0x0065ee60_the_same_state_does_nothing() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(0)]);
+        let o = w.get(p).unwrap();
+        assert!(!o.state.contains_key(PLACEABLE_STATE));
+        assert!(!o.state.contains_key(PLACEABLE_TRANSITION));
+    }
+
+    /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60): anything not a placeable is left alone (`GetPlaceableById` 0x005D5B40
+    /// null, the `JZ` at 0x0065EEA6), a creature with a placeable's appearance too.
+    #[test]
+    fn set_placeable_state_0x0065ee60_leaves_anything_not_a_placeable_alone() {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().appearance = 1;
+        let module = w.module();
+        for o in [c, area, module] {
+            call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(o), Value::Int(1)]);
+            let x = w.get(o).unwrap();
+            assert!(!x.state.contains_key(PLACEABLE_STATE), "object {o}");
+            assert!(!x.state.contains_key(PLACEABLE_TRANSITION), "object {o}");
+        }
+    }
+
+    /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60): an id that is no object does nothing, and the script runs on
+    /// (0x0065EEB6 answers 0); a placeable after it is still set.
+    #[test]
+    fn set_placeable_state_0x0065ee60_no_object_does_nothing() {
+        let (mut w, area) = world();
+        let p = placeable(&mut w, area, 1);
+        call_with(
+            &mut w,
+            SET_PLACEABLE_STATE,
+            &[Value::Object(crate::vm::value::OBJECT_INVALID), Value::Int(1)],
+        );
+        assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_STATE));
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(p), Value::Int(2)]);
+        assert_eq!(w.get(p).unwrap().state.get(PLACEABLE_STATE), Some(&2));
+    }
+
+    /// `ScriptCommand::SETPLACEABLESTATE` (0x0065EE60) pops the object first (0x0065EE6D), then the state (0x0065EE8C): the
+    /// script's first argument is the placeable, its second the state.
+    #[test]
+    fn set_placeable_state_0x0065ee60_takes_the_object_then_the_state() {
+        let (mut w, area) = world();
+        let a = placeable(&mut w, area, 1);
+        let b = placeable(&mut w, area, 1);
+        call_with(&mut w, SET_PLACEABLE_STATE, &[Value::Object(b), Value::Int(2)]);
+        assert_eq!(w.get(b).unwrap().state.get(PLACEABLE_STATE), Some(&2));
+        assert!(!w.get(a).unwrap().state.contains_key(PLACEABLE_STATE));
+    }
+
     /// `GetBodyBagPersonalSpace` (0x0074CC30): the out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the apr_base lookup writes it
     /// only on a hit, so a row with no cell, or no tables, gives 0.0 and not a creature's own personal-space fallback.
     #[test]

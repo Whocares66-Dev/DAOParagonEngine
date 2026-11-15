@@ -21,7 +21,7 @@ use crate::vm::commands::{
     SET_DESTROYABLE, SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION,
     SET_LOCAL_PLAYER, SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION,
     SET_LOCATION_POSITION, SET_NAME, SET_OBJECT_ACTIVE, SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT,
-    SET_PLOT_ACTION_COOLDOWN, SET_PLOT_ACTION_COUNT, SET_PLOT_ACTION_SET, SET_PLOT_ACTION_STATE,
+    SET_PLACEABLE_STATE, SET_PLOT_ACTION_COOLDOWN, SET_PLOT_ACTION_COUNT, SET_PLOT_ACTION_SET, SET_PLOT_ACTION_STATE,
     SET_PLOT_ACTIONS_ENABLED, SET_PLOT_GIVER, SET_POSITION, SET_TAG, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
 
@@ -80,7 +80,7 @@ pub(crate) const SNAP_MOVE_SQUARED: f64 = 0.05;
 /// scripts set it.
 const FIELDS: &[(u16, u16, &str, i32)] = &[
     // SetPlaceableState 0x0065EE60 (CCPlaceable::SetState 0x0074F9D0).
-    (GET_PLACEABLE_STATE, 287, PLACEABLE_STATE, 0),
+    (GET_PLACEABLE_STATE, SET_PLACEABLE_STATE, PLACEABLE_STATE, 0),
     // The use action under way (PLACEABLE_ACTION_*), which the host sets as it sends
     // EVENT_TYPE_USE.
     // GetPlaceableAction 0x0065EF60 (the word at +0x68C).
@@ -115,12 +115,14 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
 /// `WalkGrid::for_script_set_trap_detected`, applied by the host from the state);
 /// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
 /// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
-/// TreasureCategory and LocPopupText.
+/// TreasureCategory and LocPopupText. SetPlaceableState (0x0065EE60) finds its object with `GetPlaceableById`
+/// (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else alone.
 const PLACEABLE_ONLY: &[u16] = &[
     GET_TRAP_DETECTION_DIFFICULTY,
     GET_TRAP_DISARM_DIFFICULTY,
     SET_TRAP_DETECTED,
     GET_PLACEABLE_STATE,
+    SET_PLACEABLE_STATE,
     GET_PLACEABLE_BASE_TYPE,
     GET_PLACEABLE_AUTO_REMOVE_KEY,
     GET_PLACEABLE_KEY_REQUIRED,
