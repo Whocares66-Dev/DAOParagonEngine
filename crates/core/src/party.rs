@@ -665,6 +665,20 @@ pub fn set_leader(world: &mut World, o: u32) {
     move_to_front(world, o);
 }
 
+/// `ScriptBackend::ForScript_SetPartyLeader` (0x00636180): only an id naming a creature does anything
+/// (`GetCreatureById`, `JZ` at 0x00636199), in the active party or not. It is made the leader (slot +0x54 on +0x1E8,
+/// 0x006361AF) and moved to the head of the active list ([`set_leader`], 0x006361E7-0x0063622D), and the talk table is
+/// ordered by its gender, female for 2 (`CMP [EAX + 0x50], 2` at 0x006361B7, `CTlkTable::SetGender` 0x006361D5).
+pub fn for_script_set_party_leader(world: &mut World, o: u32) {
+    if !is_creature(world, o) {
+        return; // JZ at 0x00636199
+    }
+    set_leader(world, o);
+    let female =
+        world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(crate::interface::portrait::GENDER_FEMALE); // 0x006361B7
+    world.party_state.talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
+}
+
 /// The leader moved to the head of the active party's stored list, where it is in it and not already first
 /// (`ForScript_SetPartyLeader` 0x00636180: `VectorContains`, then `VectorRemoveValue` and `InsertAt(0)` at 0x00636214-0x00636216).
 /// `RebuildSelectedCreatures` (0x00635B40, `FillSelectedCreatures` over the selection) and `RebuildBar` (0x00635B60, the
@@ -2479,11 +2493,7 @@ impl Functions<'_> {
                 // table's gender is set from it (0x006361D5, called at 0x0066135A: female when the creature's gender is
                 // 2), which the host's tables follow.
                 let o = m.pop_object()?;
-                if is_creature(self.world, o) {
-                    set_leader(self.world, o); // ForScript_SetPartyLeader 0x00636180, called at 0x0066135A
-                    let female = self.world.get(o).and_then(|c| c.state.get("gender")).copied() == Some(2); // 0x00636180
-                    self.world.party_state.talk_female = Some(female);
-                }
+                for_script_set_party_leader(self.world, o); // CALL 0x00636180 at 0x0066135A
             }
             // SetControllable 0x00660FF0: handler (DAOLib dev/script_commands)
             SET_CONTROLLABLE => {
@@ -3421,6 +3431,141 @@ mod tests {
         assert_eq!(write_to_save(&w).leader, hero);
         set_leader(&mut w, a);
         assert_eq!(write_to_save(&w).leader, a);
+    }
+
+    /// 0x006361AF: a creature found is the leader, in the active party or not.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_makes_any_creature_the_leader() {
+        let mut w = World::default();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let out = w.add(ObjectType::Creature, "out", "", w.module(), Vec3::ZERO);
+        for_script_set_party_leader(&mut w, a);
+        assert_eq!(leader(&w), a);
+        for_script_set_party_leader(&mut w, out);
+        assert_eq!(leader(&w), out);
+    }
+
+    /// `JZ` at 0x00636199: an id naming no creature changes nothing, leader, order and talk gender alike.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_a_non_creature_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        let order = members_in_order(&w);
+        let talk = w.party_state.talk_female;
+        for o in [thing, OBJECT_INVALID, 9999] {
+            for_script_set_party_leader(&mut w, o);
+            assert_eq!(leader(&w), hero, "{o}");
+            assert_eq!(members_in_order(&w), order, "{o}");
+            assert_eq!(w.party_state.talk_female, talk, "{o}");
+        }
+        assert_eq!(order, [hero, a]);
+    }
+
+    /// 0x006361B7, 0x006361D5: the talk table follows the new leader's gender, female for GENDER_FEMALE, else male, in
+    /// the active party or not.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_orders_the_talk_table_by_gender() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        let mut w = World::default();
+        let woman = tagged_follower(&mut w, "w", ACTIVE);
+        w.get_mut(woman).unwrap().state.insert("gender", GENDER_FEMALE);
+        let man = w.add(ObjectType::Creature, "m", "", w.module(), Vec3::ZERO);
+        w.get_mut(man).unwrap().state.insert("gender", 1);
+        let unset = w.add(ObjectType::Creature, "u", "", w.module(), Vec3::ZERO);
+        for_script_set_party_leader(&mut w, woman);
+        assert_eq!(w.party_state.talk_female, Some(true));
+        for_script_set_party_leader(&mut w, man);
+        assert_eq!(w.party_state.talk_female, Some(false));
+        for_script_set_party_leader(&mut w, woman);
+        for_script_set_party_leader(&mut w, unset);
+        assert_eq!(w.party_state.talk_female, Some(false));
+    }
+
+    /// 0x0063621F, 0x0063622D: a member not first is taken out and put at index 0, the others keeping their order.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_moves_a_member_to_the_front() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
+        let c = tagged_follower(&mut w, "c", ACTIVE);
+        for_script_set_party_leader(&mut w, b);
+        assert_eq!(members_in_order(&w), [b, hero, a, c]);
+        for_script_set_party_leader(&mut w, c);
+        assert_eq!(members_in_order(&w), [c, b, hero, a]);
+    }
+
+    /// `JZ` at 0x00636216: the leader already first leaves the order.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_a_first_member_keeps_the_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        for_script_set_party_leader(&mut w, hero);
+        assert_eq!(members_in_order(&w), [hero, a]);
+        for_script_set_party_leader(&mut w, a);
+        for_script_set_party_leader(&mut w, a);
+        assert_eq!(members_in_order(&w), [a, hero]);
+    }
+
+    /// `VectorContains`, `JZ` at 0x006361EE: a creature outside the active party, in the pool or not, is not added to it.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_a_non_member_is_not_added() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let pooled = tagged_follower(&mut w, "p", AVAILABLE);
+        let out = w.add(ObjectType::Creature, "out", "", w.module(), Vec3::ZERO);
+        for o in [pooled, out] {
+            for_script_set_party_leader(&mut w, o);
+            assert_eq!(members_in_order(&w), [hero, a], "{o}");
+            assert_eq!(leader(&w), o);
+        }
+    }
+
+    /// The reorder is made once, at the call: a later leave and join act on the stored list, and the displaced creature
+    /// keeps the slot after the leader.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_the_order_is_stored_once() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
+        for_script_set_party_leader(&mut w, b);
+        assert_eq!(members_in_order(&w), [b, hero, a]);
+        let c = tagged_follower(&mut w, "c", ACTIVE);
+        assert_eq!(members_in_order(&w), [b, hero, a, c]);
+        set_follower_state(&mut w, b, AVAILABLE);
+        assert_eq!(members_in_order(&w), [hero, a, c]);
+        assert_eq!(leader(&w), b, "the leader is not changed by its leaving");
+    }
+
+    /// Who the player controls is not the function's: the selection stays.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_leaves_the_selection() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        assert_eq!(controlled(&w), hero);
+        for_script_set_party_leader(&mut w, a);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(leader(&w), a);
+    }
+
+    /// The script command SetPartyLeader (0x00661320) calls it (0x0066135A): the same leader, order and talk gender.
+    #[test]
+    fn for_script_set_party_leader_0x00636180_through_the_script_command() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
+        assert_eq!(leader(&w), a);
+        assert_eq!(members_in_order(&w), [a, hero]);
+        assert_eq!(w.party_state.talk_female, Some(true));
     }
 
     /// 0x0063463A: the saved selection (0x3F8E) is the controlled creature, whoever the hero and the leader are.
