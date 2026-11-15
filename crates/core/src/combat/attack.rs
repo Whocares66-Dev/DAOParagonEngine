@@ -162,27 +162,35 @@ const LAUNCH_MIN_HORIZONTAL: f32 = 1e-6;
 /// The launch angle of a ballistic shot, in degrees (`CProjectile::ComputeLaunchAngle`, 0x007E7CF0; DAOLib dev/EFFECTS.md,
 /// "Flight integration"): `speed` is `InitialSpeed`, `mass` the row's, `x` the horizontal distance to the aim and `y` its height
 /// above the projectile. A horizontal distance of 1e-6 or less is tested first (`JNZ` 0x007E7D9A to 0x007E7F00) and answers the
-/// angle's starting 0 (`FLDZ / FSTP [ESP+0x14]` at 0x007E7CF9) with no removal. Then disc = v^4 - g (g x^2 - 2 y v^2) with g = -9.81 `mass`; None where disc <= 0 (`JNZ` 0x007E7E0C: the
+/// angle's starting 0 (`FLDZ / FSTP [ESP+0x14]` at 0x007E7CF9) with no removal, as does a distance not a number (the
+/// unordered compare takes the `JNZ`). Then disc = v^4 - g (g x^2 - 2 y v^2) with g = -9.81 `mass` rounded to a float
+/// (0x007E7DB6), worked by the float unit wide: v^4 `pow`'s (0x007E7DCC) as a float, g x and v^2 kept as doubles (0x007E7DBE,
+/// 0x007E7E29), the whole rounded to a float once (0x007E7DF9). None where disc <= 0 or is not a number (`JNZ` 0x007E7E0C: the
 /// aim is out of range, the projectile marked for removal). The two angles are |atan((v^2 + sqrt(disc)) / (g x))| and
-/// |atan((v^2 - sqrt(disc)) / (g x))|, the divide by 0 of a row of no mass left to the float unit (0x007E7E31), the smaller
+/// |atan((v^2 - sqrt(disc)) / (g x))|, each quotient rounded to a float before its `atan` (0x007E7E35, 0x007E7E64), the divide
+/// by 0 of a row of no mass left to the float unit (0x007E7E31), the smaller
 /// answered unless `wide` (+0x4B9), the larger then; the compare's unordered answer is the minus root's either way
 /// (0x007E7E9A; for `wide`, 0x007E7EBE's `TEST AH,0x5 / JNP` at 0x007E7EC1 takes the plus root only when the minus is strictly
 /// below it).
 pub fn launch_angle(speed: f32, mass: f32, x: f32, y: f32, wide: bool) -> Option<f32> {
-    if x <= LAUNCH_MIN_HORIZONTAL {
+    if x <= LAUNCH_MIN_HORIZONTAL || x.is_nan() {
         return Some(0.0);
     }
     // No guard for a mass of 0: the divides by g x below are the float unit's (0x007E7E31).
     let g = (f64::from(mass) * LAUNCH_GRAVITY) as f32;
-    let v2 = speed * speed;
+    let gx = f64::from(x) * f64::from(g);
+    let v = f64::from(speed);
+    let v2 = v * v;
+    let v4 = v.powi(4) as f32;
     // The rise is doubled by `FADD ST0, ST0` (0x007E7DE5).
-    let disc = v2 * v2 - g * (g * x * x - (y + y) * v2);
-    if disc <= 0.0 {
+    let rise = f64::from(y) + f64::from(y);
+    let disc = (f64::from(v4) - (f64::from(x) * gx - rise * v2) * f64::from(g)) as f32;
+    if disc <= 0.0 || disc.is_nan() {
         return None;
     }
-    let root = disc.sqrt();
-    let plus = ((v2 + root) / (g * x)).atan().abs();
-    let minus = ((v2 - root) / (g * x)).atan().abs();
+    let root = f64::from(disc.sqrt());
+    let plus = (((v2 + root) / gx) as f32).atan().abs();
+    let minus = (((v2 - root) / gx) as f32).atan().abs();
     let chosen = if wide {
         if minus < plus { plus } else { minus }
     } else if minus <= plus || plus.is_nan() || minus.is_nan() {
@@ -350,7 +358,10 @@ impl Flying {
         let d = aim - self.at;
         let n = d.normalized();
         let pitch = if flight.simulation {
-            launch_angle(flight.initial, flight.mass, d.x.hypot(d.y), d.z, self.wide_angle)?
+            // The horizontal distance as `ComputeLaunchAngle` takes it: the squares summed wide and rounded to a float, then
+            // its root (0x007E7D52 to 0x007E7D7B).
+            let x = ((f64::from(d.x) * f64::from(d.x) + f64::from(d.y) * f64::from(d.y)) as f32).sqrt();
+            launch_angle(flight.initial, flight.mass, x, d.z, self.wide_angle)?
         } else {
             n.elevation()
         };
@@ -2701,6 +2712,96 @@ mod tests {
         assert!(launch_angle(SPEED, NO_MASS, ACROSS, 0.0, true).unwrap().is_nan());
         let angle = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
         assert!((angle - 20.43).abs() < 0.05);
+    }
+
+    /// `ComputeLaunchAngle` (0x007E7CF0): 1e-6 m across or less (the float at 0x00B23A64, `JNZ` at 0x007E7D9A), or a
+    /// distance not a number, answers 0 with no removal, before the discriminant: an aim above out of reach included.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_within_1e_6_across_is_0_with_no_removal() {
+        assert_eq!(launch_angle(30.0, 2.0, LAUNCH_MIN_HORIZONTAL, 500.0, false), Some(0.0));
+        assert_eq!(launch_angle(30.0, 2.0, f32::NAN, 5.0, true), Some(0.0));
+        let past = launch_angle(30.0, 2.0, LAUNCH_MIN_HORIZONTAL * 2.0, 5.0, false).unwrap();
+        assert!(past > 0.0, "{past}");
+    }
+
+    /// A discriminant <= 0 or not a number (`JNZ` at 0x007E7E0C on the unordered compare too) marks the projectile for
+    /// removal: none, and the launch ends the flight.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_no_arc_marks_the_projectile_for_removal() {
+        assert_eq!(launch_angle(30.0, 2.0, 50.0, 0.0, false), None);
+        assert_eq!(launch_angle(30.0, 2.0, 50.0, 0.0, true), None);
+        // v^4 infinite less an infinite term: not a number.
+        assert_eq!(launch_angle(f32::INFINITY, 2.0, 10.0, 5.0, false), None);
+        let mut far = Flying::new(Vec3::ZERO);
+        let ended = far.update(
+            &trap(),
+            0.1,
+            Vec3::new(30.0, 40.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| None,
+        );
+        assert_eq!(ended, (None, true));
+        assert!(far.lost());
+    }
+
+    /// Without the wide flag (+0x4B9) the smaller root: the flat arc, under 45 degrees.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_takes_the_low_arc_unless_wide() {
+        let low = launch_angle(30.0, 2.0, 30.0, 0.0, false).unwrap();
+        let high = launch_angle(30.0, 2.0, 30.0, 0.0, true).unwrap();
+        assert!(low < 45.0 && low < high, "{low} {high}");
+    }
+
+    /// With the wide flag the larger root, the lobbed arc; the plus root only where the minus is strictly below it
+    /// (`JNP` at 0x007E7EC1): an unordered minus root is kept.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_wide_takes_the_high_arc() {
+        let high = launch_angle(30.0, 2.0, 30.0, 0.0, true).unwrap();
+        assert!(high > 45.0, "{high}");
+        assert!(launch_angle(30.0, 0.0, 10.0, 0.0, true).unwrap().is_nan());
+    }
+
+    /// The answer is the radians x the double at 0x00AF0E50 ([`LAUNCH_DEGREES`]), rounded to a float: 30 m/s, mass 2, a level
+    /// aim 30 m off, half of asin(g x / v^2) and its complement.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_answers_degrees() {
+        let g = 2.0 * -LAUNCH_GRAVITY;
+        let low = 0.5 * (g * 30.0 / 900.0).asin();
+        let high = std::f64::consts::FRAC_PI_2 - low;
+        for (wide, radians) in [(false, low), (true, high)] {
+            let want = radians * LAUNCH_DEGREES;
+            let got = f64::from(launch_angle(30.0, 2.0, 30.0, 0.0, wide).unwrap());
+            assert!((got - want).abs() < 1e-3, "{wide}: {got} {want}");
+        }
+    }
+
+    /// The height is the destination's z less the projectile's (0x007E7D2A), the distance across x and y alone: a higher aim
+    /// is a steeper low arc, one too high is none, and the launch pitches the model by the angle of the aim's own x, y and z.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_takes_the_height_apart_from_the_distance() {
+        let level = launch_angle(30.0, 2.0, 20.0, 0.0, false).unwrap();
+        let higher = launch_angle(30.0, 2.0, 20.0, 5.0, false).unwrap();
+        assert!(higher > level, "{level} {higher}");
+        assert_eq!(launch_angle(30.0, 2.0, 10.0, 60.0, false), None);
+        let from = Vec3::new(1.0, 1.0, 2.0);
+        let arrow = launched(from, &trap(), from + Vec3::new(12.0, 16.0, 3.0));
+        let want = launch_angle(30.0, 2.0, 20.0, 3.0, false).unwrap();
+        assert!(
+            (arrow.heading().elevation() - want).abs() < 1e-2,
+            "{:?} {want}",
+            arrow.heading()
+        );
+    }
+
+    /// A row of no mass is not guarded (0x007E7E31): g x is 0, the minus root 0/0, answered by either flag.
+    #[test]
+    fn compute_launch_angle_0x007e7cf0_no_mass_divides_by_0() {
+        for wide in [false, true] {
+            assert!(launch_angle(30.0, 0.0, 10.0, 0.0, wide).unwrap().is_nan(), "{wide}");
+        }
     }
 
     #[test]
