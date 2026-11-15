@@ -620,6 +620,100 @@ mod tests {
         assert_eq!(rig.place, [3.0, 4.0, 5.0, 0.0]);
     }
 
+    /// 0x007659ED-0x00765A17: the target is the final place (+0x70) plus `GetXAxis` of the orientation (+0x90), the camera's
+    /// own right: unturned, one metre up x; turned a quarter about z, one metre up y with x left.
+    #[test]
+    fn pan_right_0x007659e0_goes_to_the_place_plus_the_cameras_x_axis() {
+        let mut rig = rig_at([1.0, 2.0, 3.0, 0.0], Quat::IDENTITY);
+        handle_message_pan_camera_right_message(&mut rig);
+        assert_eq!(pan_target(&rig), [2.0, 2.0, 3.0, 0.0]);
+        run_out(&mut rig);
+        assert_eq!(rig.place, [2.0, 2.0, 3.0, 0.0]);
+
+        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
+        handle_message_pan_camera_right_message(&mut rig);
+        let right = turned.x_axis();
+        assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
+        assert_eq!(pan_target(&rig), [5.0 + right.x, 5.0 + right.y, 1.0 + right.z, 0.0]);
+    }
+
+    /// `SetPosition` (0x00765A1F) with 1.0 seconds (`FLD1` 0x00765A00) and ease 3 (`PUSH 0x3` 0x00765A09): nothing moves at
+    /// the call, half way the ease has covered more than half, and after the second the camera is on the target, the
+    /// orientation and field of view untouched.
+    #[test]
+    fn pan_right_0x007659e0_blends_over_a_second_by_ease_3() {
+        let turned = Quat::from_rotation_z(0.3);
+        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+        handle_message_pan_camera_right_message(&mut rig);
+        let Some(Data::Position {
+            duration, ease, start, ..
+        }) = rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data)
+        else {
+            panic!("no position blend")
+        };
+        assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
+        assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+        }
+        let travelled = rig.place[0];
+        assert!(travelled > 0.65 && travelled < 0.76, "{travelled}");
+        assert!(rig.is_position_blending());
+        for _ in 0..6 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.place, [1.0, 0.0, 0.0, 0.0]);
+        assert!(!rig.is_position_blending());
+
+        let mut rig = rig_at([0.0; 4], turned);
+        let (orientation, fov) = (rig.orientation, rig.fov);
+        handle_message_pan_camera_right_message(&mut rig);
+        run_out(&mut rig);
+        assert_eq!((rig.orientation, rig.fov), (orientation, fov));
+    }
+
+    /// The target is read from the place at the call: a second right pan half way through the first goes one metre on
+    /// from where the camera has come to, and replaces the first blend.
+    #[test]
+    fn pan_right_0x007659e0_during_a_pan_goes_on_from_where_the_camera_is() {
+        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+        handle_message_pan_camera_right_message(&mut rig);
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+        }
+        let midway = rig.place;
+        assert!(midway[0] > 0.0 && midway[0] < 1.0, "{midway:?}");
+        handle_message_pan_camera_right_message(&mut rig);
+        assert_eq!(pan_target(&rig), [midway[0] + 1.0, 0.0, 0.0, 0.0]);
+        let blends = rig.behaviours().iter().filter(|b| b.kind == POSITION_BLEND).count();
+        assert_eq!(blends, 1);
+        run_out(&mut rig);
+        assert_eq!(rig.place, [midway[0] + 1.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// `MOV AL, 0x1` (0x00765A25): handled, whatever the rig; the movie's message reaches the picker's own rig.
+    #[test]
+    fn pan_right_0x007659e0_is_always_handled_on_the_pickers_rig() {
+        assert!(handle_message_pan_camera_right_message(&mut Rig::default()));
+        let mut world = World::default();
+        let mut t = Tree {
+            picker: Some(PickerView {
+                rig: rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut log = Vec::new();
+        assert!(message(
+            "GameModeController.PanCameraRightMessage",
+            &mut t,
+            &mut world,
+            &mut log
+        ));
+        assert_eq!(pan_target(&t.picker.as_ref().unwrap().rig), [3.0, 0.0, 0.0, 0.0]);
+    }
+
     /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
     type Frame = (Vec<&'static str>, Option<&'static str>);
 
