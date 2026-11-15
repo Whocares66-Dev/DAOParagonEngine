@@ -958,7 +958,7 @@ mod commands_tests {
     use crate::math::Vec3;
     use crate::script_commands::{
         ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
-        GET_REMAINING_COOLDOWN, LINK_AREA_MINI_MAPS, SET_COOLDOWN, SET_OBJECT_ACTIVE,
+        GET_REMAINING_COOLDOWN, SET_COOLDOWN, SET_OBJECT_ACTIVE,
     };
     use crate::test_support::{call, creature, events, world};
     use crate::{
@@ -1298,19 +1298,6 @@ mod commands_tests {
             call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(crate::OBJECT_INVALID), I(1)]),
             [I(0)]
         );
-    }
-
-    /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the script gets TRUE (0x00602B4E), and each call keeps the pair as
-    /// given, in the script's case, with repeats (0x00602B24, 0x00602B38).
-    #[test]
-    fn link_area_mini_maps_0x00602af0_answers_true_and_appends_the_pair_as_given() {
-        use crate::Value::String as S;
-        let (mut w, _) = world();
-        let args = [S("Lot100AR".into()), S("lot101ar".into())];
-        assert_eq!(call(&mut w, 0, LINK_AREA_MINI_MAPS, &args), [I(1)]);
-        assert_eq!(call(&mut w, 0, LINK_AREA_MINI_MAPS, &args), [I(1)]);
-        let pair = ("Lot100AR".to_owned(), "lot101ar".to_owned());
-        assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
     }
 
     /// `SetCooldown` (0x0066A150, command 194) with 3 arguments pops no tag (`0066a1e6 CMP argc,4 / JL`), and

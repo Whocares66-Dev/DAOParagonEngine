@@ -1586,7 +1586,48 @@ mod atmosphere_tests {
 mod tests {
     use crate::Value;
     use crate::Value::Int as I;
-    use crate::script_commands::{SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
+    use crate::script_commands::{LINK_AREA_MINI_MAPS, SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
+
+    fn link(w: &mut crate::World, a: &str, b: &str) -> Vec<Value> {
+        let args = [Value::String(a.into()), Value::String(b.into())];
+        crate::test_support::call(w, 0, LINK_AREA_MINI_MAPS, &args)
+    }
+
+    fn pair(a: &str, b: &str) -> (String, String) {
+        (a.to_owned(), b.to_owned())
+    }
+
+    /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the pair, built from the two strings as given (0x00602B24), goes
+    /// on the end of the module's list (0x00602B38): the script's first string first, case kept.
+    #[test]
+    fn link_area_mini_maps_0x00602af0_appends_the_pair_in_order_as_given() {
+        let (mut w, _) = crate::test_support::world();
+        link(&mut w, "Lot100AR", "lot101ar");
+        link(&mut w, "B", "A");
+        assert_eq!(
+            w.interface.minimap_links,
+            [pair("Lot100AR", "lot101ar"), pair("B", "A")]
+        );
+    }
+
+    /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: a plain push_back (0x00602B38), so the same pair given twice
+    /// is kept twice.
+    #[test]
+    fn link_area_mini_maps_0x00602af0_keeps_repeats() {
+        let (mut w, _) = crate::test_support::world();
+        link(&mut w, "x", "y");
+        link(&mut w, "x", "y");
+        assert_eq!(w.interface.minimap_links, [pair("x", "y"), pair("x", "y")]);
+    }
+
+    /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0 answers TRUE (`MOV AL, 1` at 0x00602B4E), which the command pushes
+    /// for the script, a repeat included.
+    #[test]
+    fn link_area_mini_maps_0x00602af0_answers_true() {
+        let (mut w, _) = crate::test_support::world();
+        assert_eq!(link(&mut w, "x", "y"), [I(1)]);
+        assert_eq!(link(&mut w, "x", "y"), [I(1)]);
+    }
 
     #[test]
     fn set_zoom_level_0x00666790_stores_minus_one_for_nan() {
