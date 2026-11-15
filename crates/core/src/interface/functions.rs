@@ -1251,11 +1251,20 @@ impl Functions<'_> {
                 let ui = &self.world.interface;
                 m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
             }
-            // GetAutoLevelUp 0x0066B980: handler (DAOLib dev/script_commands)
+            // GetAutoLevelUp (0x0066B980): the party data's attribute (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0, called at
+            // 0x0066B9CC), 0 for an id `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B9B9) does not answer as a creature and
+            // for a creature without party data (+0x1B4 null, the `JZ` at 0x0071A1F8; the quick bars here), whatever value was
+            // kept for the id. A cell that is no object fails the command (-639, `JNZ` at 0x0066B99A not taken).
             GET_AUTO_LEVEL_UP => {
-                // GetAutoLevelUp: the party data's attribute (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0, 0 without party data).
-                let o = m.pop_object()?;
-                m.push(Value::Int(ui.auto_level_up.get(&o).copied().unwrap_or(0)));
+                let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
+                let creature = self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
+                let ui = &self.world.interface;
+                let auto = if creature && ui.quickbars.contains_key(&o) {
+                    ui.auto_level_up.get(&o).copied().unwrap_or(0) // CALL 0x0071A1F0 at 0x0066B9CC
+                } else {
+                    0
+                };
+                m.push(Value::Int(auto)); // StackPushInteger, CALL 0x00A2D650 at 0x0066B9DA
             }
             // SetPartyPickerGUIStatus 0x00663660: handler (DAOLib dev/script_commands)
             SET_PARTY_PICKER_GUI_STATUS => ui.party_picker = m.pop_int()?,
@@ -5209,5 +5218,90 @@ mod tests {
         let (ok, stack) = set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
         assert!(ok);
         assert_eq!(stack, [I(5)]);
+    }
+
+    /// GetAutoLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
+    fn get_auto_level_up_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>) {
+        use crate::script_commands::GET_AUTO_LEVEL_UP;
+        use crate::{Functions, Machine, Op, Script};
+        let ops = vec![
+            Op::Const(I(5)),
+            Op::Const(cell),
+            Op::Action {
+                command: GET_AUTO_LEVEL_UP,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        (ran.is_ok(), machine.stack().to_vec())
+    }
+
+    /// `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0, CALL at 0x0066B9CC): a creature with party data answers its value as
+    /// set, whatever int it is; one never set answers 0.
+    #[test]
+    fn get_auto_level_up_0x0066b980_answers_the_party_datas_value() {
+        let (mut w, area) = crate::test_support::world();
+        let c = member(&mut w, area);
+        assert_eq!(get_auto_level_up(&mut w, c), [I(0)], "never set");
+        for v in [1, 2, 7, -1, 0] {
+            set_auto_level_up_run(&mut w, &[Value::Object(c), I(v)]);
+            assert_eq!(get_auto_level_up(&mut w, c), [I(v)]);
+        }
+    }
+
+    /// No party data (+0x1B4 null, the `JZ` at 0x0071A1F8): 0, even with a value kept for the id.
+    #[test]
+    fn get_auto_level_up_0x0066b980_a_creature_without_party_data_answers_zero() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        w.interface.auto_level_up.insert(c, 2);
+        assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B9B9): 0 for a placeable, an id with no object, OBJECT_INVALID and a
+    /// creature destroyed after its value was set, the value and the party data's entry kept for the id.
+    #[test]
+    fn get_auto_level_up_0x0066b980_anything_not_a_creature_answers_zero() {
+        let (mut w, area) = crate::test_support::world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        w.interface.quickbars.insert(p, Default::default());
+        w.interface.auto_level_up.insert(p, 1);
+        let gone = member(&mut w, area);
+        set_auto_level_up_run(&mut w, &[Value::Object(gone), I(2)]);
+        assert_eq!(get_auto_level_up(&mut w, gone), [I(2)]);
+        w.destroy(gone);
+        w.interface.quickbars.insert(gone, Default::default());
+        w.interface.auto_level_up.insert(gone, 2);
+        for o in [p, gone, crate::OBJECT_INVALID, 0x7FFF_0000] {
+            assert_eq!(
+                get_auto_level_up_run(&mut w, Value::Object(o)),
+                (true, vec![I(5), I(0)]),
+                "{o:#x}"
+            );
+        }
+    }
+
+    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B99A not taken) fails the command, -639 (0x0066B99C).
+    #[test]
+    fn get_auto_level_up_0x0066b980_a_cell_that_is_no_object_fails() {
+        let (mut w, _) = crate::test_support::world();
+        assert!(!get_auto_level_up_run(&mut w, I(3)).0);
+        assert!(!get_auto_level_up_run(&mut w, Value::Float(1.0)).0);
+    }
+
+    /// One cell popped, one int pushed: the 5 below the argument is kept.
+    #[test]
+    fn get_auto_level_up_0x0066b980_pops_one_and_pushes_one() {
+        let (mut w, area) = crate::test_support::world();
+        let c = member(&mut w, area);
+        set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
+        assert_eq!(
+            get_auto_level_up_run(&mut w, Value::Object(c)),
+            (true, vec![I(5), I(1)])
+        );
     }
 }
