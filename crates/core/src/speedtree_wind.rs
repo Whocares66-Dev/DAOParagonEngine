@@ -798,16 +798,18 @@ impl Wind {
         }
     }
 
-    /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds). `rand` is the C runtime's `rand()`, 0 to 32767, drawn for the
-    /// gusts: none while the frequency is 0. Given the camera's direction (the `b` flag, 0x00A56FF1) the leaf angle matrices are
-    /// made as well, turned toward it; without it only the wind matrices are.
+    /// `WindInstance::Advance` 0x00A56BC0 to `time` (seconds). `rand` is the C runtime's `rand()`, 0 to 32767: once the
+    /// gust has ended (its end before `time`, a NaN not, 0x00A56BE2) one is drawn whatever the frequency (0x00A56C02)
+    /// and a gust starts when it over 32767 is below the frequency times the interval, a double (0x00A56BFE), two more
+    /// drawn for its strength and end. Given the camera's direction (the `b` flag, 0x00A56FF1) the leaf angle matrices
+    /// are made as well, turned toward it; without it only the wind matrices are.
     pub fn advance(&mut self, time: f32, rand: &mut dyn FnMut() -> u32, camera_direction: Option<Vec3>) {
         let p = &self.parameters;
         let dt = time - self.time;
         self.time = time;
         if self.gust_end < time {
             self.gust = 0.0;
-            if f64::from(rand()) / 32767.0 < f64::from(p.gust_frequency * dt) {
+            if f64::from(rand()) / 32767.0 < f64::from(p.gust_frequency) * f64::from(dt) {
                 let r = (f64::from(rand()) / 32767.0) as f32;
                 self.gust = ((p.gust_strength[1] - p.gust_strength[0]) * r + p.gust_strength[0]) * p.strength;
                 let r = (f64::from(rand()) / 32767.0) as f32;
@@ -856,9 +858,10 @@ impl Wind {
                 *matrix = m;
             }
         }
-        // 0x00A57114 to 0x00A57138: the accumulator takes `pow(step, 1) * s_phaseRate * dt`, `step` the strength smoother's
-        // last step (+0x48).
-        self.phase += self.strength.step * PHASE_RATE * dt;
+        // 0x00A57114 to 0x00A57138: the accumulator takes `pow(strength, 1) * s_phaseRate * dt`, `strength` the strength
+        // smoother's value as clamped above (+0x48: the smoother is at +0x44, 0x00A56C8C), on the FPU and cut to a float
+        // as it is stored.
+        self.phase = (f64::from(strength) * f64::from(PHASE_RATE) * f64::from(dt) + f64::from(self.phase)) as f32;
     }
 
     /// `GetElapsedTime` 0x00A55CE0: the phase accumulator.
@@ -1179,21 +1182,6 @@ mod tests {
                 .get_wind_matrix(0)
                 .is_some()
         );
-    }
-
-    /// `Advance`'s phase accumulator (0x00A57132): the strength smoother's last step (+0x48) times the rate 40 times the
-    /// interval, added each advance.
-    #[test]
-    fn the_phase_accumulates_the_strength_step() {
-        // A gust (frequency 1000 a second) lifts the strength's target at the second advance, so the smoother steps.
-        let area = AreaWind::from_values(&[0.2, 0.0, 1.0, 0.0, 1.0, 1.0, 1000.0, 2.0, 2.0]);
-        let mut wind = Wind::new(WindParameters::text_defaults(&area), area.direction);
-        wind.advance(0.0, &mut no_rand, None);
-        assert_eq!(wind.get_elapsed_time(), 0.0, "no interval, no phase");
-        wind.advance(1.0, &mut no_rand, None);
-        let step = wind.strength.step;
-        assert!(step > 0.0);
-        assert!((wind.get_elapsed_time() - step * PHASE_RATE).abs() < 1e-5);
     }
 
     /// `Advance` with `b` (0x00A56FF1): a leaf angle matrix is the 1.1-scaled diagonal turned by the camera's azimuth and
@@ -2671,13 +2659,14 @@ mod tests {
         assert_eq!(wind.strength_and_direction(), (0.75, Vec3::new(0.5, 0.5, 0.0)));
     }
 
-    /// 0x00A573C1: the phase accumulator (+0x98) is 0, and stays 0 through an advance whose strength takes no step.
+    /// 0x00A573C1: the phase accumulator (+0x98) is 0, so the first advance's (a second at strength 1: 40, 0x00A57114
+    /// to 0x00A57138) is all it holds.
     #[test]
     fn a_new_winds_phase_accumulator_is_0() {
         let mut wind = settable_wind(1.0, 0.0);
         assert_eq!(wind.get_elapsed_time(), 0.0);
         wind.advance(1.0, &mut no_rand, None);
-        assert_eq!(wind.get_elapsed_time(), 0.0);
+        assert_eq!(wind.get_elapsed_time(), PHASE_RATE);
     }
 
     /// 0x00A573D0, `SetMatrixAndLeafAngleCounts` 0x00A56B10 with `Matrix4x4fArray::Resize` 0x00A567F0: every wind and
@@ -2779,6 +2768,342 @@ mod tests {
         // Frequency 1000 a second: the gust (strength 1 * 0.2 on top of 0.2) starts at once and lasts until t = 3.
         assert!(wind.gust > 0.0 && (wind.gust_end - 3.0).abs() < 1e-5);
         assert!(wind.strength_and_direction().0 > 0.2);
+    }
+
+    /// A wind of `strength` along +x that follows its targets in one second (response 1, no limit), with no gusts,
+    /// no bend and still oscillations, `change` made to its parameters first.
+    fn plain_wind(strength: f32, change: impl FnOnce(&mut WindParameters)) -> Wind {
+        let area = AreaWind::from_values(&[strength, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        let still = OscillationParameters::new(0.0, 0.0, 0.0, 0.0);
+        let mut parameters = WindParameters {
+            response: 1.0,
+            limit: 0.0,
+            max_bend_angle: 0.0,
+            branch_x: still,
+            branch_y: still,
+            leaf_rocking: still,
+            leaf_rustling: still,
+            ..WindParameters::text_defaults(&area)
+        };
+        change(&mut parameters);
+        Wind::new(parameters, area.direction)
+    }
+
+    /// The draws an advance to `time` makes, each answering `draw(n)` for the n-th (from 0).
+    fn draws_at(wind: &mut Wind, time: f32, camera: Option<Vec3>, draw: impl Fn(u32) -> u32) -> u32 {
+        let mut count = 0;
+        wind.advance(
+            time,
+            &mut || {
+                count += 1;
+                draw(count - 1)
+            },
+            camera,
+        );
+        count
+    }
+
+    /// 0x00A56BD3 and 0x00A56BDC: the interval is the time less the last advance's, which the time becomes; a new
+    /// wind's is 0. At a steady strength of 1 the phase takes 40 a second of it: 0.5 s, then 1.5 s, then none.
+    #[test]
+    fn advance_takes_the_interval_from_the_last_advance() {
+        let mut wind = plain_wind(1.0, |_| {});
+        wind.advance(0.5, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 0.5 * PHASE_RATE);
+        wind.advance(2.0, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 2.0 * PHASE_RATE);
+        wind.advance(2.0, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 2.0 * PHASE_RATE);
+    }
+
+    /// 0x00A56BE2 to 0x00A56BE9: while the gust's end is not before the time no draw is made and the gust keeps its
+    /// strength; one ending at 3 draws again only past 3. An end that is a NaN never ends.
+    #[test]
+    fn advance_draws_nothing_while_a_gust_runs() {
+        let mut wind = plain_wind(0.25, |p| {
+            p.gust_frequency = 1000.0;
+            p.gust_strength = [0.5, 0.5];
+            p.gust_duration = [2.0, 2.0];
+        });
+        assert_eq!(draws_at(&mut wind, 1.0, None, |_| 0), 3);
+        assert_eq!(wind.strength_and_direction().0, 0.375, "0.25 and a gust of 0.5 * 0.25");
+        assert_eq!(draws_at(&mut wind, 2.0, None, |_| 0), 0);
+        assert_eq!(wind.strength_and_direction().0, 0.375, "the gust kept");
+        assert_eq!(
+            draws_at(&mut wind, 3.0, None, |_| 0),
+            0,
+            "an end at the time has not passed"
+        );
+        assert_eq!(draws_at(&mut wind, 3.5, None, |_| 0), 3);
+        let mut wind = plain_wind(0.25, |p| {
+            p.gust_frequency = 1000.0;
+            p.gust_duration = [f32::NAN, f32::NAN];
+        });
+        assert_eq!(draws_at(&mut wind, 1.0, None, |_| 0), 3);
+        assert_eq!(draws_at(&mut wind, 2.0, None, |_| 0), 0);
+        assert_eq!(draws_at(&mut wind, 100.0, None, |_| 0), 0);
+    }
+
+    /// 0x00A56BEF to 0x00A56C02: past the gust one draw is made whatever the frequency, 0 too; with 0 no gust starts.
+    /// A draw at the chance itself starts none (below, not at: 0x00A56C15).
+    #[test]
+    fn advance_draws_once_past_a_gust_whatever_the_frequency() {
+        let mut wind = plain_wind(0.25, |_| {});
+        assert_eq!(draws_at(&mut wind, 1.0, None, |_| 0), 1);
+        assert_eq!(draws_at(&mut wind, 2.0, None, |_| 0), 1);
+        assert_eq!(wind.strength_and_direction().0, 0.25);
+        let mut wind = plain_wind(0.25, |p| p.gust_frequency = 1.0);
+        assert_eq!(draws_at(&mut wind, 1.0, None, |_| 32767), 1, "1 is not below 1 * 1");
+        let mut wind = plain_wind(0.25, |p| p.gust_frequency = 1.0);
+        assert_eq!(draws_at(&mut wind, 1.0, None, |_| 32766), 3);
+    }
+
+    /// 0x00A56BF7 to 0x00A56C15: the chance is the frequency times the interval kept as a double (FSTP double at
+    /// 0x00A56BFE), not cut to a float: a draw just under that product starts a gust though the float product is at
+    /// or below it.
+    #[test]
+    fn advance_compares_the_draw_with_the_double_chance() {
+        let found = (1..200_u32)
+            .flat_map(|d| [3.0_f32, 5.0, 7.0, 11.0].map(move |dt| (d, dt)))
+            .find_map(|(d, dt)| {
+                let r = f64::from(d) / 32767.0;
+                let start = ((r / f64::from(dt)) as f32).to_bits();
+                (start.saturating_sub(4)..start + 64)
+                    .map(f32::from_bits)
+                    .find(|&f| f64::from(f) * f64::from(dt) > r && f64::from(f * dt) <= r)
+                    .map(|f| (d, dt, f))
+            });
+        let (d, dt, f) = found.expect("a frequency whose float product falls to the draw");
+        let mut wind = plain_wind(0.25, |p| p.gust_frequency = f);
+        assert_eq!(
+            draws_at(&mut wind, dt, None, |n| if n == 0 { d } else { 0 }),
+            3,
+            "draw {d} at {f} over {dt}"
+        );
+    }
+
+    /// 0x00A56C20 to 0x00A56C83: a gust's strength is ((greatest - least) * r + least) * the strength and its end
+    /// (longest - shortest) * r + shortest + the time, each r a draw over 32767 cut to a float.
+    #[test]
+    fn advance_draws_a_gusts_strength_and_end() {
+        let mut wind = plain_wind(0.5, |p| {
+            p.gust_frequency = 1000.0;
+            p.gust_strength = [0.2, 0.6];
+            p.gust_duration = [1.0, 3.0];
+        });
+        let draws = [0, 16383, 32767];
+        assert_eq!(draws_at(&mut wind, 1.0, None, |n| draws[n as usize]), 3);
+        let r = (16383.0 / 32767.0_f64) as f32;
+        let gust = ((0.6_f32 - 0.2) * r + 0.2) * 0.5;
+        assert_eq!(wind.strength_and_direction().0, 0.5 + gust);
+        // The longest duration (r = 1): 2 + 1 + 1, the end 4.
+        for time in [2.0, 3.0, 4.0] {
+            assert_eq!(draws_at(&mut wind, time, None, |_| 32767), 0, "at {time}");
+        }
+        assert_eq!(
+            draws_at(&mut wind, 4.5, None, |_| 32767),
+            3,
+            "past the end: the chance and a new gust"
+        );
+    }
+
+    /// 0x00A56C86 to 0x00A56CBE: the strength's target is the strength and the gust, above 1 is 1 and below 0 is 0, a
+    /// NaN kept. The wind follows its target in one step here.
+    #[test]
+    fn advance_clamps_the_strength_target_to_0_to_1() {
+        for (strength, gust, want) in [(1.0, 1.0, 1.0), (0.5, -3.0, 0.0), (0.5, 0.5, 0.75)] {
+            let mut wind = plain_wind(strength, |p| {
+                p.gust_frequency = 1000.0;
+                p.gust_strength = [gust, gust];
+                p.gust_duration = [10.0, 10.0];
+            });
+            wind.advance(1.0, &mut no_rand, None);
+            assert_eq!(wind.strength_and_direction().0, want, "{strength} and {gust}");
+        }
+        let mut wind = plain_wind(0.5, |p| {
+            p.gust_frequency = 1000.0;
+            p.gust_strength = [f32::NAN, f32::NAN];
+        });
+        wind.advance(1.0, &mut no_rand, None);
+        assert!(wind.strength_and_direction().0.is_nan());
+    }
+
+    /// 0x00A56CD8 to 0x00A56D01: the strength smoother steps by the interval, response and limit, and its value is then
+    /// held to 0 to 1, a NaN kept: a response of 2 overshoots to 2 (held at 1) or to -1 (held at 0).
+    #[test]
+    fn advance_clamps_the_smoothed_strength_to_0_to_1() {
+        let x = Vec3::new(1.0, 0.0, 0.0);
+        for (from, to, want) in [(0.0, 1.0, 1.0), (1.0, 0.0, 0.0)] {
+            let mut wind = plain_wind(1.0, |p| p.response = 2.0);
+            wind.set_strength_and_direction(from, x, true);
+            wind.set_strength_and_direction(to, x, false);
+            wind.advance(1.0, &mut no_rand, None);
+            assert_eq!(wind.strength_and_direction().0, want, "{from} to {to}");
+        }
+        let mut wind = plain_wind(1.0, |p| p.response = f32::NAN);
+        wind.set_strength_and_direction(0.0, x, true);
+        wind.set_strength_and_direction(1.0, x, false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert!(wind.strength_and_direction().0.is_nan());
+    }
+
+    /// 0x00A56D21, 0x00A56D44 and 0x00A56D67: the direction smoothers step toward their targets, which the advance
+    /// leaves: half way from +x to +y in a second, then half the rest.
+    #[test]
+    fn advance_smooths_the_direction_toward_its_target() {
+        let mut wind = plain_wind(1.0, |p| p.response = 0.5);
+        wind.set_strength_and_direction(1.0, Vec3::new(0.0, 1.0, 0.0), false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(0.5, 0.5, 0.0));
+        wind.advance(2.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction().1, Vec3::new(0.25, 0.75, 0.0));
+    }
+
+    /// 0x00A56D72 to 0x00A56DFA: the bend is pow(strength, branch exponent) * the max bend angle * the length of the
+    /// direction's values, here 0.25^2 * 40 * |(0.5, 0.5, 0)|, about (-cos a, sin a, 0) with a = atan2(x, y).
+    #[test]
+    fn advance_bends_by_the_branch_strength_and_the_directions_length() {
+        let mut wind = plain_wind(0.25, |p| {
+            p.response = 0.5;
+            p.branch_exponent = 2.0;
+            p.max_bend_angle = 40.0;
+        });
+        wind.set_strength_and_direction(0.25, Vec3::new(0.0, 1.0, 0.0), false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.strength_and_direction(), (0.25, Vec3::new(0.5, 0.5, 0.0)));
+        let length = (0.5_f32 * 0.5 + 0.5 * 0.5 + 0.0 * 0.0).sqrt();
+        let bend = 0.25_f32.powf(2.0) * 40.0 * length;
+        assert!((bend - 2.5 * 0.5_f32.sqrt()).abs() < 1e-6);
+        let (sa, ca) = 0.5_f32.atan2(0.5).sin_cos();
+        let want = multiply_3x3(&rotate_axis(bend, -ca, sa, 0.0), &rotate_axis(0.0, -sa, -ca, 0.0));
+        assert_eq!(wind.get_wind_matrix(0), Some(&want));
+    }
+
+    /// 0x00A56E0C to 0x00A56E71: the branch oscillations fill with pow(strength, branch exponent), the leaf ones with
+    /// pow(strength, leaf exponent): at 0.25, exponents 2 and 0.5 give 0.0625 and 0.5, by the interval.
+    #[test]
+    fn advance_fills_the_branches_and_leaves_by_their_exponents() {
+        let rustle = OscillationParameters::new(2.0, 1.0, 6.0, 3.0);
+        let mut wind = plain_wind(0.25, |p| {
+            p.matrices = 3;
+            p.leaf_angles = 3;
+            p.branch_exponent = 2.0;
+            p.leaf_exponent = 0.5;
+            p.branch_y = OSCILLATION;
+            p.leaf_rocking = OSCILLATION;
+            p.leaf_rustling = rustle;
+        });
+        wind.set_strength_and_direction(0.25, Vec3::new(0.0, 1.0, 0.0), true);
+        wind.advance(0.5, &mut no_rand, None);
+        let filled = |p: &OscillationParameters, t: f32| {
+            let mut o = Oscillation::new(3);
+            o.fill(p, 0.5, t);
+            o.values
+        };
+        let (mut rock, mut rustling) = ([0.0; 3], [0.0; 3]);
+        assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustling));
+        assert_eq!(rock.to_vec(), filled(&OSCILLATION, 0.5));
+        assert_eq!(rustling.to_vec(), filled(&rustle, 0.5));
+        // Along +y the angle is 0: matrix m turns by branch Y value m about -x, the X turn (still) the identity.
+        for (m, y) in filled(&OSCILLATION, 0.0625).into_iter().enumerate() {
+            let want = multiply_3x3(&rotate_axis(y, -1.0, 0.0, 0.0), &rotate_axis(0.0, -0.0, -1.0, 0.0));
+            assert_eq!(wind.get_wind_matrix(m), Some(&want), "matrix {m}");
+        }
+    }
+
+    /// 0x00A56E84 to 0x00A56FE9: wind matrix m is RotateAxis(branch Y m + bend, -cos a, sin a, 0) times (Multiply3x3)
+    /// RotateAxis(branch X m, -sin a, -cos a, 0), a = atan2(x, y) of the direction's values; the other order differs.
+    #[test]
+    fn advance_makes_each_wind_matrix_of_its_two_turns() {
+        let sway = OscillationParameters::new(5.0, 2.0, 5.0, 2.0);
+        let mut wind = plain_wind(1.0, |p| {
+            p.matrices = 2;
+            p.max_bend_angle = 10.0;
+            p.branch_x = OSCILLATION;
+            p.branch_y = sway;
+        });
+        wind.set_strength_and_direction(1.0, Vec3::new(3.0, 4.0, 0.0), true);
+        wind.advance(0.5, &mut no_rand, None);
+        let Vec3 { x, y, z } = wind.strength_and_direction().1;
+        let bend = 1.0_f32.powf(2.0) * 10.0 * (x * x + y * y + z * z).sqrt();
+        let (sa, ca) = x.atan2(y).sin_cos();
+        let filled = |p: &OscillationParameters| {
+            let mut o = Oscillation::new(2);
+            o.fill(p, 0.5, 1.0);
+            o.values
+        };
+        let (bx, by) = (filled(&OSCILLATION), filled(&sway));
+        for m in 0..2 {
+            let first = rotate_axis(by[m] + bend, -ca, sa, 0.0);
+            let second = rotate_axis(bx[m], -sa, -ca, 0.0);
+            let got = wind.get_wind_matrix(m).copied();
+            assert_eq!(got, Some(multiply_3x3(&first, &second)), "matrix {m}");
+            assert_ne!(got, Some(multiply_3x3(&second, &first)), "matrix {m}");
+        }
+    }
+
+    /// 0x00A56FFF to 0x00A570FF: given a camera direction each leaf angle matrix is diag(1, 1, 1.1, 1) turned by
+    /// RotateZ(azimuth atan2(y, x)), RotateY(-asin(z)), both in degrees, then RotateZ(its rustle) and RotateX(its rock).
+    #[test]
+    fn advance_turns_each_leaf_matrix_toward_the_camera_then_by_its_angles() {
+        let mut wind = plain_wind(1.0, |p| {
+            p.leaf_angles = 2;
+            p.leaf_rocking = OSCILLATION;
+            p.leaf_rustling = OscillationParameters::new(7.0, 1.0, 7.0, 1.0);
+        });
+        let camera = Vec3::new(0.0, 0.6, 0.8);
+        wind.advance(0.5, &mut no_rand, Some(camera));
+        let (mut rock, mut rustle) = ([0.0; 2], [0.0; 2]);
+        assert!(wind.get_rock_angles(&mut rock) && wind.get_rustle_angles(&mut rustle));
+        assert!(rock.iter().chain(&rustle).all(|v| *v != 0.0));
+        let azimuth = (f64::from(0.6_f32.atan2(0.0)) * DEGREES_PER_RADIAN) as f32;
+        let elevation = -((f64::from(0.8_f32.asin()) * DEGREES_PER_RADIAN) as f32);
+        for i in 0..2 {
+            let m = rotate_z(&DEFAULT_MATRIX, azimuth);
+            let m = rotate_y(&m, elevation);
+            let m = rotate_z(&m, rustle[i]);
+            let want = rotate_x(&m, rock[i]);
+            assert_eq!(wind.get_leaf_angle_matrix(i), Some(&want), "leaf {i}");
+        }
+    }
+
+    /// 0x00A56FF9: with no camera direction the leaf angle matrices are as the last advance with one left them,
+    /// though the leaves' angles have moved on.
+    #[test]
+    fn advance_without_a_camera_leaves_the_leaf_matrices() {
+        let mut wind = plain_wind(1.0, |p| {
+            p.leaf_angles = 2;
+            p.leaf_rocking = OSCILLATION;
+        });
+        wind.advance(0.5, &mut no_rand, Some(Vec3::new(0.0, 1.0, 0.0)));
+        let before: Vec<_> = (0..2).map(|i| *wind.get_leaf_angle_matrix(i).unwrap()).collect();
+        let mut rock = [0.0; 2];
+        assert!(wind.get_rock_angles(&mut rock));
+        wind.advance(1.0, &mut no_rand, None);
+        let mut moved = [0.0; 2];
+        assert!(wind.get_rock_angles(&mut moved));
+        assert_ne!(rock, moved);
+        for (i, m) in before.iter().enumerate() {
+            assert_eq!(wind.get_leaf_angle_matrix(i), Some(m), "leaf {i}");
+        }
+    }
+
+    /// 0x00A57114 to 0x00A57138: the phase accumulator takes the strength smoother's value as held to 0 to 1 (+0x48),
+    /// times `s_phaseRate` (40, 0x00C1CDEC), times the interval: 0.25 over half a second is 5, then a second 10 more;
+    /// a strength that overshoots to 2 counts as 1.
+    #[test]
+    fn advance_accumulates_the_phase_by_the_strength_value() {
+        assert_eq!(PHASE_RATE, 40.0);
+        let mut wind = plain_wind(0.25, |_| {});
+        wind.advance(0.5, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 5.0);
+        wind.advance(1.5, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), 15.0);
+        let mut wind = plain_wind(1.0, |p| p.response = 2.0);
+        wind.set_strength_and_direction(0.0, Vec3::new(1.0, 0.0, 0.0), true);
+        wind.set_strength_and_direction(1.0, Vec3::new(1.0, 0.0, 0.0), false);
+        wind.advance(1.0, &mut no_rand, None);
+        assert_eq!(wind.get_elapsed_time(), PHASE_RATE);
     }
 
     /// A full strength wind along +y whose branches sway only about the bend's axis: matrix m is
