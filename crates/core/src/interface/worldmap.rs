@@ -3000,6 +3000,84 @@ mod tests {
         );
     }
 
+    /// 0x00700639: WorldMapClosed clears +0x100 (`travelling`), so a later area load raises no POSTTRANSITION.
+    #[test]
+    fn handle_message_world_map_closed_message_0x00700610_clears_the_travel_in_progress() {
+        let (mut w, ..) = world();
+        w.interface.world_map.travelling = true;
+        w.world_map_closed(0);
+        assert!(!w.interface.world_map.travelling);
+        w.take_due_events_for_test();
+        w.world_map_area_load();
+        assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+    }
+
+    /// 0x00700647: the travel state attribute (+0xA8) is set to 0 whatever it held.
+    #[test]
+    fn handle_message_world_map_closed_message_0x00700610_sets_the_travel_state_0() {
+        for state in [0, TRAVEL_STATE_ENCOUNTER, TRAVEL_STATE_EVENT] {
+            let (mut w, ..) = world();
+            w.interface.world_map.travel.state = state;
+            w.world_map_closed(1);
+            assert_eq!(w.interface.world_map.travel.state, 0, "{state}");
+        }
+    }
+
+    /// 0x00700696..0x007006C6: event 75 (0x4B), creator and target the module, int 0 the message's int (+4), nothing else.
+    #[test]
+    fn handle_message_world_map_closed_message_0x00700610_raises_75_to_the_module_with_the_int() {
+        for kind in [0, 1] {
+            let (mut w, ..) = world();
+            w.take_due_events_for_test();
+            w.world_map_closed(kind);
+            let module = w.module();
+            let sent = w.take_due_for_test();
+            assert_eq!(sent.len(), 1, "{kind}");
+            let (to, e) = &sent[0];
+            assert_eq!(e.kind, WORLD_MAP_CLOSED);
+            assert_eq!(WORLD_MAP_CLOSED, 0x4B);
+            assert_eq!((*to, e.target, e.creator), (module, module, module));
+            assert_eq!(e.ints, [kind]);
+            assert!(e.strings.is_empty() && e.objects.is_empty());
+        }
+    }
+
+    /// 0x007006C6: AIMaster::DeliverNow (0x0064AD80) delivers at once: the event is due now and comes out even while the
+    /// world is held by a cutscene, which holds only delayed events.
+    #[test]
+    fn handle_message_world_map_closed_message_0x00700610_delivers_at_once() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.set_held(true);
+        w.world_map_closed(1);
+        let (to, q) = w.next_due_to().expect("delivered while held");
+        assert_eq!((to, q.event.kind), (w.module(), WORLD_MAP_CLOSED));
+        assert_eq!(q.at, w.now);
+    }
+
+    /// 0x007006CB: the movie's `WorldMap.WorldMapClosed` is handled (AL = 1), its argument the event's int: "1" a travel,
+    /// anything else a cancel (0).
+    #[test]
+    fn handle_message_world_map_closed_message_0x00700610_is_handled() {
+        for (args, kind) in [("1", 1), ("0", 0)] {
+            let (mut w, ..) = world();
+            w.interface.world_map.travelling = true;
+            let (mut t, mut log) = (crate::interface::tree::Tree::default(), Vec::new());
+            assert!(crate::interface::panels::map::message(
+                &format!("WorldMap.WorldMapClosed {args}"),
+                &mut t,
+                &mut w,
+                &mut log
+            ));
+            assert!(!w.interface.world_map.travelling);
+            let sent = w.take_due_events_for_test();
+            assert!(
+                sent.iter().any(|e| e.kind == WORLD_MAP_CLOSED && e.ints == [kind]),
+                "{args}"
+            );
+        }
+    }
+
     /// The toggle button's message (`WorldMap.WorldMapSwapMaps`, handled by 0x00701240): 0x00701240 calls SwapMaps
     /// (0x00700E00), so the old secondary becomes the primary and the old primary the secondary.
     #[test]
