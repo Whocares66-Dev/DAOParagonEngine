@@ -1289,7 +1289,9 @@ impl Functions<'_> {
             SET_ROAM_RADIUS => {
                 let o = m.pop_object()?;
                 let r = m.pop_float()?;
-                if let Some(o) = self.world.get_mut(o) {
+                // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666AEF): anything not a creature is none
+                // and nothing is written (`JZ` at 0x00666AF6); a creature's +0xCE0 takes the float as given (0x00666AFC).
+                if let Some(o) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
                     o.roam_radius = r;
                 }
             }
@@ -5610,6 +5612,74 @@ mod tests {
             Some(Vec3::new(2.0, 2.0, 0.0))
         );
         assert!(w.get(hero).unwrap().roam.is_none());
+    }
+
+    /// SetRoamRadius (0x00666AB0) of `o` to `r`, run by the hero: what is left on the stack.
+    fn set_roam_radius(w: &mut World, o: u32, r: f32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::vm::commands::SET_ROAM_RADIUS, &[O(o), Value::Float(r)])
+    }
+
+    /// SetRoamRadius (0x00666AB0): a creature's +0xCE0 takes the float as given (`FLD`/`FSTP` at 0x00666AF8-0x00666AFC), no
+    /// clamp: a zero and a negative are kept.
+    #[test]
+    fn setroamradius_0x00666ab0_stores_the_float_as_given_on_a_creature() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for r in [7.5, 0.0, -3.0, 1000.0] {
+            set_roam_radius(&mut w, c, r);
+            assert_eq!(w.get(c).unwrap().roam_radius, r, "{r}");
+        }
+    }
+
+    /// SetRoamRadius (0x00666AB0): each call stores again (no test before 0x00666AFC), the last one standing.
+    #[test]
+    fn setroamradius_0x00666ab0_a_later_call_overwrites_the_radius() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        set_roam_radius(&mut w, c, 4.0);
+        set_roam_radius(&mut w, c, 9.0);
+        assert_eq!(w.get(c).unwrap().roam_radius, 9.0);
+    }
+
+    /// SetRoamRadius (0x00666AB0): `GetCreatureById` (0x005D58C0) answers null for anything not a creature and an id naming
+    /// nothing; the `JZ` at 0x00666AF6 stores nothing, and the call is no error (`XOR EAX, EAX` at 0x00666B02).
+    #[test]
+    fn setroamradius_0x00666ab0_writes_nothing_on_a_non_creature() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let i = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [p, i, area, w.module()] {
+            let before = w.get(o).unwrap().roam_radius;
+            assert!(set_roam_radius(&mut w, o, 12.0).is_empty(), "{o}");
+            assert_eq!(w.get(o).unwrap().roam_radius, before, "{o}");
+        }
+        let gone = w.add(ObjectType::Creature, "g", "g", area, Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, crate::OBJECT_INVALID] {
+            assert!(set_roam_radius(&mut w, o, 12.0).is_empty(), "{o}");
+        }
+    }
+
+    /// SetRoamRadius (0x00666AB0) pops the object (0x00666ABD) and then the float (`StackPopFloat` at 0x00666ADC), pushes
+    /// nothing and leaves what is under them; the radius goes on the creature named, not the caller.
+    #[test]
+    fn setroamradius_0x00666ab0_pops_object_then_float_and_pushes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        let before = w.get(hero).unwrap().roam_radius;
+        let stack = crate::test_support::call_counted(
+            &mut w,
+            hero,
+            crate::vm::commands::SET_ROAM_RADIUS,
+            &[O(d), Value::Float(6.0), I(77)],
+            2,
+        );
+        assert_eq!(stack, [I(77)]);
+        assert_eq!(w.get(d).unwrap().roam_radius, 6.0);
+        assert_eq!(w.get(hero).unwrap().roam_radius, before);
     }
 
     /// ShowAsAllyOnMap (0x006665C0) on `o` with `v`, run by the hero.
