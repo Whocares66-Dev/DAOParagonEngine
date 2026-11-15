@@ -2898,12 +2898,12 @@ fn update(
     let mut faces_played: Vec<(usize, usize)> = Vec::new();
     // ActionChangeVisibility (0x007D44C0): `Actor::SetVisible` once for each live update the step made (core's
     // `set_visible_calls`), which runs or takes off the creature's effects where its model changes sides of the scene.
+    // The engine's actor has its model from its bind; one not prepared here yet keeps its calls for the frame it is.
     for i in 0..playing.actors.len() {
-        let calls = std::mem::take(&mut playing.actors[i].set_visible_calls);
         if !playing.actors[i].prepared {
             continue;
         }
-        for visible in calls {
+        for visible in std::mem::take(&mut playing.actors[i].set_visible_calls) {
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], visible);
         }
     }

@@ -1300,6 +1300,22 @@ mod tests {
         assert_eq!(state.set_visible_calls, [false; 4]);
     }
 
+    /// `ActionChangeVisibility::Update` (0x007D44C0) only calls `SetVisible` (its five instructions restore nothing): the
+    /// actor stays as its latest update asked after the action's stop, hidden by a hide, shown again by a later show.
+    #[test]
+    fn change_visibility_0x007d44c0_the_latest_ask_stands_after_its_stop() {
+        let actors = [actor(
+            7,
+            vec![change_visibility(1.0, 2.0, false), change_visibility(5.0, 6.0, true)],
+        )];
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        for (t, hidden) in [(0.5, false), (1.5, true), (4.0, true), (5.5, false), (9.0, false)] {
+            run(&actors, &FLAT, t, &mut state, &mut player);
+            assert_eq!(state.hidden, hidden, "at {t}");
+        }
+        assert_eq!(state.set_visible_calls, [false, true]);
+    }
+
     /// The draw action's step: one actor whose only action is a DrawWeapon live from 0 to 2, with these flags.
     fn draw_weapon(main: bool, off: bool) -> [Actor; 1] {
         let mut draw = action(ActionKind::DrawWeapon, 60, 0.0, 2.0);
