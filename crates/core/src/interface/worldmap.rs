@@ -2509,14 +2509,51 @@ mod tests {
         }
     }
 
-    /// 0x00664EB0 → 0x006FFB00: with a module the int is WorldMap +0x98, as given: no range check, a negative kept.
+    /// 0x00664EB0 → 0x006FFB00: with a module the int is WorldMap +0x98, as given: no range check, a negative or one past
+    /// `WM_GUI_STATUS_USE` kept.
     #[test]
     fn set_world_map_gui_status_0x00664eb0_stores_the_int_as_given() {
         let (mut w, ..) = world();
-        for status in [1, 0, -5, 1000] {
+        for status in [1, 0, -5, WM_GUI_STATUS_USE + 1, 1000] {
             assert!(set_gui_status(&mut w, vec![Value::Int(status)]).is_ok());
             assert_eq!(w.interface.world_map.gui_status, status);
         }
+    }
+
+    /// 0x006FFB00: only the +0x98 attribute's setter is reached (ECX moved to it, `JMP` at 0x006FFB0F): each call replaces
+    /// the last status, and nothing else of the world map changes.
+    #[test]
+    fn set_world_map_gui_status_0x006ffb00_replaces_the_status_and_nothing_else() {
+        let (mut w, map, camp, _) = world();
+        w.interface.world_map.primary = map;
+        w.interface.world_map.open = true;
+        w.interface.world_map.travelling = true;
+        let pins = |w: &World| {
+            w.interface
+                .world_map
+                .pins
+                .values()
+                .map(|p| (p.status, p.previous, p.flash, p.activated, p.name))
+                .collect::<Vec<_>>()
+        };
+        let before = pins(&w);
+        let player = w.interface.world_map.maps[&map].player;
+        let secondary = w.interface.world_map.secondary;
+        assert!(set_gui_status(&mut w, vec![Value::Int(WM_GUI_STATUS_USE)]).is_ok());
+        assert_eq!(w.interface.world_map.gui_status, WM_GUI_STATUS_USE);
+        assert!(set_gui_status(&mut w, vec![Value::Int(1)]).is_ok());
+        assert_eq!(
+            w.interface.world_map.gui_status, 1,
+            "the second call replaces the first"
+        );
+        let wm = &w.interface.world_map;
+        assert_eq!(
+            (wm.primary, wm.secondary, wm.open, wm.travelling),
+            (map, secondary, true, true)
+        );
+        assert_eq!(wm.maps[&map].player, player);
+        assert!(wm.pins.contains_key(&camp));
+        assert_eq!(pins(&w), before);
     }
 
     /// 0x00664EB0: with no module GetWorldMap 0x005D57E0 gives null and the setter is skipped (`JZ` at 0x00664EDA): the int
