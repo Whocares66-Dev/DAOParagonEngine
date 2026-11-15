@@ -8507,3 +8507,61 @@ fn command_sheathe_or_unsheathe_weapons_0x0066fb30_pops_nothing() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// CommandJumpToObject (0x0066FEF0): one object popped (`StackPopObject` at 0x0066FF37); none there ends the handler
+/// with -0x27F (0x0066FF40) and pushes nothing, and the cell beneath the object stays.
+#[test]
+fn command_jump_to_object_0x0066fef0_pops_one_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let jump = crate::vm::commands::COMMAND_JUMP_TO_OBJECT;
+    assert!(equip_or_unequip_run(&mut w, c, jump, &[], 1).0.is_err());
+    assert!(equip_or_unequip_run(&mut w, c, jump, &[I(1)], 1).0.is_err());
+    let (result, stack) = equip_or_unequip_run(&mut w, c, jump, &[O(c), I(9)], 1);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 2, "{stack:?}");
+    assert_eq!(stack[0], I(9));
+    assert!(
+        matches!(stack[1], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+}
+
+/// CommandJumpToObject (0x0066FEF0): the type is 9, JumpToObject (`Command::SetType(9)` at 0x0066FFAC), and
+/// GetCommandType (0x0066EBA0) reads it back.
+#[test]
+fn command_jump_to_object_0x0066fef0_makes_a_jump_to_object_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(super::JUMP_TO_OBJECT, 9);
+    let v = call(&mut w, c, crate::vm::commands::COMMAND_JUMP_TO_OBJECT, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, super::JUMP_TO_OBJECT);
+    let kind = call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[v]);
+    assert_eq!(kind, [I(super::JUMP_TO_OBJECT)]);
+}
+
+/// CommandJumpToObject (0x0066FEF0): object 0 is the target as popped (`SetObject(0, ..)` at 0x0066FFA3), looked up
+/// nowhere: an object, OBJECT_INVALID and an id not in the world are all kept; GetCommandObject reads it back. Nothing
+/// else is set, and the command is queued on nobody.
+#[test]
+fn command_jump_to_object_0x0066fef0_keeps_the_target_as_object_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for target in [t, OBJECT_INVALID, 0xdead] {
+        let v = call(&mut w, c, crate::vm::commands::COMMAND_JUMP_TO_OBJECT, &[O(target)]).remove(0);
+        let got = command(&w, &v);
+        let saved = got.to_saved().data;
+        assert_eq!(saved.objects, [target], "{got:?}");
+        assert!(
+            saved.ints.is_empty() && saved.floats.is_empty() && saved.flags.is_empty(),
+            "{got:?}"
+        );
+        assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{got:?}");
+        assert!(!got.is_static && !got.player_issued, "{got:?}");
+        let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        assert_eq!(read, [O(target)], "{target}");
+    }
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
