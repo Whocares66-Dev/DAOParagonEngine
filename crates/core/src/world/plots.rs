@@ -504,22 +504,14 @@ impl Functions<'_> {
             || self.plot(name).is_some_and(|p| p.entry_type == PLOT_GROUP_TYPE)
     }
 
-    /// The entry a plot is filed as, by `Journal::AddEntry` (0x006F1CF0: the parent always at +0xE8) or the new-entry branch of
-    /// `Journal::UpdateEntry` (0x006F5040): there a parent named (`006f51d3 CMP dword ptr [EBP+0x14],0x0 / JZ 0x006f5218`) and in
-    /// PlotGroups (`006f51dc CALL 0x006ebac0 / TEST AL,AL / JZ 0x006f5207`) is the entry's group (+0x148, its id assigned if
-    /// unset), any other its parent (`006f5207 MOV EDX,[ESI+0xe8]`). A new entry is marked updated: its +0x170 is the ninth
-    /// argument's byte, SetPlotFlag's 1 (`0075ffe8 MOV byte ptr [ESP+0x33],0x1`, pushed first at `0075fffb PUSH ECX`; the
-    /// eighth, +0x138, its 0), the sweep's own 1 (`006f52bb MOV byte ptr [ESP+0x58],0x1`, pushed first).
-    fn entry_of(&self, data: &PlotData, text: u32, by_update: bool) -> crate::world::JournalEntry {
-        let (parent, group) = if by_update && !data.parent.is_empty() && self.in_plot_groups(&data.parent) {
-            (String::new(), data.parent.clone())
-        } else {
-            (data.parent.clone(), String::new())
-        };
+    /// The entry a plot is given to `Journal::AddEntry` (0x006F1CF0: the parent always at +0xE8) or `Journal::UpdateEntry`
+    /// (0x006F5040) as: its resref, name, text and parent, no group (UpdateEntry's new-entry branch makes a parent that is a
+    /// plot group the group, [`Self::file_entry`]). It is marked updated: UpdateEntry's +0x170 is the ninth argument's byte,
+    /// SetPlotFlag's 1 (`0075ffe8 MOV byte ptr [ESP+0x33],0x1`, pushed first at `0075fffb PUSH ECX`; the eighth, +0x138, its 0).
+    fn entry_of(&self, data: &PlotData, text: u32) -> crate::world::JournalEntry {
         crate::world::JournalEntry {
             resref: data.resref.clone(),
-            parent,
-            group,
+            parent: data.parent.clone(),
             title: Some(data.name).filter(|n| *n != u32::MAX),
             text: Some(text),
             updated: true,
@@ -532,7 +524,7 @@ impl Functions<'_> {
     /// the rest, not this one), so the journal screen never shows it; `update_entry` files its entries into PlotList once their
     /// parent is there. The save writes it as field 0x408A (0x006ED770) and a load fills it with AddEntry again (0x006F7290).
     fn add_entry(&mut self, data: &PlotData, text: u32) {
-        let mut entry = self.entry_of(data, text, false);
+        let mut entry = self.entry_of(data, text);
         // AddEntry sets six attributes and never Updated (+0x170), which stays the constructor's false (0x006F1DC1).
         entry.updated = false;
         self.world.journal.bare.push(entry);
@@ -572,10 +564,13 @@ impl Functions<'_> {
     /// leaves it alone; one in PlotList takes the flag's text and is marked updated; else the entry is filed in PlotList
     /// (`file_entry`). So two plots that share a name share an entry, as in the game.
     fn update_entry(&mut self, data: &PlotData, text: u32) {
-        let entry = self.entry_of(data, text, true);
+        let entry = self.entry_of(data, text);
         self.update_or_file(entry);
     }
 
+    /// `Journal::UpdateEntry` (0x006F5040) of an entry's nine fields, as its callers pass them (resref, name, text, parent,
+    /// area tag, offer, group, completed and Updated: `006f5115..006f51cd`): nothing where the name is in CompletedPlots; the
+    /// text and Updated set on the PlotList entry of that name (`006f50d7`, `006f50ea PUSH 0x1`); else filed anew.
     fn update_or_file(&mut self, entry: crate::world::JournalEntry) {
         if self.find_by_name(&self.world.journal.completed, &entry).is_some() {
             return;
@@ -594,14 +589,19 @@ impl Functions<'_> {
     /// (`SetActivePlot`) if none is; then the third list is swept: each bare entry whose parent (+0xE8) is this entry's resref
     /// (`006f52a5 CALL 0x004c0a50 / TEST AL,AL / JZ 0x006f5353`, ignoring case) is filed in its turn by UpdateEntry again
     /// (`006f531f CALL 0x006f5040`) and taken off that list, so a part waits there until its quest is listed.
-    pub fn file_entry(&mut self, entry: crate::world::JournalEntry) {
+    ///
+    /// The entry keeps the fields it is given, but for its parent: a parent named (`006f51d3 CMP dword ptr [EBP+0x14],0x0 / JZ
+    /// 0x006f5218`) that is in PlotGroups (`006f51dc CALL 0x006ebac0 / TEST AL,AL / JZ 0x006f5207`) is made the entry's group
+    /// (+0x148, `006f51ed`), whose id is assigned if unset (`FindGroup` 0x006F13B0, `PlotGroup::AssignIdIfUnset` 0x006EB5C0 at
+    /// 0x006F5200), and the parent (+0xE8) is left the constructor's ""; any other parent is the entry's (`006f5207 MOV
+    /// EDX,[ESI+0xe8]`), its group the one given. So an entry given a group and no parent, as a save's are, numbers no group.
+    pub fn file_entry(&mut self, mut entry: crate::world::JournalEntry) {
+        if !entry.parent.is_empty() && self.in_plot_groups(&entry.parent) {
+            entry.group = std::mem::take(&mut entry.parent);
+            self.world.journal.assign_id_if_unset(&entry.group);
+        }
         let resref = entry.resref.clone();
         let journal = &mut self.world.journal;
-        // An entry filed under a group (its +0x148) gives the group an id if it has none (`PlotGroup::AssignIdIfUnset`, the call at
-        // 0x006F5200), before the push.
-        if !entry.group.is_empty() {
-            journal.assign_id_if_unset(&entry.group);
-        }
         journal.active.push(entry);
         if journal.marked.is_empty() {
             journal.set_active_plot(&resref);
@@ -609,10 +609,21 @@ impl Functions<'_> {
         let mut at = 0;
         while at < self.world.journal.bare.len() {
             if self.world.journal.bare[at].parent.eq_ignore_ascii_case(&resref) {
-                let mut part = self.world.journal.bare.remove(at);
-                // The sweep files it through UpdateEntry again with Updated 1 as the new entry's flag.
-                part.updated = true;
-                self.update_or_file(part);
+                let part = self.world.journal.bare[at].clone();
+                // The sweep files it through UpdateEntry again with its resref, name, text, parent, area tag and offer, the
+                // group "" (`006f52c5`, the L"" at 0x00ADEF14), completed 0 (`006f52c0`) and Updated 1 (`006f52bb`).
+                self.update_or_file(crate::world::JournalEntry {
+                    group: String::new(),
+                    completed: false,
+                    updated: true,
+                    ..part.clone()
+                });
+                // Only then is it taken off the list, wherever it sits now (`Core::VectorRemoveValue` 0x004E9640 at
+                // 0x006F533C): during the nested sweep it still held its place.
+                let bare = &mut self.world.journal.bare;
+                if let Some(i) = bare.iter().position(|e| *e == part) {
+                    bare.remove(i);
+                }
                 // `SUB EBX,1` then `ADD EBX,1` (0x006F5350): the index stays after a removal, so a nested sweep that removed
                 // entries ahead of it makes the sweep skip what moved up, as the exe's does.
             } else {
@@ -2852,6 +2863,184 @@ mod journal_tests {
         assert!(j.active.is_empty());
         assert_eq!(j.completed[0].text, Some(0));
         assert!(!j.completed[0].updated);
+        assert_eq!(j.marked, "", "no SetActivePlot");
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a name in CompletedPlots returns before anything (JNZ 0x006f5369), the sweep too:
+    /// a part held for that resref stays in the third list.
+    #[test]
+    fn update_entry_0x006f5040_a_completed_name_sweeps_nothing() {
+        let mut w = World::default();
+        w.journal.completed = vec![entry("q", "")];
+        let mut held = entry("part", "");
+        held.parent = "q".into();
+        w.journal.bare = vec![held.clone()];
+        let mut f = Functions::new(&mut w);
+        crate::world::plots::read_from_save(&mut f, vec![entry("q", "")], vec![], vec![], u32::MAX, "");
+        assert!(w.journal.active.is_empty());
+        assert_eq!(w.journal.bare, [held]);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a name in PlotList has that entry's text (+0xB4, 006f50d7) and Updated (+0x170,
+    /// `006f50e8 PUSH 0x1`) set and nothing else: its resref, parent, area and offer stay, no entry is added, and no part is swept
+    /// (the jump to 0x006f535f passes the sweep).
+    #[test]
+    fn update_entry_0x006f5040_a_listed_name_takes_the_text_alone() {
+        let listed = JournalEntry {
+            area: "area_a".into(),
+            offer_id: "offer_a".into(),
+            ..named("a", Some(1), 0)
+        };
+        let mut w = World::default();
+        w.journal.active = vec![listed.clone()];
+        let mut held = entry("part", "");
+        held.parent = "k".into();
+        w.journal.bare = vec![held];
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Names);
+        let key = JournalEntry {
+            area: "area_k".into(),
+            offer_id: "offer_k".into(),
+            parent: "elsewhere".into(),
+            ..named("k", Some(1), 7)
+        };
+        crate::world::plots::read_from_save(&mut f, vec![key], vec![], vec![], u32::MAX, "");
+        assert_eq!(
+            w.journal.active,
+            [JournalEntry {
+                text: Some(7),
+                updated: true,
+                ..listed
+            }]
+        );
+        assert_eq!(resrefs(&w.journal.bare), ["part"]);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a new entry takes the resref (+0x58), name (+0x80), text (+0xB4), area tag (+0x110),
+    /// group (+0x148), completed (+0x138), Updated (+0x170) and offer (+0x180) as given (006f5115..006f51cd).
+    #[test]
+    fn update_entry_0x006f5040_files_a_new_entry_with_the_fields_given() {
+        let given = JournalEntry {
+            resref: "q".into(),
+            group: "grp".into(),
+            completed: true,
+            title: Some(5),
+            text: Some(6),
+            updated: true,
+            area: "area".into(),
+            offer_id: "offer".into(),
+            ..Default::default()
+        };
+        let mut w = World::default();
+        Functions::new(&mut w).file_entry(given.clone());
+        assert_eq!(w.journal.active, [given]);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a parent named and in PlotGroups (0x006EBAC0, ignoring case) is the new entry's group
+    /// (+0x148, 006f51ed) and its parent (+0xE8) stays "", and the group found (`FindGroup` 0x006F13B0) takes an id
+    /// (`AssignIdIfUnset` at 0x006F5200).
+    #[test]
+    fn update_entry_0x006f5040_a_parent_in_plot_groups_is_the_group() {
+        let mut w = World::default();
+        w.journal.add_plot_group("Grp", 0);
+        let mut quest = entry("q", "");
+        quest.parent = "grp".into();
+        Functions::new(&mut w).file_entry(quest);
+        let e = &w.journal.active[0];
+        assert_eq!((e.parent.as_str(), e.group.as_str()), ("", "grp"));
+        assert_eq!(
+            w.journal.groups[0].priority, 0,
+            "the first id after g_plotGroupLastId's unset start"
+        );
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a parent not in PlotGroups is kept (`006f5207 MOV EDX,[ESI+0xe8]`) with the group
+    /// given, and no parent at all (`006f51d7 JZ 0x006f5218`) keeps the group given too; neither numbers a group, even the one
+    /// given (AssignIdIfUnset is reached at 0x006F5200 alone).
+    #[test]
+    fn update_entry_0x006f5040_only_a_group_parent_numbers_a_group() {
+        let mut w = World::default();
+        w.journal.add_plot_group("grp", 0);
+        let mut under_quest = entry("part", "grp");
+        under_quest.parent = "quest".into();
+        let mut f = Functions::new(&mut w);
+        f.file_entry(under_quest);
+        f.file_entry(entry("q", "grp"));
+        let filed: Vec<(&str, &str, &str)> = w
+            .journal
+            .active
+            .iter()
+            .map(|e| (e.resref.as_str(), e.parent.as_str(), e.group.as_str()))
+            .collect();
+        assert_eq!(filed, [("part", "quest", "grp"), ("q", "", "grp")]);
+        assert_eq!(w.journal.groups[0].priority, crate::world::PLOT_GROUP_UNSET);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): with no plot marked (+0xD8 null, 006f5238) the new entry's resref is marked
+    /// (SetActivePlot 0x006F4080); a later entry leaves the mark where it is.
+    #[test]
+    fn update_entry_0x006f5040_marks_the_first_entry_filed_with_none_marked() {
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        f.file_entry(entry("a", ""));
+        f.file_entry(entry("b", ""));
+        assert_eq!(w.journal.marked, "a");
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a third-list part whose parent is the new resref, ignoring case (0x004C0A50 at
+    /// 006f52a5), is filed by UpdateEntry again with its own resref, name, text, parent, area tag and offer but the group ""
+    /// (006f52c5), completed 0 (006f52c0) and Updated 1 (006f52bb), and taken off the list; a part of another parent stays.
+    #[test]
+    fn update_entry_0x006f5040_sweeps_a_part_with_the_sweeps_own_flags() {
+        let held = JournalEntry {
+            resref: "part".into(),
+            parent: "Q".into(),
+            group: "held_group".into(),
+            completed: true,
+            title: Some(5),
+            text: Some(6),
+            updated: false,
+            area: "area".into(),
+            offer_id: "offer".into(),
+        };
+        let mut other = entry("other", "");
+        other.parent = "r".into();
+        let mut w = World::default();
+        w.journal.bare = vec![held.clone(), other.clone()];
+        Functions::new(&mut w).file_entry(entry("q", ""));
+        assert_eq!(resrefs(&w.journal.active), ["q", "part"]);
+        assert_eq!(
+            w.journal.active[1],
+            JournalEntry {
+                group: String::new(),
+                completed: false,
+                updated: true,
+                ..held
+            }
+        );
+        assert_eq!(w.journal.bare, [other]);
+    }
+
+    /// `Journal::UpdateEntry` (0x006F5040): a swept part is taken off the third list after its own UpdateEntry (0x006F533C)
+    /// whatever that did: one whose name is in PlotList updates that entry (no second one), one in CompletedPlots files nothing.
+    #[test]
+    fn update_entry_0x006f5040_a_swept_part_already_named_still_leaves_the_list() {
+        let held = |resref: &str, text: u32| {
+            let mut e = entry(resref, "");
+            e.parent = "q".into();
+            e.text = Some(text);
+            e
+        };
+        let mut w = World::default();
+        w.journal.active = vec![entry("listed", "")];
+        w.journal.completed = vec![entry("done", "")];
+        w.journal.bare = vec![held("listed", 7), held("done", 8)];
+        Functions::new(&mut w).file_entry(entry("q", ""));
+        assert!(w.journal.bare.is_empty());
+        assert_eq!(resrefs(&w.journal.active), ["listed", "q"]);
+        assert_eq!((w.journal.active[0].text, w.journal.active[0].updated), (Some(7), true));
+        assert_eq!(resrefs(&w.journal.completed), ["done"]);
+        assert_eq!(w.journal.completed[0].text, None);
     }
 }
 

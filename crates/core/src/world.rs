@@ -8488,10 +8488,12 @@ mod tests {
 
     const OTHER_GROUP_NAME: u32 = 102;
 
+    /// A quest filed under a group as SetPlotFlag passes it to `Journal::UpdateEntry` (0x006F5040): the group as its parent,
+    /// which the new-entry branch makes its group (0x006F51ED) and numbers (0x006F5200).
     fn grouped(resref: &str, group: &str) -> crate::JournalEntry {
         crate::JournalEntry {
             resref: resref.into(),
-            group: group.into(),
+            parent: group.into(),
             ..Default::default()
         }
     }
