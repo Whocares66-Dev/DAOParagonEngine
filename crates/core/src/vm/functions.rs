@@ -2245,6 +2245,123 @@ mod tests {
         assert_eq!(by_tag(&mut world, "pre100cr_duncan", 1), [O(second)]);
     }
 
+    /// GetObjectByTag (211) called from the world's area "a" (`area_world`): the call's answer.
+    fn get_object_by_tag(world: &mut World, tag: &str, nth: i32) -> Vec<Value> {
+        let area = world.by_tag("a", 0).expect("the area");
+        crate::combat::tests::call(
+            world,
+            area,
+            GET_OBJECT_BY_TAG,
+            &[Value::String(tag.into()), Value::Int(nth)],
+        )
+    }
+
+    fn area_world() -> (World, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        (world, area)
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450: nNth is added to the tag's first entry (0x005FF4BC), so it counts
+    /// within the tag's run, newest registration first.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_nth_counts_within_the_tags_run_newest_first() {
+        let (mut world, area) = area_world();
+        let old = world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        world.add(ObjectType::Placeable, "aaa", "", area, Vec3::ZERO);
+        let mid = world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        world.add(ObjectType::Placeable, "zzz", "", area, Vec3::ZERO);
+        let new = world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        assert_eq!(get_object_by_tag(&mut world, "urn", 0), [Value::Object(new)]);
+        assert_eq!(get_object_by_tag(&mut world, "urn", 1), [Value::Object(mid)]);
+        assert_eq!(get_object_by_tag(&mut world, "urn", 2), [Value::Object(old)]);
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450: an nNth past the tag's run lands on another tag's entry (the ==
+    /// test, 0x005FF51D) or past the index's end (0x005FF4DC): OBJECT_INVALID either way.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_an_nth_past_the_run_finds_nothing() {
+        let (mut world, area) = area_world();
+        world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        world.add(ObjectType::Placeable, "urn_b", "", area, Vec3::ZERO);
+        assert_eq!(get_object_by_tag(&mut world, "urn", 1), [Value::Object(OBJECT_INVALID)]);
+        assert_eq!(
+            get_object_by_tag(&mut world, "urn_b", 1),
+            [Value::Object(OBJECT_INVALID)]
+        );
+        assert_eq!(
+            get_object_by_tag(&mut world, "urn", 1000),
+            [Value::Object(OBJECT_INVALID)]
+        );
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450: a negative nNth's unsigned sum lands before the run, on a tag that
+    /// sorts lower, or wraps past the count: OBJECT_INVALID.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_a_negative_nth_finds_nothing() {
+        let (mut world, area) = area_world();
+        world.add(ObjectType::Placeable, "aaa", "", area, Vec3::ZERO);
+        world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        world.add(ObjectType::Placeable, "urn", "", area, Vec3::ZERO);
+        for nth in [-1, -2, i32::MIN] {
+            assert_eq!(
+                get_object_by_tag(&mut world, "urn", nth),
+                [Value::Object(OBJECT_INVALID)],
+                "{nth}"
+            );
+        }
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450 cuts the asked tag to its first 0x40 units (`ECString::Left`,
+    /// 0x005FF480), as the index holds tags: a longer tag finds the object sharing those units.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_the_tag_is_cut_to_64_units() {
+        let (mut world, area) = area_world();
+        let stem = "t".repeat(crate::world::TAG_INDEX_UNITS);
+        let o = world.add(ObjectType::Placeable, &stem, "", area, Vec3::ZERO);
+        assert_eq!(
+            get_object_by_tag(&mut world, &format!("{stem}_longer"), 0),
+            [Value::Object(o)]
+        );
+        assert_eq!(
+            get_object_by_tag(&mut world, &stem[1..], 0),
+            [Value::Object(OBJECT_INVALID)]
+        );
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450: a tag no object has answers -1 (`OR EAX, -1` at 0x005FF553),
+    /// OBJECT_INVALID.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_a_tag_nothing_has_finds_nothing() {
+        let (mut world, area) = area_world();
+        assert_eq!(
+            get_object_by_tag(&mut world, "nobody", 0),
+            [Value::Object(OBJECT_INVALID)]
+        );
+        world.add(ObjectType::Placeable, "somebody", "", area, Vec3::ZERO);
+        assert_eq!(
+            get_object_by_tag(&mut world, "nobody", 0),
+            [Value::Object(OBJECT_INVALID)]
+        );
+    }
+
+    /// `CCModule::ForScript_GetObjectByTag` 0x005FF450 compares the entry with `std::operator==` (0x005FF516): exact, case
+    /// and all.
+    #[test]
+    fn for_script_get_object_by_tag_0x005ff450_the_tag_is_matched_case_sensitively() {
+        let (mut world, area) = area_world();
+        let o = world.add(ObjectType::Placeable, "Lamp", "", area, Vec3::ZERO);
+        assert_eq!(get_object_by_tag(&mut world, "Lamp", 0), [Value::Object(o)]);
+        assert_eq!(
+            get_object_by_tag(&mut world, "lamp", 0),
+            [Value::Object(OBJECT_INVALID)]
+        );
+        assert_eq!(
+            get_object_by_tag(&mut world, "LAMP", 0),
+            [Value::Object(OBJECT_INVALID)]
+        );
+    }
+
     /// GetObjectByTag's scope: the current area list's areas and their objects, the party pool
     /// wherever it is with what it holds, and the module; another list's objects not.
     #[test]
