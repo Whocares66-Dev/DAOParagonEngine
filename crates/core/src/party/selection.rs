@@ -947,6 +947,128 @@ mod tests {
         assert_eq!((rows[2].creature, rows[2].state), (OBJECT_INVALID, 0));
     }
 
+    /// The table's tags as plain strings.
+    fn tags(t: &[&str]) -> Vec<String> {
+        t.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    /// `party_of_three` with tags "a" and "b" on the two followers.
+    fn tagged_party() -> (World, u32, u32, u32) {
+        let (mut w, hero, a, b) = party_of_three();
+        w.get_mut(a).unwrap().tag = "a".into();
+        w.get_mut(b).unwrap().tag = "b".into();
+        (w, hero, a, b)
+    }
+
+    /// 0x006385B8 (`ClearAttribute_0x270` 0x00636090): each build starts from an empty list, so building twice lists the
+    /// same entries once.
+    #[test]
+    fn build_party_picker_list_0x00638580_starts_from_empty() {
+        let (w, _, _, _) = tagged_party();
+        let once = party_picker_entries(&w, &tags(&["a", "b"]));
+        assert_eq!(party_picker_entries(&w, &tags(&["a", "b"])), once);
+        assert_eq!(once.len(), 3);
+    }
+
+    /// 0x0063861C-0x00638684: the hero's entry is first, with its tag and state 7 (`PUSH 0x7` at 0x0063863F) whatever its
+    /// own follower state.
+    #[test]
+    fn build_party_picker_list_0x00638580_lists_the_hero_first_locked_active() {
+        let (mut w, hero, _, _) = tagged_party();
+        w.get_mut(hero).unwrap().tag = "player".into();
+        super::super::set_follower_state(&mut w, hero, super::super::ACTIVE);
+        let rows = party_picker_entries(&w, &tags(&["b", "a"]));
+        assert_eq!(
+            rows[0],
+            PickerEntry {
+                creature: hero,
+                tag: "player".into(),
+                state: super::super::LOCKED_ACTIVE,
+            }
+        );
+    }
+
+    /// 0x00638790-0x006388D4: after the hero, the rows in the table's order, each filled by the pooled member of that tag
+    /// with its own follower state (the map at +0x2A8).
+    #[test]
+    fn build_party_picker_list_0x00638580_fills_each_row_with_its_member_and_state() {
+        let (mut w, hero, a, b) = tagged_party();
+        super::super::set_follower_state(&mut w, b, super::super::AVAILABLE);
+        let rows = party_picker_entries(&w, &tags(&["b", "a"]));
+        let seats: Vec<(u32, &str, i32)> = rows.iter().map(|e| (e.creature, e.tag.as_str(), e.state)).collect();
+        assert_eq!(seats[0].0, hero);
+        assert_eq!(
+            seats[1..],
+            [(b, "b", super::super::AVAILABLE), (a, "a", super::super::ACTIVE)]
+        );
+    }
+
+    /// 0x006388C9: the pool walk goes on after a match, so two pooled members of one tag each have an entry under its row,
+    /// in the pool's order, and no empty seat follows.
+    #[test]
+    fn build_party_picker_list_0x00638580_lists_every_member_of_a_shared_tag() {
+        let (mut w, _, a, b) = tagged_party();
+        w.get_mut(b).unwrap().tag = "a".into();
+        let rows = party_picker_entries(&w, &tags(&["a"]));
+        let pool: Vec<u32> = super::super::pool(&w)
+            .into_iter()
+            .filter(|&o| o == a || o == b)
+            .collect();
+        assert_eq!(rows[1..].iter().map(|e| e.creature).collect::<Vec<_>>(), pool);
+        assert_eq!(rows.len(), 3);
+    }
+
+    /// 0x006388ED-0x0063897C: a row whose tag no pooled member has is an empty seat: -1, the row's tag, state 0.
+    #[test]
+    fn build_party_picker_list_0x00638580_leaves_an_unmatched_row_an_empty_seat() {
+        let (w, _, a, _) = tagged_party();
+        let rows = party_picker_entries(&w, &tags(&["nobody", "a"]));
+        assert_eq!(
+            rows[1],
+            PickerEntry {
+                creature: OBJECT_INVALID,
+                tag: "nobody".into(),
+                state: 0,
+            }
+        );
+        assert_eq!(rows[2].creature, a);
+    }
+
+    /// `std::operator==` (0x004C0DE0 at 0x006387DF) compares the tags exactly: a member whose tag differs in case matches
+    /// no row, which stays an empty seat.
+    #[test]
+    fn build_party_picker_list_0x00638580_compares_tags_with_case() {
+        let (w, _, _, _) = tagged_party();
+        let rows = party_picker_entries(&w, &tags(&["A"]));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[1].creature, rows[1].tag.as_str(), rows[1].state),
+            (OBJECT_INVALID, "A", 0)
+        );
+    }
+
+    /// Only the pool (+0x244) is walked, and only for a row's tag: a creature with a row's tag but no follower state is not
+    /// listed, nor is a pooled member whose tag has no row.
+    #[test]
+    fn build_party_picker_list_0x00638580_lists_only_pooled_members_of_a_row() {
+        let (mut w, hero, a, b) = tagged_party();
+        let here = w.get(hero).unwrap().area;
+        let stranger = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        w.get_mut(stranger).unwrap().tag = "c".into();
+        let rows = party_picker_entries(&w, &tags(&["c", "a"]));
+        let listed: Vec<u32> = rows.iter().map(|e| e.creature).collect();
+        assert_eq!(listed, [hero, OBJECT_INVALID, a]);
+        assert!(!listed.contains(&b));
+    }
+
+    /// 0x00638705 and 0x00638720: with no table (or no rows) the list is the hero alone.
+    #[test]
+    fn build_party_picker_list_0x00638580_with_no_tags_is_the_hero_alone() {
+        let (w, hero, _, _) = tagged_party();
+        let rows = party_picker_entries(&w, &[]);
+        assert_eq!(rows.iter().map(|e| e.creature).collect::<Vec<_>>(), [hero]);
+    }
+
     struct Rooms(Vec<(u32, Vec<i32>)>);
 
     impl Data for Rooms {

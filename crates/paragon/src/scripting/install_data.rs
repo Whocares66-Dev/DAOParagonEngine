@@ -67,16 +67,7 @@ pub(crate) fn module_override_tags(install: &daolib_sys::Index) -> Option<Vec<(S
 #[cfg(feature = "gui")]
 fn module_overrides_column(install: &daolib_sys::Index, column: u32) -> Option<Vec<(String, String)>> {
     const MODULE_NAME: u32 = 0xC911_2DDA; // ModuleName, 0x0062A560's and 0x006CFB60's tests
-    // `GdaStore::FindTableByName` (0x004E0590): the m2da_base row whose label is the name, in any case.
-    let worksheet = install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
-        install.table_rows(&file).ok()?.into_iter().find(|&id| {
-            install
-                .table_cell(&file, id, "Label")
-                .ok()
-                .and_then(|c| c.text().map(|l| l.eq_ignore_ascii_case("ModuleOverrides")))
-                .unwrap_or(false)
-        })
-    })?;
+    let worksheet = worksheet_named(install, "ModuleOverrides")?;
     let rows = install.worksheet_rows(worksheet).ok()?;
     Some(
         rows.into_iter()
@@ -88,6 +79,21 @@ fn module_overrides_column(install: &daolib_sys::Index, column: u32) -> Option<V
             })
             .collect(),
     )
+}
+
+/// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any case;
+/// none where no m2da_base file has such a row.
+#[cfg(feature = "gui")]
+pub(crate) fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {
+    install.prefix_files("m2da_base").ok()?.into_iter().find_map(|file| {
+        install.table_rows(&file).ok()?.into_iter().find(|&id| {
+            install
+                .table_cell(&file, id, "Label")
+                .ok()
+                .and_then(|c| c.text().map(|l| l.eq_ignore_ascii_case(name)))
+                .unwrap_or(false)
+        })
+    })
 }
 
 /// Functions over the world with the install's data tables and no scripts: what the host's own work

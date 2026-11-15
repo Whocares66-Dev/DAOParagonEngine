@@ -102,7 +102,7 @@ pub(crate) fn open_step(
     }
     let w = &world.0;
     let (chosen, locked) = paragon_core::screens::picker_start(w);
-    let order = picker_order(&install.0);
+    let order = picker_order(&install.0, &w.interface.party_picker_table);
     info!(
         "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
         w.interface.party_picker,
@@ -118,18 +118,40 @@ pub(crate) fn open_step(
     });
 }
 
-/// The `partypicker` table's (158) tags in the order of its ID column.
-fn picker_order(install: &daolib_sys::Index) -> Vec<String> {
-    let mut rows: Vec<(i64, String)> = (0..64)
-        .map_while(|row| {
-            let cell = |c: &str| install.worksheet_cell(158, row, c).ok();
-            let tag = cell("Tag")?.text().map(str::to_owned)?;
-            Some((cell("ID").and_then(|c| c.number()).map_or(i64::MAX, |n| n as i64), tag))
+/// The picker table's tags as `CCParty::BuildPartyPickerList` (0x00638580) reads them for paragon-core's
+/// `party_picker_entries`: the table the module names (`CCModule::GetPartyPicker` 0x0062EE20, `table`, "partypicker"
+/// unless a script's `SetPartyPickerStage` changed it) found by name (`GdaStore::FindTableByName` 0x004E0590, none and so no
+/// tags where there is no such table, 0x00638705), every row by index (its row count, slot +0x14, 0x00638712; the merged
+/// rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30, 0x00638746), a row whose cell
+/// reads no string skipped (0x0063874A) and the rows after it still read.
+fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
+    let Some(worksheet) = crate::scripting::install_data::worksheet_named(install, table) else {
+        return Vec::new();
+    };
+    let Some(column) = install
+        .worksheet_columns(worksheet)
+        .ok()
+        .and_then(|columns| columns.get(PICKER_TAG_COLUMN).copied())
+    else {
+        return Vec::new();
+    };
+    install
+        .worksheet_rows(worksheet)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            install
+                .worksheet_cell_hashed(worksheet, row, column)
+                .ok()?
+                .text()
+                .map(str::to_owned)
         })
-        .collect();
-    rows.sort_by_key(|r| r.0);
-    rows.into_iter().map(|r| r.1).collect()
+        .collect()
 }
+
+/// The picker table's column of tags, by index (`PUSH 0x2` at 0x00638739, the string getter's column): the table's third
+/// column, the ID column counted (`Index::worksheet_columns` lists it first).
+const PICKER_TAG_COLUMN: usize = 2;
 
 /// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
 /// stage is not made, #152); a left click the movie did not take chooses or unchooses it, as the scene's click does.
