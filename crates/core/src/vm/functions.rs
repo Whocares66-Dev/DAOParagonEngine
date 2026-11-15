@@ -276,11 +276,15 @@ impl<'a> Functions<'a> {
     /// at once, by its kind: an area's goes to 0x0067BFB0 and the module's to 0x005FE840, which set
     /// the current event, run the script (`CVirtualMachine::RunScript` 0x00A31E70, its result not
     /// read) and free the event, with no gate, no target set and no listeners; any other object's
-    /// to 0x006985F0 (`deliver`). Nothing for an object not there.
+    /// to 0x006985F0 (`deliver`). Nothing for an object not there, and nothing for one with no slot 0x18 that is
+    /// neither an area nor the module: the party (which GetGameObjectById does not answer), a world map and a pin
+    /// have the event freed and no script run (HANDLEEVENT's `JNZ 0x0065888d` at 0x00658855, HandleEvent_String's
+    /// at 0x00658A1A).
     pub(crate) fn hand_on(&mut self, object: u32, e: EventData, name: &str) -> Result<(), String> {
         match self.world.get(object).map(|o| o.kind) {
             None => Ok(()),
             Some(ObjectType::Area | ObjectType::Module) => self.handle_event(object, e, name),
+            Some(kind) if !kind.has_script_state() => Ok(()),
             Some(_) => self.deliver(object, e, name),
         }
     }
@@ -5564,6 +5568,138 @@ mod tests {
         handle_then_print(&mut world, &mut scripts, module, "m_core");
         let kind = world.get(module).unwrap().current_event.as_ref().map(|e| e.kind);
         assert_eq!(kind, Some(7));
+    }
+
+    /// HANDLEEVENT (0x006586D0) cuts the resource at its FIRST '.' (`find` from 0 at 0x0065878A, `Left` at 0x00658799):
+    /// "a_core.x.ncs" runs a_core, at once, before the caller's next line.
+    #[test]
+    fn handle_event_cuts_the_name_at_its_first_dot() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["a_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "a_core.x.ncs");
+        assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+    }
+
+    /// A name empty AFTER the cut (the size tests at 0x006587EA, 0x00658828, 0x00658860 follow the `Left`) takes
+    /// OBJECT_SELF's own script: ".ncs" runs the creature's, the area's and the module's.
+    #[test]
+    fn handle_event_empty_after_the_cut_runs_the_own_script() {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.get_mut(creature).unwrap().script = "c_core".into();
+        world.get_mut(area).unwrap().script = "a_core".into();
+        world.get_mut(module).unwrap().script = "m_core".into();
+        let mut scripts = table(&["c_core", "a_core", "m_core"]);
+        for (object, own) in [(creature, "c_core"), (area, "a_core"), (module, "m_core")] {
+            let log = handle_then_print(&mut world, &mut scripts, object, ".ncs");
+            assert_eq!(log, [format!("1001{own}"), format!("{object:x}"), "after".to_owned()]);
+        }
+    }
+
+    /// The party (which GetGameObjectById does not answer, `JZ` at 0x006587CE), a world map and a pin (no slot 0x18 and
+    /// neither type byte 4 nor 3, `JNZ` at 0x00658855) run nothing, their own script or the one named: the event is
+    /// freed and the caller goes on.
+    #[test]
+    fn handle_event_on_the_party_a_map_or_a_pin_runs_nothing() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let party = world.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "m", "m", OBJECT_INVALID, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+        let mut scripts = table(&["x_core", "own_core"]);
+        for object in [party, map, pin] {
+            world.get_mut(object).unwrap().script = "own_core".into();
+            assert_eq!(handle_then_print(&mut world, &mut scripts, object, "x_core"), ["after"]);
+            assert_eq!(handle_then_print(&mut world, &mut scripts, object, ""), ["after"]);
+        }
+    }
+
+    /// An object that is not there (GetGameObjectById null, `JZ` at 0x006587CE) runs nothing, and HandleEvent succeeds.
+    #[test]
+    fn handle_event_for_no_object_runs_nothing() {
+        let mut world = World::default();
+        let mut scripts = table(&["x_core"]);
+        assert_eq!(handle_then_print(&mut world, &mut scripts, 0x7777, "x_core"), ["after"]);
+    }
+
+    /// A creature's event goes through DeliverEventScript (0x006985F0, called at 0x0065880E), which fills a target of -1
+    /// with the receiver before the script runs: GetEventTarget in it answers the creature. An area's (0x0067BFB0) sets
+    /// none.
+    #[test]
+    fn handle_event_delivery_fills_the_target_for_an_object_alone() {
+        let target_printer = |name: &str| {
+            Script::assemble(
+                name,
+                vec![
+                    Op::Const(Value::Int(0)),
+                    Op::Action {
+                        command: GET_CURRENT_EVENT,
+                        args: 0,
+                    },
+                    Op::Action {
+                        command: GET_EVENT_TARGET,
+                        args: 1,
+                    },
+                    Op::Action {
+                        command: PRINT_OBJECT,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            )
+        };
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let mut scripts = Table(
+            [("t_core".to_owned(), Arc::new(target_printer("t_core")))]
+                .into_iter()
+                .collect(),
+        );
+        let log = handle_then_print(&mut world, &mut scripts, creature, "t_core");
+        assert_eq!(log, [format!("{creature:x}"), "after".to_owned()]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "t_core");
+        assert_eq!(log, [format!("{OBJECT_INVALID:x}"), "after".to_owned()]);
+    }
+
+    /// A first value that is not an event (0x00658721), or a second that is a string, not a resource (StackPopResource
+    /// at 0x0065874C), fails the script, -639 (0x0065873B, 0x00658766): nothing runs.
+    #[test]
+    fn handle_event_fails_on_wrong_arguments() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let event = Op::Action {
+            command: EVENT_COMMAND,
+            args: 1,
+        };
+        let cases = [
+            vec![
+                Op::Const(Value::Resource(Arc::from("a_core"))),
+                Op::Const(Value::Int(1001)),
+            ],
+            vec![s("a_core"), Op::Const(Value::Int(1001)), event],
+        ];
+        for mut ops in cases {
+            ops.push(Op::Action {
+                command: HANDLE_EVENT,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let mut scripts = table(&["a_core"]);
+            let mut machine = Machine::default();
+            machine.caller = area;
+            let mut functions = Functions::new(&mut world);
+            functions.scripts = Some(&mut scripts);
+            assert!(
+                machine
+                    .run(&Arc::new(Script::assemble("caller", ops)), &mut functions)
+                    .is_err()
+            );
+            assert!(functions.log.is_empty(), "nothing ran: {:?}", functions.log);
+        }
     }
 
     /// The module's id (Attribute::Get at +4, 0x005FE85E) is the owner RunScript runs the script for: OBJECT_SELF.
