@@ -2709,8 +2709,11 @@ mod tests {
         assert_eq!(number(f32::from_bits(0x7F80_0002)), "1.#SNAN");
     }
 
+    /// `CCCreature::RefreshEffectList` 0x006B9470 lists only what `EffectsHolder::GetAbilityEffects` 0x00A64FA0 collects
+    /// (0x006B94B3): no icon for an ability of 0, an instant, innate or death duration, a type of 4, 6 or 10, or an invalid
+    /// effect.
     #[test]
-    fn the_effect_bar_lists_one_icon_per_lasting_ability_effect() {
+    fn refresh_effect_list_0x006b9470_lists_only_the_collected_ability_effects() {
         let effect = |ability, duration_type, kind| EffectData {
             ability,
             duration_type,
@@ -2747,6 +2750,80 @@ mod tests {
                 }
             ]
         );
+    }
+
+    /// RefreshEffectList 0x006B9470 empties the list (DestroyAll at 0x006B94CF) before it fills it again: an ability whose
+    /// effects are gone keeps no icon.
+    #[test]
+    fn refresh_effect_list_0x006b9470_rebuilds_the_list_from_the_effects_now_on() {
+        let before = effect_icons(&[permanent_effect(5), permanent_effect(6)], 0.0, |_| false);
+        assert_eq!(before.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
+        let after = effect_icons(&[permanent_effect(6)], 0.0, |_| false);
+        assert_eq!(after.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![6]);
+        assert!(effect_icons(&[], 0.0, |_| false).is_empty());
+    }
+
+    /// RefreshEffectList 0x006B9470 skips an effect whose ability is already seen (VectorContains at 0x006B9542): one icon
+    /// per ability however many of its effects are on.
+    #[test]
+    fn refresh_effect_list_0x006b9470_gives_one_icon_per_ability() {
+        let icons = effect_icons(
+            &[permanent_effect(5), permanent_effect(5), timed_effect(5, 10.0, 10.0)],
+            0.0,
+            |_| false,
+        );
+        assert_eq!(icons.len(), 1);
+        assert_eq!(icons[0].ability, 5);
+    }
+
+    /// RefreshEffectList 0x006B9470 walks the collected effects from index 0 up (0x006B9503-0x006B95ED) and appends
+    /// (0x006B95E1): the icons keep the effects' order, an ability where its first effect stands.
+    #[test]
+    fn refresh_effect_list_0x006b9470_keeps_the_effects_order() {
+        let icons = effect_icons(
+            &[
+                permanent_effect(9),
+                permanent_effect(3),
+                permanent_effect(9),
+                permanent_effect(7),
+            ],
+            0.0,
+            |_| false,
+        );
+        assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![9, 3, 7]);
+    }
+
+    /// RefreshEffectList 0x006B9470 fills an ability's icon from its first effect (SyncFromEffect at 0x006B95D5 on the
+    /// effect at index i), not from a later one of the same ability: its time left and its hostility are the first's.
+    #[test]
+    fn refresh_effect_list_0x006b9470_fills_the_icon_from_the_abilitys_first_effect() {
+        let mut first = timed_effect(5, 20.0, 110.0);
+        first.kind = 1058;
+        let mut later = permanent_effect(5);
+        later.kind = 1012;
+        let icons = effect_icons(&[first, later], 105.0, |kind| kind == 1058);
+        assert_eq!(icons.len(), 1);
+        assert!(icons[0].hostile);
+        assert_eq!(icons[0].remaining_percent, 0.25);
+        assert_eq!(icons[0].remaining_ms, 5000);
+    }
+
+    /// The seen abilities are those of collected effects alone (VectorContains runs on what GetAbilityEffects 0x00A64FA0
+    /// gave): an ability's instant or invalid effect left out does not keep its lasting one from the list.
+    #[test]
+    fn refresh_effect_list_0x006b9470_lets_an_uncollected_effect_claim_no_ability() {
+        let mut instant = permanent_effect(5);
+        instant.duration_type = crate::effects::DURATION_INSTANT;
+        let mut invalid = permanent_effect(6);
+        invalid.invalid = true;
+        let mut lasting = timed_effect(5, 20.0, 110.0);
+        lasting.kind = 1058;
+        let icons = effect_icons(&[instant, invalid, lasting, permanent_effect(6)], 105.0, |kind| {
+            kind == 1058
+        });
+        assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
+        assert!(icons[0].hostile);
+        assert_eq!(icons[0].remaining_ms, 5000);
     }
 
     /// A timed effect of `duration` seconds that ends at `ends` on the world's clock.

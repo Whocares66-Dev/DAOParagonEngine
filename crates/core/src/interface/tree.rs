@@ -2934,6 +2934,25 @@ mod tests {
         );
     }
 
+    /// `CCCreature::RefreshEffectList` 0x006B9470 notifies through the list's slot 0x24 (0x006B95F9) after the rebuild: the
+    /// list's value changes when an icon goes, and the members read are the new list's.
+    #[test]
+    fn refresh_effect_list_0x006b9470_notices_an_icon_that_goes() {
+        let effect = |ability| crate::effects::EffectData {
+            ability,
+            duration_type: 3,
+            ..Default::default()
+        };
+        let mut t = tree();
+        t.members[0].effects = crate::views::effect_icons(&[effect(704), effect(705)], 0.0, |_| false);
+        let both = t.get("GUI.SelectedChar.EffectList");
+        assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
+        t.members[0].effects = crate::views::effect_icons(&[effect(705)], 0.0, |_| false);
+        assert_ne!(t.get("GUI.SelectedChar.EffectList"), both);
+        assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
+        assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("705"));
+    }
+
     /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) sets the layer under its GUIPopupLayer token (0x0070A045): its attributes
     /// answer by that path, not by the scene's own name.
     #[test]
