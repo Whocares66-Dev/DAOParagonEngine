@@ -2050,6 +2050,131 @@ mod tests {
         assert_eq!(rock[0], oscillation_value(0, 1, 2.0, 1.0));
     }
 
+    /// A wind loaded with `matrices` wind matrices and `leaves` leaf angles (bytes, as the .wnd gives them), its two
+    /// leaf oscillations of amplitude 10 and speed 1 so an advance leaves their values off 0.
+    fn counted(winds: &mut [Wind], matrices: u8, leaves: u8) {
+        let wnd = Wnd::default()
+            .with(WND_STRENGTH, &[0.5])
+            .with(WND_LEAF_ROCKING, &[10.0, 1.0, 10.0, 1.0])
+            .with(WND_LEAF_RUSTLING, &[10.0, 1.0, 10.0, 1.0])
+            .with_byte(WND_MATRICES, matrices)
+            .with_byte(WND_LEAF_ANGLES, leaves);
+        assert!(Wind::load_wnd(winds, Some(&wnd_file()), |_| wnd));
+    }
+
+    /// The wind matrices a wind has.
+    fn wind_matrix_count(wind: &Wind) -> usize {
+        (0..).take_while(|&i| wind.get_wind_matrix(i).is_some()).count()
+    }
+
+    /// `SetMatrixAndLeafAngleCounts` 0x00A56B10 (0x00A56B18 to 0x00A56B2B): below 1 matrix is 1, above
+    /// [`MAX_WIND_MATRICES`] (7) is 7, between is kept; a byte of 255 is -1.
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_holds_the_matrices_to_1_to_7() {
+        assert_eq!(MAX_WIND_MATRICES, 7);
+        for (byte, kept) in [(0, 1), (255, 1), (1, 1), (4, 4), (7, 7), (8, 7), (100, 7)] {
+            let mut winds = Wind::create(1);
+            counted(&mut winds, byte, 1);
+            assert_eq!(wind_matrix_count(&winds[0]), kept, "{byte} matrices");
+        }
+    }
+
+    /// 0x00A56B34 to 0x00A56B39: below 1 leaf angle is 1, and there is no upper limit.
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_gives_at_least_one_leaf_angle() {
+        for (byte, kept) in [(0_u8, 1_usize), (200, 1), (1, 1), (9, 9), (100, 100)] {
+            let mut winds = Wind::create(1);
+            counted(&mut winds, 1, byte);
+            let mut out = vec![9.0; kept];
+            assert!(winds[0].get_rock_angles(&mut out), "{byte} leaf angles");
+            assert!(winds[0].get_rustle_angles(&mut out), "{byte} leaf angles");
+            assert!(!winds[0].get_rock_angles(&mut vec![9.0; kept + 1]));
+        }
+    }
+
+    /// 0x00A56B3E to 0x00A56B4E: the wind matrices are cleared then made anew, so even those an advance wrote, and
+    /// those within the old count, are all the default matrix.
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_makes_every_wind_matrix_anew() {
+        let mut winds = Wind::create(1);
+        counted(&mut winds, 3, 1);
+        winds[0].advance(1.0, &mut no_rand, None);
+        for i in 0..3 {
+            assert_ne!(winds[0].get_wind_matrix(i), Some(&DEFAULT_MATRIX), "advanced {i}");
+        }
+        for (matrices, count) in [(3, 3), (2, 2), (5, 5)] {
+            winds[0].advance(2.0, &mut no_rand, None);
+            counted(&mut winds, matrices, 1);
+            assert_eq!(wind_matrix_count(&winds[0]), count);
+            for i in 0..count {
+                assert_eq!(
+                    winds[0].get_wind_matrix(i),
+                    Some(&DEFAULT_MATRIX),
+                    "{matrices}: matrix {i}"
+                );
+            }
+        }
+    }
+
+    /// 0x00A56B8A, 0x00A56B92 and 0x00A56BAA: the leaf angle matrices are cleared then made anew at the leaf angle
+    /// count, each the default matrix, whatever an advance with a camera direction made of them.
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_makes_every_leaf_angle_matrix_anew() {
+        let mut winds = Wind::create(1);
+        counted(&mut winds, 7, 3);
+        winds[0].advance(1.0, &mut no_rand, Some(Vec3::new(0.0, 1.0, 0.0)));
+        for i in 0..3 {
+            assert_ne!(winds[0].get_leaf_angle_matrix(i), Some(&DEFAULT_MATRIX), "advanced {i}");
+        }
+        counted(&mut winds, 7, 5);
+        for i in 0..5 {
+            assert_eq!(
+                winds[0].get_leaf_angle_matrix(i),
+                Some(&DEFAULT_MATRIX),
+                "leaf matrix {i}"
+            );
+        }
+        // Past the leaf angles, `GetLeafAngleMatrix` 0x00A563A0 answers its identity: there are 5, no more.
+        assert_eq!(winds[0].get_leaf_angle_matrix(5), Some(&IDENTITY));
+    }
+
+    /// 0x00A56B53 to 0x00A56B71: the two branch oscillations' values are made anew at the matrix count, so a wind that
+    /// grows from 1 matrix to 7 advances all 7 (each matrix takes its own branch values, `Advance` 0x00A56BC0).
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_sizes_the_branch_values_to_the_matrices() {
+        let mut winds = Wind::create(1);
+        counted(&mut winds, 1, 1);
+        winds[0].advance(1.0, &mut no_rand, None);
+        counted(&mut winds, 7, 1);
+        winds[0].advance(2.0, &mut no_rand, None);
+        assert_eq!(wind_matrix_count(&winds[0]), 7);
+        for i in 0..7 {
+            assert_ne!(winds[0].get_wind_matrix(i), Some(&DEFAULT_MATRIX), "matrix {i}");
+        }
+    }
+
+    /// 0x00A56B76 to 0x00A56BA2: the rocking and rustling values are made anew at the leaf angle count, every one 0,
+    /// whatever an advance left in them.
+    #[test]
+    fn set_matrix_and_leaf_angle_counts_zeroes_the_leaf_values() {
+        let mut winds = Wind::create(1);
+        counted(&mut winds, 1, 2);
+        winds[0].advance(1.0, &mut no_rand, None);
+        let (mut rock, mut rustle) = ([0.0; 2], [0.0; 2]);
+        assert!(winds[0].get_rock_angles(&mut rock) && winds[0].get_rustle_angles(&mut rustle));
+        assert!(rock.iter().chain(&rustle).all(|v| *v != 0.0), "{rock:?} {rustle:?}");
+        for leaves in [2, 4] {
+            winds[0].advance(2.0, &mut no_rand, None);
+            counted(&mut winds, 1, leaves);
+            let (mut rock, mut rustle) = (vec![9.0; leaves.into()], vec![9.0; leaves.into()]);
+            assert!(winds[0].get_rock_angles(&mut rock) && winds[0].get_rustle_angles(&mut rustle));
+            assert!(
+                rock.iter().chain(&rustle).all(|v| *v == 0.0),
+                "{leaves}: {rock:?} {rustle:?}"
+            );
+        }
+    }
+
     /// `CSpeedTreeWind::Create` 0x00A57610: exactly `count` instances (0x00A57564 to 0x00A575B4), none for 0
     /// (0x00A5756B).
     #[test]
