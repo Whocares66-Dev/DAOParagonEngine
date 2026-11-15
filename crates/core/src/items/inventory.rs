@@ -1036,8 +1036,10 @@ impl Functions<'_> {
     /// - after the move, the destination owner's item possessor (`GetItemPossessorById` 0x005D5C20) is called at its
     ///   slot +0x10 with the move (0x00762CFD). That slot is the empty `ret 4` (0x00455850) in the base's table
     ///   (0x00B1C258) and in the creature's (0x00B10334), the placeable's (0x00B1BF30) and the store's (0x00B24184), so
-    ///   nothing follows a move. The party's table (0x00B05DBC) was not read at that slot; no function of `CCParty`
-    ///   stands for it.
+    ///   nothing follows a move. The party overrides none of it either: the functions of `CCParty` that nothing calls
+    ///   directly are its table's (0x00B05DBC) `FindItemByTag` 0x0062EC80, `GetOwnerId` 0x00639DA0, `GetItemLocation`
+    ///   0x0062EC90, `OnItemAdded` 0x006313A0 and `OnItemRemoved` 0x00631470, its `Clone` and its message handlers,
+    ///   and none takes a move, so its slot +0x10 is the base's.
     ///
     /// The move itself runs with the flags' bit 3 ([`ADD_ITEM_TO`]) set (0x00762CA2, put back at 0x00762D1C), which no
     /// rule ported reads.
