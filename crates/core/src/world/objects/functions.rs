@@ -4076,3 +4076,113 @@ mod set_local_resource_tests {
         assert!(w.get(c).unwrap().locals.resources.is_changed("R"));
     }
 }
+
+/// `ScriptCommand::DESTROYOBJECT` (0x006599E0): the object and the delay popped, the object found by `GetObjectById`
+/// (0x005D5BE0) asked to destroy itself through its slot 0x198 (`CCObject::ForScript_DestroyObject` 0x00696A60).
+#[cfg(test)]
+mod destroy_object_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::DESTROY_OBJECT;
+    use crate::test_support::{call, creature, world};
+    use crate::world::destroy::{DESTROY_EVENT, due_at};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// DestroyObject(o, ms) run by the hero.
+    fn destroy_object(w: &mut World, o: u32, ms: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, DESTROY_OBJECT, &[Value::Object(o), Value::Int(ms)])
+    }
+
+    /// How many destroy events (0xB) are queued to the object.
+    fn destroys_queued(w: &World, o: u32) -> usize {
+        w.pending_events()
+            .iter()
+            .filter(|(to, q)| *to == o && q.event.plain == Some(DESTROY_EVENT))
+            .count()
+    }
+
+    /// 0x00659A37 into 0x00696A6F and 0x00696A9B: a creature's, a placeable's and a waypoint's flag is set and event 0xB is
+    /// queued to it, the delay in milliseconds on; it is still there until the event comes.
+    #[test]
+    fn destroy_object_marks_the_object_and_queues_its_event_the_delay_on() {
+        let (mut w, area) = world();
+        w.now = 10.0;
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        for (o, ms) in [(c, 0), (p, 1500), (wp, 250)] {
+            assert_eq!(destroy_object(&mut w, o, ms), []);
+            let x = w.get(o).expect("not destroyed before its event");
+            assert!(x.destroy_pending);
+            assert_eq!(destroys_queued(&w, o), 1);
+            let due = due_at(&w, o).unwrap();
+            assert!((due - (10.0 + f64::from(ms) / 1000.0)).abs() < 1e-9, "{due}");
+        }
+    }
+
+    /// 0x00696A60..0x00696A67: a destroy already pending queues nothing more, so the first delay wins.
+    #[test]
+    fn destroy_object_keeps_the_first_delay() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        destroy_object(&mut w, p, 3000);
+        destroy_object(&mut w, p, 0);
+        assert_eq!(destroys_queued(&w, p), 1);
+        assert!((due_at(&w, p).unwrap() - 3.0).abs() < 1e-9);
+    }
+
+    /// 0x00659A26: `GetObjectById` answers null for an area, the module and the party: no flag, no event.
+    #[test]
+    fn destroy_object_leaves_an_area_the_module_and_the_party_alone() {
+        let (mut w, area) = world();
+        let module = w.module();
+        let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
+        for o in [area, module, party] {
+            destroy_object(&mut w, o, 0);
+            assert!(!w.get(o).unwrap().destroy_pending, "{o}");
+            assert_eq!(destroys_queued(&w, o), 0, "{o}");
+        }
+    }
+
+    /// 0x00659A39: an id not found changes nothing, and the call succeeds with nothing pushed.
+    #[test]
+    fn destroy_object_does_nothing_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let before = w.pending_events().len();
+        assert_eq!(destroy_object(&mut w, c + 1000, 0), []);
+        assert_eq!(w.pending_events().len(), before);
+        assert!(!w.get(c).unwrap().destroy_pending);
+    }
+
+    /// 0x006599ED, 0x00659A0C: the object popped first, then the delay, nothing pushed, the stack below left alone; with the
+    /// delay on top the object's pop fails and the call with it (0x006599F6).
+    #[test]
+    fn destroy_object_pops_the_object_then_the_delay_and_pushes_nothing() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let run = |w: &mut World, top: Value, under: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(under),
+                Op::Const(top),
+                Op::Action {
+                    command: DESTROY_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        assert!(run(&mut w, Value::Int(0), Value::Object(p)).is_err());
+        assert!(!w.get(p).unwrap().destroy_pending);
+        let stack = run(&mut w, Value::Object(p), Value::Int(2000)).unwrap();
+        assert_eq!(stack, [Value::Int(5)]);
+        assert!((due_at(&w, p).unwrap() - (w.now + 2.0)).abs() < 1e-9);
+    }
+}
