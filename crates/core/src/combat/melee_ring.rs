@@ -1374,7 +1374,10 @@ pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostil
     let Some(ring) = world.melee.by_target.get(&owner).and_then(|r| r.get(ring)) else {
         return Vec::new();
     };
-    let face = ring_facing(o);
+    // The signed angle as `SignedAngleBetween` answers it (0x006713F0), from -180 to 180, added to each end as a float
+    // (0x00671406, 0x0067141C) before the ring wraps the sums: not [`ring_facing`]'s 0 to 360, which would put a sum the
+    // exe has at 0 on the closed range's 360 (an owner facing -90 asked for 90 to 450 is 0 to 360, the whole ring).
+    let face = o.orientation.signed_angle_between(Vec3::Y);
     let (start, end) = (wrap_angle(start + face), wrap_angle(end + face));
     let span = arc_length(start, end);
     let first = floor_to_place(start) as usize;
@@ -7284,6 +7287,26 @@ mod tests {
         w.get_mut(owner).unwrap().orientation = Vec3::X;
         assert_eq!(ahead(&mut w), [east]);
         assert_eq!(creatures_in_ring(&w, owner, -90.0, -81.0, false, 0), [north]);
+    }
+
+    /// 0x006713F0 then 0x00671406, 0x0067141C: the angle added is `SignedAngleBetween`'s own, -90 for an owner facing -X,
+    /// not one brought into 0 to 360, and the ring wraps the sums after (`WrapAngle` 0x007CAD20, closed at 360). So 90 to
+    /// 450 is 0 to 360, the whole ring from place 0, and -270 to 90 is 0 to 0, no place.
+    #[test]
+    fn get_creatures_in_melee_ring_0x006712f0_adds_the_signed_angle_before_the_ring_wraps() {
+        use Value::{Float as F, Int as I, Object as O};
+        let (mut w, area) = crate::test_support::world();
+        let (first, half) = (
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+            crate::test_support::creature(&mut w, area, 0, Vec3::ZERO),
+        );
+        let owner = ring_owner(&mut w, area, 0, &[&[(0, first), (20, half)]]);
+        w.get_mut(owner).unwrap().orientation = Vec3::new(-1.0, 0.0, 0.0);
+        let whole = run_in_melee_ring(&mut w, owner, &[O(owner), F(90.0), F(450.0), I(0)]).unwrap();
+        assert_eq!(pushed_ids(&whole), [first, half]);
+        let none = run_in_melee_ring(&mut w, owner, &[O(owner), F(-270.0), F(90.0), I(0)]).unwrap();
+        assert!(pushed_ids(&none).is_empty());
+        assert_eq!(creatures_in_ring(&w, owner, 90.0, 450.0, false, 0), [first, half]);
     }
 
     /// 0x007CC6F9 (`JNC`, unsigned) through the command: a ring past the owner's count, or a negative one, finds nobody,
