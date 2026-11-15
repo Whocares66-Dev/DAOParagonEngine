@@ -1903,7 +1903,10 @@ mod tests {
             let zero = effect(&mut w, hero, 0).remove(0);
             assert_eq!(call(&mut w, hero, IS_EFFECT_VALID, &[zero]), [I(0)]);
             let typed = effect(&mut w, hero, 1013).remove(0);
-            assert_eq!(call(&mut w, hero, IS_EFFECT_VALID, &[typed.clone()]), [I(1)]);
+            assert_eq!(
+                call(&mut w, hero, IS_EFFECT_VALID, std::slice::from_ref(&typed)),
+                [I(1)]
+            );
             let e = read(&w, &typed);
             assert_eq!((e.duration_type, e.ability), (0, 0));
             assert!(e.ints.is_empty() && e.floats.is_empty() && e.objects.is_empty() && e.strings.is_empty());
@@ -2021,7 +2024,10 @@ mod tests {
             let e = handle(&mut w, effect());
             let out = set(&mut w, SET_EFFECT_CREATOR, e.clone(), O(9)).remove(0);
             let hero = w.hero();
-            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e.clone()]), [O(55)]);
+            assert_eq!(
+                call(&mut w, hero, GET_EFFECT_CREATOR, std::slice::from_ref(&e)),
+                [O(55)]
+            );
             assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[out]), [O(9)]);
             assert_eq!(read(&w, &e), effect());
         }
