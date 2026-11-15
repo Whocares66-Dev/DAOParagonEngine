@@ -6208,3 +6208,76 @@ fn get_placeable_key_tag_0x0065f0e0_anything_not_a_placeable_answers_empty() {
     assert_eq!(get_placeable_key_tag(&mut world, module), empty);
     assert_eq!(get_placeable_key_tag(&mut world, OBJECT_INVALID), empty);
 }
+
+/// GetPlaceablePickLockLevel(oPlaceable) run: what it left on the stack.
+fn get_placeable_pick_lock_level(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: crate::vm::commands::GET_PLACEABLE_PICK_LOCK_LEVEL,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceablePickLockLevel (0x0065F1C0) pops one object and pushes one int (0x0065F1CF, 0x0065F203): the placeable's
+/// dword at +0x5E0 as stored (0x0065F1F6), the whole int.
+#[test]
+fn get_placeable_pick_lock_level_0x0065f1c0_pops_an_object_and_pushes_the_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("pick_lock_level", 70_000);
+    assert_eq!(get_placeable_pick_lock_level(&mut world, p), [Value::Int(70_000)]);
+}
+
+/// A template's PickLock, read by `CCPlaceable::ReadFields` (0x00750370) as a whole int into +0x5E0, is what is answered:
+/// one past a byte's or a short's range too.
+#[test]
+fn get_placeable_pick_lock_level_0x0065f1c0_answers_the_templates_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let fields = super::placeables::read_fields(&|label| match label {
+        "PickLock" => Some(40_000),
+        "Health" => Some(1),
+        _ => None,
+    });
+    let o = world.get_mut(p).unwrap();
+    for (key, value) in fields {
+        o.state.insert(key, value);
+    }
+    assert_eq!(get_placeable_pick_lock_level(&mut world, p), [Value::Int(40_000)]);
+}
+
+/// A new placeable answers the constructor's 10 (`CCPlaceable::InitFields` 0x0074EA90) when no template sets it.
+#[test]
+fn get_placeable_pick_lock_level_0x0065f1c0_a_new_placeable_answers_10() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_pick_lock_level(&mut world, p), [Value::Int(10)]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065F1F4 past ESI's 0 at 0x0065F1CD): anything not a placeable answers 0,
+/// a creature or an area carrying the state too, as do the module and no object.
+#[test]
+fn get_placeable_pick_lock_level_0x0065f1c0_anything_not_a_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("pick_lock_level", 30);
+    assert_eq!(get_placeable_pick_lock_level(&mut world, c), [Value::Int(0)]);
+    world.get_mut(area).unwrap().state.insert("pick_lock_level", 30);
+    assert_eq!(get_placeable_pick_lock_level(&mut world, area), [Value::Int(0)]);
+    let module = world.module();
+    assert_eq!(get_placeable_pick_lock_level(&mut world, module), [Value::Int(0)]);
+    assert_eq!(
+        get_placeable_pick_lock_level(&mut world, OBJECT_INVALID),
+        [Value::Int(0)]
+    );
+}
