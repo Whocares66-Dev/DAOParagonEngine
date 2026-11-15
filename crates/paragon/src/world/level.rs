@@ -1195,6 +1195,20 @@ impl Loader<'_> {
         }
     }
 
+    /// A material object's own `mml_vTintMaskColours`, where it gives all ten vectors.
+    fn object_tint(&mut self, material: &str) -> Option<[Vec4; 10]> {
+        let lower = material.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        let object = self.object(&key)?;
+        let values: Vec<f32> = object
+            .parameters
+            .get("mml_vtintmaskcolours")?
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
+    }
+
     /// The states of a hair card's passes 2 to 4 (`MaterialObject::later_passes`); none for another material.
     fn later_passes(&mut self, name: &str) -> Vec<crate::render::state::Draw> {
         let lower = name.to_ascii_lowercase();
@@ -3942,6 +3956,13 @@ struct Assembly {
     tints: HashMap<String, [Vec4; 10]>,
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, MorphNodeParameters>,
+    /// What `CAppearance::SetupHeadParts` (0x006BFCD0, core's `setup_head_parts`) writes on the model's mesh nodes by
+    /// name: tint masks and tint blocks' colours, each set on the node's material instance as it is spawned
+    /// ([`setup_head_parts_on_node`]).
+    head_setup: paragon_core::animation::character::HeadPartsSetup,
+    /// A head without a morph: a mesh the setup wrote no colours on keeps its material's own (`Loader::object_tint`),
+    /// which the face's, eyes' and hair's stand-in materials are made from.
+    morphless_head: bool,
     /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
     /// head's tint block 6: its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006; white where the
     /// slot is empty; core's `apply_tattoo_tint_parameters`). `None` for a head without a morph.
@@ -3956,9 +3977,10 @@ struct Assembly {
     item_slots: HashMap<String, usize>,
     /// A weapon's heraldry texture, mml_tHeraldryMap on its materials (ApplyHeraldry 0x006A1290 -> 0x00A675D0).
     heraldry: Option<String>,
-    /// The skin's tint (the template's `skin_tints` row), whose alpha slot every part's tint takes: its Character.mat
-    /// colours the skin the tint mask's alpha covers with it (the builder 0x006BFCD0, 0x007494D0 -> 0x007488F0; DAOLib
-    /// dev/CHARACTERS.md). Row 0 names no file: none.
+    /// The skin of a body of parts, whose alpha slot every part's tint takes: its Character.mat colours the skin the
+    /// tint mask's alpha covers with it. It is the body's tint block (the template's `body_tints` row's file with its
+    /// `skin_tints` row's skin over it; core's `HeadPartsSetup::parts_skin`, the builder 0x006BFCD0, 0x007494D0 ->
+    /// 0x007488F0; DAOLib dev/CHARACTERS.md). None for a model of another kind, and where neither row names a file.
     skin: Option<[Vec4; 10]>,
     /// The head morph's skin (its first tint), which takes the alpha slot of the chest's, gloves' and boots' nodes alone
     /// ([`takes_morph_skin`]; 0x006B7400 -> 0x006AB2A0): the bare arms and hands. Given to every part, it painted a
@@ -4187,6 +4209,11 @@ fn spawn_model_tree(
             false,
             paragon_core::material_instance::MORPH_MODE_APPLY,
         );
+        // The head's setup on the node's material instance (CAppearance::SetupHeadParts 0x006BFCD0): its tint mask and
+        // its tint block's colours, where the setup names the node. The part's own nodes stand for the model's.
+        let has_node = |name: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(name));
+        let (setup_mask, setup_colours) =
+            setup_head_parts_on_node(&assembly.head_setup, &node.name, has_node, &mut own);
         if takes_vertices
             && let Some(original) = loader.meshes.get(&handle)
             && let Some(morphed) = apply_morph_vertices(&assembly.places, &node.name, original)
@@ -4235,7 +4262,14 @@ fn spawn_model_tree(
         };
         let tint = vector("mml_vTintMaskColours")
             .map(convert::tint_of)
-            .or_else(|| assembly.tints.get(&file.to_ascii_lowercase()).copied());
+            .or_else(|| assembly.tints.get(&file.to_ascii_lowercase()).copied())
+            .or_else(|| {
+                // A morph-less head's part the setup wrote no colours on (a kind H's face with no tattoo): its
+                // material's own.
+                (assembly.morphless_head && is_head_part_node(&node.name, has_node))
+                    .then(|| loader.object_tint(&mesh.material))
+                    .flatten()
+            });
         if let Some(tint) = tint
             && let Some(tinted) = loader.tinted_material(
                 &mesh.material,
@@ -4289,12 +4323,26 @@ fn spawn_model_tree(
             } else {
                 assembly.skin
             }
-            && (item.is_some() || skin.is_some() || assembly.heraldry.is_some())
+            // The colours the head's setup gave the node (a whole model's `mesh1`, its body's block), set after any
+            // item's block (the slot 0x18 call follows ApplyMaterialOverrides').
+            && let setup_tint = tint.filter(|_| setup_colours)
+            && (item.is_some()
+                || skin.is_some()
+                || assembly.heraldry.is_some()
+                || setup_tint.is_some()
+                || setup_mask.is_some())
             && let Some(mut tinted) = loader.characters.get(made).cloned()
         {
             // An item's own tint (its material's .tnt) over the character shader's defaults, the
             // skin's in its alpha slot.
-            let mut tint = item.copied().unwrap_or(tinted.params.tint_mask);
+            let mut tint = setup_tint.or(item.copied()).unwrap_or(tinted.params.tint_mask);
+            // The tint mask the setup gave the node (AnimBase::SetTintMask 0x00A5D210); a file the install lacks
+            // leaves the material's.
+            if let Some(mask) = &setup_mask
+                && let Some(image) = loader.material_texture(&mesh.material, "mml_ttintmask", mask)
+            {
+                tinted.tint_mask = image;
+            }
             if let Some(skin) = skin {
                 use paragon_core::animation::character::{
                     TINT_BLOCK_DEFAULT_COLOUR, TINT_MASK_SKIN_LABELS, copy_tint_block_to_tint_mask_colors,
@@ -6147,6 +6195,8 @@ fn spawn_creature(
     // other name is one model.
     let mut assembly = Assembly::default();
     let mut appearance = None;
+    // Whether the head's setup reached its tail (core's `HeadPartsSetup::built`), where the model is scaled.
+    let mut head_built = false;
     let mut gender = 1;
     let mut weapons: Vec<crate::creature::character::WeaponPart> = Vec::new();
     let mut models = vec![file.to_owned()];
@@ -6183,31 +6233,57 @@ fn spawn_creature(
                 gender = parts.gender;
                 weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
-                let head_tints = parts.head_tints.clone();
                 let skin_of = |name: Option<&String>| {
                     name.filter(|t| !t.is_empty())
                         .map(|t| if t.contains('.') { t.clone() } else { format!("{t}.tnt") })
                         .and_then(|f| install.read(&f).and_then(|b| convert::tint(&b)).ok())
                 };
-                assembly.skin = skin_of(head_tints.first());
                 assembly.morph_skin = skin_of(parts.head.as_ref().and_then(|h| h.tints.first()));
-                if parts.head.is_none() {
-                    // A morph-less head (its parts the template's): its tints by the template's rows,
-                    // the same slots by part.
-                    for part in &models {
-                        let lower = part.to_ascii_lowercase();
-                        let Some(slot) = tint_slot(&lower) else { continue };
-                        if let Some(name) = head_tints.get(slot).filter(|t| !t.is_empty()) {
-                            let file = if name.contains('.') {
-                                name.clone()
-                            } else {
-                                format!("{name}.tnt")
-                            };
-                            if let Ok(tint) = install.read(&file).and_then(|b| convert::tint(&b)) {
-                                assembly.tints.insert(lower, tint);
-                            }
-                        }
-                    }
+                // The head's setup once the model is loaded (CAppearance::SetupHeadParts 0x006BFCD0): the tint files
+                // of the template's rows, and what they are written on by the model's kind.
+                {
+                    use paragon_core::animation::character::{
+                        HeadTintFiles, MODEL_KIND_S, MODEL_KIND_W, model_kind_of_row, setup_head_parts,
+                    };
+                    let [skin, hair, eyes, tattoo, tattoo_mask, body_tint, body_mask] = &parts.head_tints;
+                    let colours = |name: &String| skin_of(Some(name)).map(|t| t.map(|v| v.to_array()));
+                    let files = HeadTintFiles {
+                        body: colours(body_tint),
+                        skin: colours(skin),
+                        eyes: colours(eyes),
+                        hair: colours(hair),
+                        tattoo: colours(tattoo),
+                    };
+                    let kind = appearance.map_or(0, |row| {
+                        model_kind_of_row(row, || {
+                            install
+                                .worksheet_cell(2, row, "ModelType")
+                                .ok()
+                                .and_then(|c| c.text().map(str::to_owned))
+                        })
+                    });
+                    // The one model's nodes, which a whole model's setup looks its body's mesh up in.
+                    let body_nodes: Vec<String> = if matches!(kind, MODEL_KIND_S | MODEL_KIND_W) {
+                        models
+                            .first()
+                            .and_then(|m| loader.model(m))
+                            .map(|m| m.nodes().into_iter().map(|n| n.name).collect())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let setup = setup_head_parts(kind, parts.head.is_some(), &files, body_mask, tattoo_mask, |node| {
+                        body_nodes.iter().any(|n| n.eq_ignore_ascii_case(node))
+                    });
+                    head_built = setup.built;
+                    // Which nodes carry a part's block is BodyModels' (0x0074B7E0): where no file gave the body's block
+                    // a skin, the parts are left with their own.
+                    assembly.skin = setup
+                        .parts_skin
+                        .filter(|_| files.body.is_some() || files.skin.is_some())
+                        .map(|block| block.map(Vec4::from_array));
+                    assembly.morphless_head = setup.built && parts.head.is_none();
+                    assembly.head_setup = setup;
                 }
                 if let Some(head) = parts.head {
                     // The morph's tints by the part they colour: by the part's name, as lib-agent read
@@ -6280,16 +6356,10 @@ fn spawn_creature(
     //
     // The appearance's ModelScaleX/Y/Z (apr_base) scale it, as the exe scales the model's root node once its head is built
     // (CAppearance::ApplyModelScale 0x006A13C0 -> Object::SetRootNodeScale 0x00542FE0): the hook nodes, weapons and effects
-    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it only for the model kinds s, w,
-    // h and p (0x006BFCD0, `takes_model_scale`).
+    // hang under it and take the scale; the walk capsule is not in it. SetupHeadParts calls it only where it reaches its
+    // tail (0x006BFCD0, core's `HeadPartsSetup::built`): the model kinds h and p, and s and w with a `mesh1` node.
     let model_scale = appearance
-        .filter(|&row| {
-            install
-                .worksheet_cell(2, row, "ModelType")
-                .ok()
-                .and_then(|c| c.text().map(paragon_core::animation::character::takes_model_scale))
-                .unwrap_or(false)
-        })
+        .filter(|_| head_built)
         .and_then(|row| {
             paragon_core::animation::character::model_scale(|column| {
                 install
@@ -8159,6 +8229,56 @@ mod hero_redraw_tests {
         assert!(hero_needs_redraw(Some(&made), Some(&look(16))), "a shape taken");
         assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
     }
+}
+
+/// What `CAppearance::SetupHeadParts` (0x006BFCD0, core's `setup_head_parts`) sets on the material instance `own` of the
+/// mesh node `node`: the tint mask of a call that names the node (`AnimBase::SetTintMask` 0x00A5D210, `mml_tTintMask`) and
+/// the colours of each call whose name stands for it (core's `tint_mask_colour_nodes`, 0x00A5D070; `mml_vTintMaskColours`
+/// whole, `AnimBase::SetTintMaskColors` 0x00A604A0), a later call's over an earlier's. `has_node` is whether the model has a
+/// node of that name. The answer is the mask set, if any, and whether colours were.
+fn setup_head_parts_on_node(
+    setup: &paragon_core::animation::character::HeadPartsSetup,
+    node: &str,
+    has_node: impl Fn(&str) -> bool,
+    own: &mut MorphNodeParameters,
+) -> (Option<String>, bool) {
+    use paragon_core::animation::character::tint_mask_colour_nodes;
+    use paragon_core::material_instance::ParameterKind;
+    let mut mask = None;
+    for (name, file) in &setup.masks {
+        if name.eq_ignore_ascii_case(node) {
+            own.insert(
+                (ParameterKind::Texture, "mml_ttintmask".to_owned()),
+                MorphValue::Texture(file.clone()),
+            );
+            mask = Some(file.clone());
+        }
+    }
+    let mut colours = false;
+    for (name, block) in &setup.colours {
+        if tint_mask_colour_nodes(name, &has_node)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(node))
+        {
+            own.insert(
+                (ParameterKind::Vector4Array, "mml_vtintmaskcolours".to_owned()),
+                MorphValue::Vectors(block.to_vec()),
+            );
+            colours = true;
+        }
+    }
+    (mask, colours)
+}
+
+/// Whether the mesh node `node` is one of a head part's (core's `HEAD_PART_NAMES`, each a numbered run:
+/// `tint_mask_colour_nodes`). `has_node` is whether the model has a node of that name.
+fn is_head_part_node(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
+    use paragon_core::animation::character::{HEAD_PART_NAMES, tint_mask_colour_nodes};
+    HEAD_PART_NAMES.iter().any(|part| {
+        tint_mask_colour_nodes(part, &has_node)
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(node))
+    })
 }
 
 /// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an item

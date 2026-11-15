@@ -320,7 +320,7 @@ impl SlotLooks {
 }
 
 /// The scale a model is drawn at, from its appearance's row of apr_base (CAppearance::ApplyModelScale 0x006A13C0, called at the end
-/// of SetupHeadParts 0x006BFCD0): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
+/// of SetupHeadParts 0x006BFCD0, where it gets there: [`HeadPartsSetup::built`]): ModelScaleX, ModelScaleY and ModelScaleZ (0xA3977767, 0xBA8C4626, 0x91A115E5), all three or
 /// none: the first column the row cannot give leaves the model unscaled (CRules::GetFloat false). `cell` reads a column of the
 /// row by name. The exe hands the three to the model's slot 0x7C (Object::SetRootNodeScale 0x00542FE0), which stores them as
 /// the root node's scale and marks it dirty: every node under it, hooks and attached models included, takes it; the walk
@@ -329,14 +329,218 @@ pub fn model_scale(cell: impl Fn(&str) -> Option<f32>) -> Option<[f32; 3]> {
     Some([cell("ModelScaleX")?, cell("ModelScaleY")?, cell("ModelScaleZ")?])
 }
 
-/// Whether a model of apr_base's `ModelType` gets [`model_scale`]: SetupHeadParts (0x006BFCD0) switches on GetModelKind - 1
-/// (its table at 0x006C0498) and only kinds 1, 2, 4 and 8, the types s, w, h and p, reach the tail that calls
-/// ApplyModelScale; every other kind returns at 0x006BFF31 with no scale (DAOLib dev/CHARACTERS.md).
-pub fn takes_model_scale(model_type: &str) -> bool {
-    matches!(
-        model_type.chars().next().map(|c| c.to_ascii_lowercase()),
-        Some('s' | 'w' | 'h' | 'p')
-    )
+/// A tint block's ten colours in the order `AnimBase::SetTintMaskColors` (0x00A604A0) hands them to a mesh node's
+/// `mml_vTintMaskColours`: the block's +0x1C, +0x2C, +0x4C, +0x8C, +0x5C, +0x9C, +0x6C, +0xAC, +0x3C and +0x7C (its pushes
+/// from 0x00A604F3 to 0x00A60579), which `TintFile::Load` (0x00749600) fills from the labels 14008, 14009, 14000, 14003,
+/// 14001, 14004, 14002, 14005, 14006 and 14007: the two opacities, then the diffuse and the specular colour of the tint
+/// mask's red, green, blue and alpha channels.
+pub type TintColours = [[f32; 4]; 10];
+
+/// The block `TintBlock::TintBlock` (0x00748280) makes: (0, 0, 0, 0) at +0x1C and +0x2C, the opacities, and
+/// [`TINT_BLOCK_DEFAULT_COLOUR`] in the eight colours.
+pub const TINT_BLOCK_DEFAULT: TintColours = {
+    let mut block = [TINT_BLOCK_DEFAULT_COLOUR; 10];
+    block[TINT_DIFFUSE_OPACITY] = [0.0; 4];
+    block[TINT_SPECULAR_OPACITY] = [0.0; 4];
+    block
+};
+
+/// The places in [`TintColours`] of a block's +0x1C and +0x2C, the diffuse and the specular opacity.
+const TINT_DIFFUSE_OPACITY: usize = 0;
+const TINT_SPECULAR_OPACITY: usize = 1;
+/// The places in [`TintColours`] of a block's +0x3C and +0x7C, the tint mask's alpha channel's diffuse and specular
+/// colour: the skin's.
+const TINT_ALPHA_DIFFUSE: usize = 8;
+const TINT_ALPHA_SPECULAR: usize = 9;
+/// The places in [`TintColours`] of a block's +0x4C, +0x8C, +0x5C, +0x9C, +0x6C and +0xAC: the red, green and blue
+/// channels' colours.
+const TINT_CHANNEL_COLOURS: std::ops::Range<usize> = 2..8;
+
+/// `TintBlock::CopySkinColor` (0x007488F0): `dst` takes `src`'s skin, the tint mask's alpha channel: the floats at +0x28
+/// and +0x38 (the opacities' alpha, 0x007488F5 and 0x00748903) and the vectors at +0x3C and +0x7C whole (0x0074890D,
+/// 0x00748919). The rest of `dst` stays.
+pub fn copy_skin_color(dst: &mut TintColours, src: &TintColours) {
+    dst[TINT_DIFFUSE_OPACITY][3] = src[TINT_DIFFUSE_OPACITY][3];
+    dst[TINT_SPECULAR_OPACITY][3] = src[TINT_SPECULAR_OPACITY][3];
+    dst[TINT_ALPHA_DIFFUSE] = src[TINT_ALPHA_DIFFUSE];
+    dst[TINT_ALPHA_SPECULAR] = src[TINT_ALPHA_SPECULAR];
+}
+
+/// `TintBlock::CopyOtherColors` (0x00748930): `dst` takes all of `src` that is not its skin ([`copy_skin_color`]): the
+/// opacities' first three floats (+0x1C to +0x24 and +0x2C to +0x34, 0x00748935 to 0x00748962) and the red, green and
+/// blue channels' six colours whole (0x00748965 to 0x007489B3).
+pub fn copy_other_colors(dst: &mut TintColours, src: &TintColours) {
+    for opacity in [TINT_DIFFUSE_OPACITY, TINT_SPECULAR_OPACITY] {
+        dst[opacity][..3].copy_from_slice(&src[opacity][..3]);
+    }
+    dst[TINT_CHANNEL_COLOURS].copy_from_slice(&src[TINT_CHANNEL_COLOURS]);
+}
+
+/// The tint files `CAppearance::SetupHeadParts` (0x006BFCD0) loads, each the file's colours as `TintFile::Load`
+/// (0x00749600) read them, `None` where the appearance's row names no file or the file did not load (`GetFileNameFromGdaRow`
+/// 0x00748860 gives the row's cell 0xABA37EA1 of the table; `LoadFromGdaRowAndMerge` 0x007499B0 and `LoadFromGdaRow`
+/// 0x007498F0 leave the block as it was for an empty name, 0x00749A27 and 0x0074994B).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HeadTintFiles {
+    /// The appearance's +0x20 in table 0x58 (`LoadBodyTint` 0x00749B80).
+    pub body: Option<TintColours>,
+    /// The appearance's +0x1C in table 0x55 (`LoadSkinTint` 0x00749B40), a row above 0 alone (its `JLE` at 0x00749B47).
+    pub skin: Option<TintColours>,
+    /// The appearance's +0x30 in table 0x53 (`LoadEyeTint` 0x00749BA0).
+    pub eyes: Option<TintColours>,
+    /// The appearance's +0x2C in table 0x54 (`LoadHairTint` 0x00749BC0).
+    pub hair: Option<TintColours>,
+    /// The appearance's +0x28 in table 0x56 (`LoadTattooTint` 0x00749B60).
+    pub tattoo: Option<TintColours>,
+}
+
+/// The mesh node `CAppearance::SetupHeadParts` (0x006BFCD0) gives a whole model's body tint (the wide string at
+/// 0x00B106B0, pushed at 0x006BFDAE).
+pub const BODY_MESH_NODE: &str = "mesh1";
+
+/// `CAppearance::HeadPartName` (0x00748160): the mesh node of a head part, 0 to 5 (`s_headPartNames` 0x00C36DE0, filled
+/// by 0x00AD20C0 from the wide strings at 0x00B1BC88, 0x00B1BC78, 0x00B1BC68, 0x00B1BC58, 0x00B1BC48 and 0x00B1BC34).
+pub const HEAD_PART_NAMES: [&str; 6] = ["FaceM1", "EyesM1", "HairM1", "BeardM1", "NeckM1", "LashesM1"];
+
+/// The head parts [`setup_head_parts`] names, their places in [`HEAD_PART_NAMES`] (the bytes pushed before each
+/// `HeadPartName` call: 0, 1, 2, 3 and 5; the neck, 4, is given no tint).
+const HEAD_PART_FACE: usize = 0;
+const HEAD_PART_EYES: usize = 1;
+/// The parts that take the hair's block: the hair, the beard and the lashes (0x006C0103, 0x006C0133 and 0x006C015D; in a
+/// body of parts 0x006C032B, 0x006C035B and 0x006C0385).
+const HEAD_PARTS_OF_HAIR: [usize; 3] = [2, 3, 5];
+
+/// What `CAppearance::SetupHeadParts` (0x006BFCD0) writes on a model's mesh nodes' material instances, in call order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeadPartsSetup {
+    /// Each `AnimBase::SetTintMask` (0x00A5D210, the holder's slot 0x10) call that names a file: the mesh node of that
+    /// name takes the file as its `mml_tTintMask` (0x00A5D27E), a model without the node taking nothing (0x00A5D255).
+    pub masks: Vec<(&'static str, String)>,
+    /// Each call of the holder's slot 0x18 (0x00A5D070): the mesh nodes the name stands for ([`tint_mask_colour_nodes`])
+    /// take the block as their `mml_vTintMaskColours`, all ten vectors (`AnimBase::SetTintMaskColors` 0x00A604A0).
+    pub colours: Vec<(&'static str, TintColours)>,
+    /// For a body of parts, the block whose skin every body part's tint block takes (`ApplySkinTintToParts` 0x007494D0
+    /// at 0x006C0245, [`copy_skin_color`] into each block `BodyModels` 0x0074B7E0 made) before the blocks go to the mesh
+    /// nodes they name (`AnimBase::ApplyMaterialOverrides` 0x00A5DEC0, slot 0x14, at 0x006C0256). `None` for the other
+    /// kinds, whose list is empty (the vector made at 0x006BFDA9 is handed over as it is, 0x006BFDEE and 0x006BFF3E).
+    pub parts_skin: Option<TintColours>,
+    /// Whether the function reached its tail (0x006C041B): the model is then scaled (`ApplyModelScale` 0x006A13C0,
+    /// [`model_scale`]) and its head parts shown or hidden (`UpdateHeadPartVisibility` 0x006A6B90). Not where it left
+    /// at 0x006BFEA5.
+    pub built: bool,
+}
+
+/// `CAppearance::SetupHeadParts` (0x006BFCD0): the tints a creature's model is given once it is loaded, by its model
+/// `kind` (`GetModelKind(0)` 0x007490D0, [`get_model_kind`]).
+///
+/// Three blocks are made first. The body's is the body tint file whole (`TintBlock::CopyColors` 0x007481A0 copies all ten
+/// vectors) with the skin tint file's skin over it ([`copy_skin_color`]); the eyes' and the hair's are their files as
+/// read. A file not there leaves its block as the constructor made it ([`TINT_BLOCK_DEFAULT`]).
+///
+/// - [`MODEL_KIND_S`] and [`MODEL_KIND_W`], one model: [`BODY_MESH_NODE`] takes the body tint mask `body_mask` (the
+///   appearance's +0x10 row's cell 0xE7B466A0 of table 0x52, `GetBodyTintMaskFile` 0x00748790; empty for none) and the
+///   body's block. A model without that node (`has_node`) ends the function there: the colours' call answers false for a
+///   name it does not find (0x00A5D1E3, tested at 0x006BFE76), and the model is neither scaled nor are its head parts
+///   shown or hidden.
+/// - [`MODEL_KIND_H`], one model with a head of parts: [`BODY_MESH_NODE`] takes the mask and the body's block only where
+///   the mask names a file (0x006BFF86).
+/// - [`MODEL_KIND_P`], a body of parts: the body's block is the parts' skin ([`HeadPartsSetup::parts_skin`]).
+/// - Any other kind is left as it is (the `JA` at 0x006BFDD5).
+///
+/// A head with a morph (`has_morph`, `GetHeadMorph` 0x0074A7C0 not null at 0x006BFFDC and 0x006C02A1) is `ApplyHeadMorph`'s
+/// (0x006BD700) from there. One without has its parts tinted by name ([`HEAD_PART_NAMES`]): in a body of parts the face
+/// takes the body's block (0x006C02F0); in a kind H it takes the tattoo mask `tattoo_mask` (the appearance's byte +0x18
+/// row's cell 0xE7B466A0 of table 0x51, `GetTattooMaskFile` 0x007486C0) and a block of the tattoo tint file's other
+/// colours ([`copy_other_colors`]) only where the mask names a file (0x006C0057), and is else left with its material's own.
+/// In both the eyes take the eyes' block and the hair, the beard and the lashes the hair's.
+///
+/// Not here: the eyes' block is also kept in the appearance (+0x6C, with the byte +0x128 set, 0x006C00FE and 0x006C010F),
+/// which nothing in Paragon reads; and the holder's slot 0x0C is called with 0 and an empty name (0x006BFE14, 0x006BFF64,
+/// 0x006C027C), which by its arguments is `AnimBase::SetHeraldryMap` (0x00A60D50) and does nothing for an empty name
+/// (0x00A60D8A).
+pub fn setup_head_parts(
+    kind: u32,
+    has_morph: bool,
+    files: &HeadTintFiles,
+    body_mask: &str,
+    tattoo_mask: &str,
+    has_node: impl Fn(&str) -> bool,
+) -> HeadPartsSetup {
+    let mut body = files.body.unwrap_or(TINT_BLOCK_DEFAULT); // CALL 0x006BFD45
+    if let Some(skin) = &files.skin {
+        copy_skin_color(&mut body, skin); // CALL 0x006BFD54
+    }
+    let eyes = files.eyes.unwrap_or(TINT_BLOCK_DEFAULT); // CALL 0x006BFD8F
+    let hair = files.hair.unwrap_or(TINT_BLOCK_DEFAULT); // CALL 0x006BFD9E
+    let mut setup = HeadPartsSetup::default();
+    match kind {
+        MODEL_KIND_S | MODEL_KIND_W => {
+            if !body_mask.is_empty() {
+                setup.masks.push((BODY_MESH_NODE, body_mask.to_owned())); // CALL 0x006BFE55
+            }
+            if !has_node(BODY_MESH_NODE) {
+                return setup;
+            }
+            setup.colours.push((BODY_MESH_NODE, body)); // CALL 0x006BFE72
+        }
+        MODEL_KIND_H => {
+            if !body_mask.is_empty() {
+                setup.masks.push((BODY_MESH_NODE, body_mask.to_owned())); // CALL 0x006BFFAF
+                setup.colours.push((BODY_MESH_NODE, body)); // CALL 0x006BFFC8
+            }
+            if !has_morph {
+                if !tattoo_mask.is_empty() {
+                    let mut tattoo = TINT_BLOCK_DEFAULT;
+                    if let Some(file) = &files.tattoo {
+                        copy_other_colors(&mut tattoo, file); // CALL 0x006C007F
+                    }
+                    let face = HEAD_PART_NAMES[HEAD_PART_FACE];
+                    setup.masks.push((face, tattoo_mask.to_owned())); // CALL 0x006C009B
+                    setup.colours.push((face, tattoo)); // CALL 0x006C00B4
+                }
+                setup.colours.push((HEAD_PART_NAMES[HEAD_PART_EYES], eyes)); // CALL 0x006C00F1
+                setup
+                    .colours
+                    .extend(HEAD_PARTS_OF_HAIR.map(|part| (HEAD_PART_NAMES[part], hair)));
+            }
+        }
+        MODEL_KIND_P => {
+            setup.parts_skin = Some(body); // CALL 0x006C0245
+            if !has_morph {
+                setup.colours.push((HEAD_PART_NAMES[HEAD_PART_FACE], body)); // CALL 0x006C02F0
+                setup.colours.push((HEAD_PART_NAMES[HEAD_PART_EYES], eyes)); // CALL 0x006C0319
+                setup
+                    .colours
+                    .extend(HEAD_PARTS_OF_HAIR.map(|part| (HEAD_PART_NAMES[part], hair)));
+            }
+        }
+        _ => return setup,
+    }
+    setup.built = true;
+    setup
+}
+
+/// The end of a mesh node's name that makes it the first of a numbered run for [`tint_mask_colour_nodes`]: the global
+/// string at 0x00C4C29C, its length at 0x00C4C360. Its characters are not in the function's code; they are taken to be
+/// "M1" from what the code does with the name: it cuts the name to its length less the suffix's plus one (0x00A5D100 to
+/// 0x00A5D11A) and puts the number after it, which gives the head parts' nodes ([`HEAD_PART_NAMES`]) their "FaceM1",
+/// "FaceM2" only for a suffix of two characters.
+const NUMBERED_MESH_SUFFIX: &str = "M1";
+
+/// The mesh nodes a name stands for when the holder's slot 0x18 (0x00A5D070) gives it a tint block's colours. A name
+/// ending in [`NUMBERED_MESH_SUFFIX`] is the first of a run: the name less its last character with 1, 2, 3 and so on
+/// after it (`ECString::Left` 0x004C30F0, then the number appended, 0x004C3700), each node the model has, up to the
+/// first it lacks (0x00A5D141, 0x00A5D1AA). Any other name is that node alone, or none where the model lacks it
+/// (0x00A5D1D1). `has_node` is whether the model has a node of that name.
+pub fn tint_mask_colour_nodes(name: &str, has_node: impl Fn(&str) -> bool) -> Vec<String> {
+    if !name.ends_with(NUMBERED_MESH_SUFFIX) {
+        return Some(name.to_owned()).filter(|n| has_node(n)).into_iter().collect();
+    }
+    let stem = &name[..name.len() - 1];
+    (1u32..)
+        .map(|number| format!("{stem}{number}"))
+        .take_while(|node| has_node(node))
+        .collect()
 }
 
 /// The gender whose appearance's WeaponOffset is scaled (`CMP byte ptr [EBP + 0x14], 0x2` at 0x00A66CA0): female.
@@ -410,11 +614,19 @@ pub const MODEL_KIND_P: u32 = 8;
 /// row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0 for another
 /// letter, an empty cell or none (0x00749148).
 pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
+    model_kind_of_row(row, || {
+        data.m2da_string(crate::tables::TABLE_APPEARANCE, "ModelType", row, "")
+    })
+}
+
+/// [`get_model_kind`] for a caller that reads apr_base itself: `model_type` gives the row's `ModelType` cell, none where
+/// the table has none, and is not asked for row 0.
+pub fn model_kind_of_row(row: i32, model_type: impl FnOnce() -> Option<String>) -> u32 {
     // The row is the appearance's word, tested as one at 0x00749113.
     if row as u16 == 0 {
         return MODEL_KIND_S;
     }
-    let Some(model_type) = data.m2da_string(crate::tables::TABLE_APPEARANCE, "ModelType", row, "") else {
+    let Some(model_type) = model_type() else {
         return 0;
     };
     match model_type.chars().next().map(|c| c.to_ascii_lowercase()) {
@@ -1249,15 +1461,284 @@ mod tests {
         assert_eq!(get_model_kind(&d, 8), 0);
     }
 
-    /// The preset is the race's letter and the gender's, empty before a race is chosen.
+    /// A tint block whose forty floats all differ, and differ from another base's.
+    fn block(base: f32) -> TintColours {
+        std::array::from_fn(|i| {
+            let v = base + i as f32;
+            [v, v + 0.25, v + 0.5, v + 0.75]
+        })
+    }
+
+    /// The five files, each its own block.
+    fn files() -> HeadTintFiles {
+        HeadTintFiles {
+            body: Some(block(100.0)),
+            skin: Some(block(200.0)),
+            eyes: Some(block(300.0)),
+            hair: Some(block(400.0)),
+            tattoo: Some(block(500.0)),
+        }
+    }
+
+    /// The body's block of [`files`]: the body file with the skin file's opacity alphas and alpha channel colours.
+    fn body_block() -> TintColours {
+        let (mut body, skin) = (block(100.0), block(200.0));
+        body[0][3] = skin[0][3];
+        body[1][3] = skin[1][3];
+        body[8] = skin[8];
+        body[9] = skin[9];
+        body
+    }
+
+    fn colours_of(setup: &HeadPartsSetup, node: &str) -> Vec<TintColours> {
+        setup
+            .colours
+            .iter()
+            .filter(|(n, _)| *n == node)
+            .map(|(_, b)| *b)
+            .collect()
+    }
+
+    /// 0x006BFD45 and 0x006BFD54: the body's block is the body file whole (CopyColors 0x007481A0) with the skin file's skin
+    /// over it (CopySkinColor 0x007488F0); a file not there leaves the constructor's block (0x00748280).
     #[test]
-    fn only_the_kinds_that_reach_the_head_setups_tail_are_scaled() {
-        for t in ["s", "W", "h", "p"] {
-            assert!(takes_model_scale(t), "{t}");
+    fn setup_head_parts_0x006bfcd0_makes_the_bodys_block_of_the_body_file_and_the_skins_skin() {
+        let has = model(&["mesh1"]);
+        let setup = setup_head_parts(MODEL_KIND_S, false, &files(), "", "", &has);
+        assert_eq!(colours_of(&setup, BODY_MESH_NODE), [body_block()]);
+        // No body file: the default with the skin's skin.
+        let skin_only = HeadTintFiles { body: None, ..files() };
+        let setup = setup_head_parts(MODEL_KIND_S, false, &skin_only, "", "", &has);
+        let mut expected = TINT_BLOCK_DEFAULT;
+        copy_skin_color(&mut expected, &block(200.0));
+        assert_eq!(colours_of(&setup, BODY_MESH_NODE), [expected]);
+        // No skin file: the body file as it is. Neither: the constructor's block.
+        let body_only = HeadTintFiles { skin: None, ..files() };
+        let setup = setup_head_parts(MODEL_KIND_S, false, &body_only, "", "", &has);
+        assert_eq!(colours_of(&setup, BODY_MESH_NODE), [block(100.0)]);
+        let setup = setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &has);
+        assert_eq!(colours_of(&setup, BODY_MESH_NODE), [TINT_BLOCK_DEFAULT]);
+        assert_eq!(TINT_BLOCK_DEFAULT[0], [0.0; 4]);
+        assert_eq!(TINT_BLOCK_DEFAULT[1], [0.0; 4]);
+        assert!(TINT_BLOCK_DEFAULT[2..].iter().all(|c| *c == TINT_BLOCK_DEFAULT_COLOUR));
+    }
+
+    /// CopySkinColor (0x007488F0): the floats at +0x28 and +0x38 and the vectors at +0x3C and +0x7C, nothing else.
+    #[test]
+    fn copy_skin_color_0x007488f0_copies_the_opacity_alphas_and_the_alpha_channel() {
+        let (mut dst, src) = (block(1.0), block(50.0));
+        copy_skin_color(&mut dst, &src);
+        let was = block(1.0);
+        assert_eq!(dst[0], [was[0][0], was[0][1], was[0][2], src[0][3]]);
+        assert_eq!(dst[1], [was[1][0], was[1][1], was[1][2], src[1][3]]);
+        assert_eq!(dst[2..8], was[2..8]);
+        assert_eq!(dst[8], src[8]);
+        assert_eq!(dst[9], src[9]);
+    }
+
+    /// CopyOtherColors (0x00748930): the opacities' first three floats and the six channel colours; the skin stays.
+    #[test]
+    fn copy_other_colors_0x00748930_copies_all_but_the_skin() {
+        let (mut dst, src) = (block(1.0), block(50.0));
+        copy_other_colors(&mut dst, &src);
+        let was = block(1.0);
+        assert_eq!(dst[0], [src[0][0], src[0][1], src[0][2], was[0][3]]);
+        assert_eq!(dst[1], [src[1][0], src[1][1], src[1][2], was[1][3]]);
+        assert_eq!(dst[2..8], src[2..8]);
+        assert_eq!(dst[8], was[8]);
+        assert_eq!(dst[9], was[9]);
+    }
+
+    /// 0x006BFE55 and 0x006BFE72: a whole model's mesh1 takes the body tint mask where it names a file and the body's
+    /// block; nothing else is written and no part takes a skin.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_gives_a_whole_models_mesh1_the_mask_and_the_bodys_block() {
+        let has = model(&["mesh1", "FaceM1", "EyesM1"]);
+        for kind in [MODEL_KIND_S, MODEL_KIND_W] {
+            let setup = setup_head_parts(kind, false, &files(), "paint_mask", "tattoo_mask", &has);
+            assert_eq!(setup.masks, [(BODY_MESH_NODE, "paint_mask".to_owned())]);
+            assert_eq!(setup.colours, [(BODY_MESH_NODE, body_block())]);
+            assert_eq!(setup.parts_skin, None);
+            assert!(setup.built);
+            // An empty mask name sets no mask (0x00A5D23D); the colours are set all the same.
+            let setup = setup_head_parts(kind, false, &files(), "", "", &has);
+            assert!(setup.masks.is_empty());
+            assert_eq!(setup.colours, [(BODY_MESH_NODE, body_block())]);
+            assert!(setup.built);
         }
-        for t in ["", "c", "x"] {
-            assert!(!takes_model_scale(t), "{t}");
+    }
+
+    /// 0x006BFE76: the colours' call answers false for a model without mesh1 (0x00A5D1E3) and the function leaves before
+    /// its tail.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_leaves_a_whole_model_without_mesh1_unbuilt() {
+        let has = model(&["body", "FaceM1"]);
+        for kind in [MODEL_KIND_S, MODEL_KIND_W] {
+            let setup = setup_head_parts(kind, false, &files(), "paint_mask", "", &has);
+            assert!(setup.colours.is_empty());
+            assert!(!setup.built);
         }
+    }
+
+    /// 0x006BFF86: a kind H's mesh1 takes the mask and the body's block only where the mask names a file; the tail is
+    /// reached either way, whether or not the model has mesh1.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_tints_a_kind_h_body_only_with_a_body_tint_mask() {
+        let none = model(&[]);
+        let setup = setup_head_parts(MODEL_KIND_H, true, &files(), "paint_mask", "", &none);
+        assert_eq!(setup.masks, [(BODY_MESH_NODE, "paint_mask".to_owned())]);
+        assert_eq!(setup.colours, [(BODY_MESH_NODE, body_block())]);
+        assert!(setup.built);
+        let setup = setup_head_parts(MODEL_KIND_H, true, &files(), "", "", &none);
+        assert!(setup.masks.is_empty());
+        assert!(setup.colours.is_empty());
+        assert!(setup.built);
+    }
+
+    /// 0x006C0057 to 0x006C00B4: a morph-less kind H's face takes the tattoo mask and a default block with the tattoo
+    /// file's other colours only where the mask names a file; else nothing is written on it.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_tints_a_kind_h_face_only_with_a_tattoo_mask() {
+        let none = model(&[]);
+        let setup = setup_head_parts(MODEL_KIND_H, false, &files(), "", "tattoo_mask", &none);
+        assert_eq!(setup.masks, [("FaceM1", "tattoo_mask".to_owned())]);
+        let mut tattoo = TINT_BLOCK_DEFAULT;
+        copy_other_colors(&mut tattoo, &block(500.0));
+        assert_eq!(colours_of(&setup, "FaceM1"), [tattoo]);
+        // A mask with no tattoo tint file: the constructor's block.
+        let no_file = HeadTintFiles {
+            tattoo: None,
+            ..files()
+        };
+        let setup = setup_head_parts(MODEL_KIND_H, false, &no_file, "", "tattoo_mask", &none);
+        assert_eq!(colours_of(&setup, "FaceM1"), [TINT_BLOCK_DEFAULT]);
+        // No mask: the face keeps its material's own, whatever the tattoo tint file.
+        let setup = setup_head_parts(MODEL_KIND_H, false, &files(), "", "", &none);
+        assert!(setup.masks.is_empty());
+        assert!(colours_of(&setup, "FaceM1").is_empty());
+    }
+
+    /// 0x006C00F1 to 0x006C0185 and 0x006C0319 to 0x006C03AD: without a morph the eyes take the eyes' block and the hair,
+    /// the beard and the lashes the hair's; the neck takes none. A file not there gives the constructor's block.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_gives_the_eyes_their_block_and_hair_beard_and_lashes_the_hairs() {
+        let none = model(&[]);
+        for kind in [MODEL_KIND_H, MODEL_KIND_P] {
+            let setup = setup_head_parts(kind, false, &files(), "", "", &none);
+            assert_eq!(colours_of(&setup, "EyesM1"), [block(300.0)], "{kind}");
+            for node in ["HairM1", "BeardM1", "LashesM1"] {
+                assert_eq!(colours_of(&setup, node), [block(400.0)], "{kind} {node}");
+            }
+            assert!(colours_of(&setup, "NeckM1").is_empty());
+            let setup = setup_head_parts(kind, false, &HeadTintFiles::default(), "", "", &none);
+            for node in ["EyesM1", "HairM1", "BeardM1", "LashesM1"] {
+                assert_eq!(colours_of(&setup, node), [TINT_BLOCK_DEFAULT], "{kind} {node}");
+            }
+        }
+    }
+
+    /// 0x006C02F0: a morph-less face of a body of parts takes the body's block, and no mask is set on anything.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_gives_a_body_of_parts_face_the_bodys_block() {
+        let setup = setup_head_parts(MODEL_KIND_P, false, &files(), "paint_mask", "tattoo_mask", model(&[]));
+        assert_eq!(colours_of(&setup, "FaceM1"), [body_block()]);
+        assert!(colours_of(&setup, BODY_MESH_NODE).is_empty());
+        assert!(setup.masks.is_empty());
+        assert_eq!(setup.colours[0].0, "FaceM1");
+    }
+
+    /// 0x006C0245: a body of parts' part blocks take the body's block's skin, with a morph or without; the other kinds
+    /// hand over an empty list (0x006BFDEE, 0x006BFF3E).
+    #[test]
+    fn setup_head_parts_0x006bfcd0_gives_only_a_body_of_parts_the_parts_skin() {
+        let has = model(&["mesh1"]);
+        for morph in [false, true] {
+            let setup = setup_head_parts(MODEL_KIND_P, morph, &files(), "", "", &has);
+            assert_eq!(setup.parts_skin, Some(body_block()));
+            for kind in [MODEL_KIND_S, MODEL_KIND_W, MODEL_KIND_H] {
+                assert_eq!(setup_head_parts(kind, morph, &files(), "", "", &has).parts_skin, None);
+            }
+        }
+    }
+
+    /// 0x006BFFE9 and 0x006C02AE: a head with a morph is ApplyHeadMorph's (0x006BD700): no head part is written by name.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_writes_no_head_part_of_a_head_with_a_morph() {
+        let none = model(&[]);
+        let setup = setup_head_parts(MODEL_KIND_P, true, &files(), "paint_mask", "tattoo_mask", &none);
+        assert!(setup.colours.is_empty());
+        assert!(setup.masks.is_empty());
+        assert!(setup.built);
+        let setup = setup_head_parts(MODEL_KIND_H, true, &files(), "paint_mask", "tattoo_mask", &none);
+        assert_eq!(setup.colours, [(BODY_MESH_NODE, body_block())]);
+        assert_eq!(setup.masks, [(BODY_MESH_NODE, "paint_mask".to_owned())]);
+    }
+
+    /// 0x006BFDD5: a kind that is none of 1, 2, 4 and 8 writes nothing and does not reach the tail.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_does_nothing_for_another_kind() {
+        let has = model(&["mesh1", "FaceM1"]);
+        for kind in [0, 3, 5, 6, 7, 9, 16] {
+            let setup = setup_head_parts(kind, false, &files(), "paint_mask", "tattoo_mask", &has);
+            assert_eq!(setup, HeadPartsSetup::default(), "{kind}");
+            assert!(!setup.built);
+        }
+    }
+
+    /// 0x006C041B: the tail, where the model is scaled (0x006A13C0) and its head parts shown or hidden (0x006A6B90), is
+    /// reached by kinds H and P always and by S and W with a mesh1 node, in any letter case of the node's name as the
+    /// caller's lookup has it.
+    #[test]
+    fn setup_head_parts_0x006bfcd0_reaches_its_tail_for_the_kinds_it_builds() {
+        let none = model(&[]);
+        for morph in [false, true] {
+            assert!(setup_head_parts(MODEL_KIND_H, morph, &HeadTintFiles::default(), "", "", &none).built);
+            assert!(setup_head_parts(MODEL_KIND_P, morph, &HeadTintFiles::default(), "", "", &none).built);
+        }
+        let has = model(&["mesh1"]);
+        assert!(setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &has).built);
+        assert!(setup_head_parts(MODEL_KIND_W, false, &HeadTintFiles::default(), "", "", &has).built);
+        assert!(!setup_head_parts(MODEL_KIND_S, false, &HeadTintFiles::default(), "", "", &none).built);
+    }
+
+    /// 0x00A5D070: a name ending in the numbered suffix is the run of nodes with 1, 2, 3 after its stem, up to the first
+    /// the model lacks (0x00A5D141, 0x00A5D1AA); another name is that node alone, none where the model lacks it (0x00A5D1D1).
+    #[test]
+    fn tint_mask_colour_nodes_0x00a5d070_walks_a_numbered_run_to_its_first_gap() {
+        let has = model(&["FaceM1", "FaceM2", "FaceM4", "HairM2", "mesh1", "mesh2"]);
+        assert_eq!(tint_mask_colour_nodes("FaceM1", &has), ["FaceM1", "FaceM2"]);
+        // A run whose first node the model lacks is empty, whatever comes after.
+        assert!(tint_mask_colour_nodes("HairM1", &has).is_empty());
+        assert!(tint_mask_colour_nodes("BeardM1", &has).is_empty());
+        // The body's mesh is no run.
+        assert_eq!(tint_mask_colour_nodes(BODY_MESH_NODE, &has), ["mesh1"]);
+        assert!(tint_mask_colour_nodes("mesh3", &has).is_empty());
+    }
+
+    /// The head parts' names each start a run for the colours' call, and the body's mesh does not.
+    #[test]
+    fn the_head_parts_names_are_numbered_runs() {
+        let all = |_: &str| true;
+        for name in HEAD_PART_NAMES {
+            let stem = &name[..name.len() - 1];
+            let run: Vec<String> = tint_mask_colour_nodes(name, |n| {
+                n.strip_prefix(stem).is_some_and(|k| matches!(k, "1" | "2" | "3"))
+            });
+            assert_eq!(run, [format!("{stem}1"), format!("{stem}2"), format!("{stem}3")]);
+        }
+        assert_eq!(tint_mask_colour_nodes(BODY_MESH_NODE, all), ["mesh1"]);
+    }
+
+    /// `model_kind_of_row` is GetModelKind (0x007490D0) for a caller that reads the cell: row 0 is kind 1 without the cell
+    /// being asked (0x00749117).
+    #[test]
+    fn model_kind_of_row_0x007490d0_does_not_read_the_cell_for_row_0() {
+        assert_eq!(
+            model_kind_of_row(0, || panic!("row 0's cell is not read")),
+            MODEL_KIND_S
+        );
+        assert_eq!(model_kind_of_row(3, || Some("Hybrid".to_owned())), MODEL_KIND_H);
+        assert_eq!(model_kind_of_row(3, || None), 0);
     }
 
     /// `BuildAppearanceModel` (0x006C0DE0): the switch asks for head models in its h case (0x006C10E5) and its p case

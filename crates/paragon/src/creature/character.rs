@@ -32,14 +32,15 @@ pub struct CharacterParts {
     pub weapons: Vec<WeaponPart>,
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
-    /// A morph-less head's tint files by the slots a morph's are in (0 skin, 2 eyes, 3 hair), from
-    /// the template's rows of the tint tables (core's Character::tints, DAOLib #172).
-    pub head_tints: Vec<String>,
+    /// The tint files `CAppearance::SetupHeadParts` (0x006BFCD0) reads, from the template's rows of the tint tables
+    /// (core's Character::tints, DAOLib #172): the skin's, the hair's, the eyes', the tattoo's, the tattoo mask, the body's
+    /// and the body tint mask; empty for none.
+    pub head_tints: [String; 7],
     /// The body's and helmet's items' own tints by model: their material's row of materialtypes (lib-agent-2,
     /// from the exe: the item's MaterialType), its TintFile, or the item's tint override's where it has one. A weapon
     /// carries its own ([`WeaponPart::tint`]). The third is the appearance slot whose tint block it is (0 chest, 1 gloves, 2 boots,
-    /// 5 helmet), which names the one mesh of the model it tints (`paragon_core::animation::character::tinted_node`); none for
-    /// a whole body's.
+    /// 5 helmet), which names the one mesh of the model it tints (`paragon_core::animation::character::tinted_node`). A
+    /// whole body has none: its body tint is its `mesh1` node's (`head_tints`).
     pub tints: Vec<(String, String, Option<usize>)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
@@ -337,12 +338,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
-        head_tints: vec![
-            resolved.tints[0].clone(),
-            String::new(),
-            resolved.tints[2].clone(),
-            resolved.tints[1].clone(),
-        ],
+        head_tints: resolved.tints.clone(),
         ..CharacterParts::default()
     };
     let model = |name: &str, parts: &mut CharacterParts| {
@@ -355,15 +351,10 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     if !resolved.parts {
         // One model, its head morph's parts over it where it has one and is a hybrid (h; the classroom's children);
         // not a head preset, the hero's, which is a humanoid's (the hero in a bear's shape).
+        // Its body tint (BodyTint's row of body_tints) is its `mesh1` node's, given by the head's setup (core's
+        // `setup_head_parts`, 0x006BFCD0; the giant spiders of the storage caves are tinted yellow-green by T3_GSP_B01
+        // where their texture alone is brown): no item's block is its (the list handed to ApplyMaterialOverrides is empty).
         parts.skeleton = model(&resolved.model, &mut parts);
-        // Its body tint (BodyTint's row of body_tints, core's Character::tints[5]): the .tnt its model's materials
-        // are coloured with, as an item's is a body part's (the giant spiders of the storage caves are tinted
-        // yellow-green by T3_GSP_B01 where their texture alone is brown).
-        if let Some(model) = &parts.skeleton
-            && resolved.tints[5].to_ascii_lowercase().ends_with(".tnt")
-        {
-            parts.tints.push((model.clone(), resolved.tints[5].clone(), None));
-        }
     }
     // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
