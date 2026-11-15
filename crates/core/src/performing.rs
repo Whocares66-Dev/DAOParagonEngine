@@ -949,31 +949,46 @@ impl ChunkOrigin {
     }
 }
 
-/// An object's distance for the band pass (`LodManager::BandDistance` 0x006170F0): the 3-D distance from the point `eye` to its
-/// model, a creature's scaled by its size (`size`: `Some` for a creature, 0 for none known; `None` for a placeable).
-pub fn band_distance(eye: Vec3, model: Vec3, size: Option<f32>) -> f32 {
-    let d = eye.distance(model);
-    match size {
-        Some(size) => d * size_factor(size),
-        None => d,
-    }
-}
+/// The band distance of an object not measured (`LodManager::BandDistance` 0x006170F0's start, the float 1000.0 at
+/// 0x00ADDCB0): one in no area or another area than the controlled creature's, or with no model. It is returned as it is,
+/// no factor on it (the jumps to 0x00617257).
+pub const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
 
-/// An object's `BandDistance` as `LodManager::BandDistance` 0x006170F0 ends it, from the 3-D distance and size factor
-/// ([`band_distance`]): a door's is halved (0x00617240), a dead creature that is not an active party member x1.2
-/// (`IsActivePartyMember` 0x0061721C: a follower left in the pool but not in the party gets it).
-pub fn adjusted_distance(world: &World, id: u32, distance: f32, door: bool) -> f32 {
-    let creature = world
-        .get(id)
-        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
-    if !creature {
-        return if door { distance * 0.5 } else { distance };
+/// The factor on a dead creature's band distance where it is not an active party member (the double 1.2 at 0x00AFEBC0,
+/// 0x00617229).
+pub const DEAD_BAND_FACTOR: f32 = 1.2;
+
+/// `LodManager::BandDistance` 0x006170F0, an object's distance for the band pass from the pass's point `eye`
+/// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and `AnimBase::GetPosition`
+/// 0x00A5D9B0; `None` for no model):
+/// - [`UNMEASURED_BAND_DISTANCE`] for an object in no area (+0x254 -1, 0x0061711A), in another area than the controlled
+///   creature's (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, 0x0061713A) or with no model (0x0061714D).
+/// - Else the 3-D distance to the model (`Vector4f::Distance` 0x004519D0). A creature's (slot 0x10) is then scaled by its
+///   size ([`size_factor`] of `size`, its appearance's, 0 for none known: [creature +0x7B0] +0x68), and by
+///   [`DEAD_BAND_FACTOR`] where it is dead (slot 0x1D0) and not an active party member (`CCCreature::IsActivePartyMember`
+///   0x006A2CE0, 0x0061721C: a follower left in the pool but not in the party gets it). A door's (`door`: a placeable,
+///   slot 0x24, whose BaseType +0x638 is 1) is halved (0x00617240).
+pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, size: f32, door: bool) -> f32 {
+    let Some(o) = world.get(id) else {
+        return UNMEASURED_BAND_DISTANCE;
+    };
+    if o.area == crate::OBJECT_INVALID || o.area != crate::party::selection::controlled_area(world) {
+        return UNMEASURED_BAND_DISTANCE;
     }
-    if world.creature_dead(id) && !crate::party::members(world).contains(&id) {
-        distance * 1.2
-    } else {
-        distance
+    let Some(model) = model else {
+        return UNMEASURED_BAND_DISTANCE;
+    };
+    let mut d = eye.distance(model);
+    if o.kind == crate::world::ObjectType::Creature {
+        d *= size_factor(size);
+        if world.creature_dead(id) && !crate::party::is_active_party_member(world, id) {
+            d *= DEAD_BAND_FACTOR;
+        }
     }
+    if door {
+        d *= 0.5;
+    }
+    d
 }
 
 /// What an object adds to a band's tally (`CCObject` +0x244): 1.0, the `FLD1` the constructor stores (`CCObject::CCObject`
@@ -1001,7 +1016,7 @@ pub struct PassContext {
     pub game_dt: f32,
 }
 
-/// One object of the band pass as `RebuildBands` 0x00618DC0 meets it: its `BandDistance` ([`adjusted_distance`]) and its LOD
+/// One object of the band pass as `RebuildBands` 0x00618DC0 meets it: its `BandDistance` ([`band_distance`]) and its LOD
 /// class (`CCObject` +0x240: 0 a party member, 2 as constructed, 1 once removed from the party or given an appearance:
 /// `CCObject::CCObject` 0x00699AB2, `CCParty::Add` 0x00637760, `CCParty::Remove` 0x0063791A,
 /// `CCCreature::SetAppearance` 0x006C1551).
@@ -3804,25 +3819,122 @@ mod lod_tests {
         assert!(!m.update(&mut w, 0.0, cx(true), |_| unreachable!(), 0, &mut clock));
     }
 
-    /// LodManager::BandDistance 0x006170F0 ends a creature's distance: a dead one that is not an active party member is x1.2
-    /// (0x0061721C, IsActivePartyMember), a living one and a dead party member as they are; a door's is halved (0x00617240).
+    /// The pass's point and a model 5 m from it.
+    const EYE: Vec3 = Vec3::new(0.0, 0.0, 0.0);
+    const MODEL: Vec3 = Vec3::new(3.0, 4.0, 0.0);
+
+    /// LodManager::BandDistance 0x006170F0: an object in no area (+0x254 -1, 0x0061711A) is not measured, even where the
+    /// controlled creature is in no area either: the two -1s are not taken as the same area.
     #[test]
-    fn lod_manager_band_distance_scales_the_dead_who_are_not_in_the_party_and_doors() {
-        use crate::performing::adjusted_distance;
+    fn band_distance_0x006170f0_an_object_in_no_area_is_unmeasured() {
+        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        w.get_mut(c).unwrap().area = crate::OBJECT_INVALID;
+        assert_eq!(
+            band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
+            UNMEASURED_BAND_DISTANCE
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = crate::OBJECT_INVALID;
+        assert_eq!(
+            band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
+            UNMEASURED_BAND_DISTANCE
+        );
+    }
+
+    /// 0x0061713A: an object in another area than the controlled creature's (GetControlledCreatureAreaId 0x0069D320) is not
+    /// measured, and the 1000 is returned with no factor: a dead small creature's is not x1.5 nor x1.2, a door's not halved.
+    #[test]
+    fn band_distance_0x006170f0_another_area_is_unmeasured_with_no_factor() {
+        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        let (mut w, _) = world();
+        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = creature(&mut w, elsewhere, 1, Vec3::ZERO);
+        crate::test_support::set_health(&mut w, c, 0.0);
+        let door = w.add(crate::ObjectType::Placeable, "d", "d", elsewhere, Vec3::ZERO);
+        assert_eq!(
+            band_distance(&w, c, EYE, Some(MODEL), 1.0, false),
+            UNMEASURED_BAND_DISTANCE
+        );
+        assert_eq!(
+            band_distance(&w, door, EYE, Some(MODEL), 0.0, true),
+            UNMEASURED_BAND_DISTANCE
+        );
+    }
+
+    /// 0x0061714D: an object with no model is not measured, and no factor is put on the 1000.
+    #[test]
+    fn band_distance_0x006170f0_no_model_is_unmeasured() {
+        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        crate::test_support::set_health(&mut w, c, 0.0);
+        assert_eq!(band_distance(&w, c, EYE, None, 1.0, false), UNMEASURED_BAND_DISTANCE);
+    }
+
+    /// 0x00617164: the 3-D distance from the point to the model (z counts), not to the object's own position.
+    #[test]
+    fn band_distance_0x006170f0_is_the_3d_distance_to_the_model() {
+        use crate::performing::band_distance;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 1, Vec3::new(100.0, 0.0, 0.0));
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::new(100.0, 0.0, 0.0));
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 0.0, false), 5.0);
+        assert_eq!(
+            band_distance(&w, p, EYE, Some(Vec3::new(0.0, 3.0, 4.0)), 0.0, false),
+            5.0
+        );
+    }
+
+    /// 0x0061719E..0x00617202: a creature's size over 1.8848 ([0x00C33B10]) scales it x1.5 under 0.7 and x0.5 over 2;
+    /// a size between, and a size of 1e-6 or less (0x006171B8), leave it.
+    #[test]
+    fn band_distance_0x006170f0_scales_a_creature_by_its_size() {
+        use crate::performing::band_distance;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.3, false), 7.5, "ratio 0.69");
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.34, false), 5.0, "ratio 0.71");
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 3.7, false), 5.0, "ratio 1.96");
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 3.8, false), 2.5, "ratio 2.02");
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 0.0, false), 5.0);
+        assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1e-7, false), 5.0);
+    }
+
+    /// 0x0061720A..0x00617229: a dead creature that is not an active party member (IsActivePartyMember 0x006A2CE0) is
+    /// x1.2, on top of its size's factor; a living one and a dead active party member are as they are.
+    #[test]
+    fn band_distance_0x006170f0_scales_the_dead_who_are_not_active_party_members() {
+        use crate::performing::{DEAD_BAND_FACTOR, band_distance};
         let (mut w, area) = world();
         let hero = w.hero();
         let other = creature(&mut w, area, 1, Vec3::ZERO);
-        let door = w.add(crate::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        assert_eq!(adjusted_distance(&w, other, 10.0, false), 10.0);
+        assert_eq!(band_distance(&w, other, EYE, Some(MODEL), 0.0, false), 5.0);
         crate::test_support::set_health(&mut w, other, 0.0);
         crate::test_support::set_health(&mut w, hero, 0.0);
-        assert_eq!(adjusted_distance(&w, other, 10.0, false), 12.0);
         assert_eq!(
-            adjusted_distance(&w, hero, 10.0, false),
-            10.0,
-            "a dead party member keeps its distance"
+            band_distance(&w, other, EYE, Some(MODEL), 0.0, false),
+            5.0 * DEAD_BAND_FACTOR
         );
-        assert_eq!(adjusted_distance(&w, door, 10.0, true), 5.0);
-        assert_eq!(adjusted_distance(&w, door, 10.0, false), 10.0);
+        assert_eq!(
+            band_distance(&w, other, EYE, Some(MODEL), 1.0, false),
+            5.0 * 1.5 * DEAD_BAND_FACTOR
+        );
+        assert_eq!(
+            band_distance(&w, hero, EYE, Some(MODEL), 0.0, false),
+            5.0,
+            "a dead active party member keeps its distance"
+        );
+    }
+
+    /// 0x00617240: a door (BaseType +0x638 1) has its distance halved; another placeable's is as it is.
+    #[test]
+    fn band_distance_0x006170f0_halves_a_doors() {
+        use crate::performing::band_distance;
+        let (mut w, area) = world();
+        let door = w.add(crate::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, true), 2.5);
+        assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, false), 5.0);
     }
 }

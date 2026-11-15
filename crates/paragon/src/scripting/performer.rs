@@ -1648,7 +1648,6 @@ pub(super) fn lod_bands(
     // The tick count `ClassifyDistancesTimed` reads (`GetTickCount` 0x00618F89): real milliseconds.
     let began_at = std::time::Instant::now();
     let mut clock = || began_at.elapsed().as_millis() as u64;
-    let area = world.0.get(paragon_core::controlled(&world.0)).map(|c| c.area);
     // Each drawn creature's look and its model's place: where it is drawn, which a cut moves while the object's own
     // position stays where the cut found it (#345: Gorim, his object 10 m off at the conversation's start, drew his level
     // 2 armour in close shots).
@@ -1666,33 +1665,23 @@ pub(super) fn lod_bands(
         for id in paragon_core::scene_controlled_list(w, |id| shown.contains_key(&id)) {
             let Some(o) = w.get(id) else { continue };
             let creature = o.kind == paragon_core::ObjectType::Creature;
-            let distance = match shown.get(&id) {
-                Some((look, model)) if Some(o.area) == area => {
-                    let size = creature.then(|| {
-                        (*look).map_or(0.0, |(appearance, gender)| {
-                            *sizes
-                                .entry((appearance, gender))
-                                .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender))
-                        })
-                    });
-                    paragon_core::performing::band_distance(eye.core(), model.core(), size)
-                }
-                _ => 1000.0,
+            let (look, model) = shown
+                .get(&id)
+                .map_or((None, None), |(look, at)| (*look, Some(at.core())));
+            // The creature's size, of its appearance's row; the placeable's door, of its BaseType.
+            let size = match look {
+                Some((appearance, gender)) if creature => *sizes
+                    .entry((appearance, gender))
+                    .or_insert_with(|| crate::world::level::appearance_size(&install.0, appearance, gender)),
+                _ => 0.0,
             };
             let door = !creature
                 && *doors
                     .entry(o.appearance)
                     .or_insert_with(|| crate::movement::ground::is_door(&install.0, o.appearance));
-            // The creature and door factors come only after a model position is found: the 1000.0 of another area or no model
-            // is returned as it is (0x0061711A, 0x0061712D, 0x0061713A, 0x0061714D jump to 0x00617257).
-            let measured = shown.contains_key(&id) && Some(o.area) == area;
             list.push(Candidate {
                 id,
-                distance: if measured {
-                    paragon_core::performing::adjusted_distance(w, id, distance, door)
-                } else {
-                    distance
-                },
+                distance: paragon_core::performing::band_distance(w, id, eye.core(), model, size, door),
                 class: usize::try_from(o.lod_class).unwrap_or(0),
             });
         }
