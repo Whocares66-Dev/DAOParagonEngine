@@ -440,6 +440,74 @@ mod tests {
         );
     }
 
+    /// A trigger with a command a past step finished, its active byte as given.
+    fn finished_trigger(w: &mut World, active: bool) -> u32 {
+        let area = w.get(w.hero()).unwrap().area;
+        let t = w.add(ObjectType::Trigger, "trap", "", area, Vec3::ZERO);
+        w.get_mut(t).unwrap().active = true;
+        w.add_command(
+            t,
+            crate::CommandData {
+                kind: crate::WAIT,
+                ..Default::default()
+            },
+        );
+        w.start_next(t);
+        w.complete(t, crate::SUCCESSFUL);
+        w.get_mut(t).unwrap().active = active;
+        w.step += 1;
+        t
+    }
+
+    /// `CCTrigger::Update` (0x00798DB0) steps its commands (`StepCommands` at 0x00798DCD): at its turn in level 0 an
+    /// active trigger's command finished at an earlier step ends.
+    #[test]
+    fn update_0x00798db0_a_trigger_ends_its_finished_command_at_its_turn() {
+        let mut w = World::default();
+        let t = finished_trigger(&mut w, true);
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.slice.list(0).contains(&t), "the trigger is level 0's");
+        assert!(w.get(t).unwrap().current.is_none(), "its finished command ended");
+    }
+
+    /// An inactive trigger's finished command stays current: `World_Update` (0x0064B010) passes it by and `StepCommands`
+    /// (0x0073D320) tests the active byte +0x2C5 at its head.
+    #[test]
+    fn update_0x00798db0_an_inactive_trigger_keeps_its_finished_command() {
+        let mut w = World::default();
+        let t = finished_trigger(&mut w, false);
+        let mut f = Functions::new(&mut w);
+        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        assert!(w.finished(t), "still current, still finished");
+    }
+
+    /// `CCTrigger::Update` (0x00798DB0) calls only `ObjectTimer::Update` and `StepCommands`: no effects holder (a placeable's
+    /// slot +0x10, 0x0074DA72), so a trigger's effects do not age at its turn while a placeable's do.
+    #[test]
+    fn update_0x00798db0_a_trigger_ages_no_effects() {
+        let mut w = World::default();
+        let area = w.get(w.hero()).unwrap().area;
+        let with_instant = |w: &mut World, kind: ObjectType| {
+            let id = w.add(kind, "o", "", area, Vec3::ZERO);
+            let o = w.get_mut(id).unwrap();
+            o.active = true;
+            o.effects.push(crate::effects::EffectData {
+                duration_type: crate::effects::DURATION_INSTANT,
+                ..Default::default()
+            });
+            id
+        };
+        let trigger = with_instant(&mut w, ObjectType::Trigger);
+        let placeable = with_instant(&mut w, ObjectType::Placeable);
+        for _ in 0..2 {
+            let mut f = Functions::new(&mut w);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        }
+        assert!(w.get(placeable).unwrap().effects.is_empty(), "the placeable's aged");
+        assert_eq!(w.get(trigger).unwrap().effects.len(), 1, "the trigger's did not");
+    }
+
     /// A turn that changes another creature's level moves it at once (`AIMaster::SetAILevel` 0x0064B400: `LevelList::Remove`
     /// 0x0064B210 from its list, `AddUnique` 0x0064B2B0 to the end of the new one), so the pass under way meets it in its new
     /// level, once: B, moved by A's step from level 1 to level 2, runs in level 2's turn and not in level 1's. The cursor is
