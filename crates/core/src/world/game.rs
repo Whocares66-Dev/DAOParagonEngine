@@ -1011,6 +1011,98 @@ mod tests {
         assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
     }
 
+    /// A world holding a creature and a placeable, each with a gore of 0.25, and a script that pushes the int 7, then the
+    /// cells `args(creature, placeable)` gives (the last pushed is the first popped), then calls SetCreatureGoreLevel:
+    /// whether the run ended without an error, the stack it leaves, and the creature's and the placeable's gore after.
+    fn set_creature_gore_level(args: impl Fn(u32, u32) -> Vec<Value>) -> (bool, Vec<Value>, f32, f32) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let area = world.module();
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().gore = 0.25;
+        world.get_mut(p).unwrap().gore = 0.25;
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(args(c, p).into_iter().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_CREATURE_GORE_LEVEL,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        let stack = machine.stack().to_vec();
+        (run, stack, world.get(c).unwrap().gore, world.get(p).unwrap().gore)
+    }
+
+    /// The creature's gore after SetCreatureGoreLevel(creature, gore), as a script calls it: the gore pushed first.
+    fn creature_gore_after(gore: f32) -> f32 {
+        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Float(gore), Value::Object(c)]);
+        assert!(run, "gore {gore}");
+        c
+    }
+
+    /// SetCreatureGoreLevel 0x0065D650 pops the object (0x0065D65D), then the float (0x0065D67C), and pushes nothing: the
+    /// cell beneath is all that is left.
+    #[test]
+    fn set_creature_gore_level_0x0065d650_pops_the_object_then_the_float_and_pushes_nothing() {
+        assert_eq!(arity(SET_CREATURE_GORE_LEVEL), Some(2));
+        let (run, stack, c, _) = set_creature_gore_level(|c, _| vec![Value::Float(0.5), Value::Object(c)]);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!(c, 0.5);
+        // The object is the top cell: with the float on top the object pop fails.
+        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Object(c), Value::Float(0.5)]);
+        assert!(!run);
+        assert_eq!(c, 0.25);
+    }
+
+    /// 0x0065D6AD, `CAppearance::SetGore` 0x00747C40: the level is kept within 0 and 1; a value between is kept as given.
+    #[test]
+    fn set_creature_gore_level_0x0065d650_keeps_a_creatures_gore_within_zero_and_one() {
+        assert_eq!(creature_gore_after(0.0), 0.0);
+        assert_eq!(creature_gore_after(0.5), 0.5);
+        assert_eq!(creature_gore_after(0.75), 0.75);
+        assert_eq!(creature_gore_after(1.0), 1.0);
+        assert_eq!(creature_gore_after(2.5), 1.0);
+        assert_eq!(creature_gore_after(f32::INFINITY), 1.0);
+        assert_eq!(creature_gore_after(-0.5), 0.0);
+        assert_eq!(creature_gore_after(f32::NEG_INFINITY), 0.0);
+    }
+
+    /// 0x00747C4D: SetGore's compare with 1.0 is unordered for a NaN, and the jump it takes stores the 1.0 (0x00747C57).
+    #[test]
+    fn set_creature_gore_level_0x0065d650_makes_a_nan_gore_one() {
+        assert_eq!(creature_gore_after(f32::NAN), 1.0);
+    }
+
+    /// 0x0065D699: `GetCreatureById` (0x005D58C0) answers none for anything but a creature, so a placeable, or an id that is
+    /// no object, changes nothing, and the command still succeeds (0x0065D6C0).
+    #[test]
+    fn set_creature_gore_level_0x0065d650_leaves_anything_but_a_creature_untouched() {
+        let (run, stack, c, p) = set_creature_gore_level(|_, p| vec![Value::Float(1.0), Value::Object(p)]);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!((c, p), (0.25, 0.25));
+        let (run, stack, c, p) = set_creature_gore_level(|_, _| vec![Value::Float(1.0), Value::Object(OBJECT_INVALID)]);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!((c, p), (0.25, 0.25));
+    }
+
+    /// 0x0065D664 and 0x0065D683: a pop that fails (the object no object, or the gore no float) fails the command
+    /// (0xFFFFFD81) and no gore is set.
+    #[test]
+    fn set_creature_gore_level_0x0065d650_sets_nothing_where_a_pop_fails() {
+        let (run, _, c, _) = set_creature_gore_level(|_, _| vec![Value::Float(1.0), Value::Int(1)]);
+        assert!(!run);
+        assert_eq!(c, 0.25);
+        let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Int(1), Value::Object(c)]);
+        assert!(!run);
+        assert_eq!(c, 0.25);
+    }
+
     /// A script that pushes the int 7, then `cell`, then calls IsStringEmpty on it: whether the run ended without an
     /// error, and the stack it leaves.
     fn is_string_empty(cell: Value) -> (bool, Vec<Value>) {
