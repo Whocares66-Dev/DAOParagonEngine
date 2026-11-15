@@ -3956,6 +3956,42 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
     }
 
+    /// `CCCreature::GetGender` (0x006A3650): a creature's gender is the one stored on its appearance (the record's byte
+    /// +0x50, 0x006A3656), answered as stored; `GetCreatureGender` (0x0065A400) reads it.
+    #[test]
+    fn get_gender_0x006a3650_answers_the_stored_gender() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::GET_CREATURE_GENDER;
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let woman = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(woman).unwrap().state.insert("gender", GENDER_FEMALE);
+        let man = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(man).unwrap().state.insert("gender", 1);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(woman)]), [I(GENDER_FEMALE)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(man)]), [I(1)]);
+    }
+
+    /// `CCCreature::GetGender` (0x006A3650) answers a gender set later: `SetCreatureGender` (0x0065A470) stores it on the
+    /// appearance (CAppearance::SetGender, called at 0x0065A52F) and the getter reads the new value.
+    #[test]
+    fn get_gender_0x006a3650_follows_set_creature_gender() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::commands::{GET_CREATURE_GENDER, SET_CREATURE_GENDER};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("gender", 1);
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(GENDER_FEMALE)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(GENDER_FEMALE)]);
+        call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_GENDER, &[O(c)]), [I(1)]);
+    }
+
     /// `CCCreature::SetLocation` (0x006B6BC0): a creature put into another area whose first-entry flag (+0xC54) is still 0 queues
     /// SPAWN (0x006B6C0D) and has the flag set; a second move queues none. The script's SetLocation reaches it (0x0065B45B).
     #[test]
