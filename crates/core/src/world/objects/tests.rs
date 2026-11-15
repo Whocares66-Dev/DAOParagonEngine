@@ -4042,6 +4042,127 @@ fn placeable_and_aoe_fields_by_the_objects_kind() {
     assert_eq!(call(&mut world, c, 334, &[O(chest)]), [I(0)]);
 }
 
+/// placeable_types' (93) BaseType for appearance 7 alone, as given.
+struct BaseTypeOf(i32);
+
+impl crate::world::game::Data for BaseTypeOf {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        (table == 93 && column == "BaseType" && row == 7).then_some(self.0)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// GetPlaceableBaseType of `o`, with the tables `data` gives (none for `None`).
+fn get_placeable_base_type(world: &mut World, data: Option<&dyn crate::world::game::Data>, o: u32) -> Vec<Value> {
+    let ops = vec![
+        object(o),
+        Op::Action {
+            command: GET_PLACEABLE_BASE_TYPE,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = data;
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// A placeable with appearance 7 in a fresh area.
+fn placeable_of_appearance_7(world: &mut World) -> u32 {
+    let area = area_with(world);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().appearance = 7;
+    p
+}
+
+/// GetPlaceableBaseType answers a placeable's byte +0x638 (MOVZX at 0x0065EFF6): the base type the host set, as it is,
+/// before any table.
+#[test]
+fn get_placeable_base_type_answers_the_placeables_base_type() {
+    let mut world = World::default();
+    let p = placeable_of_appearance_7(&mut world);
+    world.get_mut(p).unwrap().state.insert("base_type", 1);
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        [Value::Int(1)]
+    );
+    assert_eq!(get_placeable_base_type(&mut world, None, p), [Value::Int(1)]);
+}
+
+/// placeable_types' BaseType is kept in a byte: its low 8 bits, unsigned (0..255).
+#[test]
+fn get_placeable_base_type_keeps_the_tables_low_byte_unsigned() {
+    let mut world = World::default();
+    let p = placeable_of_appearance_7(&mut world);
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        [Value::Int(220)]
+    );
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(0x1FF)), p),
+        [Value::Int(0xFF)]
+    );
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(0x105)), p),
+        [Value::Int(5)]
+    );
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(-1)), p),
+        [Value::Int(255)]
+    );
+}
+
+/// No tables, or no row for the appearance: the byte's default, 0.
+#[test]
+fn get_placeable_base_type_is_0_without_its_row() {
+    let mut world = World::default();
+    let p = placeable_of_appearance_7(&mut world);
+    assert_eq!(get_placeable_base_type(&mut world, None, p), [Value::Int(0)]);
+    world.get_mut(p).unwrap().appearance = 8;
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), p),
+        [Value::Int(0)]
+    );
+}
+
+/// Anything not a placeable is 0 (`GetPlaceableById` 0x005D5B40 null, the read skipped at 0x0065EFF4), whatever it holds.
+#[test]
+fn get_placeable_base_type_is_0_for_what_is_not_a_placeable() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let o = world.get_mut(c).unwrap();
+    o.appearance = 7;
+    o.state.insert("base_type", 3);
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), c),
+        [Value::Int(0)]
+    );
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), area),
+        [Value::Int(0)]
+    );
+}
+
+/// An id with no object is 0.
+#[test]
+fn get_placeable_base_type_is_0_for_no_object() {
+    let mut world = World::default();
+    placeable_of_appearance_7(&mut world);
+    assert_eq!(
+        get_placeable_base_type(&mut world, Some(&BaseTypeOf(220)), OBJECT_INVALID),
+        [Value::Int(0)]
+    );
+}
+
 /// SetLocationOrientation stores an empty vector as (1, 0, 0): facing -90 (locations.md).
 #[test]
 fn an_empty_orientation_faces_minus_90() {
