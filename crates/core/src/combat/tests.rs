@@ -4100,6 +4100,107 @@ fn get_threat_value_by_index_pushes_one_float() {
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(p), I(0)]), [F(0.0)]);
 }
 
+/// GetThreatValueByObjectID (0x0065A140) pops the creature (0x0065A155), then the enemy (0x0065A17C): the creature's own
+/// table is searched for the enemy, not the enemy's for the creature.
+#[test]
+fn get_threat_value_by_object_id_pops_the_creature_then_the_enemy() {
+    let mut w = World::default();
+    let (c, a, b, _) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(b), O(c), F(1.5)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(b)]), [F(4.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(b), O(c)]), [F(1.5)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(a), O(c)]), [F(0.0)]);
+}
+
+/// A failed pop (0x0065A15C, 0x0065A183) answers -639 (0x0065A15E): the script fails.
+#[test]
+fn get_threat_value_by_object_id_with_a_failed_pop_aborts() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    for args in [vec![O(c), I(0)], vec![I(0), O(a)]] {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: GET_THREAT_VALUE_BY_OBJECT_ID,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+}
+
+/// ForScript_GetThreatValueByObjectID (0x00740FA0) answers the found entry's proximity term (+8) plus its stored threat
+/// (+4) (0x00740FE2-0x00740FE9), wherever the entry sits.
+#[test]
+fn get_threat_value_by_object_id_answers_the_stored_threat_plus_proximity() {
+    let mut w = World::default();
+    let (c, a, b, d) = three_threats(&mut w);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(d)]), [F(3.0)]);
+    w.get_mut(c).unwrap().creature.threat = vec![(a, 5.0, 2.5), (b, 4.0, 0.25), (d, 0.0, 3.0)];
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(7.5)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(b)]), [F(4.25)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(d)]), [F(3.0)]);
+}
+
+/// FindEntryIndex's -1 (JZ at 0x00740FBA) for an enemy with no entry answers 0.0; an empty table has none.
+#[test]
+fn get_threat_value_by_object_id_of_an_enemy_with_no_entry_answers_zero() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    let e = w.add(ObjectType::Creature, "e", "e", w.module(), Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(e)]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(OBJECT_INVALID)]),
+        [F(0.0)]
+    );
+    let empty = creature(&mut w);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(empty), O(e)]),
+        [F(0.0)]
+    );
+}
+
+/// UpdateThreatTable's entry for OBJECT_INVALID, made unchecked, is found like any other.
+#[test]
+fn get_threat_value_by_object_id_finds_an_invalid_enemys_entry() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(OBJECT_INVALID), F(2.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(OBJECT_INVALID)]),
+        [F(2.0)]
+    );
+}
+
+/// `GetCreatureById` (0x005D58C0 at 0x0065A195) finds no creature for a placeable or no object: the answer stays the 0.0
+/// it starts at (0x0065A188).
+#[test]
+fn get_threat_value_by_object_id_of_anything_not_a_creature_answers_zero() {
+    let mut w = World::default();
+    let (c, _, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(p), O(c), F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(p), O(c)]), [F(0.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(OBJECT_INVALID), O(c)]),
+        [F(0.0)]
+    );
+}
+
+/// One float is pushed (StackPushFloat at 0x0065A1C3), found or not, and the command succeeds.
+#[test]
+fn get_threat_value_by_object_id_pushes_one_float() {
+    let mut w = World::default();
+    let (c, a, _, _) = three_threats(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(p)]), [F(0.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(p), O(a)]), [F(0.0)]);
+}
+
 #[test]
 fn tactics_counted_from_one_presets_loaded() {
     let mut w = World::default();
