@@ -2563,6 +2563,93 @@ mod tests {
         assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
     }
 
+    /// `CCModule::RunEventScript` (0x005FE840) makes the event it is handed the module's current event (+0x390, 0x005FE84F)
+    /// while the script runs: GetCurrentEvent in it reads that event's type and creator.
+    #[test]
+    fn module_run_event_script_makes_the_event_current() {
+        let mut world = World::default();
+        let module = world.module();
+        let mut scripts = table(&["m_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, module, "m_core");
+        assert_eq!(
+            log,
+            ["1001m_core".to_owned(), format!("{module:x}"), "after".to_owned()]
+        );
+    }
+
+    /// 0x005FE849 keeps the module's current event and 0x005FE886 puts it back after the script: none stays none, and an
+    /// outer event is the current one again.
+    #[test]
+    fn module_run_event_script_puts_back_the_current_event() {
+        let mut world = World::default();
+        let module = world.module();
+        let mut scripts = table(&["m_core"]);
+        handle_then_print(&mut world, &mut scripts, module, "m_core");
+        assert!(world.get(module).unwrap().current_event.is_none());
+        world.get_mut(module).unwrap().current_event = Some(EventData::new(7));
+        handle_then_print(&mut world, &mut scripts, module, "m_core");
+        let kind = world.get(module).unwrap().current_event.as_ref().map(|e| e.kind);
+        assert_eq!(kind, Some(7));
+    }
+
+    /// The module's id (Attribute::Get at +4, 0x005FE85E) is the owner RunScript runs the script for: OBJECT_SELF.
+    #[test]
+    fn module_run_event_script_runs_for_the_module() {
+        let mut world = World::default();
+        let module = world.module();
+        let me = Script::assemble(
+            "m_self",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::SelfObject,
+                Op::Action {
+                    command: PRINT_OBJECT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("m_self".to_owned(), Arc::new(me))].into_iter().collect());
+        let log = handle_then_print(&mut world, &mut scripts, module, "m_self");
+        assert_eq!(log, [format!("{module:x}"), "after".to_owned()]);
+    }
+
+    /// RunScript (0x00A31E70) runs nothing for an empty name or one it cannot load, and its result is not read
+    /// (0x005FE874): the calling script goes on.
+    #[test]
+    fn module_run_event_script_with_no_script_goes_on() {
+        let mut world = World::default();
+        let module = world.module();
+        let mut scripts = table(&["m_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, module, "");
+        assert_eq!(log, ["after".to_owned()]);
+        let log = handle_then_print(&mut world, &mut scripts, module, "zz_missing");
+        assert_eq!(
+            log,
+            [
+                format!("no script zz_missing for event 1001 of {module}"),
+                "after".to_owned()
+            ]
+        );
+    }
+
+    /// 0x005FE840 calls RunScript alone: no gate (a type the module switched off still runs) and no listeners told.
+    #[test]
+    fn module_run_event_script_has_no_gate_and_no_listeners() {
+        let mut world = World::default();
+        let module = world.module();
+        let listener = world.add(ObjectType::Creature, "l", "l", module, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.listen(module, listener, 1001);
+        world.set_event_enabled(module, 1001, false);
+        let mut scripts = table(&["m_core", "l_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, module, "m_core");
+        assert_eq!(
+            log,
+            ["1001m_core".to_owned(), format!("{module:x}"), "after".to_owned()]
+        );
+    }
+
     /// `Resources::Find` (0x004D5BA0) gives back the resource a name the install has, loaded (FindNoWait, WaitLoaded, the
     /// copy, 0x004D5C26-0x004D5C64): the script it names runs, and the caller goes on.
     #[test]
