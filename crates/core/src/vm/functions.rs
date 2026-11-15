@@ -1406,6 +1406,128 @@ mod tests {
         Ok(machine.stack().to_vec())
     }
 
+    /// Runs the ops then `IsObjectValid(object)`, with OBJECT_SELF `caller`, and answers the stack it leaves.
+    fn is_object_valid(
+        world: &mut World,
+        caller: u32,
+        mut ops: Vec<Op>,
+        object: Value,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        ops.push(Op::Const(object));
+        ops.push(Op::Action {
+            command: IS_OBJECT_VALID,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// IsObjectValid 0x006593C0: an object whose slot 0x18 cast answers (0x006593FD, called again at 0x00659439) is
+    /// valid, its non-zero answer pushed as 1 (0x0065943D-0x00659441).
+    #[test]
+    fn is_object_valid_0x006593c0_an_object_through_slot_0x18_is_valid() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        for kind in [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+            ObjectType::Store,
+            ObjectType::Sound,
+        ] {
+            let o = world.add(kind, "t", "r", area, Vec3::ZERO);
+            assert_eq!(
+                is_object_valid(&mut world, o, vec![], O(o)).unwrap(),
+                [I(1)],
+                "{kind:?}"
+            );
+        }
+    }
+
+    /// An area (type byte 4, slot 8) and the module (type byte 3, slot 0x1C) are valid (0x0065940D-0x00659421).
+    #[test]
+    fn is_object_valid_0x006593c0_an_area_and_the_module_are_valid() {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(area)).unwrap(), [I(1)]);
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(module)).unwrap(), [I(1)]);
+    }
+
+    /// A world map (type byte 0x13, slot 0x48) and a pin (type byte 0x11, slot 0x4C) are valid (0x00659423-0x00659434),
+    /// though they hold no script variables.
+    #[test]
+    fn is_object_valid_0x006593c0_a_world_map_and_a_pin_are_valid() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(map)).unwrap(), [I(1)]);
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(pin)).unwrap(), [I(1)]);
+    }
+
+    /// The party has no slot 0x18 and none of the four type bytes: 0 (`JNZ 0x00659443` at 0x00659430, ESI still 0).
+    #[test]
+    fn is_object_valid_0x006593c0_the_party_is_not_valid() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let party = world.party();
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(party)).unwrap(), [I(0)]);
+    }
+
+    /// An id GetGameObjectById does not answer pushes 0 (`JZ 0x00659443` at 0x006593F4, ESI zeroed at 0x006593E9):
+    /// OBJECT_INVALID, an id never made, and an object destroyed.
+    #[test]
+    fn is_object_valid_0x006593c0_an_id_not_there_is_not_valid() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(
+            is_object_valid(&mut world, area, vec![], O(OBJECT_INVALID)).unwrap(),
+            [I(0)]
+        );
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(c + 1000)).unwrap(), [I(0)]);
+        world.destroy(c);
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(c)).unwrap(), [I(0)]);
+    }
+
+    /// An object whose destroy is pending is still in the object array: valid in the script that destroyed it, and
+    /// not once the destroy has been carried out.
+    #[test]
+    fn is_object_valid_0x006593c0_a_pending_destroy_stays_valid_until_carried_out() {
+        use crate::vm::commands::DESTROY_OBJECT;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let destroy = vec![
+            Op::Const(I(0)),
+            Op::Const(O(p)),
+            Op::Action {
+                command: DESTROY_OBJECT,
+                args: 2,
+            },
+        ];
+        assert_eq!(is_object_valid(&mut world, p, destroy, O(p)).unwrap(), [I(1)]);
+        world.next_due();
+        assert!(world.get(p).is_none());
+        assert_eq!(is_object_valid(&mut world, area, vec![], O(p)).unwrap(), [I(0)]);
+    }
+
+    /// A value that is not an object fails StackPopObject and the script (-639, 0x006593D4): nothing is pushed.
+    #[test]
+    fn is_object_valid_0x006593c0_a_non_object_fails_the_script() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        assert!(is_object_valid(&mut world, area, vec![], I(area as i32)).is_err());
+        assert!(is_object_valid(&mut world, area, vec![], F(1.0)).is_err());
+    }
+
     fn string(t: &str) -> Vec<Value> {
         vec![Value::String(Arc::from(t))]
     }
