@@ -750,7 +750,8 @@ fn setcommandresult_0x0065c0b0_stores_the_int_as_given() {
 }
 
 /// SETCOMMANDRESULT (0x0065C0B0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065C0EF). An id it does not answer
-/// (an area's, the module's, OBJECT_INVALID, one not there) keeps nothing (`JZ` at 0x0065C0F6) and the call succeeds.
+/// (an area's, the module's, the party's, OBJECT_INVALID, one not there) keeps nothing (`JZ` at 0x0065C0F6) and the call
+/// succeeds.
 #[test]
 fn setcommandresult_0x0065c0b0_an_id_getobjectbyid_does_not_find_keeps_nothing() {
     use crate::vm::commands::SET_COMMAND_RESULT;
@@ -758,14 +759,20 @@ fn setcommandresult_0x0065c0b0_an_id_getobjectbyid_does_not_find_keeps_nothing()
     let c = creature(&mut w);
     let area = w.get(c).unwrap().area;
     let module = w.module();
-    let before = [area, module].map(|o| w.get(o).unwrap().command_result);
-    for o in [area, module, OBJECT_INVALID, 0x7FFF_0000] {
+    let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+    let before = [area, module, party].map(|o| w.get(o).unwrap().command_result);
+    for o in [area, module, party, OBJECT_INVALID, 0x7FFF_0000] {
         assert!(
             call(&mut w, c, SET_COMMAND_RESULT, &[O(o), I(9)]).is_empty(),
             "object {o:#x}"
         );
     }
-    assert_eq!([area, module].map(|o| w.get(o).unwrap().command_result), before);
+    assert_eq!([area, module, party].map(|o| w.get(o).unwrap().command_result), before);
+    assert_eq!(
+        w.get(c).unwrap().command_result,
+        0,
+        "the caller's own is not written either"
+    );
 }
 
 /// SETCOMMANDRESULT (0x0065C0B0): the object is popped first (0x0065C0BD), then the int (0x0065C0DC), and nothing is
