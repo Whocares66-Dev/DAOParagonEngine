@@ -1052,6 +1052,90 @@ mod tests {
     /// Fixture: a scripted effect type (above the native 0 to 11), with no handler and no row.
     const SCRIPTED: i32 = 10000;
 
+    /// effects.gda (m2da 0x88) as `ReadEffectRow` (0x00A650C0) reads it: each row's Priority, Animation and Flags are its
+    /// number plus 1, 2 and 3; row [`NO_ANIMATION_ROW`] has no Animation cell. Every number has a row, the natives' too.
+    struct EffectRows;
+
+    /// Fixture: the row of effects.gda with no Animation.
+    const NO_ANIMATION_ROW: i32 = 1300;
+
+    impl crate::world::game::Data for EffectRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::effects::TABLE_EFFECTS {
+                return None;
+            }
+            match column {
+                "Priority" => Some(row + 1),
+                "Animation" if row != NO_ANIMATION_ROW => Some(row + 2),
+                "Flags" => Some(row + 3),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A new effect of `kind` as the constructor makes it (`CGameEffect::CGameEffect` 0x00A652A0, `ReadEffectRow` at 0x00A6533E),
+    /// over [`EffectRows`]: its priority, animation and flags.
+    fn read_row(kind: i32) -> (i32, i32, i32) {
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&EffectRows);
+        let e = f.new_effect(kind, 0);
+        (e.priority, e.animation, e.flags)
+    }
+
+    /// `ReadEffectRow` (0x00A650C0): the row's Priority (hash 0x76E5BBCB, CALL at 0x00A650F5) into +0x38, for a type of 12 and up.
+    #[test]
+    fn read_effect_row_0x00a650c0_reads_the_priority() {
+        assert_eq!(read_row(1200).0, 1201);
+    }
+
+    /// The row's Animation (hash 0x43C8D895, CALL at 0x00A6510B) into +0x34.
+    #[test]
+    fn read_effect_row_0x00a650c0_reads_the_animation() {
+        assert_eq!(read_row(1200).1, 1202);
+    }
+
+    /// The row's Flags (hash 0xD97C90C5, CALL at 0x00A65121) into +0x3C.
+    #[test]
+    fn read_effect_row_0x00a650c0_reads_the_flags() {
+        assert_eq!(read_row(1200).2, 1203);
+    }
+
+    /// `CMP EAX, 0xC; JL` at 0x00A650DF: a type of 11 and below (signed: a negative one too) reads no row, though the table has
+    /// one, and keeps the constructor's 0s; 12, the first above the natives, reads its own.
+    #[test]
+    fn read_effect_row_0x00a650c0_reads_no_row_for_a_native_type() {
+        let last_native = crate::effects::LAST_NATIVE;
+        for kind in [-1, 1, last_native] {
+            assert_eq!(read_row(kind), (0, 0, 0), "type {kind}");
+        }
+        let first = last_native + 1;
+        assert_eq!(read_row(first), (first + 1, first + 2, first + 3));
+    }
+
+    /// A cell the row lacks leaves its field at the constructor's 0 (slot 0x28 writes only what it finds); the other two are still
+    /// read (each call is made, 0x00A650F5 to 0x00A65121).
+    #[test]
+    fn read_effect_row_0x00a650c0_leaves_a_missing_cell_at_0() {
+        assert_eq!(
+            read_row(NO_ANIMATION_ROW),
+            (NO_ANIMATION_ROW + 1, 0, NO_ANIMATION_ROW + 3)
+        );
+    }
+
+    /// The row is the effect's own type (+0x24, pushed at 0x00A650F2, 0x00A65108, 0x00A6511E): two types, two rows.
+    #[test]
+    fn read_effect_row_0x00a650c0_reads_the_effects_own_row() {
+        assert_eq!(read_row(1200), (1201, 1202, 1203));
+        assert_eq!(read_row(1500), (1501, 1502, 1503));
+    }
+
     /// A world with two living creatures in its area.
     fn two() -> (World, u32, u32) {
         let (mut w, area) = world();
