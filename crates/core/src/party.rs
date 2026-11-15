@@ -2561,9 +2561,16 @@ impl Functions<'_> {
 
             // Followers.
             SET_FOLLOWER_STATE => {
-                let o = m.pop_object()?;
-                let state = m.pop_int()?;
-                self.set_follower_state(o, state);
+                // SetFollowerState (0x0065E6E0): only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58,
+                // the JZs at 0x0065E767 and 0x0065E776: `get_party`); with none, nothing. Its online telemetry of a join
+                // or leave by the party picker's "player" row ('GAME', 'FJON'/'FLEV', `ForScript_SendOnlineTelemetry`
+                // 0x0047D4D0 at 0x0065E96A) returns at once with no online service (interface/functions.rs), so it is
+                // not kept.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
+                let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
+                if get_party(self.world).is_some() {
+                    self.set_follower_state(o, state); // CALL 0x0063B9A0 at 0x0065E9B4
+                }
             }
             // GetFollowerSubState 0x0065E9E0, IsFollowerLocked 0x0065EAD0: handler (DAOLib dev/script_commands)
             GET_FOLLOWER_SUB_STATE | IS_FOLLOWER_LOCKED => {
@@ -7738,6 +7745,88 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         assert!(call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]).is_empty());
+    }
+
+    /// SetFollowerState's handler (0x0065E6E0) pops the object (0x0065E732), then the state (0x0065E750), and with the
+    /// client's party calls `ScriptBackend::SetFollowerState` with both (CALL 0x0063B9A0 at 0x0065E9B4): ACTIVE puts a
+    /// newcomer in the pool and the active party.
+    #[test]
+    fn set_follower_state_0x0065e6e0_active_makes_a_newcomer_a_member() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(ACTIVE)]);
+        assert_eq!(follower_state(&w, g), ACTIVE);
+        assert!(in_pool(&w, g));
+        assert_eq!(members(&w), [hero, g]);
+    }
+
+    /// 0x0065E6E0 passes the state as given: AVAILABLE parks a member in the pool, and 0 then takes it out of the pool.
+    #[test]
+    fn set_follower_state_0x0065e6e0_passes_the_state_as_given() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        assert_eq!(follower_state(&w, f), AVAILABLE);
+        assert!(in_pool(&w, f));
+        assert!(!in_party(&w, f));
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(0)]);
+        assert!(!in_pool(&w, f));
+        assert_eq!(follower_state(&w, f), 0);
+        assert_eq!(members(&w), [hero]);
+    }
+
+    /// 0x0065E6E0 with no client party (the JZs to 0x0065E9B9 at 0x0065E767 and 0x0065E776): SetFollowerState is skipped,
+    /// so a member stays ACTIVE in the pool and a newcomer stays outside it.
+    #[test]
+    fn set_follower_state_0x0065e6e0_does_nothing_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let pool_before = pool(&w);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(ACTIVE)]);
+        assert_eq!(follower_state(&w, f), ACTIVE);
+        assert_eq!(follower_state(&w, g), 0);
+        assert!(!in_pool(&w, g));
+        assert_eq!(pool(&w), pool_before);
+    }
+
+    /// 0x0065E6E0's telemetry branch (the pool join 'FJON' and leave 'FLEV' kinds) always ends at the call (0x0065E9A8): a
+    /// join and a leave by the script leave the party just as `ScriptBackend::SetFollowerState` alone does.
+    #[test]
+    fn set_follower_state_0x0065e6e0_ends_as_set_follower_state_alone() {
+        let script = |states: &[i32]| {
+            let mut w = World::default();
+            let hero = w.hero();
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+            for &s in states {
+                call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(s)]);
+            }
+            (members(&w), pool(&w), follower_state(&w, g), in_pool(&w, g))
+        };
+        let host = |states: &[i32]| {
+            let mut w = World::default();
+            let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+            for &s in states {
+                set_follower_state(&mut w, g, s);
+            }
+            (members(&w), pool(&w), follower_state(&w, g), in_pool(&w, g))
+        };
+        for states in [&[ACTIVE][..], &[ACTIVE, 0], &[AVAILABLE], &[ACTIVE, AVAILABLE, ACTIVE]] {
+            assert_eq!(script(states), host(states), "states {states:?}");
+        }
+    }
+
+    /// 0x0065E6E0 pushes nothing (`XOR EAX,EAX` at 0x0065E9B9), with a party and without one.
+    #[test]
+    fn set_follower_state_0x0065e6e0_pushes_no_value() {
+        let (mut w, hero, f) = hero_and_follower();
+        assert!(call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]).is_empty());
+        let party = w.party();
+        w.destroy(party);
+        assert!(call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]).is_empty());
     }
 
     #[test]
