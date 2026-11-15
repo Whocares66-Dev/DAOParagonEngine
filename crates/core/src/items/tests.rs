@@ -9958,6 +9958,124 @@ fn get_item_possessed_by_0x0065cba0_walks_a_placeables_and_a_stores_list_as_it_i
     }
 }
 
+/// GetItemEquipSlot (0x00665410) pops the item alone (StackPopObject at 0x00665424) and pushes one int: what lies under
+/// the item stays on the stack, under the slot.
+#[test]
+fn get_item_equip_slot_0x00665410_pops_one_object_and_pushes_one_int() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(boots)),
+            Op::Action {
+                command: GET_ITEM_EQUIP_SLOT,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(6)]);
+}
+
+/// An item worn in the active set: the slot of the location its wearer's Equipment finds (0x0066547E, +8 read at
+/// 0x00665483): the boots' 6, the sword's main hand and the shield's off hand.
+#[test]
+fn get_item_equip_slot_0x00665410_pushes_the_worn_items_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    let sword = give(&mut w, &data, c, "sword");
+    let shield = give(&mut w, &data, c, "shield");
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(sword), I(SLOT_MAIN), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(shield), I(SLOT_OFFHAND), I(-1)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(boots)]), [I(6)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(sword)]), [I(SLOT_MAIN)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(shield)]),
+        [I(SLOT_OFFHAND)]
+    );
+}
+
+/// An item with no wearer (+0x4A8 of -1, JZ at 0x00665459): 255 (EDI's start at 0x0066541F), for one in the backpack,
+/// one a placeable holds, and one taken off again.
+#[test]
+fn get_item_equip_slot_0x00665410_pushes_255_for_an_item_nobody_wears() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = give(&mut w, &data, c, "boots.uti");
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(boots)]),
+        [I(SLOT_INVALID)]
+    );
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let held = give(&mut w, &data, chest, "sword");
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(held)]),
+        [I(SLOT_INVALID)]
+    );
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(boots)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(boots)]),
+        [I(SLOT_INVALID)]
+    );
+}
+
+/// An item in the stowed weapon set has no wearer (only the active set's on-equip, 0x006C16E0, sets +0x4A8): 255. Once
+/// the sets are switched the roles turn: the item now in hand gives its slot, the one stowed 255.
+#[test]
+fn get_item_equip_slot_0x00665410_pushes_255_for_an_item_in_the_stowed_set() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let shield = give(&mut w, &data, c, "shield");
+    let sword = give(&mut w, &data, c, "sword");
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(shield), I(SLOT_OFFHAND), I(-1)]);
+    call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(sword), I(SLOT_MAIN), I(1)]);
+    assert_eq!(w.get(c).unwrap().weapon_sets.get(&(1, SLOT_MAIN)), Some(&sword));
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(sword)]),
+        [I(SLOT_INVALID)]
+    );
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(shield)]),
+        [I(SLOT_OFFHAND)]
+    );
+    call(&mut w, &data, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(sword)]), [I(SLOT_MAIN)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(shield)]),
+        [I(SLOT_INVALID)]
+    );
+}
+
+/// An object that is no item (GetItemById 0x005D5870 null, JZ at 0x0066544E): 255, for a creature and an id no object
+/// has.
+#[test]
+fn get_item_equip_slot_0x00665410_pushes_255_for_an_object_that_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(c)]), [I(SLOT_INVALID)]);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_EQUIP_SLOT, &[O(OBJECT_INVALID)]),
+        [I(SLOT_INVALID)]
+    );
+}
+
 /// GetBaseItemType (0x0065E2C0) pops the item alone (StackPopObject at 0x0065E2D7) and pushes one int: what lies under
 /// the item stays on the stack, under the base item.
 #[test]
