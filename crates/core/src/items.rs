@@ -2318,6 +2318,51 @@ mod items_tests {
         assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c]);
     }
 
+    fn irremovable(r: &Rig, item: u32) -> bool {
+        r.w.get(item).unwrap().item.as_ref().unwrap().irremovable
+    }
+
+    /// `ForScript_SetItemIrremovable` (0x00752BF0) sets the item's attribute (+0x630, its setter slot +0x54 at 0x00752C07) to the
+    /// value given: on, then off again.
+    #[test]
+    fn set_item_irremovable_0x00752bf0_sets_the_attribute_on_and_off() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(!irremovable(&r, sword));
+        r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
+        assert!(irremovable(&r, sword));
+        r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(0)]);
+        assert!(!irremovable(&r, sword));
+    }
+
+    /// 0x00752C1E: a worn item's holder is an equipment slot, whose slot 0x28 is a bare `ret` (0x00455850): the attribute is set
+    /// and the item stays in its slot, not re-added to any backpack.
+    #[test]
+    fn set_item_irremovable_0x00752bf0_leaves_a_worn_item_in_its_slot() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 0));
+        r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
+        assert!(irremovable(&r, sword));
+        assert_eq!(r.slot(c, 0), Some(sword));
+        assert!(!r.w.backpack(c).contains(&sword));
+    }
+
+    /// 0x00752C10: an item with no holder (+0x4E8 null) has its attribute set and nothing more: no holder takes it, no event.
+    #[test]
+    fn set_item_irremovable_0x00752bf0_sets_an_item_with_no_holder_alone() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        events(&mut r.w);
+        r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]);
+        assert!(irremovable(&r, sword));
+        assert_eq!(r.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(events(&mut r.w).is_empty());
+    }
+
     /// SetItemIrremovable (`ForScript_SetItemIrremovable` 0x00752BF0), SetItemIndestructible (0x00752C30) and SetItemAbilityId
     /// (0x00752D80) each end by calling the item's holder's slot 0x28 with it (the `CALL EAX` at 0x00752C1E, 0x00752C5E and 0x00752DAE):
     /// `ListItemLocation::ReAddItem` (0x007CA770) for a list location, which takes the item out and adds it again, so one whose
