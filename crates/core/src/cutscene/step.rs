@@ -1038,6 +1038,79 @@ mod tests {
         assert_eq!(state.weapons, Some((true, false)));
     }
 
+    /// The draw action's step: one actor whose only action is a DrawWeapon live from 0 to 2, with these flags.
+    fn draw_weapon(main: bool, off: bool) -> [Actor; 1] {
+        let mut draw = action(ActionKind::DrawWeapon, 60, 0.0, 2.0);
+        draw.draw_main = main;
+        draw.draw_off = off;
+        [actor(7, vec![draw])]
+    }
+
+    /// `ActionDrawWeapon::Update` 0x007D1210 attaches both slots on every update it runs (no done flag), so a later
+    /// update asks the action's hands again over whatever was asked between.
+    #[test]
+    fn action_draw_weapon_update_0x007d1210_asks_again_every_live_update() {
+        let actors = draw_weapon(true, true);
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &host, 0.5, &mut state, &mut player);
+        assert_eq!(state.weapons, Some((true, true)));
+        state.weapons = Some((false, false));
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        assert_eq!(state.weapons, Some((true, true)));
+    }
+
+    /// 0x007D1213: slot 3 (the main hand) follows +0x28 (`draw_main`) alone.
+    #[test]
+    fn action_draw_weapon_update_0x007d1210_main_hand_follows_its_own_byte() {
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        for main in [false, true] {
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&draw_weapon(main, false), &host, 0.5, &mut state, &mut player);
+            assert_eq!(state.weapons.map(|(m, _)| m), Some(main));
+        }
+        // AttachSlot(3, ..)'s column: 0x48859B70 drawn, 0x7083F7D4 sheathed.
+        assert_eq!(crate::cutscene::weapon_node_column(true, true), 0x4885_9B70);
+        assert_eq!(crate::cutscene::weapon_node_column(true, false), 0x7083_F7D4);
+    }
+
+    /// 0x007D122C: slot 4 (the off hand) follows +0x29 (`draw_off`) alone.
+    #[test]
+    fn action_draw_weapon_update_0x007d1210_off_hand_follows_its_own_byte() {
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        for off in [false, true] {
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&draw_weapon(false, off), &host, 0.5, &mut state, &mut player);
+            assert_eq!(state.weapons.map(|(_, o)| o), Some(off));
+        }
+        // AttachSlot(4, ..)'s column: 0x9CC4A4AF drawn, 0xA4C2C80B sheathed.
+        assert_eq!(crate::cutscene::weapon_node_column(false, true), 0x9CC4_A4AF);
+        assert_eq!(crate::cutscene::weapon_node_column(false, false), 0xA4C2_C80B);
+    }
+
+    /// 0x007D1210: the two bytes are read apart, so every pair is passed as it is (the off hand drawn, the main not).
+    #[test]
+    fn action_draw_weapon_update_0x007d1210_hands_are_independent() {
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        for pair in [(false, false), (true, false), (false, true), (true, true)] {
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&draw_weapon(pair.0, pair.1), &host, 0.5, &mut state, &mut player);
+            assert_eq!(state.weapons, Some(pair));
+        }
+    }
+
     /// `ActionSetFog::Update` (0x007CE6F0): a live SetFog whose flag (+0x28) is set passes its own record to
     /// `SetFogOverride` (the PUSH at 0x007CE722), so the override is that action's fog.
     #[test]

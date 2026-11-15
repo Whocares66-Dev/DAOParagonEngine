@@ -1813,7 +1813,6 @@ mod tests {
         assert!(is_cut_header(&[b"GFF V4.0".as_slice(), &[0u8; 24]].concat()) && !is_cut_header(b"GFF V3.2"));
         assert!(dispatch_mapped_sounds(true, true) && !dispatch_mapped_sounds(false, true));
         assert!(!movie_reset_acts(true) && !ANIMATE_FACE_PAUSES);
-        assert_ne!(weapon_node_column(true, true), weapon_node_column(true, false));
         match follower_pose_step(0.25, 0.0, 2.0, 1.0, 0.0, 0.0, false, true) {
             PoseStep::Crossfade {
                 enter: Some((w, _)),
