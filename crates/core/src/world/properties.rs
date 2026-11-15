@@ -3447,6 +3447,161 @@ mod tests {
         assert_eq!(end(&w), 21.0, "a non-combatant's cooldowns stand");
     }
 
+    /// A frame of `secs` on the world's clock with `c`'s client update run for those seconds (`CooldownManager::Tick`
+    /// 0x0071C840 through `TickCooldowns` 0x0071CA70).
+    fn tick_frame(w: &mut World, c: u32, secs: f32) {
+        w.now += f64::from(secs);
+        w.slice.set_client_pass([(c, Some(secs))]);
+        super::tick_cooldowns(w, secs);
+    }
+
+    /// `c`'s cooldown under (ability, tag), if one is kept.
+    fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::combat::Cooldown> {
+        w.get(c)
+            .unwrap()
+            .creature
+            .cooldowns
+            .get(&(ability, tag.to_string()))
+            .copied()
+    }
+
+    /// The seconds left of `c`'s cooldown under (ability, tag): 0 for none, as `Find` (0x0071C250) finding no entry reads.
+    fn left(w: &World, c: u32, ability: i32, tag: &str) -> f64 {
+        cooling(w, c, ability, tag).map_or(0.0, |cd| cd.remaining(w.now))
+    }
+
+    /// The fraction left of `c`'s cooldown under (ability, tag): 0 for none.
+    fn fraction_left(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
+        cooling(w, c, ability, tag).map_or(0.0, |cd| cd.fraction(w.now))
+    }
+
+    /// A creature with ability 10 set cooling for `secs` (`CooldownManager::SetCooldown` 0x0071D630).
+    fn cooling_creature(w: &mut World, secs: f32) -> u32 {
+        let c = creature(w);
+        w.get_mut(c).unwrap().abilities.add_ability(10);
+        crate::combat::set_cooldown(w, c, 10, "", secs);
+        c
+    }
+
+    /// `CooldownManager::Tick` 0x0071C879-0x0071C8AE: the tick's seconds are taken off the entry's remaining time (+0x24).
+    #[test]
+    fn tick_0x0071c840_takes_the_seconds_off_the_remaining_time() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 4.0);
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 3.0);
+        tick_frame(&mut w, c, 0.5);
+        assert_eq!(left(&w, c, 10, ""), 2.5);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C88A-0x0071C899: a remaining time that would fall below 0 is 0, never negative.
+    #[test]
+    fn tick_0x0071c840_floors_the_remaining_time_at_0() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 2.0);
+        tick_frame(&mut w, c, 5.0);
+        assert_eq!(left(&w, c, 10, ""), 0.0);
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C893: the `JP` is taken for an unordered compare too, so a NaN remaining time is made 0
+    /// and the cooldown ends at the tick.
+    #[test]
+    fn tick_0x0071c840_makes_a_nan_remaining_time_0() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, f32::NAN);
+        tick_frame(&mut w, c, 1.0);
+        let l = left(&w, c, 10, "");
+        assert_eq!(l, 0.0, "{l}");
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C8C8-0x0071C8DA: the fraction left (+0x34) is the new remaining time over the duration
+    /// set (+0x20) where 0 < duration.
+    #[test]
+    fn tick_0x0071c840_makes_the_fraction_the_remaining_time_over_the_duration() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 4.0);
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.75);
+        tick_frame(&mut w, c, 0.5);
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.625);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C8C4: a duration of 0, below 0 or NaN gives a fraction left of 0 (the `FLDZ` is passed
+    /// on), whatever the remaining time.
+    #[test]
+    fn tick_0x0071c840_gives_a_fraction_of_0_for_a_duration_not_above_0() {
+        for duration in [0.0, -1.0, f32::NAN] {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            w.get_mut(c)
+                .unwrap()
+                .creature
+                .cooldowns
+                .insert((10, String::new()), crate::combat::Cooldown { end: 3.0, duration });
+            tick_frame(&mut w, c, 1.0);
+            assert_eq!(left(&w, c, 10, ""), 2.0);
+            assert_eq!(fraction_left(&w, c, 10, ""), 0.0, "duration {duration}");
+        }
+    }
+
+    /// `CooldownManager::Tick` 0x0071C8DC-0x0071C909: an entry reaching 0 is taken off the cooling list and reads as no
+    /// cooldown from then on; frames the creature is not ticked do not bring it back.
+    #[test]
+    fn tick_0x0071c840_ends_an_entry_reaching_0() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 2.0);
+        tick_frame(&mut w, c, 2.0);
+        assert_eq!(left(&w, c, 10, ""), 0.0);
+        assert_eq!(fraction_left(&w, c, 10, ""), 0.0);
+        for _ in 0..3 {
+            w.now += 1.0;
+            w.slice.set_client_pass([(c, None)]);
+            super::tick_cooldowns(&mut w, 1.0);
+        }
+        assert_eq!(left(&w, c, 10, ""), 0.0, "an ended cooldown stays ended");
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 0.0);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C8F1: an entry still above 0 stays cooling and the walk goes on, so every entry of the
+    /// manager is ticked in the one call, an item's under its tag as the creature's own.
+    #[test]
+    fn tick_0x0071c840_ticks_every_entry_still_cooling() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 4.0);
+        w.get_mut(c).unwrap().creature.cooldowns.insert(
+            (20, "ring".into()),
+            crate::combat::Cooldown {
+                end: 6.0,
+                duration: 6.0,
+            },
+        );
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 3.0);
+        assert_eq!(left(&w, c, 20, "ring"), 5.0);
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 10, ""), 2.0);
+        assert_eq!(left(&w, c, 20, "ring"), 4.0);
+    }
+
+    /// `CooldownManager::Tick` 0x0071C90E-0x0071C95B: the erase hands back the next entry, so one entry ending neither stops
+    /// the walk nor touches the others, each taking the same seconds.
+    #[test]
+    fn tick_0x0071c840_ends_one_entry_without_stopping_the_others() {
+        let mut w = World::default();
+        let c = cooling_creature(&mut w, 2.0);
+        w.get_mut(c).unwrap().abilities.add_ability(11);
+        crate::combat::set_cooldown(&mut w, c, 11, "", 5.0);
+        tick_frame(&mut w, c, 3.0);
+        assert_eq!(left(&w, c, 10, ""), 0.0);
+        assert_eq!(left(&w, c, 11, ""), 2.0);
+        assert_eq!(fraction_left(&w, c, 11, ""), 0.4);
+        tick_frame(&mut w, c, 1.0);
+        assert_eq!(left(&w, c, 11, ""), 1.0);
+    }
+
     /// `LoadHeroicDefinitions` 0x007966D0: a heroic row takes its Type and EngineLink (0x007967C2), and table 0x10E's party rows are
     /// read only once a hero is set up (0x00796811).
     #[test]
