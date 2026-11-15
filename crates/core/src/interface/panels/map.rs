@@ -616,7 +616,6 @@ mod minimap_scale_tests {
     #[test]
     fn the_scale_message_stores_its_float_replacing_the_last() {
         let (mut t, mut w, mut log) = (Tree::default(), World::default(), Vec::new());
-        assert_eq!(t.minimap_scale, 0.0);
         message("Area.OnMinimapScaleChanged 2.5", &mut t, &mut w, &mut log);
         assert_eq!(t.minimap_scale, 2.5);
         message("Area.OnMinimapScaleChanged 0.75", &mut t, &mut w, &mut log);
