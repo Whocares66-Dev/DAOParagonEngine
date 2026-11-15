@@ -343,7 +343,7 @@ impl AttackState {
             // branch's ray (mask 4), from the attacker's eye to its place.
             let ray = crate::attack_sight_ray(f, object, target);
             let sight = host.shot_sight(ray, target);
-            // Both spaces as the start took them ([`AttackState::spaces`]), not read again.
+            // Both spaces as the start took them ([`AttackState::spaces`]): the approach keeps the start's.
             let spaces = self.spaces;
             // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
             // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from the
