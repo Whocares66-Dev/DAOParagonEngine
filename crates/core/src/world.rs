@@ -10731,6 +10731,35 @@ mod tests {
         w.leave_cutscene();
         assert_eq!(w.interface.game_mode, GameMode::Combat);
     }
+
+    /// `GameModeCutscene::Leave` (0x00692450) runs the end script (0x006925E9) before it lets the world go (0x005D5540(0) at
+    /// 0x006925F5): until the host's word at the cut's end the world is held and the mode is 5, which the script sees; after
+    /// it the world runs again in the mode taken.
+    #[test]
+    fn leave_0x00692450_lets_the_world_go_after_the_end_script() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        assert!(w.world_held());
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene, "the script runs in mode 5");
+        w.leave_cutscene();
+        assert!(!w.world_held());
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+    }
+
+    /// 0x006925F5 lets the world go unconditionally: a conversation the cut's end takes from the stack runs with the world
+    /// let go too (the dialogue mode holds nothing).
+    #[test]
+    fn leave_0x00692450_lets_the_world_go_into_a_conversation_too() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(w.world_held());
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        assert!(!w.world_held());
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.

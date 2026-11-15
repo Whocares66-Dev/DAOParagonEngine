@@ -682,6 +682,20 @@ mod tests {
         assert!(t.screen_open("notifications") && t.screen_open("floatylayer"));
     }
 
+    /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `HideScene(4)` (0x00610870): the
+    /// conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for explore.
+    #[test]
+    fn leave_0x00692450_hides_the_conversation_scene() {
+        let tree = |mode| Tree {
+            front_end: 2,
+            game_mode: mode,
+            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            ..Tree::default()
+        };
+        assert!(tree(GameMode::Cutscene).screen_open("conversation"));
+        assert!(!tree(GameMode::Explore).screen_open("conversation"));
+    }
+
     #[test]
     fn the_twelve_panels_keep_the_hud() {
         let mut t = Tree::default();

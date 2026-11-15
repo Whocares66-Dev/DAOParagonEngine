@@ -484,6 +484,40 @@ mod tests {
         assert_eq!(rig.fov, midway);
     }
 
+    /// `GameModeCutscene::Leave` (0x00692450)'s calls on the rig: the place, orientation and field of view kept at the cut's
+    /// enter, each given back at once (`SetPosition` 0x006924C7 with 0 seconds, `SetOrientation` 0x006924DD with rate 0 not in
+    /// seconds, `SetFOV` 0x006924F8 with 0 seconds).
+    fn leave(rig: &mut Rig, kept: ([f32; 4], Quat, f32)) {
+        rig.set_position(kept.0, 0.0, 0);
+        rig.set_orientation(kept.1, 0.0, false);
+        rig.set_fov(kept.2, 0.0, 0);
+    }
+
+    /// 0x006924C7..0x006924F8: a turn and a field-of-view blend under way in the cut are dropped and the rig stands at once on
+    /// what the enter kept, and stays there as it updates. (A 0-second `SetPosition` sets the place and leaves a position
+    /// blend in the list, 0x006C45F0's early return; the cut leaves none.)
+    #[test]
+    fn leave_0x00692450_gives_the_rig_back_the_kept_pose_at_once() {
+        let mut rig = Rig::default();
+        let kept = ([1.0, 2.0, 3.0, 0.0], Quat::from_rotation_z(0.5), 50.0);
+        rig.set_position(kept.0, 0.0, 0);
+        rig.set_orientation(kept.1, 0.0, true);
+        rig.set_fov(kept.2, 0.0, 0);
+        rig.set_position([9.0, 9.0, 9.0, 0.0], 0.0, 0);
+        rig.set_orientation(Quat::from_rotation_z(2.0), 3.0, true);
+        rig.set_fov(20.0, 3.0, 0);
+        rig.update_blends(0.5);
+        leave(&mut rig, kept);
+        assert_eq!(rig.place, kept.0);
+        assert_eq!(rig.orientation, kept.1);
+        assert_eq!(rig.fov, kept.2);
+        assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        rig.update_blends(0.5);
+        assert_eq!(rig.orientation, kept.1);
+        assert_eq!(rig.fov, kept.2);
+    }
+
     #[test]
     fn the_sine_table_is_the_cosine_ease_and_clamps() {
         assert_eq!(sine_ease_lookup(0.0), 0.0);

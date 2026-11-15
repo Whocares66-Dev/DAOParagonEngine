@@ -241,6 +241,21 @@ mod tests {
         assert_eq!(training_group(false, GameMode::Explore, 0, 0), None);
     }
 
+    /// `GameModeCutscene::Leave` (0x00692450) deactivates `"GameModeCutscene"` from the game mode's slot, slot 0
+    /// (`InputModes::Deactivate` 0x00890DB0, the CALL at 0x00692685): the cut's skip message is no longer let through.
+    #[test]
+    fn leave_0x00692450_deactivates_the_cutscenes_group() {
+        use super::super::modes::Slot;
+        let group = mode_group(GameMode::Cutscene, false).unwrap();
+        assert_eq!(group, Group::GameModeCutscene);
+        assert_eq!(group.name(), "GameModeCutscene");
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, group);
+        assert!(modes.allows_text("SkipCutsceneMessage"));
+        modes.deactivate(Slot::GameMode, group);
+        assert!(!modes.allows_text("SkipCutsceneMessage"));
+    }
+
     /// The input's groups after the movies' commands.
     fn run(mut modes: InputModes, commands: &[(&str, &str)]) -> InputModes {
         for (name, args) in commands {
