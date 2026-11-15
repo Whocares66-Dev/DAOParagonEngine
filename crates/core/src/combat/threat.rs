@@ -147,8 +147,32 @@ mod tests {
     use crate::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
     use crate::vm::functions::Functions;
+    use crate::vm::value::OBJECT_INVALID;
     use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
     use crate::world::{ObjectType, World};
+
+    /// `ThreatTable::FindEntryIndex` at 0x00741908, `ThreatTable::RemoveAt` at 0x00741915: the enemy's entry is gone, the
+    /// table one entry shorter.
+    #[test]
+    fn clear_enemy_threat_0x00741900_erases_the_enemys_entry() {
+        let mut table = vec![(1, 6.0, 0.0), (2, 5.0, 2.0), (3, 4.0, 0.0)];
+        clear_enemy_threat(&mut table, 3);
+        assert_eq!(table.len(), 2);
+        assert!(table.iter().all(|e| e.0 != 3));
+        clear_enemy_threat(&mut table, 1);
+        assert_eq!(table, [(2, 5.0, 2.0)]);
+        clear_enemy_threat(&mut table, 2);
+        assert!(table.is_empty());
+    }
+
+    /// `FindEntryIndex` compares the id as a number with each entry's first field (0x00740DE1) and looks no object up:
+    /// an entry held for OBJECT_INVALID is erased like any other.
+    #[test]
+    fn clear_enemy_threat_0x00741900_erases_an_invalid_ids_entry() {
+        let mut table = vec![(1, 6.0, 0.0), (OBJECT_INVALID, 5.0, 0.0), (3, 4.0, 0.0)];
+        clear_enemy_threat(&mut table, OBJECT_INVALID);
+        assert_eq!(table, [(1, 6.0, 0.0), (3, 4.0, 0.0)]);
+    }
 
     /// 0x00741915: `ThreatTable::RemoveAt` erases the enemy's entry and shifts the later ones down; nothing sorts the table
     /// after, so a table out of order stays out of order.
