@@ -2662,6 +2662,25 @@ mod tests {
         assert!(w.journal.completed[0].completed);
     }
 
+    /// `CloseQuestGroup` (0x00663F00) passes both completes the event flag 0 (`PUSH 0x0` at 0x00663F8B): neither a group's
+    /// entries nor a single plot queue the plot-completed event.
+    #[test]
+    fn close_quest_group_0x00663f00_queues_no_plot_completed_event() {
+        let (mut w, _) = crate::test_support::world();
+        w.journal.add_plot_group("grp", 0);
+        listed(&mut w, "a", "grp");
+        listed(&mut w, "quest", "");
+        close_quest_group(&mut w, string("grp"), &[]);
+        close_quest_group(&mut w, string("quest"), &[]);
+        assert_eq!(completed(&w), ["a", "quest"]);
+        let events = w
+            .queue
+            .iter()
+            .filter(|q| q.1.event.kind == crate::world::plots::PLOT_COMPLETED)
+            .count();
+        assert_eq!(events, 0);
+    }
+
     /// `CloseQuestGroup` (0x00663F00) answers 0 (`XOR EAX,EAX` at 0x00663FB8) and pushes nothing: the script goes on.
     #[test]
     fn close_quest_group_0x00663f00_answers_0_and_pushes_nothing() {
