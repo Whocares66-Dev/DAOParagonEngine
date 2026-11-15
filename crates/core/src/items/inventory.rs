@@ -157,6 +157,14 @@ impl Functions<'_> {
     /// is the item's owner (the exe's item +0x4A8 names the inventory's owner); the item takes the
     /// object's area and place.
     pub(crate) fn put_in(&mut self, to: u32, item: u32) {
+        // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
+        if self.place_in(to, item) && self.world.pack_of(to) == self.world.party() {
+            crate::party::item_abilities::on_item_added(self.world, item);
+        }
+    }
+
+    /// [`Self::put_in`]'s placement alone, the pool given no ability: whether the item is new to the inventory.
+    fn place_in(&mut self, to: u32, item: u32) -> bool {
         let holder = self.world.pack_of(to);
         // An `Inventory` keeps its backpack, its plot items and its money in three locations and lists them in that order
         // (`Inventory` slot 3 0x00740430, inventory.md), so a backpack item arriving goes before the plot items that are
@@ -166,7 +174,7 @@ impl Functions<'_> {
             held.iter().position(|&i| !self.in_backpack(i)).unwrap_or(held.len())
         });
         let Some(o) = self.world.get_mut(holder) else {
-            return;
+            return false;
         };
         let added = !o.inventory.contains(&item);
         if added {
@@ -183,10 +191,7 @@ impl Functions<'_> {
                 i.owner = holder;
             }
         }
-        // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
-        if added && holder == self.world.party() {
-            crate::party::item_abilities::on_item_added(self.world, item);
-        }
+        added
     }
 
     /// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or
@@ -1115,6 +1120,7 @@ impl Functions<'_> {
             return false;
         }
         let consumed = self.merge_onto_stacks(to, item);
+        let mut placed = false;
         if !consumed {
             // Placed at `FindLocationFor`'s index through the list's slot 0x38 (`ListItemLocation::InsertItem` 0x007CAC30: the
             // array's InsertAt at the location's index, then the item's StackingGroupID, +0x600, set to the location's second word).
@@ -1128,7 +1134,7 @@ impl Functions<'_> {
             )
             .find_location_for(item);
             let held = self.world.backpack(to).contains(&item);
-            self.put_in(to, item);
+            placed = self.place_in(to, item);
             if !held {
                 let holder = self.world.pack_of(to);
                 if let Some(o) = self.world.get_mut(holder) {
@@ -1166,6 +1172,13 @@ impl Functions<'_> {
             && self.world.interface.game_mode != GameMode::Loading
         {
             self.world.interface.items_alert = true;
+        }
+        // Last, the party's OnItemAdded gives the pool the item's ability (`AddItemAbilityToMembers`, CALL 0x00631460, after
+        // the events, the alert and the newly-acquired mark): an INVENTORY_ADDED delivered at once runs before the pool has
+        // it, and the controlled creature's INVENTORY_ADDED is queued before its ABILITY_ACQUIRED. A merged item is gone,
+        // so it gives none, as before [I].
+        if placed && self.world.pack_of(to) == party {
+            crate::party::item_abilities::on_item_added(self.world, item);
         }
         if consumed {
             self.world.destroy(item);
@@ -1831,6 +1844,218 @@ mod added_event_tests {
         );
         drop(f);
         assert!(added(&w).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::items::can_use::NO_ITEM_ABILITY;
+    use crate::vm::commands::{HAS_ABILITY, INT_TO_STRING, PRINT_STRING};
+    use crate::vm::events::Scripts;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
+    use std::sync::Arc;
+
+    /// Fixture: an item ability, a row of abi_base.
+    const ABILITY: i32 = 20;
+    /// `EVENT_TYPE_ABILITY_ACQUIRED` (script.ldf).
+    const ABILITY_ACQUIRED: i32 = 73;
+
+    /// An item no one holds, of `ability`, tagged `tag`.
+    fn item(w: &mut World, ability: i32, tag: &str) -> u32 {
+        let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..ItemTemplate::default()
+        });
+        data.ability = ability;
+        w.get_mut(i).unwrap().item = Some(data);
+        i
+    }
+
+    /// The item moved into the party's pack with the global flags `bits` held.
+    fn add(w: &mut World, item: u32, bits: u32) {
+        let party = w.party();
+        assert!(Functions::new(w).with_flags(bits, |f| f.move_into(item, party)));
+    }
+
+    /// The INVENTORY_ADDED events queued: (to whom, object 0).
+    fn added(w: &mut World) -> Vec<(u32, u32)> {
+        crate::test_support::events(w)
+            .into_iter()
+            .filter(|e| e.1 == EVENT_INVENTORY_ADDED)
+            .map(|(to, _, o, _)| (to, o))
+            .collect()
+    }
+
+    fn has(w: &World, c: u32, ability: i32) -> bool {
+        w.get(c).unwrap().abilities.contains(&ability)
+    }
+
+    fn newly_acquired(w: &World, i: u32) -> bool {
+        w.get(i).unwrap().item.as_ref().unwrap().newly_acquired
+    }
+
+    /// `CCParty::OnItemAdded` (0x006313A0) raises INVENTORY_ADDED with the item on the party (`ItemPossessor::OnItemAdded`,
+    /// CALL 0x006313AA), then on the controlled creature (`RaiseInventoryAddedEvent`, CALL 0x00631415).
+    #[test]
+    fn on_item_added_0x006313a0_tells_the_party_then_the_controlled_creature() {
+        let (mut w, _) = crate::test_support::world();
+        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        assert_ne!(controlled, OBJECT_INVALID);
+        let i = item(&mut w, NO_ITEM_ABILITY, "a");
+        add(&mut w, i, 0);
+        assert_eq!(added(&mut w), [(party, i), (controlled, i)]);
+    }
+
+    /// With the flag 0x2 (`JNZ` at 0x006313E8) the controlled creature is told nothing and no "Items received" alert is
+    /// raised.
+    #[test]
+    fn on_item_added_0x006313a0_raises_no_event_and_no_alert_under_flag_2() {
+        let (mut w, _) = crate::test_support::world();
+        let i = item(&mut w, NO_ITEM_ABILITY, "a");
+        add(&mut w, i, NO_EVENTS);
+        assert!(added(&mut w).is_empty());
+        assert!(!crate::party::take_items_alert(&mut w));
+    }
+
+    /// An add that leaves the backpack's entries at or above its limit marks the pack full (`JL` at 0x006313D8, 0x006313DA),
+    /// whatever the flags; one that leaves them below does not.
+    #[test]
+    fn on_item_added_0x006313a0_marks_the_pack_full_at_its_limit() {
+        let (mut w, _) = crate::test_support::world();
+        let party = w.party();
+        w.get_mut(party).unwrap().state.insert(crate::world::MAX_SLOTS, 2);
+        let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
+        add(&mut w, a, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert!(!w.party_state.inventory_full);
+        add(&mut w, b, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert!(w.party_state.inventory_full);
+    }
+
+    /// The "Items received" alert (CALL 0x00631429) is raised without the flags 0x2 and 0x4; with 0x4 alone it is not, and
+    /// INVENTORY_ADDED still is (`JNZ` at 0x00631421).
+    #[test]
+    fn on_item_added_0x006313a0_alerts_unless_flag_4_which_keeps_the_event() {
+        let (mut w, _) = crate::test_support::world();
+        let party = w.party();
+        let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
+        add(&mut w, a, 0);
+        assert!(crate::party::take_items_alert(&mut w));
+        let _ = added(&mut w);
+        add(&mut w, b, NO_ALERT);
+        assert!(!crate::party::take_items_alert(&mut w));
+        assert!(added(&mut w).contains(&(party, b)));
+    }
+
+    /// The item is marked newly acquired (slot 0x54 of +0x620 with 1, 0x00631448) unless the flags hold 0x40 (`JNZ` at
+    /// 0x00631435); the flag 0x2 does not stop the mark.
+    #[test]
+    fn on_item_added_0x006313a0_marks_the_item_newly_acquired_unless_flag_40() {
+        let (mut w, _) = crate::test_support::world();
+        let (a, b, c) = (
+            item(&mut w, NO_ITEM_ABILITY, "a"),
+            item(&mut w, NO_ITEM_ABILITY, "b"),
+            item(&mut w, NO_ITEM_ABILITY, "c"),
+        );
+        add(&mut w, a, 0);
+        add(&mut w, b, NO_NEW_MARK);
+        add(&mut w, c, NO_EVENTS);
+        assert!(newly_acquired(&w, a));
+        assert!(!newly_acquired(&w, b));
+        assert!(newly_acquired(&w, c));
+    }
+
+    /// An item whose ability is not 200000 gives the pool its ability (`AddItemAbilityToMembers`, CALL 0x00631460) whatever
+    /// the flags; one of 200000 gives none (`CMP EAX,0x30D40 / JZ` at 0x0063145A).
+    #[test]
+    fn on_item_added_0x006313a0_gives_the_pool_the_items_ability_unless_none() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let none = item(&mut w, NO_ITEM_ABILITY, "a");
+        add(&mut w, none, 0);
+        assert!(!has(&w, hero, NO_ITEM_ABILITY));
+        assert!(
+            !crate::test_support::events(&mut w)
+                .iter()
+                .any(|e| e.1 == ABILITY_ACQUIRED)
+        );
+        let potion = item(&mut w, ABILITY, "b");
+        add(&mut w, potion, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert!(has(&w, hero, ABILITY));
+    }
+
+    /// The ability is given last (CALL 0x00631460 after the raises): the controlled creature's INVENTORY_ADDED is queued
+    /// ahead of its ABILITY_ACQUIRED.
+    #[test]
+    fn on_item_added_0x006313a0_queues_inventory_added_before_ability_acquired() {
+        let (mut w, _) = crate::test_support::world();
+        let controlled = crate::party::controlled(&w);
+        let potion = item(&mut w, ABILITY, "a");
+        add(&mut w, potion, 0);
+        assert!(has(&w, controlled, ABILITY));
+        let kinds: Vec<i32> = crate::test_support::events(&mut w)
+            .into_iter()
+            .filter(|e| e.0 == controlled && [EVENT_INVENTORY_ADDED, ABILITY_ACQUIRED].contains(&e.1))
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(kinds, [EVENT_INVENTORY_ADDED, ABILITY_ACQUIRED]);
+    }
+
+    /// "rec": prints whether its owner has `ABILITY`.
+    struct Recorder(Arc<Script>);
+
+    impl Scripts for Recorder {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "rec").then(|| self.0.clone())
+        }
+    }
+
+    /// An INVENTORY_ADDED delivered at once (the flag 0x400) runs before the pool has the item's ability: the ability is
+    /// given only after the raises (CALL 0x00631460 after CALL 0x00631415).
+    #[test]
+    fn on_item_added_0x006313a0_an_event_delivered_at_once_runs_before_the_ability_is_given() {
+        let (mut w, _) = crate::test_support::world();
+        let controlled = crate::party::controlled(&w);
+        w.get_mut(controlled).unwrap().script = "rec".into();
+        let mut scripts = Recorder(Arc::new(Script::assemble(
+            "rec",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(ABILITY)),
+                Op::SelfObject,
+                Op::Action {
+                    command: HAS_ABILITY,
+                    args: 2,
+                },
+                Op::Action {
+                    command: INT_TO_STRING,
+                    args: 1,
+                },
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        )));
+        let potion = item(&mut w, ABILITY, "a");
+        let party = w.party();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        assert!(f.with_flags(DELIVER_NOW, |f| f.move_into(potion, party)));
+        let digits: Vec<String> = f
+            .log
+            .iter()
+            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
+            .collect();
+        assert!(digits.iter().any(|d| d == "0"), "{:?}", f.log);
+        assert!(!digits.iter().any(|d| d == "1"), "{:?}", f.log);
+        drop(f);
+        assert!(has(&w, controlled, ABILITY));
     }
 }
 
