@@ -1575,7 +1575,8 @@ mod tests {
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
 
-    /// A plot manager holding one plot, GUID "0123ABCD" and resref "plt_bears", found as `PlotManager::FindPlot`
+    /// A plot manager holding one plot, GUID "0123ABCD" and resref "plt_bears", listing the flags 3 "BEARS_MET",
+    /// 130 "BEARS_DEAD" and 7 "BEARS_FLED" in that order, found as `PlotManager::FindPlot`
     /// (0x0075E850) finds one.
     struct OnePlot;
 
@@ -1596,6 +1597,14 @@ mod tests {
                 Arc::new(crate::world::plots::PlotData {
                     guid: "0123ABCD".into(),
                     resref: "plt_bears".into(),
+                    flags: [(3, "BEARS_MET"), (130, "BEARS_DEAD"), (7, "BEARS_FLED")]
+                        .iter()
+                        .map(|&(id, name)| crate::world::plots::PlotFlagData {
+                            id,
+                            name: name.into(),
+                            ..Default::default()
+                        })
+                        .collect(),
                     ..Default::default()
                 }),
             );
@@ -1680,5 +1689,99 @@ mod tests {
         let (run, stack) = get_plot_res_ref(Value::Int(3), true);
         assert!(!run);
         assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+    }
+
+    /// A script that pushes 7, then `args` (the last pushed is the first popped), then calls GetPlotFlagName, with
+    /// [`OnePlot`] as the plots where `plots` is set: whether the run ended without an error, and the stack it leaves.
+    fn plot_flag_name(args: Vec<Value>, plots: bool) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(args.into_iter().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_PLOT_FLAG_NAME,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        if plots {
+            functions.data = Some(&OnePlot);
+        }
+        let run = machine.run(&script, &mut functions).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// GetPlotFlagName(strPlot, nFlag) as a script calls it: the flag pushed first, the plot last.
+    fn get_plot_flag_name(plot: &str, flag: i32) -> Value {
+        let (run, stack) = plot_flag_name(vec![Value::Int(flag), string(plot)], true);
+        assert!(run);
+        assert_eq!(stack.len(), 2, "{stack:?}");
+        stack[1].clone()
+    }
+
+    /// 0x0065FFFA pops the plot string first, 0x00660029 the flag int second; one string is pushed over the cell beneath.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_pops_the_plot_then_the_flag_and_pushes_one_string() {
+        assert_eq!(arity(GET_PLOT_FLAG_NAME), Some(2));
+        let (run, stack) = plot_flag_name(vec![Value::Int(7), string("plt_bears")], true);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), string("BEARS_FLED")]);
+    }
+
+    /// 0x0075C600 over FindFlagStruct 0x0075C250: the name of the flag whose id is asked, wherever it is in the list, a
+    /// defined flag (128 and up) as well as a stored one.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_answers_the_name_of_the_flag_with_that_id() {
+        assert_eq!(get_plot_flag_name("plt_bears", 3), string("BEARS_MET"));
+        assert_eq!(get_plot_flag_name("plt_bears", 130), string("BEARS_DEAD"));
+        assert_eq!(get_plot_flag_name("plt_bears", 7), string("BEARS_FLED"));
+    }
+
+    /// FindPlot 0x0075E850: the plot named by its GUID answers as when named by its resref.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_finds_the_plot_by_guid_or_resref() {
+        assert_eq!(get_plot_flag_name("0123ABCD", 130), string("BEARS_DEAD"));
+        assert_eq!(get_plot_flag_name("plt_bears", 130), string("BEARS_DEAD"));
+    }
+
+    /// 0x0075C655: a flag id the plot does not list answers "".
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_flag_not_listed() {
+        assert_eq!(get_plot_flag_name("plt_bears", 4), string(""));
+        assert_eq!(get_plot_flag_name("plt_bears", 0), string(""));
+        assert_eq!(get_plot_flag_name("plt_bears", -1), string(""));
+    }
+
+    /// 0x0075F47E: a plot not found (FindPlot's compares exact, case included) leaves the empty string.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_answers_empty_for_a_plot_not_found() {
+        assert_eq!(get_plot_flag_name("plt_wolves", 3), string(""));
+        assert_eq!(get_plot_flag_name("PLT_BEARS", 3), string(""));
+    }
+
+    /// 0x0066004D/0x00660057: with no plot manager the lookup is skipped, not the push.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_answers_empty_with_no_plots() {
+        assert_eq!(
+            plot_flag_name(vec![Value::Int(3), string("plt_bears")], false),
+            (true, vec![Value::Int(7), string("")])
+        );
+    }
+
+    /// 0x00660014 (and 0x00660030 to it): a plot that is not a string or a flag that is not an int fails the command with
+    /// nothing pushed.
+    #[test]
+    fn get_plot_flag_name_0x0065ffb0_fails_without_a_string_and_an_int() {
+        let (run, stack) = plot_flag_name(vec![Value::Int(3), Value::Int(5)], true);
+        assert!(!run);
+        assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        let (run, stack) = plot_flag_name(vec![string("x"), string("plt_bears")], true);
+        assert!(!run);
+        assert!(
+            !stack.iter().any(|v| *v == string("") || *v == string("BEARS_MET")),
+            "{stack:?}"
+        );
     }
 }
