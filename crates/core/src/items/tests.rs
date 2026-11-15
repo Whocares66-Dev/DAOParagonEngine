@@ -6,7 +6,7 @@ use crate::vm::commands::{
     DESTROY_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
     GET_ITEM_EQUIP_SLOT, GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_PROGRESSION,
     GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES, GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE,
-    GET_ITEM_STAT, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY, GET_MAX_INVENTORY_SIZE,
+    GET_ITEM_STAT, GET_ITEM_VALUE, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY, GET_MAX_INVENTORY_SIZE,
     GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE,
     GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
     REMOVE_ALL_ITEM_VISUAL_EFFECTS, REMOVE_ITEM, REMOVE_ITEM_PROPERTY, REMOVE_ITEM_SUB_ITEM, REMOVE_ITEM_VISUAL_EFFECT,
@@ -4367,6 +4367,44 @@ fn get_item_stack_sizes_0x0066a810_pops_one_object_and_pushes_one_int() {
         assert_eq!(call(&mut w, &data, c, command, &[O(arrows), I(77)]), [I(77), I(answer)]);
     }
     assert_eq!(w.get(arrows).unwrap().item.as_ref().unwrap().stack, 40);
+}
+
+/// `ScriptCommand::GETITEMVALUE` 0x0066BD00: an item answers the Cost it carries (+0x5A8, read at 0x0066BD36) as it
+/// stands, whatever it was set to.
+#[test]
+fn script_command_getitemvalue_0x0066bd00_answers_the_items_cost() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    for cost in [7, 1234] {
+        w.get_mut(sword).unwrap().item.as_mut().unwrap().value = cost;
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_VALUE, &[O(sword)]), [I(cost)]);
+    }
+}
+
+/// `ScriptCommand::GETITEMVALUE` 0x0066BD00: what `GetItemById` 0x005D5870 does not answer (a creature, an area,
+/// OBJECT_INVALID) gives the 0 ESI was set to at 0x0066BD0D (JZ at 0x0066BD34).
+#[test]
+fn script_command_getitemvalue_0x0066bd00_answers_0_for_what_is_no_item() {
+    let data = Tables::new();
+    let (mut w, c, _, _) = sword_and_arrows(&data, 40);
+    let area = w.get(c).unwrap().area;
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_VALUE, &[O(o)]), [I(0)]);
+    }
+}
+
+/// `ScriptCommand::GETITEMVALUE` 0x0066BD00: one object popped (0x0066BD0F), one int pushed (0x0066BD4A): a value below
+/// it is left as it was, and the item's Cost is unchanged.
+#[test]
+fn script_command_getitemvalue_0x0066bd00_pops_one_object_and_pushes_one_int() {
+    let data = Tables::new();
+    let (mut w, c, sword, _) = sword_and_arrows(&data, 40);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().value = 25;
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_VALUE, &[O(sword), I(77)]),
+        [I(77), I(25)]
+    );
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().value, 25);
 }
 
 /// Scaling boots (made of 60) in `c`'s pack, with the rune slots given.
