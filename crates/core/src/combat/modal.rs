@@ -955,6 +955,140 @@ mod tests {
         );
     }
 
+    /// An item's ability (AbilityType 4) for `Kinded`.
+    const ITEM_POWER: i32 = 500;
+    /// An ability with no AbilityType for `Kinded`.
+    const UNTYPED: i32 = 600;
+
+    /// abi_base's AbilityType alone: PLAIN and OTHER a talent's, ITEM_POWER an item's, UNTYPED none.
+    struct Kinded;
+
+    impl crate::world::game::Data for Kinded {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "AbilityType", PLAIN | OTHER) => Some(TALENT_KIND),
+                (TABLE_ABILITIES, "AbilityType", ITEM_POWER) => Some(crate::combat::ability::ITEM_TYPE),
+                _ => None,
+            }
+        }
+        fn model_takes_appearance(&self, _: i32, _: i32) -> Option<bool> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A mode switched on for `c` through `Engine_SetModalAbilityGUI`, whose last call is SetAbilityGuiAttribute(ability, 1).
+    fn switch_on(world: &mut World, c: u32, ability: i32) {
+        let mut f = Functions::new(world);
+        f.data = Some(&Kinded);
+        f.set_modal_ability(c, ability, true, false);
+    }
+
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_writes_nothing_for_stats_without_their_creature_abilities() {
+        // partyData (+0x1B4) null: the JZ at 0x00719A48, whatever the value.
+        let (mut world, _, c) = scene(&[]);
+        let o = world.get_mut(c).unwrap();
+        o.abilities.add_ability(OTHER);
+        for value in [0, 1, i32::MIN] {
+            assert!(!o.set_ability_gui_attribute(false, true, OTHER, value), "{value}");
+        }
+        assert!(o.creature.ability_gui.is_empty());
+        // Through its caller: a creature with the ability but no quickbars is told nothing.
+        switch_on(&mut world, c, OTHER);
+        assert!(world.get(c).unwrap().creature.ability_gui.is_empty());
+    }
+
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_writes_nothing_for_an_ability_find_instance_misses() {
+        // FindInstance(ability, 0) none: the JZ at 0x00719A58. No AbilityType, a talent the creature lacks, an item's with no
+        // item instance.
+        let (mut world, _, c) = scene(&[]);
+        world.interface.quickbars.insert(c, Default::default());
+        world.get_mut(c).unwrap().abilities.add_ability(UNTYPED);
+        world.get_mut(c).unwrap().abilities.add_ability(ITEM_POWER);
+        let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+        for ability in [UNTYPED, OTHER, ITEM_POWER] {
+            assert!(
+                !crate::combat::ability::find_instance(&world, data, c, ability),
+                "{ability}"
+            );
+            switch_on(&mut world, c, ability);
+        }
+        let o = world.get_mut(c).unwrap();
+        assert!(o.creature.ability_gui.is_empty());
+        assert!(!o.set_ability_gui_attribute(true, false, OTHER, 1));
+        assert!(o.creature.ability_gui.is_empty());
+    }
+
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_stores_the_value_as_given_over_the_last() {
+        // Attribute<int>::Set (slot +0x54 of +0x68, 0x00719A68) with the value pushed at 0x00719A67: whatever it is, it replaces.
+        let (mut world, _, c) = scene(&[OTHER]);
+        let o = world.get_mut(c).unwrap();
+        for value in [0, 1, i32::MIN, 5, 1] {
+            assert!(o.set_ability_gui_attribute(true, true, OTHER, value), "{value}");
+            assert_eq!(o.creature.ability_status(OTHER), value);
+            assert_eq!(o.creature.ability_gui, [AbilityGuiAttribute { ability: OTHER, value }]);
+        }
+    }
+
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_finds_an_items_ability_among_the_item_instances() {
+        // FindInstance (0x0062AF90) walks GetInstanceList(4) (0x00629F90) for an item's ability: the party's item instances, not
+        // the creature's own abilities.
+        let (mut world, _, c) = scene(&[]);
+        world.interface.quickbars.insert(c, Default::default());
+        world.party_state.item_abilities.insert(
+            c,
+            vec![crate::ItemInstance {
+                ability: ITEM_POWER,
+                tag: "ring".into(),
+                item: 5,
+            }],
+        );
+        let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+        assert!(crate::combat::ability::find_instance(&world, data, c, ITEM_POWER));
+        switch_on(&mut world, c, ITEM_POWER);
+        assert_eq!(
+            world.get(c).unwrap().creature.ability_gui,
+            [AbilityGuiAttribute {
+                ability: ITEM_POWER,
+                value: 1
+            }]
+        );
+    }
+
+    #[test]
+    fn set_ability_gui_attribute_0x00719a40_writes_one_abilitys_status_alone() {
+        // The write goes to the instance found for the ability given: another ability's Status is left as it was.
+        let (mut world, _, c) = scene(&[]);
+        let o = world.get_mut(c).unwrap();
+        assert!(o.set_ability_gui_attribute(true, true, OTHER, 1));
+        assert!(o.set_ability_gui_attribute(true, true, PLAIN, 0));
+        assert_eq!(o.creature.ability_status(OTHER), 1);
+        assert!(o.set_ability_gui_attribute(true, true, OTHER, 0));
+        assert_eq!(o.creature.ability_status(PLAIN), 0);
+        assert_eq!(
+            o.creature.ability_gui,
+            [
+                AbilityGuiAttribute {
+                    ability: OTHER,
+                    value: 0
+                },
+                AbilityGuiAttribute {
+                    ability: PLAIN,
+                    value: 0
+                }
+            ]
+        );
+    }
+
     #[test]
     fn a_modes_status_is_what_the_interface_was_last_told_else_its_listing() {
         let (mut world, _, c) = scene(&[]);
