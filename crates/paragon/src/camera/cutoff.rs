@@ -357,6 +357,43 @@ mod tests {
         }
     }
 
+    /// A layout chunked or not, giving EnvAreaCutoffHeight 0 and no EnvAreaCutoffSystemEnabled.
+    fn layout_with_height(chunked: bool) -> daolib_sys::LevelLayout {
+        daolib_sys::LevelLayout {
+            cutoff_height: Some(0),
+            ..layout(chunked)
+        }
+    }
+
+    /// 0x00695160 -> 0x0067B4DA: an object in a chunked area is in one, so the area has no rooms: the cutoff height is
+    /// the default whatever EnvAreaCutoffHeight says, and the system is off unless the level turns it on.
+    #[test]
+    fn an_object_in_a_chunked_area_is_in_one() {
+        let cutoff = Cutoff::of(Some(&layout_with_height(true)));
+        assert!(!cutoff.rooms());
+        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
+        assert!(!cutoff.enabled);
+    }
+
+    /// A layout not chunked (+0x7C = 2) is not a chunked area: a level of rooms, its EnvAreaCutoffHeight taken and the
+    /// system on by default.
+    #[test]
+    fn an_object_in_an_area_of_rooms_is_not_in_a_chunked_one() {
+        let cutoff = Cutoff::of(Some(&layout_with_height(false)));
+        assert!(cutoff.rooms());
+        assert_eq!(cutoff.height, CUTOFF_HEIGHTS[0]);
+        assert!(cutoff.enabled);
+    }
+
+    /// 0x00695165, 0x0067B4E2: no area or no layout answers false, as off as a level can be.
+    #[test]
+    fn an_object_in_no_area_is_not_in_a_chunked_one() {
+        let cutoff = Cutoff::of(None);
+        assert!(!cutoff.rooms());
+        assert!(!cutoff.enabled);
+        assert_eq!(cutoff.height, CUTOFF_DEFAULT);
+    }
+
     /// The level's cutoff system off (+0x4C clear).
     fn off(world: &mut World) {
         world.resource_mut::<Cutoff>().enabled = false;
