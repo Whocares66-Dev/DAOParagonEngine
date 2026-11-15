@@ -4749,6 +4749,88 @@ fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
     );
 }
 
+/// IncrementAchievementCountByID (0x00651E20) with the cells as given, under its two arguments: the run's result and the
+/// stack it leaves.
+fn increment_over_cells(world: &mut World, table: &OfflineAchievements, cells: &[Value]) -> (bool, Vec<Value>) {
+    let mut functions = Functions::new(world);
+    functions.data = Some(table);
+    let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let mut machine = Machine::default();
+    let ok = machine
+        .run(&Arc::new(Script::assemble("test", ops)), &mut functions)
+        .is_ok();
+    (ok, machine.stack().to_vec())
+}
+
+/// The id is popped first (StackPopInteger at 0x00651E42), the amount second (0x00651E62), and the callee given (id, amount)
+/// (0x00651E7C, 0x00651E7D): the amount goes to the record of the id, not the other way.
+#[test]
+fn increment_achievement_count_0x00651e20_pops_the_id_then_the_amount() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(10)), (5, "ACH_E", Some(10))]);
+    let mut world = World::default();
+    assert_eq!(offline_increment(&mut world, &table, 2, 5), [Value::Int(0)]);
+    assert_eq!(world.interface.achievement_counts.get(&2), Some(&5));
+    assert!(!world.interface.achievement_counts.contains_key(&5));
+}
+
+/// Either pop failing (a cell that is no int, or an empty stack: `JNZ` at 0x00651E49, `JZ` at 0x00651E69) returns -0x27F:
+/// the script fails, no count is changed and nothing is pushed.
+#[test]
+fn increment_achievement_count_0x00651e20_fails_the_script_when_a_pop_fails() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    for cells in [
+        vec![],
+        vec![Value::String("2".into())],
+        vec![Value::Int(1)],
+        vec![Value::String("1".into()), Value::Int(2)],
+        vec![Value::Float(1.0), Value::Int(2)],
+    ] {
+        let mut world = World::default();
+        let (ok, _) = increment_over_cells(&mut world, &table, &cells);
+        assert!(!ok, "cells {cells:?}");
+        assert!(world.interface.achievement_counts.is_empty(), "cells {cells:?}");
+        assert!(world.interface.achievements.is_empty(), "cells {cells:?}");
+    }
+}
+
+/// Two pops that succeed take the two cells alone and push one int (StackPushInteger at 0x00651E9B), the cell beneath
+/// untouched, and the script goes on.
+#[test]
+fn increment_achievement_count_0x00651e20_pushes_one_int_over_the_stack_beneath() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(1))]);
+    let mut world = World::default();
+    let (ok, stack) = increment_over_cells(&mut world, &table, &[Value::Int(9), Value::Int(1), Value::Int(2)]);
+    assert!(ok);
+    assert_eq!(stack, [Value::Int(9), Value::Int(1)]);
+}
+
+/// The answer is the callee's low byte alone (`MOVZX ESI, AL` at 0x00651E91): 0 or 1 in every case, an unlock, a count
+/// below the target, an unlocked record and an id with no record.
+#[test]
+fn increment_achievement_count_0x00651e20_answers_0_or_1_only() {
+    let table = OfflineAchievements::rows(&[(2, "ACH_B", Some(3))]);
+    let mut world = World::default();
+    let mut answers = Vec::new();
+    for (id, by) in [(2, 1), (2, 5), (2, 5), (40, 5), (-1, 5)] {
+        answers.extend(offline_increment(&mut world, &table, id, by));
+    }
+    assert_eq!(
+        answers,
+        [
+            Value::Int(0),
+            Value::Int(1),
+            Value::Int(0),
+            Value::Int(0),
+            Value::Int(0)
+        ]
+    );
+}
+
 /// A profile holds the achievements sorted (0x0048A030 writes, 0x00481D30 reads), and what it gives back replaces the sets rather
 /// than joining them.
 #[test]
