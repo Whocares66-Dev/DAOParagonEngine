@@ -3195,6 +3195,62 @@ fn is_valid_resource_name_counts_the_last_dot_alone() {
     assert_eq!(event_resource("a.dlgx.nss"), "a.dlgx.nss");
 }
 
+/// An event holding `names`, its creator a creature, as the script holds it.
+fn event_with_resources(w: &mut World, names: &[&str]) -> (u32, Value) {
+    let c = creature(w);
+    let mut e = EventData::new(1001);
+    e.creator = c;
+    e.resources = names.iter().map(|n| n.to_string()).collect();
+    let ev = Functions::new(w).event_value(e);
+    (c, ev)
+}
+
+/// GetEventResource (0x00659090): the event is popped (0x006590DC), then the index (0x0065910B), and the one value
+/// pushed is a resource (`StackPushResource` 0x00A2D890 at 0x0065915F), the event's name at that index.
+#[test]
+fn geteventresource_0x00659090_pops_event_then_index_and_pushes_its_name() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg", "c.nss"]);
+    for (i, name) in ["a.utc", "b.dlg", "c.nss"].into_iter().enumerate() {
+        let got = call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(i as i32)]);
+        assert_eq!(got, [Value::Resource(name.into())]);
+    }
+}
+
+/// GetEventResource (0x00659090): `CScriptEvent::GetResource` (0x0069C0F0) compares the index unsigned with the count,
+/// so an index at or past the end, a negative one, or an event with no resources, pushes the empty resource.
+#[test]
+fn geteventresource_0x00659090_out_of_range_index_pushes_empty() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["a.utc", "b.dlg"]);
+    for i in [2, 3, -1, i32::MIN] {
+        let got = call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(i)]);
+        assert_eq!(got, [Value::Resource("".into())], "{i}");
+    }
+    let (c, none) = event_with_resources(&mut w, &[]);
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[none, I(0)]),
+        [Value::Resource("".into())]
+    );
+}
+
+/// GetEventResource (0x00659090): a refused name is replaced by the empty string in the handler's own copy
+/// (0x0065914F on the local at 0x00659127); the event keeps its names as they were.
+#[test]
+fn geteventresource_0x00659090_leaves_the_event_unchanged() {
+    let mut w = World::default();
+    let (c, ev) = event_with_resources(&mut w, &["rules_core", "a.utc"]);
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(0)]),
+        [Value::Resource("".into())]
+    );
+    assert_eq!(
+        call(&mut w, c, GET_EVENT_RESOURCE, &[ev.clone(), I(1)]),
+        [Value::Resource("a.utc".into())]
+    );
+    assert_eq!(event(&w, &ev).resources, ["rules_core", "a.utc"]);
+}
+
 /// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
 /// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Interact 2/2, Use Ability 2/1), and the
 /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
