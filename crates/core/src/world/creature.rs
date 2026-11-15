@@ -2912,6 +2912,111 @@ mod hands {
         );
     }
 
+    /// The drawn bytes (main, off) of a creature, read back.
+    fn bytes(w: &World, c: u32) -> (bool, bool) {
+        let o = w.get(c).unwrap();
+        (hand_drawn(o, true), hand_drawn(o, false))
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0) on each hand's other byte: the event's own hand takes `drawn`, the other
+    /// keeps what it had, whichever that was.
+    fn moves_its_own_hand(event: i32, main: bool, drawn: bool) {
+        for other in [false, true] {
+            let (mut w, c) = creature(-1);
+            let o = w.get_mut(c).unwrap();
+            set_weapons_drawn(o, !drawn, if main { DrawnHand::Main } else { DrawnHand::Off });
+            set_weapons_drawn(o, other, if main { DrawnHand::Off } else { DrawnHand::Main });
+            equip_animation_event(w.get_mut(c).unwrap(), event);
+            let want = if main { (drawn, other) } else { (other, drawn) };
+            assert_eq!(bytes(&w, c), want, "event {event}, other hand {other}");
+        }
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): EquipR (3) passes isEquip 1 (0x006A6604) and the event to `UpdateWeaponTrees`
+    /// (0x006A56B0), which sets the main hand's byte (hand 1 at 0x006A58EB) alone.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_equip_r_draws_the_main_hand() {
+        moves_its_own_hand(3, true, true);
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): EquipL (4) passes isEquip 1 (0x006A6609), and the off hand's byte (hand 2 at
+    /// 0x006A58E1) alone is set.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_equip_l_draws_the_off_hand() {
+        moves_its_own_hand(4, false, true);
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): UnequipR (5) passes isEquip 0 (0x006A6609), clearing the main hand's byte alone.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_unequip_r_sheathes_the_main_hand() {
+        moves_its_own_hand(5, true, false);
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): UnequipL (6) passes isEquip 0, clearing the off hand's byte alone.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_unequip_l_sheathes_the_off_hand() {
+        moves_its_own_hand(6, false, false);
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): isEquip is the event id's alone (0x006A6601-0x006A6610), so a creature
+    /// holding nothing has each hand's byte set and cleared all the same.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_moves_an_empty_hand() {
+        let (mut w, c) = creature(-1);
+        equip_animation_event(w.get_mut(c).unwrap(), 3);
+        equip_animation_event(w.get_mut(c).unwrap(), 4);
+        assert_eq!(bytes(&w, c), (true, true));
+        equip_animation_event(w.get_mut(c).unwrap(), 5);
+        equip_animation_event(w.get_mut(c).unwrap(), 6);
+        assert_eq!(bytes(&w, c), (false, false));
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0): each event calls `UpdateWeaponTrees` once (0x006A661D), equip for 3 and 4
+    /// and not for 5 and 6, in the order raised.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_orders_the_weapon_trees_once_each() {
+        use crate::world::properties::TreeOrder::WeaponTrees;
+        for (event, equip) in [(3, true), (4, true), (5, false), (6, false)] {
+            let (mut w, c) = creature(-1);
+            w.get_mut(c).unwrap().creature.tree_orders.clear();
+            equip_animation_event(w.get_mut(c).unwrap(), event);
+            assert_eq!(
+                w.get(c).unwrap().creature.tree_orders,
+                [WeaponTrees { equip }],
+                "event {event}"
+            );
+        }
+    }
+
+    /// `HandleEquipAnimationEvent` (0x006A64B0) with `WeaponsDrawn` (0x007C34C0): a weapon and shield (record 1) is drawn
+    /// after EquipL then EquipR, and after UnequipR then UnequipL both bytes are clear and it is not.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_a_draw_then_a_sheathe_of_both_hands() {
+        let (mut w, c) = creature(1);
+        equip_animation_event(w.get_mut(c).unwrap(), 4);
+        equip_animation_event(w.get_mut(c).unwrap(), 3);
+        assert_eq!(bytes(&w, c), (true, true));
+        assert!(weapons_drawn(w.get(c).unwrap()));
+        equip_animation_event(w.get_mut(c).unwrap(), 5);
+        equip_animation_event(w.get_mut(c).unwrap(), 6);
+        assert_eq!(bytes(&w, c), (false, false));
+        assert!(!weapons_drawn(w.get(c).unwrap()));
+    }
+
+    /// `CCCreature::OnAnimationEvent` (0x006C0BF0) hands only events 3 to 6 to `OnEquipAnimationEvent` (0x006AAC00), so any
+    /// other id moves neither hand of a drawn creature and orders no trees.
+    #[test]
+    fn handle_equip_animation_event_0x006a64b0_other_events_do_nothing() {
+        let (mut w, c) = creature(1);
+        set_weapons_drawn(w.get_mut(c).unwrap(), true, DrawnHand::Both);
+        w.get_mut(c).unwrap().creature.tree_orders.clear();
+        for id in [0, 1, 2, 7, 8, 11] {
+            equip_animation_event(w.get_mut(c).unwrap(), id);
+        }
+        assert_eq!(bytes(&w, c), (true, true));
+        assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+    }
+
     /// Changing the item in a weapon hand sheathes a drawn creature (the model is rebuilt with the weapon sheathed); changing
     /// another slot keeps it drawn, both hands raised again (`RefreshWieldedWeapons` 0x006A6640).
     #[test]
