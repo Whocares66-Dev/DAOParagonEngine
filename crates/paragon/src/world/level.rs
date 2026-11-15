@@ -4776,7 +4776,7 @@ pub fn redraw_worn(
     >,
 ) {
     use crate::creature::character::{template_look, worn_items};
-    use paragon_core::animation::character::{CUT_WORN, cut_keeps, wears_otherwise};
+    use paragon_core::animation::character::{CUT_WORN, wears_otherwise};
     if !world.is_changed() {
         return;
     }
@@ -4814,8 +4814,9 @@ pub fn redraw_worn(
         if !rearmed && !wears_otherwise(look.equipment.iter().map(|item| item.slot), now, was) {
             continue;
         }
-        look.equipment
-            .retain(|item| now.is_none_or(|i| cut_keeps(i, item.slot)));
+        if let Some(inventory) = now {
+            crate::creature::character::clear_unmasked_slots(&install.0, inventory, &mut look);
+        }
         info!(
             "{} wears otherwise (a cut, or other weapons in hand): drawn again",
             o.tag
@@ -4921,7 +4922,10 @@ pub fn redraw_hero(world: &mut World) {
             o.0 = hero;
         }
     }
-    let look = crate::creature::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
+    let look = crate::creature::character::hero_look(
+        &world.resource::<Install>().0,
+        &world.resource::<crate::scripting::ScriptWorld>().0,
+    );
     let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
     let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {
         return;
@@ -5530,7 +5534,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::World, id: u32) -> O
                     &o.resref,
                     crate::creature::character::worn_items(world, id),
                 )?;
-                crate::creature::character::worn_in_cut(o, &mut look.equipment);
+                crate::creature::character::worn_in_cut(install, o, &mut look);
                 Some(look)
             })
             .flatten()
@@ -5934,9 +5938,7 @@ pub fn draw_figures(
             .then(|| crate::creature::character::template_look(&install.0, &figure.template, Vec::new()))
             .flatten()
             .map(|mut look| {
-                let inventory = i32::from(figure.inventory);
-                look.equipment
-                    .retain(|item| paragon_core::animation::character::cut_keeps(inventory, item.slot));
+                crate::creature::character::clear_unmasked_slots(&install.0, i32::from(figure.inventory), &mut look);
                 look
             });
         let (entity, built) = d.draw_creature_into(entity, &placed, look.as_ref());
@@ -7530,7 +7532,7 @@ pub fn spawn_character(
     let chosen = std::env::var("PARAGON_CHARACTER").ok();
     let current_look = script_world
         .as_ref()
-        .and_then(|w| crate::creature::character::hero_look(&w.0));
+        .and_then(|w| crate::creature::character::hero_look(&install.0, &w.0));
     let hero_look = chosen.is_none().then(|| current_look.clone()).flatten();
     let file = chosen.unwrap_or_else(|| {
         if hero_look.is_some() {
