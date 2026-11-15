@@ -90,7 +90,7 @@ pub(super) fn tick(
                 use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
                 let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
                 let blend = match placed {
-                    Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND, // 0x007A4D83
+                    Some(p) if paragon_core::sync::placed_clip_fades(&p) => TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => Duration::ZERO,
                     None => Duration::from_millis(fifth_ms.max(0) as u64),
                 };

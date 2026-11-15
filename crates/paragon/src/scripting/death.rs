@@ -280,7 +280,7 @@ pub(super) fn die(
                     DeathPlay::Loop => code(paragon_core::performing::BLEND_CODE_FIFTH),
                     DeathPlay::OnceShort => code(paragon_core::performing::BLEND_CODE_TWENTIETH),
                     DeathPlay::Sync => match placed {
-                        Some(p) if p.percentage < 0.01 => std::time::Duration::ZERO, // 0x007A4D83
+                        Some(p) if !paragon_core::sync::placed_clip_fades(&p) => std::time::Duration::ZERO, // 0x007A4D83
                         _ => TRANSITION_BLEND,
                     },
                     DeathPlay::Once | DeathPlay::Held => BLEND,

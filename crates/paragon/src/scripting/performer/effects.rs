@@ -514,7 +514,7 @@ pub(in crate::scripting) fn effect_poses(
                     // 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the share decides, not the effect's kind.
                     let blend = match placed {
                         // `PlayClipTimed` (0x007A4D50) compares the share with 0.01 (at 0x007A4D83).
-                        Some(p) if p.percentage >= 0.01 => TRANSITION_BLEND,
+                        Some(p) if paragon_core::sync::placed_clip_fades(&p) => TRANSITION_BLEND,
                         Some(_) => Duration::ZERO,
                         None => start_blend(kind),
                     };

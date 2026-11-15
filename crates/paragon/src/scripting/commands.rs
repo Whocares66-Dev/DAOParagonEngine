@@ -501,7 +501,7 @@ pub(crate) fn carry_out(
                 use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
                 let fifth_ms = blend_length((length * 1000.0) as i32, BLEND_CODE_FIFTH); // 0x007A44C2
                 let blend = match placement {
-                    Some(p) if p.percentage >= 0.01 => super::performer::TRANSITION_BLEND, // 0x007A4D83
+                    Some(p) if paragon_core::sync::placed_clip_fades(&p) => super::performer::TRANSITION_BLEND, // 0x007A4D83
                     Some(_) => std::time::Duration::ZERO,
                     None => std::time::Duration::from_millis(fifth_ms.max(0) as u64),
                 };

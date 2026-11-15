@@ -131,6 +131,16 @@ pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
 
+/// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, compared at 0x007A4D75.
+pub const PLACED_FADE_SHARE: f32 = 0.01;
+
+/// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at blend 3.0
+/// (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0 (0x00AE2E00), at once (a
+/// grab's 0.001). The share decides, not the effect's kind (0x007A4D72..0x007A4D8D).
+pub fn placed_clip_fades(p: &Placement) -> bool {
+    p.percentage >= PLACED_FADE_SHARE
+}
+
 /// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
 /// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (`PlayClipWithPlacement` 0x007A6C10, zeroed but for
 /// its partner, its role, its table and its row: [`clip_placement`]) and a deathblow's (`DeathblowParams`, the constructor
@@ -796,5 +806,187 @@ mod tests {
         w.get_mut(ogre).unwrap().effects.push(plain);
         sync_effect_shown(&mut w, &Rows, ogre, TYPE_GRABBING);
         assert!(w.sync_align(ogre).is_none());
+    }
+
+    /// `PlayEffectOneShotPlaced` (0x007A7290) at 0x007A72CE: the record of `SyncEffectPlacement` (0x007A6DA0) names table 101 and the
+    /// effect's ability as its row, and the holder's role (`IsHolderCreator`, 0x007A6DCB) picks the row's angles; the ogre grab's row
+    /// (AngleATK 1.75, AngleTarg -1.9, Distance 2.33, Percentage 0.001).
+    #[test]
+    fn play_effect_one_shot_placed_0x007a72ce_places_the_holder_by_its_sync_row_and_role() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        // The victim (not the maker): AngleATK from the ogre's facing, facing back plus AngleTarg.
+        let victim = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        let at = victim.position.unwrap();
+        let a = 1.75f32.to_radians();
+        assert!(near(at.x, -a.sin() * 2.33) && near(at.y, a.cos() * 2.33), "{at:?}");
+        assert!((victim.facing.unwrap() - crate::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
+        assert_eq!(victim.percentage, 0.001);
+        // The maker, from the same row: -AngleTarg from the victim's facing, facing back plus AngleATK.
+        let maker = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
+        let at = maker.position.unwrap();
+        let a = 1.9f32.to_radians();
+        assert!(
+            near(at.x, -a.sin() * 2.33) && near(at.y, 2.0 + a.cos() * 2.33),
+            "{at:?}"
+        );
+        assert!((maker.facing.unwrap() - crate::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
+        // An ability of another row is placed by that row: the overwhelm's 0.1.
+        assert_eq!(
+            placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero))
+                .unwrap()
+                .percentage,
+            0.1
+        );
+    }
+
+    /// With no sync row for the ability (`GetSyncPlacement` false in 0x007A5A30) the holder is only turned to its partner, not moved,
+    /// over the default share (the record's share 0 at 0x007A6DA0).
+    #[test]
+    fn play_effect_one_shot_placed_0x007a72ce_without_a_row_only_turns_to_the_partner() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
+        let p = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        assert_eq!(p.position, None);
+        assert!(
+            (p.facing.unwrap().abs() - 180.0).abs() < 1e-3,
+            "faces the ogre, along -y: {p:?}"
+        );
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+    }
+
+    /// The effect's int 1, float 0, float 2 and vector 2 (0x007A6E24..0x007A6E6B): int 1 at 1 faces float 0, at 2 faces vector 2
+    /// and skips the partner's row; float 2 above 0 moves the holder back along its facing.
+    #[test]
+    fn play_effect_one_shot_placed_0x007a6e24_faces_and_pushes_by_the_effects_own_values() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        // Facing float 0 replaces the row's facing; the row still places it.
+        let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
+        e.engine.ints = vec![0, FACE_FLOAT0];
+        e.engine.floats = vec![degrees(EIGHTH)];
+        let p = placement(&w, &Rows, hero, &e).unwrap();
+        assert_eq!(p.facing, Some(degrees(EIGHTH)));
+        assert!(p.position.is_some());
+        assert_eq!(p.percentage, 0.001);
+        // Facing the point: the row is skipped, so not moved, over the default share.
+        let mut e = effect(TYPE_GRABBED, ogre, 90036, hero);
+        e.engine.ints = vec![0, FACE_POINT];
+        e.engine.vectors = vec![Vec3::ZERO, Vec3::ZERO, Vec3::new(POINT_X, 2.0, 0.0)];
+        let p = placement(&w, &Rows, hero, &e).unwrap();
+        assert!(near(p.facing.unwrap(), -degrees(1.0)), "faces +x: {p:?}");
+        assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
+        // Float 2 of 2.0 with no row: turned to the ogre (along -y), then 2 m back, along +y.
+        let mut e = effect(TYPE_GRABBED, ogre, 1, hero);
+        e.engine.floats = vec![0.0, 0.0, SPOT];
+        let at = placement(&w, &Rows, hero, &e).unwrap().position.unwrap();
+        assert!(near(at.x, 0.0) && near(at.y, 2.0 + SPOT), "{at:?}");
+    }
+
+    /// The record's dwarf offset (0x007A6E05..0x007A6E1F): where the holder made the effect, the offset goes back to 1.0 and the
+    /// table's `DwarfOffset` (table 101, the ability's row) is taken for a dwarf partner; where another creature made it, it is left.
+    #[test]
+    fn play_effect_one_shot_placed_0x007a6e1f_sets_the_makers_dwarf_offset() {
+        /// The table's offset for every row.
+        const TABLE_OFFSET: f32 = 0.75;
+        /// An offset the holder already holds.
+        const HELD: f32 = 0.5;
+        struct DwarfRows;
+        impl Data for DwarfRows {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+                Rows.m2da_int(table, column, row, file)
+            }
+            fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+                (table == TABLE_SYNC_ABILITIES && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET)
+                    .then_some(TABLE_OFFSET)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let offset = |w: &World, id: u32| w.sync_align(id).and_then(|s| s.record()).map(|r| r.dwarf_offset);
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
+        let dwarf = creature(&mut w, Vec3::new(2.0, 0.0, 0.0), 0.0);
+        w.get_mut(dwarf).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        // The maker of a grab on a human: back to 1.0, no table value.
+        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)];
+        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        assert_eq!(offset(&w, ogre), Some(1.0));
+        // On a dwarf: the table's offset.
+        w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)];
+        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
+        assert_eq!(offset(&w, ogre), Some(TABLE_OFFSET));
+        // The victim did not make its effect: its offset is left, its partner a dwarf or not.
+        w.get_mut(human).unwrap().effects = vec![effect(TYPE_GRABBED, dwarf, 1, human)];
+        w.sync_align_mut(human).set_dwarf_offset(HELD);
+        sync_effect_record(&mut w, &DwarfRows, human, TYPE_GRABBED);
+        assert_eq!(offset(&w, human), Some(HELD));
+    }
+
+    /// The clip played is the effect's animation (+0x34, `Stub::GetDword_0x34` at 0x007A72DD): a sync death, which `ExecuteEffect`
+    /// (0x007AAC10) plays through 0x007A7290, shows its effect's animation and is placed against its killer.
+    #[test]
+    fn play_effect_one_shot_placed_0x007a72dd_plays_the_effects_animation_placed() {
+        /// A death clip's row.
+        const DEATH_ROW: i32 = 7;
+        let mut w = World::default();
+        let killer = creature(&mut w, Vec3::ZERO, 0.0);
+        let victim = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
+        let mut death = effect(TYPE_DEATH, killer, 0, OBJECT_INVALID);
+        death.animation = DEATH_ROW;
+        // Int 0 above 0 (a deathblow's) and script int 1 set: a sync death, its engine int 3 clear.
+        death.ints = vec![1, 1];
+        w.get_mut(victim).unwrap().effects.push(death);
+        assert_eq!(crate::death_shown(&w, victim), Some((DEATH_ROW, true)));
+        let p = crate::death_placement(&w, &Rows, victim).unwrap();
+        assert!(
+            (p.facing.unwrap().abs() - 180.0).abs() < 1e-3,
+            "turned to the killer: {p:?}"
+        );
+        assert!(placed_clip_fades(&p));
+    }
+
+    /// `PlayClipTimed` (0x007A4D72..0x007A4D8D) fades the placed clip in at 3.0 from the share 0.01, at -1.0 below it: the grab's
+    /// 0.001 comes in at once, the overwhelm's 0.1 and the default 0.25 fade.
+    #[test]
+    fn play_effect_one_shot_placed_0x007a4d83_fades_in_by_the_placements_share() {
+        let share = |percentage| Placement {
+            position: None,
+            facing: None,
+            percentage,
+        };
+        assert!(placed_clip_fades(&share(PLACED_FADE_SHARE)));
+        assert!(!placed_clip_fades(&share(PLACED_FADE_SHARE * 0.5)));
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let grab = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        assert!(!placed_clip_fades(&grab), "the grab's 0.001");
+        let overwhelm = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
+        assert!(placed_clip_fades(&overwhelm), "the overwhelm's 0.1");
+        let plain = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        assert!(placed_clip_fades(&plain), "the default share");
+    }
+
+    /// `ApplyAnimationPlacement` (0x007A3370, from 0x007A4D6D): the root motion lerps to the placement over its share of the clip,
+    /// never less than 101 ms.
+    #[test]
+    fn play_effect_one_shot_placed_0x007a4d6d_lerps_over_the_placements_share_of_the_clip() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        let overwhelm = placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero)).unwrap();
+        assert_eq!(end_ms(overwhelm.percentage, 2000), 200);
+        let plain = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
+        assert_eq!(end_ms(plain.percentage, 2000), 500);
+        let grab = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
+        assert_eq!(end_ms(grab.percentage, 2000), 101);
     }
 }
