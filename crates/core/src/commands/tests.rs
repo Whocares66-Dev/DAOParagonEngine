@@ -7699,3 +7699,117 @@ fn command_start_conversation_0x0066e1f0_makes_a_new_command_each_call() {
     assert_eq!((a.objects, a.strings), (vec![t], vec!["a".to_owned()]));
     assert_eq!((b.objects, b.strings), (vec![u], vec!["b".to_owned()]));
 }
+
+/// CommandMoveToObject(target, run, min, original, max) run for `c`: the whole stack `ScriptCommand::COMMANDMOVETOOBJECT`
+/// (0x0066F260) leaves.
+fn move_to_object_stack(w: &mut World, c: u32, target: u32, run: i32, min: f32, original: i32, max: f32) -> Vec<Value> {
+    call(
+        w,
+        c,
+        COMMAND_MOVE_TO_OBJECT,
+        &[O(target), I(run), F(min), I(original), F(max)],
+    )
+}
+
+/// The command CommandMoveToObject (0x0066F260) pushes.
+fn move_to_object(w: &mut World, c: u32, target: u32, run: i32, min: f32, original: i32, max: f32) -> CommandData {
+    let v = move_to_object_stack(w, c, target, run, min, original, max).remove(0);
+    command(w, &v)
+}
+
+/// CommandMoveToObject (0x0066F260): the five arguments are popped (0x0066F299, 0x0066F2C7, 0x0066F2DB, 0x0066F2EF,
+/// 0x0066F309) and one value pushed, a command (`StackPushEngineStructure(2, ..)` at 0x0066F3DF): nothing else is left.
+#[test]
+fn command_move_to_object_0x0066f260_pops_its_five_arguments_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let stack = move_to_object_stack(&mut w, c, c, 1, 1.0, 0, 3.0);
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert!(
+        matches!(stack[0], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+}
+
+/// CommandMoveToObject (0x0066F260): the type is 0x15, MoveToObject (`Command::SetType` at 0x0066F3CE), each call a new
+/// command (`CommandPool::New` at 0x0066F344) with its own sequence number, queued on nothing.
+#[test]
+fn command_move_to_object_0x0066f260_makes_a_new_move_to_object_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = move_to_object(&mut w, c, c, 0, 1.0, 0, 3.0);
+    let b = move_to_object(&mut w, c, c, 0, 2.0, 0, 4.0);
+    assert_eq!((a.kind, b.kind), (MOVE_TO_OBJECT, MOVE_TO_OBJECT));
+    assert_eq!(MOVE_TO_OBJECT, 0x15);
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.floats, b.floats), (vec![3.0, 1.0], vec![4.0, 2.0]));
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
+
+/// CommandMoveToObject (0x0066F260): object 0 is the id as popped (`SetObject(0, ..)` at 0x0066F387); the handler looks
+/// it up nowhere, so an id of no object, OBJECT_INVALID too, is stored and the command still made.
+#[test]
+fn command_move_to_object_0x0066f260_stores_the_target_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for target in [t, 0xdead, OBJECT_INVALID] {
+        let got = move_to_object(&mut w, c, target, 0, 1.0, 0, 3.0);
+        assert_eq!(got.kind, MOVE_TO_OBJECT, "{target}");
+        assert_eq!(got.objects, [target]);
+    }
+}
+
+/// CommandMoveToObject (0x0066F260): float 0 is the maximum range (`SetFloat(0, ..)` at 0x0066F3A6) and float 1 the
+/// minimum (`SetFloat(1, ..)` at 0x0066F3B7) when the minimum is below or equal to the maximum (`JNZ` at 0x0066F323).
+#[test]
+fn command_move_to_object_0x0066f260_keeps_a_maximum_at_or_above_the_minimum() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 1.0, 0, 3.0).floats, [3.0, 1.0]);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 2.0, 0, 2.0).floats, [2.0, 2.0]);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 0.0, 0, 0.0).floats, [0.0, 0.0]);
+    assert_eq!(move_to_object(&mut w, c, c, 0, -2.0, 0, -1.0).floats, [-1.0, -2.0]);
+}
+
+/// CommandMoveToObject (0x0066F260): a minimum strictly above the maximum replaces it (`FCOM` at 0x0066F31A, the store
+/// at 0x0066F325), so both floats are the minimum; the minimum is never lowered.
+#[test]
+fn command_move_to_object_0x0066f260_raises_the_maximum_to_a_larger_minimum() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 3.0, 0, 1.0).floats, [3.0, 3.0]);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 0.5, 0, 0.0).floats, [0.5, 0.5]);
+    assert_eq!(move_to_object(&mut w, c, c, 0, 1.0, 0, -4.0).floats, [1.0, 1.0]);
+}
+
+/// CommandMoveToObject (0x0066F260): flag 1 is the run (`SetFlag(1, ..)` at 0x0066F395) and flag 5
+/// bUseOriginalPosition (`SetFlag(5, ..)` at 0x0066F3C5), each on its own; flags 0, 2, 3 and 4 are clear.
+#[test]
+fn command_move_to_object_0x0066f260_sets_flag_1_for_run_and_flag_5_for_the_original_position() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (run, original) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+        let flags = move_to_object(&mut w, c, c, run, 1.0, original, 3.0).flags;
+        assert_eq!(
+            flags,
+            [false, run == 1, false, false, false, original == 1],
+            "run {run}, original {original}"
+        );
+    }
+}
+
+/// CommandMoveToObject (0x0066F260): the handler writes the type and the data alone (0x0066F3CE, 0x0066F3D3): one
+/// object and two floats, no ints, strings, vectors or location, and not static.
+#[test]
+fn command_move_to_object_0x0066f260_carries_nothing_but_its_object_floats_and_flags() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let got = move_to_object(&mut w, c, c, 1, 1.0, 1, 3.0);
+    assert_eq!((got.objects.len(), got.floats.len()), (1, 2));
+    assert!(got.ints.is_empty() && got.strings.is_empty() && got.vectors.is_empty());
+    assert!(got.location.is_none() && got.locations.is_empty());
+    assert!(!got.is_static && !got.player_issued);
+}

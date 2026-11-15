@@ -448,9 +448,22 @@ impl Functions<'_> {
                 m.push(v);
             }
             COMMAND_MOVE_TO_OBJECT => {
-                // CommandMoveToObject (0x0066F260, commands.md): object 0 the target, flag 1 run,
-                // flag 5 bUseOriginalPosition, float 0 the larger of the two ranges, float 1 the
-                // minimum. The target is not checked here.
+                // CommandMoveToObject (ScriptCommand::COMMANDMOVETOOBJECT 0x0066F260, commands.md): the pops are the
+                // target (0x0066F299), the run (0x0066F2C7), the minimum range (0x0066F2DB), bUseOriginalPosition
+                // (0x0066F2EF) and the maximum range (0x0066F309). The maximum is raised to the minimum only when the
+                // minimum is strictly above it (`FCOM` of the minimum against the maximum at 0x0066F31A, the store at
+                // 0x0066F325 skipped by `TEST AH, 0x41; JNZ` when it is below, equal or unordered): an equal or NaN
+                // pair keeps the maximum as given. Then type 0x15 (`Command::SetType` at 0x0066F3CE) with object 0
+                // the target (0x0066F387), flag 1 the run (0x0066F395), float 0 the maximum (0x0066F3A6), float 1 the
+                // minimum (0x0066F3B7) and flag 5 bUseOriginalPosition (0x0066F3C5). The handler looks the target up
+                // nowhere: any id, OBJECT_INVALID too, is stored as it is.
+                // Left: the null command pushed without a command pool (`JZ` at 0x0066F33E): the pool is made with
+                // the game, and `keep_command` always has the world. The -0x27E of a push out of memory (0x0066F3E8):
+                // `Machine::push` cannot fail. The data's failed operator new (0x0066F374) and the release of the
+                // handler's reference (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066F409): memory management,
+                // the command a value here. The flags' raw ints (`CDataArrays::SetFlag` 0x00A5B890 is handed the int
+                // as popped): `CommandData::flags` are bools, their readers test them against 0 alone and shipped
+                // scripts pass TRUE or FALSE.
                 let target = m.pop_object()?;
                 let run = m.pop_int()? != 0;
                 let min = m.pop_float()?;
@@ -460,7 +473,7 @@ impl Functions<'_> {
                 (flags[1], flags[5]) = (run, original);
                 let v = self.keep_command(CommandData {
                     kind: MOVE_TO_OBJECT,
-                    floats: vec![max.max(min), min],
+                    floats: vec![if min > max { min } else { max }, min],
                     objects: vec![target],
                     flags,
                     ..CommandData::default()
