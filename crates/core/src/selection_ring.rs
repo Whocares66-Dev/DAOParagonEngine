@@ -277,6 +277,103 @@ mod tests {
         assert_eq!(w.located, [c]);
     }
 
+    /// CCCreature::SetCursorTargeted 0x006AAE00: setting the flag (+0xA10, 0x006AAE04) picks the targeted enemy row, clearing it
+    /// the plain one.
+    #[test]
+    fn set_cursor_targeted_picks_the_enemy_row() {
+        let on = RingInputs {
+            targeted: true,
+            ..seen(true)
+        };
+        assert_eq!(update_selection_ring(on), Some(ENEMY_TARGETED));
+        let off = RingInputs { targeted: false, ..on };
+        assert_eq!(update_selection_ring(off), Some(ENEMY));
+    }
+
+    /// 0x006AAE00: with the controlled creature holding [`ABILITY`] the flag picks between the BackStab rows.
+    #[test]
+    fn set_cursor_targeted_picks_the_backstab_row() {
+        let able = RingInputs {
+            controlled_has_ability: true,
+            ..seen(true)
+        };
+        assert_eq!(
+            update_selection_ring(RingInputs { targeted: true, ..able }),
+            Some(ENEMY_TARGETED + ABILITY_STEP)
+        );
+        assert_eq!(update_selection_ring(able), Some(ENEMY + ABILITY_STEP));
+    }
+
+    /// 0x006AAE00 (0x006AAE0A, 0x006AAE12): the ring is chosen again with force 0: a new row replaces the held ring, the same
+    /// row does nothing.
+    #[test]
+    fn set_cursor_targeted_reselects_without_force() {
+        let on = RingInputs {
+            targeted: true,
+            ..seen(true)
+        };
+        let p = set_selection_vfx(Some(ENEMY), update_selection_ring(on), false);
+        assert_eq!(
+            (p.remove, p.place, p.held),
+            (true, Some(ENEMY_TARGETED), Some(ENEMY_TARGETED))
+        );
+        let back = set_selection_vfx(
+            p.held,
+            update_selection_ring(RingInputs { targeted: false, ..on }),
+            false,
+        );
+        assert_eq!((back.remove, back.place, back.held), (true, Some(ENEMY), Some(ENEMY)));
+        let again = set_selection_vfx(p.held, update_selection_ring(on), false);
+        assert_eq!(
+            (again.remove, again.place, again.held),
+            (false, None, Some(ENEMY_TARGETED))
+        );
+    }
+
+    /// 0x006AAE00: the flag changes no party or neutral row.
+    #[test]
+    fn set_cursor_targeted_leaves_party_and_neutral_rows() {
+        for targeted in [false, true] {
+            let party = RingInputs {
+                party: true,
+                targeted,
+                ..seen(true)
+            };
+            assert_eq!(update_selection_ring(party), Some(PARTY));
+            assert_eq!(
+                update_selection_ring(RingInputs {
+                    controlled: true,
+                    ..party
+                }),
+                Some(CONTROLLED)
+            );
+            let neutral = RingInputs {
+                in_combat: true,
+                targeted,
+                ..seen(false)
+            };
+            assert_eq!(update_selection_ring(neutral), Some(NEUTRAL));
+        }
+    }
+
+    /// 0x006AAE00: a targeted creature gets no ring where the mode, death or deactivation takes it away.
+    #[test]
+    fn set_cursor_targeted_does_not_pass_the_gates() {
+        let on = RingInputs {
+            targeted: true,
+            ..seen(true)
+        };
+        assert_eq!(
+            update_selection_ring(RingInputs {
+                mode_shows: false,
+                ..on
+            }),
+            None
+        );
+        assert_eq!(update_selection_ring(RingInputs { dead: true, ..on }), None);
+        assert_eq!(update_selection_ring(RingInputs { active: false, ..on }), None);
+    }
+
     /// GameModeExplore::vfunction17 0x0070B540: the rings show in combat, in the tactical view, or while numbered input 0x3A
     /// (`RadialPartySelectMode`) is held (`Input::IsDown` at 0x0070B573); otherwise not.
     #[test]
