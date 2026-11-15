@@ -4324,6 +4324,25 @@ fn the_body_bag_takes_the_strref_set_loc_name_gave_its_creature() {
     assert_eq!((b.state.get("name_strref"), b.strings.get("name")), (Some(&1234), None));
 }
 
+/// A creature with both a text (SetName's) and a strref (SetLocName's, which SetName leaves): slot 0x130 (0x0074CFC0) copies
+/// the LocString whole, so the bag has both (the dword at +4, 0x0074CFF5, and the wstring at +8, 0x0074CFFC).
+#[test]
+fn the_body_bag_takes_both_the_text_and_the_strref_of_its_creatures_name() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.strings.insert("name", "Hurlock".into());
+    o.state.insert("name_strref", 55);
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    let bag = spawn(&mut w, c, 0).unwrap();
+    let b = w.get(bag).unwrap();
+    assert_eq!(
+        (b.state.get("name_strref"), b.strings.get("name").map(String::as_str)),
+        (Some(&55), Some("Hurlock"))
+    );
+}
+
 /// A recorded bag taken again is renamed whole by slot 0x130 (0x0074CFC0): the creature's current name, the bag's old text gone.
 #[test]
 fn a_recorded_bag_takes_the_creatures_current_name() {

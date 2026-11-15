@@ -1121,10 +1121,16 @@ fn refresh_tree(
         paragon_core::gui_tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
-            // Its name: the scripts' (SetName), else its template's (.utp LocName, as the game shows it).
+            // Its name: the scripts' text (SetName), else the talk table's text of its strref (SetLocName's, and the one
+            // a body bag takes from its creature, `for_script_set_loc_name` 0x0074CFC0), else its template's (.utp
+            // LocName, as the game shows it).
             name: o
                 .and_then(|o| {
-                    o.strings.get("name").cloned().or_else(|| {
+                    let named = o.strings.get("name").cloned().or_else(|| {
+                        let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0)?;
+                        talks.string(strref as u32)
+                    });
+                    named.or_else(|| {
                         Some(item_names.placed_name(
                             &o.resref,
                             "utp",
