@@ -1145,6 +1145,41 @@ mod tests {
         }
     }
 
+    /// 0x006B5AB3..0x006B5AC4: `PlaySoundSetVoice` is handed the force byte as 0x006B578C left it, so entry 18's line
+    /// stops the creature's voice though the caller forced nothing; another entry's stops it only on the caller's force.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_hands_the_voice_the_adjusted_force() {
+        let stops = |entry: i32, force: bool| {
+            let forced = for_script_play_sound_set_gate(entry, force, false, "ss_x").expect("goes on");
+            play_sound_set_voice("ss_x", 100, forced, false, |_| true, "").stop_previous
+        };
+        assert!(stops(SOUND_SET_COMBAT_DEATH, false));
+        assert!(stops(5, true));
+        assert!(!stops(5, false));
+    }
+
+    /// 0x006B57B6 / 0x006B57BF jump past every table read and draw (to 0x006B5B00): played in the exe's order, the
+    /// gate then the line, a line stopped for the voice or for the empty set leaves the bag and both generators as they
+    /// were, where the same line let through draws from them.
+    #[test]
+    fn for_script_play_sound_set_0x006b5740_the_gates_come_before_the_draws() {
+        let (mut bags, mut r) = (holding(&["ss_x"]), Randoms::default());
+        bags.add_sound_set_entries("ss_x", 1, &[7, 8]);
+        let play = |bags: &mut SoundSetBags, r: &mut Randoms, voice_playing: bool, set: &str| {
+            for_script_play_sound_set_gate(1, false, voice_playing, set)?;
+            choose_line(bags, r, "ss_x", 1, &tables(2))
+        };
+        let before = r;
+        assert_eq!(play(&mut bags, &mut r, true, "ss_x"), None);
+        assert_eq!(play(&mut bags, &mut r, false, ""), None);
+        assert_eq!(r, before, "nothing drawn");
+        let line = play(&mut bags, &mut r, false, "ss_x").expect("let through");
+        assert!(line == 7 || line == 8);
+        assert_ne!(r, before, "the bag's draw and the roll");
+        let other = play(&mut bags, &mut r, false, "ss_x").expect("the bag was whole: its other line");
+        assert_eq!(line + other, 15);
+    }
+
     /// 0x0069FED3 (`BuildVoiceOverName` 0x007F2B70): `_f` where the leader is a woman and that event exists, else `_m`.
     #[test]
     fn play_sound_set_voice_0x0069fe50_event_follows_the_leader_and_the_f_event() {

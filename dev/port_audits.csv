@@ -842,6 +842,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00657380,ScriptCommand::SETLOCALEVENT,changed,True,,b5-1115-091640-49640,2.48,4.4
 0x00657500,ScriptCommand::GETLOCALCOMMAND,changed,False,,b11-1115-012137-44076,0.84,1.7
 0x00657670,ScriptCommand::GETLOCALEFFECT,changed,True,,b3-1115-081011-49640,2.39,4.2
+0x00657800,ScriptCommand::SETLOCALEFFECT,changed,True,,b10-1115-092623-49640,2.43,4.4
 0x00657980,ScriptCommand::GETLOCALRESOURCE,changed,True,,b6-1115-043308-49640,1.58,2.9
 0x00657B40,ScriptCommand::SETLOCALRESOURCE,changed,True,,b6-1115-043308-49640,1.68,2.8
 0x00657CC0,ScriptCommand::GETSTRINGLENGTH,changed,False,,b5-1115-091640-49640,2.45,1.6
@@ -921,6 +922,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065C040,ScriptCommand::REMOVECOMMANDBYINDEX,changed,True,,b11-1115-054523-49640,1.68,3.0
 0x0065C0B0,ScriptCommand::SETCOMMANDRESULT,changed,True,,b11-1115-054523-49640,1.41,2.2
 0x0065C110,ScriptCommand::INTERACTWITHOBJECT,changed,False,,b11-1115-054523-49640,0.86,2.1
+0x0065C270,ScriptCommand::GetEffectProperty,changed,False,,b10-1115-092623-49640,2.78,1.8
+0x0065C360,ScriptCommand::SetEffectProperty,changed,False,,b10-1115-092623-49640,3.04,2.7
+0x0065C460,ScriptCommand::EFFECT,changed,False,,b10-1115-092623-49640,2.73,3.2
+0x0065C580,ScriptCommand::SETINDIVIDUALIMPACTAOEEVENT,changed,False,,b10-1115-092623-49640,0.95,2.0
 0x0065C760,CGameEffect::Prepare,changed,True,,b6-1114-153311-32464,2.03,5.3
 0x0065CBA0,ScriptCommand::GETITEMPOSSESSEDBY,changed,True,,b6-1115-013701-44076,3.45,5.9
 0x0065CCC0,ScriptCommand::SWITCHWEAPONSET,changed,True,,b8-1115-074321-49640,2.02,4.7
@@ -1629,6 +1634,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B3620,CCCreature::SEffectsHolder_OnDeath,changed,True,,b6-1114-171342-32464,2.74,5.2
 0x006B3690,CCCreature::SEffectsHolder_OnRevive,changed,True,,b1-1114-221230-44076,2.31,4.9
 0x006B4070,CCCreature::InitMembers,changed,True,,b6-1115-030359-33612,5.41,6.0
+0x006B5740,ScriptBackend::ForScript_PlaySoundSet,changed,True,,b1-1115-095346-49640,2.68,6.0
 0x006B5B30,CCCreature::ApplyAnimationTree,changed,True,False,b1-1114-102520-26000,4.73,7.5
 0x006B5EF0,CCCreature::OnPositionChanged,changed,False,,b6-1114-214048-44076,0.98,2.1
 0x006B6120,CCCreature::ForScript_SetClassRank,changed,False,,b3-1114-172233-32464,0.4,0.9
