@@ -379,6 +379,14 @@ impl Functions<'_> {
             // SetChampionshipScoreboardEntry (0x00663380, ForScript_SetChampionshipScoreboardEntry 0x0072C210, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ForScript_SetTournamentScoreboardEntry 0x0072B690, ids 0 to
             // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned) is
             // dropped.
+            // SetChampionshipScoreboardEntry pops the id, the name, the winner flag and the is-player flag (0x006633C1,
+            // 0x006633E6, 0x00663419, 0x00663435); a cell of another kind fails the command (-639, 0x006633FC). The flags
+            // are any non-zero (`SETNZ` at 0x00663460, 0x00663468). Left: its two null tests before the write. The GUI
+            // system (`ClientExoApp`+0x158, 0x0066344A) is there while a script runs, and its slot 0x60
+            // (`GUISystem::Scene` 0x00523FD0, a lookup in the scene map at +0x58, called with 0x19 at 0x00663455) always
+            // finds the scene: the system's constructor makes `GUIChampionshipScoreboard` (0x0072C890) and adds it under
+            // 0x19 (`AddScene` 0x005240D0 at 0x006153E1) whatever the install has, shown or not, so an entry set before
+            // ShowChampionshipScoreboardGUI is kept.
             let id = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
             let name = m.pop_string()?.to_string();
             let (flag, is_player) = (m.pop_int()? != 0, m.pop_int()? != 0);

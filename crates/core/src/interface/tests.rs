@@ -4158,6 +4158,158 @@ fn add_general_scoreboard_entry_0x00663210_pushes_nothing() {
     assert_eq!(world.interface.general_scoreboard.len(), 1);
 }
 
+/// SetChampionshipScoreboardEntry(nId, sName, bWinner, bIsPlayer), pushed last argument first: `cells` in the order the
+/// command pops them.
+fn championship_call(cells: [Op; 4]) -> Vec<Op> {
+    let mut ops: Vec<Op> = cells.into_iter().rev().collect();
+    ops.push(Op::Action {
+        command: SET_CHAMPIONSHIP_SCOREBOARD_ENTRY,
+        args: 4,
+    });
+    ops.push(Op::Retn);
+    ops
+}
+
+/// A championship call with every cell of its kind.
+fn championship_entry_call(id: i32, name: &str, winner: i32, is_player: i32) -> Vec<Op> {
+    championship_call([int(id), s(name), int(winner), int(is_player)])
+}
+
+/// The championship slots that are not as the scene makes them, with their ids.
+fn championship_set(world: &World) -> Vec<(usize, BracketEntry)> {
+    let slots = world.interface.championship_scoreboard.iter().cloned().enumerate();
+    slots.filter(|(_, e)| *e != BracketEntry::default()).collect()
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380 pops the id (0x006633C1), the name (0x006633E6), the winner flag
+/// (0x00663419) and the is-player flag (0x00663435) and hands them in that order to
+/// ForScript_SetChampionshipScoreboardEntry (0x0072C210, the pushes at 0x0066346B to 0x00663476), which writes the
+/// slot's three attributes (0x0072C25B, 0x0072C292, 0x0072C2C9).
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_writes_the_slots_name_and_flags_in_pop_order() {
+    let mut world = World::default();
+    run_status(&mut world, championship_entry_call(4, " Ser Blackstone ", 1, 0)).unwrap();
+    run_status(&mut world, championship_entry_call(9, "Hero", 0, 1)).unwrap();
+    let entry = |name: &str, flag, is_player| BracketEntry {
+        name: name.into(),
+        flag,
+        is_player,
+    };
+    assert_eq!(
+        championship_set(&world),
+        [
+            (4, entry(" Ser Blackstone ", true, false)),
+            (9, entry("Hero", false, true))
+        ]
+    );
+    assert!(
+        world
+            .interface
+            .tournament_scoreboard
+            .iter()
+            .all(|e| *e == BracketEntry::default())
+    );
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: each flag is any non-zero (`SETNZ DL` at 0x00663468 over the winner int,
+/// `SETNZ CL` at 0x00663460 over the is-player int).
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_takes_any_non_zero_as_a_flag() {
+    let mut world = World::default();
+    let cases = [(1, 0), (0, 1), (-1, 0), (0, 256), (0, 0), (5, -7)];
+    for (id, (winner, is_player)) in (0..).zip(cases) {
+        run_status(&mut world, championship_entry_call(id, "a", winner, is_player)).unwrap();
+    }
+    let flags: Vec<(bool, bool)> = world.interface.championship_scoreboard[..cases.len()]
+        .iter()
+        .map(|e| (e.flag, e.is_player))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            (true, false),
+            (false, true),
+            (true, false),
+            (false, true),
+            (false, false),
+            (true, true)
+        ]
+    );
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: ForScript_SetChampionshipScoreboardEntry compares the id unsigned with
+/// 0x1F (`CMP EDI,0x1F / JNC` at 0x0072C215): 0 and 30 are slots, 31, a larger id and a negative one write nothing, and
+/// the command still answers 0 (0x0066348B).
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_drops_an_id_outside_0_to_30() {
+    let mut world = World::default();
+    let last = i32::try_from(CHAMPIONSHIP_SLOTS).expect("a small count") - 1;
+    assert_eq!(last, 30);
+    for id in [0, last, last + 1, 1000, -1, i32::MIN, i32::MAX] {
+        run_status(&mut world, championship_entry_call(id, &format!("n{id}"), 1, 1)).unwrap();
+    }
+    let set: Vec<(usize, String)> = championship_set(&world).into_iter().map(|(i, e)| (i, e.name)).collect();
+    assert_eq!(set, [(0, "n0".to_owned()), (30, "n30".to_owned())]);
+    assert_eq!(world.interface.championship_scoreboard.len(), CHAMPIONSHIP_SLOTS);
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: the slot's three attributes are set anew each call (0x0072C25B,
+/// 0x0072C292, 0x0072C2C9), so a later call on an id replaces its name and both flags, an empty name and 0 flags
+/// included; the other slots stay.
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_a_later_set_replaces_the_slot_alone() {
+    let mut world = World::default();
+    run_status(&mut world, championship_entry_call(2, "kept", 1, 1)).unwrap();
+    run_status(&mut world, championship_entry_call(3, "first", 1, 1)).unwrap();
+    run_status(&mut world, championship_entry_call(3, "second", 0, 1)).unwrap();
+    let board = &world.interface.championship_scoreboard;
+    assert_eq!(
+        (board[3].name.as_str(), board[3].flag, board[3].is_player),
+        ("second", false, true)
+    );
+    assert_eq!(
+        (board[2].name.as_str(), board[2].flag, board[2].is_player),
+        ("kept", true, true)
+    );
+    run_status(&mut world, championship_entry_call(3, "", 0, 0)).unwrap();
+    assert_eq!(world.interface.championship_scoreboard[3], BracketEntry::default());
+    assert_eq!(championship_set(&world).len(), 1);
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380: a cell of another kind at any of the four pops fails the command (-639,
+/// 0x006633FC: the `JZ` at 0x006633C8, the `JNZ` at 0x006633ED not taken, the `JZ`s at 0x00663420 and 0x0066343C) and
+/// no slot is written, the cells before it of their kind or not.
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_a_cell_of_another_kind_fails_at_each_of_the_four() {
+    let mut world = World::default();
+    for bad in 0..4 {
+        let wrongs = if bad == 1 {
+            [int(7), Op::Const(Value::Float(2.0))]
+        } else {
+            [s("x"), Op::Const(Value::Float(2.0))]
+        };
+        for wrong in wrongs {
+            let mut cells = [int(5), s("name"), int(1), int(1)];
+            cells[bad] = wrong;
+            assert!(run_status(&mut world, championship_call(cells)).is_err(), "cell {bad}");
+        }
+    }
+    assert!(championship_set(&world).is_empty());
+}
+
+/// SETCHAMPIONSHIPSCOREBOARDENTRY 0x00663380 answers a status alone (`XOR EAX,EAX` at 0x0066348B, no StackPush call):
+/// the four cells are gone and what lay under them is left, for a slot written or an id dropped.
+#[test]
+fn set_championship_scoreboard_entry_0x00663380_pushes_nothing() {
+    let mut world = World::default();
+    for id in [6, 31] {
+        let mut ops = vec![int(42)];
+        ops.extend(championship_entry_call(id, "name", 1, 0));
+        assert_eq!(run_status(&mut world, ops).unwrap(), [Value::Int(42)]);
+    }
+    assert_eq!(championship_set(&world).len(), 1);
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
