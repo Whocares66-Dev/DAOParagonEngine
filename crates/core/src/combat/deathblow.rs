@@ -398,8 +398,8 @@ mod tests {
     }
 
     /// The class test (0x00745F11-0x00745F3D) takes the main-hand item's `GetPiercingType` (0x007532A0), 0 for a base item
-    /// with no PiercingType cell: the blow is refused (0x00746456) even with the host's stand-in weapon, which is for an empty
-    /// hand alone; an empty hand takes the stand-in's piercing.
+    /// with no PiercingType cell: the blow is refused (0x00746456) whatever weapon the host reports (`standin`), which is
+    /// read for an empty hand alone; an empty hand takes the host's piercing.
     #[test]
     fn a_main_hand_of_piercing_type_zero_refuses_the_blow() {
         let held = |item: bool| {
