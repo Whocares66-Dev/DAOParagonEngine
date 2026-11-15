@@ -1004,7 +1004,7 @@ impl FloatyLayer {
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,
                             camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
-                            party_present: !f.members().is_empty(),  // `CCCreature::GetParty` 0x006A2CC0
+                            party_present: crate::party::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
                             seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
                             // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
                             near_focus: crate::floaty_stats::is_object_near_camera_focus(w, id),

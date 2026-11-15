@@ -243,6 +243,13 @@ pub(crate) fn in_party(world: &World, o: u32) -> bool {
     matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE) && !is_non_party_follower(world, o)
 }
 
+/// `CCCreature::GetParty` (0x006A2CC0): the client's party object (`g_clientExoApp`+0xD0, its +0x58), none where the
+/// world has no party (the JZ at 0x006A2CCD, 0 answered). Whether it has members is not asked.
+pub fn get_party(world: &World) -> Option<u32> {
+    let party = world.party();
+    world.get(party).is_some().then_some(party)
+}
+
 /// `CCCreature::IsActivePartyMember` (0x006A2CE0): false with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at
 /// 0x006A2CEA: a world whose party object is gone), else whether the party's `IsInParty` (0x00631830) answers 1 for the
 /// creature's id ([`in_party`]).
@@ -3892,6 +3899,45 @@ mod tests {
         assert!(!in_party(&w, hero));
         set_follower_state(&mut w, hero, ACTIVE);
         assert!(in_party(&w, hero));
+    }
+
+    /// `CCCreature::GetParty` (0x006A2CC0): with a party, the client's party object (+0xD0, then its +0x58, 0x006A2CCF).
+    #[test]
+    fn get_party_0x006a2cc0_answers_the_party_object() {
+        let (w, _, _) = hero_and_follower();
+        assert_eq!(get_party(&w), Some(w.party()));
+    }
+
+    /// 0x006A2CC0 with no party (the null at +0xD0, the JZ at 0x006A2CCD, `XOR EAX, EAX` at 0x006A2CD3): 0, none.
+    #[test]
+    fn get_party_0x006a2cc0_answers_none_with_no_party() {
+        let (mut w, _, _) = hero_and_follower();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+    }
+
+    /// 0x006A2CC0 reads only +0xD0 and +0x58, never the members: a party whose active list is empty is still the party.
+    #[test]
+    fn get_party_0x006a2cc0_answers_a_party_without_members() {
+        let mut w = World::default();
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("follower_state", UNAVAILABLE);
+        assert!(members(&w).is_empty());
+        assert_eq!(get_party(&w), Some(w.party()));
+    }
+
+    /// 0x006A2CC0 only reads (two loads, no store): asked again it answers the same, and the party and its members stay.
+    #[test]
+    fn get_party_0x006a2cc0_changes_nothing() {
+        let (w, hero, f) = hero_and_follower();
+        let before = members(&w);
+        for _ in 0..2 {
+            assert_eq!(get_party(&w), Some(w.party()));
+        }
+        assert_eq!(members(&w), before);
+        assert_eq!(follower_state(&w, hero), ACTIVE);
+        assert_eq!(follower_state(&w, f), ACTIVE);
     }
 
     /// `CCCreature::IsActivePartyMember` (0x006A2CE0): with no party (`GetParty` 0x006A2CC0 answering 0, the JZ at 0x006A2CEA)
