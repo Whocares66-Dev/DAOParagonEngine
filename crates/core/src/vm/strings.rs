@@ -1187,6 +1187,59 @@ mod tests {
         assert!(!machine.stack().contains(&Value::Float(3.0)));
     }
 
+    /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
+    fn fabs(f: f32) -> f32 {
+        match run(vec![
+            Op::Const(Value::Float(f)),
+            Op::Action { command: FABS, args: 1 },
+            Op::Retn,
+        ])[..]
+        {
+            [Value::Float(r)] => r,
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    /// A positive float or 0.0 comes back as it is.
+    #[test]
+    fn fabs_keeps_a_positive_float_or_zero() {
+        assert_eq!(fabs(0.0).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(fabs(2.5), 2.5);
+        assert_eq!(fabs(f32::MAX), f32::MAX);
+    }
+
+    /// A negative float comes back negated.
+    #[test]
+    fn fabs_negates_a_negative_float() {
+        assert_eq!(fabs(-2.5), 2.5);
+        assert_eq!(fabs(-f32::MAX), f32::MAX);
+        assert_eq!(fabs(-f32::MIN_POSITIVE), f32::MIN_POSITIVE);
+    }
+
+    /// The x87 FABS (0x0064EBFB) clears the sign bit: -0.0 is +0.0 and -infinity is +infinity.
+    #[test]
+    fn fabs_clears_the_sign_of_negative_zero_and_infinity() {
+        assert_eq!(fabs(-0.0).to_bits(), 0.0_f32.to_bits());
+        assert_eq!(fabs(f32::NEG_INFINITY), f32::INFINITY);
+        assert!(fabs(-f32::NAN).is_sign_positive());
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EBE4): the command fails (-639) and pushes nothing.
+    #[test]
+    fn fabs_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        let ops = vec![
+            Op::Const(Value::Int(-3)),
+            Op::Action { command: FABS, args: 1 },
+            Op::Retn,
+        ];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().contains(&Value::Float(3.0)));
+        assert!(!machine.stack().contains(&Value::Int(3)));
+    }
+
     /// `ScriptCommand::POW` (0x0064EF00): a failed StackPopFloat, the first (`JNZ` at 0x0064EF15 not taken) or the second
     /// (`JZ 0x0064ef17` at 0x0064EF34), fails the command (-639 at 0x0064EF17) before anything is pushed.
     #[test]
