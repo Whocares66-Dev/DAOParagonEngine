@@ -6525,7 +6525,7 @@ fn get_abilities_due_to_aoes_0x006734b0_is_empty_for_anything_not_a_creature() {
         w.get_mut(o).unwrap().creature.regions = vec![a];
     }
     for o in [p, t, OBJECT_INVALID, 0x7777] {
-        assert_eq!(abilities_due_to_aoes(&mut w, o), [], "object {o}");
+        assert_eq!(abilities_due_to_aoes(&mut w, o), Vec::<Value>::new(), "object {o}");
     }
 }
 
