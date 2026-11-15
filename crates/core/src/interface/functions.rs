@@ -2516,6 +2516,66 @@ mod tests {
         assert_eq!(stack, [I(9)]);
     }
 
+    /// GetMapPinState (0x0065EE00): StackPopObject (0x0065EE10) failing returns -639 (0x0065EE19), nothing pushed.
+    #[test]
+    fn get_map_pin_state_0x0065ee00_fails_the_script_without_an_object() {
+        use crate::script_commands::GET_MAP_PIN_STATE;
+        let (mut w, _) = pin_world(1);
+        for cells in [vec![], vec![I(1)], vec![Value::String("wp".into())]] {
+            let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &cells);
+            assert!(result.is_err());
+            assert!(!stack.iter().any(|v| *v == I(-1)));
+        }
+    }
+
+    /// `MOV ESI, [EAX + 0x444]` at 0x0065EE37: the waypoint's MapNoteEnabled as it holds it, as loaded and as SetMapPinState
+    /// (0x0065ED90) leaves it.
+    #[test]
+    fn get_map_pin_state_0x0065ee00_reads_the_waypoints_map_note_enabled() {
+        use crate::script_commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
+        let (mut w, pin) = pin_world(1);
+        assert_eq!(run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1, [I(1)]);
+        let (mut w, pin) = pin_world(0);
+        assert_eq!(run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1, [I(0)]);
+        run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(7), Value::Object(pin)])
+            .0
+            .unwrap();
+        assert_eq!(run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1, [I(1)]);
+        run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(0), Value::Object(pin)])
+            .0
+            .unwrap();
+        assert_eq!(run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1, [I(0)]);
+    }
+
+    /// `OR ESI,-1` at 0x0065EE0D, kept by the `JZ` at 0x0065EE35: -1 for anything not a waypoint, or no object.
+    #[test]
+    fn get_map_pin_state_0x0065ee00_answers_minus_one_for_anything_not_a_waypoint() {
+        use crate::ObjectType;
+        use crate::math::Vec3;
+        use crate::script_commands::GET_MAP_PIN_STATE;
+        let mut w = crate::World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("map_note_enabled", 1);
+        for o in [c, p, crate::OBJECT_INVALID] {
+            let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(o)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(-1)]);
+        }
+    }
+
+    /// The object alone popped and the one int pushed (0x0065EE44); the waypoint's state untouched.
+    #[test]
+    fn get_map_pin_state_0x0065ee00_pops_the_object_alone_and_changes_nothing() {
+        use crate::script_commands::GET_MAP_PIN_STATE;
+        let (mut w, pin) = pin_world(1);
+        let before = w.get(pin).unwrap().state.clone();
+        let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[I(9), Value::Object(pin)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(9), I(1)]);
+        assert_eq!(w.get(pin).unwrap().state, before);
+    }
+
     /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
