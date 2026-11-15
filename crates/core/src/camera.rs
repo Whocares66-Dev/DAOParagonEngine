@@ -2971,6 +2971,17 @@ mod tests {
         assert_eq!(game.grab, Some((GRAB_PIXEL, Vec2::ZERO)));
     }
 
+    /// `ClearPan` (0x0076EC00) only stores zeroes: with no grab running it zeroes the pan and starts none.
+    #[test]
+    fn clear_pan_without_a_grab_zeroes_the_pan_and_starts_no_grab() {
+        let mut game = tactical_camera();
+        game.pan = PAN_HELD;
+        game.grab = None;
+        game.clear_pan();
+        assert_eq!(game.pan, Vec2::ZERO);
+        assert_eq!(game.grab, None);
+    }
+
     /// `GetFocusOffset` (0x0076EBB0): the grab's offset (+0xF0) and the pan (+0x100) summed are the one offset of the focus
     /// from the creature. `TacticalStep` with no focus kept puts the focus at the creature plus it, which the ease back
     /// starts from; `ClearPan` then zeroes both parts, so the offset is none and the focus goes back on the creature.
