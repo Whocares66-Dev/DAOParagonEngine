@@ -506,6 +506,181 @@ mod tests {
         );
     }
 
+    /// A world whose journal's codex is [`codex`]'s, with one entry `cod_a` (name 10) in group 1.
+    fn world_with_entry() -> crate::World {
+        let mut w = crate::World::default();
+        w.journal.codex = codex();
+        w.journal.codex.add_codex_entry(1, "cod_a", 10);
+        w
+    }
+
+    /// The codex-updated events queued, as (to, event).
+    fn codex_events(w: &crate::World) -> Vec<(u32, EventData)> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT)
+            .map(|(to, q)| (to, q.event.clone()))
+            .collect()
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): the first group in the journal's order holding the resref (FindEntry
+    /// 0x006F4376, the loop left at 0x006F437F) is the one updated; a later group's entry of that resref is untouched.
+    #[test]
+    fn update_codex_entry_0x006f42d0_updates_the_first_group_holding_the_resref() {
+        let mut c = codex();
+        c.add_codex_entry(2, "cod_a", 1);
+        c.add_codex_entry(3, "cod_a", 2);
+        c.update_entry("cod_a", 0, 5, true, false, false);
+        assert!(!c.groups[1].entries[0].locked && c.groups[1].entries[0].updated);
+        assert!(c.groups[2].entries[0].locked && !c.groups[2].entries[0].updated);
+        assert!(c.groups[2].entries[0].descriptions.is_empty());
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): a resref no group holds changes nothing (the loop runs out to 0x006F4610):
+    /// no Updated, no alert, no event.
+    #[test]
+    fn update_codex_entry_0x006f42d0_of_a_missing_resref_does_nothing() {
+        let mut w = world_with_entry();
+        let before = w.journal.codex.clone();
+        assert_eq!(
+            Functions::new(&mut w).update_codex_entry("cod_none", 0, 5, true, true, true),
+            None
+        );
+        assert_eq!(w.journal.codex, before);
+        assert!(codex_events(&w).is_empty());
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): the entry found gets `SetDescription(flag, text, updated)` (0x006F43B4): the
+    /// text at the flag's index, unlocked, Updated when asked.
+    #[test]
+    fn update_codex_entry_0x006f42d0_sets_the_description_at_the_flag() {
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_a", 10);
+        c.update_entry("cod_a", 2, 7, false, false, false);
+        let e = &c.groups[0].entries[0];
+        assert_eq!(e.descriptions, [u32::MAX, u32::MAX, 7]);
+        assert!(!e.locked && !e.updated);
+        c.update_entry("cod_a", 1, 6, true, false, false);
+        assert!(c.groups[0].entries[0].updated);
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): with `updated` the entry's group (+0x8C) and the journal (+0xF8) are Updated
+    /// (0x006F43DC-0x006F43F9); without it neither is (`JZ` at 0x006F43BB); no other group changes.
+    #[test]
+    fn update_codex_entry_0x006f42d0_marks_its_group_and_the_journal_only_with_updated() {
+        let mut c = codex();
+        c.add_codex_entry(2, "cod_a", 10);
+        c.update_entry("cod_a", 0, 5, false, false, false);
+        assert!(!c.groups[1].updated && !c.updated);
+        c.update_entry("cod_a", 1, 6, true, false, false);
+        assert!(c.groups[1].updated && c.updated);
+        assert!(!c.groups[0].updated && !c.groups[2].updated);
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): without `notify` (`JZ` at 0x006F4404) no alert is raised and no event queued.
+    #[test]
+    fn update_codex_entry_0x006f42d0_without_notify_raises_nothing() {
+        let mut w = world_with_entry();
+        let u = Functions::new(&mut w)
+            .update_codex_entry("cod_a", 0, 5, true, false, true)
+            .unwrap();
+        assert_eq!(u.alert, None);
+        assert!(w.journal.codex.pending.is_empty());
+        assert!(codex_events(&w).is_empty());
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): an entry open before the call (Locked read at 0x006F439A, before
+    /// SetDescription) gets the plain alert (`AddCodexAlert(resref, 0)`, 0x006F4510), `uber` or not.
+    #[test]
+    fn update_codex_entry_0x006f42d0_an_open_entry_gets_the_plain_alert() {
+        for uber in [false, true] {
+            let mut w = world_with_entry();
+            let mut f = Functions::new(&mut w);
+            f.update_codex_entry("cod_a", 0, 5, false, false, false);
+            let u = f.update_codex_entry("cod_a", 1, 6, true, true, uber).unwrap();
+            assert!(!u.was_locked);
+            assert_eq!(u.alert, Some(CodexAlert::Entry));
+            assert_eq!(w.journal.codex.pending, [u]);
+        }
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): a locked entry gets the banner (`AddUberCodexAlert`, 0x006F4509) with `uber`,
+    /// the plain alert without (`JZ` at 0x006F44DC); the update carries the resref and the entry's name for the banner.
+    #[test]
+    fn update_codex_entry_0x006f42d0_a_locked_entry_gets_the_banner_only_with_uber() {
+        let mut w = world_with_entry();
+        let u = Functions::new(&mut w)
+            .update_codex_entry("cod_a", 0, 5, true, true, true)
+            .unwrap();
+        assert!(u.was_locked);
+        assert_eq!(u.alert, Some(CodexAlert::Banner));
+        assert_eq!((u.resref.as_str(), u.name), ("cod_a", 10));
+        let mut w = world_with_entry();
+        let u = Functions::new(&mut w)
+            .update_codex_entry("cod_a", 0, 5, true, true, false)
+            .unwrap();
+        assert!(u.was_locked);
+        assert_eq!(u.alert, Some(CodexAlert::Entry));
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): with `notify` one event [`CODEX_UPDATED_EVENT`] (+0x20 = 100, 0x006F45A3) is
+    /// queued to the module from the module (+0x24, `AddEventDeltaTime(0, 0, module, module, 10, event)` 0x006F460B), due now.
+    #[test]
+    fn update_codex_entry_0x006f42d0_queues_the_event_to_the_module_now() {
+        let mut w = world_with_entry();
+        Functions::new(&mut w).update_codex_entry("cod_a", 0, 5, true, true, false);
+        let module = w.module();
+        let events = codex_events(&w);
+        assert_eq!(events.len(), 1);
+        let (to, e) = &events[0];
+        assert_eq!(*to, module);
+        assert_eq!((e.creator, e.target), (module, module));
+        let at = w
+            .pending_events()
+            .into_iter()
+            .find(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT)
+            .unwrap()
+            .1
+            .at;
+        assert_eq!(at, w.now);
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0): the event's string 0 is the resref (0x006F45AD); int 0 is 1 for an entry locked
+    /// before and open now, else 0 (0x006F45B2-0x006F45D2); int 1 the name's string id (0x006F45EA); int 2 the text's (0x006F45FB).
+    #[test]
+    fn update_codex_entry_0x006f42d0_fills_the_event_with_resref_unlock_name_and_text() {
+        let mut w = world_with_entry();
+        let mut f = Functions::new(&mut w);
+        f.update_codex_entry("cod_a", 0, 5, true, true, false);
+        f.update_codex_entry("cod_a", 1, 6, true, true, false);
+        let events = codex_events(&w);
+        assert_eq!(events.len(), 2);
+        let mut ints: Vec<Vec<i32>> = events.iter().map(|(_, e)| e.ints.clone()).collect();
+        ints.sort();
+        assert_eq!(ints, [vec![0, 10, 6], vec![1, 10, 5]]);
+        assert!(events.iter().all(|(_, e)| e.strings == ["cod_a"]));
+    }
+
+    /// `Journal::UpdateCodexEntry` (0x006F42D0) through `Notifications::AddCodexAlert` (0x00629D00): in the loading mode the
+    /// plain alert is dropped and the banner (`AddUberCodexAlert` 0x006290E0) is not; the event is queued either way.
+    #[test]
+    fn update_codex_entry_0x006f42d0_loading_drops_the_plain_alert_but_not_the_banner() {
+        let mut w = world_with_entry();
+        w.interface.game_mode = crate::GameMode::Loading;
+        let mut f = Functions::new(&mut w);
+        f.update_codex_entry("cod_a", 0, 5, true, true, false);
+        assert!(f.world.journal.codex.pending.is_empty());
+        f.update_codex_entry("cod_a", 1, 6, true, true, false);
+        assert!(f.world.journal.codex.pending.is_empty());
+        assert_eq!(codex_events(&w).len(), 2);
+        let mut w = world_with_entry();
+        w.interface.game_mode = crate::GameMode::Loading;
+        let u = Functions::new(&mut w)
+            .update_codex_entry("cod_a", 0, 5, true, true, true)
+            .unwrap();
+        assert_eq!(w.journal.codex.pending, [u]);
+    }
+
     /// `CodexEntry::SetDescription` (0x006F2C50): an index at or past the end grows the list to exactly index + 1 (`JA` at
     /// 0x006F2C85, resize at 0x006F2C8D); the slots below it hold no text.
     #[test]
