@@ -480,6 +480,51 @@ pub fn attach_effect_object<'a>(names: impl IntoIterator<Item = &'a str>) -> Opt
         .position(|name| name.eq_ignore_ascii_case(EFFECT_OBJECT_NODE))
 }
 
+/// How [`attach_to_owner_model`] attaches an effect to the model it chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerAttach<M> {
+    /// At the model's GOB node (its slot 0xDC, [`attach_effect_object`]), the effect marked crust-attached (+0x440 = 1).
+    Crust(M),
+    /// A child of the model (its slot 0xD4) at the model's transform (its slot 0x34 into the effect's slot 0x18).
+    Child(M),
+}
+
+impl<M> OwnerAttach<M> {
+    /// The effect's +0x440, which `DuplicateAttachedEffects` (0x0079EF50) copies by.
+    pub fn crust_attached(&self) -> bool {
+        matches!(self, Self::Crust(_))
+    }
+}
+
+/// `VfxManager::AttachToOwnerModel` (0x0079D690): how an effect is attached to its owner's model, or none where it is not
+/// and its placement fails (`FinishPlacement` 0x0079D9F0 removes it, 0x0079DA6E).
+///
+/// `owner` is the owner's own model (slot 0x10C, CALL 0x0079D6BD) where the owner is a game object the client finds
+/// (`GetObjectById`, tested at 0x0079D6AD), none where it is not. `given` (the crust target's model) replaces it
+/// (0x0079D6C4); with neither there is no model (0x0079D6CC). `has_object` is whether the effect has its graphics object
+/// (0x0079D6E8). A crust row (the vfx cache entry's +0xE, 0x0079D6FB) whose effect object holds a crust map (its slot
+/// 0x80, 0x0079D70C) is attached at the model's GOB; any other at the model itself.
+///
+/// Left: the crust attach's answer is `AttachEffectObject`'s, the constant true (0x00543CA5).
+pub fn attach_to_owner_model<M>(
+    owner: Option<Option<M>>,
+    given: Option<M>,
+    has_object: bool,
+    crust_row: bool,
+    crust_map: bool,
+) -> Option<OwnerAttach<M>> {
+    let own = owner?;
+    let model = given.or(own)?;
+    if !has_object {
+        return None;
+    }
+    Some(if crust_row && crust_map {
+        OwnerAttach::Crust(model)
+    } else {
+        OwnerAttach::Child(model)
+    })
+}
+
 /// `VfxManager::AddEffectToScene` (0x0079D410): the scene a visual effect is added to, or none, where the effect is not
 /// added and its placement fails (`VfxManager::FinishPlacement` 0x0079D9F0 then removes it, 0x0079DA2F).
 ///
@@ -679,6 +724,66 @@ mod tests {
     fn attach_effect_object_takes_the_first_gob_in_the_walk() {
         assert_eq!(attach_effect_object(["root", "GOB", "gob"]), Some(1));
         assert_eq!(attach_effect_object(["gob", "GOB"]), Some(0));
+    }
+
+    /// Fixture: the owner's own model.
+    const OWN_MODEL: u32 = 1;
+    /// Fixture: the crust target's model the caller gives.
+    const TARGET_MODEL: u32 = 2;
+
+    /// `AttachToOwnerModel` (0x0079D690): an owner the client does not find (0x0079D6AD), one with no model and none
+    /// given (0x0079D6CC), or an effect with no graphics object (0x0079D6E8) is not attached, and its placement fails.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_fails_without_an_owner_a_model_or_an_object() {
+        for crust in [false, true] {
+            assert_eq!(attach_to_owner_model(None, None, true, crust, crust), None);
+            assert_eq!(
+                attach_to_owner_model(None, Some(TARGET_MODEL), true, crust, crust),
+                None
+            );
+            assert_eq!(attach_to_owner_model::<u32>(Some(None), None, true, crust, crust), None);
+            assert_eq!(
+                attach_to_owner_model(Some(Some(OWN_MODEL)), None, false, crust, crust),
+                None
+            );
+        }
+    }
+
+    /// 0x0079D6C4: the model the caller gives replaces the owner's own, and stands in for an owner with none.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_takes_the_given_model_over_the_owners() {
+        assert_eq!(
+            attach_to_owner_model(Some(Some(OWN_MODEL)), Some(TARGET_MODEL), true, false, false),
+            Some(OwnerAttach::Child(TARGET_MODEL))
+        );
+        assert_eq!(
+            attach_to_owner_model(Some(None), Some(TARGET_MODEL), true, true, true),
+            Some(OwnerAttach::Crust(TARGET_MODEL))
+        );
+        assert_eq!(
+            attach_to_owner_model(Some(Some(OWN_MODEL)), None, true, false, false),
+            Some(OwnerAttach::Child(OWN_MODEL))
+        );
+    }
+
+    /// 0x0079D70E-0x0079D726: a crust row whose effect holds a crust map is attached at the model's GOB (slot 0xDC) and
+    /// marked crust-attached (+0x440 = 1), the mark `DuplicateAttachedEffects` (0x0079EF50) copies by.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_a_crust_row_with_a_crust_map_is_crust_attached() {
+        let a = attach_to_owner_model(Some(Some(OWN_MODEL)), None, true, true, true);
+        assert_eq!(a, Some(OwnerAttach::Crust(OWN_MODEL)));
+        assert!(a.unwrap().crust_attached());
+    }
+
+    /// 0x0079D736-0x0079D75B: a row that is no crust, or a crust row whose effect has no crust map, is made a child of the
+    /// model at its transform (slots 0xD4, 0x34, 0x18), not marked crust-attached, and the attach succeeds.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_any_other_is_a_child_of_the_model() {
+        for (crust_row, crust_map) in [(false, false), (false, true), (true, false)] {
+            let a = attach_to_owner_model(Some(Some(OWN_MODEL)), None, true, crust_row, crust_map);
+            assert_eq!(a, Some(OwnerAttach::Child(OWN_MODEL)), "{crust_row} {crust_map}");
+            assert!(!a.unwrap().crust_attached());
+        }
     }
 
     /// 0x0055E302 and 0x0054D898: with no node named GOB there is no node, and the effect object is attached to nothing.
