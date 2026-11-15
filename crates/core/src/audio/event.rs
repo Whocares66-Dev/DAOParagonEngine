@@ -352,7 +352,7 @@ mod tests {
             Some(MusicOrder {
                 track: "stinger".into(),
                 return_to_main: true,
-                delay: 500.0 * 0.001_f32
+                delay: 500.0 * crate::audio::MS_TO_SECONDS
             })
         );
         assert_eq!(start_track(["#music:"].into_iter()), None);
@@ -373,7 +373,7 @@ mod tests {
         let order = start_track(["#music:first,0,250", "#music:second,1"].into_iter()).unwrap();
         assert_eq!(
             (order.track.as_str(), order.return_to_main, order.delay),
-            ("second", true, 250.0 * 0.001_f32)
+            ("second", true, 250.0 * crate::audio::MS_TO_SECONDS)
         );
         assert_eq!(start_track(["#music:first,1", "#music:"].into_iter()), None);
     }
