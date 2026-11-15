@@ -911,8 +911,8 @@ const TRAINING_MOVE: i32 = 0x431;
 /// creatures whose effects disable neither their movement nor their input; with none, nothing
 /// more. Else the controlled creature to `point`, and each other mover to its walking slot about
 /// it (`slot_of` from the controlled creature; the party's sides), turned the way from the
-/// controlled creature to it; all player's orders (flag 6), run as `run` (the party's run/walk
-/// toggle, +0x4A8) says. Each other mover's start is put off min(slot + 1, movers) x 300 ms, each
+/// controlled creature to it; all player's orders (flag 6), run as `run` says: 1 from the
+/// steering, its one caller in the exe (`00764122 PUSH 0x1`), not the party's run/walk toggle (+0x4A8). Each other mover's start is put off min(slot + 1, movers) x 300 ms, each
 /// 300 ms more where the controlled creature is farther from the point than the last mover, a fifth of
 /// that while the controlled creature's combat state is 1. A point behind the controlled creature
 /// swaps the sides.
