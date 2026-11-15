@@ -5420,6 +5420,84 @@ mod tests {
         assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
     }
 
+    fn three_presets() -> ReverbGroups {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        g
+    }
+
+    /// `SetEventReverbInstance` 0x005BE6A0: a negative instance mutes the event on every instance (0x005BE6C3, flags 0xF7,
+    /// Room -10000) and skips the send (JL at 0x005BE6EA). The dry byte's -1 (0x005C1B86) does it even for an event whose
+    /// own preset a group holds.
+    #[test]
+    fn set_event_reverb_instance_negative_mutes_every_instance() {
+        let g = three_presets();
+        assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
+        assert_eq!(reverb_send("amb/x", "b", true, &g), ReverbSend::Dry);
+    }
+
+    /// An instance of 0 to 2 is sent to alone (Room 0 with flag 0x10 << instance, 0x005BE6F8..0x005BE706): the group
+    /// holding the event's preset, less one (0x005C1B7A).
+    #[test]
+    fn set_event_reverb_instance_sends_to_the_one_instance_of_the_presets_group() {
+        let g = three_presets();
+        assert_eq!(reverb_send("amb/x", "a", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("amb/x", "b", false, &g), ReverbSend::Instance(1));
+        assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
+    }
+
+    /// No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1 holds.
+    #[test]
+    fn set_event_reverb_instance_without_a_preset_sends_to_instance_nought() {
+        let g = three_presets();
+        assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
+        assert_eq!(
+            reverb_send("amb/x", "", false, &ReverbGroups::default()),
+            ReverbSend::Instance(0)
+        );
+    }
+
+    /// A preset no group holds: the search answers false (JZ at 0x005C1B74) and the group stays 1, instance 0. The name is
+    /// compared exactly, so another case is not found.
+    #[test]
+    fn set_event_reverb_instance_with_a_preset_no_group_holds_sends_to_instance_nought() {
+        let g = three_presets();
+        assert_eq!(reverb_send("amb/x", "nowhere", false, &g), ReverbSend::Instance(0));
+        assert_eq!(reverb_send("amb/x", "C", false, &g), ReverbSend::Instance(0));
+    }
+
+    /// The music themes pass -1 (0x005C303C, 0x005C4F76, 0x005C4FC0), and so does an event of a `gui`, `music` or `master`
+    /// group through the dry byte (+0xCC): dry, whatever their preset.
+    #[test]
+    fn set_event_reverb_instance_music_and_dry_groups_are_dry() {
+        let g = three_presets();
+        assert_eq!(
+            reverb_send("x/theme/y", "c", reverb_dry("x/theme/y", true), &g),
+            ReverbSend::Dry
+        );
+        for path in ["glo_gui/gui/click", "x/music/theme", "x/master/y"] {
+            assert_eq!(
+                reverb_send(path, "c", reverb_dry(path, false), &g),
+                ReverbSend::Dry,
+                "{path}"
+            );
+        }
+        assert_eq!(
+            reverb_send("x/amb/y", "c", reverb_dry("x/amb/y", false), &g),
+            ReverbSend::Instance(2)
+        );
+    }
+
+    /// `FindReverbChannelGroupIndex` (0x005C18C0) takes the first group holding the name: a preset on groups 2 and 3 sends to
+    /// instance 1 only.
+    #[test]
+    fn set_event_reverb_instance_takes_the_first_group_holding_the_preset() {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_channel_group_preset(2, "same", 0.0);
+        g.set_reverb_channel_group_preset(3, "same", 0.0);
+        assert_eq!(reverb_send("amb/x", "same", false, &g), ReverbSend::Instance(1));
+    }
+
     fn limited(x: f32, playing: bool) -> LimitedVoice {
         LimitedVoice {
             at: Vec3::new(x, 0.0, 0.0),
