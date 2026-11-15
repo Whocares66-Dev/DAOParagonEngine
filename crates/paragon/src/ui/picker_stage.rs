@@ -931,7 +931,10 @@ fn camera(
         let d = if aspect >= WIDE { DISTANCE_WIDE } else { DISTANCE };
         let eye = p + f * d + Vec3::new(f.y, -f.x, 0.0) * -0.5 + Vec3::new(0.0, 0.0, 2.5);
         let target = p + Vec3::new(0.0, 0.0, 0.75);
-        let look = (target - eye).core();
+        // `SetStageCamera` (0x007672C0): the behaviours cleared first (`ClearBehaviours`, so a pan asked for before the
+        // stage stood is gone), the place at once, then the turn from the unit look (`Vector3::Normalized` 0x00451A30).
+        let look = (target - eye).core().normalized();
+        rig.release_all_behaviours();
         rig.set_position([eye.x, eye.y, eye.z, 0.0], 0.0, 0);
         rig.set_orientation(
             paragon_core::math::Quat::from_yaw_pitch_roll(look.to_angle(), look.elevation(), 0.0),

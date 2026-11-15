@@ -33,6 +33,10 @@ pub const PICKER_PAN_EASE: u32 = 3;
 /// where the camera goes, over [`PICKER_PAN_SECONDS`] by ease [`PICKER_PAN_EASE`] (`CameraRig::SetPosition` 0x006C45F0). The
 /// target is taken from the place now, so a pan under way is replaced by one from where it has come to. Always handled
 /// (`MOV AL, 0x1` at 0x007659D5).
+///
+/// Left: the target's fourth lane. The exe's `SUBPS` (0x007659C7) takes the fourth float of `GetXAxis`'s buffer from it, a
+/// stack slot that function never writes (it stores three floats); the place's own fourth lane is kept here. Nothing reads
+/// it: `SetPosition`'s distance and the camera use x, y and z.
 pub fn handle_message_pan_camera_left_message(rig: &mut Rig) -> bool {
     let right = rig.orientation.x_axis();
     let [x, y, z, w] = rig.place;

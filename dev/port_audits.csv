@@ -1751,6 +1751,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A90D0,CCCreature::HasLootableItems,changed,False,,b5-1114-163709-32464,0.64,1.6
 0x006A9140,CCCreature::GetDeathblowAttackAnimationId,changed,False,True,b5-1114-091713-38240,0.86,3.0
 0x006A91E0,CCCreature::ForScript_SpawnBodyBag,changed,True,False,b4-1114-114510-26000,2.5,5.3
+0x006A9390,CCCreature::ForScript_InteractWithObject,changed,False,,b4-1115-143156-7880,0.46,1.6
 0x006A93F0,CCCreature::HandleEmptiedBodyBag,changed,True,,b9-1115-023114-46700,1.24,3.5
 0x006A9430,CCCreature::StopMovement,changed,False,,b2-1114-122057-26884,0.75,1.9
 0x006A9480,CCCreature::UpdateMapIconPosition,changed,True,,b9-1114-210631-44076,1.98,4.7
@@ -1823,6 +1824,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B3070,CCCreature::ReattachAreasOfEffect,same,False,,by-hand-1114,0.0,0.0
 0x006B3240,CCCreature::AddPerceived,same,False,,by-hand-1114,0.0,0.0
 0x006B32A0,CCCreature::TriggerPerception,changed,False,,b4-1114-220239-44076,0.64,1.3
+0x006B3330,ScriptBackend::ForScript_GetPerceivedCreatureList,changed,False,,b1-1115-143652-7880,0.46,0.9
 0x006B3410,CCCreature::TakeItemsByTag,changed,False,,b3-1114-215400-44076,0.56,1.6
 0x006B3540,CCCreature::ForScript_RemoveItemProperty,changed,True,,b10-1114-214020-44076,1.98,4.5
 0x006B3620,CCCreature::SEffectsHolder_OnDeath,changed,True,,b6-1114-171342-32464,2.74,5.2
@@ -2025,6 +2027,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00702EF0,ScriptBackend::ForScript_GetLocalString,changed,False,,b8-1115-054702-49640,1.89,3.0
 0x00702FE0,ScriptBackend::ForScript_GetLocalLocation,changed,False,,b12-1115-130655-39804,0.71,1.1
 0x007030A0,ScriptBackend::ForScript_GetLocalPlayer,changed,False,,b12-1115-130655-39804,0.52,0.5
+0x00703170,ScriptBackend::ForScript_GetLocalCommand,changed,False,,b4-1115-143156-7880,0.56,1.1
 0x00703370,ScriptBackend::ForScript_GetLocalResource,changed,False,,b12-1115-130655-39804,0.6,0.7
 0x00703DB0,ScriptBackend::ForScript_SetLocalInt,changed,False,,b9-1115-131404-39804,0.91,1.4
 0x00703E70,ScriptBackend::ForScript_SetLocalObject,changed,False,,b7-1115-004551-44076,0.65,2.3
@@ -2034,6 +2037,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00704200,ScriptBackend::ForScript_SetLocalResource,changed,False,,b1-1115-135339-7880,0.84,1.0
 0x00704240,ScriptVariableTable::ReadFromGff3,changed,True,,b10-1115-080655-49640,7.66,9.7
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
+0x00707040,CCArea::ActivateSavingPrevious,changed,True,,b9-1115-141813-7880,3.1,5.1
 0x007072E0,SharedCharacterStage::SharedCharacterStage,changed,False,True,b3-1112-232147-10424,1.45,4.3
 0x00707CB0,GUI::GUIJournal::Close,changed,False,True,b2-1112-204701-10424,1.0,4.0
 0x00707DB0,GUI::GUIJournal::GoToQuest,changed,False,True,b2-1112-204701-10424,0.6,1.9
@@ -2161,6 +2165,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0071D920,CCCreatureStats::GetAbilityList,changed,False,,b8-1115-013117-44076,0.84,1.9
 0x0071DA90,ScriptBackend::ForScript_Engine_SetModalAbilityGUI,changed,False,,b9-1115-102019-49640,0.82,2.2
 0x0071DCE0,CCCreatureStats::SetCooldown,changed,False,,b5-1114-135013-29620,0.45,0.9
+0x0071DD10,ScriptBackend::ForScript_GetConditionedAbilities,changed,False,,b1-1115-143652-7880,0.48,0.8
 0x0071DEE0,CCCreatureStats::CheckModalAbilities,changed,False,,b7-1114-174338-32464,0.88,2.7
 0x0071E0D0,CCCreatureStats::RemoveQueuedAbilityCommands,changed,False,,b5-1114-141621-32464,1.14,1.9
 0x0071E300,CCCreatureStats::RefreshCreatureAttributes,changed,True,,b5-1114-222912-44076,3.84,6.6
@@ -2268,6 +2273,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00740790,Inventory::Load,changed,True,,b11-1114-214819-44076,2.16,4.2
 0x007408B0,Inventory::LearnRecipe,same,False,,by-hand-1114,0.0,0.0
 0x00740950,Inventory::Add,changed,False,,b5-1114-235855-44076,0.46,1.4
+0x00740CC0,ScriptBackend::ForScript_GetThreatEnemy,changed,False,,b1-1115-143652-7880,0.5,0.8
+0x00740D10,ScriptBackend::ForScript_GetThreatValueByIndex,changed,False,,b1-1115-143652-7880,0.48,0.7
+0x00740FA0,ScriptBackend::ForScript_GetThreatValueByObjectID,changed,True,,b1-1115-143652-7880,1.41,1.9
 0x00741730,ThreatTable::GetLastEntry,changed,True,True,b3-1114-091713-38240,0.72,10.5
 0x00741A60,ThreatTable::Sort,changed,False,True,b3-1114-091713-38240,0.83,4.0
 0x00741AC0,ThreatTable::UpdateAndSort,changed,True,,b3-1114-143547-32464,1.79,4.3
@@ -2564,8 +2572,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007651F0,IconFloaty::SetIcon,changed,True,True,b5-1113-135420-18144,0.47,3.4
 0x00765210,OffscreenIndicatorFloaty::Update,changed,True,False,b5-1113-135420-18144,4.13,13.6
 0x00765400,PartyPickerEntry::EndEffect,failed,True,False,b4-1113-091419-17176,5.39,17.7
+0x00765470,PartyPickerEntry::SetTint,changed,True,,b9-1115-141813-7880,2.27,4.9
+0x00765830,PartyPickerEntry::RefreshTint,changed,True,,b9-1115-141813-7880,1.12,2.9
 0x00765880,PartyPickerEntry::Update,changed,False,True,b3-1113-120723-18144,1.17,4.6
+0x00765950,PartyPickerEntry::RefreshTint,same,False,,b9-1115-141813-7880,0.29,0.9
 0x00765960,GameModePartyPicker::HandleMessage_ExitPartyPickerMessage,changed,True,,b1-1115-140639-7880,0.98,2.2
+0x00765990,GameModePartyPicker::HandleMessage_PanCameraLeftMessage,changed,True,,b9-1115-141813-7880,2.68,5.1
 0x00766040,GameModePartyPicker::SelectEntry,changed,True,,b8-1115-114251-49640,3.4,6.2
 0x007661B0,GameModePartyPicker::DeselectEntry,changed,False,,b8-1115-114251-49640,4.02,1.7
 0x00766C10,GameModePartyPicker::ApplyPartyChanges,changed,False,,b8-1115-114251-49640,3.79,3.1
@@ -3159,6 +3171,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A2CD70,CRules::GetGlobalFloat,changed,False,True,b3-1114-100225-26000,0.8,1.7
 0x00A2D010,ScriptArray::ElementType,changed,True,,b9-1115-102019-49640,1.0,2.1
 0x00A2D1B0,CVirtualMachine::GetReturnInteger,changed,False,,b10-1115-090020-49640,1.97,1.6
+0x00A2D920,CVirtualMachine::StackPushEngineStructure,changed,False,,b4-1115-143156-7880,0.43,0.9
 0x00A2DE20,CVirtualMachine::PushScript,changed,False,,b10-1115-090020-49640,0.41,1.8
 0x00A2EC20,CVirtualMachineStack::WriteArrayElement,changed,False,,b10-1115-090020-49640,0.52,1.9
 0x00A2F4C0,CVirtualMachine::StackPopString,changed,False,True,b2-1112-143457-41864,0.7,2.6
