@@ -4016,6 +4016,17 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(8)]), [I(0)]);
     }
 
+    /// A creature whose modal list does not hold the ability answers 0 (`VectorContains` 0x008663A0 at 0x0066DDFC answering
+    /// 0), with other abilities in the list or with none.
+    #[test]
+    fn is_modal_ability_active_is_0_for_an_ability_not_in_the_list() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(0)]);
+        w.get_mut(c).unwrap().creature.modal = vec![7, 10];
+        assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(9)]), [I(0)]);
+    }
+
     /// The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x0066DDD5): an object not a creature answers 0
     /// (`JZ` at 0x0066DDDC) whatever its list holds.
     #[test]
