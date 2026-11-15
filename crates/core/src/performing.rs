@@ -448,7 +448,7 @@ pub const FINISHED_WEIGHT: f32 = 0.0;
 ///   0x00694ECB, which is `AnimBase::StopAnimation` 0x00A606B0 of the row's name): the caller's, on its player;
 /// - the event is handled: the answer is always true (`MOV AL, 1` at 0x00694ECE), whatever the two calls answered.
 ///
-/// Nothing is played after it: the row's TransitionTo is not read and the next animation (+0x140) not taken up.
+/// Nothing is played after it: the function makes those two calls on the base and returns, with no play among them.
 ///
 /// Left: both calls find the clip by the row's name (`GdaTables::GetAnimName` 0x005CB720) and do nothing for row 0 or a row
 /// with no name (0x00A5C84F, 0x00A5D2EF); Done sends only a row whose clip its tree flags here, so a row with a clip, which
