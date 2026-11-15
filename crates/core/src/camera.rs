@@ -22,9 +22,8 @@ use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
 pub const CLOSE_RADIUS: f32 = 3.0;
 pub const FAR_RADIUS: f32 = 20.0;
-pub const CLOSE_FROM: f32 = 0.75;
 /// `CameraControllerExplore::s_closeViewZoom` (0x00C0DFFC): the eased zoom (-1 to 1) under which the view is the tactical one
-/// (`UpdateViewSwitch` 0x0076FBF0), which is [`CLOSE_FROM`] on the scene's 0 to 1.
+/// (`UpdateViewSwitch` 0x0076FBF0), which is 0.75 on the scene's 0 to 1.
 pub const CLOSE_VIEW_ZOOM: f32 = 0.5;
 /// `CameraControllerExplore::s_tacticalPitchDegrees` (0x00C0E014): the tactical view's pitch, degrees from straight above.
 pub const TACTICAL_PITCH: f32 = 45.0;
@@ -73,6 +72,9 @@ const WIDE_SCALE: f32 = 10.0;
 const TACTICAL_RAY_MASK: u32 = 0x20;
 /// The seconds the close view's resume pitch eases over (`UpdatePitch` 0x0076F1B0, 0.1 at 0x00C0E01C).
 const CLOSE_PITCH_EASE: f32 = 0.1;
+/// `UpdatePitch`'s smallness (the float 1e-6 at 0x00B1D930, tested at 0x0076F2E6): a close pitch nearer its goal than this,
+/// degrees, is put at the goal with no ease.
+const CLOSE_PITCH_EPSILON: f32 = 1e-6;
 /// The tactical pan's clearance sphere (`CameraRig::IsSphereClear` 0x006C28B0, not the wide one), metres.
 pub const CLEAR_RADIUS: f32 = 0.25;
 const PULL_IN: f32 = 15.0;
@@ -987,6 +989,11 @@ impl Camera {
     /// eases there toward 85, or toward 45 while the tactical view is blocked (+0x9E), over 0.1 s; that pitch is what the
     /// close view goes on from. In the band with a kept pitch the mouse's pitch lock is let go (+0x5C). `was` is the eased zoom as the controller saw it, before this frame's ease: the view flag and so the lock are from it,
     /// while the orbit blends after the ease, so the frame that crosses into the close view still blends, to 75 at s = 0.75.
+    ///
+    /// Not here: the close view's write of the rig's pitch limits (0x0076F1D7), which [`Camera::orbit_frame`] clamps by
+    /// from [`PITCH_MIN`] and [`PITCH_MAX`] itself; the ease time's floor of 1e-6 (0x0076F2B7), under the constant 0.1
+    /// that nothing writes; the 65505 that marks no kept pitch (0x0076F214), the `None` of [`Camera::pitch_kept`]; and
+    /// the copies `SetPitch` and 0x0076F351 make for the orbit's behaviour, which reads the camera's own fields here.
     pub fn update_pitch(&mut self, was: f32, dt: f32) {
         if was >= CLOSE_VIEW_ZOOM {
             return;
@@ -1003,7 +1010,7 @@ impl Camera {
             None => {
                 let goal = if self.view_blocked { TACTICAL_PITCH } else { RESET_PITCH };
                 let gap = (goal - self.close_pitch).abs();
-                self.close_pitch = if gap >= 1e-6 {
+                self.close_pitch = if gap >= CLOSE_PITCH_EPSILON {
                     self.close_pitch + (gap / CLOSE_PITCH_EASE * dt).min(gap) * (goal - self.close_pitch).signum()
                 } else {
                     goal
