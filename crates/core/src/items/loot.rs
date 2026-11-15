@@ -902,6 +902,24 @@ mod tests {
         s.with(|f| fill_body_bag(f, corpse));
     }
 
+    /// `CCCreature::MoveLootToBag` (0x006B9620) lowers a positive purse by its whole count (`Money::Subtract` 0x007CA020)
+    /// once the copper item is in the bag: the creature's purse ends at 0, its change byte set (0x007CA04C).
+    #[test]
+    fn money_subtract_0x007ca020_empties_the_purse_moved_into_a_body_bag() {
+        let mut s = scene();
+        let bag = s.chest;
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        s.world.set_money(corpse, 250);
+        assert!(crate::take_money_changed(&mut s.world, corpse));
+        s.with(|f| fill_body_bag(f, bag));
+        assert_eq!(s.world.money(corpse), 0);
+        assert!(crate::take_money_changed(&mut s.world, corpse));
+        let copper = *s.world.get(bag).unwrap().inventory.last().unwrap();
+        assert_eq!(s.stack(copper), 250);
+    }
+
     #[test]
     fn a_corpse_has_a_lootable_body_bag_while_it_or_its_bag_holds_something() {
         // #238: a click on a dead darkspawn opens its bag (0x006AB100, 0x0070CAD0, 0x00712830).
