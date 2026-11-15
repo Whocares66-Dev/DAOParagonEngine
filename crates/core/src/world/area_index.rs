@@ -1372,6 +1372,52 @@ mod tests {
         assert_eq!(ids.take(None, |_| false), Some(3));
         assert_eq!(ids.write_to_save()[1], (0, 3));
     }
+
+    /// `IdPool::DefineSaveStruct` (0x004D64C0): a saved pool entry is two fields and no more, declared pool number first
+    /// (0x4075, `AddField` at 0x004D6522) and cursor second (0x4076, `AddField` at 0x004D6539). The pool's range is not in
+    /// it: pools of different ranges write entries of the same shape, told apart only by number and cursor.
+    #[test]
+    fn id_pool_define_save_struct_0x004d64c0_an_entry_is_the_pool_number_then_the_cursor() {
+        let cursors = [700, 0x4000_0050, 0x8000_0009];
+        let written = ids_with_cursors(cursors).write_to_save();
+        for (entry, saved) in written.into_iter().enumerate() {
+            let (number, cursor): (u32, u32) = saved;
+            assert_eq!(
+                number, SAVE_POOL_ORDER[entry],
+                "entry {entry}: the first field is the pool number"
+            );
+            assert_eq!(
+                cursor, cursors[number as usize],
+                "entry {entry}: the second field is the cursor"
+            );
+        }
+        // The two fields are all a pool needs back: read in that order, they restore every cursor.
+        let mut back = WorldIds::default();
+        for (number, cursor) in written {
+            back.load(number, cursor);
+        }
+        assert_eq!(back.cursors(), cursors);
+    }
+
+    /// `IdPool::DefineSaveStruct` (0x004D64C0): both fields are type 4, a 4-byte unsigned (`MOV dword ptr [EAX], 0x4` at
+    /// 0x004D651C and 0x004D6533), so a cursor above the signed range goes through the save whole, up to the last id the
+    /// third pool can hold a cursor at (one below its limit 0xFFFFFFFE, `IdPool::Load` 0x004D5CD0).
+    #[test]
+    fn id_pool_define_save_struct_0x004d64c0_both_fields_are_whole_unsigned_32_bit() {
+        let top = 0xFFFF_FFFD_u32;
+        let ids = ids_with_cursors([0x3FFF_FFFE, 0x7FFF_FFFE, top]);
+        let written = ids.write_to_save();
+        assert_eq!(written, [(1, 0x7FFF_FFFE), (0, 0x3FFF_FFFE), (2, top)]);
+        assert!(
+            written[2].1 > i32::MAX as u32,
+            "the cursor is unsigned, not a negative number"
+        );
+        let mut back = WorldIds::default();
+        for (number, cursor) in written {
+            back.load(number, cursor);
+        }
+        assert_eq!(back.cursors(), [0x3FFF_FFFE, 0x7FFF_FFFE, top]);
+    }
 }
 
 /// Contracts of an area's creatures as a saved game brings them back (`CCArea::ReadFromSave` 0x006882C0), through core's
