@@ -4707,6 +4707,68 @@ mod tests {
         assert!(!lock(-0.5, Some(1.0), true));
     }
 
+    /// `GetViewBlend(true)` (0x0076EAB0): 0 at and above `CLOSE_VIEW_ZOOM` (0x0076EB3B), and below it
+    /// 1 - |z + 1| / |-1 - 0.5| (0x0076EB40-0x0076EB86): linear from 0 at 0.5 to 1 at the tactical view.
+    #[test]
+    fn get_view_blend_0x0076eab0_rises_from_the_close_view_to_the_tactical_one() {
+        let blend = |zoom: f32| {
+            Camera {
+                zoom,
+                setting: zoom,
+                ..Camera::default()
+            }
+            .toward_tactical()
+        };
+        for z in [1.0, 0.8, CLOSE_VIEW_ZOOM] {
+            assert_eq!(blend(z), 0.0, "z {z}");
+        }
+        for (z, want) in [(-1.0, 1.0), (-0.25, 0.5), (0.2, 0.2), (0.4999, 0.0)] {
+            assert!((blend(z) - want).abs() < 1e-3, "z {z}: {}", blend(z));
+        }
+    }
+
+    /// `GetViewBlend` (0x0076EAB0) reads the eased zoom (`Zoom` 0x007EE7E0 at 0x0076EABC), not the setting (+0x48): the
+    /// setting at the tactical view leaves the blend at 0 while the eased zoom is still close.
+    #[test]
+    fn get_view_blend_0x0076eab0_reads_the_eased_zoom_not_the_setting() {
+        let waiting = Camera {
+            zoom: 0.9,
+            setting: -1.0,
+            ..Camera::default()
+        };
+        assert_eq!(waiting.toward_tactical(), 0.0);
+        let following = Camera {
+            zoom: -1.0,
+            setting: 0.9,
+            ..Camera::default()
+        };
+        assert!((following.toward_tactical() - 1.0).abs() < 1e-6);
+    }
+
+    /// `GetViewBlend(true)` (0x0076EAB0) is the one blend its callers share: `GetPivotOffset` (0x0076F6B0) moves the pivot's
+    /// height toward `TACTICAL_HEIGHT` by it, and `UpdatePitch` (0x0076F22C) the kept pitch toward `TACTICAL_PITCH`.
+    #[test]
+    fn get_view_blend_0x0076eab0_is_the_pivots_and_the_kept_pitchs_blend() {
+        let mut cam = Camera {
+            zoom: -0.25,
+            setting: -0.25,
+            height: 1.0,
+            height_ramp: None,
+            pitch_kept: Some(60.0),
+            ..Camera::default()
+        };
+        let t = cam.toward_tactical();
+        assert!((t - 0.5).abs() < 1e-6);
+        assert!((cam.get_pivot_offset() - (1.0 + (TACTICAL_HEIGHT - 1.0) * t)).abs() < 1e-5);
+        cam.update_pitch(-0.25, 0.0);
+        let want = (1.0 - t) * 60.0 + TACTICAL_PITCH * t;
+        assert!(
+            (cam.pitch.to_degrees() - want).abs() < 1e-3,
+            "{}",
+            cam.pitch.to_degrees()
+        );
+    }
+
     /// `SetPitchLockForView` (0x0076EA90): each switch (0x0076FCB5) writes the lock from the flag just set through the
     /// table 0x00B1D928 = {0, 1}, whatever the lock was: the tactical view locks the mouse's pitch and the close view frees
     /// it, on the very frame the eased zoom crosses `CLOSE_VIEW_ZOOM` either way.
