@@ -1702,6 +1702,76 @@ mod tests {
         assert_eq!(read_after_set(0), [Value::String(Arc::from(""))]);
     }
 
+    /// SETEVENTSTRING 0x00650BC0 writes the string list alone: the pushed event keeps the kind, creator, target and the
+    /// other lists (SetString 0x00A5BA10 touches +0x14 only).
+    #[test]
+    fn set_event_string_0x00650bc0_touches_only_the_string_list() {
+        let mut start = with_strings(&["a"]);
+        start.ints = vec![1, 2];
+        start.floats = vec![0.5];
+        start.objects = vec![9];
+        start.creator = 7;
+        start.target = 8;
+        let e = set_event_string(start.clone(), 2, "c");
+        assert_eq!(e.strings, ["a", "", "c"]);
+        assert_eq!(e.kind, start.kind);
+        assert_eq!(e.creator, start.creator);
+        assert_eq!(e.target, start.target);
+        assert_eq!(e.ints, start.ints);
+        assert_eq!(e.floats, start.floats);
+        assert_eq!(e.objects, start.objects);
+    }
+
+    /// `ScriptCommand::SETEVENTSTRING` (0x00650BC0) run with these cells, the first on top.
+    fn set_event_string_cells(world: &mut World, cells: &[Value]) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_EVENT_STRING,
+            args: 3,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// SETEVENTSTRING 0x00650BC0 pops the event (0x00650C0C), the index (0x00650C3B), then the string (0x00650C4F): a
+    /// cell of the wrong type in any of the three fails the command (-639, 0x00650C26).
+    #[test]
+    fn set_event_string_0x00650bc0_a_failed_pop_fails_the_command() {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(with_strings(&["a"])));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        let v = Value::String(Arc::from("v"));
+        assert!(set_event_string_cells(&mut world, &[e.clone(), Value::Int(0), v.clone()]).is_ok());
+        assert!(set_event_string_cells(&mut world, &[Value::Int(0), Value::Int(0), v.clone()]).is_err());
+        assert!(set_event_string_cells(&mut world, &[e.clone(), Value::Float(0.0), v]).is_err());
+        assert!(set_event_string_cells(&mut world, &[e, Value::Int(0), Value::Int(7)]).is_err());
+    }
+
+    /// SETEVENTSTRING 0x00650BC0 writes its popped copy and pushes that (0x00650C78): the event the script passed in
+    /// keeps its strings, and the pushed one is a different event.
+    #[test]
+    fn set_event_string_0x00650bc0_leaves_the_event_passed_in() {
+        let mut world = World::default();
+        let id = world.keep(EngineData::Event(with_strings(&["a", "b"])));
+        let e = Value::Engine(Engine { kind: EVENT, id });
+        let stack = set_event_string_cells(&mut world, &[e, Value::Int(0), Value::String(Arc::from("z"))]).unwrap();
+        let [Value::Engine(Engine { kind, id: pushed })] = stack.as_slice() else {
+            panic!("one event pushed: {stack:?}");
+        };
+        assert_eq!(*kind, EVENT);
+        match world.engine(id) {
+            Some(EngineData::Event(old)) => assert_eq!(old.strings, ["a", "b"]),
+            other => panic!("no event: {other:?}"),
+        }
+        match world.engine(*pushed) {
+            Some(EngineData::Event(new)) => assert_eq!(new.strings, ["z", "b"]),
+            other => panic!("no event: {other:?}"),
+        }
+    }
+
     #[test]
     fn a_wrong_argument_count_is_an_error() {
         let mut world = World::default();
