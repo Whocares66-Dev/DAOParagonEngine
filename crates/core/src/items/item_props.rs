@@ -1406,6 +1406,35 @@ mod tests {
         assert_eq!(power_of(&mut f, hero, 13, 1), 0);
     }
 
+    /// GETITEMPROPERTYPOWER 0x00665570 pops the object (0x0066558E), then the id (0x006655AD), then the flag
+    /// (0x006655C0): an id of 13 below a flag of 0 is read as the id, not the flag, and nothing is left on the stack.
+    #[test]
+    fn getitempropertypower_0x00665570_pops_object_then_id_then_flag() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2), (1, 50)]);
+        rune(&mut w, item, &[(13, 4)]);
+        let mut f = Functions::new(&mut w);
+        let mut m = Machine::default();
+        m.push(Value::Int(0));
+        m.push(Value::Int(13));
+        m.push(Value::Object(item));
+        f.item_property_function(&mut m, GET_ITEM_PROPERTY_POWER).unwrap();
+        assert_eq!(m.pop_int().unwrap(), 2);
+        assert!(m.pop().is_err());
+    }
+
+    /// GETITEMPROPERTYPOWER 0x00665570: an id the item and its runes have no entry for pushes 0 (the default stored at
+    /// 0x006655D4, the sum adding nothing).
+    #[test]
+    fn getitempropertypower_0x00665570_an_id_not_held_pushes_zero() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2)]);
+        rune(&mut w, item, &[(12, 4)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(power_of(&mut f, item, 7, 0), 0);
+        assert_eq!(power_of(&mut f, item, 7, 1), 0);
+    }
+
     /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
     /// 0x006742C3), and pushes an int array of the ids.
     fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
