@@ -699,6 +699,128 @@ mod tests {
         }]);
         assert_eq!(vis.rooms_seen(&[3], &[]), Some(vec![3]));
     }
+
+    /// 0x0068871D/0x00688724: an area with no rooms (`GetRoomCount` 0x0067B4B0 of 0) is left as it is: no state, no seen
+    /// list, and +0x608 stays set.
+    #[test]
+    fn rooms_seen_0x006886f0_an_area_with_no_rooms_is_left_alone() {
+        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::new(), HashMap::new(), vec![]);
+        assert!(vis.dirty);
+        assert_eq!(vis.rooms_seen(&[1], &[]), None);
+        assert!(vis.dirty, "+0x608 is cleared only past the room count's test");
+        assert!(vis.state.is_empty());
+        assert!(vis.seen_list.is_empty());
+    }
+
+    /// 0x0068873D: a run clears +0x608, so the same party in the same rooms does not run it again.
+    #[test]
+    fn rooms_seen_0x006886f0_a_run_clears_the_changed_flag() {
+        let mut vis = RoomVisibility::for_level("lvl".into(), HashMap::from([(1, vec![])]), HashMap::new(), vec![]);
+        vis.last_party = vec![1];
+        assert!(vis.dirty);
+        assert_eq!(
+            vis.rooms_seen(&[1], &[]),
+            Some(vec![1]),
+            "+0x608 set: it runs for the same party"
+        );
+        assert!(!vis.dirty);
+        assert_eq!(vis.rooms_seen(&[1], &[]), None);
+    }
+
+    /// 0x00688790, 0x006887C4-0x006887D7: each party room the area has is in view once, however many members stand in
+    /// it; a party room the area lacks adds nothing, not even itself.
+    #[test]
+    fn rooms_seen_0x006886f0_party_rooms_are_in_view_once_and_unknown_ones_add_nothing() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        assert_eq!(vis.rooms_seen(&[1, 9, 1], &[]), Some(vec![1]));
+        assert_eq!(vis.seen_list, vec![1]);
+        assert!(!vis.state.contains_key(&9));
+        assert!(!vis.seen_list.contains(&9));
+        assert_eq!(vis.state[&2], NEVER_SEEN);
+    }
+
+    /// 0x0068881B-0x00688857: a room in a party room's visibility list (+0xB0) is in view only when
+    /// `RoomsConnectedForSight` (0x00687EC0) passes, once, in the order the party's rooms and their lists are met.
+    #[test]
+    fn rooms_seen_0x006886f0_a_seen_room_is_in_view_when_connected_for_sight() {
+        let lists = HashMap::from([(1, vec![3, 2]), (2, vec![1, 4]), (3, vec![1]), (4, vec![2])]);
+        let mut vis = RoomVisibility::for_level("lvl".into(), lists.clone(), lists, vec![]);
+        let shut = [Door {
+            pair: (1, 3),
+            blocks: true,
+        }];
+        assert_eq!(vis.rooms_seen(&[1, 2], &shut), Some(vec![1, 2, 4]));
+        assert_eq!(vis.state[&3], NEVER_SEEN);
+        // The door open: 3 is met first in 1's list.
+        let open = [Door {
+            pair: (1, 3),
+            blocks: false,
+        }];
+        vis.dirty = true;
+        assert_eq!(vis.rooms_seen(&[1, 2], &open), Some(vec![1, 3, 2, 4]));
+    }
+
+    /// 0x006888CD-0x006888DD: each room in view joins the seen list (+0x460) once, after those it holds; none leave it.
+    #[test]
+    fn rooms_seen_0x006886f0_the_seen_list_takes_each_room_in_view_once() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![2]), (2, vec![1]), (5, vec![])]),
+            HashMap::new(),
+            vec![5],
+        );
+        assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1, 2]));
+        assert_eq!(vis.seen_list, vec![5, 1, 2]);
+        assert_eq!(vis.rooms_seen(&[5], &[]), Some(vec![5]));
+        assert_eq!(
+            vis.seen_list,
+            vec![5, 1, 2],
+            "1 and 2 out of view stay; 5 is not added twice"
+        );
+    }
+
+    /// 0x00688944, 0x0068897D, 0x00688985: every room gets SetSeen of 1 in view, 2 out of view but in the seen list, 0
+    /// never seen.
+    #[test]
+    fn rooms_seen_0x006886f0_sets_every_rooms_state() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
+            HashMap::new(),
+            vec![3],
+        );
+        vis.rooms_seen(&[1], &[]);
+        assert_eq!(
+            (vis.state[&1], vis.state[&2], vis.state[&3]),
+            (IN_VIEW, NEVER_SEEN, SEEN_BEFORE)
+        );
+    }
+
+    /// SetSeen (0x005D2210) restarts every room's fade each run, its state changed or not, and RoomsSeen asks for no
+    /// immediate fade (PUSH 0 at 0x0068893E/0x00688975): once loaded, each fade starts again from its level, elapsed 0.
+    #[test]
+    fn rooms_seen_0x006886f0_restarts_every_rooms_fade() {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![]), (3, vec![])]),
+            HashMap::new(),
+            vec![3],
+        );
+        vis.rooms_seen(&[1], &[]);
+        vis.advance_fades(FADE_SECONDS);
+        vis.dirty = true;
+        vis.rooms_seen(&[1], &[]);
+        for (room, to) in [(1, 0.0), (2, 1.0), (3, DARK_SEEN_BEFORE)] {
+            let fade = vis.dark[&room];
+            assert_eq!((fade.to, fade.elapsed), (to, 0.0), "room {room}");
+            assert_eq!(fade.from, fade.level, "room {room}");
+        }
+    }
     use crate::world::ObjectType;
     use std::collections::HashMap;
 
