@@ -3825,7 +3825,7 @@ mod tests {
         let written = events_of(&w);
         assert_eq!(written.len(), 1);
         let e = &written[0];
-        assert_eq!((e.id, e.target), (savegame::SCRIPT_EVENT, 9));
+        assert_eq!((e.id, e.target), (paragon_core::SCRIPT_EVENT, 9));
         let s = e.script.as_ref().expect("written with its data");
         assert_eq!(
             (s.kind, s.creator, s.target, s.script.as_str()),
@@ -3881,6 +3881,6 @@ mod tests {
         let location = data_event(&w, 1001, 7, 9);
         w.restore_location_event(9, location);
         let ids: Vec<i32> = events_of(&w).iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec![savegame::SCRIPT_EVENT, paragon_core::LOCATION_EVENT]);
+        assert_eq!(ids, vec![paragon_core::SCRIPT_EVENT, paragon_core::LOCATION_EVENT]);
     }
 }
