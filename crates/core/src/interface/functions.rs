@@ -2226,16 +2226,28 @@ mod tests {
         (result, machine.stack().to_vec())
     }
 
-    /// `BeginTrainingStep` (0x00663760): a step or an event type that is no int fails the command (-639, `JNZ` at 0x00663775,
-    /// `JZ` at 0x00663794) and stores nothing.
+    /// `BeginTrainingStep` (0x00663760): a step (the top cell) that is no int fails the command (-639, `JNZ` at 0x00663775
+    /// not taken) and stores nothing.
     #[test]
-    fn begin_training_step_0x00663760_fails_on_a_step_or_type_that_is_no_int() {
+    fn begin_training_step_0x00663760_fails_on_a_step_that_is_no_int() {
         let (mut w, _) = crate::test_support::world();
+        w.interface.gui_highlights[1] = Some(3);
         let (result, _) = begin_training_step(&mut w, &[I(0), I(7), Value::Float(4.0)], 3, &[]);
         assert!(result.is_err());
+        assert!(w.interface.tutorials.waiting.is_none());
+        assert_eq!(w.interface.gui_highlights[1], Some(3));
+    }
+
+    /// `BeginTrainingStep` (0x00663760): an event type (the second cell) that is no int fails the command (-639, `JZ` at
+    /// 0x00663794) and stores nothing.
+    #[test]
+    fn begin_training_step_0x00663760_fails_on_a_type_that_is_no_int() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.gui_highlights[1] = Some(3);
         let (result, _) = begin_training_step(&mut w, &[I(0), Value::Float(7.0), I(4)], 3, &[]);
         assert!(result.is_err());
         assert!(w.interface.tutorials.waiting.is_none());
+        assert_eq!(w.interface.gui_highlights[1], Some(3));
     }
 
     /// `BeginTrainingStep` (0x00663760): with three arguments a third cell that is no int fails the command (-639, `JZ` at
