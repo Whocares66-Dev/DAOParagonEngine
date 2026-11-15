@@ -1017,6 +1017,17 @@ mod tests {
         assert_eq!(use_object(&mut w, Some(&Door), door, user, 4), crate::FAILED);
     }
 
+    /// `CSSubActionHandler::UseObject` (0x007A78F0): the command's action is compared and kept as a short (`MOVZX EBX,AX` at
+    /// 0x007A7A1C, `CMP BX,AX` at 0x007A7A2D, `MOV word ptr [ESI+0x68c],BX` at 0x007A7A45): an int whose low word is an
+    /// offered action is used, and the low word is what the placeable keeps.
+    #[test]
+    fn use_object_0x007a78f0_the_action_is_compared_and_kept_as_a_short() {
+        let (mut w, door, user) = door_and_user();
+        assert_eq!(use_object(&mut w, Some(&Door), door, user, 0x1_0005), SUCCESSFUL);
+        assert_eq!(uses(&mut w), 1);
+        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&5));
+    }
+
     /// The use's head: a target gone or dead fails with -3, unless it is a placeable with something inside (a corpse's bag); out
     /// of sight -1; a target that is no placeable is done with no event (0x007A78F0).
     #[test]
