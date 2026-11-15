@@ -1187,6 +1187,49 @@ mod room_mask_tests {
         assert_eq!(RoomMask::from_index(i32::MIN), RoomMask::default());
     }
 
+    /// `RoomMask::SetOwn` 0x0067B8C4-0x0067B8D5: the own mask (+0x0) is `FromIndex` of the index, exactly the room's bit.
+    #[test]
+    fn set_own_0x0067b890_own_mask_is_the_rooms_bit() {
+        for n in [0, 31, 63, 64, 127] {
+            let (own, _) = RoomMask::set_own(n);
+            assert_eq!(own.0, 1u128 << n, "room {n}");
+            assert_eq!(own.0.count_ones(), 1, "room {n}");
+        }
+    }
+
+    /// 0x0067B8DA-0x0067B8EE: the rooms the object counts as in (+0x10) start as its own room, ORed into a cleared mask.
+    #[test]
+    fn set_own_0x0067b890_counts_as_in_starts_as_the_own_room() {
+        for n in [0, 5, 64, 127] {
+            let (own, counts) = RoomMask::set_own(n);
+            assert_eq!(counts, own, "room {n}");
+            assert_eq!(counts, RoomMask::from_index(n), "room {n}");
+        }
+    }
+
+    /// 0x0067B8BF/0x0067B8D8: -1, no room, gives an empty pair.
+    #[test]
+    fn set_own_0x0067b890_no_room_is_an_empty_pair() {
+        assert_eq!(RoomMask::set_own(-1), (RoomMask::default(), RoomMask::default()));
+    }
+
+    /// 128 and over: `FromIndex` gives nothing (0x0067A45C), and ORing nothing into the cleared +0x10 leaves it empty.
+    #[test]
+    fn set_own_0x0067b890_past_128_is_an_empty_pair() {
+        assert_eq!(RoomMask::set_own(128), (RoomMask::default(), RoomMask::default()));
+        assert_eq!(RoomMask::set_own(i32::MAX), (RoomMask::default(), RoomMask::default()));
+    }
+
+    /// Only -1 skips the OR (0x0067B8BF), but the layout chunk's -3 takes it with `FromIndex`'s empty mask: both halves
+    /// stay empty.
+    #[test]
+    fn set_own_0x0067b890_the_layout_chunk_is_an_empty_pair() {
+        assert_eq!(
+            RoomMask::set_own(super::LAYOUT_CHUNK),
+            (RoomMask::default(), RoomMask::default())
+        );
+    }
+
     /// `RoomMask::Intersects` 0x0067A3C0 ANDs both pairs of words: a shared room in either half of the 128 is an overlap.
     #[test]
     fn a_shared_room_in_either_half_intersects() {
