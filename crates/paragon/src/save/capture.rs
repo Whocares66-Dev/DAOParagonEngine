@@ -192,13 +192,10 @@ fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
         .collect()
 }
 
-fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
-    // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them: its passives taken off for its weapon
-    // condition and put on for none.
-    let o = &paragon_core::save_to_struct(world, o);
-    // The ones the list gets an element for (`CreatureProperties::WriteToSaveList` 0x00796CD0).
-    paragon_core::saved_own_properties(world, o)
-        .into_iter()
+/// The own list's elements: `o` is the creature as `save_to_struct` answers it, `own` the ids its list gets
+/// (`paragon_core::properties_write_to_save`).
+fn stats_of(world: &World, o: &Object, own: Vec<i32>) -> Vec<Stat> {
+    own.into_iter()
         .map(|p| {
             // A depletable's regeneration properties (16304, 16303), its own or its row's.
             let regeneration = paragon_core::regeneration_of(world, o, p);
@@ -255,6 +252,10 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
     let modal: Vec<i32> = o.creature.modal.clone();
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::save_quickbars_state(world, id);
+    // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
+    // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from them.
+    let written = paragon_core::save_to_struct(world, o);
+    let properties = paragon_core::properties_write_to_save(world, &written, hero);
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
@@ -303,8 +304,9 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         talents: abilities,
         skills: Vec::new(),
         modal_abilities: modal,
-        stats: stats_of(world, o),
-        heroic_stats: paragon_core::heroic_properties_saved(world, o)
+        stats: stats_of(world, &written, properties.own),
+        heroic_stats: properties
+            .heroic
             .into_iter()
             .map(|(property, base, modifier)| Stat {
                 property,
@@ -315,20 +317,16 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
                 combat_regen: None,
             })
             .collect(),
-        // The party-wide properties (ids 2000 and up) are one shared set, written into the hero's record alone and left empty
-        // in every other (SavegameHeroicPartyStatList 16352; DAOLib dev/PROPERTIES.md).
-        heroic_party_stats: if hero {
-            paragon_core::party_properties_saved(world)
-                .into_iter()
-                .map(|(index, base)| Stat {
-                    property: index,
-                    base,
-                    ..Stat::default()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        },
+        // The party-wide properties (ids 2000 and up, SavegameHeroicPartyStatList 16352): the hero's record's alone.
+        heroic_party_stats: properties
+            .party
+            .into_iter()
+            .map(|(index, base)| Stat {
+                property: index,
+                base,
+                ..Stat::default()
+            })
+            .collect(),
         quickslots: quickslots_of(world, id),
         has_quickbar: quickbar.is_some(),
         current_quickbar: quickbar.map_or(0, |q| q.current),

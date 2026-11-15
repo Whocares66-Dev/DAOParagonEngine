@@ -366,6 +366,35 @@ fn write_to_save_list(world: &World, stored: &HashMap<(i32, i32), f32>, list: Sa
     properties
 }
 
+/// The three lists of a creature's save record as `CreatureProperties::WriteToSave` (0x00797000) fills them, each by
+/// [`write_to_save_list`] from its own vector.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SavedProperties {
+    /// The own properties' ids (list 0x3FDE, 0x00797024): [`saved_own_properties`].
+    pub own: Vec<i32>,
+    /// The heroic ones (list 0x3FDF, the vector at +0x10, 0x00797069): [`heroic_properties_saved`].
+    pub heroic: Vec<(i32, f32, f32)>,
+    /// The party-wide `s_partyProperties` (list 0x3FE0, 0x007970B6), the hero's record's alone: [`party_properties_saved`].
+    pub party: Vec<(i32, f32)>,
+}
+
+/// `CreatureProperties::WriteToSave` (0x00797000): a creature's properties into its save record. The own vector goes to
+/// the list 0x3FDE, the heroic one to 0x3FDF, and the party-wide set to 0x3FE0 only where `is_hero` (`CMP byte ptr
+/// [ESP + 0x28], 0x0` at 0x0079707E; the caller `CCCreatureStats::SaveToStruct` 0x0071BA40 passes the creature's +0x7D4
+/// being 1, at 0x0071BB5F), every other record's left empty. `o` is the creature as its properties are written
+/// ([`save_to_struct`]): all three lists are read from that one object.
+pub fn write_to_save(world: &World, o: &Object, is_hero: bool) -> SavedProperties {
+    SavedProperties {
+        own: saved_own_properties(world, o),
+        heroic: heroic_properties_saved(world, o),
+        party: if is_hero {
+            party_properties_saved(world)
+        } else {
+            Vec::new()
+        },
+    }
+}
+
 /// The ids of a creature's own properties as a save lists them (the list 0x3FDE, [`write_to_save_list`]): each one the
 /// template load's defaults no longer describe, in order of id. `o` is the creature as its properties are written
 /// ([`save_to_struct`]).
@@ -4610,6 +4639,75 @@ mod tests {
         assert_eq!(saved_own_properties(&w, o), [1]);
         assert_eq!(heroic_properties_saved(&w, o), [(LOAD_INDEX, 7.0, 0.0)]);
         assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 5.0)]);
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000): the own list 0x3FDE is written from the own vector whatever
+    /// `isHero` (0x00797017-0x00797024, before any test), and holds none of the heroic or party-wide ids.
+    #[test]
+    fn write_to_save_0x00797000_writes_the_own_list_from_the_own_vector() {
+        let (mut w, hero, c) = write_world();
+        load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+        load(&mut w, c, &[element(1, 12.0)], &[element(LOAD_INDEX, 7.0)], &[]);
+        let o = w.get(c).unwrap();
+        assert_eq!(write_to_save(&w, o, false).own, [1]);
+        assert_eq!(write_to_save(&w, o, true).own, [1]);
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000): the heroic list 0x3FDF is the vector at +0x10's (0x00797069), by the
+    /// id less 1000, and holds none of the own or party-wide properties; it is written for a creature not the hero too.
+    #[test]
+    fn write_to_save_0x00797000_writes_the_heroic_list_from_the_heroic_vector() {
+        let (mut w, hero, c) = write_world();
+        load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+        load(&mut w, c, &[element(1, 12.0)], &[element(LOAD_INDEX, 7.0)], &[]);
+        let written = write_to_save(&w, w.get(c).unwrap(), false);
+        assert_eq!(written.heroic, [(LOAD_INDEX, 7.0, 0.0)]);
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000): `s_partyProperties` goes to the list 0x3FE0 only where `isHero`
+    /// (`CMP byte ptr [ESP + 0x28], 0x0` / JZ at 0x0079707E); any other record's party list is empty though the set holds
+    /// a modified property.
+    #[test]
+    fn write_to_save_0x00797000_writes_the_party_list_for_the_hero_alone() {
+        let (mut w, hero, c) = write_world();
+        load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 5.0)]);
+        assert_eq!(write_to_save(&w, w.get(hero).unwrap(), true).party, [(LOAD_INDEX, 5.0)]);
+        assert!(write_to_save(&w, w.get(c).unwrap(), false).party.is_empty());
+        // The flag decides, not the object: the hero's own record written as not the hero has no party list.
+        assert!(write_to_save(&w, w.get(hero).unwrap(), false).party.is_empty());
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000) reads all three lists from the one `this` (ECX = ESI at each
+    /// `WriteToSaveList` call), which `CCCreatureStats::SaveToStruct` (0x0071BA40) hands it with its passives swapped
+    /// (0x0071BB0D, 0x0071BB3D): a conditional passive's heroic modifier is not in the heroic list.
+    #[test]
+    fn write_to_save_0x00797000_writes_the_heroic_list_as_save_to_struct_leaves_it() {
+        let (mut w, _, c) = write_world();
+        let heroic = HEROIC_FIRST + WRITE_NO_LIMITS;
+        restore_heroic_property(&mut w, c, WRITE_NO_LIMITS, 3.0, 5.0, None);
+        let o = w.get_mut(c).unwrap();
+        o.abilities.add_ability(7000);
+        o.creature.passives.insert(7000, vec![(heroic, 5.0)]);
+        o.creature.conditional_passives.insert(7000);
+        let saved = save_to_struct(&w, w.get(c).unwrap());
+        assert_eq!(write_to_save(&w, &saved, false).heroic, [(WRITE_NO_LIMITS, 3.0, 0.0)]);
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000): a creature nothing set a heroic or party-wide property for gets both
+    /// lists empty, its modified own properties still written.
+    #[test]
+    fn write_to_save_0x00797000_leaves_the_heroic_and_party_lists_empty_with_nothing_set() {
+        let (mut w, hero, _) = write_world();
+        load(&mut w, hero, &[element(1, 12.0)], &[], &[]);
+        let written = write_to_save(&w, w.get(hero).unwrap(), true);
+        assert_eq!(
+            written,
+            SavedProperties {
+                own: vec![1],
+                heroic: Vec::new(),
+                party: Vec::new(),
+            }
+        );
     }
 
     /// `CreaturePropertySimple::WriteToSave` (0x0079C9E0, slot 0x44 at 0x00796FC1) writes the base field +0x4C: for a
