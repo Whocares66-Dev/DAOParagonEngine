@@ -12408,7 +12408,103 @@ fn get_item_sub_items_0x00670be0_pops_one_object_and_pushes_one_array() {
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().runes, [arrows]);
 }
 
-/// CreateItemOnObject `resref` on `to`: `count`, `tag`, bSuppressNotification and bDroppable as given; what it left.
+/// An effect of `kind` with `id`, put straight into `o`'s effect record (the exe's +0x158 for an item).
+fn put_effect(w: &mut World, o: u32, id: i32, kind: i32) {
+    w.get_mut(o).unwrap().effects.push(crate::effects::EffectData {
+        id,
+        kind,
+        ..Default::default()
+    });
+}
+
+/// `ScriptCommand::GETITEMVFXS` 0x00673BE0: for an item, an int[] (type 0x40, `ScriptArray::ScriptArray` 0x00A2E3E0 at
+/// 0x00A2E409) of its record's type-4 effects' ids (+0x20, 0x00673CA4), in the record's order (0x00673C84..0x00673CC0).
+#[test]
+fn get_item_vfxs_0x00673be0_lists_the_visual_effect_ids_in_record_order() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    for id in [30, 10, 20] {
+        put_effect(&mut w, boots, id, crate::effects::TYPE_VISUAL_EFFECT);
+    }
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
+        [Value::Array(0x40, vec![I(30), I(10), I(20)])]
+    );
+}
+
+/// `ScriptCommand::GETITEMVFXS` 0x00673BE0: an effect of any type but 4 (`CMP [EAX+0x24],4 / JNZ` at 0x00673C9E) is left out.
+#[test]
+fn get_item_vfxs_0x00673be0_leaves_out_effects_of_other_types() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    put_effect(&mut w, boots, 1, 2);
+    put_effect(&mut w, boots, 2, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, boots, 3, 5);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
+        [Value::Array(0x40, vec![I(2)])]
+    );
+    let plain = backpack_boots(&mut w, &data, c);
+    put_effect(&mut w, plain, 4, 2);
+    assert_eq!(
+        call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(plain)]),
+        [Value::Array(0x40, vec![])]
+    );
+}
+
+/// `ScriptCommand::GETITEMVFXS` 0x00673BE0: what `GetItemById` 0x005D5870 does not answer (JZ at 0x00673C5E) gives an empty
+/// int[], whatever visual effects it holds: a creature, an area, OBJECT_INVALID.
+#[test]
+fn get_item_vfxs_0x00673be0_answers_an_empty_int_array_for_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    put_effect(&mut w, c, 9, crate::effects::TYPE_VISUAL_EFFECT);
+    let area = w.get(c).unwrap().area;
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(o)]),
+            [Value::Array(0x40, vec![])]
+        );
+    }
+}
+
+/// `ScriptCommand::GETITEMVFXS` 0x00673BE0: one object popped (0x00673C22), one array pushed (0x00673D05): the value under
+/// the argument stays.
+#[test]
+fn get_item_vfxs_0x00673be0_pops_one_object_and_pushes_one_array() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    put_effect(&mut w, boots, 5, crate::effects::TYPE_VISUAL_EFFECT);
+    assert_eq!(
+        call_over(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, Some(I(77)), &[O(boots)]),
+        [I(77), Value::Array(0x40, vec![I(5)])]
+    );
+}
+
+/// `ScriptCommand::GETITEMVFXS` 0x00673BE0: the record is copied (0x00673C74) and only read: the item's effects are as they
+/// were, and a second call answers the same.
+#[test]
+fn get_item_vfxs_0x00673be0_leaves_the_items_effects_as_they_were() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = backpack_boots(&mut w, &data, c);
+    put_effect(&mut w, boots, 5, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, boots, 6, 2);
+    let before = w.get(boots).unwrap().effects.clone();
+    let first = call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]);
+    assert_eq!(w.get(boots).unwrap().effects, before);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]), first);
+}
+
+/// CreateItemOnObject `resref` on `to`:`count`, `tag`, bSuppressNotification and bDroppable as given; what it left.
 fn create_on(w: &mut World, data: &Tables, to: u32, resref: &str, count: i32, tag: &str, droppable: i32) -> Vec<Value> {
     call(
         w,
