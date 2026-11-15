@@ -3734,6 +3734,87 @@ mod tests {
         assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
     }
 
+    /// SetObjectAlwaysVisible (0x00661C00): on any object `GetObjectById` finds, the int is stored as a flag, any value
+    /// other than 0 as 1 (`SETNZ` at 0x00661C55).
+    #[test]
+    fn setforcevisible_0x00661c00_stores_the_int_as_a_flag_on_any_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for kind in [
+            ObjectType::Creature,
+            ObjectType::Placeable,
+            ObjectType::Item,
+            ObjectType::Trigger,
+        ] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            for (v, flag) in [(9, 1), (-1, 1), (1, 1), (0, 0)] {
+                call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(v)]);
+                assert_eq!(w.get(o).unwrap().state["always_visible"], flag, "{kind:?} {v}");
+            }
+        }
+    }
+
+    /// SetObjectAlwaysVisible (0x00661C00): each call writes the byte again, so a 0 after a 1 clears it.
+    #[test]
+    fn setforcevisible_0x00661c00_a_later_call_overwrites_the_flag() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(1)]);
+        assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+        call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(0)]);
+        assert_eq!(w.get(p).unwrap().state["always_visible"], 0);
+        call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(5)]);
+        assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+    }
+
+    /// SetObjectAlwaysVisible (0x00661C00): `GetObjectById` (0x005D5BE0) answers null for the module, an area and the party,
+    /// and the `JZ` at 0x00661C4F writes nothing.
+    #[test]
+    fn setforcevisible_0x00661c00_writes_nothing_on_the_module_an_area_or_the_party() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for o in [area, w.module(), party] {
+            call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]);
+            assert!(!w.get(o).unwrap().state.contains_key("always_visible"), "{o}");
+        }
+    }
+
+    /// SetObjectAlwaysVisible (0x00661C00): an id naming nothing writes nothing (`JZ` at 0x00661C4F) and still succeeds
+    /// (`XOR EAX, EAX` at 0x00661C5E).
+    #[test]
+    fn setforcevisible_0x00661c00_an_id_naming_nothing_is_no_error() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let gone = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert!(
+                call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(o), I(1)]).is_empty(),
+                "{o}"
+            );
+        }
+        assert!(w.get(c).unwrap().state.get("always_visible").is_none());
+    }
+
+    /// SetObjectAlwaysVisible (0x00661C00) pops the object first (0x00661C16) and the int after it (0x00661C34), and pushes
+    /// nothing.
+    #[test]
+    fn setforcevisible_0x00661c00_pops_object_then_int_and_pushes_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(call(&mut w, c, SET_OBJECT_ALWAYS_VISIBLE, &[O(p), I(1)]).is_empty());
+        assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
+        assert!(w.get(c).unwrap().state.get("always_visible").is_none());
+    }
+
     /// A command of the given type, for a creature's list.
     fn command(kind: i32) -> crate::commands::CommandData {
         crate::commands::CommandData {
