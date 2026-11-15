@@ -715,7 +715,8 @@ impl Functions<'_> {
         let given = self.passive_of(ability, condition);
         for &(p, v) in &given {
             let before = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
-            self.update_property(creature, p, MODIFIER, v);
+            // `AddModifier(p, v, 1)` (0x0071B840, its flag pushed at 0x0071B82F): a health it takes to 0 kills.
+            self.update_property_flagged(creature, p, MODIFIER, v, true);
             let after = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
             let current = self.property(creature, HEALTH, CURRENT).map(|c| c as i32);
             if health_follows_its_maximum(p, before, after, current) {
@@ -781,7 +782,8 @@ impl Functions<'_> {
             })
             .unwrap_or_default();
         for (p, v) in given {
-            self.update_property(creature, p, MODIFIER, -v);
+            // AddModifier's flag 1 (`PUSH 0x1` at 0x0071B82F), as for a put passive.
+            self.update_property_flagged(creature, p, MODIFIER, -v, true);
         }
     }
 
@@ -2410,6 +2412,14 @@ mod tests {
                 (TABLE_PASSIVES, "Conditional", 17) => Some(0),
                 (TABLE_PASSIVES, "Prop1", 5200) => Some(9),
                 (TABLE_PASSIVES, "Conditional", 5200) => Some(8),
+                // A row conditional on two bits (5300, Conditional 12: attack +3).
+                (TABLE_ABILITIES, "Passive_ID", 7100) => Some(5300),
+                (TABLE_PASSIVES, "Conditional", 5300) => Some(12),
+                (TABLE_PASSIVES, "Prop1", 5300) => Some(9),
+                // A row whose first Modifier is missing (5400: Prop1 9, Prop2 10 with Modifier2 2).
+                (TABLE_ABILITIES, "Passive_ID", 7200) => Some(5400),
+                (TABLE_PASSIVES, "Prop1", 5400) => Some(9),
+                (TABLE_PASSIVES, "Prop2", 5400) => Some(10),
                 // GOLEM_PROPERTIES taken as an item's ability (AbilityType 4) by 90104.
                 (TABLE_ABILITIES, "Passive_ID", 90104) => Some(17),
                 (TABLE_ABILITIES, "AbilityType", 90104) => Some(4),
@@ -2437,6 +2447,8 @@ mod tests {
                 (TABLE_PASSIVES, "Modifier2", 17) => Some(-10.0),
                 (TABLE_PASSIVES, "Modifier3", 17) => Some(50.0),
                 (TABLE_PASSIVES, "Modifier1", 5200) => Some(5.0),
+                (TABLE_PASSIVES, "Modifier1", 5300) => Some(3.0),
+                (TABLE_PASSIVES, "Modifier2", 5400) => Some(2.0),
                 (TABLE_PASSIVES, "Modifier1", 18) => Some(20.0),
                 (TABLE_PASSIVES, "Modifier1", 1001) => Some(-20.0),
                 (TABLE_PASSIVES, "Modifier2", 1001) => Some(-10.0),
@@ -2784,6 +2796,148 @@ mod tests {
             vec![Value::Object(c), Value::Int(90103), Value::Int(0)],
         );
         assert_eq!(modifier(&w, 11), 23.0);
+    }
+
+    /// A creature holding `ability`, its weapon condition `condition`, with its passive synced (`ApplyPassive(ability,
+    /// condition, 1)`); `setup` runs on it first.
+    fn passive_synced(w: &mut World, ability: i32, condition: i32, setup: impl FnOnce(&mut Object)) -> u32 {
+        let c = creature(w);
+        let o = w.get_mut(c).unwrap();
+        o.creature.passive_condition = Some(condition);
+        setup(o);
+        o.abilities.add_ability(ability);
+        let mut f = Functions::new(w);
+        f.data = Some(&Passives);
+        f.sync_passives(c);
+        c
+    }
+
+    /// Takes `ability` off a creature (`ApplyPassive(ability, condition, 0)`, as `RemoveAbility` 0x0071EF00 does).
+    fn passive_removed(w: &mut World, c: u32, ability: i32) {
+        w.get_mut(c).unwrap().abilities.remove(&ability);
+        let mut f = Functions::new(w);
+        f.data = Some(&Passives);
+        f.sync_passives(c);
+    }
+
+    /// Health with a Min of 0 and no engine link, so a passive can take its total to 0.
+    fn health_from_zero() -> Arc<Rows> {
+        let mut rows = Rows::new();
+        rows.insert(
+            HEALTH,
+            Row {
+                kind: Kind::Depletable,
+                min: 0.0,
+                max: 9999.0,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        Arc::new(rows)
+    }
+
+    /// abi_base's Passive_ID 0, or no cell (`CRules::GetInt` leaves its 0), ends `ApplyPassive` at 0x0071B664: no modifier.
+    #[test]
+    fn apply_passive_0x0071b600_gives_nothing_for_an_ability_with_no_passive() {
+        let mut w = World::default();
+        for ability in [200254, 999] {
+            let c = passive_synced(&mut w, ability, NO_CONDITION, |_| {});
+            for p in [9, 10, 11, 33] {
+                assert_eq!(property(&w, c, p, MODIFIER), 0.0);
+            }
+        }
+    }
+
+    /// The loop also leaves at the first Modifier that cannot be read (0x0071B7F8), so the pairs after it give nothing.
+    #[test]
+    fn apply_passive_0x0071b600_gives_nothing_past_an_unreadable_modifier() {
+        let mut w = World::default();
+        let c = passive_synced(&mut w, 7200, NO_CONDITION, |_| {});
+        assert_eq!(property(&w, c, 9, MODIFIER), 0.0);
+        assert_eq!(property(&w, c, 10, MODIFIER), 0.0);
+    }
+
+    /// A row with Conditional 0 gives its modifiers for every condition (0x0071B6B5 to 0x0071B6E8). A conditional row gives
+    /// them only for a condition of 1, 2, 4, 8 or 16 whose bit Conditional has: every other condition is the jump table's
+    /// default (0x0071B6C4), which leaves the factor at 0.
+    #[test]
+    fn apply_passive_0x0071b600_gives_a_conditional_row_only_for_a_single_bit_it_has() {
+        let mut w = World::default();
+        for condition in [1, 2, 4, 8, 16, 12, NO_CONDITION] {
+            let c = passive_synced(&mut w, 90103, condition, |_| {});
+            assert_eq!(property(&w, c, 11, MODIFIER), 10.0, "condition {condition}");
+            // Finesse (5200, Conditional 8: attack +5).
+            let d = passive_synced(&mut w, 7000, condition, |_| {});
+            let expected = if condition == 8 { 5.0 } else { 0.0 };
+            assert_eq!(property(&w, d, 9, MODIFIER), expected, "condition {condition}");
+            // Conditional 12 (attack +3): bits 4 and 8, each alone; 12 itself is no single bit.
+            let e = passive_synced(&mut w, 7100, condition, |_| {});
+            let expected = if matches!(condition, 4 | 8) { 3.0 } else { 0.0 };
+            assert_eq!(property(&w, e, 9, MODIFIER), expected, "condition {condition}");
+        }
+    }
+
+    /// `AddModifier(p, v, 1)` (flag pushed at 0x0071B82F): a passive that takes health from above 0 to 0 kills, with the
+    /// death effect the flag asks for (`OnHealthChanged` 0x006BC4B0). Taking one off adds with the same flag.
+    #[test]
+    fn apply_passive_0x0071b600_kills_with_a_health_it_takes_to_zero() {
+        let mut w = World::default();
+        w.property_rows = Some(health_from_zero());
+        let rows = health_from_zero();
+        // TRAIT_FRAGILE's health -20 on a health of 20.
+        let c = passive_synced(&mut w, 150001, NO_CONDITION, |o| {
+            set(&rows, o, HEALTH, BASE, 20.0);
+            set(&rows, o, HEALTH, CURRENT, 20.0);
+        });
+        assert_eq!(property(&w, c, HEALTH, CURRENT), 0.0);
+        assert!(w.is_dead(c));
+        assert_eq!(death_effects(&w, c), 1);
+        // A health +20 passive, the base then 0 and the current 20: taken off, the total and current fall to 0.
+        let d = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+            set(&rows, o, HEALTH, BASE, 20.0);
+            set(&rows, o, HEALTH, CURRENT, 20.0);
+        });
+        set(&rows, w.get_mut(d).unwrap(), HEALTH, BASE, 0.0);
+        assert_eq!(property(&w, d, HEALTH, CURRENT), 20.0);
+        assert_eq!(death_effects(&w, d), 0);
+        passive_removed(&mut w, d, 90200);
+        assert_eq!(property(&w, d, HEALTH, CURRENT), 0.0);
+        assert_eq!(death_effects(&w, d), 1);
+    }
+
+    /// A health passive put on a creature at full health raises its current with its maximum (`SetCurrent(7, current +
+    /// Modifier, 0)` at 0x0071B8C3, where the truncated current is the old maximum, 0x0071B897). One short of full is not.
+    #[test]
+    fn apply_passive_0x0071b600_keeps_a_full_health_full() {
+        let mut w = World::default();
+        let rows = Rows::new();
+        let full = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+            set(&rows, o, HEALTH, BASE, 100.0);
+            set(&rows, o, HEALTH, CURRENT, 100.0);
+        });
+        assert_eq!(property(&w, full, HEALTH, TOTAL), 120.0);
+        assert_eq!(property(&w, full, HEALTH, CURRENT), 120.0);
+        let short = passive_synced(&mut w, 90200, NO_CONDITION, |o| {
+            set(&rows, o, HEALTH, BASE, 100.0);
+            set(&rows, o, HEALTH, CURRENT, 50.0);
+        });
+        assert_eq!(property(&w, short, HEALTH, TOTAL), 120.0);
+        assert_eq!(property(&w, short, HEALTH, CURRENT), 50.0);
+    }
+
+    /// Taking a passive off never moves the current with the maximum (`apply` tested at 0x0071B873): TRAIT_FRAGILE taken
+    /// off a creature full at 80 raises its maximum to 100 and leaves its current at 80.
+    #[test]
+    fn apply_passive_0x0071b600_taken_off_leaves_the_current() {
+        let mut w = World::default();
+        let rows = Rows::new();
+        let c = passive_synced(&mut w, 150001, NO_CONDITION, |o| set(&rows, o, HEALTH, BASE, 100.0));
+        set(&rows, w.get_mut(c).unwrap(), HEALTH, CURRENT, 80.0);
+        assert_eq!(property(&w, c, HEALTH, TOTAL), 80.0);
+        passive_removed(&mut w, c, 150001);
+        assert_eq!(property(&w, c, HEALTH, TOTAL), 100.0);
+        assert_eq!(property(&w, c, HEALTH, CURRENT), 80.0);
     }
 
     /// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
