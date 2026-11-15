@@ -2082,6 +2082,37 @@ mod tests {
         assert_eq!(number_at(&none.item_attributes(), 12), 0.0);
     }
 
+    /// `CCItem::GetRuneSlotMask` 0x007532D0: the mask is the item's +0x4D8 as it is held (the tail jump to
+    /// `Attribute::Get` at 0x007532D6), whatever runes fill its slots or how many it has; `GetItemAttributes` gives it as
+    /// value 13, a negative one as its 32-bit unsigned number.
+    #[test]
+    fn get_rune_slot_mask_0x007532d0_is_the_items_mask_as_held() {
+        let rune = ItemView {
+            id: 21,
+            rune_mask: 9,
+            ..Default::default()
+        };
+        for runes in [
+            vec![],
+            vec![None],
+            vec![Some(rune.clone()), None],
+            vec![Some(rune.clone()); 5],
+        ] {
+            let item = ItemView {
+                rune_mask: 6,
+                runes,
+                ..Default::default()
+            };
+            assert_eq!(number_at(&item.item_attributes(), 13), 6.0);
+        }
+        let negative = ItemView {
+            rune_mask: -1,
+            ..Default::default()
+        };
+        assert_eq!(number_at(&negative.item_attributes(), 13), 4_294_967_295.0);
+        assert_eq!(number_at(&ItemView::default().item_attributes(), 13), 0.0);
+    }
+
     /// The values go to the movie's `_root.ReturnedItemAttributes` (the string at 0x00B16AB4, 0x0071451B).
     #[test]
     fn get_item_attributes_0x007141f0_sets_returned_item_attributes() {
