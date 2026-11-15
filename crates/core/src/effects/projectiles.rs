@@ -934,8 +934,9 @@ mod tests {
         assert_eq!((p.owner, p.crust, p.target), (9, 2, OBJECT_INVALID));
     }
 
-    /// A world with an area, a creature in it as the event target, and a projectile there at (1, 2, 3) of base item
-    /// `base_item` aimed at it: (world, projectile, event target, area).
+    /// A world with an area, a creature in it as the event target, and a projectile at (1, 2, 3) of base item `base_item`
+    /// whose flight has ended, so the next drain lands it with no hit list (`Arrive` 0x007E90B0): (world, projectile, event
+    /// target, area).
     fn impacting(base_item: i32) -> (World, u32, u32, u32) {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -943,89 +944,126 @@ mod tests {
         let id = Functions::new(&mut world).add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
             p.event_target = receiver;
             p.base_item = base_item;
+            p.landed = true;
         });
         (world, id, receiver, area)
     }
 
-    fn impact_of(world: &World, id: u32, struck: Option<&[u32]>) -> EventData {
-        let o = world.get(id).expect("the projectile");
-        let p = o.projectile.as_ref().expect("a projectile");
-        impact_event(id, p, o.area, o.position, struck)
+    /// The events due that the projectile made, each with its receiver and due time.
+    fn raised(world: &mut World, projectile: u32) -> Vec<(u32, f64, EventData)> {
+        let mut found = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            if q.event.creator == projectile {
+                found.push((to, q.at, q.event));
+            }
+        }
+        found
+    }
+
+    /// The one event a landing with no hit list raises.
+    fn landing_impact(world: &mut World, projectile: u32) -> EventData {
+        let mut found = raised(world, projectile);
+        assert_eq!(found.len(), 1, "{found:?}");
+        found.remove(0).2
+    }
+
+    /// A projectile flying along +x whose second frame's sweep passes through `struck` (`SweepCollision` 0x007E8C10 raises
+    /// the impact with that hit list): (world, projectile, receiver, the events it raised).
+    fn swept(struck: &[u32]) -> (World, u32, u32, Vec<(u32, f64, EventData)>) {
+        let (mut world, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| struck.to_vec());
+        let found = raised(&mut world, id);
+        (world, id, receiver, found)
+    }
+
+    /// The one event of [`swept`].
+    fn swept_impact(struck: &[u32]) -> (World, u32, u32, EventData) {
+        let (world, id, receiver, mut found) = swept(struck);
+        assert_eq!(found.len(), 1, "{found:?}");
+        (world, id, receiver, found.remove(0).2)
     }
 
     /// `CProjectile::RaiseAttackImpact` (0x007E87C0): the event is EVENT_TYPE_ATTACK_IMPACT (0x1D at 0x007E8829), its creator
     /// the projectile's own id (+0x24, 0x007E8830..0x007E8835).
     #[test]
     fn raise_attack_impact_0x007e87c0_is_an_attack_impact_from_the_projectile() {
-        let (world, id, _, _) = impacting(0);
-        let e = impact_of(&world, id, None);
+        let (mut world, id, _, _) = impacting(0);
+        let e = landing_impact(&mut world, id);
+        assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, id));
+        let (_, id, _, e) = swept_impact(&[40]);
         assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, id));
     }
 
     /// 0x007E87C0: object 0 is the event target +0x4C4 (0x007E8838..0x007E8843), with a hit list or without.
     #[test]
     fn raise_attack_impact_0x007e87c0_object_0_is_the_event_target() {
-        let (world, id, receiver, _) = impacting(0);
-        assert_eq!(impact_of(&world, id, None).objects[0], receiver);
-        assert_eq!(impact_of(&world, id, Some(&[40, 41])).objects[0], receiver);
+        let (mut world, id, receiver, _) = impacting(0);
+        assert_eq!(landing_impact(&mut world, id).objects[0], receiver);
+        let (_, _, receiver, e) = swept_impact(&[40, 41]);
+        assert_eq!(e.objects[0], receiver);
     }
 
-    /// 0x007E87C0: ints 0 and 1 are the attack record's [0] and [2] (0x007E8848..0x007E885C), a record no maker writes
-    /// for a script's or placeable's projectile: its born 0 and -1.
+    /// 0x007E87C0: ints 0 and 1 are the attack record's [0] and [8] (0x007E8848..0x007E885C), a record nothing writes
+    /// for a script's or placeable's projectile: its born 0 and -1 (0x00697258..0x00697264).
     #[test]
     fn raise_attack_impact_0x007e87c0_ints_0_and_1_are_the_records_born_values() {
-        let (world, id, _, _) = impacting(0);
-        assert_eq!(impact_of(&world, id, None).ints[..2], [0, -1]);
+        let (mut world, id, _, _) = impacting(0);
+        assert_eq!(landing_impact(&mut world, id).ints[..2], [0, -1]);
+        let (_, _, _, e) = swept_impact(&[40]);
+        assert_eq!(e.ints[..2], [0, -1]);
     }
 
     /// 0x007E87C0: int 2 is the projectile's base item +0x4B0 (0x007E8861..0x007E886C): a placeable's item's, and 0, the
     /// constructor's, for a script's; there are three ints, no more.
     #[test]
     fn raise_attack_impact_0x007e87c0_int_2_is_the_projectiles_base_item() {
-        let (world, id, _, _) = impacting(7);
-        assert_eq!(impact_of(&world, id, None).ints, [0, -1, 7]);
-        let (world, id, _, _) = impacting(0);
-        assert_eq!(impact_of(&world, id, None).ints, [0, -1, 0]);
+        let (mut world, id, _, _) = impacting(7);
+        assert_eq!(landing_impact(&mut world, id).ints, [0, -1, 7]);
+        let (mut world, id, _, _) = impacting(0);
+        assert_eq!(landing_impact(&mut world, id).ints, [0, -1, 0]);
     }
 
     /// 0x007E87C0: location 0 is the projectile's position +0x120 (0x007E8871..0x007E887C), in its area.
     #[test]
     fn raise_attack_impact_0x007e87c0_location_0_is_where_the_projectile_is() {
-        let (world, id, _, area) = impacting(0);
-        let l = &impact_of(&world, id, None).locations[0];
-        assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 3.0)));
+        let (mut world, id, _, area) = impacting(0);
+        let e = landing_impact(&mut world, id);
+        assert_eq!(
+            (e.locations[0].area, e.locations[0].position),
+            (area, Vec3::new(1.0, 2.0, 3.0))
+        );
+        // A sweep's: where the step took it, not where it was made.
+        let (world, id, _, e) = swept_impact(&[40]);
+        let (at, _) = flown_projectile(&world, id);
+        assert_ne!(at, Vec3::ZERO);
+        assert_eq!(e.locations[0].position, at);
     }
 
     /// 0x007E87C0: location 1 is the Y axis of the model's rotation (`GetModelRotation` 0x007E6D80, `GetYAxis`
-    /// 0x004CBD30, at 0x007E889E): the flight's heading.
+    /// 0x004CBD30, at 0x007E889E): the way it flies, +x here.
     #[test]
     fn raise_attack_impact_0x007e87c0_location_1_is_the_flights_heading() {
-        let (world, id, _, _) = impacting(0);
-        let heading = world
-            .get(id)
-            .and_then(|o| o.projectile.as_ref())
-            .expect("a projectile")
-            .flying
-            .heading();
-        assert_eq!(impact_of(&world, id, None).locations[1].orientation, Some(heading));
+        let (world, id, _, e) = swept_impact(&[40]);
+        let (_, p) = flown_projectile(&world, id);
+        let heading = e.locations[1].orientation.expect("an orientation");
+        assert_eq!(heading, p.flying.heading());
+        assert!((heading - Vec3::new(1.0, 0.0, 0.0)).length() < 1e-5, "{heading:?}");
     }
 
     /// 0x007E87C0: with a hit list, objects 1 and up are its ids in order, one each (the loop 0x007E88BD..0x007E8906).
     #[test]
     fn raise_attack_impact_0x007e87c0_objects_1_up_are_the_hit_list_in_order() {
-        let (world, id, receiver, _) = impacting(0);
-        assert_eq!(
-            impact_of(&world, id, Some(&[42, 40, 41])).objects,
-            [receiver, 42, 40, 41]
-        );
+        let (_, _, receiver, e) = swept_impact(&[42, 40, 41]);
+        assert_eq!(e.objects, [receiver, 42, 40, 41]);
     }
 
     /// 0x007E87C0: with no hit list (the JNZ at 0x007E88A8 not taken), object 1 is the attack record's target (+4,
     /// 0x007E88AA), its born -1, and it is the one object after the event target.
     #[test]
     fn raise_attack_impact_0x007e87c0_without_a_hit_list_object_1_is_the_records_target() {
-        let (world, id, receiver, _) = impacting(0);
-        assert_eq!(impact_of(&world, id, None).objects, [receiver, OBJECT_INVALID]);
+        let (mut world, id, receiver, _) = impacting(0);
+        assert_eq!(landing_impact(&mut world, id).objects, [receiver, OBJECT_INVALID]);
     }
 
     /// 0x007E87C0: the event is queued to the receiver its caller looked up (+0x4C4), due now (`AddEventDeltaTime(0, 0,
@@ -1034,26 +1072,39 @@ mod tests {
     fn raise_attack_impact_0x007e87c0_is_queued_to_the_event_target_due_now() {
         let (mut world, id, receiver, _) = impacting(0);
         world.now = 5.0;
-        raise_impact(&mut world, id, &[40]);
-        let mut found = Vec::new();
-        while let Some((to, q)) = world.next_due_to() {
-            if q.event.kind == ATTACK_IMPACT {
-                found.push((to, q.at, q.event.objects));
-            }
-        }
-        assert_eq!(found, [(receiver, 5.0, vec![receiver, 40])]);
+        let found = raised(&mut world, id);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].0, found[0].1), (receiver, 5.0));
+        // A sweep's, in the frame that struck.
+        let (world, _, receiver, found) = swept(&[40]);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!((found[0].0, found[0].1), (receiver, world.now));
+    }
+
+    /// 0x007E87C0: a record result of 0, 3 or 5 skips the walk of the pending list (0x007E8940..0x007E894C), and a
+    /// script's or placeable's record is born 0: the attack impact is the one event the projectile raises, to no one else.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_a_result_of_0_sends_nothing_else() {
+        let (mut world, id, receiver, _) = impacting(7);
+        let sent: Vec<(u32, i32)> = raised(&mut world, id).iter().map(|(to, _, e)| (*to, e.kind)).collect();
+        assert_eq!(sent, [(receiver, ATTACK_IMPACT)]);
+        let (_, _, receiver, found) = swept(&[40, 41]);
+        let sent: Vec<(u32, i32)> = found.iter().map(|(to, _, e)| (*to, e.kind)).collect();
+        assert_eq!(sent, [(receiver, ATTACK_IMPACT)]);
     }
 
     /// 0x007E87C0: the receiver is looked up by its caller (`GetObjectById` at 0x007E8A16, the JZ at 0x007E8A1F): with no
-    /// object at +0x4C4 nothing is queued.
+    /// object at +0x4C4 nothing is raised, by a landing or a sweep.
     #[test]
     fn raise_attack_impact_0x007e87c0_is_not_raised_without_an_event_target() {
         let (mut world, id, receiver, _) = impacting(0);
         world.destroy(receiver);
-        raise_impact(&mut world, id, &[40]);
-        while let Some((_, q)) = world.next_due_to() {
-            assert_ne!(q.event.kind, ATTACK_IMPACT, "{:?}", q.event);
-        }
+        assert!(raised(&mut world, id).is_empty());
+        let (mut world, id, receiver, _) = sweep_world(sweeping(false, true, 0.0), false);
+        world.destroy(receiver);
+        launch(&mut world);
+        frame(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| vec![40]);
+        assert!(raised(&mut world, id).is_empty());
     }
 
     /// A straight flight of 10 m/s with the collisions and model width given.
