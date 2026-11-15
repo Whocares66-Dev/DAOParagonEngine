@@ -194,6 +194,74 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     }
 }
 
+/// A store's inventory limit after a load: `SetMaxInventorySize(-1)`, no limit (`PUSH -0x1` at 0x007EC297 in
+/// `Store::LoadFromStruct`, as the template's load at 0x007EC073).
+pub const NO_INVENTORY_LIMIT: i32 = -1;
+
+/// What a save keeps of a store (`STO1`, the struct `Store::LoadFromStruct` 0x007EC0B0 reads): a value the save lacks is
+/// none, which leaves the template's.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SavedStoreState<'a> {
+    /// The object's event script (`CCObject::LoadFromStruct` 0x00698ED0), empty for the template's.
+    pub event_script: &'a str,
+    /// SavegameStoreMarkDown (0x3F16, 16150), percent.
+    pub markdown: Option<i32>,
+    /// SavegameStoreMarkUp (0x3F17, 16151), percent.
+    pub markup: Option<i32>,
+    /// StoreGold (0x3F18, 16152); -1 infinite.
+    pub gold: Option<i32>,
+    /// MaxBuyPrice (0x3F19, 16153); -1 no limit.
+    pub max_buy_price: Option<i32>,
+    /// WillNotBuy (0x3F1A, 16154): base item rows.
+    pub will_not_buy: &'a [u32],
+    /// WillOnlyBuy (0x3F1B, 16155): base item rows.
+    pub will_only_buy: &'a [u32],
+    /// The item list's MaxItems (16226), none where the record lacks it.
+    pub max_items: Option<i32>,
+    /// The stock as left (SavegameStoreItemList 0x3F1C, 16156).
+    pub items: &'a [crate::SavedItem],
+}
+
+/// `Store::LoadFromStruct` (0x007EC0B0): a store's saved state over its template's. The object's fields
+/// (`CCObject::LoadFromStruct` 0x00698ED0), then MarkDown, MarkUp, StoreGold and MaxBuyPrice, each read with the current
+/// value as its default (`GetRawDword` 0x0047C8E0), then WillNotBuy's and WillOnlyBuy's rows appended to the template's,
+/// then the item list through the location's load (slot 0x18 at 0x007EC293: MaxItems into the limit, then every item into
+/// the store's pack), and last the limit set to [`NO_INVENTORY_LIMIT`] (0x007EC299), whatever MaxItems said.
+///
+/// The engine appends the rows without a test, so each round trip doubles the lists (a vanilla fault: DAOLib
+/// dev/SAVES.md); a row already listed is not listed again here, which buys and refuses the same. An item's trade state
+/// is not saved: 0 after a load.
+pub fn store_load_from_struct(f: &mut Functions<'_>, store: u32, saved: &SavedStoreState<'_>) {
+    if let Some(o) = f.world.get_mut(store) {
+        if !saved.event_script.is_empty() {
+            o.script = saved.event_script.to_owned();
+        }
+        let d = o.store.get_or_insert_with(Default::default);
+        d.markdown = saved.markdown.unwrap_or(d.markdown);
+        d.markup = saved.markup.unwrap_or(d.markup);
+        d.gold = saved.gold.unwrap_or(d.gold);
+        d.max_buy_price = saved.max_buy_price.unwrap_or(d.max_buy_price);
+        for (list, rows) in [
+            (&mut d.will_not_buy, saved.will_not_buy),
+            (&mut d.will_only_buy, saved.will_only_buy),
+        ] {
+            for row in rows.iter().map(|r| *r as i32) {
+                if !list.contains(&row) {
+                    list.push(row);
+                }
+            }
+        }
+    }
+    // `ListItemLocation::LoadItemList` (0x007CA990): MaxItems before the list, whatever it reads.
+    if let Some(slots) = saved.max_items {
+        f.world.set_max_slots(store, slots);
+    }
+    for item in saved.items {
+        crate::restore_item(f, store, item, crate::Holding::Pack);
+    }
+    f.world.set_max_slots(store, NO_INVENTORY_LIMIT); // CALL 0x007CA4F0
+}
+
 /// The creature `seller` sells `n` of an item to the store (SellItemMessage's creature, `Store::SellItem` 0x007EC2C0): the
 /// price paid to its purse.
 pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -> Result<i32, Refused> {
@@ -2346,5 +2414,135 @@ mod tests {
                 assert!(!stack.contains(&Value::Int(100)));
             }
         }
+    }
+
+    fn saved_item(resref: &str) -> crate::SavedItem {
+        crate::SavedItem {
+            resref: resref.into(),
+            tag: resref.into(),
+            stack: 1,
+            ..crate::SavedItem::default()
+        }
+    }
+
+    fn data_of(s: &Scene) -> StoreData {
+        s.world.get(s.store).unwrap().store.clone().unwrap()
+    }
+
+    /// 0x007EC297-0x007EC299: after the item list (whose MaxItems sets the limit first), `SetMaxInventorySize(-1)`.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_leaves_the_store_without_a_limit() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let store = s.store;
+        let items: Vec<_> = (0..3).map(|_| saved_item("sword")).collect();
+        let saved = SavedStoreState {
+            max_items: Some(1),
+            items: &items,
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        assert_eq!(s.world.max_slots(store), NO_INVENTORY_LIMIT);
+        assert_eq!(
+            s.held(store).len(),
+            3,
+            "every saved item is in, the limit set after them"
+        );
+        for _ in 0..=crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", store, 1, "", true));
+        }
+        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 4);
+    }
+
+    /// 0x007EC0D5-0x007EC16D: each value read with the current one as its default: the save's where it has one.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_takes_the_saved_values_and_keeps_the_rest() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.gold = 500;
+            d.max_buy_price = 200;
+        }));
+        let store = s.store;
+        let saved = SavedStoreState {
+            markdown: Some(40),
+            markup: Some(120),
+            gold: Some(77),
+            max_buy_price: Some(60),
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        let d = data_of(&s);
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (120, 40, 77, 60));
+
+        let mut s = scene(stock_of(&[], |d| {
+            d.gold = 500;
+            d.max_buy_price = 200;
+        }));
+        let store = s.store;
+        s.with(|f| store_load_from_struct(f, store, &SavedStoreState::default()));
+        let d = data_of(&s);
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 25, 500, 200));
+    }
+
+    /// 0x007EC194-0x007EC1BC, 0x007EC200-0x007EC277: the saved rows after the template's, each list its own.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_adds_the_saved_rows_after_the_templates() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.will_not_buy = vec![3];
+            d.will_only_buy = vec![9];
+        }));
+        let store = s.store;
+        let saved = SavedStoreState {
+            will_not_buy: &[5, 1],
+            will_only_buy: &[2],
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        let d = data_of(&s);
+        assert_eq!(d.will_not_buy, [3, 5, 1]);
+        assert_eq!(d.will_only_buy, [9, 2]);
+    }
+
+    /// The vanilla doubling (0x007EC1A9 appends with no test) changes no trade: a row already listed refuses the same.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_a_row_saved_again_refuses_the_same() {
+        let mut s = scene(stock_of(&[], |d| d.will_not_buy = vec![3]));
+        let store = s.store;
+        let saved = SavedStoreState {
+            will_not_buy: &[3],
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        assert!(data_of(&s).will_not_buy.contains(&3));
+        assert!(data_of(&s).will_only_buy.is_empty());
+    }
+
+    /// 0x007EC293: the saved list's items go into the store's pack, in the list's order.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_puts_the_saved_stock_in_the_store() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let store = s.store;
+        let items = [saved_item("sword"), saved_item("potion")];
+        let saved = SavedStoreState {
+            items: &items,
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        let held: Vec<_> = s.held(store).into_iter().map(|(r, _)| r).collect();
+        assert_eq!(held, ["sword", "potion"]);
+    }
+
+    /// 0x007EC0C8: the object's fields first: a saved event script over the template's, an empty one leaving it.
+    #[test]
+    fn store_load_from_struct_0x007ec0b0_reads_the_event_script() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let store = s.store;
+        s.world.get_mut(store).unwrap().script = "store_core".into();
+        s.with(|f| store_load_from_struct(f, store, &SavedStoreState::default()));
+        assert_eq!(s.world.get(store).unwrap().script, "store_core");
+        let saved = SavedStoreState {
+            event_script: "my_store",
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        assert_eq!(s.world.get(store).unwrap().script, "my_store");
     }
 }

@@ -741,58 +741,42 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     f.world.truncate_queue(queued);
 }
 
-/// A store's saved state over its template's (the store's load, 0x007EC0B0, after the template's): the values the save
-/// has, the buy lists added to the template's, and its stock as left, in place of the template's. The engine appends the
-/// lists without a test, so each round trip doubles them (a vanilla fault: DAOLib dev/SAVES.md); a base item already
-/// listed is not listed again here, which buys and refuses the same. An item's trade state is not saved: 0 after a load.
+/// A store's saved state over its template's (the store's load, 0x007EC0B0, after the template's): the record handed to
+/// core's `store_load_from_struct`, which has the rule; the events the load raises are dropped (the global flags' 2).
 pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
     let SavedStore {
-        event_script: _,
-        markup: _,
-        markdown: _,
-        gold: _,
-        max_buy_price: _,
-        will_not_buy: _,
-        will_only_buy: _,
-        items: _,
+        event_script,
+        markup,
+        markdown,
+        gold,
+        max_buy_price,
+        will_not_buy,
+        will_only_buy,
+        items,
         id: _,       // the caller keys the object
         template: _, // the caller makes the object from it
         tag: _,      // the caller names the object
         position: _, // the store object is placed by its area
-        max_items,   // MaxItems (16226), read before the list (0x007CA990)
+        max_items,
     } = s;
     let queued = f.world.queue_len();
-    if let Some(slots) = max_items {
-        f.world.set_max_slots(id, *slots);
-    }
-    if let Some(o) = f.world.get_mut(id) {
-        if !s.event_script.is_empty() {
-            o.script = s.event_script.clone();
-        }
-        let d = o.store.get_or_insert_with(Default::default);
-        d.markup = s.markup.unwrap_or(d.markup);
-        d.markdown = s.markdown.unwrap_or(d.markdown);
-        d.gold = s.gold.unwrap_or(d.gold);
-        d.max_buy_price = s.max_buy_price.unwrap_or(d.max_buy_price);
-        for (list, saved) in [
-            (&mut d.will_not_buy, &s.will_not_buy),
-            (&mut d.will_only_buy, &s.will_only_buy),
-        ] {
-            for row in saved.iter().map(|r| *r as i32) {
-                if !list.contains(&row) {
-                    list.push(row);
-                }
-            }
-        }
-    }
+    let items: Vec<_> = items.iter().map(|i| item_of(i, f.world.now)).collect();
+    let saved = paragon_core::SavedStoreState {
+        event_script,
+        markdown: *markdown,
+        markup: *markup,
+        gold: *gold,
+        max_buy_price: *max_buy_price,
+        will_not_buy,
+        will_only_buy,
+        max_items: *max_items,
+        items: &items,
+    };
     // `Store::LoadFromStruct` (0x007EB7F0), the save's branch: the store made from its template with the global flags' 2 (no
-    // ADDED events), its fields read (0x007EB7F0 → slot 0x88), then its item list (`ItemLocation::LoadItemList` 0x007626C0).
-    for item in &s.items {
-        let saved = item_of(item, f.world.now);
-        paragon_core::restore_item(f, id, &saved, Holding::Pack);
-    }
+    // ADDED events), then its fields read (0x007EB7F0 → slot 0x88, 0x007EC0B0).
+    paragon_core::store_load_from_struct(f, id, &saved);
     f.world.truncate_queue(queued);
 }
 
