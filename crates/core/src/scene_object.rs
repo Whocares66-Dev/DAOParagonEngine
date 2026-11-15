@@ -188,6 +188,14 @@ impl ObjectTint {
         self.applied()
     }
 
+    /// `AnimBase::SetTintColor` (0x00A5D730), the model's slot 0x24, unforced (every caller pushes 0: `CCPlaceable::SetGlow`
+    /// 0x0074BD00, `CCCreature::SetGlow` 0x006A1B80): a colour equal to the one held, in each of x, y and z exactly
+    /// (`Vector3::NotEquals` 0x004D4EF0), changes nothing and gives none; another is kept and handed on to
+    /// [`Self::set_tint_color`] (slot 0x10c, 0x00546920), the four floats applied returned.
+    pub fn anim_base_set_tint_color(&mut self, rgb: [f32; 3]) -> Option<[f32; 4]> {
+        (self.rgb != rgb).then(|| self.set_tint_color(rgb))
+    }
+
     fn applied(&self) -> [f32; 4] {
         [self.rgb[0], self.rgb[1], self.rgb[2], self.alpha]
     }
@@ -1040,6 +1048,62 @@ mod tests {
         };
         assert_eq!(t.set_tint_color([1.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.5]);
         assert_eq!(t.set_tint_alpha(0.25), [1.0, 0.0, 0.0, 0.25]);
+    }
+
+    /// `AnimBase::SetTintColor` (0x00A5D730): the colour held again is not handed on (the `JZ` at 0x00A5D74E to the
+    /// return); nothing of the tint changes.
+    #[test]
+    fn anim_base_set_tint_color_0x00a5d730_an_unchanged_colour_is_not_handed_on() {
+        let mut t = ObjectTint {
+            rgb: [0.2, 0.3, 0.4],
+            alpha: 0.5,
+        };
+        assert_eq!(t.anim_base_set_tint_color([0.2, 0.3, 0.4]), None);
+        assert_eq!(
+            t,
+            ObjectTint {
+                rgb: [0.2, 0.3, 0.4],
+                alpha: 0.5
+            }
+        );
+    }
+
+    /// A colour differing in any one channel is kept (0x00A5D750-0x00A5D75E) and handed on through slot 0x10c.
+    #[test]
+    fn anim_base_set_tint_color_0x00a5d730_a_new_colour_is_kept_and_handed_on() {
+        for rgb in [[0.9, 0.3, 0.4], [0.2, 0.9, 0.4], [0.2, 0.3, 0.9]] {
+            let mut t = ObjectTint {
+                rgb: [0.2, 0.3, 0.4],
+                alpha: 0.5,
+            };
+            assert_eq!(t.anim_base_set_tint_color(rgb), Some([rgb[0], rgb[1], rgb[2], 0.5]));
+            assert_eq!(t.rgb, rgb);
+        }
+    }
+
+    /// The colour handed on replaces only the rgb: `Object::SetTintColor` (0x00546920) keeps the object's own alpha.
+    #[test]
+    fn anim_base_set_tint_color_0x00a5d730_keeps_the_objects_alpha() {
+        let mut t = ObjectTint {
+            rgb: [0.0; 3],
+            alpha: 0.75,
+        };
+        assert_eq!(t.anim_base_set_tint_color([0.5, 0.5, 0.5]), Some([0.5, 0.5, 0.5, 0.75]));
+        assert_eq!(t.alpha, 0.75);
+    }
+
+    /// Black (`Vector3::Zero`, level 0's colour) given to a lit model is a change, so the glow goes out; given again it
+    /// is not handed on.
+    #[test]
+    fn anim_base_set_tint_color_0x00a5d730_black_puts_a_glow_out_once() {
+        let mut t = ObjectTint {
+            rgb: [0.0; 3],
+            alpha: 1.0,
+        };
+        let lit = crate::world::interact::PLACEABLE_GLOW_LIT;
+        assert_eq!(t.anim_base_set_tint_color(lit), Some([lit[0], lit[1], lit[2], 1.0]));
+        assert_eq!(t.anim_base_set_tint_color([0.0; 3]), Some([0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(t.anim_base_set_tint_color([0.0; 3]), None);
     }
 
     fn node(lo: Vec3, hi: Vec3, at: Vec3) -> NodeBox {

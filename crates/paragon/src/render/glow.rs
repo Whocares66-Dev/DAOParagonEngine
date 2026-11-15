@@ -217,13 +217,14 @@ fn colour_of(
     }
 }
 
-/// `Object::SetTintColor` (0x00546920): the colour is the glow's, the alpha the mesh's own, as `ObjectTint` keeps them.
-fn set_tint_color(tint: Vec4, colour: Vec3) -> Vec4 {
+/// `AnimBase::SetTintColor` (0x00A5D730) on to `Object::SetTintColor` (0x00546920): the glow's colour, the alpha the mesh's
+/// own, as `ObjectTint` keeps them; none where the mesh holds the colour already.
+fn set_tint_color(tint: Vec4, colour: Vec3) -> Option<Vec4> {
     let mut t = paragon_core::scene_object::ObjectTint {
         rgb: tint.truncate().to_array(),
         alpha: tint.w,
     };
-    Vec4::from_array(t.set_tint_color(colour.to_array()))
+    t.anim_base_set_tint_color(colour.to_array()).map(Vec4::from_array)
 }
 
 /// Each object's glow to its meshes' `mml_vTintColor` rgb (0x0055A970), where it changed or a mesh does not have it yet.
@@ -263,13 +264,13 @@ fn draw(
                 continue;
             };
             let current = match &materials.vanilla {
-                Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint.truncate()),
-                Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint.truncate()),
+                Vanilla::Static(h) => statics.get(h).map(|m| m.params.tint),
+                Vanilla::Character(h) => characters.get(h).map(|m| m.params.tint),
                 _ => None,
             };
-            if current.is_none_or(|c| c == colour) {
+            let Some(tint) = current.and_then(|t| set_tint_color(t, colour)) else {
                 continue;
-            }
+            };
             if !own {
                 match &materials.vanilla {
                     Vanilla::Static(h) => {
@@ -289,12 +290,12 @@ fn draw(
             match &materials.vanilla {
                 Vanilla::Static(h) => {
                     if let Some(mut m) = statics.get_mut(h) {
-                        m.params.tint = set_tint_color(m.params.tint, colour);
+                        m.params.tint = tint;
                     }
                 }
                 Vanilla::Character(h) => {
                     if let Some(mut m) = characters.get_mut(h) {
-                        m.params.tint = set_tint_color(m.params.tint, colour);
+                        m.params.tint = tint;
                     }
                 }
                 _ => {}
