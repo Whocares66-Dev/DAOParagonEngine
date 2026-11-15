@@ -6806,7 +6806,7 @@ mod tests {
             }
 
             fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
-                matches!((table, row), (206, 3) | (205, 7) | (272, 2)).then_some(1000 + row as u32)
+                matches!((table, row), (206, 3) | (206, 5) | (205, 7) | (272, 2)).then_some(1000 + row as u32)
             }
         }
 
@@ -6881,6 +6881,30 @@ mod tests {
             assert_eq!(w.interface.load_hint, Some(1003));
             call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(4), Value::Int(206)]);
             assert_eq!(w.interface.load_hint, Some(1003));
+        }
+
+        /// ScriptBackend::ForScript_SetLoadHint 0x00652730: a found row's hint replaces the earlier one whole (the id, the
+        /// string and the flags are all copied over the attribute, 0x00652746-0x0065276D): the last hint set is the one kept.
+        #[test]
+        fn for_script_set_load_hint_0x00652730_replaces_the_earlier_hint() {
+            let (mut w, _) = crate::test_support::world();
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
+            assert_eq!(w.interface.load_hint, Some(1003));
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
+            assert_eq!(w.interface.load_hint, Some(1005));
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
+            assert_eq!(w.interface.load_hint, Some(1003));
+        }
+
+        /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0) after the
+        /// call; nothing but another SetLoadHint changes it, not the death hint's own command beside it.
+        #[test]
+        fn for_script_set_load_hint_0x00652730_keeps_the_hint_after_the_call() {
+            let (mut w, _) = crate::test_support::world();
+            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
+            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
+            assert_eq!(w.interface.load_hint, Some(1005));
+            assert_eq!(w.interface.death_hint, Some(1007));
         }
 
         /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3, which
