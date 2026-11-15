@@ -4244,6 +4244,16 @@ mod tests {
         assert_eq!(closed(disabled_places(&arc(10.0, 400.0), 77.0)).len(), PLACES);
     }
 
+    /// 0x007CB2AB..0x007CB2B0: the end is the first place plus the count in 32 bits, compared unsigned. A start more than a
+    /// turn past the end is a negative span (369 to 0 is -9 degrees), a count of -1, 0xFFFFFFFF: from place 1 the end wraps
+    /// to 0, below the first place, and nothing is closed; from place 0 the end is 0xFFFFFFFF and the walk closes every place.
+    #[test]
+    fn mark_disabled_arc_end_is_a_32_bit_sum_compared_unsigned() {
+        assert_eq!(ceil_to_place(arc_length(369.0, 0.0)), u32::MAX);
+        assert!(closed(disabled_places(&arc(369.0, 0.0), 0.0)).is_empty());
+        assert_eq!(closed(disabled_places(&arc(369.0, 0.0), -5.0)).len(), PLACES);
+    }
+
     /// The full-turn refusal is `MeleeRing::Claim`'s own (0x007CC2B0 `ArcLength < 360`), not the arc's: the same open ring
     /// claims with no arc and answers false at once with a 360-degree one.
     #[test]
