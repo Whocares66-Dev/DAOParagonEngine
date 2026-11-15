@@ -710,13 +710,19 @@ impl Functions<'_> {
     }
 }
 
-/// `CCAreaOfEffectObject::RemoveFromArea` (slot 64, 0x007E5670) does anything only where `CCObject::Area` (0x00695180) finds an
-/// area (`JZ` at 0x007E567E: with none no EXIT is raised); else `ExitListedCreatures(1)` (0x007E5689).
+/// `CCAreaOfEffectObject::RemoveFromArea` (slot 64, 0x007E5670): where `CCObject::Area` (0x00695180) finds an area,
+/// `ExitListedCreatures(1)` (0x007E5689) and the area of effect taken off the area's lists (`CCArea::RemoveObject`
+/// 0x0068B050 at 0x007E569B, which queues EXIT only for the controlled creature, and the area's list of areas of effect,
+/// +0x1C0, at 0x007E56B6); with none (`JZ` at 0x007E567E) no EXIT is raised. Either way its area id (+0x254) is set to
+/// -1 (0x007E5742, 0x007E5751, 0x007E575F): it is in no area after, so an add to the same area joins it again (slot 62,
+/// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
+/// stays in none.
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
-    // `JZ` 0x007E567E: no area, no exits (and the area id (+0x254) reset to -1 at every exit, 0x007E5742, 0x007E5751, 0x007E575F: the object is destroyed or added to an area, which
-    // writes it, right after).
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
+    }
+    if let Some(o) = f.world.get_mut(aoe) {
+        o.area = OBJECT_INVALID;
     }
 }
 
@@ -2502,6 +2508,70 @@ mod tests {
         w.get_mut(aoe).unwrap().area = plate;
         assert!(leave(&mut w, plate).is_empty());
         assert!(w.get(c).unwrap().creature.regions.contains(&aoe));
+    }
+
+    /// `RemoveFromArea` (0x007E5670) leaves the area of effect in no area: off the area's lists (`CCArea::RemoveObject`
+    /// 0x0068B050 at 0x007E569B, +0x1C0 at 0x007E56B6) and its area id -1 (0x007E5742 and its two siblings), whether
+    /// `CCObject::Area` found an area or not.
+    #[test]
+    fn remove_from_area_0x007e5670_leaves_it_in_no_area() {
+        let mut w = World::default();
+        let (plate, _, aoe) = plate_stood_on(&mut w);
+        leave(&mut w, plate);
+        assert_eq!(w.get(aoe).unwrap().area, OBJECT_INVALID);
+        let mut w = World::default();
+        let (plate, _, aoe) = plate_stood_on(&mut w);
+        w.get_mut(aoe).unwrap().area = 0x7fff_0001;
+        leave(&mut w, plate);
+        assert_eq!(w.get(aoe).unwrap().area, OBJECT_INVALID);
+    }
+
+    /// Taken off its area's lists, a held area of effect is joined again when its creature is put back in the same area
+    /// (slot 62, 0x007E60D0, finds it no longer among the area's objects at 0x007E6100): the join lays a rectangle's
+    /// corners again at the creature's new place.
+    #[test]
+    fn remove_from_area_0x007e5670_lets_the_same_area_join_it_again() {
+        let mut w = World::default();
+        let (owner, _, aoe) = linked(&mut w, true);
+        let area = w.get(owner).unwrap().area;
+        {
+            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            a.shape = b'R';
+            a.width = 2.0;
+            a.length = 4.0;
+            a.place_corners(Vec3::ZERO, 0.0);
+        }
+        let mut scripts = Table;
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        leave_areas_of_effect(&mut f, owner);
+        let at = Vec3::new(5.0, 0.0, 0.0);
+        f.world.get_mut(owner).unwrap().position = at;
+        f.carry_attached(owner);
+        let o = w.get(aoe).unwrap();
+        assert_eq!(o.area, area);
+        let mut expected = o.aoe.clone().unwrap();
+        expected.place_corners(at, o.facing());
+        assert_eq!(o.aoe.as_ref().unwrap().corners, expected.corners);
+        assert_ne!(expected.corners, {
+            let mut old = expected.clone();
+            old.place_corners(Vec3::ZERO, 0.0);
+            old.corners
+        });
+    }
+
+    /// One whose holder is not put back stays in no area: a creature walking onto its place is not entered into it.
+    #[test]
+    fn remove_from_area_0x007e5670_one_not_put_back_enters_no_one() {
+        let mut w = World::default();
+        let (owner, near, aoe) = linked(&mut w, true);
+        let mut scripts = Table;
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        leave_areas_of_effect(&mut f, owner);
+        w.get_mut(near).unwrap().position = Vec3::new(1.0, 0.0, 0.0);
+        creatures_moved(&mut w);
+        assert!(!listed(&w, near, aoe));
     }
 
     /// An area with an owner creature at the origin, another at (11, 0, 0), and a round area of effect (radius 3) at the
