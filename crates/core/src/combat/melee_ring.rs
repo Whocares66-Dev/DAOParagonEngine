@@ -559,15 +559,19 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
 /// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
 /// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
 /// where none is usable. One source with the rings the approach claims. A placeable's slot 29 is its own
-/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::combat::attack::placeable_strike_point`]).
+/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::combat::attack::placeable_strike_point`]); every other object
+/// keeps the base `CCObject::GetStrikePoint` (0x0069A090): its position (+0x120..+0x128), whatever `from` is.
 pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
     let Some(t) = f.world.get(target) else {
         return from;
     };
-    if t.kind == crate::world::ObjectType::Placeable {
-        return crate::combat::attack::placeable_strike_point(t);
+    match t.kind {
+        crate::world::ObjectType::Creature => {
+            nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
+        }
+        crate::world::ObjectType::Placeable => crate::combat::attack::placeable_strike_point(t),
+        _ => t.position,
     }
-    nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
 }
 
 /// `MeleeRings::NearestUsableRing` (0x007CC1A0) as [`striking_point`] takes it: the centre of the nearest usable ring of
@@ -5405,6 +5409,69 @@ mod tests {
         );
         let got = with_build(&mut world, |f| striking_point(f, t, Vec3::ZERO));
         assert!(near(got, left_at), "{got:?}");
+    }
+
+    /// The object kinds that keep the base slot 29 (`CCObject::GetStrikePoint` 0x0069A090's inheritors).
+    const BASE_STRIKE_KINDS: [crate::world::ObjectType; 7] = [
+        crate::world::ObjectType::Item,
+        crate::world::ObjectType::Trigger,
+        crate::world::ObjectType::Waypoint,
+        crate::world::ObjectType::Sound,
+        crate::world::ObjectType::AreaOfEffect,
+        crate::world::ObjectType::Projectile,
+        crate::world::ObjectType::Store,
+    ];
+
+    /// An object of `kind` at `at`, built on an appearance row whose ring 0 sits far along its facing (+Y).
+    fn base_object(world: &mut World, kind: crate::world::ObjectType, at: Vec3) -> u32 {
+        let o = built(world, FAR_FORWARD, at, vec![]);
+        world.get_mut(o).unwrap().kind = kind;
+        o
+    }
+
+    /// `CCObject::GetStrikePoint` 0x0069A090 (0x0069A094..0x0069A0AB): the strike point of every kind that keeps the base
+    /// slot 29 is its position, x, y and z (+0x120..+0x128).
+    #[test]
+    fn get_strike_point_0x0069a090_is_the_position() {
+        let mut world = World::default();
+        let at = Vec3::new(3.0, -4.0, 5.0);
+        for kind in BASE_STRIKE_KINDS {
+            let o = base_object(&mut world, kind, at);
+            let got = with_build(&mut world, |f| striking_point(f, o, Vec3::new(1.0, 1.0, 1.0)));
+            assert_eq!(got, at, "{kind:?}");
+        }
+    }
+
+    /// 0x0069A090: the asked point (the second argument) is never read: the base strike point is the same from anywhere.
+    #[test]
+    fn get_strike_point_0x0069a090_ignores_the_asked_point() {
+        let mut world = World::default();
+        let at = Vec3::new(7.0, 2.0, -1.0);
+        let o = base_object(&mut world, crate::world::ObjectType::Waypoint, at);
+        with_build(&mut world, |f| {
+            for from in [Vec3::ZERO, Vec3::new(100.0, 0.0, 0.0), Vec3::new(-5.0, 9.0, 3.0), at] {
+                assert_eq!(striking_point(f, o, from), at, "from {from:?}");
+            }
+        });
+    }
+
+    /// 0x0069A094..0x0069A0A5 read only the position: no melee ring offset along the facing is added, though the same
+    /// appearance row moves a creature's strike point off its position (`CCCreature::GetStrikePoint` 0x006A4EA0).
+    #[test]
+    fn get_strike_point_0x0069a090_adds_no_ring_offset() {
+        let mut world = World::default();
+        let creature_at = Vec3::new(0.0, 0.0, 0.0);
+        let c = built(&mut world, FAR_FORWARD, creature_at, vec![]);
+        let item_at = Vec3::new(20.0, 0.0, 0.0);
+        let item = base_object(&mut world, crate::world::ObjectType::Item, item_at);
+        let (creature_point, item_point) = with_build(&mut world, |f| {
+            (
+                striking_point(f, c, Vec3::new(0.0, 5.0, 0.0)),
+                striking_point(f, item, Vec3::new(20.0, 5.0, 0.0)),
+            )
+        });
+        assert!(!near(creature_point, creature_at), "{creature_point:?}");
+        assert_eq!(item_point, item_at);
     }
 
     /// 0x006AC409: a table the install lacks (126) is skipped and the loop goes on: the next table's row (127) still makes its

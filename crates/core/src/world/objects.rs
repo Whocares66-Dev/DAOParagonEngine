@@ -37,7 +37,7 @@
 //! - `ForScript_Engine_SetImmortal` 0x00699FE0: state "immortal".
 //! - `ForScript_SetGroupId` 0x00699FF0: state "group".
 //! - `GetObjectInteractive` 0x0069A020: state "interactive", default 1 (world/creature.rs STATES).
-//! - `GetStrikePoint` 0x0069A090: Object.position (base: the position).
+//! - `GetStrikePoint` 0x0069A090: Object.position (base: the position), combat/melee_ring.rs striking_point's fallthrough.
 //! - `MeleeRingSpot` 0x0069A0E0: Object.position (base: the position, w from +0x130).
 //! - `DispatchAnimationEvents` 0x0069A600: party.rs Scene / swing.rs (cited).
 //! - `GetPreviousCommand` 0x0073C5E0: Object.previous (commands/queue.rs).
