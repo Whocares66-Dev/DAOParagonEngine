@@ -728,17 +728,17 @@ impl Functions<'_> {
                 // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
                 let data = self.data;
                 m.push(match command {
-                    GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, &column, row, &file)).unwrap_or(0)),
+                    GET_M2DA_INT => Value::Int(data.and_then(|d| d.m2da_int(table, column, row, &file)).unwrap_or(0)),
                     GET_M2DA_FLOAT => Value::Float(
-                        data.and_then(|d| d.m2da_float(table, &column, row, &file))
+                        data.and_then(|d| d.m2da_float(table, column, row, &file))
                             .unwrap_or(0.0),
                     ),
                     GET_M2DA_RESOURCE => Value::Resource(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, &column, row, &file))
+                        data.and_then(|d| d.m2da_string(table, column, row, &file))
                             .unwrap_or_default(),
                     )),
                     _ => Value::String(Arc::from(
-                        data.and_then(|d| d.m2da_string(table, &column, row, &file))
+                        data.and_then(|d| d.m2da_string(table, column, row, &file))
                             .unwrap_or_default(),
                     )),
                 });
@@ -1934,7 +1934,7 @@ mod tests {
             ]
         );
         // A failed pop is the command's error and pushes no answer (0x0065456D).
-        let (answer, stack) = get_m2da_raw(GET_M2DA_INT, &[text(""), Value::Int(2), Value::Int(7), Value::Int(5)]);
+        let (answer, stack) = get_m2da_raw(GET_M2DA_INT, &[text(""), Value::Int(2), Value::Int(4), Value::Int(5)]);
         assert!(answer.is_err());
         assert!(!stack.contains(&Value::Int(7)), "{stack:?}");
     }
