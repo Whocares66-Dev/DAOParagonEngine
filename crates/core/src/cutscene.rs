@@ -2176,8 +2176,35 @@ mod tests {
         assert_eq!(speak_line_pause(false, true, true), Some(true));
         assert_eq!(speak_line_pause(true, true, true), None);
         // (the henchman actions' rule is tested in crates/core/tests/cutscene.rs)
-        assert_eq!(set_blocking_load(0b11, true), 1);
+    }
+
+    /// CutscenePlayer::SetBlockingLoad 0x007CD010, false (`AND byte ptr [ECX+0x99], 0xFE` at 0x007CD021): bit 0 cleared, the
+    /// rest kept.
+    #[test]
+    fn set_blocking_load_false_clears_bit_zero_alone() {
+        assert_eq!(set_blocking_load(0xFF, false), 0xFE);
         assert_eq!(set_blocking_load(0b11, false), 0b10);
+        assert_eq!(set_blocking_load(0b10, false), 0b10);
+        assert_eq!(set_blocking_load(0, false), 0);
+    }
+
+    /// 0x007CD017 `AND byte ptr [ECX+0x99], 0x1`: a true value keeps bit 0 as it was, never sets it, and clears every other bit
+    /// (Start's bit 1 too).
+    #[test]
+    fn set_blocking_load_true_keeps_bit_zero_and_clears_the_rest() {
+        assert_eq!(set_blocking_load(0, true), 0);
+        assert_eq!(set_blocking_load(0b10, true), 0);
+        assert_eq!(set_blocking_load(0b11, true), 1);
+        assert_eq!(set_blocking_load(0xFF, true), 1);
+    }
+
+    /// 0x007CD010-0x007CD015 `CMP byte 0` / `JZ`: any non-zero byte is true; only 0 takes the clearing branch.
+    #[test]
+    fn set_blocking_load_takes_any_non_zero_value_as_true() {
+        for byte in [1u8, 2, 0x80, 0xFF] {
+            assert_eq!(set_blocking_load(0b11, byte != 0), 1, "value {byte}");
+        }
+        assert_eq!(set_blocking_load(0b11, 0u8 != 0), 0b10);
     }
 
     /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
