@@ -70,6 +70,7 @@ pub mod particle_pull;
 mod party;
 pub mod performing;
 pub mod physics_actor;
+pub mod physics_scene;
 pub mod pillarbox;
 pub mod random;
 pub mod random_wave;

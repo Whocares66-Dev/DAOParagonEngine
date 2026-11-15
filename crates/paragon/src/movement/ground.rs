@@ -46,6 +46,7 @@
 
 use crate::vector::ToCore;
 use paragon_core::movement::controller;
+use paragon_core::physics_scene::raycast_all_segment_casts;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -90,9 +91,6 @@ const RAY2_HITS: usize = SOUND_RAY_HITS;
 /// The height WalkSegment (0x00685790) asks GroundHeight about above the segment's end: twice its lift of 0.5.
 const WALK_PROBE_RAISE: f32 = 1.0;
 const REACH: f32 = 100_000.0;
-/// The squared length a segment must pass for `RaycastAllSegment` to cast it (the float at 0x00B26DD8, compared at
-/// 0x0082E4B7).
-const SEGMENT_MIN_SQUARED: f32 = 1e-6;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
 
@@ -703,14 +701,14 @@ impl Ground {
     ///
     /// `CollectRayHits` forwards to the current scene's slot 0x18, `PhysicsScene::RaycastAllSegment` (0x0082E420), as
     /// `RaycastObjectIds` does, and with no scene casts nothing (0x00648BD7). A segment too short for that function to
-    /// cast ([`segment_casts`]) therefore meets nothing. The query's flag of 1 (0x00A2C845, passed through at 0x00648BE2)
-    /// is the report's +0x30, which has `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle
-    /// ([`daolib_sys::Hit::edge_angle`]).
+    /// cast ([`raycast_all_segment_casts`]) therefore meets nothing. The query's flag of 1 (0x00A2C845, passed through
+    /// at 0x00648BE2) is the report's +0x30 (`RaycastReportAll::RaycastReportAll` 0x008220C6), which has
+    /// `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle ([`daolib_sys::Hit::edge_angle`]).
     pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
-        if !segment_casts(from, to) {
+        if !raycast_all_segment_casts(from, to) {
             return Vec::new();
         }
         let owners = self.0.owners.lock().ok();
@@ -985,8 +983,8 @@ impl Ground {
 /// list holds (`known`'s keys; an empty list holds every hit's, see [`Ground::room_at`]), else the layout chunk.
 /// `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420): every shape under `mask` the segment from `from` to `to` meets,
 /// cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest first and
-/// at most `capacity`. A segment whose squared length is [`SEGMENT_MIN_SQUARED`] or less casts nothing and meets
-/// nothing (0x0082E4BD-0x0082E4C4); its length's own test against the same float (0x0082E4E4) then always passes.
+/// at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
+/// (0x0082E4BD-0x0082E4C4).
 fn raycast_all_segment(
     c: &Collision,
     from: [f32; 3],
@@ -994,17 +992,10 @@ fn raycast_all_segment(
     mask: u32,
     capacity: usize,
 ) -> Vec<daolib_sys::Hit> {
-    if !segment_casts(from, to) {
+    if !raycast_all_segment_casts(from, to) {
         return Vec::new();
     }
     c.cast_all(from, to, mask, capacity)
-}
-
-/// Whether `RaycastAllSegment` (0x0082E420) casts the segment at all: its squared length is above [`SEGMENT_MIN_SQUARED`]
-/// (0x0082E4BD-0x0082E4C4; an unordered compare, a NaN length, takes the JP and is cast).
-fn segment_casts(from: [f32; 3], to: [f32; 3]) -> bool {
-    let [x, y, z]: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
-    !(z * z + x * x + y * y <= SEGMENT_MIN_SQUARED)
 }
 
 /// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
@@ -2730,11 +2721,12 @@ mod tests {
     }
 
     /// `CollectRayHits` 0x00648BD0 passes the query's flag of 1 (0x00A2C845) on to the report's +0x30, so
-    /// `RaycastReportAll::onHit` (0x00828612) works out the edge angle of a box it meets: above 0 and at most 45.
+    /// `RaycastReportAll::onHit` (0x00828612) works out the edge angle of a box it meets: above 0 for a ray striking
+    /// inside a face, off the box's centre line, and at most 45.
     #[test]
     fn collect_ray_hits_gives_a_box_hit_its_edge_angle() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
-        let met = g.sound_ray([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]);
+        let met = g.sound_ray([-3.0, 0.2, 0.1], [3.0, 0.2, 0.1]);
         let angle = met.first().expect("the box").0.edge_angle;
         assert!(angle > 0.0 && angle <= 45.0, "{angle}");
     }
