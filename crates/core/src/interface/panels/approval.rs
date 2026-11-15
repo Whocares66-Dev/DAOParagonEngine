@@ -127,6 +127,20 @@ impl Alerts {
         self.uber_notified = self.uber_notified.wrapping_add(1);
     }
 
+    /// `Notifications::GetOrCreateByType` (0x00629B90): the first alert of the type in `Alerts` (`FindByType` 0x00628500),
+    /// left as it is; else a new one of the type (`New` true, as `Alert::Alert` 0x00627DD0 makes it) appended (0x00629BD5).
+    /// The list is not notified here: each caller notifies once it has written the alert.
+    pub fn get_or_create_by_type(&mut self, kind: i32) -> &mut AlertView {
+        let at = match self.list.iter().position(|a| a.kind == kind) {
+            Some(at) => at,
+            None => {
+                self.list.push(AlertView::of(kind));
+                self.list.len() - 1
+            }
+        };
+        &mut self.list[at]
+    }
+
     /// `PartyAlerts::AddJournalAlert` (0x00629CA0): nothing in the loading mode (GM_LOADING 9, 0x00629CAE); else the party's
     /// one alert of type 1 (`GetOrCreateByType(1)` 0x00629B90: the first found, else a new one appended, `New` true only
     /// then), rewritten in place by `Alert::SetQuest` (0x00627D50, called at 0x00629CD4) and `WasUber` (0x00629CED), and
@@ -135,14 +149,7 @@ impl Alerts {
         if mode == GameMode::Loading {
             return;
         }
-        let at = match self.list.iter().position(|a| a.kind == ALERT_QUEST) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(ALERT_QUEST));
-                self.list.len() - 1
-            }
-        };
-        let a = &mut self.list[at];
+        let a = self.get_or_create_by_type(ALERT_QUEST);
         a.quest_resref = resref.to_owned();
         a.quest_name = name.to_owned();
         a.quest_completed = completed;
@@ -171,14 +178,7 @@ impl Alerts {
         if mode == GameMode::Loading {
             return;
         }
-        let at = match self.list.iter().position(|a| a.kind == ALERT_CODEX) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(ALERT_CODEX));
-                self.list.len() - 1
-            }
-        };
-        let a = &mut self.list[at];
+        let a = self.get_or_create_by_type(ALERT_CODEX);
         a.quest_resref = resref.to_owned();
         a.quest_name.clear();
         a.quest_completed = false;
@@ -345,14 +345,7 @@ impl Alerts {
         if mode == GameMode::Loading {
             return;
         }
-        let at = match self.list.iter().position(|a| a.kind == ALERT_SCREENSHOT) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(ALERT_SCREENSHOT));
-                self.list.len() - 1
-            }
-        };
-        let a = &mut self.list[at];
+        let a = self.get_or_create_by_type(ALERT_SCREENSHOT);
         a.custom_text = text.to_owned();
         a.custom_icon = icon.to_owned();
         a.was_uber = flag;
@@ -365,14 +358,7 @@ impl Alerts {
     /// creature as `ObjectID` and the flag as `WasUber`, and the list notified.
     pub fn add_ability_alert(&mut self, creature: u32, record: Option<i32>, flag: bool) {
         let Some(value) = record else { return };
-        let at = match self.list.iter().position(|a| a.kind == ALERT_ABILITY) {
-            Some(at) => at,
-            None => {
-                self.list.push(AlertView::of(ALERT_ABILITY));
-                self.list.len() - 1
-            }
-        };
-        let a = &mut self.list[at];
+        let a = self.get_or_create_by_type(ALERT_ABILITY);
         a.amount = value;
         a.object = creature;
         a.was_uber = flag;
@@ -2003,6 +1989,73 @@ mod tests {
             assert_eq!((a.kind, a.object, a.amount, a.new), (b.kind, b.object, b.amount, b.new));
         }
         assert_eq!(alerts.list[2].kind, ALERT_ITEMS_RECEIVED);
+    }
+
+    /// GetOrCreateByType 0x00629B90: the first alert of the type is the one answered, untouched (its `New` too), and none is
+    /// added (FindByType 0x00628500, then 0x00629BFF).
+    #[test]
+    fn get_or_create_by_type_0x00629b90_answers_the_first_of_the_type() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.list.push(AlertView {
+            new: false,
+            quest_resref: "first".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.list.push(AlertView {
+            quest_resref: "second".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        let a = alerts.get_or_create_by_type(ALERT_QUEST);
+        assert_eq!(a.quest_resref, "first");
+        assert!(!a.new);
+        assert_eq!(alerts.list.len(), 3);
+    }
+
+    /// 0x00629B90: with none of the type, a new one is appended after the others (push_back 0x00629BD5) and answered.
+    #[test]
+    fn get_or_create_by_type_0x00629b90_appends_when_none_is() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView::of(ALERT_MONEY));
+        alerts.get_or_create_by_type(ALERT_CODEX).quest_resref = "c".into();
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0].kind, ALERT_MONEY);
+        assert_eq!(alerts.list[1].kind, ALERT_CODEX);
+        assert_eq!(alerts.list[1].quest_resref, "c");
+    }
+
+    /// 0x00629B90: the new alert has the type asked (0x00629BC4) and the rest as `Alert::Alert` (0x00627DD0) leaves it.
+    #[test]
+    fn get_or_create_by_type_0x00629b90_makes_a_fresh_alert() {
+        let mut alerts = Alerts::default();
+        let a = alerts.get_or_create_by_type(ALERT_ABILITY).clone();
+        assert_eq!(a.kind, ALERT_ABILITY);
+        assert!(a.new);
+        assert_eq!(a.object, u32::MAX);
+        assert_eq!(a.amount, 0);
+        assert!(!a.was_uber);
+        assert!(a.quest_resref.is_empty() && a.custom_text.is_empty());
+    }
+
+    /// 0x00629B90 notifies neither list, found or made.
+    #[test]
+    fn get_or_create_by_type_0x00629b90_notifies_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.get_or_create_by_type(ALERT_QUEST);
+        alerts.get_or_create_by_type(ALERT_QUEST);
+        assert_eq!((alerts.notified, alerts.uber_notified), (0, 0));
+    }
+
+    /// 0x00629B90 searches and adds to `Alerts` (+0x68) alone: a queued banner of the type is not found, and the small alert
+    /// is made.
+    #[test]
+    fn get_or_create_by_type_0x00629b90_passes_over_uber_alerts() {
+        let mut alerts = Alerts::default();
+        alerts.uber_codex_alert("c", "Codex");
+        alerts.get_or_create_by_type(ALERT_CODEX);
+        assert_eq!(alerts.list.len(), 1);
+        assert_eq!(alerts.list[0].kind, ALERT_CODEX);
+        assert_eq!(alerts.uber.len(), 1);
     }
 
     /// AddTacticsSlotAlert 0x00629870: with no type 6 alert, a new one (New true) goes at the end, after the others
