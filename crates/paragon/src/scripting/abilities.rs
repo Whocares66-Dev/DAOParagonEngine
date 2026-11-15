@@ -1212,6 +1212,7 @@ mod cast_end_tests {
             target,
             point: CoreVec3::ZERO,
             seen: CoreVec3::ZERO,
+            vector: CoreVec3::ZERO,
             item: paragon_core::OBJECT_INVALID,
             row: paragon_core::AbilityRow::default(),
             reach: Some(1.0),
