@@ -411,11 +411,17 @@ impl AttackState {
         // In reach: stop (`StopMovement`, so the controller leaves state 1 and the turn below can begin from idle), turn to
         // face the target, and let the scripts resolve the blow.
         host.stop_movement();
-        // `CSSubActionHandler::AttackPrepare` (the attack's `CommandStep`, 0x007A6150), once: the target gone or dead fails -7
-        // (tested above), then `SetWeaponState(attacker, 1, overlay 0)` (0x007A4F90): weapons not drawn get the standing
+        // `CSSubActionHandler::AttackPrepare` (the attack's `CommandStep`, 0x007A6150), once: the target gone fails -7
+        // (tested above), as one with no health left does (below), then `SetWeaponState(attacker, 1, overlay 0)` (0x007A4F90): weapons not drawn get the standing
         // draw (sub-action 48 put in front, `DrawOrSheathe` 0x007A26E0, done at once where the overlay's draw is under way),
         // which the turn and the swing wait for.
         if self.prepared.is_none() {
+            // 0x007A61D5 `CALL ForScript_IsDead` (0x00695300), 0x007A61DC `JNZ 0x007a646f` (-7): a target of any kind with no
+            // health left, a placeable as a creature, before the draw is asked for.
+            if f.world.is_dead(target) {
+                self.end(f, host, object, crate::TARGET_DESTROYED);
+                return None;
+            }
             let step = host.full_stance(f.world, object, true);
             if let Some(seconds) = step {
                 host.say(format!(
@@ -1156,6 +1162,39 @@ mod tests {
                 .unwrap()
                 .ends_with(&format!(": {}", crate::TARGET_DESTROYED))
         );
+    }
+
+    /// The dead test is `ForScript_IsDead` (0x00695300 at 0x007A61D5): health at or below 0 for a target of any kind. A
+    /// placeable with no health left fails -7 (0x007A646F) before the draw is asked for (0x007A61EA); one with health is
+    /// prepared for, its draw waited for.
+    #[test]
+    fn attack_prepare_0x007a6150_fails_a_placeable_with_no_health_before_drawing() {
+        for (health, goes_on) in [(0, false), (3, true)] {
+            let mut world = World::default();
+            let (attacker, creature, mut state) = in_reach(&mut world, 1);
+            let area = world.get(creature).unwrap().area;
+            let placeable = world.add(ObjectType::Placeable, "p", "p", area, HERE + Vec3::X);
+            world.get_mut(placeable).unwrap().state.insert("health", health);
+            state.target = placeable;
+            let mut host = reach_host(Some(1.0));
+            let mut f = Functions::new(&mut world);
+            let state = state.carry_out(&mut f, &mut host, attacker);
+            let drew = host.lines.iter().any(|l| l.contains("draws before its swing"));
+            assert_eq!(drew, goes_on, "{health}: {:?}", host.lines);
+            if goes_on {
+                assert_eq!(state.expect("the draw is waited for").prepared, Some(1.0));
+            } else {
+                assert!(state.is_none(), "{health}");
+                assert!(host.asked.contains(&"stand_at_end"));
+                assert!(
+                    host.lines
+                        .last()
+                        .unwrap()
+                        .ends_with(&format!(": {}", crate::TARGET_DESTROYED))
+                );
+            }
+            assert!(host.played.is_empty());
+        }
     }
 
     /// The standing draw is asked for first (`SetWeaponState(1, overlay 0)` at 0x007A61EA) and the side turn attack queued
