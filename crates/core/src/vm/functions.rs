@@ -3272,6 +3272,87 @@ mod tests {
         assert_eq!(machine.stack(), [Value::Int(7)]);
     }
 
+    /// A nested script that aborts with cells of its own on the stack has them cut by RunLoadedScript (0x00A31D00, the
+    /// Truncate at 0x00A31DFE), RunScript answers 0 (`JNZ` at 0x00A3200D) and the handler answers 0 all the same
+    /// (0x00653ECC): the caller's cell under the arguments is still there when it ends.
+    #[test]
+    fn execute_script_0x00653de0_an_aborted_script_leaves_the_callers_stack() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        // Two cells, then PrintString with an int on top: a failed pop.
+        let broken = Script::assemble(
+            "broken",
+            vec![
+                Op::Const(Value::Int(99)),
+                Op::Const(Value::Int(98)),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("broken".to_owned(), Arc::new(broken))].into_iter().collect());
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(Value::Object(dog)),
+                s("broken"),
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut functions).unwrap();
+        assert_eq!(machine.stack(), [Value::Int(7)]);
+    }
+
+    /// The machine has ten script slots (LoadScript 0x00A2DC10: the count at +0x64 raised, `CMP EAX,0xa` at 0x00A2DC53, -633
+    /// past it): a script that executes itself runs in the nine slots under the first script's, the tenth load fails,
+    /// RunScript answers 0 (`JNZ` at 0x00A31EEE) and each caller, the handler not reading that, goes on to its end.
+    #[test]
+    fn execute_script_0x00653de0_past_the_tenth_slot_runs_nothing_and_the_callers_go_on() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), Vec3::ZERO);
+        // again: Deprecated_ExecuteScript("again", dog), then a print of "back".
+        let again = Script::assemble(
+            "again",
+            vec![
+                Op::Const(Value::Object(dog)),
+                s("again"),
+                Op::Action {
+                    command: DEPRECATED_EXECUTE_SCRIPT,
+                    args: 2,
+                },
+                Op::Const(Value::Int(0)),
+                s("back"),
+                Op::Action {
+                    command: PRINT_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("again".to_owned(), Arc::new(again))].into_iter().collect());
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        let script = execute_then_print(Value::Object(dog), Value::String(Arc::from("again")));
+        Machine::default().run(&script, &mut functions).unwrap();
+        assert_eq!(
+            functions.log.iter().filter(|l| *l == "back").count(),
+            9,
+            "{:?}",
+            functions.log
+        );
+        assert_eq!(functions.log.last().map(String::as_str), Some("after"));
+    }
+
     /// SetEventInteger with -1 empties the list (the exe's unsigned resize); lower indices change
     /// nothing.
     #[test]
