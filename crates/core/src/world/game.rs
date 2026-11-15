@@ -901,8 +901,10 @@ mod tests {
     /// A script that pushes the int 7, then calls GetLowResTimer with no arguments, run on a world whose clock reads
     /// `now` seconds: whether the run ended without an error, and the stack it leaves.
     fn low_res_timer(now: f64) -> (bool, Vec<Value>) {
-        let mut world = crate::world::World::default();
-        world.now = now;
+        let mut world = crate::world::World {
+            now,
+            ..Default::default()
+        };
         let script = Arc::new(crate::vm::machine::Script::assemble(
             "test",
             vec![
@@ -946,8 +948,10 @@ mod tests {
     /// 0x0064E971-0x0064E97A: the command answers 0, success, once the int is pushed; the script runs on to its end.
     #[test]
     fn get_low_res_timer_0x0064e960_answers_success_after_the_push() {
-        let mut world = crate::world::World::default();
-        world.now = 1.0;
+        let mut world = crate::world::World {
+            now: 1.0,
+            ..Default::default()
+        };
         let mut machine = Machine::default();
         let answer = Functions::new(&mut world).game_function(&mut machine, GET_LOW_RES_TIMER);
         assert_eq!(answer, Ok(()));
