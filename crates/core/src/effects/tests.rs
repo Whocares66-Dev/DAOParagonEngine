@@ -6906,3 +6906,142 @@ fn considers_hostile_0x00a653b0_without_tables_is_not_hostile() {
         assert!(!considers_hostile(None, kind));
     }
 }
+
+/// An effect of a scripted type (1014) with an animation row and `priority`, as `GetAnimationPriority` (0x00A65380) reads it.
+fn animated(duration_type: i32, priority: i32) -> EffectData {
+    EffectData {
+        animation: 148,
+        priority,
+        ..held(1014, duration_type, 0, OBJECT_INVALID, FIRST_ID)
+    }
+}
+
+/// An ExecuteEffect (32), static, so a hard clear leaves it.
+fn execute_effect_command() -> crate::commands::CommandData {
+    crate::commands::CommandData {
+        kind: EXECUTE_EFFECT,
+        is_static: true,
+        ..Default::default()
+    }
+}
+
+/// The holder's slot 0x1C (`QueueEffectAnimation` 0x006977C0) for `e` on `object`.
+fn queue_effect_animation(world: &mut World, object: u32, e: &EffectData) {
+    Functions::new(world).execute_effect(object, e);
+}
+
+/// `QueueEffectAnimation` (0x006977C0): an animation priority (0x00A65380) of 0 or less queues nothing (JLE at 0x00697807),
+/// with no ExecuteEffect there and an INSTANT effect too: a priority of 0 or below, or a scripted type with no animation.
+#[test]
+fn queue_effect_animation_0x006977c0_no_priority_queues_nothing() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let no_row = EffectData {
+        animation: 0,
+        ..animated(DURATION_INSTANT, 5)
+    };
+    for e in [animated(DURATION_INSTANT, 0), animated(DURATION_TEMPORARY, -3), no_row] {
+        assert!(animation_priority(&e) <= 0);
+        queue_effect_animation(&mut world, c, &e);
+        assert_eq!(execute_effects(&world, c), 0, "{e:?}");
+    }
+}
+
+/// `QueueEffectAnimation` (0x006977C0): a priority above 0 with no ExecuteEffect current or queued (0x0073C650(0x20)
+/// answering 0, the JZ at 0x00697817) queues one (0x00695F20), whatever the duration type and with no top effect at all;
+/// a death (duration type 6) ranks 999 by `GetAnimationPriority`'s own rule.
+#[test]
+fn queue_effect_animation_0x006977c0_queues_one_where_there_is_none() {
+    for e in [
+        animated(DURATION_TEMPORARY, 3),
+        animated(DURATION_PERMANENT, 3),
+        animated(DURATION_INSTANT, 3),
+        animated(DURATION_DEATH, 0),
+    ] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        // A top effect above it changes nothing here.
+        world.get_mut(c).unwrap().effects = vec![animated(DURATION_PERMANENT, 2000)];
+        queue_effect_animation(&mut world, c, &e);
+        assert_eq!(execute_effects(&world, c), 1, "{e:?}");
+        let o = world.get(c).unwrap();
+        assert_eq!(
+            o.commands.front().map(|q| (q.kind, q.is_static)),
+            Some((EXECUTE_EFFECT, true))
+        );
+        // And with no effect on the list at all.
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        queue_effect_animation(&mut world, c, &e);
+        assert_eq!(execute_effects(&world, c), 1, "{e:?} with no top");
+    }
+}
+
+/// `QueueEffectAnimation` (0x006977C0): with an ExecuteEffect current or queued, an effect that is not INSTANT (+0x28 != 1,
+/// the JNZ at 0x006977E4) queues no other, even far above the top effect.
+#[test]
+fn queue_effect_animation_0x006977c0_one_there_blocks_an_effect_not_instant() {
+    for queued in [false, true] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        let o = world.get_mut(c).unwrap();
+        o.effects = vec![animated(DURATION_PERMANENT, 1)];
+        if queued {
+            o.commands.push_back(execute_effect_command());
+        } else {
+            o.current = Some(execute_effect_command());
+        }
+        for duration_type in [DURATION_TEMPORARY, DURATION_PERMANENT] {
+            queue_effect_animation(&mut world, c, &animated(duration_type, 500));
+            assert_eq!(execute_effects(&world, c), 1, "queued {queued}, type {duration_type}");
+        }
+    }
+}
+
+/// `QueueEffectAnimation` (0x006977C0): with an ExecuteEffect current or queued, an INSTANT effect whose priority is equal to
+/// or above the top effect's (`CMP EAX, EBP; JGE` at 0x006977F7: equal counts) queues another; one below it queues nothing.
+#[test]
+fn queue_effect_animation_0x006977c0_an_instant_at_or_above_the_top_queues_another() {
+    for (priority, queues) in [(5, true), (6, true), (4, false)] {
+        for queued in [false, true] {
+            let mut world = World::default();
+            let c = creature(&mut world, "");
+            let o = world.get_mut(c).unwrap();
+            o.effects = vec![animated(DURATION_PERMANENT, 5)];
+            if queued {
+                o.commands.push_back(execute_effect_command());
+            } else {
+                o.current = Some(execute_effect_command());
+            }
+            queue_effect_animation(&mut world, c, &animated(DURATION_INSTANT, priority));
+            let want = if queues { 2 } else { 1 };
+            assert_eq!(execute_effects(&world, c), want, "priority {priority}, queued {queued}");
+        }
+    }
+}
+
+/// `QueueEffectAnimation` (0x006977C0): with an ExecuteEffect there and no top effect (`SafePointer::Get` 0x004621C0 answering
+/// null, the JZ at 0x006977DA), even an INSTANT effect queues nothing. An effect on the list with no priority is no top.
+#[test]
+fn queue_effect_animation_0x006977c0_no_top_blocks_even_an_instant() {
+    for effects in [vec![], vec![animated(DURATION_PERMANENT, 0)]] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        let o = world.get_mut(c).unwrap();
+        o.effects = effects;
+        o.current = Some(execute_effect_command());
+        queue_effect_animation(&mut world, c, &animated(DURATION_INSTANT, 50));
+        assert_eq!(execute_effects(&world, c), 1);
+    }
+}
+
+/// `QueueEffectAnimation` (0x006977C0) is CCObject's, with no test of the object's type: a placeable queues the ExecuteEffect
+/// as a creature does.
+#[test]
+fn queue_effect_animation_0x006977c0_any_object_queues_it() {
+    let mut world = World::default();
+    let module = world.module();
+    let p = world.add(ObjectType::Placeable, "p", "p", module, Vec3::ZERO);
+    queue_effect_animation(&mut world, p, &animated(DURATION_TEMPORARY, 3));
+    assert_eq!(execute_effects(&world, p), 1);
+}
