@@ -4773,6 +4773,28 @@ mod tests {
         assert!(!update_map_note_list(&w, pin));
     }
 
+    /// `ForScript_SetMapPinState` (0x007C4930) writes the flag alone; `UpdateMapNoteList` (0x007C4370) still asks for a map
+    /// note (+0x440) and the controlled creature's area, so an enabled pin without a note or elsewhere is not listed.
+    #[test]
+    fn for_script_set_map_pin_state_0x007c4930_lists_only_what_update_map_note_list_admits() {
+        use crate::ObjectType;
+        use crate::math::Vec3;
+        use crate::panels::map::update_map_note_list;
+        use crate::script_commands::SET_MAP_PIN_STATE;
+        let (mut w, noteless) = pin_world(0);
+        w.get_mut(noteless).unwrap().state.insert("has_map_note", 0);
+        let elsewhere_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(ObjectType::Waypoint, "wp2", "wp2", elsewhere_area, Vec3::ZERO);
+        w.get_mut(elsewhere).unwrap().state.insert("has_map_note", 1);
+        for pin in [noteless, elsewhere] {
+            run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(pin)])
+                .0
+                .unwrap();
+            assert_eq!(w.get(pin).unwrap().state.get("map_note_enabled"), Some(&1));
+            assert!(!update_map_note_list(&w, pin));
+        }
+    }
+
     /// GetWayPointById (0x005D5C60) null, `JZ` at 0x0065EDDF to the `XOR EAX,EAX` at 0x0065EDF1: anything not a waypoint,
     /// or no object, is untouched and the command answers 0.
     #[test]
