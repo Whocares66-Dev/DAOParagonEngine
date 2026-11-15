@@ -1612,6 +1612,87 @@ mod atmosphere_tests {
         run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
         assert!(w.interface.atmosphere.is_empty());
     }
+
+    /// The ids SETATMOSPHERE's jump table (0x00664A77, table 0x00664CE4) sends to its default, -640 (0x00664CD6).
+    const NO_FLOAT: [i32; 5] = [8, 19, 20, 21, 23];
+
+    /// 0x00664A10: with a controlled area, every id from 0 to 29 the table gives a case stores the float under that id
+    /// (each case's FSTP, then `XOR EAX, EAX`), and the command succeeds.
+    #[test]
+    fn set_atmosphere_0x00664a10_sets_each_float_parameter() {
+        let (mut w, _area) = world();
+        for id in (0..=29).filter(|id| !NO_FLOAT.contains(id)) {
+            let value = id as f32 + 0.25;
+            assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(value)]).is_ok(), "id {id}");
+            let stored = w.interface.atmosphere.iter().find(|(p, _)| *p == id).map(|e| e.1[0]);
+            assert_eq!(stored, Some(value), "id {id}");
+        }
+        assert_eq!(w.interface.atmosphere.len(), 25);
+    }
+
+    /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept.
+    #[test]
+    fn set_atmosphere_0x00664a10_a_second_set_replaces_the_first() {
+        let (mut w, _area) = world();
+        run(&mut w, SET_ATMOSPHERE, &[I(29), F(1.0)]).unwrap();
+        run(&mut w, SET_ATMOSPHERE, &[I(29), F(2.5)]).unwrap();
+        let entries: Vec<_> = w.interface.atmosphere.iter().filter(|(p, _)| *p == 29).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1[0], 2.5);
+    }
+
+    /// 0x00664A10: the colour ids, any id above 29 and a negative id (`CMP ECX, 0x1D; JA` at 0x00664A71, unsigned) fail the
+    /// command with -640 and set nothing.
+    #[test]
+    fn set_atmosphere_0x00664a10_an_id_with_no_float_fails_and_sets_nothing() {
+        let (mut w, _area) = world();
+        for id in NO_FLOAT.into_iter().chain([30, 31, 1000, -1, i32::MIN]) {
+            assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_err(), "id {id}");
+        }
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664A10: with no controlled area (`JZ` at 0x00664A59) a good id is not set either, and the command succeeds.
+    #[test]
+    fn set_atmosphere_0x00664a10_no_area_sets_nothing() {
+        let (mut w, _area) = world();
+        w.party_state.selection.clear();
+        for id in [0, 3, 29, 8, 30, -1] {
+            assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_ok(), "id {id}");
+        }
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664A10: a first cell that is no int (`JNZ` at 0x00664A25 not taken) or a second that is no float (`JZ` at
+    /// 0x00664A43) fails the command with -639 (0x00664A27), and nothing is set.
+    #[test]
+    fn set_atmosphere_0x00664a10_a_bad_cell_fails_the_command() {
+        let (mut w, _area) = world();
+        assert!(run(&mut w, SET_ATMOSPHERE, &[F(3.0), F(1.0)]).is_err(), "no int first");
+        assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), I(1)]).is_err(), "no float second");
+        assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), Value::String("x".into())]).is_err());
+        assert!(w.interface.atmosphere.is_empty());
+    }
+
+    /// 0x00664A10 stores the popped float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
+    #[test]
+    fn set_atmosphere_0x00664a10_stores_the_float_unchecked() {
+        let (mut w, _area) = world();
+        for value in [-7.5, 0.0, 12345.0, 1.0e-3] {
+            run(&mut w, SET_ATMOSPHERE, &[I(5), F(value)]).unwrap();
+            let stored = w.interface.atmosphere.iter().find(|(p, _)| *p == 5).map(|e| e.1[0]);
+            assert_eq!(stored, Some(value));
+        }
+    }
+
+    /// 0x00664A10 pushes nothing (no StackPush call): a cell under the call is all that is left.
+    #[test]
+    fn set_atmosphere_0x00664a10_pushes_nothing() {
+        let (mut w, _area) = world();
+        let hero = w.hero();
+        let stack = crate::test_support::call_counted(&mut w, hero, SET_ATMOSPHERE, &[I(3), F(1.0), I(77)], 2);
+        assert_eq!(stack, [I(77)]);
+    }
 }
 
 #[cfg(test)]
