@@ -1168,7 +1168,7 @@ mod tests {
             state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
         }
         assert_eq!(host.held_at, [(Vec3::new(0.0, 0.0, OFFSET), CRUST)]);
-        // The projectile keeps what its load wrote: the ammunition's crust changed afterwards is not read again.
+        // The projectile keeps the crust its load stored at +0x4AC (0x006B7101), whatever the ammunition's local becomes.
         world
             .get_mut(arrows)
             .unwrap()
