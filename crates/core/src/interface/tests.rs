@@ -4581,6 +4581,82 @@ fn show_spec_unlocked_notification_fails_on_a_cell_that_is_no_int() {
     }
 }
 
+/// ShowAreaUnlockedNotification run over the given cells with `args` arguments: the result and the alerts queued.
+fn show_area_unlocked(world: &mut World, pushed: Vec<Op>, args: u8) -> (Result<(), String>, Vec<Value>) {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SHOW_AREA_UNLOCKED_NOTIFICATION,
+        args,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
+    (result, machine.stack().to_vec())
+}
+
+/// ShowAreaUnlockedNotification (0x00663BD0): a name cell that is no string, or an empty stack, fails StackPopString (`JNZ`
+/// at 0x00663C2E not taken): -639, the script fails and no notification is queued.
+#[test]
+fn show_area_unlocked_notification_fails_on_a_name_that_is_no_string() {
+    for (pushed, args) in [(vec![s("img"), int(5)], 2), (vec![int(5)], 1), (vec![], 2)] {
+        let mut world = World::default();
+        let (result, _) = show_area_unlocked(&mut world, pushed, args);
+        assert!(result.is_err());
+        assert!(
+            world.interface.alert_requests.is_empty(),
+            "{:?}",
+            world.interface.alert_requests
+        );
+    }
+}
+
+/// ShowAreaUnlockedNotification (0x00663BD0): with two arguments an image cell that is no string fails the command too
+/// (`JZ` at 0x00663C6E to 0x00663C30), before any notification.
+#[test]
+fn show_area_unlocked_notification_fails_on_an_image_that_is_no_string() {
+    let mut world = World::default();
+    let (result, _) = show_area_unlocked(&mut world, vec![int(3), s("Orzammar")], 2);
+    assert!(result.is_err());
+    assert!(
+        world.interface.alert_requests.is_empty(),
+        "{:?}",
+        world.interface.alert_requests
+    );
+}
+
+/// ShowAreaUnlockedNotification (0x00663BD0): a call of one argument pops no image (`CMP argc,1 / JLE` at 0x00663C55): the
+/// notification has the name and an empty icon, and the cell under the name stays.
+#[test]
+fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
+    use crate::AlertRequest::UberNotification;
+    let mut world = World::default();
+    let (result, stack) = show_area_unlocked(&mut world, vec![s("under"), s("Orzammar")], 1);
+    result.unwrap();
+    assert_eq!(stack, [Value::String(Arc::from("under"))]);
+    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+    assert!(
+        matches!(
+            world.interface.alert_requests.as_slice(),
+            [UberNotification { kind: k, text, icon }] if *k == kind && text == "Orzammar" && icon.is_empty()
+        ),
+        "{:?}",
+        world.interface.alert_requests
+    );
+}
+
+/// ShowAreaUnlockedNotification (0x00663BD0) answers 0 (`XOR EAX,EAX` at 0x00663CAE) and pushes nothing: with both strings
+/// popped the cell under them is all that is left.
+#[test]
+fn show_area_unlocked_notification_pushes_nothing() {
+    let mut world = World::default();
+    let (result, stack) = show_area_unlocked(&mut world, vec![int(7), s("img"), s("Orzammar")], 2);
+    result.unwrap();
+    assert_eq!(stack, [Value::Int(7)]);
+    assert_eq!(world.interface.alert_requests.len(), 1);
+}
+
 /// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under the
 /// class is left as it was, and one notification is queued for one call, even with no tables.
 #[test]

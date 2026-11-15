@@ -902,9 +902,11 @@ impl Functions<'_> {
         }
         if command == SHOW_AREA_UNLOCKED_NOTIFICATION {
             // ShowAreaUnlockedNotification (0x00663BD0 over `ForScript_ShowAreaUnlockedNotification` 0x00629360): a type 10
-            // notification with the area name and the image as given (no lookup; the compiler fills an omitted image with "").
-            let text = m.pop_string()?.to_string();
-            let icon = m.pop_string()?.to_string();
+            // notification with the area name and the image as given (no lookup). A cell that is no string fails the command
+            // (-639, the jumps to 0x00663C30); the image is popped only for more than 1 argument (`Functions::call` puts ""
+            // under a shorter call, 0x00663C5A).
+            let text = m.pop_string()?.to_string(); // StackPopString, CALL 0x00A2F4C0 at 0x00663C27
+            let icon = m.pop_string()?.to_string(); // StackPopString at 0x00663C67
             let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
             self.world
                 .interface

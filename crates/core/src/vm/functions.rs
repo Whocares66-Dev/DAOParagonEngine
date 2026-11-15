@@ -101,6 +101,7 @@ use crate::vm::commands::{
     SET_PLOT_ACTION_COOLDOWN,
     SET_QUICKSLOT,
     SET_WORLD_MAP_LOCATION_STATUS,
+    SHOW_AREA_UNLOCKED_NOTIFICATION,
     SHOW_START_MENU,
     SIGNAL_EVENT,
     SPAWN_BODY_BAG,
@@ -509,6 +510,9 @@ impl Host for Functions<'_> {
             // SETFACINGOBJECT 0x00655790 (command 24): bInvert is popped for more than 2 arguments alone (`006557de CMP
             // argc,2 / JLE`), else it stays 1, toward the target (set at 0x006557E2).
             SET_FACING_OBJECT if args <= 2 => Some(Value::Int(1)),
+            // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
+            // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
+            SHOW_AREA_UNLOCKED_NOTIFICATION if args <= 1 => Some(Value::String(Arc::from(""))),
             _ => None,
         };
         let args = if let Some(default) = default {
