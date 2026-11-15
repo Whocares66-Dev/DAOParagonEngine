@@ -955,6 +955,110 @@ mod tests {
         assert_eq!(s.ask("stance", only_combat_has_it), None);
         assert_eq!(*asked.borrow(), ["stance"]);
     }
+
+    /// `ModelAnimationTree::GetClipLength`'s (0x00813E60) answer for a node its tree lacks, in seconds: the -1.0 that
+    /// `GetNodeLengthByName` (0x00A5EE50) turns into `MISSING_NODE_MS`.
+    const MISSING: f32 = crate::cast::MISSING_NODE_MS as f32 / 1000.0;
+
+    /// `Object::GetClipLength` (0x00547210) over `s`: `ask`, each tree answering its length for `node` from `clips`
+    /// (tree, node, seconds), and -1.0 where no tree answers. Records the trees asked, in order.
+    fn get_clip_length(
+        s: &TreeSet,
+        tree: &str,
+        node: &str,
+        clips: &[(&str, &str, f32)],
+        asked: &std::cell::RefCell<Vec<String>>,
+    ) -> f32 {
+        s.ask(tree, |t| {
+            asked.borrow_mut().push(t.to_owned());
+            clips.iter().find(|c| c.0 == t && c.1 == node).map(|c| c.2)
+        })
+        .unwrap_or(MISSING)
+    }
+
+    /// 0x00547227..0x0054724F: a named tree alone is asked and its answer is the length, -1.0 where it lacks the node,
+    /// though another tree has it.
+    #[test]
+    fn get_clip_length_0x00547210_asks_only_the_named_tree() {
+        let s = set(&["stance", "combat"]);
+        let clips = [
+            ("stance", "idle", 2.0),
+            ("combat", "idle", 3.0),
+            ("combat", "swing", 1.5),
+        ];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "combat", "idle", &clips, &asked), 3.0);
+        assert_eq!(*asked.borrow(), ["combat"]);
+        asked.borrow_mut().clear();
+        assert_eq!(get_clip_length(&s, "stance", "swing", &clips, &asked), MISSING);
+        assert_eq!(*asked.borrow(), ["stance"]);
+    }
+
+    /// 0x0054722D: `FindAnimationTree` (0x005485E0) compares names with `EqualsNoCase` (0x0054861C).
+    #[test]
+    fn get_clip_length_0x00547210_finds_the_named_tree_without_case() {
+        let s = set(&["stance", "combat"]);
+        let clips = [("combat", "idle", 3.0)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "CoMbAt", "idle", &clips, &asked), 3.0);
+        assert_eq!(*asked.borrow(), ["combat"]);
+    }
+
+    /// 0x00547231: no tree of that name, no tree asked, and the -1.0 stored at 0x0054721F is the answer.
+    #[test]
+    fn get_clip_length_0x00547210_a_named_tree_the_model_lacks_is_minus_one() {
+        let s = set(&["stance", "combat"]);
+        let clips = [("stance", "idle", 2.0), ("combat", "idle", 3.0)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "ambient", "idle", &clips, &asked), MISSING);
+        assert!(asked.borrow().is_empty());
+    }
+
+    /// 0x0054725E, 0x005472C7: with an empty name the trees are asked from index 0 in the set's order.
+    #[test]
+    fn get_clip_length_0x00547210_empty_name_asks_in_list_order() {
+        let mut s = set(&["a", "b", "c"]);
+        s.move_tree("c", 0);
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "", "idle", &[], &asked), MISSING);
+        assert_eq!(*asked.borrow(), ["c", "a", "b"]);
+    }
+
+    /// 0x00547284..0x0054728D: the first tree that answers wins, and no later tree is asked.
+    #[test]
+    fn get_clip_length_0x00547210_empty_name_stops_at_the_first_answer() {
+        let s = set(&["a", "b", "c"]);
+        let clips = [("b", "idle", 2.0), ("c", "idle", 3.0)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "", "idle", &clips, &asked), 2.0);
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+    }
+
+    /// 0x0054728D not taken while the answer is -1.0: a tree lacking the node passes on to the next.
+    #[test]
+    fn get_clip_length_0x00547210_empty_name_passes_a_missing_node_on() {
+        let s = set(&["a", "b"]);
+        let clips = [("a", "walk", 1.0), ("b", "idle", 0.5)];
+        let asked = std::cell::RefCell::new(Vec::new());
+        assert_eq!(get_clip_length(&s, "", "idle", &clips, &asked), 0.5);
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+    }
+
+    /// 0x00547269, 0x00547278 to 0x005472CC: no tree has the node, or there are no trees: -1.0.
+    #[test]
+    fn get_clip_length_0x00547210_empty_name_with_no_answer_is_minus_one() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let clips = [("a", "walk", 1.0)];
+        assert_eq!(get_clip_length(&set(&["a", "b"]), "", "idle", &clips, &asked), MISSING);
+        assert_eq!(*asked.borrow(), ["a", "b"]);
+        asked.borrow_mut().clear();
+        assert_eq!(
+            get_clip_length(&TreeSet::default(), "", "idle", &clips, &asked),
+            MISSING
+        );
+        assert!(asked.borrow().is_empty());
+        assert_eq!(MISSING, -1.0);
+    }
 }
 
 /// The contracts of the ability chain's animation functions: `CCCreature::SetCombatTrees` (0x006A7F30), `CSSubActionHandler::SetWeaponState`
