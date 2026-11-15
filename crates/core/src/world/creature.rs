@@ -3015,6 +3015,79 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
     }
 
+    /// A creature in an area the controlled creature is not in: out of combat its AI level is chosen as -1, in combat 2
+    /// (`CCCreature::UpdateAILevel` 0x006A53E0).
+    fn creature_elsewhere(w: &mut World) -> u32 {
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", 0);
+        c
+    }
+
+    /// `SetCombatState` (0x006AE0A0) runs the creature's `UpdateAILevel` (slot +0x154, CALL at 0x006AE0CF) after every
+    /// change, so the level is chosen again for the new state: 2 in combat, -1 out of it for a creature away from the
+    /// controlled one.
+    #[test]
+    fn set_combat_state_0x006ae0a0_chooses_the_ai_level_again_at_a_change() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert_eq!(crate::party::ai_level(&w, c), 2);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
+        assert_eq!(crate::party::ai_level(&w, c), -1);
+    }
+
+    /// `SetCombatState` (0x006AE0A0) returns at once for the value held (`JZ` at 0x006AE0B0): no `UpdateAILevel`, so a level
+    /// the state does not choose stays; nor an enter or a leave.
+    #[test]
+    fn set_combat_state_0x006ae0a0_runs_nothing_for_the_value_held() {
+        use crate::script_commands::{GET_COMBAT_STATE, SET_COMBAT_STATE};
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        w.get_mut(c).unwrap().state.insert("ai_level", 3);
+        w.get_mut(c).unwrap().creature.attack_target = Some(7);
+        // The state a creature starts with is 0.
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(0)]);
+        assert_eq!(crate::party::ai_level(&w, c), 3);
+        assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
+        assert!(w.combat_changes.is_empty());
+    }
+
+    /// `SetCombatState` (0x006AE0A0) sets the `InCombat` attribute (+0x624, slot +0x54) to `state == 1` (0x006AE0D7 to
+    /// 0x006AE0EC): a stored 2 is a combat state that is not in combat, though not 0.
+    #[test]
+    fn set_combat_state_0x006ae0a0_is_in_combat_only_for_a_1() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert!(crate::approach::is_in_combat(&w, c));
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(2)]);
+        assert!(!crate::approach::is_in_combat(&w, c));
+        assert!(crate::approach::fighting(&w, c));
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(0)]);
+        assert!(!crate::approach::is_in_combat(&w, c) && !crate::approach::fighting(&w, c));
+    }
+
+    /// `SetCombatState` (0x006AE0A0) runs `EnterCombat` (0x006ABA40), not the leave, for a change to 1: the attack target the
+    /// leave would clear stays.
+    #[test]
+    fn set_combat_state_0x006ae0a0_enters_and_keeps_the_attack_target_for_a_1() {
+        use crate::script_commands::SET_COMBAT_STATE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let c = creature_elsewhere(&mut w);
+        w.get_mut(c).unwrap().creature.attack_target = Some(7);
+        call(&mut w, hero, SET_COMBAT_STATE, &[O(c), I(1)]);
+        assert_eq!(w.get(c).unwrap().creature.attack_target, Some(7));
+        assert_eq!(w.combat_changes, [(c, 1)]);
+    }
+
     /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
     #[test]
     fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
