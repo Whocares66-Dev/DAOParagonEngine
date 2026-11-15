@@ -243,19 +243,15 @@ fn load_sound_set(bank: &crate::audio::soundbank::SoundBank, set: &str) -> bool 
 #[derive(Resource, Default)]
 struct Started(Vec<(String, VoiceId)>);
 
-/// The `#music:` orders of an event's parameters (core's `parse_music_order`, 0x005B9750), as the music's commands.
-fn music_orders(event: &crate::audio::soundbank::EventRef) -> Vec<MusicCommand> {
-    event
-        .event()
-        .parameters
-        .iter()
-        .filter_map(|p| paragon_core::audio::event::parse_music_order(&p.name))
-        .map(|order| MusicCommand::Track {
+/// The `#music:` order an event's instance holds (core's `music_order`, 0x005B9750), as the music's command.
+fn music_orders(event: &crate::audio::soundbank::EventRef) -> Option<MusicCommand> {
+    paragon_core::audio::event::music_order(event.event().parameters.iter().map(|p| p.name.as_str())).map(|order| {
+        MusicCommand::Track {
             name: order.track,
             return_to_main: order.return_to_main,
             delay: order.delay,
-        })
-        .collect()
+        }
+    })
 }
 
 /// A line's voice that holds a `#music:` order in its event's parameters changes the music when it
@@ -268,7 +264,7 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
         else {
             continue;
         };
-        for order in music_orders(&event) {
+        if let Some(order) = music_orders(&event) {
             info!("music: line {name} orders {order:?}");
             music.write(order);
         }
@@ -325,7 +321,7 @@ fn cutscene_sounds(
                 let mut looping = false;
                 let event = mixer.bank.event(path);
                 if let Some(event) = &event {
-                    for order in music_orders(event) {
+                    if let Some(order) = music_orders(event) {
                         info!("music: cutscene sound {path} orders {order:?}");
                         music.write(order);
                     }

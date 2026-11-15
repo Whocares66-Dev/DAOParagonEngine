@@ -389,10 +389,14 @@ pub struct Mixer {
     ducking: Vec<(VoiceId, EventRef)>,
 }
 
-/// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds them by the
-/// prefix).
+/// Whether an event has a `#duck:` order among its parameter names (`ParseEventParameters` 0x005B9750 finds the prefix
+/// anywhere in a name, `paragon_core::audio::order_rest`).
 fn has_duck_orders(event: &EventRef) -> bool {
-    event.event().parameters.iter().any(|p| p.name.starts_with("#duck:"))
+    event
+        .event()
+        .parameters
+        .iter()
+        .any(|p| paragon_core::audio::order_rest(&p.name, paragon_core::audio::DUCK_PREFIX).is_some())
 }
 
 /// The categories an event's `#pause:<category>[,...]` parameters name, the first field of each, once each

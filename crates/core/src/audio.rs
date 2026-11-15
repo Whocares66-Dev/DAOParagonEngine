@@ -1753,16 +1753,54 @@ impl SoundSettings {
     }
 }
 
+/// The prefix of a duck order in an event's parameter name (the wide string at 0x00AFEC58).
+pub const DUCK_PREFIX: &str = "#duck:";
+/// The prefix of a pause order (the wide string at 0x00AFEC48).
+pub const PAUSE_PREFIX: &str = "#pause:";
+/// The prefix of a music order (the wide string at 0x00AFEC38).
+pub const MUSIC_PREFIX: &str = "#music:";
+
+/// The rest of a parameter name that holds an order, as `SoundEventInstance::ParseEventParameters` (0x005B9750) takes it:
+/// `std::wstring::find` looks for the prefix anywhere in the name (0x005B9802, 0x005B9C01, 0x005B9D4A, `JL` on -1), and the
+/// rest is the name less as many characters from its front as the prefix has (`Right(len - prefix len)`, 0x005B9866,
+/// 0x005B9C15, 0x005B9D5E), wherever the prefix was found.
+pub fn order_rest<'a>(name: &'a str, prefix: &str) -> Option<&'a str> {
+    if !name.contains(prefix) {
+        return None;
+    }
+    let skip = prefix.chars().count();
+    Some(name.char_indices().nth(skip).map_or("", |(i, _)| &name[i..]))
+}
+
+/// What follows a string's first comma, the whole string where it has none: `Right(len - Find(",") - 1)` (0x005B9994), so
+/// with no comma (`Find`'s -1) the string is kept and read again.
+fn past_comma(s: &str) -> &str {
+    s.find(',').map_or(s, |i| &s[i + 1..])
+}
+
+/// A string with its spaces removed: `ECString::ReplaceAll(" ", "")` (0x005B9922, 0x005B9C76, 0x005B9DDA). Only the space is
+/// removed; other blanks stay.
+fn without_spaces(s: &str) -> String {
+    s.chars().filter(|c| *c != ' ').collect()
+}
+
 /// The categories a `#pause:` order names in an event's parameter names (`SoundEventInstance::Start` 0x005B9170 and `OnStop`
-/// 0x005B9250 pause and give back each; 0x005B9750 parses them): each order's first field, trimmed, once.
+/// 0x005B9250 pause and give back each; `ParseEventParameters` 0x005B9750 parses them): the order's rest ([`order_rest`])
+/// with its spaces removed (0x005B9C76), cut before its first comma where the comma is past the first character (`JLE` at
+/// 0x005B9CB2: a comma at 0, or none, keeps it all), added to the instance's list at +0x88 where it is not there yet
+/// (`VectorIndexOf` 0x005B9CF9, the push at 0x005B9D0A). An empty name is added like any other.
 pub fn pause_names<'a>(parameters: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for name in parameters {
-        if let Some(order) = name.strip_prefix("#pause:") {
-            let category = order.split(',').next().unwrap_or("").trim();
-            if !category.is_empty() && !out.iter().any(|c| c == category) {
-                out.push(category.to_owned());
-            }
+        let Some(rest) = order_rest(name, PAUSE_PREFIX) else {
+            continue;
+        };
+        let mut category = without_spaces(rest);
+        if let Some(cut) = category.find(',').filter(|&i| i > 0) {
+            category.truncate(cut);
+        }
+        if !out.contains(&category) {
+            out.push(category);
         }
     }
     out
@@ -1890,20 +1928,43 @@ mod mixer_tests {
         assert_eq!(of("dog_ambient"), effects);
     }
 
-    // 0x005B9750: each `#pause:` order's first field, trimmed, once; the other orders are not pauses.
+    // 0x005B9C76 and 0x005B9CB2: the spaceless rest, cut before a comma past its first character; a comma first, or none,
+    // keeps it all. Only spaces go (`ReplaceAll(" ", "")`): a tab stays.
     #[test]
-    fn a_pause_order_names_its_category_once() {
-        let names = pause_names(
-            [
-                "#pause:music, 0",
-                "#duck:music,1,2,3,-6",
-                "#pause: music",
-                "#pause:ambient",
-                "#pause:",
-            ]
-            .into_iter(),
-        );
-        assert_eq!(names, vec!["music".to_owned(), "ambient".to_owned()]);
+    fn a_pause_category_is_its_spaceless_rest_cut_before_a_comma_past_the_first_character() {
+        assert_eq!(pause_names(["#pause: mu sic , 0"].into_iter()), ["music"]);
+        assert_eq!(pause_names(["#pause:ambient"].into_iter()), ["ambient"]);
+        assert_eq!(pause_names(["#pause:,ambient"].into_iter()), [",ambient"]);
+        assert_eq!(pause_names(["#pause:\tambient"].into_iter()), ["\tambient"]);
+        assert_eq!(pause_names(["#duck:music,1,2,3,-6"].into_iter()), Vec::<String>::new());
+    }
+
+    // 0x005B9CF9 and 0x005B9D0A: a name already on the list is not added again (case counts); an empty one is added.
+    #[test]
+    fn a_pause_category_is_added_once_and_an_empty_one_is_added() {
+        let names = pause_names(["#pause:music, 0", "#pause: music", "#pause:Music", "#pause:", "#pause: "].into_iter());
+        assert_eq!(names, ["music", "Music", ""]);
+    }
+
+    // 0x005B9802, 0x005B9C01, 0x005B9D4A: the prefix is found anywhere in the name; the rest is the name less as many
+    // characters as the prefix has, from its front, wherever the prefix stood.
+    #[test]
+    fn an_order_prefix_is_found_anywhere_and_the_rest_drops_as_many_leading_characters() {
+        assert_eq!(order_rest("#pause:music", PAUSE_PREFIX), Some("music"));
+        assert_eq!(order_rest("ab#pause:music", PAUSE_PREFIX), Some("use:music"));
+        assert_eq!(order_rest("#pause:", PAUSE_PREFIX), Some(""));
+        assert_eq!(order_rest("pause:music", PAUSE_PREFIX), None);
+        assert_eq!(order_rest("x#duck:a,1", DUCK_PREFIX), Some(":a,1"));
+        assert_eq!(pause_names(["ab#pause:music"].into_iter()), ["use:music"]);
+    }
+
+    // 0x005B9BD7 and 0x005B9D20: each name is tried for a duck, a pause and a music order in turn, so one name may hold all.
+    #[test]
+    fn one_name_is_read_for_a_duck_a_pause_and_a_music_order_alike() {
+        let name = "#duck:music,1,2,3,-6#pause:x#music:y";
+        assert!(parse_duck_order(name).is_some());
+        assert_eq!(pause_names([name].into_iter()).len(), 1);
+        assert!(crate::audio::event::music_order([name].into_iter()).is_some());
     }
 
     // `Play` 0x005BE6A0's dry flag: the parent group `gui`, `music` or `master`, or the music's own voice.
@@ -2575,26 +2636,32 @@ pub struct DuckOrder {
     pub gain: f32,
 }
 
-/// A `#duck:` order of an event's parameter name (0x005B9750): the fields ×0.001 to seconds, the dB to a gain by
-/// `Audio::DecibelsToGain` (0x005B6110, [`decibels_to_gain`]). An order with a negative release, hold or attack, or a gain
-/// outside 0 to 1, is dropped, not kept on the instance (the tests at 0x005B9B24..0x005B9B50, the record deleted and the
-/// project's name logged instead of the `push_back` into +0x78).
+/// A `#duck:` order of an event's parameter name (`SoundEventInstance::ParseEventParameters` 0x005B9750). The order's rest
+/// ([`order_rest`]) before its first comma, its spaces removed (0x005B98BB, 0x005B9922), is the category (the whole rest where
+/// it has no comma: `Left` with `Find`'s -1, read as `substr`'s keeping all, INFERRED). Each of the attack, hold and release
+/// (+0x24, +0x28, +0x2C) is then the number the rest past the next comma starts with (`ForScript_StringToFloat` 0x004C09D0,
+/// [`crate::wcstod_f32`]) times 0.001 to seconds, and the dB after them (+0x1C) a gain by `Audio::DecibelsToGain`
+/// (0x005B6110, [`decibels_to_gain`]); where a comma is missing the rest is kept and read again (`past_comma`), so the last
+/// number present stands for those after it. An order with a negative release, hold or attack, or a gain outside 0 to 1, is
+/// dropped, not kept on the instance (the tests at 0x005B9B24..0x005B9B50, the record deleted and the project's name logged
+/// instead of the `push_back` into +0x78).
 ///
 /// The optional sixth field, the duck's pitch (+0x20, which `SoundDuck::Update` 0x005B6270 ramps and `SetCategory` 0x005C3A80
 /// keeps the largest of), is not kept: of the game's events only `audio_categories/CustomDucking/TestDuck` has one, and nothing
 /// in the exe plays it (DAOLib dev/AUDIO.md, "What each does"), so no duck the game makes moves a pitch.
 pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
-    let order = name.strip_prefix("#duck:")?;
-    let fields: Vec<&str> = order.split(',').map(str::trim).collect();
-    let number = |i: usize| fields.get(i).and_then(|f| f.parse::<f32>().ok());
-    let db = number(4)?;
-    let gain = decibels_to_gain(db);
+    let rest = order_rest(name, DUCK_PREFIX)?;
+    let category = without_spaces(rest.find(',').map_or(rest, |cut| &rest[..cut]));
+    let attack_field = past_comma(rest);
+    let hold_field = past_comma(attack_field);
+    let release_field = past_comma(hold_field);
+    let db_field = past_comma(release_field);
     let order = DuckOrder {
-        category: fields.first()?.to_ascii_lowercase(), // empty: every category (0x005C3A90)
-        attack: number(1)? * MS_TO_SECONDS,
-        hold: number(2)? * MS_TO_SECONDS,
-        release: number(3)? * MS_TO_SECONDS,
-        gain,
+        category: category.to_ascii_lowercase(), // empty: every category (0x005C3A90)
+        attack: crate::wcstod_f32(attack_field) * MS_TO_SECONDS,
+        hold: crate::wcstod_f32(hold_field) * MS_TO_SECONDS,
+        release: crate::wcstod_f32(release_field) * MS_TO_SECONDS,
+        gain: decibels_to_gain(crate::wcstod_f32(db_field)),
     };
     let refused = order.release < 0.0 || order.hold < 0.0 || order.attack < 0.0 || order.gain > 1.0 || order.gain < 0.0;
     (!refused).then_some(order)
@@ -2939,6 +3006,49 @@ mod ducking_tests {
             parse_duck_order("#duck:footsteps,1,1,1,-20,-0.2"),
             parse_duck_order("#duck:footsteps,1,1,1,-20")
         );
+    }
+
+    /// 0x005B98A4..0x005B9922: the category is the rest before the first comma with its spaces removed; other blanks stay.
+    #[test]
+    fn a_duck_category_is_the_rest_before_the_first_comma_without_spaces() {
+        assert_eq!(parse_duck_order("#duck: mu sic ,1,1,1,-6").unwrap().category, "music");
+        assert_eq!(parse_duck_order("#duck:\tmusic,1,1,1,-6").unwrap().category, "\tmusic");
+        assert_eq!(parse_duck_order("#duck:,1,1,1,-6").unwrap().category, ALL_CATEGORIES);
+        assert_eq!(parse_duck_order("x#duck:music,1,1,1,-6").unwrap().category, ":music");
+    }
+
+    /// 0x005B997B, 0x005B99E1, 0x005B9A47: each time is the number its field starts with (`wcstod`: blanks skipped, junk
+    /// after it ignored, 0 for none) times 0.001 (0x00AE7118).
+    #[test]
+    fn a_duck_time_is_the_number_its_field_starts_with_in_thousandths() {
+        let o = parse_duck_order("#duck:music,  500ms,x,1e3 ,-6").unwrap();
+        assert_eq!(o.attack, 500.0 * MS_TO_SECONDS);
+        assert_eq!(o.hold, 0.0);
+        assert_eq!(o.release, 1000.0 * MS_TO_SECONDS);
+    }
+
+    /// 0x005B9AB8: the field after the release is a dB, given as a gain by `DecibelsToGain`; junk after the number is ignored.
+    #[test]
+    fn a_duck_gain_is_its_db_field_through_decibels_to_gain() {
+        assert_eq!(parse_duck_order("#duck:music,1,1,1,-12dB").unwrap().gain, decibels_to_gain(-12.0));
+        assert_eq!(parse_duck_order("#duck:music,1,1,1,").unwrap().gain, decibels_to_gain(0.0));
+    }
+
+    /// 0x005B9994: a missing comma keeps the rest, which is read again: the last number present fills the fields after it.
+    #[test]
+    fn a_missing_duck_field_reads_the_last_number_again() {
+        let o = parse_duck_order("#duck:music,500,250").unwrap();
+        assert_eq!(o.attack, 500.0 * MS_TO_SECONDS);
+        assert_eq!(o.hold, 250.0 * MS_TO_SECONDS);
+        assert_eq!(o.release, 250.0 * MS_TO_SECONDS);
+        assert_eq!(o.gain, decibels_to_gain(250.0));
+        // No comma at all: the category is the whole rest and every field reads it, which starts with no number.
+        let bare = parse_duck_order("#duck:music").unwrap();
+        assert_eq!(bare.category, "music");
+        assert_eq!((bare.attack, bare.hold, bare.release), (0.0, 0.0, 0.0));
+        assert_eq!(bare.gain, decibels_to_gain(0.0));
+        // A negative number repeated into the later fields drops the order (0x005B9B26).
+        assert!(parse_duck_order("#duck:music,-5").is_none());
     }
 
     /// An envelope of attack A, hold H, release R (seconds) down to gain G.
