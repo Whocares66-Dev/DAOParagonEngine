@@ -1738,6 +1738,104 @@ fn set_vector_replaces_inside_the_array() {
     );
 }
 
+/// RegisterEventListener (0x00658DB0) of `listener` on `target` for the type `kind`: what the call leaves on the stack.
+fn register(w: &mut World, caller: u32, target: u32, listener: u32, kind: i32) -> Vec<Value> {
+    call(
+        w,
+        caller,
+        crate::vm::commands::REGISTER_EVENT_LISTENER,
+        &[O(target), O(listener), I(kind)],
+    )
+}
+
+/// RegisterEventListener (0x00658DB0): popped as target, listener, type (0x00658DBE, 0x00658DDD, 0x00658DF0), the
+/// listener is put on the target's list for that type (`CCObject::RegisterEventListener` 0x0069B270), nothing pushed.
+#[test]
+fn register_event_listener_0x00658db0_puts_the_listener_on_the_target() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let listener = w.add(ObjectType::Placeable, "l", "l", area, Vec3::ZERO);
+    assert_eq!(register(&mut w, c, c, listener, 14), []);
+    assert_eq!(w.listeners_of(c, 14), [listener]);
+    assert!(
+        w.listeners_of(listener, 14).is_empty(),
+        "the target is the first object"
+    );
+    assert!(w.listeners_of(c, 13).is_empty());
+}
+
+/// RegisterEventListener (0x00658DB0): EVENT_TYPE_LISTENER is never registered (`JZ` at 0x00658DFF).
+#[test]
+fn register_event_listener_0x00658db0_ignores_the_listener_type() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let listener = w.add(ObjectType::Placeable, "l", "l", area, Vec3::ZERO);
+    register(&mut w, c, c, listener, crate::vm::events::LISTENER);
+    assert!(w.listeners_of(c, crate::vm::events::LISTENER).is_empty());
+}
+
+/// RegisterEventListener (0x00658DB0): a type of 105 or more is ignored (signed `JGE` at 0x00658E08), 104 taken, and a
+/// negative type passes the signed test.
+#[test]
+fn register_event_listener_0x00658db0_takes_only_types_below_105() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let listener = w.add(ObjectType::Placeable, "l", "l", area, Vec3::ZERO);
+    for kind in [105, 1000] {
+        register(&mut w, c, c, listener, kind);
+        assert!(w.listeners_of(c, kind).is_empty(), "type {kind}");
+    }
+    for kind in [104, -1] {
+        register(&mut w, c, c, listener, kind);
+        assert_eq!(w.listeners_of(c, kind), [listener], "type {kind}");
+    }
+}
+
+/// RegisterEventListener (0x00658DB0): an area (type byte 4, `CCArea::RegisterEventListener` 0x00682930) and the module
+/// (type byte 3, 0x00601D00) take listeners too.
+#[test]
+fn register_event_listener_0x00658db0_registers_on_an_area_and_the_module() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    register(&mut w, c, area, c, 14);
+    register(&mut w, c, module, c, 14);
+    assert_eq!(w.listeners_of(area, 14), [c]);
+    assert_eq!(w.listeners_of(module, 14), [c]);
+}
+
+/// RegisterEventListener (0x00658DB0): the party, a world map and a pin are neither a CCObject nor an area or the
+/// module (`JNZ` at 0x00658E81), and an id not found stops at the `JZ` at 0x00658E23: nothing is registered.
+#[test]
+fn register_event_listener_0x00658db0_registers_nothing_on_the_party_a_map_or_a_pin() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let party = w.party();
+    let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+    let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+    for target in [party, map, pin, 0x0012_3456] {
+        assert_eq!(register(&mut w, c, target, c, 14), []);
+        assert!(w.listeners_of(target, 14).is_empty(), "{target:#x}");
+    }
+}
+
+/// RegisterEventListener (0x00658DB0): the listener is not looked up (an id of no object is registered as given), and
+/// registering twice appends twice.
+#[test]
+fn register_event_listener_0x00658db0_neither_checks_nor_dedups_the_listener() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    register(&mut w, c, c, 0x0012_3456, 14);
+    assert_eq!(w.listeners_of(c, 14), [0x0012_3456]);
+    register(&mut w, c, c, 0x0012_3456, 14);
+    assert_eq!(w.listeners_of(c, 14), [0x0012_3456, 0x0012_3456]);
+}
+
 /// EnableEvent (0x00658CC0) of the type `kind` on `object` with `enable` as bEnable: what the call leaves on the stack.
 fn enable_event(w: &mut World, caller: u32, object: u32, enable: i32, kind: i32) -> Vec<Value> {
     call(

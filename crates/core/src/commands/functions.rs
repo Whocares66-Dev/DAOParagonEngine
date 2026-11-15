@@ -39,6 +39,10 @@ fn resource_name(name: &str) -> bool {
         && name.rfind('.').is_some_and(|dot| dot >= 1 && name.len() - dot - 1 <= 3)
 }
 
+/// The first event type RegisterEventListener ignores (`CMP EAX, 0x69; JGE` at 0x00658E05, a signed compare): the
+/// engine's own types end below it, so the scripts' own events (1000 up) cannot be listened to.
+const LISTENABLE_TYPES_END: i32 = 0x69;
+
 /// The team id that is no team (`CCArea::AddObjectToTeam` 0x00687980 returns at 0x006879AE for -1).
 const NO_TEAM: i32 = -1;
 
@@ -761,12 +765,18 @@ impl Functions<'_> {
                 // types are taken), so the scripts' own events (1000 up) cannot be listened to;
                 // the listener is not looked up. UnregisterEventListener (0x00658F20) has no such
                 // filter. Who hears what, and when: events::dispatch.
+                // The target is `GetGameObjectById`'s (0x005D5840 at 0x00658E1A) and only three classes keep listeners: a
+                // `CCObject` by its cast (slot +0x18, 0x00658E2C, 0x0069B270), an area (type byte 4, 0x00658E58) and the
+                // module (3, 0x00658E7F); the party, a world map or a pin registers nothing (`ObjectType::has_script_state`).
                 let target = m.pop_object()?;
                 let listener = m.pop_object()?;
                 let kind = m.pop_int()?;
                 if command == UNREGISTER_EVENT_LISTENER {
                     self.world.unlisten(target, listener, kind);
-                } else if kind != crate::vm::events::LISTENER && kind < 105 {
+                } else if kind != crate::vm::events::LISTENER
+                    && kind < LISTENABLE_TYPES_END
+                    && self.world.get(target).is_some_and(|o| o.kind.has_script_state())
+                {
                     self.world.listen(target, listener, kind);
                 }
             }
