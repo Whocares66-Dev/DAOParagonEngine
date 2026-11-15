@@ -1182,16 +1182,25 @@ mod tests {
         assert_eq!(play_impact_sound(&t, &o, 4).as_deref(), Some("crate/stone"));
     }
 
-    /// 0x0074C1CB: the label is cut of spaces and tabs (0x00ADEE0C) at its ends, its inside kept; the column is found in
-    /// any case (lowercased into the hash, 0x0074C1DF..0x0074C1EE).
+    /// 0x0074C1DF..0x0074C1EE: the trimmed label is lowercased into the column's hash, so the column is found whatever
+    /// the label's case.
     #[test]
-    fn play_impact_sound_0x0074c110_trims_spaces_and_tabs_off_the_label_and_ignores_case() {
+    fn play_impact_sound_0x0074c110_finds_the_column_in_any_case() {
         assert_eq!(
-            placeable_impact(Some(" \tWood Plank\t "), "Wood Plank", "crate/wood").as_deref(),
+            placeable_impact(Some("WOOD"), "wood", "crate/wood").as_deref(),
             Some("crate/wood")
         );
         assert_eq!(
-            placeable_impact(Some("WOOD"), "wood", "crate/wood").as_deref(),
+            placeable_impact(Some("wood"), "Wood", "crate/wood").as_deref(),
+            Some("crate/wood")
+        );
+    }
+
+    /// 0x0074C1CB: the label is cut of spaces and tabs (0x00ADEE0C) at its ends, its inside kept; nothing else is cut.
+    #[test]
+    fn play_impact_sound_0x0074c110_trims_spaces_and_tabs_off_the_label() {
+        assert_eq!(
+            placeable_impact(Some(" \tWood Plank\t "), "Wood Plank", "crate/wood").as_deref(),
             Some("crate/wood")
         );
         assert_eq!(
