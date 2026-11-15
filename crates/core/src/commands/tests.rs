@@ -8357,3 +8357,84 @@ fn command_equip_or_unequip_item_0x0066f8b0_makes_a_new_command_each_call() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// The command CommandSwitchWeaponSet(set) (0x0066FA20) pushes.
+fn switch_weapon_set(w: &mut World, c: u32, set: i32) -> CommandData {
+    let v = call(w, c, crate::vm::commands::COMMAND_SWITCH_WEAPON_SET, &[I(set)]).remove(0);
+    command(w, &v)
+}
+
+/// CommandSwitchWeaponSet (0x0066FA20): one int popped (`StackPopInteger` at 0x0066FA53); none there ends the handler
+/// with -0x27F (0x0066FA5C) and pushes nothing, and the cell beneath the int stays.
+#[test]
+fn command_switch_weapon_set_0x0066fa20_pops_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let switch = crate::vm::commands::COMMAND_SWITCH_WEAPON_SET;
+    assert!(equip_or_unequip_run(&mut w, c, switch, &[], 1).0.is_err());
+    assert!(equip_or_unequip_run(&mut w, c, switch, &[F(1.0)], 1).0.is_err());
+    let (result, stack) = equip_or_unequip_run(&mut w, c, switch, &[I(1), I(9)], 1);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 2, "{stack:?}");
+    assert_eq!(stack[0], I(9));
+    assert!(
+        matches!(stack[1], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+}
+
+/// CommandSwitchWeaponSet (0x0066FA20): the type is 0x28, SwitchWeaponSets (`Command::SetType(0x28)` at 0x0066FAD1).
+#[test]
+fn command_switch_weapon_set_0x0066fa20_makes_a_switch_weapon_sets_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(SWITCH_WEAPON_SETS, 0x28);
+    assert_eq!(switch_weapon_set(&mut w, c, 1).kind, SWITCH_WEAPON_SETS);
+}
+
+/// CommandSwitchWeaponSet (0x0066FA20): int 0 is the set as popped (`SetInteger(0, ..)` at 0x0066FAC8), unchanged;
+/// GetCommandInt (0x0066EC70) reads it back.
+#[test]
+fn command_switch_weapon_set_0x0066fa20_keeps_the_set_as_int_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for set in [0, 1, -1, 7, i32::MAX] {
+        let v = call(&mut w, c, crate::vm::commands::COMMAND_SWITCH_WEAPON_SET, &[I(set)]).remove(0);
+        assert_eq!(command(&w, &v).ints, [set], "{set}");
+        let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v, I(0)]);
+        assert_eq!(read, [I(set)], "{set}");
+    }
+}
+
+/// CommandSwitchWeaponSet (0x0066FA20): the handler sets int 0 alone: no floats, flags, objects, strings or vectors,
+/// and not static.
+#[test]
+fn command_switch_weapon_set_0x0066fa20_carries_nothing_but_its_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let got = switch_weapon_set(&mut w, c, 1);
+    let saved = got.to_saved().data;
+    assert_eq!(saved.ints, [1]);
+    assert!(
+        saved.floats.is_empty() && saved.flags.is_empty() && saved.objects.is_empty(),
+        "{got:?}"
+    );
+    assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{got:?}");
+    assert!(got.location.is_none() && got.locations.is_empty(), "{got:?}");
+    assert!(!got.is_static && !got.player_issued, "{got:?}");
+}
+
+/// CommandSwitchWeaponSet (0x0066FA20): each call a new command (`CommandPool::New` at 0x0066FA85) with its own
+/// sequence number, pushed as a command (`StackPushEngineStructure(2, ..)` at 0x0066FAE2) and queued on nothing.
+#[test]
+fn command_switch_weapon_set_0x0066fa20_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = switch_weapon_set(&mut w, c, 0);
+    let b = switch_weapon_set(&mut w, c, 1);
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.ints, b.ints), (vec![0], vec![1]));
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
