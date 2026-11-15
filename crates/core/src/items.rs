@@ -2601,6 +2601,29 @@ mod items_tests {
         assert!(events(&mut r.w).is_empty());
     }
 
+    /// ISITEMINDESTRUCTIBLE (0x0066BDE0) pops the object (0x0066BDEF) and pushes one int (0x0066BE2B): the byte of the item's own
+    /// +0x640 attribute (0x0066BE21), so of two items only the one made indestructible reads 1.
+    #[test]
+    fn is_item_indestructible_0x0066bde0_pushes_one_int_the_items_own_flag() {
+        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let [a, b] = [SWORD; 2].map(|base| r.item(base));
+        r.w.get_mut(b).unwrap().item.as_mut().unwrap().indestructible = true;
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(a)]), [I(0)]);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(b)]), [I(1)]);
+    }
+
+    /// 0x0066BE14: an object that is no item (GetItemById 0x005D5870 null) reads the 0 ESI starts at (0x0066BDED).
+    #[test]
+    fn is_item_indestructible_0x0066bde0_answers_0_for_an_object_that_is_no_item() {
+        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(c)]), [I(0)]);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(OBJECT_INVALID)]), [I(0)]);
+    }
+
     /// The hash a table's column is found by: the CRC-32 (`Crc32Wide` 0x004CA9A0) of its name with A to Z lowered
     /// (`String::ToLowerAscii` 0x004C3970), as `CCItem::GetStatColumnHash` (0x007530A0) makes it of a label.
     fn column_hash(name: &str) -> u32 {
