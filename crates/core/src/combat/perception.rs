@@ -2342,6 +2342,115 @@ mod tests {
         assert_eq!(met, expected);
     }
 
+    /// `CCArea::RebuildCreatureTree` (0x00686C10) clears the root first (0x00686C23) and builds anew: a creature that moved
+    /// since the last rebuild is met where it stands now, not where the old tree had it.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_builds_from_scratch() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        assert!(met(&w, here, c));
+        w.get_mut(c).unwrap().position = Vec3::new(40.0, 0.0, 0.0);
+        rebuild(&mut w);
+        assert!(!met(&w, here, c), "the old place is not kept");
+        assert!(creatures_near(&w, here, RoomMask::ALL, Vec3::new(40.0, 0.0, 0.0), 5.0).contains(&c));
+    }
+
+    /// The members are the area's creatures alone: `GetCreatureById` (0x005D58C0) is null for any other object, which the
+    /// rebuild passes by (0x00686CDA): an item standing at the spot is never met.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_takes_creatures_alone() {
+        let (mut w, here, c) = one_node();
+        let item = w.add(ObjectType::Item, "i", "i", here, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(item).unwrap().active = true;
+        rebuild(&mut w);
+        let met = creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0);
+        assert!(met.contains(&c));
+        assert!(!met.contains(&item));
+    }
+
+    /// A creature in no room (+0x41C null, 0x00686CDE) is left out of the tree, though alive, active and within the radius.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_leaves_out_a_creature_in_no_room() {
+        let (mut w, here, c) = one_node();
+        rebuild_creature_trees(&mut w, &|_: &World, a: u32, _: u32| a != c, &|_, _| RoomMask::ALL);
+        assert!(!met(&w, here, c));
+    }
+
+    /// With no creature to build the root stays null (0x00686C23, the build skipped at 0x00686DA4): the area's query meets
+    /// no one, the tree of the rebuild before notwithstanding.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_leaves_no_tree_with_no_creature() {
+        let (mut w, here, c) = one_node();
+        rebuild(&mut w);
+        assert!(met(&w, here, c));
+        rebuild_creature_trees(&mut w, &|_, _, _| false, &|_, _| RoomMask::ALL);
+        assert!(creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.0, 0.0, 0.0), 5.0).is_empty());
+    }
+
+    /// A dead or inactive creature in a room is built in (0x00686CFC: every creature with a room gets a node; only the
+    /// query passes its leaf by), so it shapes the splits and with them the walk's order of the others: with a third
+    /// creature at x 10 the root's split is at x 2 and the two live ones come in their y order, without it the split is at
+    /// x 0 and the one past it comes first.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_builds_in_the_dead_and_inactive() {
+        /// The walk's order of the two live creatures, the third made dead, inactive or roomless by `set`.
+        fn order(set: &dyn Fn(&mut World, u32), roomless: bool) -> Vec<u32> {
+            let mut w = World::default();
+            let hero = w.hero();
+            let here = w.get(hero).unwrap().area;
+            let first = w.add(ObjectType::Creature, "a", "a", here, Vec3::new(0.0, 0.0, 0.0));
+            let second = w.add(ObjectType::Creature, "b", "b", here, Vec3::new(2.0, 0.0, 0.0));
+            let third = w.add(ObjectType::Creature, "d", "d", here, Vec3::new(10.0, 0.0, 0.0));
+            for c in [first, second, third] {
+                w.get_mut(c).unwrap().active = true;
+                w.set_dead_for_test(c, false);
+            }
+            set(&mut w, third);
+            // The hero has no room here, so the tree is the three's alone.
+            rebuild_creature_trees(
+                &mut w,
+                &|_: &World, a: u32, _: u32| a != hero && !(roomless && a == third),
+                &|_, _| RoomMask::ALL,
+            );
+            let met = creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.5, 0.0, 0.0), 5.0);
+            assert!(!met.contains(&third));
+            assert_eq!(met.len(), 2);
+            if met[0] == first { vec![0, 1] } else { vec![1, 0] }
+        }
+        assert_eq!(
+            order(&|w, d| w.set_dead_for_test(d, true), false),
+            [0, 1],
+            "dead: built in"
+        );
+        assert_eq!(
+            order(&|w, d| w.get_mut(d).unwrap().active = false, false),
+            [0, 1],
+            "inactive: built in"
+        );
+        assert_eq!(order(&|_, _| {}, true), [1, 0], "in no room: left out");
+    }
+
+    /// The root is built on axis 0, x (`BuildCreatureTreeNode` 0x00685D20 called with ylist +0x588, xlist +0x598 and 0, at
+    /// 0x00686F3E-0x00686F4F): of a creature at (0, 2) and one at (2, 0), the root splits at x 0 and a query at (1.5, 1.8)
+    /// meets the one past it, at x 2, first; a root on y would meet the other first.
+    #[test]
+    fn rebuild_creature_tree_0x00686c10_builds_the_root_on_x() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let up = w.add(ObjectType::Creature, "a", "a", here, Vec3::new(0.0, 2.0, 0.0));
+        let east = w.add(ObjectType::Creature, "b", "b", here, Vec3::new(2.0, 0.0, 0.0));
+        for c in [up, east] {
+            w.get_mut(c).unwrap().active = true;
+            w.set_dead_for_test(c, false);
+        }
+        rebuild_creature_trees(&mut w, &|_: &World, a: u32, _: u32| a != hero, &|_, _| RoomMask::ALL);
+        assert_eq!(
+            creatures_near(&w, here, RoomMask::ALL, Vec3::new(1.5, 1.8, 0.0), 5.0),
+            vec![east, up]
+        );
+    }
+
     /// One creature in the hero's area, alive and active, standing well away from the hero. Returns the world, the area
     /// and the creature.
     fn one_node() -> (World, u32, u32) {
