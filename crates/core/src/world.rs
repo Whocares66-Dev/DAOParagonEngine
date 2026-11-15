@@ -1552,6 +1552,11 @@ pub struct World {
     /// script's SetLocation, CreateObject and JumpToLocation go through) since the host last took them: it places their
     /// selection ring again (0x006B6DE3).
     pub located: Vec<u32>,
+    /// Where each creature's map icon is drawn (`CCCreature` +0xD10), which `UpdateMapIconPosition` (0x006A9480,
+    /// [`crate::interface::panels::map::update_map_icon_position`]) moves toward its real place each time the map's batch is
+    /// built, and `CCCreature::SetLocation` (0x006B6BC0, the `MOVAPS` at 0x006B6E43) sets to its place, so a creature
+    /// placed is drawn there at once. None is a creature the map has not drawn yet.
+    pub map_icons: HashMap<u32, Option<(f32, f32)>>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// The plot flags set, by plot and flag.
@@ -1796,6 +1801,11 @@ pub struct World {
     /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the host drops the walker's path
     /// and its search, as the exe's zeroed record is, the controller's state left to the path's end.
     pub path_clears: Vec<u32>,
+    /// The creatures whose movement path was set up since the host last looked (`CCCreature::SetupMovementPath` 0x006A2A40,
+    /// which `CCCreature::SetLocation` 0x006B6BC0 calls at 0x006B6D22), with the model level it read (the model holder's
+    /// slot 0x64, 0x006A2AB5; none for the holder's -1): the host gives it to the creature's movement controller
+    /// ([`crate::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null, 0x006A2A4C).
+    pub movement_path_setups: Vec<(u32, Option<i32>)>,
     /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
     /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
     /// visual off the creature (`RemoveMatchingEffects` by the ability and its `ConjureVFX`, 0x00746C29), which the world
@@ -1923,6 +1933,7 @@ impl Default for World {
             effects_requests: Vec::new(),
             effect_animation_replays: Vec::new(),
             located: Vec::new(),
+            map_icons: HashMap::new(),
             cutscene: None,
             cutscene_replacements: Vec::new(),
             conversation: None,
@@ -1998,6 +2009,7 @@ impl Default for World {
             commands_ended: Vec::new(),
             walk_drops: Vec::new(),
             path_clears: Vec::new(),
+            movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
             held_ends: Vec::new(),
             twitch_resets: Vec::new(),

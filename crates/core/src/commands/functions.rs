@@ -1105,12 +1105,59 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         crate::effects::apply_all_effects(f, object, false);
     }
     if creature {
-        // The rest of `CCCreature::SetLocation`, whatever `CCObject::SetLocation` did: the attached areas of effect
-        // re-placed and re-attached (the loop over +0xB9C and `ReattachAreasOfEffect` 0x006B3070, at 0x006B6CAB), the
-        // selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
-        // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
-        f.carry_attached(object);
-        f.world.located.push(object);
-        crate::effects::set_equipped_items_effects_active(f, object, true);
+        creature_set_location_tail(f, object, area, position, to_area);
+    }
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0) after its `CCObject::SetLocation` (CALL 0x006B6C9C), whatever that did: `area` and
+/// `position` are its arguments, `to_area` whether the area is given (`CMP [EBP+0x8], 0` at 0x006B6DF1).
+fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, position: Vec3, to_area: bool) {
+    // The attached areas of effect re-placed and re-attached (the loop over +0xB9C from 0x006B6CA3, slot 0xF8 of each, and
+    // `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
+    f.carry_attached(object);
+    // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
+    // the holder's +0x150: none (-1) until a band was handed to it.
+    let level = crate::party::band(f.world, object);
+    f.world.movement_path_setups.push((object, level));
+    // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B6DC4) where the creature is in an
+    // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are
+    // `has_controller`'s, and outside the loading mode it ends with `SnapToGround(1)` (0x006B1790). Then
+    // `OnPositionChanged(position, 1)` (slot 0x7C, CALL 0x006B6DD6): the snap again for the flag (0x006B5F61) and
+    // `CCObject::OnPositionChanged`'s linked objects; the flag leaves the trigger membership as it is (0x006B60FF).
+    let has_appearance = f.world.get(object).is_some_and(|o| o.appearance != 0);
+    if f.world.area(object).is_some() && has_appearance {
+        let loading = f.world.interface.game_mode == crate::GameMode::Loading;
+        let at = f.world.get(object).map_or(position, |o| o.position);
+        let built = if loading {
+            at
+        } else {
+            f.snap_placement_forced(object, at)
+        };
+        let snaps = crate::world::placement::on_position_changed(f, object, position, built, true);
+        let landed = if snaps && !loading {
+            f.snap_placement(object, built)
+        } else {
+            built
+        };
+        if landed != at {
+            if let Some(o) = f.world.get_mut(object) {
+                o.position = landed;
+            }
+            f.world.place(object); // kept for the host to move what shows it
+        }
+        crate::combat::aoe::move_linked_objects(f.world, object);
+    }
+    // The selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
+    // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
+    f.world.located.push(object);
+    crate::effects::set_equipped_items_effects_active(f, object, true);
+    // With the area given and a pool reference (+0xB60, 0x006B6DF7), the creature joins the area's pool of it
+    // (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26).
+    if to_area {
+        f.world.add_pooled_object(area, object);
+    }
+    // Its map icon is drawn at its place from now (+0x120 copied to +0xD10, 0x006B6E43).
+    if let Some(at) = f.world.get(object).map(|o| (o.position.x, o.position.y)) {
+        f.world.map_icons.insert(object, Some(at));
     }
 }

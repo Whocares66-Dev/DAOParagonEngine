@@ -165,8 +165,6 @@ pub struct Batch {
     /// The area and map it was built for.
     last: Option<(String, AreaMap)>,
     built: Option<Built>,
-    /// Where each creature's icon is drawn (`CCCreature` +0xD10, `UpdateMapIconPosition` 0x006A9480).
-    shown: HashMap<u32, Option<(f32, f32)>>,
 }
 
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
@@ -343,16 +341,20 @@ pub fn map_view(
     if screens_up || batch.since >= MINIMAP_PERIOD || batch.last.as_ref().is_none_or(|(t, m)| *t != tag || *m != map) {
         let dt = std::mem::take(&mut batch.since);
         batch.last = Some((tag.clone(), map.clone()));
+        // The icons' places are the creatures' (`World::map_icons`, +0xD10), lent to the build and put back.
+        let mut icons = std::mem::take(&mut world.0.map_icons);
         batch.built = Some(update_shared_map_creatures(
-            w,
+            &world.0,
             &map,
             pivot,
             look,
             dt,
             tree.0.lock().unwrap().minimap_scale,
-            &mut batch.shown,
+            &mut icons,
         ));
+        world.0.map_icons = icons;
     }
+    let w = &world.0;
     let Some(built) = batch.built.clone() else {
         return;
     };

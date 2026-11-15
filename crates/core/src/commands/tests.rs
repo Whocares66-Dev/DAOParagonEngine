@@ -5168,3 +5168,195 @@ fn turn_0x007a6ba0_answers_minus_8_over_a_degree_with_movement_disabled() {
     assert_eq!(turn_answer(&mut w, c, &east, over), crate::TurnRun::Disabled);
     assert_eq!(crate::TURN_DISABLED, -8);
 }
+
+/// A creature alive in `here`, with `there` a second area: (creature, here, there).
+fn creature_in_two_areas(w: &mut World) -> (u32, u32, u32) {
+    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "c", here, Vec3::ZERO);
+    w.set_dead_for_test(c, false);
+    (c, here, there)
+}
+
+/// The class's SetLocation of `object` with mode 0.
+fn place(w: &mut World, object: u32, area: u32, at: Vec3) {
+    crate::commands::functions::set_location(&mut Functions::new(w), object, area, at, SET_LOCATION_MODE_MOVE);
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): a creature given an area other than its own (0x006B6C07) whose first-entry flag
+/// (+0xC54) is 0 (0x006B6C13) gets EVENT_TYPE_SPAWN queued (0x006B6C7F), its creator and target itself, and the flag is
+/// set to 1 (0x006B6C87); a later entry to another area queues none.
+#[test]
+fn creature_set_location_0x006b6bc0_spawns_on_the_first_entry_to_another_area() {
+    use crate::vm::events::SPAWN;
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    place(&mut w, c, there, Vec3::ZERO);
+    assert!(w.has_queued(SPAWN));
+    assert_eq!(w.get(c).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+    let spawn = std::iter::from_fn(|| w.next_due())
+        .find(|q| q.event.kind == SPAWN)
+        .unwrap();
+    assert_eq!((spawn.event.creator, spawn.event.target), (c, c));
+    let other = w.add(ObjectType::Area, "x", "x", w.module(), Vec3::ZERO);
+    place(&mut w, c, other, Vec3::ZERO);
+    assert!(!w.has_queued(SPAWN), "the flag is 1 now");
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): with the event switched off (`IsEventEnabled(3)` 0x00698490 not 1, 0x006B6C21)
+/// no SPAWN is queued, but the first-entry flag is set all the same (0x006B6C87).
+#[test]
+fn creature_set_location_0x006b6bc0_a_disabled_spawn_still_sets_the_flag() {
+    use crate::vm::events::SPAWN;
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    w.get_mut(c).unwrap().disabled_events.insert(SPAWN);
+    place(&mut w, c, there, Vec3::ZERO);
+    assert!(!w.has_queued(SPAWN));
+    assert_eq!(w.get(c).unwrap().state.get(crate::world::SPAWNED), Some(&1));
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): the area it is in already (`CMP EAX, EDI; JZ` at 0x006B6C07) or no area
+/// (0x006B6BF5) skips the SPAWN test: none queued and the flag left 0.
+#[test]
+fn creature_set_location_0x006b6bc0_no_spawn_in_its_own_area_or_with_no_area() {
+    use crate::vm::events::SPAWN;
+    let mut w = World::default();
+    let (c, here, _) = creature_in_two_areas(&mut w);
+    w.get_mut(c).unwrap().state.remove(crate::world::SPAWNED);
+    place(&mut w, c, here, Vec3::new(1.0, 0.0, 0.0));
+    place(&mut w, c, OBJECT_INVALID, Vec3::ZERO);
+    assert!(!w.has_queued(SPAWN));
+    assert_eq!(
+        w.get(c).unwrap().state.get(crate::world::SPAWNED).copied().unwrap_or(0),
+        0
+    );
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): each area of effect attached to the creature is taken to its new area and place
+/// (the loop's slot 0xF8 at 0x006B6D19, `ReattachAreasOfEffect` 0x006B3070 at 0x006B6D39).
+#[test]
+fn creature_set_location_0x006b6bc0_carries_its_attached_areas_of_effect() {
+    /// Fixture: the place in the new area.
+    const AT: Vec3 = Vec3::new(4.0, 5.0, 0.0);
+    let mut w = World::default();
+    let (c, here, there) = creature_in_two_areas(&mut w);
+    let aoe = w.add(ObjectType::AreaOfEffect, "", "", here, Vec3::ZERO);
+    w.get_mut(aoe).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+        shape: b'S',
+        radius: 3.0,
+        heartbeat_pending: false,
+        owner: c,
+        ..crate::combat::aoe::AoeData::default()
+    });
+    place(&mut w, c, there, AT);
+    let o = w.get(aoe).unwrap();
+    assert_eq!((o.area, o.position), (there, AT));
+}
+
+/// `CCCreature::SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model holder's level as
+/// it is then (0x006A2AB5): none (the holder's -1) before any band was handed to it, else the level its band draws.
+#[test]
+fn creature_set_location_0x006b6bc0_sets_up_the_movement_path_with_the_models_level() {
+    /// Fixture: the band handed to the model.
+    const BAND: i32 = 2;
+    let mut w = World::default();
+    let (c, here, there) = creature_in_two_areas(&mut w);
+    place(&mut w, c, here, Vec3::ZERO);
+    assert_eq!(w.movement_path_setups, [(c, None)]);
+    crate::party::set_band(&mut w, c, Some(BAND));
+    let level = crate::party::band(&w, c);
+    assert!(level.is_some());
+    w.movement_path_setups.clear();
+    place(&mut w, c, there, Vec3::ZERO);
+    assert_eq!(w.movement_path_setups, [(c, level)]);
+}
+
+/// A host whose ground stands at [`GROUND_Z`] everywhere.
+struct Ground;
+/// Fixture: the ground's height.
+const GROUND_Z: f32 = 5.0;
+impl crate::world::game::Data for Ground {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn ground_height(&self, _: Vec3) -> Option<f32> {
+        Some(GROUND_Z)
+    }
+}
+
+/// A creature of the given appearance put into another area at (1, 2, 0) under the [`Ground`] host: its position after.
+fn placed_on_ground(appearance: i32) -> Vec3 {
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    w.get_mut(c).unwrap().appearance = appearance;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&Ground);
+    crate::commands::functions::set_location(&mut f, c, there, Vec3::new(1.0, 2.0, 0.0), SET_LOCATION_MODE_MOVE);
+    w.get(c).unwrap().position
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): a creature in an area with an appearance (+0x7B0's +0x58, 0x006B6DB0) has its
+/// physics controller made again (0x006B6DC4), which outside the loading mode snaps it to the ground (`SnapToGround(1)`
+/// 0x006B1790), even put into another area, where `CCObject::SetLocation` snaps nothing.
+#[test]
+fn creature_set_location_0x006b6bc0_snaps_a_creature_with_an_appearance_to_the_ground() {
+    assert_eq!(placed_on_ground(1), Vec3::new(1.0, 2.0, GROUND_Z));
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): appearance 0 (`TEST AX, AX; JZ` at 0x006B6DB0) makes no physics controller and
+/// no snap: the creature stands where it was put.
+#[test]
+fn creature_set_location_0x006b6bc0_no_snap_without_an_appearance() {
+    assert_eq!(placed_on_ground(0), Vec3::new(1.0, 2.0, 0.0));
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): with an area given and a pool reference (+0xB60, 0x006B6DF7) the creature joins
+/// that area's pool of its name (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26), once however often it is placed;
+/// with no area given (0x006B6DF5) no pool changes.
+#[test]
+fn creature_set_location_0x006b6bc0_joins_the_areas_pool() {
+    let mut w = World::default();
+    let (c, here, there) = creature_in_two_areas(&mut w);
+    w.ensure_pool_ref(c, "hurlock");
+    place(&mut w, c, there, Vec3::ZERO);
+    place(&mut w, c, there, Vec3::new(1.0, 0.0, 0.0));
+    assert_eq!(w.pool(there, "hurlock"), Some(&[c][..]));
+    assert_eq!(w.pool(here, "hurlock"), None);
+    let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
+    w.ensure_pool_ref(d, "genlock");
+    place(&mut w, d, OBJECT_INVALID, Vec3::ZERO);
+    assert_eq!(w.pool(here, "genlock"), None);
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): a creature with no pool reference (`CMP [ESI+0xB60], 0; JZ` at 0x006B6E04)
+/// joins no pool.
+#[test]
+fn creature_set_location_0x006b6bc0_no_pool_without_a_reference() {
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    place(&mut w, c, there, Vec3::ZERO);
+    assert_eq!(w.pool(there, "c"), None);
+}
+
+/// `CCCreature::SetLocation` (0x006B6BC0): the map icon's place (+0xD10) is set to the creature's own (+0x120, the `MOVAPS`
+/// at 0x006B6E43), so the map draws it there at once, not gliding from where it was drawn last.
+#[test]
+fn creature_set_location_0x006b6bc0_puts_the_map_icon_at_the_creature() {
+    let mut w = World::default();
+    let (c, _, there) = creature_in_two_areas(&mut w);
+    w.map_icons.insert(c, Some((3.0, 3.0)));
+    place(&mut w, c, there, Vec3::new(1.0, 2.0, 0.0));
+    assert_eq!(w.map_icons.get(&c), Some(&Some((1.0, 2.0))));
+    let shown = w.map_icons.get_mut(&c).unwrap();
+    let drawn = crate::panels::map::update_map_icon_position(shown, (1.0, 2.0), 0.1, false);
+    assert_eq!(drawn, (1.0, 2.0));
+}

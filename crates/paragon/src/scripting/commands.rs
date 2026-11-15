@@ -35,6 +35,24 @@ pub(super) fn clear_paths(
     }
 }
 
+/// The movement paths the script world set up (`World::movement_path_setups`: `CCCreature::SetupMovementPath` 0x006A2A40, from
+/// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5). A creature with no walker
+/// here has no movement controller to set up (`Movement` null, 0x006A2A4E).
+pub(super) fn setup_movement_paths(
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut crate::world::level::Walker)>,
+) {
+    if world.0.movement_path_setups.is_empty() {
+        return;
+    }
+    let asked = std::mem::take(&mut world.0.movement_path_setups);
+    for (object, mut walker) in &mut creatures {
+        if let Some(&(_, level)) = asked.iter().rev().find(|(id, _)| *id == object.0) {
+            walker.model_lod = level;
+        }
+    }
+}
+
 /// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
 /// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
 /// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up

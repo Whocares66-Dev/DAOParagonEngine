@@ -12,7 +12,7 @@ use crate::vm::machine::{Error, Machine, Script};
 use crate::world::World;
 
 /// script.ldf's `EVENT_TYPE_SPAWN`.
-const SPAWN: i32 = 3;
+pub(crate) const SPAWN: i32 = 3;
 
 /// An event's contents.
 #[derive(Clone, Debug, Default, PartialEq)]
