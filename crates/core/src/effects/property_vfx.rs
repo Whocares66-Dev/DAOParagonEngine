@@ -729,4 +729,130 @@ mod tests {
         let shown = &f.item(item).unwrap().property_vfx;
         assert_eq!((shown.current, shown.power), (10, 3));
     }
+
+    /// A rune (an item nobody wears) with the given properties and runes of its own.
+    fn rune(w: &mut World, props: &[(i32, i32)], runes: &[u32]) -> u32 {
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let id = w.add(ObjectType::Item, "r", "r", area, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.props.properties = props.iter().map(|p| p.0).collect();
+        data.props.powers = props.iter().map(|p| p.1).collect();
+        data.runes = runes.to_vec();
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    }
+
+    fn set_runes(w: &mut World, item: u32, runes: &[u32]) {
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes = runes.to_vec();
+    }
+
+    /// The list is walked from its end (0x007598C2): the last on-hit property is applied, at its index, with its own power
+    /// (+0x69C at the same index, 0x00759965), and the call answers true.
+    #[test]
+    fn apply_last_on_hit_property_vfx_shows_the_last_on_hit_property_with_its_power() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (11, 2)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(shown(f.world, item), vec![11]);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (11, 2));
+        assert_eq!(ids(f.world, item), vec![f.property_vfx_id(item, 1)]);
+        assert_eq!(f.property_vfx_id(item, 0), -1);
+    }
+
+    /// Only the last on-hit property is tried: one without a visual still ends the walk with true, the earlier one unshown.
+    #[test]
+    fn apply_last_on_hit_property_vfx_tries_only_the_last_on_hit_property() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (13, 1)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert!(shown(f.world, item).is_empty());
+        assert!(f.is_current_vfx_property(item, NO_PROPERTY_VFX));
+    }
+
+    /// A passive property (IPType 1) and one with no row (IPType read as 0) are passed over (only 2 passes, 0x00759935).
+    #[test]
+    fn apply_last_on_hit_property_vfx_passes_over_properties_not_on_hit() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3), (12, 1), (99, 1)]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(shown(f.world, item), vec![10]);
+        assert_eq!(f.property_vfx_id(item, 1), -1);
+        assert_eq!(f.property_vfx_id(item, 2), -1);
+    }
+
+    /// An on-hit property in the item's own list keeps its runes from being searched (JNZ at 0x00759997).
+    #[test]
+    fn apply_last_on_hit_property_vfx_with_an_own_on_hit_property_leaves_the_runes() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(10, 3)]);
+        let r = rune(&mut w, &[(11, 5)], &[]);
+        set_runes(&mut w, item, &[r]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(shown(f.world, item), vec![10]);
+        assert_eq!(f.property_vfx_id(r, 0), -1);
+    }
+
+    /// Failing its own list, the runes are searched in order, each recursed into (its own runes too) with the same outer
+    /// item, and the first that shows one ends the search: a later rune is not touched (0x007599C3..0x00759A11).
+    #[test]
+    fn apply_last_on_hit_property_vfx_searches_the_runes_in_order_recursing() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(12, 1)]);
+        let inner = rune(&mut w, &[(11, 4)], &[]);
+        let first = rune(&mut w, &[(12, 1)], &[inner]);
+        let second = rune(&mut w, &[(10, 9)], &[]);
+        set_runes(&mut w, item, &[first, second]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(shown(f.world, item), vec![11], "the visual is on the outer item");
+        let id = ids(f.world, item);
+        assert_eq!(f.property_vfx_id(inner, 0), id[0], "kept in the inner rune's list");
+        assert_eq!(f.property_vfx_id(second, 0), -1);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (11, 4));
+        assert!(f.world.get(inner).unwrap().effects.is_empty());
+    }
+
+    /// A rune id that names no item is skipped and the next rune searched (JZ at 0x007599F8).
+    #[test]
+    fn apply_last_on_hit_property_vfx_skips_a_missing_rune() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[]);
+        let r = rune(&mut w, &[(10, 3)], &[]);
+        set_runes(&mut w, item, &[9999, r]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(shown(f.world, item), vec![10]);
+    }
+
+    /// No on-hit property in the list or the runes: false, and what was shown stays (the flag returned at 0x00759A1F).
+    #[test]
+    fn apply_last_on_hit_property_vfx_without_one_answers_false_and_changes_nothing() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, 2, &[(12, 1)]);
+        let r = rune(&mut w, &[(12, 1)], &[]);
+        set_runes(&mut w, item, &[r]);
+        let data = Tables;
+        let mut f = with_tables(&mut w, &data);
+        assert!(!f.apply_last_on_hit_property_vfx(item, item));
+        assert!(shown(f.world, item).is_empty());
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        let before = ids(f.world, item);
+        assert!(!f.apply_last_on_hit_property_vfx(item, item));
+        assert_eq!(ids(f.world, item), before);
+        let v = &f.item(item).unwrap().property_vfx;
+        assert_eq!((v.current, v.power), (10, 3));
+    }
 }
