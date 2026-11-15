@@ -1200,7 +1200,7 @@ impl Functions<'_> {
                 // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
                 // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
                 // An id from 0 to the table's largest has a record (the array is sized to the largest id plus one); one with
-                // no row holds the default `Achievement` (target 1, count 0, not unlocked), which counts and unlocks as the
+                // no row holds the default `Achievement` (target `FIRST_ACHIEVEMENT_TARGET`, count 0, not unlocked), which counts and unlocks as the
                 // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state. With no tables
                 // the count is only kept.
                 let id = m.pop_int()?;
@@ -1211,14 +1211,14 @@ impl Functions<'_> {
                     } else {
                         largest_achievement_id(d)
                             .filter(|&largest| (0..=largest).contains(&id))
-                            .map(|_| 1)
+                            .map(|_| FIRST_ACHIEVEMENT_TARGET)
                     }
                 });
                 let unlocked = match threshold {
                     Some(None) => false,
                     threshold => {
                         let count = ui.achievement_counts.entry(id).or_default();
-                        *count = count.saturating_add(by);
+                        *count = count.wrapping_add(by); // `ADD [EAX + 0x114], ECX` at 0x0047EB8B
                         match threshold.flatten() {
                             Some(t) if *count >= t => {
                                 *count = t;
