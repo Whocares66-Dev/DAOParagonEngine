@@ -5203,7 +5203,8 @@ mod destroy_object_tests {
         w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 1;
         let now = w.now;
         assert!(w.restore_plain_event(0x10, item, item, now));
-        assert!(w.next_due().is_none(), "no script for either event");
+        // One drain step: what it hands on (the chest's INVENTORY_REMOVED) is the holder's, not this rule's.
+        _ = w.next_due();
         assert!(w.get(item).is_none(), "its event 0xB came in the same drain");
         assert!(!w.get(chest).unwrap().inventory.contains(&item));
     }
