@@ -867,7 +867,14 @@ impl Functions<'_> {
         }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
             let o = m.pop_object()?;
-            let v = match self.world.get(o) {
+            // GetGroupId (0x0065BAA0) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x0065BACB), which answers
+            // null for an area, the module or the party: -1, the answer it starts with (`OR ESI, -1` at 0x0065BAC8).
+            let found = if command == GET_GROUP_ID {
+                self.world.object(o)
+            } else {
+                self.world.get(o)
+            };
+            let v = match found {
                 Some(o) if fits(o) => o.state.get(key).copied().unwrap_or(default),
                 Some(_) => 0,
                 None => default,
@@ -2829,6 +2836,105 @@ mod tests {
             assert!(!w.hostile(3, 6));
             assert_eq!(w.groups_set(), before);
         }
+    }
+
+    /// `ScriptCommand::GETGROUPID` (0x0065BAA0) pops one object (0x0065BAAB) and pushes one int (0x0065BAE1): the group
+    /// SetGroupId last gave the creature named, not the caller's.
+    #[test]
+    fn getgroupid_0x0065baa0_pushes_the_named_creatures_group() {
+        let mut w = World::default();
+        let caller = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let named = w.add(ObjectType::Creature, "n", "n", w.module(), Vec3::ZERO);
+        call(&mut w, caller, SET_GROUP_ID, &[O(caller), I(3)]);
+        call(&mut w, caller, SET_GROUP_ID, &[O(named), I(7)]);
+        assert_eq!(call(&mut w, caller, GET_GROUP_ID, &[O(named)]), [I(7)]);
+        call(&mut w, caller, SET_GROUP_ID, &[O(named), I(8)]);
+        assert_eq!(call(&mut w, caller, GET_GROUP_ID, &[O(named)]), [I(8)]);
+    }
+
+    /// `ScriptCommand::GETGROUPID` (0x0065BAA0) reads +0x3C0 of whatever `GetObjectById` finds (0x0065BAD4): a placeable or an
+    /// item answers its group as a creature does.
+    #[test]
+    fn getgroupid_0x0065baa0_any_object_answers_its_group() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("group", 4);
+        w.get_mut(i).unwrap().state.insert("group", 6);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(p)]), [I(4)]);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(i)]), [I(6)]);
+    }
+
+    /// An object never given a group answers the constructor's -1 at +0x3C0 (0x00699670).
+    #[test]
+    fn getgroupid_0x0065baa0_an_object_without_a_group_answers_minus_one() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let t = w.add(ObjectType::Trigger, "t", "t", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(t)]), [I(-1)]);
+    }
+
+    /// An id naming nothing answers -1 (`OR ESI, -1` at 0x0065BAC8, the `JZ` at 0x0065BAD2), OBJECT_INVALID included.
+    #[test]
+    fn getgroupid_0x0065baa0_an_id_naming_nothing_answers_minus_one() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(0x7777_7777)]), [I(-1)]);
+        assert_eq!(
+            call(&mut w, c, GET_GROUP_ID, &[O(crate::vm::value::OBJECT_INVALID)]),
+            [I(-1)]
+        );
+    }
+
+    /// `GetObjectById` (0x005D5BE0) finds no area, module or party: each answers -1 though a group is stored on it.
+    #[test]
+    fn getgroupid_0x0065baa0_an_area_the_module_or_the_party_answers_minus_one() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        for id in [area, w.module(), w.party()] {
+            w.get_mut(id).unwrap().state.insert("group", 5);
+            assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(id)]), [I(-1)], "{id}");
+        }
+    }
+
+    /// `ScriptCommand::GETGROUPID` (0x0065BAA0) only reads: asking twice answers the same and the group stays.
+    #[test]
+    fn getgroupid_0x0065baa0_reads_without_changing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_GROUP_ID, &[O(c), I(9)]);
+        for _ in 0..2 {
+            assert_eq!(call(&mut w, c, GET_GROUP_ID, &[O(c)]), [I(9)]);
+        }
+        assert_eq!(w.get(c).unwrap().state.get("group"), Some(&9));
+    }
+
+    /// `ScriptCommand::GETGROUPID` (0x0065BAA0): a failed object pop (`JNZ` 0x0065BAB2 not taken) fails the command (-0x27F,
+    /// 0x0065BAB4).
+    #[test]
+    fn getgroupid_0x0065baa0_a_failed_pop_fails() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let ops = vec![
+            Op::Const(Value::Float(1.0)),
+            Op::Action {
+                command: GET_GROUP_ID,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(
+            machine
+                .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                .is_err()
+        );
     }
 
     /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) pops the object first (0x0065A60D) and the int second (0x0065A62C):
