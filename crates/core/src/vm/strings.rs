@@ -932,4 +932,63 @@ mod tests {
             assert!(!machine.stack().contains(&Value::Float(9.0)));
         }
     }
+
+    /// `ForScript_StringToFloat` (0x004C09D0, the CRT's `wcstod` at 0x008E84B5) skips the blanks before a number.
+    #[test]
+    fn string_to_float_0x004c09d0_skips_leading_blanks() {
+        assert_eq!(wcstod_f32(" \t\n\r\u{b}\u{c}3.25"), 3.25);
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): the longest number the text starts with is read and what follows it ignored.
+    #[test]
+    fn string_to_float_0x004c09d0_reads_the_number_and_ignores_junk() {
+        assert_eq!(wcstod_f32("2.5e0 metres"), 2.5);
+        assert_eq!(wcstod_f32("12.75.5"), 12.75);
+        assert_eq!(wcstod_f32("7."), 7.0);
+        assert_eq!(wcstod_f32(".5x"), 0.5);
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): the CRT takes an exponent after `e`, `E`, `d` or `D`; a letter with no digits after
+    /// it (a sign alone included) is not part of the number.
+    #[test]
+    fn string_to_float_0x004c09d0_takes_e_and_d_exponents() {
+        assert_eq!(wcstod_f32("1e2"), 100.0);
+        assert_eq!(wcstod_f32("1E2"), 100.0);
+        assert_eq!(wcstod_f32("1d2"), 100.0);
+        assert_eq!(wcstod_f32("25D-1"), 2.5);
+        assert_eq!(wcstod_f32("3e+"), 3.0);
+        assert_eq!(wcstod_f32("3dx"), 3.0);
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): text with no digits where a number would start is 0.
+    #[test]
+    fn string_to_float_0x004c09d0_gives_zero_without_digits() {
+        for text in ["", "abc", "-", "+", ".", "-.e1", "e5", "   "] {
+            assert_eq!(wcstod_f32(text), 0.0, "{text:?}");
+        }
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): a sign before the number is kept.
+    #[test]
+    fn string_to_float_0x004c09d0_keeps_the_sign() {
+        assert_eq!(wcstod_f32("-1.5"), -1.5);
+        assert_eq!(wcstod_f32("  -2e1z"), -20.0);
+        assert_eq!(wcstod_f32("+2"), 2.0);
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): the double is narrowed to a float (FSTP float ptr at 0x004C09FF): 2^24 + 1 has
+    /// no float of its own and rounds to the even 2^24.
+    #[test]
+    fn string_to_float_0x004c09d0_narrows_the_double_to_a_float() {
+        assert_eq!(wcstod_f32("16777217"), 16_777_216.0);
+        assert_eq!(wcstod_f32("0.1"), 0.1_f64 as f32);
+    }
+
+    /// `ForScript_StringToFloat` (0x004C09D0): a number past the double's range is the CRT's HUGE_VAL (0x00C163B0, loaded at
+    /// 0x008E846A), negated for a text that starts with `-` (FCHS at 0x008E8472); narrowed, it stays infinite.
+    #[test]
+    fn string_to_float_0x004c09d0_gives_a_signed_infinity_past_the_doubles_range() {
+        assert_eq!(wcstod_f32("1e999"), f32::INFINITY);
+        assert_eq!(wcstod_f32("-1e999"), f32::NEG_INFINITY);
+    }
 }

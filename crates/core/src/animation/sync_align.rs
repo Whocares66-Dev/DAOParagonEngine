@@ -306,17 +306,6 @@ pub enum SyncRequest {
     ResetRootMotion(u32),
 }
 
-/// `ScriptBackend::ForScript_StringToFloat` (0x004C09D0): the CRT's wide string to double (0x008E84B5, called at 0x004C09FA) of the
-/// string, which reads the longest number a string starts with after its blanks and gives 0 for none.
-fn string_to_float(text: &str) -> f32 {
-    let text = text.trim_start();
-    (1..=text.len())
-        .rev()
-        .filter(|&n| text.is_char_boundary(n))
-        .find_map(|n| text[..n].parse::<f32>().ok())
-        .unwrap_or(0.0)
-}
-
 impl crate::World {
     fn is_creature(&self, id: u32) -> bool {
         self.get(id)
@@ -449,13 +438,13 @@ pub fn attach_record(world: &mut crate::World, owner: u32, attacker: bool) {
 
 /// `CCCreature::OnAttachPointEvent` (0x0069E5B0), the handler of the clip events 34 and 37 (`kind`): nothing for a creature bound
 /// to none (+0x744 is -1) or with the switch `s_syncAlignAttachPointEnabled` off (a static, 1 in the shipped exe: 0x00C021D4, which
-/// nothing else in the exe writes). Else the event's text is the rate ([`string_to_float`]), the record attached where it is above 0 (the attacker's
+/// nothing else in the exe writes). Else the event's text is the rate (`ForScript_StringToFloat` 0x004C09D0, [`wcstod_f32`](crate::wcstod_f32)), the record attached where it is above 0 (the attacker's
 /// where the kind is [`ATTACKER_ATTACH_EVENT`]) and the rate set.
 pub fn on_attach_point_event(world: &mut crate::World, owner: u32, kind: i32, text: &str) {
     if world.sync_aligns.get(&owner).is_none_or(|s| s.bound.is_none()) {
         return;
     }
-    let rate = string_to_float(text);
+    let rate = crate::wcstod_f32(text);
     if rate > 0.0 {
         attach_record(world, owner, kind == ATTACKER_ATTACH_EVENT);
     }
@@ -879,17 +868,6 @@ mod tests {
     /// A rate as an event's text gives it.
     fn text(rate: f32) -> String {
         rate.to_string()
-    }
-
-    /// `StringToFloat` (0x004C09D0) is the CRT's: the number a string starts with, 0 for none.
-    #[test]
-    fn the_events_text_is_read_as_the_crt_reads_a_number() {
-        let fraction = FRACTION_RATE;
-        assert_eq!(string_to_float(&text(fraction)), fraction);
-        assert_eq!(string_to_float(&format!("  {RATE}abc")), RATE);
-        assert_eq!(string_to_float(&text(-AWAY)), -AWAY);
-        assert_eq!(string_to_float("abc"), 0.0);
-        assert_eq!(string_to_float(""), 0.0);
     }
 
     /// `OnAttachPointEvent` (0x0069E5B0): a creature bound to a partner takes the event's rate, its record attached to the partner for a rate

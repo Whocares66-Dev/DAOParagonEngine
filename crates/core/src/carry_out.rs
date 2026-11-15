@@ -2432,6 +2432,114 @@ mod tests {
         assert!(w.start_next(c).is_some());
         assert!(w.get(c).unwrap().deactivating, "not cleared either");
     }
+
+    // `CSSubActionHandler::JumpToObject` (0x007A3C80), sub-action 32 of `CommandJumpToObject`, run in the start's own step.
+
+    /// A live creature at the origin with a jump queued to a new object of `kind` at `at` in its area: (world, creature,
+    /// target, area).
+    fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let target = w.add(kind, "t", "t", area, at);
+        w.add_command(
+            c,
+            CommandData {
+                kind: crate::JUMP_TO_OBJECT,
+                objects: vec![target],
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c, target, area)
+    }
+
+    /// The jump's status once the step that ran it is ended by the head.
+    fn jump_status(w: &mut World, c: u32) -> Vec<(i32, i32)> {
+        w.advance_step();
+        ends(w, c)
+    }
+
+    /// 0x007A3D0C-0x007A3D20: a jump to itself (the two ids equal) answers -3 (0x007A40D2) and the creature stays; nothing is
+    /// drawn (the check comes before `RandomSymmetric`).
+    #[test]
+    fn jump_to_object_0x007a3c80_a_jump_to_itself_answers_invalid_data() {
+        let (mut w, c, _, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().commands[0].objects = vec![c];
+        let stream = w.random;
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, crate::INVALID_DATA)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+        assert_eq!(w.random, stream, "no RandomSymmetric draw");
+    }
+
+    /// 0x007A3EE4-0x007A3EF2: the area is the target's (`CCObject::Area` of the target); a target in none answers -1 and the
+    /// creature stays.
+    #[test]
+    fn jump_to_object_0x007a3c80_a_target_in_no_area_fails() {
+        let (mut w, c, t, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
+        let module = w.module();
+        w.get_mut(t).unwrap().area = module;
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+    }
+
+    /// 0x007A3F00-0x007A3F43: the movement path is cleared (`MovementPath::Clear`) before GetSafeLocation; a search that finds
+    /// no safe spot answers -1 and the creature stays.
+    #[test]
+    fn jump_to_object_0x007a3c80_no_safe_spot_clears_the_path_and_fails() {
+        let (mut w, c, _, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
+        let mut host = Bare::default();
+        host.controller.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        let mut grid = open_ground();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+        assert!(host.controller.path.is_empty(), "the path is cleared");
+    }
+
+    /// 0x007A3F45-0x007A3FAB: on a safe spot the creature lets go of its pair (sync effects, `SetRate(0)` 0x007A3F5B,
+    /// `StopPartnerRate` 0x007A3F62), then in its own area is put on the spot (`SetPosition`) and given its branch's
+    /// orientation (`SetOrientation`, a waypoint's own here), and the jump answers 1.
+    #[test]
+    fn jump_to_object_0x007a3c80_lands_lets_go_of_the_pair_and_turns() {
+        let at = Vec3::new(3.0, -2.0, 0.0);
+        let (mut w, c, t, area) = jumping(ObjectType::Waypoint, at);
+        let turned = Vec3::new(0.0, -1.0, 0.0);
+        w.get_mut(t).unwrap().orientation = turned;
+        let partner = creature(&mut w, area, 0, Vec3::new(9.0, 9.0, 0.0));
+        w.sync_align_mut(c).partner = Some(partner);
+        let r = w.sync_align_mut(c).record_mut();
+        (r.creature, r.rate) = (Some(partner), 3.0);
+        let r = w.sync_align_mut(partner).record_mut();
+        (r.creature, r.rate) = (Some(c), 3.0);
+        assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        let o = w.get(c).unwrap();
+        assert_eq!((o.position, o.orientation), (at, turned));
+        assert!(!w.sync_rate_runs(c), "its own rate");
+        assert!(!w.sync_rate_runs(partner), "its partner's rate");
+    }
+
+    /// 0x007A3F75, 0x007A40B7-0x007A40C9: a creature that is not the controlled one, sent to a target in another area, is added
+    /// to that area at the spot through slot 0xF8 with the spot alone: its orientation is left as it was. The jump answers 1.
+    #[test]
+    fn jump_to_object_0x007a3c80_a_target_in_another_area_moves_the_creature_there() {
+        let at = Vec3::new(3.0, -2.0, 0.0);
+        let (mut w, c, t, _) = jumping(ObjectType::Waypoint, at);
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        let o = w.get_mut(t).unwrap();
+        o.area = elsewhere;
+        o.orientation = Vec3::new(0.0, -1.0, 0.0);
+        let before = w.get(c).unwrap().orientation;
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        let o = w.get(c).unwrap();
+        assert_eq!((o.area, o.position), (elsewhere, at));
+        assert_eq!(o.orientation, before, "no orientation is set");
+    }
 }
 
 #[cfg(test)]
@@ -2908,113 +3016,5 @@ mod subaction_tests {
         };
         assert_eq!(leave_combat(going, |r| r == EXIT), NOTHING);
         assert_eq!(leave_combat(going, |r| r == OVERLAY_DRAW), NOTHING);
-    }
-
-    // `CSSubActionHandler::JumpToObject` (0x007A3C80), sub-action 32 of `CommandJumpToObject`, run in the start's own step.
-
-    /// A live creature at the origin with a jump queued to a new object of `kind` at `at` in its area: (world, creature,
-    /// target, area).
-    fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32, u32) {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        set_health(&mut w, c, 10.0);
-        let target = w.add(kind, "t", "t", area, at);
-        w.add_command(
-            c,
-            CommandData {
-                kind: crate::JUMP_TO_OBJECT,
-                objects: vec![target],
-                ..CommandData::default()
-            },
-        );
-        events(&mut w);
-        (w, c, target, area)
-    }
-
-    /// The jump's status once the step that ran it is ended by the head.
-    fn jump_status(w: &mut World, c: u32) -> Vec<(i32, i32)> {
-        w.advance_step();
-        ends(w, c)
-    }
-
-    /// 0x007A3D0C-0x007A3D20: a jump to itself (the two ids equal) answers -3 (0x007A40D2) and the creature stays; nothing is
-    /// drawn (the check comes before `RandomSymmetric`).
-    #[test]
-    fn jump_to_object_0x007a3c80_a_jump_to_itself_answers_invalid_data() {
-        let (mut w, c, _, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().commands[0].objects = vec![c];
-        let stream = w.random;
-        step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, crate::INVALID_DATA)]);
-        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
-        assert_eq!(w.random, stream, "no RandomSymmetric draw");
-    }
-
-    /// 0x007A3EE4-0x007A3EF2: the area is the target's (`CCObject::Area` of the target); a target in none answers -1 and the
-    /// creature stays.
-    #[test]
-    fn jump_to_object_0x007a3c80_a_target_in_no_area_fails() {
-        let (mut w, c, t, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
-        let module = w.module();
-        w.get_mut(t).unwrap().area = module;
-        step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
-        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
-    }
-
-    /// 0x007A3F00-0x007A3F43: the movement path is cleared (`MovementPath::Clear`) before GetSafeLocation; a search that finds
-    /// no safe spot answers -1 and the creature stays.
-    #[test]
-    fn jump_to_object_0x007a3c80_no_safe_spot_clears_the_path_and_fails() {
-        let (mut w, c, _, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
-        let mut host = Bare::default();
-        host.controller.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
-        let mut grid = open_ground();
-        step_on(&mut w, &mut host, c, 0.0, &mut grid);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
-        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
-        assert!(host.controller.path.is_empty(), "the path is cleared");
-    }
-
-    /// 0x007A3F45-0x007A3FAB: on a safe spot the creature lets go of its pair (sync effects, `SetRate(0)` 0x007A3F5B,
-    /// `StopPartnerRate` 0x007A3F62), then in its own area is put on the spot (`SetPosition`) and given its branch's
-    /// orientation (`SetOrientation`, a waypoint's own here), and the jump answers 1.
-    #[test]
-    fn jump_to_object_0x007a3c80_lands_lets_go_of_the_pair_and_turns() {
-        let at = Vec3::new(3.0, -2.0, 0.0);
-        let (mut w, c, t, area) = jumping(ObjectType::Waypoint, at);
-        let turned = Vec3::new(0.0, -1.0, 0.0);
-        w.get_mut(t).unwrap().orientation = turned;
-        let partner = creature(&mut w, area, 0, Vec3::new(9.0, 9.0, 0.0));
-        w.sync_align_mut(c).partner = Some(partner);
-        let r = w.sync_align_mut(c).record_mut();
-        (r.creature, r.rate) = (Some(partner), 3.0);
-        let r = w.sync_align_mut(partner).record_mut();
-        (r.creature, r.rate) = (Some(c), 3.0);
-        assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
-        step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
-        let o = w.get(c).unwrap();
-        assert_eq!((o.position, o.orientation), (at, turned));
-        assert!(!w.sync_rate_runs(c), "its own rate");
-        assert!(!w.sync_rate_runs(partner), "its partner's rate");
-    }
-
-    /// 0x007A3F75, 0x007A40B7-0x007A40C9: a creature that is not the controlled one, sent to a target in another area, is added
-    /// to that area at the spot through slot 0xF8 with the spot alone: its orientation is left as it was. The jump answers 1.
-    #[test]
-    fn jump_to_object_0x007a3c80_a_target_in_another_area_moves_the_creature_there() {
-        let at = Vec3::new(3.0, -2.0, 0.0);
-        let (mut w, c, t, _) = jumping(ObjectType::Waypoint, at);
-        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
-        let o = w.get_mut(t).unwrap();
-        o.area = elsewhere;
-        o.orientation = Vec3::new(0.0, -1.0, 0.0);
-        let before = w.get(c).unwrap().orientation;
-        step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
-        let o = w.get(c).unwrap();
-        assert_eq!((o.area, o.position), (elsewhere, at));
-        assert_eq!(o.orientation, before, "no orientation is set");
     }
 }
