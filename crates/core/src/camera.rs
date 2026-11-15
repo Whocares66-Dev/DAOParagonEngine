@@ -120,6 +120,9 @@ const PAN_MIN_SQ: f32 = 1e-6;
 const NEAREST_START: f32 = 65505.0;
 /// The time the party's height ease closes the gap over (0x00C0E03C).
 pub const PARTY_EASE: f32 = 0.33;
+/// `EaseTacticalHeight`'s least gap (the `1e-06` at 0x00B1D930, compared at 0x007701BC): a party height nearer its goal
+/// than this is put on it.
+pub const PARTY_SNAP: f32 = 1e-6;
 
 /// The roofs' fade over this long (seconds) when the cutoff's test changes.
 pub const ROOF_FADE: f32 = 0.2;
@@ -1216,12 +1219,18 @@ impl Camera {
         self.release = 0.0;
     }
 
-    /// The party's height (0x00770030, each frame): toward the highest member's less the margin, never under the mean.
+    /// The party's height (`EaseTacticalHeight` 0x00770030, each frame): toward the highest member's less the margin, never
+    /// under the mean, by |gap| / [`PARTY_EASE`] x dt and never past it; within [`PARTY_SNAP`] of it, put on it
+    /// (0x007701C7..0x007701CB). No members leave it as it is.
     pub fn step_party_height(&mut self, members: &[(Vec3, bool)], dt: f32) {
         if let Some(goal) = party_height(members) {
             let z = self.party_z.unwrap_or(goal);
             let gap = goal - z;
-            self.party_z = Some(z + gap.signum() * (gap.abs() / PARTY_EASE * dt).min(gap.abs()));
+            self.party_z = Some(if gap.abs() < PARTY_SNAP {
+                goal
+            } else {
+                z + gap.signum() * (gap.abs() / PARTY_EASE * dt).min(gap.abs())
+            });
         }
     }
 
@@ -3307,6 +3316,95 @@ mod tests {
         let step = [(Vec3::ZERO, true), (Vec3::new(2.0, 0.0, 2.0), false)];
         assert_eq!(party_height(&step), Some(1.0));
         assert_eq!(party_height(&[]), None);
+    }
+
+    /// One member standing at height `z`.
+    fn at_height(z: f32) -> (Vec3, bool) {
+        (Vec3::new(0.0, 0.0, z), true)
+    }
+
+    /// `EaseTacticalHeight` 0x00770030 (0x0077003E, 0x00770051): with no member the party height stays as it was.
+    #[test]
+    fn ease_tactical_height_0x00770030_no_member_leaves_the_height() {
+        let mut game = Camera {
+            party_z: Some(2.0),
+            ..Camera::default()
+        };
+        game.step_party_height(&[], FRAME);
+        assert_eq!(game.party_z, Some(2.0));
+    }
+
+    /// `EaseTacticalHeight` (0x00770068..0x007700D5): the highest member wherever it stands in the list, and the mean of
+    /// all of them.
+    #[test]
+    fn ease_tactical_height_0x00770030_takes_the_highest_member_and_the_mean() {
+        let high_in_the_middle = [at_height(1.0), at_height(9.0), at_height(4.0)];
+        assert_eq!(party_height(&high_in_the_middle), Some(9.0 - PARTY_MARGIN));
+        // The highest less the margin under the mean: the mean, (0 + 0 + 3) / 3.
+        let low = [at_height(0.0), at_height(0.0), at_height(3.0)];
+        assert_eq!(party_height(&low), Some(1.0));
+    }
+
+    /// `EaseTacticalHeight` (0x007700F3..0x0077013E): the margin is 20 cos 45 less 0.75 of it, above 0.
+    #[test]
+    fn ease_tactical_height_0x00770030_the_margin_is_a_quarter_of_20_cos_45() {
+        let far = 20.0 * 45.0_f32.to_radians().cos();
+        assert!((PARTY_MARGIN - (far - 0.75 * far)).abs() < 1e-5);
+        assert!(PARTY_MARGIN > 0.0);
+        assert_eq!(
+            party_height(&[at_height(0.0), at_height(10.0)]),
+            Some(10.0 - PARTY_MARGIN)
+        );
+    }
+
+    /// `EaseTacticalHeight` (0x00770150..0x00770167): the goal is never under the members' mean.
+    #[test]
+    fn ease_tactical_height_0x00770030_the_goal_is_never_under_the_mean() {
+        // One member: the mean is its height, above its height less the margin.
+        assert_eq!(party_height(&[at_height(5.0)]), Some(5.0));
+        let pair = [at_height(0.0), at_height(2.0)];
+        assert_eq!(party_height(&pair), Some(1.0));
+    }
+
+    /// `EaseTacticalHeight` (0x007701BC..0x007701CB): a height within `PARTY_SNAP` of the goal is put exactly on it, however
+    /// short the step.
+    #[test]
+    fn ease_tactical_height_0x00770030_a_height_within_the_least_gap_is_put_on_the_goal() {
+        let near = 1.0 - PARTY_SNAP / 2.0;
+        assert!((1.0 - near).abs() < PARTY_SNAP);
+        let mut game = Camera {
+            party_z: Some(near),
+            ..Camera::default()
+        };
+        game.step_party_height(&[at_height(1.0)], FRAME);
+        assert_eq!(game.party_z, Some(1.0));
+    }
+
+    /// `EaseTacticalHeight` (0x007701D8..0x007701EF): the height moves by |gap| / `PARTY_EASE` x dt, and a step longer than
+    /// the gap lands on the goal.
+    #[test]
+    fn ease_tactical_height_0x00770030_eases_by_the_gap_over_its_time_never_past_it() {
+        let step = |dt: f32| {
+            let mut game = Camera {
+                party_z: Some(0.0),
+                ..Camera::default()
+            };
+            game.step_party_height(&[at_height(3.0)], dt);
+            game.party_z
+        };
+        assert_eq!(step(FRAME), Some(3.0 / PARTY_EASE * FRAME));
+        assert_eq!(step(1.0), Some(3.0));
+    }
+
+    /// `EaseTacticalHeight` (0x007701F3..0x0077021A): above the goal the step goes down.
+    #[test]
+    fn ease_tactical_height_0x00770030_a_height_above_the_goal_steps_down() {
+        let mut game = Camera {
+            party_z: Some(6.0),
+            ..Camera::default()
+        };
+        game.step_party_height(&[at_height(3.0)], FRAME);
+        assert_eq!(game.party_z, Some(6.0 - 3.0 / PARTY_EASE * FRAME));
     }
 
     fn tactical_view(at: Vec3) -> View {
