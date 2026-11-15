@@ -1467,4 +1467,100 @@ mod tests {
         assert!(out[4] > 0.9 && out[5] > 0.4);
         assert_eq!(out[6], 0.0);
     }
+
+    use crate::audio::creature_sound::CLIP_RELEASE_FADE;
+
+    /// A sounding voice at full gain, its own fade-out `own` seconds.
+    fn sounding_voice(m: &mut Mixer, own: f32) -> VoiceId {
+        let id = test_voice(m, "vfx");
+        let e = m.voices.get_mut(&id).unwrap();
+        e.spec.fade_out = own;
+        e.state = State::Live(Live {
+            entity: World::new().spawn_empty().id(),
+            start: 0.0,
+            lead: 0.0,
+            controls: Arc::new(Controls::default()),
+            seconds: 60.0,
+            age: 0.0,
+            fade: 1.0,
+            target: 1.0,
+            rate: f32::INFINITY,
+            stopping: false,
+        });
+        id
+    }
+
+    fn live(m: &Mixer, id: VoiceId) -> &Live {
+        match &m.voices[&id].state {
+            State::Live(l) => l,
+            State::Loading(_) => panic!("loading"),
+        }
+    }
+
+    // StopEvent 0x005BE650: property 0x25 set to 0x190 ms (0x005BE671), then Event::stop(event, false) (0x005BE681): the
+    // event fades to silence over 400 ms and then ends.
+    #[test]
+    fn an_event_stopped_by_stop_event_fades_out_over_400_ms_and_then_ends() {
+        assert_eq!(CLIP_RELEASE_FADE, 0.4, "0x190 ms");
+        let mut m = test_mixer();
+        let id = sounding_voice(&mut m, 2.0);
+        m.fade_out(id, CLIP_RELEASE_FADE);
+        let l = live(&m, id);
+        assert!(l.stopping && l.target == 0.0);
+        let half = voice::fade_step(l.fade, l.target, l.rate, 0.2);
+        assert!((half - 0.5).abs() < 1e-5, "halfway down at 200 ms: {half}");
+        let gone = voice::fade_step(half, l.target, l.rate, 0.2);
+        assert_eq!(
+            gone, 0.0,
+            "silent at 400 ms, when the mixer's frame ends it (fade <= 0 while stopping)"
+        );
+    }
+
+    // StopEvent sets property 0x25 before the stop: the 400 ms replaces the fade-out the event was loaded with (at least
+    // MIN_FADE_OUT_MS), which a plain Event::stop (Mixer::stop_event) would run.
+    #[test]
+    fn stop_events_400_ms_replaces_the_events_own_fade_out() {
+        let mut m = test_mixer();
+        let own = paragon_core::audio::event::fade_out_seconds(paragon_core::audio::event::MIN_FADE_OUT_MS);
+        let released = sounding_voice(&mut m, own);
+        let plain = sounding_voice(&mut m, own);
+        m.fade_out(released, CLIP_RELEASE_FADE);
+        m.stop_event(plain);
+        assert!((live(&m, released).rate - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
+        assert!(
+            (live(&m, plain).rate - 1.0 / own).abs() < 1e-2,
+            "the plain stop keeps the event's own"
+        );
+        let slow = sounding_voice(&mut m, 3.0);
+        m.fade_out(slow, CLIP_RELEASE_FADE);
+        assert!(
+            (live(&m, slow).rate - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4,
+            "a longer own fade-out is not used either"
+        );
+    }
+
+    // An event still loading when StopEvent reaches it is stopped all the same: the 400 ms is kept for its start, which
+    // begins it fading out at that rate.
+    #[test]
+    fn an_event_still_loading_is_stopped_with_the_400_ms_fade() {
+        let mut m = test_mixer();
+        let id = test_voice(&mut m, "vfx");
+        assert!(matches!(m.voices[&id].state, State::Loading(_)));
+        m.fade_out(id, CLIP_RELEASE_FADE);
+        assert!(m.is_stopping(id));
+        assert_eq!(m.voices[&id].stop_after, Some(CLIP_RELEASE_FADE));
+        assert!((voice::fade_rate(m.voices[&id].stop_after, 0.0) - 1.0 / CLIP_RELEASE_FADE).abs() < 1e-4);
+    }
+
+    // StopEvent 0x005BE655: a null event (an id holding no voice) is not touched and nothing is stopped.
+    #[test]
+    fn stop_event_on_no_event_stops_nothing() {
+        let mut m = test_mixer();
+        let other = sounding_voice(&mut m, 1.0);
+        m.fade_out(other + 1, CLIP_RELEASE_FADE);
+        m.fade_out(0, CLIP_RELEASE_FADE);
+        assert!(!m.alive(other + 1) && !m.alive(0));
+        assert!(!m.is_stopping(other), "another event plays on");
+        assert_eq!(m.voices.len(), 1);
+    }
 }

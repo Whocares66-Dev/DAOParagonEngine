@@ -423,7 +423,7 @@ fn stop_all_sounds(mut stops: MessageReader<StopAllSounds>, mut mixer: ResMut<Mi
 
 /// The fade of a sound stopped by its clip (`StopEvent` 0x005BE650: event property 0x25, the fade-out, set to 400 ms before
 /// `Event::stop`; `sound_settings` row 6).
-const CLIP_RELEASE_FADE: f32 = 0.4;
+pub(crate) const CLIP_RELEASE_FADE: f32 = 0.4;
 
 pub struct CreatureSoundPlugin;
 
