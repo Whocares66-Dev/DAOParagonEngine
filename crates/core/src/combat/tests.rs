@@ -10037,6 +10037,21 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
     assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
 }
 
+/// A creature whose perceived set is empty answers an empty array whatever the filter: the walk's first test (0x006B33A3)
+/// leaves the loop before anything is pushed.
+#[test]
+fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
+    w.get_mut(foe).unwrap().state.insert("group", 1);
+    assert!(w.get(c).unwrap().creature.perceived.is_empty(), "fixture");
+    for filter in [0, 1] {
+        assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
+    }
+}
+
 /// ClearThreatTable (0x00673030) pops one object (0x00673043) and pushes nothing (0x00673078): the cell beneath is all that
 /// is left, a creature's call and no object's alike.
 #[test]
