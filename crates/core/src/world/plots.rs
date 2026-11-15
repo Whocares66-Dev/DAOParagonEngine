@@ -256,11 +256,14 @@ impl Functions<'_> {
         } else if !data.script.is_empty() {
             self.ask_plot(&data, SET_PLOT, flag, value.into(), false, owner);
         }
+        // The tail works on the plot `FindPlot` found (the exe's entry, never looked up again), so it is found here by the key it
+        // was found by, not the lowercased GUID the words are kept under; the tutorial chain's call passes that same key on
+        // (`007601ae PUSH EDI / PUSH ESI`, ESI the caller's guid argument from 0x0075f81b).
         if value {
-            self.story_text(&key, flag);
+            self.story_text(plot, flag);
             if !old {
-                self.journal_flag(&key, flag);
-                self.tutorial_tail(&key, flag);
+                self.journal_flag(plot, flag);
+                self.tutorial_tail(plot, flag);
             }
         }
     }
@@ -483,7 +486,8 @@ impl Functions<'_> {
     }
 
     /// Whether a `jobboardplots` row (116) has this plot as PlotRef (hash 0x67CF4C46) and this flag as VisibleFlag (0x9623699D):
-    /// the Chanter's board shows the quest then, and the flag files no journal entry (0x0075FCD1 to 0x0075FD97).
+    /// the Chanter's board shows the quest then, and the flag files no journal entry (0x0075FCD1 to 0x0075FD97). The PlotRef is
+    /// compared with the plot's template resref by `std::operator==` (0x004C0DE0, the call at 0x0075FD41): exactly, case and all.
     fn is_board_visible_flag(&self, resref: &str, flag: i32) -> bool {
         use crate::chanters::JOB_BOARD_PLOTS;
         let Some(data) = self.data else { return false };
@@ -492,7 +496,7 @@ impl Functions<'_> {
             data.m2da_int(JOB_BOARD_PLOTS, "VisibleFlag", row, "") == Some(flag)
                 && data
                     .m2da_string(JOB_BOARD_PLOTS, "PlotRef", row, "")
-                    .is_some_and(|p| p.eq_ignore_ascii_case(resref))
+                    .is_some_and(|p| p == resref)
         })
     }
 
@@ -1517,6 +1521,80 @@ mod tests {
             set(&mut w, "board_top", 0);
             assert!(w.interface.quest_banners.is_empty());
             assert_eq!(w.interface.quest_notices, [notice("board_top", false)]);
+        }
+
+        /// A flag with text of a plot already in PlotList: UpdateEntry (0x0076003D) gives the entry the flag's text, marked
+        /// updated, and AddJournalAlert(resref, name, 0, 0) says "Quest updated" (0x007600A0); no banner (0x0075FEFD).
+        #[test]
+        fn a_listed_quests_flag_updates_its_entry_and_says_updated() {
+            let mut w = World::default();
+            w.journal.active.push(JournalEntry {
+                resref: "top1".into(),
+                title: Some(5),
+                text: Some(10),
+                ..Default::default()
+            });
+            set(&mut w, "top1", 2);
+            assert!(w.interface.quest_banners.is_empty());
+            assert_eq!(w.interface.quest_notices, [notice("top1", false)]);
+            assert_eq!(w.journal.active.len(), 1);
+            assert_eq!(w.journal.active[0].text, Some(12));
+            assert!(w.journal.active[0].updated);
+        }
+
+        /// An ending flag with no journal text still completes a listed plot (0x0075FFD9 JZ 0x007600A7, then CompletePlot at
+        /// 0x00760101), with the "completed" alert of a top quest (0x007600F0).
+        #[test]
+        fn an_ending_flag_without_text_completes_a_listed_plot() {
+            let mut w = World::default();
+            listed(&mut w, "top2");
+            w.journal.active[0].title = Some(5);
+            set(&mut w, "top2", 3);
+            assert_eq!(w.interface.quest_notices, [notice("top2", true)]);
+            assert!(w.journal.active.is_empty());
+            assert_eq!(w.journal.completed.len(), 1);
+        }
+
+        /// The board's row names its plot by PlotRef, compared with the plot's template resref by `std::operator==` (0x004C0DE0
+        /// at 0x0075FD41), exactly: the row's flag files nothing for the plot it names, but a PlotRef in another case names no
+        /// plot, so the flag takes the journal's path and files its entry.
+        #[test]
+        fn a_board_flag_takes_the_codex_path_only_for_the_plot_ref_named_exactly() {
+            use crate::world::game::Data as _;
+            struct Shouting;
+            impl crate::world::game::Data for Shouting {
+                fn m2da_int(&self, table: i32, column: &str, row: i32, s: &str) -> Option<i32> {
+                    Quests.m2da_int(table, column, row, s)
+                }
+                fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                    None
+                }
+                fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+                    (table == 116 && column == "PlotRef").then(|| "BOARD_TOP".to_owned())
+                }
+                fn m2da_rows(&self, table: i32, s: &str) -> Option<i32> {
+                    Quests.m2da_rows(table, s)
+                }
+                fn m2da_row_id(&self, table: i32, index: i32, s: &str) -> Option<i32> {
+                    Quests.m2da_row_id(table, index, s)
+                }
+                fn string(&self, id: i32) -> Option<String> {
+                    Quests.string(id)
+                }
+                fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                    Quests.plot(plot)
+                }
+            }
+            let mut w = World::default();
+            set(&mut w, "board_top", 5);
+            assert!(w.journal.active.is_empty() && w.interface.quest_notices.is_empty());
+            let mut w = World::default();
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Shouting);
+            f.set_plot_flag("board_top", 5, true, 0, false);
+            assert_eq!(w.journal.active.len(), 1);
+            assert_eq!(w.interface.quest_notices, [notice("board_top", false)]);
+            assert!(w.interface.quest_banners.is_empty(), "type 12 has no banner");
         }
 
         /// The same value set twice raises nothing the second time (the gate, 0x0075FC78).
@@ -3996,6 +4074,54 @@ mod codex_flag_tests {
                 assert!(log.is_empty(), "{log:?}");
             }
         }
+
+        /// `PlotManager::SetPlotFlag` (0x0075F7E0)'s script calls: a stored flag's only with callScript and a script, its old
+        /// value as kept (0x0075FA43); a defined flag's always, its old value 0 (0x0075F995), and nothing stored.
+        mod set_plot_flag_0x0075f7e0 {
+            use super::*;
+
+            #[test]
+            fn a_stored_flag_with_call_script_tells_the_script_first_with_its_old_value() {
+                let (mut world, owner) = world();
+                let log = printed(&mut world, |f| f.set_plot_flag("probe", 3, false, owner, true));
+                assert_eq!(log[0], SET_PLOT.to_string());
+                assert_eq!(log[5..8], ["3", "0", "1"]);
+                assert_eq!(log[10], owner.to_string());
+                // Without callScript no script runs, and the value is kept all the same.
+                let mut got = true;
+                let log = printed(&mut world, |f| {
+                    f.set_plot_flag("probe", 3, true, owner, false);
+                    got = stored(&f.world.plot_words(&PROBE_GUID.to_ascii_lowercase(), [0; 4]), 3);
+                });
+                assert!(log.is_empty(), "{log:?}");
+                assert!(got);
+                // A plot with no script is told nothing, even with callScript, and keeps the value.
+                let mut got = true;
+                let log = printed(&mut world, |f| {
+                    f.set_plot_flag("silent", 3, false, owner, true);
+                    got = f.plot_flag("silent", 3, owner, false);
+                });
+                assert!(log.is_empty(), "{log:?}");
+                assert!(!got);
+            }
+
+            #[test]
+            fn a_defined_flag_tells_the_script_always_with_old_value_0_and_keeps_nothing() {
+                let (mut world, owner) = world();
+                let mut words = [0; 4];
+                let log = printed(&mut world, |f| {
+                    f.set_plot_flag("probe", 300, true, owner, false);
+                    words = f.world.plot_words(&PROBE_GUID.to_ascii_lowercase(), [7; 4]);
+                });
+                assert_eq!(log.len(), 11, "{log:?}");
+                assert_eq!(log[0], SET_PLOT.to_string());
+                assert_eq!(log[5..9], ["300", "1", "0", "1"]);
+                assert_eq!(words, [7; 4], "nothing was stored for the plot");
+                // A plot with no script: nothing runs.
+                let log = printed(&mut world, |f| f.set_plot_flag("silent", 300, true, owner, true));
+                assert!(log.is_empty(), "{log:?}");
+            }
+        }
     }
 
     /// `Plots::IsTutorialType` (0x0075BCF0), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: plottypes' (108,
@@ -4203,6 +4329,102 @@ mod codex_flag_tests {
             assert_eq!(
                 chain(&mut World::default(), "chain"),
                 (3, vec![true, true, true, false, false])
+            );
+        }
+
+        /// With ShowTutorials off (0x00760162 JZ 0x007601A7) no page is added, but the chain is set all the same.
+        #[test]
+        fn with_show_tutorials_off_the_chain_is_set_without_pages() {
+            let mut world = World::default();
+            world.interface.tutorials.show = false;
+            assert_eq!(chain(&mut world, "chain"), (0, vec![true, true, true, false, false]));
+        }
+    }
+
+    /// `PlotManager::SetPlotFlag` (0x0075F7E0) works on the plot `FindPlot` found by the caller's key, never looking it up again:
+    /// a plot set by a GUID with capitals files its journal entry, story text and tutorial pages, and the tutorial chain's own
+    /// call passes that key on (0x007601AE).
+    mod set_plot_flag_0x0075f7e0 {
+        use super::*;
+        use crate::Data;
+        use crate::vm::value::OBJECT_INVALID;
+
+        /// A plottypes row with IsTutorial 1.
+        const TUTORIAL: i32 = 40;
+
+        /// Plots found exactly by GUID or resref: "quest" (GUID "QUEST0A", type 1), "story" ("STORY0B", type 2) and "tut"
+        /// ("TUT0C", the tutorial type), each of priority 5 with flags 0 and 1, of journal text 20 and 21.
+        struct Capitals;
+
+        impl Data for Capitals {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == PLOT_TYPES && column == "IsTutorial" && row == TUTORIAL).then_some(1)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn string(&self, id: i32) -> Option<String> {
+                Some(format!("text {id}"))
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let (resref, guid, entry_type) = [
+                    ("quest", "QUEST0A", 1),
+                    ("story", "STORY0B", 2),
+                    ("tut", "TUT0C", TUTORIAL),
+                ]
+                .into_iter()
+                .find(|p| p.0 == plot || p.1 == plot)?;
+                Some(Arc::new(PlotData {
+                    guid: guid.into(),
+                    resref: resref.into(),
+                    name: 7,
+                    entry_type,
+                    priority: 5,
+                    flags: (0..2)
+                        .map(|id| PlotFlagData {
+                            id,
+                            name: format!("F{id}"),
+                            journal: 20 + id as u32,
+                            ..PlotFlagData::default()
+                        })
+                        .collect(),
+                    ..PlotData::default()
+                }))
+            }
+        }
+
+        fn set(world: &mut World, plot: &str, flag: i32) {
+            let mut f = Functions::new(world);
+            f.data = Some(&Capitals);
+            f.set_plot_flag(plot, flag, true, OBJECT_INVALID, false);
+        }
+
+        #[test]
+        fn a_plot_set_by_a_guid_with_capitals_files_its_journal_story_and_tutorial() {
+            let mut w = World::default();
+            set(&mut w, "QUEST0A", 0);
+            assert_eq!(
+                w.journal.active.iter().map(|e| e.resref.as_str()).collect::<Vec<_>>(),
+                ["quest"]
+            );
+            assert_eq!(w.interface.quest_notices.len(), 1);
+            w.interface.story_plot = "story".into();
+            set(&mut w, "STORY0B", 1);
+            assert_eq!(w.interface.story_text, 21);
+            set(&mut w, "TUT0C", 0);
+            assert_eq!(
+                w.interface.tutorials.entries.len(),
+                2,
+                "flag 0's page and, by the chain, flag 1's"
+            );
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Capitals);
+            assert!(
+                f.plot_flag("TUT0C", 1, OBJECT_INVALID, false),
+                "the chain set flag 1 by the same key"
             );
         }
     }
