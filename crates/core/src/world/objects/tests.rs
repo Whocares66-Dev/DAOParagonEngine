@@ -5431,6 +5431,79 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
     assert_eq!(machine.stack(), [Value::String("Pull the lever".into())]);
 }
 
+/// GetPlaceablePopupText run over `under` then the object, with `data` as the talk table: what the stack holds after.
+fn get_placeable_popup_text(world: &mut World, data: Option<&dyn crate::Data>, under: Value, o: u32) -> Vec<Value> {
+    let ops = vec![
+        Op::Const(under),
+        object(o),
+        Op::Action {
+            command: crate::script_commands::GET_PLACEABLE_POPUP_TEXT,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = data;
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// `LocString::Resolve` (0x004D1D50): a string reference the talk table lacks, or no talk table at all, leaves the text
+/// empty (0x004D1E41), and a placeable with no LocPopupText answers the handler's empty string (0x0065F312).
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_a_string_not_in_the_table_answers_empty() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let bare = world.add(ObjectType::Placeable, "q", "q", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("popup_strref", 5);
+    let empty = vec![Value::Int(9), Value::String("".into())];
+    assert_eq!(
+        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        empty
+    );
+    assert_eq!(get_placeable_popup_text(&mut world, None, Value::Int(9), p), empty);
+    assert_eq!(
+        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), bare),
+        empty
+    );
+}
+
+/// `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D skips the assign): a creature carrying a popup string reference
+/// the table has, an area, the module and no object all answer the empty string.
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_anything_not_a_placeable_answers_empty() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("popup_strref", 77);
+    world.get_mut(area).unwrap().state.insert("popup_strref", 77);
+    let empty = vec![Value::Int(9), Value::String("".into())];
+    let module = world.module();
+    for o in [c, area, module, OBJECT_INVALID] {
+        assert_eq!(
+            get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), o),
+            empty
+        );
+    }
+}
+
+/// StackPopObject (0x0065F32A) takes the one object and StackPushString (0x0065F37F) gives one string: the value beneath
+/// stays under it.
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("popup_strref", 77);
+    assert_eq!(
+        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Float(2.5), p),
+        [Value::Float(2.5), Value::String("Pull the lever".into())]
+    );
+}
+
 // A pooled creature taken for a created object (`CCCreature::ResetPooledCreature` 0x006AB900, from `CCArea::CreateObject` and the CREATEOBJECT handler).
 mod pooled_creature {
     use crate::math::Vec3;

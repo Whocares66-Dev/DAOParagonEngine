@@ -291,24 +291,17 @@ impl Functions<'_> {
         }
         if let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) {
             let o = m.pop_object()?;
-            let s = self
-                .world
-                .get(o)
-                .filter(|_| !refused(self.world, o))
-                .and_then(|o| o.strings.get(key))
-                .cloned()
-                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText, its talk-table string taken when it is
-                // asked (0x0065F35D).
-                .or_else(|| {
-                    let id = self
-                        .world
-                        .get(o)?
-                        .state
-                        .get("popup_strref")
-                        .copied()
-                        .filter(|_| key == "popup_text")?;
+            // `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D): anything not a placeable gives the empty string, both
+            // reads below behind it.
+            let s = self.world.get(o).filter(|_| !refused(self.world, o)).and_then(|p| {
+                p.strings.get(key).cloned().or_else(|| {
+                    // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its talk-table string
+                    // taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
+                    // the table lacks, or no table, is empty.
+                    let id = p.state.get("popup_strref").copied().filter(|_| key == "popup_text")?;
                     self.data?.string(id)
-                });
+                })
+            });
             m.push(Value::String(Arc::from(s.unwrap_or_default())));
             return Ok(());
         }
