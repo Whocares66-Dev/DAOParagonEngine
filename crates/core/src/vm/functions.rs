@@ -4570,8 +4570,8 @@ mod tests {
         assert_eq!(get_local_string(&mut w, c, ""), text_value(""));
     }
 
-    /// `FindVariable`'s type 3 (`PUSH 0x3` at 0x00702F40): the string table alone is searched, so an int, a float or an
-    /// object of the same name is not read.
+    /// `FindVariable`'s type 3 (`PUSH 0x3` at 0x00702F40) walks the string variables' array (this + 3 × 0x10) alone: with an
+    /// int, a float and an object of the name but no string, the empty string is copied (0x00702F6F).
     #[test]
     fn for_script_get_local_string_0x00702ef0_reads_the_string_table_alone() {
         let mut w = World::default();

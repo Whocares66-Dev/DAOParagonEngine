@@ -6084,7 +6084,8 @@ fn command_attack_0x0066e710_keeps_any_target_unchecked() {
     let c = creature(&mut w);
     assert!(w.get(NO_OBJECT).is_none());
     for target in [OBJECT_INVALID, NO_OBJECT] {
-        let attack = command(&w, &command_attack(&mut w, c, target, 0));
+        let v = command_attack(&mut w, c, target, 0);
+        let attack = command(&w, &v);
         assert_eq!(attack.objects, [target]);
         assert_eq!(attack.kind, ATTACK);
     }
