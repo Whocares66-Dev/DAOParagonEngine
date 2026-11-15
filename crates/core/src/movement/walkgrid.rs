@@ -6780,6 +6780,64 @@ pub(crate) mod tests {
         assert_eq!(g.super_entrance_cell(0, 0), (1, 4));
     }
 
+    /// Every second-level entrance's place as `SuperEntranceCell` (0x00A49F70) gives it.
+    fn super_places(g: &WalkGrid) -> Vec<(i32, i32)> {
+        (0..g.levels[1].blocks.len() as u32)
+            .flat_map(|b| (0..g.levels[1].blocks[b as usize].len() as u8).map(move |k| (b, k)))
+            .map(|(b, k)| g.super_entrance_cell(b, k))
+            .collect()
+    }
+
+    /// `RestoreSuperEntrancePlaces` (0x00A4A489-0x00A4A4BE): after a search whose second level ran (the ends' parents
+    /// differ), the super entrances its start and goal moved (0x00A4A8E0) are at their own places again, and a later
+    /// search finds what it finds on a grid no search has run on.
+    #[test]
+    fn restore_super_entrance_places_0x00a4a3b0_a_later_search_sees_the_own_places() {
+        let (g, fresh) = (strip(8), strip(8));
+        let before = super_places(&g);
+        assert!(route_points(&g, (1, 3), (1, 8 * 8 - 5)).is_some());
+        assert_eq!(super_places(&g), before);
+        assert_eq!(
+            route_points(&g, (2, 10), (2, 50)),
+            route_points(&fresh, (2, 10), (2, 50))
+        );
+    }
+
+    /// 0x00A4A402 and 0x00A4A4E9: newest first, so a super entrance moved by search after search ends with its own
+    /// place: the same long search again answers the same, and another after them as on a fresh grid.
+    #[test]
+    fn restore_super_entrance_places_0x00a4a3b0_moved_again_ends_with_its_own() {
+        let (g, fresh) = (strip(8), strip(8));
+        let first = route_points(&g, (1, 3), (1, 8 * 8 - 5));
+        assert_eq!(route_points(&g, (1, 3), (1, 8 * 8 - 5)), first);
+        assert_eq!(route_points(&g, (1, 60), (1, 2)), route_points(&fresh, (1, 60), (1, 2)));
+        assert_eq!(super_places(&g), super_places(&fresh));
+    }
+
+    /// 0x00A4A3C0-0x00A4A3E0: no moved super place is left, and a search whose second level does not run (both ends
+    /// under one super block) moves none.
+    #[test]
+    fn restore_super_entrance_places_0x00a4a3b0_leaves_nothing_moved() {
+        let g = strip(8);
+        let before = super_places(&g);
+        assert!(route_points(&g, (1, 1), (1, 6)).is_some());
+        assert_eq!(super_places(&g), before);
+        assert!(route_points(&g, (1, 1), (1, 8 * 8 - 3)).is_some());
+        assert_eq!(super_places(&g), before);
+    }
+
+    /// 0x00A4A4BE, its one store: only the moved super places are put back; the first level's places (+0x4C's stack,
+    /// 0x00A4A260), and every entrance's edges and parent byte, are what they were.
+    #[test]
+    fn restore_super_entrance_places_0x00a4a3b0_touches_only_the_super_places() {
+        let g = strip(8);
+        let before = format!("{:?}", g.levels);
+        route_points(&g, (1, 3), (1, 8 * 8 - 5));
+        assert_eq!(format!("{:?}", g.levels), before);
+        assert_eq!(g.parent_entrance(1, 0), Some(0));
+        assert_eq!(g.super_entrance_cell(1, 1), (5, 12));
+    }
+
     /// A grid of two levels: the first `columns` by `rows` blocks, block b's entrances with the parent bytes
     /// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
     fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
