@@ -4584,8 +4584,8 @@ mod tests {
         assert_eq!(picked_from(&table, 3), (7, 1));
     }
 
-    /// `Load` (0x00A3B240) files the row's ID (the counter pushed at 0x00A3B493): rows 4 and 9 of a table whose other rows do
-    /// not read are answered as 4 and 9, not as their places among the rows filed.
+    /// `Load` (0x00A3B240) files the row's ID (the counter pushed at 0x00A3B493): rows 4 and 9 of a table whose other rows
+    /// have no cells, and so are skipped, are answered as 4 and 9, not as their places among the rows filed.
     #[test]
     fn load_0x00a3b240_files_the_row_ids() {
         let table = Table102 {
