@@ -2738,6 +2738,49 @@ fn an_item_with_its_droppable_byte_clear_is_no_loot() {
     assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
 }
 
+/// `HasLootableItems` (0x006A90D0): money above 0 in the purse (+0xBF0 -> +0x28 -> +0x90, the JLE at 0x006A90FA) is loot
+/// with no item at all.
+#[test]
+fn has_lootable_items_0x006a90d0_money_alone_is_loot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(!super::body_bag::has_loot(&w, w.get(c).unwrap()));
+    w.set_money(c, 1);
+    assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
+}
+
+/// `HasLootableItems` (0x006A90D0): the money test is signed (JLE at 0x006A90FA): a purse below 0 with no droppable item is
+/// no loot.
+#[test]
+fn has_lootable_items_0x006a90d0_money_below_zero_is_no_loot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    item(&mut w, c, false);
+    w.set_money(c, -5);
+    assert!(!super::body_bag::has_loot(&w, w.get(c).unwrap()));
+    w.set_money(c, 0);
+    assert!(!super::body_bag::has_loot(&w, w.get(c).unwrap()));
+}
+
+/// `HasLootableItems` (0x006A90D0) reads the creature's +0xBF0 inventory, which a pool member shares with the party: the
+/// party's money, or a droppable item in the shared backpack, is the member's loot.
+#[test]
+fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_partys() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let party = w.party();
+    assert!(crate::party::in_pool(&w, hero));
+    assert!(w.get(hero).unwrap().inventory.is_empty());
+    assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
+    let shared = item(&mut w, party, true);
+    assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
+    w.get_mut(party).unwrap().inventory.retain(|&x| x != shared);
+    assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
+    w.set_money(hero, 3);
+    assert_eq!(w.get(party).unwrap().state.get(crate::world::MONEY).copied(), Some(3));
+    assert!(super::body_bag::has_loot(&w, w.get(hero).unwrap()));
+}
+
 /// The loot panel of a corpse is titled with the dead creature's name, which the bag holds itself (so it outlives the corpse):
 /// SpawnBodyBag's slot 0x130 (0x0074CFC0) copies the creature's name to the bag.
 #[test]
