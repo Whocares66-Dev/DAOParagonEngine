@@ -625,7 +625,9 @@ pub struct Camera {
     pub pull_party: f32,
     /// The pivot's height, eased to the creature's (`CameraControllerBase::GetPivotOffset` 0x007EDC40 gives it as (0, 0, h)).
     pub height: f32,
-    /// The party's height the tactical blend takes the focus to (the controller's +0xE8), eased; none until placed.
+    /// The party's height the tactical blend takes the focus to (the controller's +0xE8), eased. The constructor starts it
+    /// at 0 (`CameraControllerExplore` 0x0076F890, 0x0076FA3A), from which the first steps ease it; none is the explore
+    /// reset's snap (its step of 65505 s, [`Camera::target_entered`]), which the next step places at the party's height.
     pub party_z: Option<f32>,
     /// The orbit's yaw and pitch speeds, and the A/D turn's ramp.
     pub yaw_speed: f32,
@@ -750,7 +752,8 @@ impl Default for Camera {
             target_was: None,
             pull_party: 0.0,
             height: 1.75,
-            party_z: None,
+            // 0x0076FA3A: +0xE8 is 0 (the FLDZ of 0x0076F8FF still on the stack).
+            party_z: Some(0.0),
             yaw_speed: 0.0,
             pitch_speed: 0.0,
             turn_ramp: 0.0,
@@ -6013,6 +6016,105 @@ mod tests {
         assert_eq!(cam.setting, 0.5);
         assert_eq!(cam.close_pitch, 70.0);
         assert_eq!(cam.zoom, 0.3);
+    }
+
+    /// `CameraControllerExplore` (0x0076F9F3..0x0076F9F5): a new camera's zoom setting is the close end, 1.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_the_setting_at_the_close_end() {
+        assert_eq!(Camera::default().setting, 1.0);
+    }
+
+    /// `CameraControllerExplore` (0x0076F9F8..0x0076F9FE): the close pitch starts at `s_closeViewPitchDegrees`.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_the_close_pitch_at_85() {
+        assert_eq!(Camera::default().close_pitch, RESET_PITCH);
+    }
+
+    /// `CameraControllerExplore` (0x0076FA0A..0x0076FA16): +0x98 is 65505, no kept pitch.
+    #[test]
+    fn camera_controller_explore_0x0076f890_keeps_no_pitch() {
+        assert_eq!(Camera::default().pitch_kept, None);
+    }
+
+    /// `CameraControllerExplore` (0x0076F9ED): the view flag starts clear, the close view.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_in_the_close_view() {
+        let cam = Camera::default();
+        assert!(!cam.tactical_view);
+        assert!(!cam.is_tactical_view());
+    }
+
+    /// `CameraControllerExplore` (0x0076FA10, 0x0076FA1C): not a level of rooms, the tactical view not blocked.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_neither_rooms_nor_blocked() {
+        let cam = Camera::default();
+        assert!(!cam.room_level);
+        assert!(!cam.view_blocked);
+    }
+
+    /// `CameraControllerExplore` (0x0076F90D..0x0076F92D, 0x0076FA28..0x0076FA46): no pan, no drag, the grab's pixel the
+    /// no-drag point.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_with_no_pan_or_grab() {
+        let cam = Camera::default();
+        assert_eq!(cam.pan, Vec2::ZERO);
+        assert!(cam.grab.is_none());
+    }
+
+    /// `CameraControllerExplore` (0x0076FA40): the pull toward the party has no speed.
+    #[test]
+    fn camera_controller_explore_0x0076f890_starts_with_no_party_pull() {
+        assert_eq!(Camera::default().pull_party, 0.0);
+    }
+
+    /// `CameraControllerExplore` (0x0076F9A5, 0x0076F9B1): no focus ease runs, so a step gives no eased focus.
+    #[test]
+    fn camera_controller_explore_0x0076f890_runs_no_focus_ease() {
+        let mut cam = Camera::default();
+        assert!(cam.easing.is_none());
+        assert_eq!(cam.step_ease(Vec3::new(3.0, 0.0, 0.0), 0.1), None);
+    }
+
+    /// `CameraControllerExplore` (0x0076F9DB): no height ramp runs, so the pivot's height is the camera's.
+    #[test]
+    fn camera_controller_explore_0x0076f890_runs_no_height_ramp() {
+        let mut cam = Camera::default();
+        assert!(cam.height_ramp.is_none());
+        let height = cam.height;
+        assert_eq!(cam.step_height_ramp(0.1), height);
+    }
+
+    /// `CameraControllerExplore` (0x0076FA3A): the party height starts at 0, and `EaseTacticalHeight` (0x00770030) eases
+    /// from there: the first step toward a party at 10 m goes 10 / `PARTY_EASE` x dt of the way, not all of it.
+    #[test]
+    fn camera_controller_explore_0x0076f890_eases_the_party_height_up_from_0() {
+        let mut cam = Camera::default();
+        assert_eq!(cam.party_z, Some(0.0));
+        let dt = 1.0 / 60.0;
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
+        cam.step_party_height(&party, dt);
+        let z = cam.party_z.unwrap();
+        assert!((z - 10.0 / PARTY_EASE * dt).abs() < 1e-4, "{z}");
+        assert!(z < 10.0);
+    }
+
+    /// `ResetBehind` (JNZ 0x00771025): a reset in the close view keeps the new camera's 0 to ease from; in the tactical
+    /// view it snaps, and the next step is at the party's height.
+    #[test]
+    fn camera_controller_explore_0x0076f890_a_close_reset_keeps_the_0_to_ease() {
+        let party = [(Vec3::new(0.0, 0.0, 10.0), true)];
+        let mut close = Camera::default();
+        close.target_entered(0.0, 1.75);
+        assert_eq!(close.party_z, Some(0.0));
+        close.step_party_height(&party, 1.0 / 60.0);
+        assert!(close.party_z.unwrap() < 10.0);
+        let mut tactical = Camera {
+            tactical_view: true,
+            ..Camera::default()
+        };
+        tactical.target_entered(0.0, 1.75);
+        tactical.step_party_height(&party, 1.0 / 60.0);
+        assert_eq!(tactical.party_z, Some(10.0));
     }
 
     /// `ResetBehind` (0x00770FF0): the party's height snaps only in the tactical view (the flag test, 0x00771025); in
