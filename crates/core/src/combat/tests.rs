@@ -5320,8 +5320,7 @@ fn get_weapon_combat_stat_attack_rating_of_a_creature_with_empty_hands_is_0() {
 }
 
 /// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponBaseDamage's case (699): an int is pushed (0x0066A486), -1
-/// for an attacker that is no creature (EDI set to -1 at 0x0066A3C8, the call skipped at 0x0066A46F), and the empty hand's
-/// 0 (`CCCreature::GetWeaponBaseDamage` 0x006A86FD) for a creature.
+/// for an attacker that is no creature (EDI set to -1 at 0x0066A3C8, the call skipped at 0x0066A46F).
 #[test]
 fn get_weapon_combat_stat_base_damage_is_an_int_minus_1_for_no_creature() {
     let mut w = World::default();
@@ -5335,6 +5334,15 @@ fn get_weapon_combat_stat_base_damage_is_an_int_minus_1_for_no_creature() {
             "object {o}"
         );
     }
+}
+
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponBaseDamage's case: a creature reaches
+/// `CCCreature::GetWeaponBaseDamage` (the call at 0x0066A478), whose empty hand answers the int 0 (0x006A86FD), not the
+/// handler's -1.
+#[test]
+fn get_weapon_combat_stat_base_damage_of_a_creature_with_empty_hands_is_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
     for hand in [1, 0] {
         assert_eq!(
             call(&mut w, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(hand)]),

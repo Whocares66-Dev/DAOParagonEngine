@@ -11856,6 +11856,18 @@ fn get_hand_weapon_armour_penetration_0x006a87e0_the_target_does_not_matter() {
     }
 }
 
+/// `ScriptCommand::GetWeaponCombatStat` (0x0066A3B0), GetWeaponArmorPenetration's case: the first object popped (0x0066A3DC)
+/// is the attacker whose hand is read (`MOV ECX, ESI` at 0x0066A53F), the second (0x0066A4F7) the target that only gates:
+/// an armed creature against an unarmed one answers its weapon's cell, the unarmed against the armed 0.0.
+#[test]
+fn get_weapon_combat_stat_0x0066a3b0_armour_penetration_reads_the_first_objects_hand() {
+    let data = piercing(Some(1.5), Some(0.25));
+    let (mut w, c, _) = sword_and_shield(&data);
+    let other = creature(&mut w);
+    assert_eq!(armour_penetration(&mut w, &data, c, other, 1), [F(1.5)]);
+    assert_eq!(armour_penetration(&mut w, &data, other, c, 1), [F(0.0)]);
+}
+
 /// One of `template`, tagged `tag`, into `c`'s backpack (CreateItemOnObject).
 fn tagged(w: &mut World, data: &Tables, c: u32, template: &str, tag: &str) -> u32 {
     let v = call(
