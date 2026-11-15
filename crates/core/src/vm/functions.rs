@@ -994,14 +994,18 @@ impl Host for Functions<'_> {
             GET_CURRENT_EVENT => {
                 // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's at
                 // +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
-                // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type).
+                // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type). That
+                // null is the pointer itself (EDI zeroed at 0x0065821C, pushed as it is at 0x00658287), not a default
+                // event: GetEventInteger answers -1 for it, as for GetLocalEvent's.
                 let e = self
                     .world
                     .get(m.caller)
                     .filter(|o| o.kind.has_script_state())
-                    .and_then(|o| o.current_event.clone())
-                    .unwrap_or_else(|| EventData::new(0));
-                let v = self.event_value(e);
+                    .and_then(|o| o.current_event.clone());
+                let v = match e {
+                    Some(e) => self.event_value(e),
+                    None => Value::Engine(Engine { kind: EVENT, id: 0 }),
+                };
                 m.push(v);
             }
             // GetEventCreator 0x006582A0, GetEventType 0x00658390, GetEventTarget 0x00659030: handler (DAOLib dev/script_commands)
@@ -8792,6 +8796,114 @@ mod script_command_tests {
             let e = call(&mut w, hero, SET_EVENT_INTEGER, &[e, I(0), I(9)])[0].clone();
             assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e.clone()]), [O(hero)]);
             assert_eq!(valid(&mut w, e), [I(0)]);
+        }
+    }
+
+    /// `ScriptCommand::GETCURRENTEVENT` (0x00658210, command `GET_CURRENT_EVENT`): the running object's own current event
+    /// (+0x2A8; an area's +0x3C4, the module's +0x390), else the null pointer pushed as it is.
+    mod get_current_event_0x00658210 {
+        use super::*;
+        use crate::script_commands::SET_EVENT_INTEGER;
+        use crate::test_support::call;
+
+        fn current(w: &mut World, caller: u32) -> Value {
+            let out = call(w, caller, GET_CURRENT_EVENT, &[]);
+            assert_eq!(out.len(), 1);
+            out[0].clone()
+        }
+
+        fn null() -> Value {
+            Value::Engine(Engine { kind: EVENT, id: 0 })
+        }
+
+        fn handled(creator: u32) -> EventData {
+            let mut e = EventData::new(7);
+            e.creator = creator;
+            e.ints = vec![11, 12];
+            e
+        }
+
+        /// While handling an event (+0x2A8, 0x00658243) the object reads it: type, creator and data.
+        #[test]
+        fn get_current_event_answers_the_event_being_handled() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(me).unwrap().current_event = Some(handled(me));
+            let e = current(&mut w, me);
+            assert_eq!(call(&mut w, me, GET_EVENT_TYPE, &[e.clone()]), [I(7)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_CREATOR, &[e.clone()]), [O(me)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[e, I(1)]), [I(12)]);
+        }
+
+        /// The object read is the command's own (`[ECX+8]`, 0x00658210): another with none answers the null event
+        /// though one elsewhere is handling an event.
+        #[test]
+        fn get_current_event_reads_the_running_objects_own() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let other = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+            w.get_mut(me).unwrap().current_event = Some(handled(me));
+            assert_eq!(current(&mut w, other), null());
+        }
+
+        /// With none the null pointer is pushed (EDI zeroed at 0x0065821C), not a default event: GetEventInteger
+        /// answers -1 for it.
+        #[test]
+        fn get_current_event_with_none_is_the_null_event() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let e = current(&mut w, me);
+            assert_eq!(e, null());
+            assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[e, I(0)]), [I(-1)]);
+        }
+
+        /// A running id that is no game object answers the null event (`JZ` at 0x00658227).
+        #[test]
+        fn get_current_event_for_no_object_is_the_null_event() {
+            let mut w = World::default();
+            assert_eq!(current(&mut w, 0x12345), null());
+            assert_eq!(current(&mut w, OBJECT_INVALID), null());
+        }
+
+        /// The party has no holder (slot 0x18 null, type neither 4 nor 3): the null event even with one set on it.
+        #[test]
+        fn get_current_event_for_the_party_is_the_null_event() {
+            let mut w = World::default();
+            let party = w.party();
+            w.get_mut(party).unwrap().current_event = Some(handled(party));
+            assert_eq!(current(&mut w, party), null());
+        }
+
+        /// An area's (+0x3C4, 0x0065825F) and the module's (+0x390, 0x00658278) current events are answered.
+        #[test]
+        fn get_current_event_answers_an_areas_and_the_modules() {
+            let mut w = World::default();
+            let module = w.module();
+            let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+            w.get_mut(area).unwrap().current_event = Some(EventData::new(3));
+            w.get_mut(module).unwrap().current_event = Some(EventData::new(4));
+            let e = current(&mut w, area);
+            assert_eq!(call(&mut w, area, GET_EVENT_TYPE, &[e]), [I(3)]);
+            let e = current(&mut w, module);
+            assert_eq!(call(&mut w, module, GET_EVENT_TYPE, &[e]), [I(4)]);
+        }
+
+        /// The answer is a copy (StackPushEngineStructure 0x00A2D920): a set on it leaves the object's own event.
+        #[test]
+        fn get_current_event_answers_a_copy() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let me = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(me).unwrap().current_event = Some(handled(me));
+            let e = current(&mut w, me);
+            let changed = call(&mut w, me, SET_EVENT_INTEGER, &[e, I(0), I(99)])[0].clone();
+            assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[changed, I(0)]), [I(99)]);
+            assert_eq!(w.get(me).unwrap().current_event, Some(handled(me)));
+            let again = current(&mut w, me);
+            assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[again, I(0)]), [I(11)]);
         }
     }
 }
