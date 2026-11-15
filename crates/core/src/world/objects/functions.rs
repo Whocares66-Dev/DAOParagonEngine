@@ -3538,6 +3538,106 @@ mod set_location_facing_tests {
     }
 }
 
+/// `ScriptCommand::GETORIENTATIONFROMLOCATION` (0x0065B7B0): the location popped (0x0065B7DD) and its orientation vector
+/// (+0x10..+0x18) pushed as it is held (StackPushVector at 0x0065B820).
+#[cfg(test)]
+mod get_orientation_from_location_tests {
+    use super::set_location_facing;
+    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::math::Vec3;
+    use crate::script_commands::GET_ORIENTATION_FROM_LOCATION;
+    use crate::test_support::{call, world};
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
+    use crate::{Functions, Machine, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn handle(w: &mut World, l: Location) -> Value {
+        Value::Engine(Engine {
+            kind: LOCATION_KIND,
+            id: w.keep(EngineData::Location(l)),
+        })
+    }
+
+    /// GetOrientationFromLocation(l) run by the hero: the three floats it pushes.
+    fn read(w: &mut World, l: Location) -> Vec<Value> {
+        let hero = w.hero();
+        let l = handle(w, l);
+        call(w, hero, GET_ORIENTATION_FROM_LOCATION, &[l])
+    }
+
+    fn floats(v: Vec3) -> [Value; 3] {
+        [Value::Float(v.x), Value::Float(v.y), Value::Float(v.z)]
+    }
+
+    /// 0x0065B7F6..0x0065B812: the vector as held, neither normalized nor flattened: a tilted one keeps its z, a long one
+    /// its length, and SetLocationFacing's (-sin a, -cos a, 0) comes back bit for bit.
+    #[test]
+    fn get_orientation_from_location_0x0065b7b0_gives_the_vector_as_held() {
+        let (mut w, area) = world();
+        for v in [
+            Vec3::new(0.0, 0.6, 0.8),
+            Vec3::new(3.0, -4.0, 12.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ] {
+            let l = Location {
+                area,
+                position: Vec3::new(1.0, 2.0, 3.0),
+                ..Location::default()
+            }
+            .with_vector(v);
+            assert_eq!(read(&mut w, l), floats(v), "{v:?}");
+        }
+        let faced = set_location_facing(Location::empty(), 37.5);
+        let held = faced.orientation.expect("SetLocationFacing keeps its vector");
+        assert_eq!(read(&mut w, faced), floats(held));
+    }
+
+    /// No Normalize between the copy and the push: the default location's empty orientation is (0, 0, 0), not (1, 0, 0).
+    #[test]
+    fn get_orientation_from_location_0x0065b7b0_gives_the_empty_vector_as_zero() {
+        let (mut w, _) = world();
+        assert_eq!(read(&mut w, Location::empty()), floats(Vec3::ZERO));
+    }
+
+    /// GetOrientationFromLocation over the cells given (the first popped first), above an int 5; the stack left, none
+    /// where the call fails.
+    fn over(w: &mut World, cells: Vec<Value>) -> Option<Vec<Value>> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend(cells.into_iter().rev().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_ORIENTATION_FROM_LOCATION,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.ok().map(|()| machine.stack().to_vec())
+    }
+
+    /// 0x0065B7DD then 0x0065B820: one location popped, three floats x, y, z pushed, the stack below kept; a value that is
+    /// not a location fails the pop and the call (0x0065B7E4).
+    #[test]
+    fn get_orientation_from_location_0x0065b7b0_pops_a_location_and_pushes_a_vector() {
+        let (mut w, area) = world();
+        let v = Vec3::new(0.25, -0.5, 0.75);
+        let l = Location {
+            area,
+            ..Location::default()
+        }
+        .with_vector(v);
+        let l = handle(&mut w, l);
+        let stack = over(&mut w, vec![l]).unwrap();
+        let mut want = vec![Value::Int(5)];
+        want.extend(floats(v));
+        assert_eq!(stack, want);
+        assert!(over(&mut w, vec![Value::Float(1.0)]).is_none());
+        assert!(over(&mut w, vec![Value::Object(area)]).is_none());
+    }
+}
+
 /// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (the module's +0x260, an area's +0x394, a
 /// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
 #[cfg(test)]
