@@ -2131,6 +2131,8 @@ mod tests {
         controller: MovementController<()>,
         /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
         sheathed: Vec<(Vec<i32>, f32)>,
+        /// The use spot it finds for any placeable: none by default.
+        spot: Option<Vec2>,
     }
 
     impl CommandHost<()> for Bare {
@@ -2162,7 +2164,7 @@ mod tests {
             0.0
         }
         fn use_spot(&self, _: &WalkGrid, _: &crate::Object, _: Vec3, _: f32, _: f32, _: bool) -> Option<Vec2> {
-            None
+            self.spot
         }
         fn jump_spot(&self, _: &WalkGrid, _: Vec3, _: f32, _: bool, _: &crate::SafeProbe) -> Option<Vec3> {
             None
@@ -2985,6 +2987,163 @@ mod tests {
             let (mut w, c, _) = using(kind, at);
             let mut grid = open_ground();
             assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at), "{kind:?}");
+        }
+    }
+
+    // `Commands::UseObjectStart` (0x00745920): for a creature, sub-action 4 (the walk to the use spot) on fresh data, then
+    // sub-action 21 (the use) on a copy of the command's; for anything else sub-action 21 alone.
+
+    /// A placeable that can be used (alive, its state's actions the default 0) at `at`, and `user` of `kind` at the origin
+    /// (the [`Bare`] body's place) with `command` toward it queued.
+    fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData) -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let user = w.add(kind, "u", "u", area, Vec3::ZERO);
+        set_health(&mut w, user, 10.0);
+        let target = w.add(ObjectType::Placeable, "p", "p", area, at);
+        w.get_mut(target).unwrap().state.insert("health", 1);
+        w.add_command(user, command(target));
+        events(&mut w);
+        (w, user, target)
+    }
+
+    /// A use of `target` with action 0 and float 5 `timeout`.
+    fn use_of(target: u32, timeout: f32) -> CommandData {
+        CommandData {
+            kind: crate::USE_OBJECT,
+            ints: vec![0],
+            floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, timeout],
+            objects: vec![target],
+            ..CommandData::default()
+        }
+    }
+
+    /// Whether the walk under way carries an approach countdown, in its search or in its walk.
+    fn counts_down(host: &mut Bare) -> bool {
+        host.carrying.approach_timer.is_some()
+            || host
+                .carrying
+                .searching
+                .as_mut()
+                .is_some_and(|s| s.then.timer_mut().is_some())
+    }
+
+    /// 0x00745970..0x00745A2B: a creature's use is sub-action 4 toward object 0 with floats 0 and 1 both 0: a walk to the
+    /// target's use spot whose band is nothing about it (float 2 0), the use following its arrival.
+    #[test]
+    fn use_object_start_0x00745920_walks_a_creature_to_the_use_spot_with_no_band() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c, target) = using(ObjectType::Item, at);
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        let mut walking = None;
+        for i in 0..50 {
+            step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+            if let Some(u) = host.carrying.using {
+                walking = Some(u);
+                break;
+            }
+        }
+        let walk = walking.expect("a walk to the spot");
+        assert_eq!(
+            walk,
+            Using {
+                target,
+                spot: at,
+                uses: true
+            }
+        );
+        let band = host.carrying.band.expect("the walk's band");
+        assert_eq!((band.goal, band.float2), (at.xy(), 0.0));
+        assert!(!w.finished(c), "the use waits for the walk");
+    }
+
+    /// 0x007459C8 `SetFlag(1, 1)` on the walk's data: a use's walk runs.
+    #[test]
+    fn use_object_start_0x00745920_sets_the_run_flag_of_its_walk() {
+        assert!(crate::performing::run_flag(&use_of(1, 0.0)));
+    }
+
+    /// 0x007459A5: the use's walk is made on fresh data (`CDataArrays::CDataArrays`), its float 5 never set, so a use's walk
+    /// arms no countdown (`ApproachMelee` 0x007AA6A8) whatever the command's float 5; a move to a placeable
+    /// (`MoveToObjectStart` 0x00746F00) walks on a copy of its command's data and keeps it.
+    #[test]
+    fn use_object_start_0x00745920_a_uses_walk_never_times_out() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let spot = Some(Vec2::new(2.0, 0.0));
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| use_of(t, 1.0));
+        let mut host = Bare {
+            spot,
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "the walk is under way");
+        assert!(!counts_down(&mut host), "a use's walk has no countdown");
+
+        let move_to = |t: u32| CommandData {
+            kind: crate::MOVE_TO_OBJECT,
+            ..use_of(t, 1.0)
+        };
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, move_to);
+        let mut host = Bare {
+            spot,
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "the walk is under way");
+        assert!(counts_down(&mut host), "a move to a placeable keeps its float 5");
+    }
+
+    /// 0x00745A30..0x00745A6C: sub-action 21 follows the walk on a copy of the command's data: a creature already within
+    /// reach of the placeable (within 1.0 of its centre) uses it at once with the command's action, EVENT_TYPE_USE queued
+    /// to it, and the command is done.
+    #[test]
+    fn use_object_start_0x00745920_a_creature_within_reach_uses_the_target() {
+        let (mut w, c, target) = use_fixture(ObjectType::Creature, Vec3::new(0.0, 0.5, 0.0), |t| use_of(t, 0.0));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(
+            host.carrying.using.is_none() && host.carrying.searching.is_none(),
+            "no walk"
+        );
+        assert_eq!(uses(&mut w), 1);
+        assert_eq!(w.get(target).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&0));
+        assert!(w.finished(c));
+    }
+
+    /// 0x0074596A `JZ 0x00745a30`: a user whose creature cast (slot 0x10) is null gets no walk, only sub-action 21: the
+    /// placeable is used from where the user stands, however far, and the command ends in success at the next step.
+    #[test]
+    fn use_object_start_0x00745920_a_user_not_a_creature_uses_the_target_without_a_walk() {
+        let (mut w, p, _) = use_fixture(ObjectType::Placeable, Vec3::new(4.0, 0.0, 0.0), |t| use_of(t, 0.0));
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, p, 0.0, &mut open_ground());
+        assert!(
+            host.carrying.using.is_none() && host.carrying.searching.is_none(),
+            "no walk"
+        );
+        assert_eq!(uses(&mut w), 1);
+        assert!(w.finished(p));
+        assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(crate::USE_OBJECT, SUCCESSFUL)]);
+    }
+
+    /// 0x00745A71 `MOV EAX, 1`: the start answers 1 for any user, a creature's walk or a placeable's use: the command goes
+    /// on as its sub-actions say, nothing ended by the start.
+    #[test]
+    fn use_object_start_0x00745920_answers_one_for_any_user() {
+        for kind in [ObjectType::Creature, ObjectType::Placeable] {
+            let (mut w, u, _) = use_fixture(kind, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+            let mut host = Bare {
+                spot: Some(Vec2::new(2.0, 0.0)),
+                ..Bare::default()
+            };
+            assert_eq!(
+                step_on(&mut w, &mut host, u, 0.0, &mut open_ground()),
+                Outcome::Done,
+                "{kind:?}"
+            );
+            assert!(ends(&mut w, u).is_empty(), "{kind:?}: not ended by its start");
         }
     }
 

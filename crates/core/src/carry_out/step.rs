@@ -1448,6 +1448,17 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
         cx.f.world.complete(object, crate::FAILED);
         return;
     };
+    // `Commands::UseObjectStart` (0x00745920): a user whose creature cast (slot 0x10, 0x00745960) is null gets no walk (JZ
+    // 0x00745a30 past sub-action 4), only the use itself, sub-action 21 (0x00745A6C), whose checks are the arrival's.
+    let creature =
+        cx.f.world
+            .get(object)
+            .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+    if uses && !creature {
+        use_placeable(cx, host, target);
+        cx.f.world.complete(object, SUCCESSFUL);
+        return;
+    }
     let Some(there) = cx.f.world.get(target).map(|o| o.position) else {
         cx.f.world.complete(object, crate::FAILED);
         return;
@@ -1484,8 +1495,13 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
         cx.f.world.complete(object, SUCCESSFUL);
         return;
     }
-    // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8).
-    let timer = approach::approach_timeout(command).map(|t| Approach::new(now, Some(t)));
+    // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8). A use's sub-action 4 has
+    // fresh data (`CDataArrays::CDataArrays` at 0x007459A5, floats 0, 1 and 3 alone set), so its float 5 is 0 and it never
+    // times out; a move to a placeable's (0x00746F00) is a copy of the command's, which may carry one.
+    let timer = (!uses)
+        .then(|| approach::approach_timeout(command))
+        .flatten()
+        .map(|t| Approach::new(now, Some(t)));
     // ApproachMelee's first run goes on to the move update 0x007A9130 (0x007AA7BA), whose search answers as a move's
     // ([`step_search`]); a -9 there whose blocker is the target asks the spot again.
     host.parts().0.searching = Some(Searching {
