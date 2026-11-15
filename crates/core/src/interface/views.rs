@@ -439,21 +439,26 @@ impl SaveView {
     /// hero chosen and the hero list are not touched. The mode attribute's notice to its observers (slot +0x24,
     /// 0x006D1A6E) is the movie's reading of `SaveLoad.Mode`.
     pub fn gui_save_load_close(&mut self) {
-        self.mode = crate::panels::saves::MODE_NONE;
-        self.clear_saves();
+        // Mode 0 neither chooses a hero nor lists the saves, so neither is given.
+        self.set_mode(crate::panels::saves::MODE_NONE, None, |_| {});
     }
 
-    /// `SaveLoadProxy::SetMode` 0x006D1A50: `mode` is stored (0x006D1A65; the attribute's notice to its observers, slot +0x24
-    /// at 0x006D1A6E, is the movie's reading of `SaveLoad.Mode`), then by the mode read back
-    /// ([`crate::panels::saves::mode_effect`]): the load and save modes (0x006D1A7A, 0x006D1A86) choose the hero and list
-    /// the saves again, `choose_and_refresh` (`ChooseHero` 0x006CBF10 then `RefreshSaves` 0x006D1160, the calls at
-    /// 0x006D1A8A and 0x006D1A91); mode 0 clears the saves ([`SaveView::clear_saves`], 0x006D1AA8); another mode does
-    /// nothing more.
-    pub fn set_mode(&mut self, mode: i32, choose_and_refresh: impl FnOnce(&mut SaveView)) {
+    /// `SaveLoadProxy::SetMode` 0x006D1A50: `mode` is stored (0x006D1A65), then by the mode read back
+    /// ([`crate::panels::saves::mode_effect`]): the load and save modes (0x006D1A7A, 0x006D1A86) choose the hero
+    /// (`ChooseHero` 0x006CBF10, the call at 0x006D1A8A, [`SaveView::choose_hero`] with `party_hero`) and then list the
+    /// saves again (`RefreshSaves` 0x006D1160, the call at 0x006D1A91, `refresh_saves`), the two calls
+    /// [`SaveView::choose_hero_and_refresh_saves`] makes; mode 0 clears the saves ([`SaveView::clear_saves`],
+    /// 0x006D1AA8); another mode does nothing more. `party_hero` and `refresh_saves` are used by the load and save modes
+    /// alone.
+    ///
+    /// Not carried: the mode attribute's notice to its observers (slot +0x24 at 0x006D1A6E) is the movie's reading of
+    /// `SaveLoad.Mode`, which the tree reads from `mode` itself; the three reads of the attribute (0x006D1A72,
+    /// 0x006D1A7E, 0x006D1A9D) all return the value just stored and are one match here.
+    pub fn set_mode(&mut self, mode: i32, party_hero: Option<String>, refresh_saves: impl FnOnce(&mut SaveView)) {
         use crate::panels::saves::{ModeEffect, mode_effect};
         self.mode = mode;
         match mode_effect(self.mode) {
-            ModeEffect::Refresh => choose_and_refresh(self),
+            ModeEffect::Refresh => self.choose_hero_and_refresh_saves(party_hero, refresh_saves),
             ModeEffect::Clear => self.clear_saves(),
             ModeEffect::Nothing => {}
         }
@@ -1948,12 +1953,12 @@ mod tests {
         }
     }
 
-    /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v`, counting the hero choice and refresh it is handed (0x006D1A8A, 0x006D1A91)
-    /// and the mode those see.
+    /// `SaveLoadProxy::SetMode` 0x006D1A50 on `v` with no party, counting the runs of the refresh it is handed (0x006D1A91)
+    /// and the mode that sees.
     fn set_mode_counting(v: &mut SaveView, mode: i32) -> (u32, Option<i32>) {
         let mut runs = 0;
         let mut seen = None;
-        v.set_mode(mode, |s| {
+        v.set_mode(mode, None, |s| {
             runs += 1;
             seen = Some(s.mode);
         });
@@ -1994,23 +1999,42 @@ mod tests {
         assert_eq!(v.open_slot, 3);
     }
 
-    /// The handed hero choice and refresh are ChooseHero then RefreshSaves, in that order (0x006D1A8A before 0x006D1A91):
-    /// the hero the choice takes is the one the refresh lists.
+    /// ChooseHero runs before RefreshSaves (0x006D1A8A before 0x006D1A91), in the save and the load mode: the refresh sees
+    /// the hero just chosen, the party's hero where there is one (0x006CBFF2), else the hero list's first (0x006CBF35), not
+    /// the one chosen before.
     #[test]
     fn set_mode_0x006d1a50_chooses_the_hero_before_the_refresh() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        for mode in [MODE_SAVE, MODE_LOAD] {
+            let mut v = open_save_load(MODE_NONE);
+            let mut seen = Vec::new();
+            v.set_mode(mode, Some("Aeducan".into()), |s| seen.push(s.hero.clone()));
+            assert_eq!(seen, ["Aeducan"]);
+            assert_eq!(v.hero, "Aeducan");
+
+            let mut v = open_save_load(MODE_NONE);
+            v.hero = "Mahariel".into();
+            let mut seen = Vec::new();
+            v.set_mode(mode, None, |s| seen.push(s.hero.clone()));
+            assert_eq!(seen, ["Surana"]);
+            assert_eq!(v.hero, "Surana");
+            assert_eq!(v.heroes.len(), 2);
+        }
+    }
+
+    /// Modes that do not refresh choose no hero either (0x006D1A86 taken past the call at 0x006D1A8A): the party's hero
+    /// given is not taken, for mode 0 and for a mode that is none of the three.
+    #[test]
+    fn set_mode_0x006d1a50_chooses_no_hero_outside_the_save_and_load_modes() {
         use crate::panels::saves::{MODE_LOAD, MODE_NONE};
-        let mut v = open_save_load(MODE_NONE);
-        v.set_mode(MODE_LOAD, |s| {
-            s.choose_hero(Some("Tabris".into()));
-            let hero = s.hero.clone();
-            s.files = vec![SaveEntry {
-                hero,
-                ..Default::default()
-            }];
-        });
-        assert_eq!(v.hero, "Tabris");
-        assert_eq!(v.files.len(), 1);
-        assert_eq!(v.files[0].hero, "Tabris");
+        for mode in [MODE_NONE, 3, -1] {
+            let mut v = open_save_load(MODE_LOAD);
+            v.hero = "Mahariel".into();
+            let mut runs = 0;
+            v.set_mode(mode, Some("Aeducan".into()), |_| runs += 1);
+            assert_eq!(runs, 0);
+            assert_eq!(v.hero, "Mahariel");
+        }
     }
 
     /// Mode 0 (`TEST EAX, EAX` at 0x006D1AA2) clears the saves (ClearSaves 0x006D1AA8: open slot -1, list empty), runs no
