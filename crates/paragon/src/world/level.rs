@@ -6932,6 +6932,10 @@ fn make_area_contents(
             wp.active,
             wp.turn.core(),
         );
+        // The rest of CCObject's reader over the instance (`CCWayPoint::Load` 0x007C4520 calls `CCObject::ReadFields`
+        // 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction block, GroupId,
+        // AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(id, &wp.instance_reactions());
         // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
         if let Some(o) = world.0.get_mut(id) {
             crate::ui::fog::set_map_note(o, wp.map_note);
@@ -6999,15 +7003,10 @@ fn make_area_contents(
                 o.state.insert(paragon_core::NO_MODEL, 1);
             }
         }
-        // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
-        // from the area's waiting list before the party is placed; one restored gets none). Its template's
-        // items come first, as the template's load makes them before the object is added to the area
-        // (exe 0x007503a0 calling 0x00761ec0); a restored one's inventory is the save's.
+        // Its template's items, made by the template's load before the object is added to the area (exe 0x007503a0
+        // calling 0x00761ec0); a restored one's inventory is the save's.
         if placed.saved.is_none() {
             crate::scripting::install_data::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
-            world.0.add_to_area(object);
-        } else {
-            world.0.mark_spawned(object);
         }
         let template = {
             let _phase = daolib_sys::profile::phase("template_script utp");
@@ -7057,6 +7056,14 @@ fn make_area_contents(
         // template's values just set: EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the reaction
         // block, GroupId, AILevel and Conversation, each only where the instance has it.
         world.0.read_instance_reactions(object, &placed.instance_reactions()); // call 0x007503C9
+        // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added from the area's waiting list
+        // before the party is placed; one restored gets none). Added after its fields are read, as `CCArea::ReadPlaceableList`
+        // (0x00683380) adds it once its load is done: an instance whose EnabledEvents switches SPAWN off gets none.
+        if placed.saved.is_none() {
+            world.0.add_to_area(object);
+        } else {
+            world.0.mark_spawned(object);
+        }
         // `CCPlaceable::FinishLoad` (0x007528D0) ends with `RefreshActionLabels(true)` (0x0075298B).
         // CALL 0x0075298B in 0x007528D0.
         crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
@@ -7116,6 +7123,7 @@ fn make_area_contents(
                     locals: tt.locals,
                 }),
                 region_script: &t.script,
+                reactions: &t.placed.instance_reactions(),
             },
             |locals| t.placed.set_vars(locals),
         );
@@ -7338,6 +7346,10 @@ fn make_area_contents(
         ) else {
             continue;
         };
+        // The rest of CCObject's reader over the instance (`Store::ReadFields` 0x007EBDD0, slot +0x5C at 0x007EB94E, calls
+        // `CCObject::ReadFields` 0x0069AAD0): EventScript, IsDestroyable, Plot, Immortal, EnabledEvents, the listeners, the
+        // reaction block, GroupId, AILevel and Conversation, each only where the instance has it.
+        world.0.read_instance_reactions(id, &st.instance_reactions());
         let template = crate::world::area::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
             if let Some(o) = world.0.get_mut(id) {

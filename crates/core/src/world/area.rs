@@ -480,17 +480,16 @@ pub struct TriggerObject<'a> {
     pub active: bool,
     pub template_locals: Option<TemplateLocals>,
     pub region_script: &'a str,
+    /// The instance's block of `CCObject::ReadFields` (0x0069AAD0, called by `CCTrigger::ReadFields` 0x007993C0); empty for
+    /// one restored from a save.
+    pub reactions: &'a InstanceReactions,
 }
 
-/// Makes the trigger an object under the area object; returns its id.
+/// Makes the trigger an object under the area object; returns its id. Its fields are read before it joins the area, as its
+/// load reads them (`CCTrigger::ReadFields` 0x007993C0 over the template's, then the add to the area, slot 62 at 0x00687C82):
+/// an EventScript over the template's or region's script, and an EnabledEvents that switches SPAWN off sends it none.
 pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: impl FnOnce(&mut Locals)) -> u32 {
     let id = world.add_as(None, ObjectType::Trigger, t.tag, t.template, area_object, t.at);
-    // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
-    if !t.restored {
-        world.add_to_area(id);
-    } else {
-        world.mark_spawned(id);
-    }
     if let Some(o) = world.get_mut(id) {
         o.active = t.active;
         match t.template_locals {
@@ -501,6 +500,13 @@ pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: 
             None => o.script = t.region_script.to_owned(),
         }
         vars(&mut o.locals);
+    }
+    world.read_instance_reactions(id, t.reactions);
+    // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
+    if !t.restored {
+        world.add_to_area(id);
+    } else {
+        world.mark_spawned(id);
     }
     id
 }
@@ -597,6 +603,169 @@ mod tests {
         let mut world = crate::World::default();
         let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         (world, id)
+    }
+
+    /// script.ldf's `EVENT_TYPE_SPAWN`, the event `World::add_to_area` queues at an object's first entry.
+    const SPAWN: i32 = 3;
+
+    /// A trigger made from a template whose script is `template_core`, with the instance block `reactions`.
+    fn trigger_with(w: &mut World, reactions: &InstanceReactions) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        add_trigger(
+            w,
+            area,
+            TriggerObject {
+                restored: false,
+                tag: "t",
+                template: "t",
+                at: Vec3::ZERO,
+                active: true,
+                template_locals: Some(TemplateLocals {
+                    script: "template_core".into(),
+                    locals: Locals::default(),
+                }),
+                region_script: "",
+                reactions,
+            },
+            |_| {},
+        )
+    }
+
+    /// The kinds of the events queued to `to`.
+    fn kinds_to(w: &mut World, to: u32) -> Vec<i32> {
+        std::iter::from_fn(|| w.next_due_to())
+            .filter(|(t, _)| *t == to)
+            .map(|(_, q)| q.event.kind)
+            .collect()
+    }
+
+    /// `CCTrigger::ReadFields` (0x007993C0) runs `CCObject::ReadFields` before the trigger joins the area (0x00687C82): an
+    /// instance whose EnabledEvents lists SPAWN (inserted in +0x28C at 0x0069AF5F) is sent none at its first entry.
+    #[test]
+    fn read_fields_0x0069af5f_a_triggers_switched_off_spawn_is_not_sent() {
+        let mut w = World::default();
+        let t = trigger_with(
+            &mut w,
+            &InstanceReactions {
+                enabled_events: vec![SPAWN],
+                ..Default::default()
+            },
+        );
+        assert!(!kinds_to(&mut w, t).contains(&SPAWN));
+    }
+
+    /// Without the instance switching it off, the trigger's first entry sends its SPAWN.
+    #[test]
+    fn read_fields_0x0069af5f_a_trigger_without_the_switch_is_sent_spawn() {
+        let mut w = World::default();
+        let t = trigger_with(&mut w, &InstanceReactions::default());
+        assert!(kinds_to(&mut w, t).contains(&SPAWN));
+    }
+
+    /// 0x0069AE13: a trigger instance's EventScript replaces its template's script.
+    #[test]
+    fn read_fields_0x0069ae13_a_triggers_event_script_replaces_its_templates() {
+        let mut w = World::default();
+        let t = trigger_with(
+            &mut w,
+            &InstanceReactions {
+                event_script: Some("instance_core".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.get(t).unwrap().script, "instance_core");
+    }
+
+    /// `CCArea::ReadPlaceableList` (0x00683380) loads a placeable (0x0074EFE0, its ReadFields at 0x0074F0FA) before adding it to
+    /// the area (0x006834DA): the instance's switched-off SPAWN, read first, holds back the add's SPAWN.
+    #[test]
+    fn read_fields_0x0069af5f_a_placeables_switched_off_spawn_read_before_the_add_is_not_sent() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        w.read_instance_reactions(
+            p,
+            &InstanceReactions {
+                enabled_events: vec![SPAWN],
+                ..Default::default()
+            },
+        );
+        w.add_to_area(p);
+        assert!(!kinds_to(&mut w, p).contains(&SPAWN));
+    }
+
+    /// `CCWayPoint::Load` (0x007C4520) calls `CCObject::ReadFields`: a waypoint takes its instance's EventScript, Plot and
+    /// EnabledEvents.
+    #[test]
+    fn read_fields_0x0069aad0_a_waypoint_takes_its_instance_block() {
+        let mut w = World::default();
+        let wp = add_waypoint(
+            &mut w,
+            0,
+            None,
+            "wp",
+            "wp",
+            Vec3::ZERO,
+            true,
+            crate::math::Quat::IDENTITY,
+        );
+        w.read_instance_reactions(
+            wp,
+            &InstanceReactions {
+                event_script: Some("wp_core".into()),
+                plot: Some(true),
+                enabled_events: vec![SPAWN],
+                ..Default::default()
+            },
+        );
+        let o = w.get(wp).unwrap();
+        assert_eq!(o.script, "wp_core");
+        assert_eq!(o.state.get("plot"), Some(&1));
+        assert!(o.disabled_events.contains(&SPAWN));
+    }
+
+    /// `Store::ReadFields` (0x007EBDD0) calls `CCObject::ReadFields`: a store instance's EventScript replaces its template's
+    /// and its GroupId is taken.
+    #[test]
+    fn read_fields_0x0069aad0_a_store_takes_its_instance_block_over_its_template() {
+        let mut w = World::default();
+        let tt = TemplateLocals {
+            script: "store_core".into(),
+            locals: Locals::default(),
+        };
+        let s = add_store(&mut w, 0, "s", "s", Vec3::ZERO, true, Some(tt), |_| {}).unwrap();
+        w.read_instance_reactions(
+            s,
+            &InstanceReactions {
+                event_script: Some("instance_store".into()),
+                group_id: Some(4),
+                ..Default::default()
+            },
+        );
+        let o = w.get(s).unwrap();
+        assert_eq!(o.script, "instance_store");
+        assert_eq!(o.state.get("group"), Some(&4));
+    }
+
+    /// 0x0069B154: TeamId is read into the current team (+0x3C4) and the original (+0x3C8) alike; the instance's team is its
+    /// state's `team`, and no separate original is recorded, so the original is that team.
+    #[test]
+    fn read_fields_0x0069b154_team_id_is_the_current_and_original_team() {
+        let state = instance_state(&InstanceValues {
+            team: Some(4),
+            ..Default::default()
+        });
+        assert_eq!(state, [("team", 4)]);
+        assert!(state.iter().all(|(k, _)| *k != "team_original"));
+    }
+
+    /// 0x0069B179: an AILevel the instance lacks neither sets the level nor locks it.
+    #[test]
+    fn read_fields_0x0069b179_no_ai_level_leaves_it_unlocked() {
+        let (mut w, c) = listened();
+        let before = crate::ai_level(&w, c);
+        w.read_instance_reactions(c, &InstanceReactions::default());
+        assert_eq!(crate::ai_level(&w, c), before);
+        assert!(!w.get(c).unwrap().state.contains_key(crate::party::AI_LOCK));
     }
 
     /// The object's instance block with these EventListeners records, in the file's order.
