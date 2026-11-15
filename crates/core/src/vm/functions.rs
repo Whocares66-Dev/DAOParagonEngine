@@ -9504,6 +9504,123 @@ mod script_command_tests {
         }
     }
 
+    /// `ScriptCommand::GETEVENTTARGET` (0x00659030, command `GET_EVENT_TARGET`): the event's +0x28 as stored, an object.
+    mod get_event_target_0x00659030 {
+        use super::*;
+        use crate::ObjectType;
+        use crate::Value::Object as O;
+        use crate::script_commands::{
+            EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, GET_EVENT_TARGET, GET_EVENT_TYPE, HANDLE_EVENT,
+        };
+        use crate::test_support::call;
+
+        /// Event() leaves the target -1 (OBJECT_INVALID); one stored on the event comes back as it is, an id that is no
+        /// object too (StackPushObject of +0x28, 0x00659052, never looked up).
+        #[test]
+        fn get_event_target_answers_the_target_as_stored() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_TARGET, &[e]), [O(OBJECT_INVALID)]);
+            let mut stored = EventData::new(1);
+            stored.target = 0x12345;
+            let id = w.keep(EngineData::Event(stored));
+            let e = Value::Engine(Engine { kind: EVENT, id });
+            assert_eq!(call(&mut w, hero, GET_EVENT_TARGET, &[e]), [O(0x12345)]);
+        }
+
+        /// Delivery to a creature (DeliverEventScript 0x006985F0, here by HandleEvent) fills a target of -1 with the
+        /// receiver: GetEventTarget(GetCurrentEvent()) in its script answers the creature.
+        #[test]
+        fn get_event_target_in_a_delivered_script_is_the_receiver() {
+            let reader = Script::assemble(
+                "t_core",
+                vec![
+                    Op::Const(Value::Int(0)),
+                    Op::Action {
+                        command: GET_CURRENT_EVENT,
+                        args: 0,
+                    },
+                    Op::Action {
+                        command: GET_EVENT_TARGET,
+                        args: 1,
+                    },
+                    Op::Action {
+                        command: PRINT_OBJECT,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            );
+            let caller = Script::assemble(
+                "caller",
+                vec![
+                    Op::Const(Value::Resource(Arc::from("t_core"))),
+                    Op::Const(Value::Int(1001)),
+                    Op::Action {
+                        command: EVENT_COMMAND,
+                        args: 1,
+                    },
+                    Op::Action {
+                        command: HANDLE_EVENT,
+                        args: 2,
+                    },
+                    Op::Retn,
+                ],
+            );
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let creature = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let mut scripts = Table([("t_core".to_owned(), Arc::new(reader))].into_iter().collect());
+            let mut machine = Machine::default();
+            machine.caller = creature;
+            let mut functions = Functions::new(&mut w);
+            functions.scripts = Some(&mut scripts);
+            machine.run(&Arc::new(caller), &mut functions).unwrap();
+            assert_eq!(functions.log, [format!("{creature:x}")]);
+        }
+
+        /// A value that is not an event fails the pop, -639 (0x00659046): the script fails, no answer pushed.
+        #[test]
+        fn get_event_target_fails_on_a_non_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(O(hero)),
+                    Op::Action {
+                        command: GET_EVENT_TARGET,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
+        }
+
+        /// The event read is left as it was (only a popped copy is read and freed, 0x0065907B): it answers its target,
+        /// type and creator again afterwards.
+        #[test]
+        fn get_event_target_leaves_the_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let mut stored = EventData::new(9);
+            stored.target = 0x2222;
+            stored.creator = hero;
+            let id = w.keep(EngineData::Event(stored));
+            let e = Value::Engine(Engine { kind: EVENT, id });
+            let one = std::slice::from_ref(&e);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TARGET, one), [O(0x2222)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TARGET, one), [O(0x2222)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_TYPE, one), [I(9)]);
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, one), [O(hero)]);
+        }
+    }
+
     /// `ScriptCommand::SETEVENTTYPE` (0x006583F0, command `SET_EVENT_TYPE`): the event's +0x20 set to the popped integer
     /// on a copy, pushed back; the null event pushed back null, unwritten.
     mod set_event_type_0x006583f0 {
