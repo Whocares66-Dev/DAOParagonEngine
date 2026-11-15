@@ -7053,6 +7053,33 @@ mod tests {
         assert_eq!(approval_records(&w), [(f as i32, 35, None)]);
     }
 
+    /// The loop leaves at the first match (0x006359EC) and removes that record alone (0x00635A32): the other followers'
+    /// records keep their approvals, descriptions and order.
+    #[test]
+    fn for_script_set_follower_approval_enabled_0x00635960_touches_only_the_matching_record() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
+        for (o, approval, desc) in [(a, 10, 71), (b, 20, 72), (c, 30, 73)] {
+            for_script_set_follower_approval_enabled(&mut w, o, true);
+            call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(o), I(approval), I(0)]);
+            call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(o), I(desc)]);
+        }
+        for_script_set_follower_approval_enabled(&mut w, b, false);
+        assert_eq!(
+            approval_records(&w),
+            [(a as i32, 10, Some(71)), (c as i32, 30, Some(73))]
+        );
+        // Enabling one that has a record leaves the others too.
+        for_script_set_follower_approval_enabled(&mut w, c, true);
+        assert_eq!(
+            approval_records(&w),
+            [(a as i32, 10, Some(71)), (c as i32, 30, Some(73))]
+        );
+    }
+
     /// The follower's record gets the strref as its description (the LocString copied into +0x78, 0x0063134B..0x00631382).
     #[test]
     fn set_follower_approval_description_0x00631290_writes_the_records_description() {
