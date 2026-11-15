@@ -315,6 +315,9 @@ impl Default for Machine {
 /// 0x00A2F8C8): beyond it, or negative, the script fails (-649).
 const ARRAY_INDEX_MAX: i32 = 1024;
 
+/// The most cells `SaveStack` keeps of the globals, and of the locals: its `cmp 0x10000` (0x00A2FBCD, 0x00A2FBEB).
+const SAVED_CELLS_MAX: i32 = 0x10000;
+
 /// An array index as the exe's element instructions take it.
 fn array_index(index: i32) -> Result<usize, String> {
     if (0..=ARRAY_INDEX_MAX).contains(&index) {
@@ -366,6 +369,37 @@ impl Machine {
         let result = nested(&script.name, || self.execute(&script, saved.resume, host));
         self.run_loaded_script(entry_len, entry_bp, &result); // 0x00A321ED, RunScriptSituation's call
         result
+    }
+
+    /// `CVirtualMachineStack::SaveStack` (0x00A2FB90), as `StackPopCommand` (0x00A2FD10) calls it for `STORE_STATE`:
+    /// the cells a delayed action keeps, `bp` bytes of the globals below the base pointer and `sp` bytes of the top of
+    /// the stack, each counted in cells (`SAR 2`, 0x00A2FBA9). Both zero keeps the whole stack, the globals all below
+    /// the base pointer and the locals all above it (0x00A2FBC5). Each count is held to 0 through [`SAVED_CELLS_MAX`]
+    /// (0x00A2FBCD, 0x00A2FBEB) and the globals to those the base pointer has below it (0x00A2FBE5); the locals are
+    /// not held to the stack (the exe copies from before its cells), so more than it has fails the script here.
+    fn save_stack(&self, sp: i32, bp: i32) -> Result<(Vec<Value>, Vec<Value>), String> {
+        let size = i32::try_from(self.stack.len()).map_err(|_| "STORE_STATE's stack")?;
+        let base = i32::try_from(self.bp).map_err(|_| "STORE_STATE's base pointer")?;
+        if base > size {
+            return Err("STORE_STATE's base pointer past the stack".into());
+        }
+        let (mut locals, mut globals) = (sp >> 2, bp >> 2);
+        if locals == 0 && globals == 0 {
+            (globals, locals) = (base, size - base);
+        }
+        let globals = usize::try_from(globals.clamp(0, SAVED_CELLS_MAX))
+            .unwrap_or(0)
+            .min(self.bp);
+        let locals = usize::try_from(locals.clamp(0, SAVED_CELLS_MAX)).unwrap_or(0);
+        let l = self
+            .stack
+            .len()
+            .checked_sub(locals)
+            .ok_or("STORE_STATE's locals past the stack")?;
+        Ok((
+            self.stack[self.bp - globals..self.bp].to_vec(),
+            self.stack[l..].to_vec(),
+        ))
     }
 
     /// The frame the last `STORE_STATE` saved, for the command that takes it.
@@ -686,23 +720,13 @@ impl Machine {
                 self.bp = usize::try_from(bp).map_err(|_| format!("RESTOREBP to {bp}"))?;
             }
             Op::StoreState { resume, bp, sp } => {
-                let globals = usize::try_from(*bp / 4).map_err(|_| "STORE_STATE's globals")?;
-                let locals = usize::try_from(*sp / 4).map_err(|_| "STORE_STATE's locals")?;
-                let g = self
-                    .bp
-                    .checked_sub(globals)
-                    .ok_or("STORE_STATE's globals past the stack")?;
-                let l = self
-                    .stack
-                    .len()
-                    .checked_sub(locals)
-                    .ok_or("STORE_STATE's locals past the stack")?;
+                let (globals, locals) = self.save_stack(*sp, *bp)?;
                 let resume = Self::jump(script, instruction.offset, i32::from(*resume))?;
                 self.state = Some(SavedState {
                     script: script.clone(),
                     resume,
-                    globals: self.stack[g..self.bp].to_vec(),
-                    locals: self.stack[l..].to_vec(),
+                    globals,
+                    locals,
                 });
             }
             Op::Nop => {}
@@ -1400,6 +1424,131 @@ mod tests {
         assert_eq!(saved.globals, [Value::Int(9)]);
         machine.resume(saved, &mut host).unwrap();
         assert_eq!(host.printed, ["9"]);
+    }
+
+    /// The frame `STORE_STATE` saves (`SaveStack` 0x00A2FB90) after `setup`, with `resumed` as the action's code, and
+    /// the machine and host it was saved with.
+    fn stored(setup: Vec<Op>, bp: i32, sp: i32, resumed: Vec<Op>) -> (Machine, Recorder, SavedState) {
+        let skip: u32 = resumed.iter().map(Op::encoded_size).sum();
+        let mut ops = setup;
+        ops.push(Op::StoreState { resume: 0x10, bp, sp });
+        ops.push(Op::Jmp(6 + skip as i32 + 2));
+        ops.extend(resumed);
+        ops.push(Op::Retn);
+        ops.push(Op::Action {
+            command: PRINT_OBJECT,
+            args: 0,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("stored", ops));
+        let mut host = Recorder::default();
+        // Room for a stack past SAVED_CELLS_MAX on both sides of BP, one CONST a cell.
+        let mut machine = Machine {
+            budget: u64::MAX,
+            ..Machine::default()
+        };
+        machine.run(&script, &mut host).unwrap();
+        let saved = host.saved.pop().unwrap();
+        (machine, host, saved)
+    }
+
+    fn ints(values: &[i32]) -> Vec<Value> {
+        values.iter().map(|&v| Value::Int(v)).collect()
+    }
+
+    /// Two globals under a SAVEBP, a local above it: the stack is 1, 2, the saved BP 0, 3, and BP is 2.
+    fn two_globals_one_local() -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(2)),
+            Op::SaveBp,
+            Op::Const(Value::Int(3)),
+        ]
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_keeps_the_globals_below_the_base_pointer_in_order() {
+        let (_, _, saved) = stored(two_globals_one_local(), 8, 0, vec![]);
+        assert_eq!(saved.globals, ints(&[1, 2]));
+        assert!(saved.locals.is_empty());
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_keeps_the_top_cells_as_the_locals_in_order() {
+        let ops = vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(2)),
+            Op::Const(Value::Int(3)),
+        ];
+        let (_, _, saved) = stored(ops, 0, 8, vec![]);
+        assert!(saved.globals.is_empty());
+        assert_eq!(saved.locals, ints(&[2, 3]));
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_resumes_with_the_globals_under_the_base_pointer_and_the_locals_on_top() {
+        let print = || Op::Action {
+            command: PRINT_FLOAT,
+            args: 1,
+        };
+        let resumed = vec![
+            Op::CpTopBp { offset: -4, size: 4 },
+            print(),
+            Op::CpTopSp { offset: -4, size: 4 },
+            print(),
+        ];
+        let (mut machine, mut host, saved) = stored(two_globals_one_local(), 4, 4, resumed);
+        assert_eq!(saved.globals, ints(&[2]));
+        assert_eq!(saved.locals, ints(&[3]));
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["2", "3"]);
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_with_both_sizes_zero_keeps_the_whole_stack() {
+        let (_, _, saved) = stored(two_globals_one_local(), 0, 0, vec![]);
+        assert_eq!(saved.globals, ints(&[1, 2]));
+        assert_eq!(
+            saved.locals,
+            ints(&[0, 3]),
+            "the saved BP and the local, everything from BP up"
+        );
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_cuts_the_globals_to_those_below_the_base_pointer() {
+        let (_, _, saved) = stored(two_globals_one_local(), 16, 0, vec![]);
+        assert_eq!(saved.globals, ints(&[1, 2]));
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_keeps_nothing_for_a_negative_size() {
+        let (_, _, saved) = stored(two_globals_one_local(), -4, 4, vec![]);
+        assert!(saved.globals.is_empty());
+        assert_eq!(saved.locals, ints(&[3]));
+        let (_, _, saved) = stored(two_globals_one_local(), 4, -4, vec![]);
+        assert_eq!(saved.globals, ints(&[2]));
+        assert!(saved.locals.is_empty());
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_keeps_at_most_saved_cells_max_of_each() {
+        let cells = SAVED_CELLS_MAX + 1;
+        let mut ops: Vec<Op> = (0..cells).map(|i| Op::Const(Value::Int(i))).collect();
+        ops.push(Op::SaveBp);
+        ops.extend((0..cells).map(|i| Op::Const(Value::Int(-i))));
+        let (_, _, saved) = stored(ops, cells * 4, cells * 4, vec![]);
+        assert_eq!(saved.globals.len(), SAVED_CELLS_MAX as usize);
+        assert_eq!(saved.globals[0], Value::Int(1), "the cells nearest BP");
+        assert_eq!(saved.locals.len(), SAVED_CELLS_MAX as usize);
+        assert_eq!(saved.locals[0], Value::Int(-1), "the top cells");
+    }
+
+    #[test]
+    fn save_stack_0x00a2fb90_counts_a_size_in_whole_cells_rounding_down() {
+        let (_, _, saved) = stored(two_globals_one_local(), 7, 7, vec![]);
+        assert_eq!(saved.globals, ints(&[2]));
+        assert_eq!(saved.locals, ints(&[3]));
     }
 
     /// `ClientAIMaster::DiscardDelayedPayload` (0x00649990): a dropped delayed event of kind 1 with a payload has it
