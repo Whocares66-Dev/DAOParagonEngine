@@ -3856,15 +3856,50 @@ mod tests {
             assert_eq!(w.effect_events.last_id, last, "no effect id taken");
         }
 
-        /// FindVariable asks type 10 (0x00703238): an int local of the same name is not an effect.
+        /// The copy (`CGameEffect_copy` 0x00A65130 at 0x00703263) takes every field: id, type, duration type and length,
+        /// creator, ability, flags, animation and the int, float, object, string and engine lists.
+        #[test]
+        fn get_local_effect_0x00657670_copies_every_field() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let mut full = EffectData {
+                id: 11,
+                kind: 1002,
+                creator: c,
+                ability: 300,
+                duration_type: 2,
+                duration: 4.5,
+                flags: 6,
+                animation: 12,
+                ints: vec![1, 2],
+                floats: vec![0.5],
+                objects: vec![area],
+                strings: vec!["s".into()],
+                ..EffectData::default()
+            };
+            full.engine.ints = vec![0, 0, 8];
+            set_local(&mut w, c, "E", full.clone());
+            let v = get(&mut w, c, "E");
+            assert_eq!(read(&w, &v), full);
+        }
+
+        /// FindVariable asks type 10 (0x00703238): a local of the same name of another type is not an effect, so the new
+        /// type-0 effect is answered as for a missing name.
         #[test]
         fn get_local_effect_0x00657670_reads_effect_variables_alone() {
             let (mut w, area) = world();
             let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-            w.get_mut(c).unwrap().locals.ints.declare("E".into(), 9);
-            let v = get(&mut w, c, "E");
-            assert_eq!(read(&w, &v).kind, 0);
-            assert_eq!(read(&w, &v).creator, OBJECT_INVALID);
+            let l = &mut w.get_mut(c).unwrap().locals;
+            l.ints.declare("I".into(), 9);
+            l.floats.insert("F".to_owned(), 3.0);
+            l.strings.insert("S".to_owned(), "5".to_owned());
+            l.objects.insert("O".to_owned(), area);
+            for name in ["I", "F", "S", "O"] {
+                let v = get(&mut w, c, name);
+                assert_ne!(v, null_effect(), "{name}");
+                let e = read(&w, &v);
+                assert_eq!((e.kind, e.id, e.creator), (0, 0, OBJECT_INVALID), "{name}");
+            }
         }
 
         /// The pushed effect is a copy: a SetEffectInteger on it leaves the variable, which reads back as stored.
