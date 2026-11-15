@@ -26,9 +26,8 @@
 //! `SkinnedMesh::joints`), so the bodies were drawn in the camp and only the weapons (on the clone's own bones) at the
 //! stage; `reveal` puts each joint on the clone's bone at the same place in the tree.
 //!
-//! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) takes the rig's position (+0x70) less the orientation's x axis
-//! (`Quaternion::GetXAxis`, a unit vector: the camera's right), `PanCameraRightMessage` (0x007659E0) adds it, both through
-//! `CameraRig::SetPosition(.., 1.0, 3)`, whose curve 3 is the sine ease below.
+//! The pan: `HandleMessage_PanCameraLeftMessage` (0x00765990) and `PanCameraRightMessage` (0x007659E0) are core's
+//! (`panels::party`), on the picker's rig; `camera` places that rig and runs its blends.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::ui::gui::SharedTree;
@@ -46,9 +45,6 @@ const FOV: f32 = 30.0;
 const DISTANCE: f32 = 7.75;
 const DISTANCE_WIDE: f32 = 7.0;
 const WIDE: f32 = 1.6;
-/// The pan's length and time.
-const PAN: f32 = 1.0;
-const PAN_SECONDS: f32 = 1.0;
 
 /// A figure of the stage: the pool entry's creature.
 #[derive(Component)]
@@ -61,11 +57,8 @@ pub(crate) struct PickerStage {
     made: bool,
     /// The hero's clone: position and facing (the game's frame).
     hero: Option<(Vec3, Vec3)>,
-    /// The pan: along the camera's right, now and wanted; seconds since it began.
-    pan: f32,
-    pan_from: f32,
-    pan_to: f32,
-    pan_t: f32,
+    /// The picker's rig (core's `PickerView::rig`) is placed on the stage: once per opening.
+    placed: bool,
     /// The level root the stage's set was asked for under (the set is a child of it and goes with it).
     set_for: Option<Entity>,
     /// The stage area's colour grade: char_stage's row of areadata (by its AREA_ID), none where it has none.
@@ -212,10 +205,7 @@ fn clones(
             }
             stage.made = false;
             stage.hero = None;
-            stage.pan = 0.0;
-            stage.pan_from = 0.0;
-            stage.pan_to = 0.0;
-            stage.pan_t = PAN_SECONDS;
+            stage.placed = false;
         }
         return;
     }
@@ -927,31 +917,34 @@ fn camera(
     let Some((p, f)) = stage.hero.filter(|_| stage.made) else {
         return;
     };
-    // PanCameraLeft and PanCameraRight, the movie's messages, queued by gui_party.rs.
-    let pans: Vec<f32> = std::mem::take(&mut tree.0.lock().unwrap().picker.as_mut().unwrap().pans);
-    for by in pans {
-        stage.pan_from = stage.pan;
-        // The new target is the rig's position now (+0x70, which the blend writes each frame) one pan along, replacing
-        // the blend under way (0x007659B2, 0x00765A02).
-        stage.pan_to = stage.pan + by * PAN;
-        stage.pan_t = 0.0;
+    let mut t = tree.0.lock().unwrap();
+    let Some(picker) = t.picker.as_mut() else {
+        return;
+    };
+    // The picker's rig (core's `PickerView::rig`), which the movie's PanCameraLeft and PanCameraRight move (core's
+    // `handle_message_pan_camera_left_message` 0x00765990 and its right twin 0x007659E0): placed on the stage at once, once
+    // per opening, looking from the eye to the target.
+    let rig = &mut picker.rig;
+    if !stage.placed {
+        stage.placed = true;
+        let aspect = window.single().map_or(1.6, |w| w.width() / w.height().max(1.0));
+        let d = if aspect >= WIDE { DISTANCE_WIDE } else { DISTANCE };
+        let eye = p + f * d + Vec3::new(f.y, -f.x, 0.0) * -0.5 + Vec3::new(0.0, 0.0, 2.5);
+        let target = p + Vec3::new(0.0, 0.0, 0.75);
+        let look = (target - eye).core();
+        rig.set_position([eye.x, eye.y, eye.z, 0.0], 0.0, 0);
+        rig.set_orientation(
+            paragon_core::math::Quat::from_yaw_pitch_roll(look.to_angle(), look.elevation(), 0.0),
+            0.0,
+            true,
+        );
     }
-    // The pan, over a second, eased.
-    if stage.pan_t < PAN_SECONDS {
-        stage.pan_t = (stage.pan_t + time.delta_secs()).min(PAN_SECONDS);
-        // SetPosition's curve 3 (0x007659B9, 0x00765A09): UpdatePositionBlend gives 2 * (SineEase(0.5 + t / 2) - 0.5) over the
-        // table at 0x00AF16A8, (1 - cos(pi x)) / 2, which is sin(pi t / 2): fast first, stopping at the end.
-        let k = (std::f32::consts::FRAC_PI_2 * stage.pan_t / PAN_SECONDS).sin();
-        stage.pan = stage.pan_from + (stage.pan_to - stage.pan_from) * k;
-    }
-    let aspect = window.single().map_or(1.6, |w| w.width() / w.height().max(1.0));
-    let d = if aspect >= WIDE { DISTANCE_WIDE } else { DISTANCE };
-    let eye = p + f * d + Vec3::new(f.y, -f.x, 0.0) * -0.5 + Vec3::new(0.0, 0.0, 2.5);
-    let target = p + Vec3::new(0.0, 0.0, 0.75);
-    let look = target - eye;
-    let right = Vec3::new(look.y, -look.x, 0.0).normalize_or_zero();
-    let eye = eye + right * stage.pan + OFFSET;
-    let target = target + right * stage.pan + OFFSET;
+    // `CameraRig::Update`'s blends: a pan under way.
+    rig.update_blends(time.delta_secs());
+    let eye = Vec3::new(rig.place[0], rig.place[1], rig.place[2]);
+    let target = eye + rig.orientation.y_axis().glam();
+    let eye = eye + OFFSET;
+    let target = target + OFFSET;
     pose.set(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_at(crate::coords::to_bevy(target), Vec3::Y),
         FOV.to_radians(),

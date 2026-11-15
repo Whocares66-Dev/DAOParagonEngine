@@ -1,6 +1,7 @@
 //! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request. Moved from the
 //! app's ui/party.rs (#392); the open and close rules are [`crate::screens`].
 
+use crate::camera_rig::Rig;
 use crate::interface::tree::{Screen, Tree};
 use crate::{GameMode, World};
 
@@ -15,8 +16,45 @@ pub struct PickerView {
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
     /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-core's `picker_offered`).
     pub order: Vec<String>,
-    /// PanCameraLeft (-1) and PanCameraRight (1), queued for the stage's camera (gui_picker_stage.rs).
-    pub pans: Vec<f32>,
+    /// The stage's camera (the mode's rig, +0x58): placed by the stage (picker_stage.rs) and panned by the movie's
+    /// PanCameraLeft and PanCameraRight ([`handle_message_pan_camera_left_message`]).
+    pub rig: Rig,
+}
+
+/// The seconds a pan of the stage's camera takes: the `FLD1` at 0x007659B0 handed to `CameraRig::SetPosition`.
+pub const PICKER_PAN_SECONDS: f32 = 1.0;
+
+/// The ease kind of a pan of the stage's camera: the `PUSH 0x3` at 0x007659B9, `SetPosition`'s curve 3
+/// ([`crate::camera_rig::eased`]: fast first, stopping at the end).
+pub const PICKER_PAN_EASE: u32 = 3;
+
+/// `GameModePartyPicker::HandleMessage_PanCameraLeftMessage` (0x00765990): the rig's final place (+0x70) less its
+/// orientation's x axis (`Quaternion::GetXAxis` 0x004CBCE0 of +0x90, the camera's right, one metre for a unit quaternion) is
+/// where the camera goes, over [`PICKER_PAN_SECONDS`] by ease [`PICKER_PAN_EASE`] (`CameraRig::SetPosition` 0x006C45F0). The
+/// target is taken from the place now, so a pan under way is replaced by one from where it has come to. Always handled
+/// (`MOV AL, 0x1` at 0x007659D5).
+pub fn handle_message_pan_camera_left_message(rig: &mut Rig) -> bool {
+    let right = rig.orientation.x_axis();
+    let [x, y, z, w] = rig.place;
+    rig.set_position(
+        [x - right.x, y - right.y, z - right.z, w],
+        PICKER_PAN_SECONDS,
+        PICKER_PAN_EASE,
+    );
+    true
+}
+
+/// `GameModePartyPicker::HandleMessage_PanCameraRightMessage` (0x007659E0): the twin of
+/// [`handle_message_pan_camera_left_message`], the x axis added (`ADDPS` at 0x00765A17) instead of taken away.
+pub fn handle_message_pan_camera_right_message(rig: &mut Rig) -> bool {
+    let right = rig.orientation.x_axis();
+    let [x, y, z, w] = rig.place;
+    rig.set_position(
+        [x + right.x, y + right.y, z + right.z, w],
+        PICKER_PAN_SECONDS,
+        PICKER_PAN_EASE,
+    );
+    true
 }
 
 impl PickerView {
@@ -77,8 +115,8 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             t.gui_sounds
                 .extend(std::iter::repeat_n(crate::screens::PICKER_CLICK, clicks));
         }
-        "PanCameraLeft" | "PanCameraLeftMessage" => picker.pans.push(-1.0),
-        "PanCameraRight" | "PanCameraRightMessage" => picker.pans.push(1.0),
+        "PanCameraLeft" | "PanCameraLeftMessage" => return handle_message_pan_camera_left_message(&mut picker.rig),
+        "PanCameraRight" | "PanCameraRightMessage" => return handle_message_pan_camera_right_message(&mut picker.rig),
         "SelectPartyMemberUnderCursorMessage" => {
             if let Some((o, _, _)) = picker.over.clone()
                 && crate::screens::picker_toggle(world, &mut picker.chosen, status, o)
@@ -419,6 +457,149 @@ mod tests {
             &mut world,
             &mut log
         ));
+    }
+
+    use crate::camera_rig::{Data, POSITION_BLEND, POSITION_KEY};
+    use crate::math::Quat;
+
+    /// A rig standing at `place`, turned `orientation`, with a field of view of 30, nothing blending.
+    fn rig_at(place: [f32; 4], orientation: Quat) -> Rig {
+        let mut rig = Rig::default();
+        rig.set_position(place, 0.0, 0);
+        rig.set_orientation(orientation, 0.0, true);
+        rig.set_fov(30.0, 0.0, 0);
+        rig
+    }
+
+    fn run_out(rig: &mut Rig) {
+        for _ in 0..30 {
+            rig.update_blends(0.1);
+        }
+    }
+
+    fn pan_target(rig: &Rig) -> [f32; 4] {
+        match rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data) {
+            Some(Data::Position { target, .. }) => target,
+            other => panic!("no position blend: {other:?}"),
+        }
+    }
+
+    /// 0x007659AB-0x007659C7: the target is the final place (+0x70) less `GetXAxis` of the orientation (+0x90); unturned, that
+    /// is one metre down x, and the camera ends there.
+    #[test]
+    fn pan_left_0x00765990_goes_to_the_place_less_the_x_axis() {
+        let mut rig = rig_at([1.0, 2.0, 3.0, 0.0], Quat::IDENTITY);
+        handle_message_pan_camera_left_message(&mut rig);
+        assert_eq!(pan_target(&rig), [0.0, 2.0, 3.0, 0.0]);
+        run_out(&mut rig);
+        assert_eq!(rig.place, [0.0, 2.0, 3.0, 0.0]);
+    }
+
+    /// `SetPosition` (0x007659CF) with 1.0 seconds (`FLD1` 0x007659B0) and ease 3 (`PUSH 3` 0x007659B9): a blend, not a jump;
+    /// half way through its second the ease has covered more than half the way (2 (table(0.75) - 0.5), about 0.71), and it
+    /// ends on the target after the second.
+    #[test]
+    fn pan_left_0x00765990_blends_over_a_second_by_ease_3() {
+        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+        handle_message_pan_camera_left_message(&mut rig);
+        let Some(Data::Position {
+            duration, ease, start, ..
+        }) = rig.find_behaviour(POSITION_BLEND, POSITION_KEY).map(|b| b.data)
+        else {
+            panic!("no position blend")
+        };
+        assert_eq!((duration, ease, start), (PICKER_PAN_SECONDS, PICKER_PAN_EASE, [0.0; 4]));
+        assert_eq!(rig.place, [0.0; 4], "nothing moves before the rig updates");
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+        }
+        let travelled = -rig.place[0];
+        assert!(travelled > 0.65 && travelled < 0.76, "{travelled}");
+        assert!(rig.is_position_blending());
+        for _ in 0..6 {
+            rig.update_blends(0.1);
+        }
+        assert_eq!(rig.place, [-1.0, 0.0, 0.0, 0.0]);
+        assert!(!rig.is_position_blending());
+    }
+
+    /// The target is taken from the final place when the message comes: a second pan half way through the first goes one
+    /// metre on from where the camera has come to, and replaces the first blend (one position blend in the list).
+    #[test]
+    fn pan_left_0x00765990_during_a_pan_goes_on_from_where_the_camera_is() {
+        let mut rig = rig_at([0.0; 4], Quat::IDENTITY);
+        handle_message_pan_camera_left_message(&mut rig);
+        for _ in 0..5 {
+            rig.update_blends(0.1);
+        }
+        let midway = rig.place;
+        assert!(midway[0] > -1.0 && midway[0] < 0.0, "{midway:?}");
+        handle_message_pan_camera_left_message(&mut rig);
+        assert_eq!(pan_target(&rig), [midway[0] - 1.0, 0.0, 0.0, 0.0]);
+        let blends = rig.behaviours().iter().filter(|b| b.kind == POSITION_BLEND).count();
+        assert_eq!(blends, 1);
+        run_out(&mut rig);
+        assert_eq!(rig.place, [midway[0] - 1.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// The axis is the orientation's (`GetXAxis` 0x004CBCE0), not the world's: turned a quarter about z, the camera's right is
+    /// +y, so the left pan goes down y and leaves x.
+    #[test]
+    fn pan_left_0x00765990_follows_the_cameras_own_right() {
+        let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut rig = rig_at([5.0, 5.0, 1.0, 0.0], turned);
+        handle_message_pan_camera_left_message(&mut rig);
+        let right = turned.x_axis();
+        assert!((right.y - 1.0).abs() < 1e-6 && right.x.abs() < 1e-6, "{right:?}");
+        assert_eq!(pan_target(&rig), [5.0 - right.x, 5.0 - right.y, 1.0 - right.z, 0.0]);
+    }
+
+    /// Only the place is set (`SetPosition` alone, 0x007659CF): the orientation and the field of view stay through the pan.
+    #[test]
+    fn pan_left_0x00765990_moves_only_the_place() {
+        let turned = Quat::from_rotation_z(0.3);
+        let mut rig = rig_at([0.0; 4], turned);
+        let (orientation, fov) = (rig.orientation, rig.fov);
+        handle_message_pan_camera_left_message(&mut rig);
+        run_out(&mut rig);
+        assert_eq!((rig.orientation, rig.fov), (orientation, fov));
+        assert_ne!(rig.place, [0.0; 4]);
+    }
+
+    /// `MOV AL, 0x1` (0x007659D5): handled, whatever the rig; the movie's message reaches the picker's own rig.
+    #[test]
+    fn pan_left_0x00765990_is_always_handled_on_the_pickers_rig() {
+        assert!(handle_message_pan_camera_left_message(&mut Rig::default()));
+        let mut world = World::default();
+        let mut t = Tree {
+            picker: Some(PickerView {
+                rig: rig_at([2.0, 0.0, 0.0, 0.0], Quat::IDENTITY),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let mut log = Vec::new();
+        assert!(message(
+            "GameModeController.PanCameraLeftMessage",
+            &mut t,
+            &mut world,
+            &mut log
+        ));
+        assert_eq!(pan_target(&t.picker.as_ref().unwrap().rig), [1.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// The right twin (0x007659E0, `ADDPS` at 0x00765A17) adds the axis: the two pans go opposite ways, the same length and
+    /// time, so a right after a left that ran out brings the camera back.
+    #[test]
+    fn pan_left_0x00765990_and_its_right_twin_go_opposite_ways() {
+        let mut rig = rig_at([3.0, 4.0, 5.0, 0.0], Quat::IDENTITY);
+        handle_message_pan_camera_left_message(&mut rig);
+        assert_eq!(pan_target(&rig), [2.0, 4.0, 5.0, 0.0]);
+        run_out(&mut rig);
+        assert!(handle_message_pan_camera_right_message(&mut rig));
+        assert_eq!(pan_target(&rig), [3.0, 4.0, 5.0, 0.0]);
+        run_out(&mut rig);
+        assert_eq!(rig.place, [3.0, 4.0, 5.0, 0.0]);
     }
 
     /// What the frame has in force in the tests: the frame effects by name, and the colour curve, none for the default's.
