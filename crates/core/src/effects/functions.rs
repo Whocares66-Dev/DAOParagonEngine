@@ -443,6 +443,10 @@ impl Functions<'_> {
                 // module, or an object in no area, has none and the array is empty (`JZ` at 0x0067408B, 0x006740A7). The
                 // area's objects are walked in its list's order (+0x690 at 0x006740AD, `area_by_x`), its own holder (+0xCC
                 // at 0x00674135) last.
+                // Left: nType is popped only with more than 2 arguments (`JLE` at 0x00674044), else 0; the compiler
+                // pushes defaults too and `arity` takes 3 alone. A creator that is no game object is called through
+                // unchecked (0x0067406C), a crash; here the array is empty. The -0x27F and -0x27E of a failed pop or
+                // push (0x0067401D, 0x00674184): `?` here, `Machine::push` cannot fail.
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let kind = m.pop_int()?;
