@@ -959,6 +959,98 @@ mod tests {
 
     const GUID: &str = "7F0D8B7B630644D3BB8DC50023550AB7";
 
+    /// `ScriptBackend::ForScript_GetPlotGUID` (0x0075CB30): the plot manager's map walked in GUID order, each plot's field 3
+    /// (its resref) compared exactly with the argument, the first match's GUID answered.
+    mod for_script_get_plot_guid {
+        use super::*;
+        use std::collections::BTreeMap;
+
+        /// A plot manager's map over these (GUID, resref) plots, found as `PlotManager::FindPlot` finds them.
+        struct Manager(BTreeMap<String, Arc<PlotData>>);
+
+        impl Manager {
+            fn of(plots: &[(&str, &str)]) -> Self {
+                Manager(
+                    plots
+                        .iter()
+                        .map(|&(guid, resref)| {
+                            let plot = PlotData {
+                                guid: guid.into(),
+                                resref: resref.into(),
+                                ..PlotData::default()
+                            };
+                            (guid.to_owned(), Arc::new(plot))
+                        })
+                        .collect(),
+                )
+            }
+        }
+
+        impl Data for Manager {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                find_plot(&self.0, plot).cloned()
+            }
+        }
+
+        /// The GUID ForScript_GetPlotGUID answers for `resref` over `manager`.
+        fn guid_of(manager: &Manager, resref: &str) -> Option<String> {
+            let mut world = World::default();
+            let mut f = Functions::new(&mut world);
+            f.data = Some(manager);
+            f.for_script_get_plot_guid(resref)
+        }
+
+        /// 0x0075CC2A then 0x0075CCAF/0x0075CCC5: the plot whose resref is the argument answers true with its GUID.
+        #[test]
+        fn a_plots_resref_answers_its_guid() {
+            let manager = Manager::of(&[("AAAA", "plt_one"), ("BBBB", "plt_two")]);
+            assert_eq!(guid_of(&manager, "plt_two").as_deref(), Some("BBBB"));
+            assert_eq!(guid_of(&manager, "plt_one").as_deref(), Some("AAAA"));
+        }
+
+        /// `std::operator==` (0x004C0DE0, at 0x0075CC2A) is exact: the resref in another case finds nothing.
+        #[test]
+        fn the_resref_is_compared_case_and_all() {
+            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            assert_eq!(guid_of(&manager, "PLT_ONE"), None);
+            assert_eq!(guid_of(&manager, "Plt_One"), None);
+        }
+
+        /// Only field 3 is compared (0x0075CBF4 `PUSH 0x3`), never the map's key: a plot's GUID finds nothing.
+        #[test]
+        fn a_guid_is_not_a_resref() {
+            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            assert_eq!(guid_of(&manager, "AAAA"), None);
+        }
+
+        /// 0x0075CB61 (no plots) and 0x0075CC7C (none matched): false.
+        #[test]
+        fn no_such_plot_or_no_plots_answers_none() {
+            assert_eq!(guid_of(&Manager::of(&[]), "plt_one"), None);
+            let manager = Manager::of(&[("AAAA", "plt_one")]);
+            assert_eq!(guid_of(&manager, "plt_on"), None);
+            assert_eq!(guid_of(&manager, "plt_one.plo"), None);
+            assert_eq!(guid_of(&manager, ""), None);
+        }
+
+        /// The walk is the map's (keyed by GUID, 0x0075CC68 to the next node) and returns at the first match: of two plots of
+        /// one resref, the lower GUID's.
+        #[test]
+        fn the_first_plot_in_guid_order_wins() {
+            let manager = Manager::of(&[("CCCC", "plt_same"), ("BBBB", "plt_same"), ("DDDD", "plt_other")]);
+            assert_eq!(guid_of(&manager, "plt_same").as_deref(), Some("BBBB"));
+        }
+    }
+
     /// `PlotManager::Load` (0x0075E300): the save's stored words back by GUID, then each codex plot's set stored flags
     /// replayed into its entry.
     mod plot_manager_load {
