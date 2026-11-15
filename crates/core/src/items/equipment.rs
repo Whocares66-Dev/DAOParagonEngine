@@ -568,7 +568,13 @@ impl Functions<'_> {
     /// the item), or what is in that slot of the live (active) set is irremovable, or the item is two-handed and the off
     /// hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item (`CanUseItem`, 0x006AE8B0, always asked,
     /// 0x006AF6D3), or a heavy one-hander is for the off hand of a member of the party pool without the ability 3036
-    /// (0xBDC) among its talents (`HasAbility(3036, 1)`, 0x006AF733); else `EQUIP_OK` (1). Where no tables are at hand (a world driven without any), any slot takes the item.
+    /// (0xBDC) among its talents (`HasAbility(3036, 1)`, 0x006AF733, [`Self::has_heavy_off_hand_talent`]); else
+    /// `EQUIP_OK` (1). Where no tables are at hand (a world driven without any), any slot takes the item.
+    ///
+    /// Not ported, there being nothing to port: the party is always there to ask (`GetParty` 0x006A2CC0 is null only
+    /// with no game or party at all, 0x006AF6FC); `HasAbility` is called outside the pool too and its answer dropped
+    /// (0x006AF738), a read with no effect; and the reason the exe writes through a pointer (0x006AF75C) is the value
+    /// returned here, its bool being `== EQUIP_OK`.
     pub(crate) fn can_equip_item_in_slot(&mut self, creature: u32, item: u32, slot: i32) -> u8 {
         if slot == SLOT_INVALID {
             return EQUIP_NO;
