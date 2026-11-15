@@ -684,6 +684,71 @@ mod tests {
         assert_eq!(w.interface.portraits_to_render, [leliana]);
     }
 
+    /// 0x007661ED: a chosen entry (state 1) deselected is available (2), and the call answers it changed.
+    #[test]
+    fn deselect_entry_0x007661b0_makes_a_chosen_entry_available() {
+        let (mut w, _, [_, morrigan, _, _, _]) = scene();
+        let (mut chosen, locked) = picker_start(&w);
+        assert_eq!(picker_state(&w, &chosen, &locked, morrigan), 1);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert_eq!(picker_state(&w, &chosen, &locked, morrigan), 2);
+    }
+
+    /// 0x0076626D: the entry's slot becomes free and the others keep their entries.
+    #[test]
+    fn deselect_entry_0x007661b0_frees_the_slot_and_moves_no_other() {
+        let (mut w, hero, [alistair, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert_eq!(chosen, [hero, alistair, morrigan, leliana]);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert_eq!(chosen, [hero, alistair, PICKER_FREE, leliana]);
+    }
+
+    /// 0x00766284: the count drops by one, so with four chosen a deselect makes room and the next chosen takes the freed slot.
+    #[test]
+    fn deselect_entry_0x007661b0_makes_room_for_the_next_selection_in_its_slot() {
+        let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert!(
+            !picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, sten),
+            "four chosen"
+        );
+        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, sten));
+        assert_eq!(chosen, [hero, alistair, sten, leliana]);
+        assert!(!chosen.contains(&morrigan));
+    }
+
+    /// The JNZ at 0x007661D2: a slot with no chosen entry (freed, or past the chosen) is left alone.
+    #[test]
+    fn deselect_entry_0x007661b0_leaves_a_slot_with_no_chosen_entry_alone() {
+        let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
+        assert_eq!(chosen, [hero, alistair]);
+        assert!(!picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 2));
+        assert!(!picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 3));
+        assert_eq!(chosen, [hero, alistair]);
+        assert!(!chosen.contains(&morrigan));
+    }
+
+    /// DeselectEntry calls no `UpdatePortrait` (SelectEntry's, at 0x0076608A, has no twin here): a deselect, by the click or by
+    /// a slot's unselect, renders no portrait, away from camp too.
+    #[test]
+    fn deselect_entry_0x007661b0_renders_no_portrait() {
+        let (mut w, _, [alistair, morrigan, leliana, _, _]) = scene();
+        assert!(!crate::party::in_camp(&w));
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        w.interface.portraits_to_render.clear();
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert!(picker_unselect_slot(&mut w, &mut chosen, PP_GUI_STATUS_USE, 3));
+        assert!(w.interface.portraits_to_render.is_empty());
+        assert!(!chosen.contains(&leliana) && chosen.contains(&alistair));
+    }
+
     #[test]
     fn accept_drops_then_adds_in_slot_order_then_closes() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
