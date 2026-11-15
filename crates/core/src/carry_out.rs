@@ -2524,7 +2524,9 @@ mod tests {
     }
 
     /// 0x007A3F75, 0x007A40B7-0x007A40C9: a creature that is not the controlled one, sent to a target in another area, is added
-    /// to that area at the spot through slot 0xF8 with the spot alone: its orientation is left as it was. The jump answers 1.
+    /// to that area at the spot through slot 0xF8 with the spot alone: its orientation is left as it was. That SetLocation
+    /// takes the creature out of its area first (`CCCreature::RemoveFromArea` 0x006B6E60), whose hard `ClearAllCommands`
+    /// (CALL 0x006B6EB6) ends the jump under way as cleared (-2), before the sub-action's own 1 (0x007A40CB).
     #[test]
     fn jump_to_object_0x007a3c80_a_target_in_another_area_moves_the_creature_there() {
         let at = Vec3::new(3.0, -2.0, 0.0);
@@ -2535,7 +2537,7 @@ mod tests {
         o.orientation = Vec3::new(0.0, -1.0, 0.0);
         let before = w.get(c).unwrap().orientation;
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, crate::CLEARED)]);
         let o = w.get(c).unwrap();
         assert_eq!((o.area, o.position), (elsewhere, at));
         assert_eq!(o.orientation, before, "no orientation is set");
