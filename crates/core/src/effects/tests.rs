@@ -3933,6 +3933,34 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     assert_eq!(world.applied_visuals, started);
 }
 
+/// `EffectsManager::IsVisualUnstarted` (0x0079F330): an effect with no visual (+0x74 -1, 0x0079F33B) is not held back, so an
+/// INSTANT one is dropped at its holder's first age; a permanent one beside it stays.
+#[test]
+fn is_visual_unstarted_0x0079f330_an_instant_effect_without_a_visual_is_dropped_at_its_first_age() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = vec![
+        held(1014, DURATION_INSTANT, 0, c, 1),
+        held(1014, DURATION_PERMANENT, 0, c, 2),
+    ];
+    expire(&mut world);
+    let ids: Vec<i32> = world.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [2]);
+}
+
+/// `EffectsManager::IsVisualUnstarted` (0x0079F330): a visual made (its row in engine int 2) whose handle the manager no
+/// longer finds (Find answers 0, 0x0079F34C) answers false: the INSTANT effect is not held back and goes at that age.
+#[test]
+fn is_visual_unstarted_0x0079f330_a_visual_not_found_does_not_hold_the_effect_back() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut e = held(1014, DURATION_INSTANT, 0, c, 1);
+    e.engine.ints = vec![0, 0, 3006];
+    world.get_mut(c).unwrap().effects = vec![e];
+    expire(&mut world);
+    assert!(world.get(c).unwrap().effects.is_empty());
+}
+
 /// A creature holding a temporary effect of 4 s (ability 7) applied at time 0: its end on the world clock, as the apply sets
 /// it (`now + duration`, apply.rs).
 fn timed_holder(world: &mut World) -> u32 {
