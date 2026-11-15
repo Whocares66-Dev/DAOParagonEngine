@@ -22,8 +22,17 @@ pub const RESTRICTION: i32 = 3;
 const EVENT_RESTRICTION: i32 = 70;
 /// The state `SetCanUseItem` writes (creature +0xC70).
 const CAN_USE_ITEM: &str = "can_use_item";
-/// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`, `globals` row 18 (`CCItem::IgnoresRequirements` 0x00755E50; 10000 in the shipped table).
-pub const IGNORE_REQUIREMENTS: i32 = 10_000;
+/// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`'s row of `globals` (`PUSH 0x12` at 0x00755E60; 10000 in the shipped table).
+const IGNORE_REQUIREMENTS_ROW: i32 = 18;
+/// globals.gda's `Value` column, by the hash `CRules::GetGlobalFloat` is given (`PUSH 0x3FC13DE1` at 0x00755E5B).
+const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
+
+/// `CCItem::IgnoresRequirements` (0x00755E50): whether the item's properties (+0x680) hold the global
+/// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`, 0x00755E6C).
+pub fn ignores_requirements(d: Option<&dyn Data>, properties: &[i32]) -> bool {
+    let property = crate::global_float(d, IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
+    properties.contains(&property)
+}
 /// `equipmentlayout`, GDA table 161 (`CCCreature::LoadEquipmentLayout` 0x006A3EB0).
 const EQUIPMENT_LAYOUT: i32 = 161;
 /// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults` 0x00752ECC
@@ -227,7 +236,7 @@ impl Functions<'_> {
         let Some(d) = self.data else {
             return true;
         };
-        if !properties.contains(&IGNORE_REQUIREMENTS) {
+        if !ignores_requirements(Some(d), &properties) {
             let in_pool = crate::party::in_pool(self.world, creature);
             for index in 0..requirement_count(d, base) {
                 let has_magic = self
@@ -338,7 +347,7 @@ pub fn get_item_requirements(
             .map_or(0.0, |a| a.1)
     };
     let mut out = String::new();
-    if !item.properties.contains(&IGNORE_REQUIREMENTS) {
+    if !ignores_requirements(Some(d), &item.properties) {
         let names = d.m2da_rows(PROPERTIES, "").is_some(); // GdaStore::FindTable(0x62), 0x0071569E
         let requires = d.string(REQUIRES).unwrap_or_default();
         for index in 0..requirement_count(d, item.base_item) {
@@ -907,6 +916,7 @@ mod tests {
         strings: std::collections::HashMap<(i32, &'static str, i32), String>,
         hashed_ints: std::collections::HashMap<(i32, u32, i32), i32>,
         hashed_strings: std::collections::HashMap<(i32, u32, i32), String>,
+        hashed_floats: std::collections::HashMap<(i32, u32, i32), f32>,
         rows: std::collections::HashMap<i32, Vec<i32>>,
         talk: std::collections::HashMap<i32, String>,
     }
@@ -941,6 +951,10 @@ mod tests {
             self.hashed_strings.get(&(table, column_hash as u32, row)).cloned()
         }
 
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            self.hashed_floats.get(&(table, column_hash as u32, row)).copied()
+        }
+
         fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
             self.rows.get(&table).map(|r| r.len() as i32)
         }
@@ -954,11 +968,107 @@ mod tests {
         }
     }
 
+    /// The property [`sheets`] makes the one that ignores requirements.
+    const IGNORES: i32 = 10_000;
+
+    /// globals.gda's `Value` cell of row 18, which `CCItem::IgnoresRequirements` (0x00755E50) reads.
+    fn set_ignore_global(s: &mut Sheets, value: f32) {
+        s.hashed_floats.insert(
+            (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN as u32, IGNORE_REQUIREMENTS_ROW),
+            value,
+        );
+    }
+
+    /// Only globals.gda's ignore-requirements cell, holding the value given.
+    fn global(value: f32) -> Sheets {
+        let mut s = Sheets::default();
+        set_ignore_global(&mut s, value);
+        s
+    }
+
+    /// 0x00755E95: an item whose properties hold the global's id ignores requirements, wherever it stands among them.
+    #[test]
+    fn ignores_requirements_0x00755e50_an_item_holding_the_global_property_ignores_them() {
+        let d = global(10_000.0);
+        assert!(ignores_requirements(Some(&d), &[10_000]));
+        assert!(ignores_requirements(Some(&d), &[6000, 10_000]));
+        assert!(ignores_requirements(Some(&d), &[10_000, 6000]));
+    }
+
+    /// 0x00755E95: an item without that id among its properties, or with none, does not ignore requirements.
+    #[test]
+    fn ignores_requirements_0x00755e50_an_item_without_the_property_does_not() {
+        let d = global(10_000.0);
+        assert!(!ignores_requirements(Some(&d), &[6000]));
+        assert!(!ignores_requirements(Some(&d), &[]));
+        assert!(!ignores_requirements(Some(&d), &[9999, 10_001]));
+    }
+
+    /// 0x00755E60, 0x00755E5B: the id is read from globals.gda's row 18 of the `Value` column, not fixed; another value
+    /// there makes another property the one, and 10000 counts for nothing then.
+    #[test]
+    fn ignores_requirements_0x00755e50_reads_the_id_from_the_global_table() {
+        let d = global(7.0);
+        assert!(ignores_requirements(Some(&d), &[7]));
+        assert!(!ignores_requirements(Some(&d), &[10_000]));
+    }
+
+    /// 0x00755E60: only row 18 of the `Value` column of the global table is read; the cell at another row, another
+    /// column or another table is not.
+    #[test]
+    fn ignores_requirements_0x00755e50_reads_row_18_of_the_value_column_alone() {
+        for key in [
+            (
+                crate::TABLE_GLOBAL,
+                GLOBAL_VALUE_COLUMN as u32,
+                IGNORE_REQUIREMENTS_ROW + 1,
+            ),
+            (
+                crate::TABLE_GLOBAL,
+                GLOBAL_VALUE_COLUMN as u32 + 1,
+                IGNORE_REQUIREMENTS_ROW,
+            ),
+            (
+                crate::TABLE_GLOBAL + 1,
+                GLOBAL_VALUE_COLUMN as u32,
+                IGNORE_REQUIREMENTS_ROW,
+            ),
+        ] {
+            let mut d = Sheets::default();
+            d.hashed_floats.insert(key, 10_000.0);
+            assert!(!ignores_requirements(Some(&d), &[10_000]), "{key:?}");
+            assert!(ignores_requirements(Some(&d), &[0]), "{key:?}");
+        }
+    }
+
+    /// 0x00755E6C (`_ftol2_sse`): the float cell is truncated toward zero before the comparison.
+    #[test]
+    fn ignores_requirements_0x00755e50_truncates_the_cell() {
+        let d = global(10_000.7);
+        assert!(ignores_requirements(Some(&d), &[10_000]));
+        assert!(!ignores_requirements(Some(&d), &[10_001]));
+        let d = global(-2.7);
+        assert!(ignores_requirements(Some(&d), &[-2]));
+        assert!(!ignores_requirements(Some(&d), &[-3]));
+    }
+
+    /// 0x00755E53: with no such cell, or no tables at all, the id is the default 0.0, truncated to 0.
+    #[test]
+    fn ignores_requirements_0x00755e50_without_the_cell_the_id_is_zero() {
+        let d = Sheets::default();
+        assert!(ignores_requirements(Some(&d), &[0]));
+        assert!(!ignores_requirements(Some(&d), &[10_000]));
+        assert!(ignores_requirements(None, &[5, 0]));
+        assert!(!ignores_requirements(None, &[10_000]));
+    }
+
     /// Base item 2 asks 12.9 strength (property 1) and 10 dexterity (property 2); `properties` names strength (string
     /// 100) and magic (101), dexterity only by its label; restriction 500 is named (string 200), 501 only labelled, 502 is
-    /// of another type; `equipmentlayout` gives every creature slots 0xFF and the tag "dog" 0x100 alone.
+    /// of another type; `equipmentlayout` gives every creature slots 0xFF and the tag "dog" 0x100 alone; globals.gda's
+    /// ignore-requirements cell holds [`IGNORES`].
     fn sheets() -> Sheets {
         let mut s = Sheets::default();
+        set_ignore_global(&mut s, IGNORES as f32);
         s.ints.insert((BITM_BASE, "ReqProp1", 2), 1);
         s.ints.insert((BITM_BASE, "ReqProp2", 2), 2);
         s.floats.insert((BITM_BASE, "ReqProp1Val", 2), 12.9);
@@ -1139,13 +1249,26 @@ mod tests {
     #[test]
     fn get_item_requirements_0x00715440_ignoring_requirements_keeps_restrictions_and_the_slot_test() {
         let d = sheets();
-        let sword = item(2, vec![IGNORE_REQUIREMENTS, 500], 0x10);
+        let sword = item(2, vec![IGNORES, 500], 0x10);
         assert_eq!(answer(&d, &sword, None), "1;Mages only;");
         let dog = member("dog", &[]);
         assert_eq!(
             answer(&d, &sword, Some((&dog, true))),
             format!("1;Mages only;{CANNOT_EQUIP_ON_CREATURE}")
         );
+    }
+
+    /// 0x007155E7 (`IgnoresRequirements` 0x00755E50): the property that skips the requirements is the one globals.gda
+    /// names; with another id there, the item's 10000 lists them all.
+    #[test]
+    fn get_item_requirements_0x00715440_the_ignoring_property_is_the_globals() {
+        let mut d = sheets();
+        set_ignore_global(&mut d, 7.0);
+        assert_eq!(
+            answer(&d, &item(2, vec![IGNORES], 0), None),
+            "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);"
+        );
+        assert_eq!(answer(&d, &item(2, vec![7], 0), None), "");
     }
 
     /// 0x00715BB7..0x00715BE2: a creature with none of the item's equippable slots gets "0;CANNOT_EQUIP_ON_CREATURE;" last;
@@ -1300,19 +1423,32 @@ mod tests {
     fn can_use_item_0x006ae8b0_ignoring_requirements_skips_only_the_requirements() {
         let mut d = strength_sheets();
         let (mut world, hero, item) = hero_with_strength(11.0);
-        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS];
+        item_data(&mut world, item).props.properties = vec![IGNORES];
         assert!(can_use(&mut world, &d, &mut Compiled::default(), hero, item));
         // A restriction that refuses still refuses.
         d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
         d.strings
             .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
-        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS, 500];
+        item_data(&mut world, item).props.properties = vec![IGNORES, 500];
         let mut refuses = Compiled::default().with("cond_500", set_can_use(hero, 0));
         assert!(!can_use(&mut world, &d, &mut refuses, hero, item));
         // A slot the creature lacks still refuses.
         d.ints.insert((BITM_BASE, "EquippableSlots", 3), 0x200);
-        item_data(&mut world, item).props.properties = vec![IGNORE_REQUIREMENTS];
+        item_data(&mut world, item).props.properties = vec![IGNORES];
         assert!(!can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+    }
+
+    /// 0x006AE95C (`IgnoresRequirements` 0x00755E50): the property that skips the requirements is the one globals.gda
+    /// names; with another id there, the item's 10000 skips nothing and the unmet requirement fails.
+    #[test]
+    fn can_use_item_0x006ae8b0_the_ignoring_property_is_the_globals() {
+        let mut d = strength_sheets();
+        set_ignore_global(&mut d, 7.0);
+        let (mut world, hero, item) = hero_with_strength(11.0);
+        item_data(&mut world, item).props.properties = vec![IGNORES];
+        assert!(!can_use(&mut world, &d, &mut Compiled::default(), hero, item));
+        item_data(&mut world, item).props.properties = vec![7];
+        assert!(can_use(&mut world, &d, &mut Compiled::default(), hero, item));
     }
 
     /// 0x006AEA16, 0x006AEB4C: a restriction fails only on a 0 its script leaves; 1 and 2 pass.

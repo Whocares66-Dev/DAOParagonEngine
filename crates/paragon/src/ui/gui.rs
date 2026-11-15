@@ -2518,15 +2518,16 @@ impl Host for Hook {
                 ExternalValue::Number(f64::from(gender))
             }
             // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item (0x00713F65), else no
-            // answer; the id is core's `gui_external_id`, truncated.
+            // answer; the id is core's `gui_external_id`, truncated. The answer is core's `ignores_requirements` (0x00755E50).
             "IgnoreItemRequirements" => {
                 let [ExternalValue::Number(id)] = args else {
                     return ExternalValue::Undefined;
                 };
                 let tree = self.tree.lock().unwrap();
+                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
                 tree.item(paragon_core::gui_external_id(*id))
                     .map_or(ExternalValue::Undefined, |item| {
-                        ExternalValue::Bool(crate::ui::requirements::ignore_item_requirements(item))
+                        ExternalValue::Bool(paragon_core::ignores_requirements(Some(&data), &item.properties))
                     })
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's

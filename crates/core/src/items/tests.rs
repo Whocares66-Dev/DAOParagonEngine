@@ -294,6 +294,11 @@ impl Data for Tables {
             .count();
         (count > 0).then_some(count as i32)
     }
+    /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds 10000,
+    /// which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
+    fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+        ((table, column_hash, row) == (crate::TABLE_GLOBAL, 0x3FC1_3DE1, 18)).then_some(10_000.0)
+    }
     fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
         self.items.get(resref).cloned()
     }
@@ -1196,7 +1201,7 @@ fn a_pool_members_template_armour_asking_too_much_is_worn_only_if_it_ignores_req
     data.items.insert(
         "plate_free".into(),
         ItemTemplate {
-            properties: vec![(crate::items::can_use::IGNORE_REQUIREMENTS, 0)],
+            properties: vec![(10_000, 0)],
             ..plate
         },
     );

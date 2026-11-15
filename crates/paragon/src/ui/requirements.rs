@@ -12,12 +12,7 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use daolib_sys::Index;
-use paragon_core::gui_tree::{ItemView, Tree};
-
-/// `IgnoreItemRequirements` (0x00713F00): the item carries the property (0x00755E50).
-pub fn ignore_item_requirements(item: &ItemView) -> bool {
-    item.properties.contains(&paragon_core::IGNORE_REQUIREMENTS)
-}
+use paragon_core::gui_tree::Tree;
 
 /// `GetItemRequirements`' answer ([`paragon_core::get_item_requirements`], 0x00715440) for the tree's item and the creature
 /// the id names (`GetCreatureById` 0x005D58C0, at 0x007155CB) among those the screens show: a party member, or the
@@ -100,21 +95,5 @@ pub(crate) fn ask_item_property_conditions(
             .unwrap()
             .item_conditions
             .insert((creature, item, property), ok);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 0x00755E50: the one property.
-    #[test]
-    fn an_item_with_the_property_ignores_requirements() {
-        let item = |properties| ItemView {
-            properties,
-            ..ItemView::default()
-        };
-        assert!(ignore_item_requirements(&item(vec![6000, 10_000])));
-        assert!(!ignore_item_requirements(&item(vec![6000])));
     }
 }
