@@ -1181,7 +1181,12 @@ impl Functions<'_> {
             SHOW_POPUP => {
                 // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
                 // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
-                // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`).
+                // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`). The box's buttons are
+                // `panels::popup::show_popup_buttons`, built as the host shows it. A cell of another kind fails the
+                // command (-639, the jumps to 0x0066385F); the flag is any non-zero (`SETNZ` at 0x00663921).
+                // Left: the flag and the default popped only for 4 and 5 arguments (0x0066389A, 0x006638B7: the
+                // compiler pushes all five); the popups table (207, `FindTable` at 0x006638EC) null at 0x006638F5,
+                // which no install lacks; and the GUI system's null test (0x00663A56): it is there while a script runs.
                 let message = m.pop_int()?;
                 let kind = m.pop_int()?;
                 let owner = m.pop_object()?;

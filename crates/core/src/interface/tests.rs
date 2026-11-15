@@ -6977,8 +6977,18 @@ fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
                 command: SHOW_POPUP,
                 args: 5,
             },
+            Op::Retn,
         ],
     )
+}
+
+/// 0x00663A78: the command returns 0 with no push, so a box shown leaves the script's stack as it was.
+#[test]
+fn showpopup_0x00663810_pushes_nothing_when_it_shows_a_box() {
+    let mut world = World::default();
+    let stack = show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
+    assert!(stack.is_empty(), "{stack:?}");
+    assert_eq!(world.interface.popups.len(), 1);
 }
 
 /// An object cell.

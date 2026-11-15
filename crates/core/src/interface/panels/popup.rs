@@ -155,6 +155,11 @@ pub const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "B
 /// `label` of its column of the row ([`BUTTON_COLUMNS`], the table's slot +0x28 at 0x00663952..0x006639D0), and button
 /// `i` (1 to 4) sends `GUIPopupLayer.ScriptDialogResult <row> <i> <owner>` (the format at 0xB07FD8, its arguments pushed
 /// at 0x00663A0B..0x00663A10), the owner's id written by `%d`, so OBJECT_INVALID is -1.
+///
+/// Left: the callbacks are written only when all four cell reads succeed (`AND BL, AL` at 0x0066397C, 0x006639A7 and
+/// 0x006639D2, `JZ` at 0x006639E7), and a read that fails leaves the id of the read before it in the out value (zeroed
+/// once, at 0x0066394E). A read fails only for a row popups.gda lacks, whose box has no label and so no button to send
+/// a callback (`set_popup_data` counts the labels); the rows scripts ask for are the table's.
 pub fn show_popup_buttons(
     kind: i32,
     owner: u32,
@@ -622,6 +627,30 @@ mod tests {
         let (labels, _) = show_popup_buttons(2, 5, |column| format!("<{column}>"));
         assert_eq!(labels, BUTTON_COLUMNS.map(|c| format!("<{c}>")));
         assert_eq!(BUTTON_COLUMNS, ["Button1", "Button2", "Button3", "Button4"]);
+    }
+
+    /// The box as the layer takes it (`SetPopupData` 0x00709280): a row with two labels has two buttons, though all four
+    /// callbacks are written (the loop at 0x00663A03 runs four times whatever the labels).
+    #[test]
+    fn show_popup_0x00663810_a_row_with_two_labels_gives_the_layer_two_buttons() {
+        let (labels, callbacks) = show_popup_buttons(1, 5, |column| match column {
+            "Button1" => "Yes".to_owned(),
+            "Button2" => "No".to_owned(),
+            _ => String::new(),
+        });
+        let data = PopupData {
+            labels,
+            callbacks,
+            ..PopupData::default()
+        };
+        let mut written = std::collections::HashMap::new();
+        set_popup_data(&mut written, &data);
+        assert_eq!(written["GUIPopupLayer.NumButtons"], "2");
+        assert_eq!(written["GUIPopupLayer.Label1"], "No");
+        assert_eq!(
+            written["GUIPopupLayer.Callback3"],
+            format!("{SCRIPT_DIALOG_RESULT} 1 4 5")
+        );
     }
 
     /// 0x00663A03..0x00663A37: button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>`, the owner by `%d`, so
