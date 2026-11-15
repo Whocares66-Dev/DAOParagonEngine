@@ -1622,6 +1622,98 @@ mod tests {
         assert!(stored(0x53, &[(event, 0)]).unwrap().is_empty());
     }
 
+    /// An array of `tag` given `writes` as `stored` does, then element `index` read: the array and the cell pushed.
+    fn read(tag: u8, writes: &[(Value, i32)], index: i32) -> Result<(Vec<Value>, Value), Error> {
+        let mut ops = vec![Op::RsAdd(Kind::Array(tag))];
+        for (value, at) in writes {
+            ops.extend([
+                Op::Const(value.clone()),
+                Op::Const(Value::Int(*at)),
+                Op::CpSpToAl { offset: -12, size: 4 },
+                Op::MovSp(-4),
+            ]);
+        }
+        ops.extend([
+            Op::Const(Value::Int(index)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("read", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Recorder::default())?;
+        match machine.stack() {
+            [Value::Array(t, elements), cell] if *t == tag => Ok((elements.clone(), cell.clone())),
+            other => panic!("the array and the cell read, not {other:?}"),
+        }
+    }
+
+    /// ReadArrayElement (0x00A2F840): an index above 0x400 answers 0 (0x00A2F8D5 to 0x00A2FB04) and the run fails; a
+    /// negative one is the same, taken unsigned.
+    #[test]
+    fn read_array_element_fails_an_index_above_0x400() {
+        assert!(read(0x40, &[], ARRAY_INDEX_MAX + 1).is_err());
+        assert!(read(0x40, &[(Value::Int(7), 0)], -1).is_err());
+    }
+
+    /// ReadArrayElement (0x00A2F840): 0x400 passes the `JA` at 0x00A2F8D5: the element there, or the zero past the end.
+    #[test]
+    fn read_array_element_reads_index_0x400() {
+        let (_, cell) = read(0x40, &[(Value::Int(7), ARRAY_INDEX_MAX)], ARRAY_INDEX_MAX).unwrap();
+        assert_eq!(cell, Value::Int(7));
+        let (_, cell) = read(0x40, &[], ARRAY_INDEX_MAX).unwrap();
+        assert_eq!(cell, Value::Int(0));
+    }
+
+    /// ReadArrayElement (0x00A2F840): an index inside the array pushes a copy of the element, of each element type
+    /// (0x00A2F924, 0x00A2F94E, 0x00A2F9D7, 0x00A2F978, 0x00A2FA5A, 0x00A2FAF1), and leaves the array as it was.
+    #[test]
+    fn read_array_element_pushes_a_copy_of_the_element() {
+        use crate::vm::value::Engine;
+        let cases = [
+            (0x40, Value::Int(7)),
+            (0x41, Value::Float(1.5)),
+            (0x42, Value::String(Arc::from("s"))),
+            (0x43, Value::Object(9)),
+            (0x44, Value::Resource(Arc::from("r.dlg"))),
+            (0x53, Value::Engine(Engine { kind: 0x13, id: 5 })),
+        ];
+        for (tag, value) in cases {
+            let (elements, cell) = read(tag, &[(Value::clone(&value), 0)], 0).unwrap();
+            assert_eq!(cell, value, "array {tag:#x}");
+            assert_eq!(elements, [value], "array {tag:#x} unchanged");
+        }
+    }
+
+    /// ReadArrayElement (0x00A2F840): past the end the cell keeps the zero SetCellType (0x00A2D090) gave it: 0, 0.0,
+    /// OBJECT_INVALID (0x00A2D0EC), "" for a string or resource (0x00A2FA09, 0x00A2FA9C), a null structure (0x00A2FAFC).
+    #[test]
+    fn read_array_element_past_the_end_is_the_types_zero() {
+        use crate::vm::value::Engine;
+        let cases = [
+            (0x40, Value::Int(0)),
+            (0x41, Value::Float(0.0)),
+            (0x42, Value::String(Arc::from(""))),
+            (0x43, Value::Object(OBJECT_INVALID)),
+            (0x44, Value::Resource(Arc::from(""))),
+            (0x53, Value::Engine(Engine { kind: 0x13, id: 0 })),
+        ];
+        for (tag, zero) in cases {
+            let (elements, cell) = read(tag, &[], 3).unwrap();
+            assert_eq!(cell, zero, "array {tag:#x}");
+            assert!(elements.is_empty(), "array {tag:#x} not grown by a read");
+        }
+    }
+
+    /// ReadArrayElement (0x00A2F840) after WriteArrayElement (0x00A2EC20): a gap the write left is inside the array
+    /// (0x00A2F969), so it reads as the write's 0 fill: an object's is id 0, not the OBJECT_INVALID past the end.
+    #[test]
+    fn read_array_element_reads_a_gap_as_the_writes_zero() {
+        let (_, cell) = read(0x43, &[(Value::Object(9), 2)], 1).unwrap();
+        assert_eq!(cell, Value::Object(0));
+        let (_, cell) = read(0x43, &[(Value::Object(9), 2)], 3).unwrap();
+        assert_eq!(cell, Value::Object(OBJECT_INVALID));
+    }
+
     #[test]
     fn an_index_past_1024_fails_the_script() {
         // int[] a; print(a[1025]): past the exe's cap, the script fails (-649); a[1024] is a
