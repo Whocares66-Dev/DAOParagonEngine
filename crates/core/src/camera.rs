@@ -627,7 +627,7 @@ pub struct Camera {
 /// - `CameraControllerBase::ReadInput` (0x007EDC60, at 0x007EE460) clears them on a latched orbit drag or while the controller's
 ///   slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag equal to 1) holds; `PlayerSteering::UpdateDirection` (0x00763CD0) on
 ///   any key direction.
-/// - The countdown runs in the orbit's update, by the frame's seconds; once it passes below 0 the trail is on.
+/// - The countdown runs in the orbit's update, by each substep's seconds; once it passes below 0 the trail is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trail {
     pub following: bool,
@@ -660,8 +660,8 @@ impl Trail {
         }
     }
 
-    /// The orbit's update of the countdown (0x006C2F2E..0x006C2FAB): a countdown not negative runs down by `dt`, and passing
-    /// below 0 turns the trail on. Whether the camera trails this frame.
+    /// The orbit's update of the countdown in one substep of `dt` (0x006C2F46..0x006C2F76): a countdown not negative runs
+    /// down by `dt`, and passing below 0 turns the trail on. Whether the camera trails in this substep.
     pub fn step(&mut self, dt: f32) -> bool {
         if self.wait >= 0.0 {
             self.wait -= dt;
@@ -881,7 +881,9 @@ impl Camera {
     }
 
     /// `CameraRig::GetOrbitRadius` (0x006C2360, the orbit's mode 0 at 0x006C2F3D): the far and close radii blended by the
-    /// scene's zoom s (+0x24), (1 - s) far + s close.
+    /// scene's zoom s (+0x24), (1 - s) far + s close. The orbit's mode 1 (the pitch lock, 0x006C2EB5..0x006C2F33) blends the
+    /// same two: its far radius is the rig's +0x4C, which `SetOrbit` (0x006C30D0) and `StartOrbit` (0x006C4790) write with
+    /// the record's +0x30.
     pub fn get_orbit_radius(&self) -> f32 {
         let s = self.scene();
         (1.0 - s) * FAR_RADIUS + CLOSE_RADIUS * s
@@ -935,8 +937,13 @@ impl Camera {
         let turned = lag(&mut self.yaw_speed, -rate_x, dt);
         self.turned = turned;
         self.yaw += turned;
-        let tilted = lag(&mut self.pitch_speed, -rate_y, dt);
-        self.pitch = (self.pitch + tilted).clamp(degrees_to_radians(PITCH_MIN), degrees_to_radians(PITCH_MAX));
+        // `CameraRig::UpdateOrbit` (0x006C2C20, 0x006C2D0C..0x006C2D63): the pitch moves by its lagged speed and is held to
+        // the rig's range (+0xC to +8) in each substep, not once over the frame's whole tilt.
+        let (low, high) = (degrees_to_radians(PITCH_MIN), degrees_to_radians(PITCH_MAX));
+        for h in substeps(dt.min(MANAGER_STEP)) {
+            self.pitch_speed += (ORBIT_GAIN * -rate_y - ORBIT_DAMP * self.pitch_speed) * h;
+            self.pitch = (self.pitch + self.pitch_speed * h).clamp(low, high);
+        }
     }
 
     /// The orbit's vertical mickeys this frame (`CameraControllerBase::ReadInput` 0x007EDC60, 0x007EDF6D-0x007EDFEA): input
@@ -1105,6 +1112,15 @@ impl Camera {
     /// way the yaw is stored over +0x1C (0x006C2FEF). The centre is the same in every substep, so the frame's yaw is the
     /// trail's ([`trail_yaw`]) when the trail is on from the first substep. Once the trail comes on in a later substep, the
     /// place it swings about is one the rigid substeps already put at the stored yaw, so the frame keeps the stored yaw.
+    /// The function's other parts are where the frame already has them: the lag and the pitch's range in
+    /// [`Camera::orbit_frame`], the zoom's ease in [`ease_zoom`], the radius in [`Camera::get_orbit_radius`] and mode 1's
+    /// pitch in [`Camera::update_pitch`].
+    /// Not ported: the answer (AL = 0 at 0x006C2FF2, `CameraRig::Update` 0x006C4C60 removing a record only on true); the
+    /// kept spherical parts +0x18, +0x20 and +0x28 (0x006C2D9D, 0x006C2FE5, 0x006C2FF8), which reach the place only through
+    /// the y lane of mode 1's blend (0x006C2EC7), overwritten by the yaw before `FromSpherical` (0x006C2F95, 0x006C2FA7);
+    /// `atan2`'s wrap of the trail's yaw into (-pi, pi] (0x006C2F88), the yaw being used only through its sine and
+    /// cosine; and the zoom's snap by the rig's byte +0x3D (0x006C2E0C), which this function alone clears and no function
+    /// read of the rig sets.
     pub fn update_orbit(&mut self, pivot: Vec3, radius: f32, dt: f32) -> Vec3 {
         let turned = std::mem::take(&mut self.turned);
         let mut trails = None;
@@ -2176,6 +2192,109 @@ mod tests {
         let raw = cam.update_orbit(pivot, 7.0, 1.0 / 60.0);
         assert_eq!(raw, pivot + from_spherical(7.0, 0.4, 1.1));
         assert_eq!(cam.orbit_place, Some(raw));
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2C8A..0x006C2CE9, 0x006C2D86): in each substep the yaw's speed becomes
+    /// v + (60 rate - 20 v) h and the yaw turns by v h; the rate is the input's negated (+0x44). At 0.02 s the substeps are
+    /// 0.015 and 0.005.
+    #[test]
+    fn update_orbit_0x006c2c20_lags_the_turn_in_each_substep() {
+        let mut cam = Camera {
+            yaw: 0.5,
+            yaw_speed: 0.25,
+            ..Camera::default()
+        };
+        cam.orbit_frame(-2.0, 0.0, 0.02);
+        let (mut v, mut turn) = (0.25_f32, 0.0_f32);
+        for h in [0.015_f32, 0.005] {
+            v += (60.0 * 2.0 - 20.0 * v) * h;
+            turn += v * h;
+        }
+        assert!((cam.yaw_speed - v).abs() < 1e-5, "{} {v}", cam.yaw_speed);
+        assert!((cam.yaw - (0.5 + turn)).abs() < 1e-6, "{} {turn}", cam.yaw);
+        assert!((cam.turned - turn).abs() < 1e-6);
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2D0C..0x006C2D63): the pitch is held to the rig's range in each substep. A pitch at
+    /// the top whose speed still carries it up in the first substep and turns back in the next comes down from the top by
+    /// the later substeps' moves alone: the first substep's move past the limit is lost, not summed with them.
+    #[test]
+    fn update_orbit_0x006c2c20_clamps_the_pitch_in_each_substep() {
+        let top = degrees_to_radians(PITCH_MAX);
+        let mut cam = Camera {
+            pitch: top,
+            pitch_speed: 2.0,
+            ..Camera::default()
+        };
+        // The tilt's rate 1 reaches the rig as -1 (+0x48).
+        cam.orbit_frame(0.0, 1.0, 0.04);
+        let (mut v, mut pitch, mut summed) = (2.0_f32, top, 0.0_f32);
+        for h in substeps(0.04) {
+            v += (60.0 * -1.0 - 20.0 * v) * h;
+            pitch = (pitch + v * h).min(top);
+            summed += v * h;
+        }
+        assert!((cam.pitch - pitch).abs() < 1e-6, "{} {pitch}", cam.pitch);
+        assert!((cam.pitch_speed - v).abs() < 1e-5);
+        // The first substep goes up 0.0075, the rest come down further than that in all.
+        assert!(pitch < top - 0.005 && pitch < top + summed - 0.005, "{pitch} {summed}");
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2DB5..0x006C2E9A): the scene's zoom within 1e-6 of the goal becomes the goal with the
+    /// speed 0; else the speed grows by 20 x the gap a second (0x00C038D4) to at most 2 (0x00C038D0) and the zoom moves by
+    /// min(speed h, gap) toward the goal, either way. The gap is the scene's, half of the setting's scale.
+    #[test]
+    fn update_orbit_0x006c2c20_eases_the_scene_zoom_to_its_goal() {
+        let (mut zoom, mut speed) = (0.5_f32, 1.5_f32);
+        ease_zoom(&mut zoom, &mut speed, 0.5 + 1e-6, 0.01);
+        assert_eq!((zoom, speed), (0.5 + 1e-6, 0.0));
+        // One substep of 0.01 s, the gap 1 in the scene's scale: the speed 0.2, the move 0.002 of it, down.
+        let (mut zoom, mut speed) = (1.0_f32, 0.0_f32);
+        ease_zoom(&mut zoom, &mut speed, -1.0, 0.01);
+        assert!(
+            (speed - 0.2).abs() < 1e-6 && (zoom - (1.0 - 0.004)).abs() < 1e-6,
+            "{zoom} {speed}"
+        );
+        // The speed stops at the top speed.
+        let (mut zoom, mut speed) = (1.0_f32, 1.95_f32);
+        ease_zoom(&mut zoom, &mut speed, -1.0, 0.01);
+        assert_eq!(speed, 2.0);
+        assert!((zoom - (1.0 - 0.04)).abs() < 1e-6, "{zoom}");
+        // A move never passes the goal.
+        let (mut zoom, mut speed) = (0.0_f32, 2.0_f32);
+        ease_zoom(&mut zoom, &mut speed, 0.01, 0.01);
+        assert!((zoom - 0.01).abs() < 1e-6, "{zoom}");
+    }
+
+    /// `CameraRig::UpdateOrbit` (0x006C2F46..0x006C2F50): a countdown under 0 does not run, and the trail is as its byte
+    /// says; a countdown of exactly 0 does run and turns the trail on.
+    #[test]
+    fn update_orbit_0x006c2c20_a_negative_countdown_does_not_run() {
+        let mut cam = Camera::default();
+        cam.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert_eq!(cam.trail, Trail::default());
+        let mut zero = Camera::default();
+        zero.trail.wait = 0.0;
+        zero.update_orbit(Vec3::ZERO, 3.0, 0.02);
+        assert!(zero.trail.following && zero.trail.wait < 0.0);
+    }
+
+    /// `CameraRig::UpdateOrbit` with the frame's lag before it (0x006C2D86, 0x006C2FAB): with the trail off, the orbit's
+    /// place is at the stored yaw plus the frame's turn and at the lagged pitch.
+    #[test]
+    fn update_orbit_0x006c2c20_the_rigid_place_is_at_the_lagged_yaw_and_pitch() {
+        let mut cam = Camera {
+            yaw: 0.4,
+            pitch: 1.1,
+            ..Camera::default()
+        };
+        cam.orbit_frame(-1.0, -0.5, 0.02);
+        let (yaw, pitch) = (cam.yaw, cam.pitch);
+        assert!(yaw > 0.4 && pitch > 1.1);
+        let pivot = Vec3::new(1.0, 2.0, 1.8);
+        let raw = cam.update_orbit(pivot, 7.0, 0.02);
+        assert_eq!(raw, pivot + from_spherical(7.0, yaw, pitch));
+        assert_eq!((cam.yaw, cam.turned), (yaw, 0.0));
     }
 
     /// A switch of control in the close view between creatures of different heights (`BeginFocusEase` 0x007707D0): the
