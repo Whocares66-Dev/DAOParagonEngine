@@ -1624,6 +1624,82 @@ fn is_dead_and_get_health_agree() {
     assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
 }
 
+/// GetHealth (0x0065A1E0) pops its one object (0x0065A1EB) and pushes one int (0x0065A229): the stack holds the
+/// answer alone.
+#[test]
+fn get_health_pops_its_object_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let stack = call(&mut w, c, GET_HEALTH, &[O(c)]);
+    assert_eq!(stack.len(), 1);
+    assert!(matches!(stack[0], Value::Int(_)));
+}
+
+/// GetHealth (0x0065A1E0): an id naming no object keeps the handler's -1 (`OR ESI, 0xffffffff` at 0x0065A208,
+/// GetObjectById's null at 0x0065A212).
+#[test]
+fn get_health_of_no_object_is_minus_one() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(OBJECT_INVALID)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c + 1000)]), [I(-1)]);
+}
+
+/// GetHealth (0x0065A1E0): a creature's slot +0x120 (0x0065A21E) answers its health's current truncated toward
+/// zero; with none stored, the properties' default 1.
+#[test]
+fn get_health_of_a_creature_is_its_current_truncated() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(1)]);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, BASE), 50.0);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 7.9);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(7)]);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.4);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(0)]);
+}
+
+/// GetHealth (0x0065A1E0): the slot +0x120 of each other kind: a placeable its health (+0x66C, 0 unset, not its
+/// maximum), a waypoint 1, an item or a trigger the plain object's -1.
+#[test]
+fn get_health_of_other_kinds_is_their_slot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
+    w.get_mut(p).unwrap().state.insert("health", 30);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(30)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(wp)]), [I(1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(item)]), [I(-1)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(trigger)]), [I(-1)]);
+}
+
+/// GetHealth (0x0065A1E0): a failed object pop answers -0x27F (0x0065A1F4) before anything is pushed: the script
+/// aborts with an error.
+#[test]
+fn get_health_with_no_object_to_pop_aborts() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(5)),
+        Op::Action {
+            command: GET_HEALTH,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+}
+
 /// IsDead 0x0065A3A0 of a creature: its current health truncated to an int at or below 0
 /// (0x00695300's SETLE on slot +0x120); 0.4 is dead, a negative health too, 12 is alive.
 #[test]
