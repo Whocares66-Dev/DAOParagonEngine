@@ -3334,6 +3334,45 @@ mod tests {
         assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
     }
 
+    /// `CreatureProperties::ResetToDefaultsFromTemplate` (0x00795E20, the template and context dropped, into 0x00795C10):
+    /// a creature made from a template holds each own property at its default before anything sets it, max(Min, 0) within
+    /// Max, a depletable's current the same.
+    #[test]
+    fn reset_to_defaults_from_template_0x00795e20_starts_each_property_at_its_default() {
+        let mut w = World {
+            property_rows: Some(Arc::new(reset_rows())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
+        assert_eq!(property(&w, c, RESET_MIN_BELOW_ZERO, BASE), 0.0);
+        assert_eq!(property(&w, c, RESET_MAX_BELOW_MIN, BASE), 10.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 1.0);
+        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
+        assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
+    }
+
+    /// `CreatureProperties::ResetToDefaultsFromTemplate` (0x00795E20): a creature made from a template has no modifier, so
+    /// each total is its default base (with no engine link here).
+    #[test]
+    fn reset_to_defaults_from_template_0x00795e20_leaves_no_modifier() {
+        let mut w = World {
+            property_rows: Some(Arc::new(reset_rows())),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        for (p, total) in [
+            (RESET_MIN_ABOVE_ZERO, 5.0),
+            (RESET_MIN_BELOW_ZERO, 0.0),
+            (crate::combat::HEALTH, 1.0),
+            (RESET_DEPLETABLE, 50.0),
+        ] {
+            assert_eq!(property(&w, c, p, MODIFIER), 0.0);
+            assert_eq!(property_total(&w, c, p), total);
+        }
+    }
+
     /// `CreatureProperties::ResetToDefaults` (0x00795C10): an attribute's SetCurrent stores nothing, so its current still
     /// reads `CreatureProperty::GetCurrent`'s -1 (0x00795940).
     #[test]
