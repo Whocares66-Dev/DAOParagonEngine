@@ -147,7 +147,6 @@ pub use combat::attack::{
 };
 pub use combat::deathblow::{DeathblowHost, DeathblowStarted, deathblow_bind, deathblow_start};
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown, get_corpse_limit};
-pub use combat::gui_ability_record_exists;
 pub use combat::melee_ring::{
     RingAnchor, RingWalls, Rings, Stall, creatures_in_ring, in_melee_reach, melee_place, melee_ring_spot, on_place,
     place_covered_by_circle, point_in_triangle, refresh_melee_ring as refresh_melee_rings, ring_facing, ring_fits,
@@ -173,6 +172,7 @@ pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
 pub use combat::{ability_open, hostile_to, hostile_to_group, prereq_root, read_int, read_unsigned, set_conjuring};
+pub use combat::{gui_ability_record_exists, gui_ability_record_use_type};
 pub use commands::animation::{AnimationStep, Blend, PlayRows, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{

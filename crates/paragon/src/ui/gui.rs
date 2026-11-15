@@ -1636,6 +1636,11 @@ fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slo
             columns.insert(column, n);
         }
     }
+    // `AbilityTemplate` is the slot's GUI record (`GuiAbilityRecords::Find` 0x0062C730), whose UseType is held to 1 to 4.
+    let data = crate::scripting::install_data::InstallData::new(install, None);
+    if let Some(use_type) = paragon_core::gui_ability_record_use_type(&data, ability) {
+        columns.insert("UseType", use_type as f32);
+    }
     Slot {
         ability,
         name: number("NameStrRef")

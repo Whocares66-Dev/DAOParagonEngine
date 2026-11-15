@@ -784,6 +784,113 @@ fn is_ability_available_0x0071bef0_does_not_ask_whether_the_ability_is_held() {
     assert!(!available_4(2.0, &[9, 4], 12.0));
 }
 
+/// Fixture: abi_base rows (ID, UseType, GUIType, PrereqAbility, PrereqLevel), AbilityType 2 and every other column 0. guitypes
+/// (table 0x6F) has a row for GUIType 20 with CombatTraining 1 and for 5 with CombatTraining 0, and none for any other.
+struct RecordRows;
+
+const RECORD_ROWS: &[(i32, i32, i32, i32, i32)] = &[
+    (1, 1, 20, 0, 0),
+    (2, 2, 20, 0, 0),
+    (3, 3, 20, 0, 0),
+    (4, 4, 20, 0, 0),
+    (5, 0, 20, 0, 0),
+    (6, -1, 20, 0, 0),
+    (7, 5, 20, 0, 0),
+    (8, 3, 5, 0, 0),
+    (9, 3, 7, 0, 0),
+    (10, 2, 20, 0, 0),
+    (11, 2, 20, 10, 6),
+];
+
+impl crate::world::game::Data for RecordRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table == 0x6F {
+            return match (column, row) {
+                ("CombatTraining", 20) => Some(1),
+                ("CombatTraining", 5) => Some(0),
+                _ => None,
+            };
+        }
+        if table != 1 {
+            return None;
+        }
+        let &(_, use_type, gui, prereq, level) = RECORD_ROWS.iter().find(|r| r.0 == row)?;
+        Some(match column {
+            "AbilityType" => 2,
+            "UseType" => use_type,
+            "GUIType" => gui,
+            "PrereqAbility" => prereq,
+            "PrereqLevel" => level,
+            _ => 0,
+        })
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): an ability with no abi_base row has no record, since the first read
+/// (AbilityType, 0x0062C84B) fails and the `JZ` at 0x0062C852 returns null.
+#[test]
+fn gui_ability_records_find_0x0062c730_no_row_no_record() {
+    assert!(!gui_ability_record_exists(&RecordRows, 99));
+    assert_eq!(gui_ability_record_use_type(&RecordRows, 99), None);
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): a row whose GUIType has no guitypes row has no record. `CRules::GetBool(0x6f,
+/// GUIType, CombatTraining)` fails at 0x0062CA43 and the `JZ` at 0x0062CA4A returns null.
+#[test]
+fn gui_ability_records_find_0x0062c730_gui_type_without_a_guitypes_row_no_record() {
+    assert!(!gui_ability_record_exists(&RecordRows, 9));
+    assert_eq!(gui_ability_record_use_type(&RecordRows, 9), None);
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): a row whose GUIType has a guitypes row has a record (0x0062CCC4). Only the
+/// GetBool's success counts, not CombatTraining's value: 0 makes a record as 1 does.
+#[test]
+fn gui_ability_records_find_0x0062c730_any_combat_training_makes_a_record() {
+    assert!(gui_ability_record_exists(&RecordRows, 3), "CombatTraining 1");
+    assert!(gui_ability_record_exists(&RecordRows, 8), "CombatTraining 0");
+    assert_eq!(gui_ability_record_use_type(&RecordRows, 8), Some(3));
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): a UseType of 1 to 4 is kept as the row has it (the store at 0x0062CC1F, the
+/// `JBE` at 0x0062CC2B past the second).
+#[test]
+fn gui_ability_records_find_0x0062c730_keeps_a_use_type_of_one_to_four() {
+    for (ability, use_type) in [(1, 1), (2, 2), (3, 3), (4, 4)] {
+        assert_eq!(gui_ability_record_use_type(&RecordRows, ability), Some(use_type));
+    }
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): a UseType outside 1 to 4 becomes 1. UseType-1 is compared unsigned with 3
+/// (0x0062CC25..0x0062CC2B), so 0 and -1 wrap above it, and 1 (EBX) is stored again at 0x0062CC35.
+#[test]
+fn gui_ability_records_find_0x0062c730_holds_another_use_type_to_one() {
+    for ability in [5, 6, 7] {
+        assert_eq!(
+            gui_ability_record_use_type(&RecordRows, ability),
+            Some(USE_TYPE_KEPT_IN_PLACE),
+            "ability {ability}"
+        );
+    }
+    assert_eq!(USE_TYPE_KEPT_IN_PLACE, 1);
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730): the record's +0x168 PrereqAbility (0x0062CB12) and +0x178 PrereqLevel
+/// (0x0062CB28) are the row's cells, as its readers see them: `FindPrereqRoot` (0x0062CD20) follows 11's PrereqAbility to
+/// 10, and `IsAbilityAvailable` (0x0071BEF0) holds 11 to its PrereqLevel of 6.
+#[test]
+fn gui_ability_records_find_0x0062c730_record_fields_are_the_rows() {
+    assert_eq!(prereq_root(&RecordRows, 11, 20), 10);
+    let has = |id: i32| id == 10;
+    assert!(ability_open(&RecordRows, 6.0, has, |_| 0.0, 11));
+    assert!(!ability_open(&RecordRows, 5.0, has, |_| 0.0, 11));
+}
+
 /// An ability `Find` (0x0062C730) has no record for is answered itself, whatever the steps (0x0062CD30).
 #[test]
 fn prereq_root_of_an_ability_without_a_record_is_itself() {

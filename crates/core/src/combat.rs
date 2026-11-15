@@ -1008,6 +1008,30 @@ pub fn gui_ability_record_exists(d: &dyn crate::world::game::Data, ability: i32)
         .is_some_and(|gui| d.m2da_int(GUI_TYPES_TABLE, "CombatTraining", gui, "").is_some())
 }
 
+/// The UseType a found record keeps (+0x78) for an ability, as `GuiAbilityRecords::Find` (0x0062C730) makes it: the abi_base
+/// row's (hash 0xACEFC4C2, read at 0x0062C86A and stored at 0x0062CC1F), then 1 in its place where that is outside 1 to 4
+/// (`ADD EAX, -0x1; CMP EAX, 0x3; JBE` at 0x0062CC25..0x0062CC2B, the second store at 0x0062CC35). None where `Find` finds
+/// no record ([`gui_ability_record_exists`]). What reads the record's UseType reads this one: `GetAbilityAttributes`
+/// (0x00714570, the record's +0x78) and the quickbar's `AbilityTemplate.UseType`.
+pub fn gui_ability_record_use_type(d: &dyn crate::world::game::Data, ability: i32) -> Option<i32> {
+    if !gui_ability_record_exists(d, ability) {
+        return None;
+    }
+    let use_type = d.m2da_int(1, "UseType", ability, "").unwrap_or(USE_TYPE_KEPT_IN_PLACE);
+    Some(if RECORD_USE_TYPES.contains(&use_type) {
+        use_type
+    } else {
+        USE_TYPE_KEPT_IN_PLACE
+    })
+}
+
+/// The UseTypes a GUI ability record keeps as its row gives them (`ADD EAX, -0x1; CMP EAX, 0x3; JBE` at 0x0062CC25, in
+/// `GuiAbilityRecords::Find`).
+const RECORD_USE_TYPES: std::ops::RangeInclusive<i32> = 1..=4;
+
+/// The UseType a GUI ability record keeps in place of one outside [`RECORD_USE_TYPES`] (`PUSH EBX`, EBX 1, at 0x0062CC32).
+const USE_TYPE_KEPT_IN_PLACE: i32 = 1;
+
 /// guitypes, the table (0x6F) whose CombatTraining `GuiAbilityRecords::Find` reads for an ability's GUIType (`PUSH 0x6f` before
 /// its `CRules::GetBool`, 0x0062C730).
 const GUI_TYPES_TABLE: i32 = 0x6F;

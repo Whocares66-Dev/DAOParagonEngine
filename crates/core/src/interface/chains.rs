@@ -259,7 +259,9 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
     );
     for (at, row, column) in walked {
         let r = &rows[at];
-        let use_type = int("UseType", r.id);
+        // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed only
+        // rows with a record.
+        let use_type = crate::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0);
         let icon = d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default();
         out.push(ChainEntry {
             id: r.id,
@@ -378,6 +380,27 @@ mod tests {
         assert_eq!(tree(&d, TALENTS), [5]);
         assert_eq!(tree(&d, SPELLS), [20]);
         assert_eq!(tree(&d, SKILLS), [30]);
+    }
+
+    /// `GetAbilityAttributes` (0x00714570) reads an entry's UseType from its record's +0x78, which `GuiAbilityRecords::Find`
+    /// (0x0062C730) sets to 1 when the row's is outside 1 to 4 (0x0062CC25..0x0062CC35). A row's 3 stays 3; its 7 and -2
+    /// become 1.
+    #[test]
+    fn ability_chains_entry_use_type_is_the_records() {
+        let d = Abi(&[
+            (5, 1, Some(3), Some(TRAINED), 0),
+            (6, 1, Some(7), Some(TRAINED), 0),
+            (7, 1, Some(-2), Some(TRAINED), 0),
+        ]);
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&d);
+        let listed: Vec<(i32, i32)> = ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
+            .into_iter()
+            .map(|e| (e.id, e.use_type))
+            .collect();
+        assert_eq!(listed, [(5, 3), (6, 1), (7, 1)]);
     }
 
     /// `JLE` at 0x0062E178: an ID of 0 or below is in no list.
