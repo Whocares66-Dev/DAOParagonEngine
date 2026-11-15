@@ -6649,6 +6649,78 @@ mod tests {
         assert_eq!(ai_level(&w, c), 1);
     }
 
+    /// `CCCreature::SetModelLodLevel` (0x0069F180) hands the band to `CCObject::SetModelLodLevel` (CALL 0x00695E00 at
+    /// 0x0069F1A5): the creature keeps the level the band's row draws, a pinned model its one free level.
+    #[test]
+    fn set_model_lod_level_0x0069f180_stores_the_level_the_band_draws() {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        set_band(&mut w, c, Some(3));
+        assert_eq!(band(&w, c), Some(3));
+        let pinned = banded_creature(&mut w);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::forced_unavailable_levels(3);
+        set_band(&mut w, pinned, Some(0));
+        assert_eq!(band(&w, pinned), Some(3));
+    }
+
+    /// 0x0069F1AE-0x0069F1BA: a changed level runs slot 0x154, `UpdateAILevel`, at once: the creature's level is chosen
+    /// again with the new band's bonus (band 0 +2, band 2 +1, band 3 none) and anything else that changed since.
+    #[test]
+    fn set_model_lod_level_0x0069f180_a_changed_level_runs_update_ai_level() {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        set_band(&mut w, c, Some(2));
+        assert_eq!(ai_level(&w, c), 2);
+        set_band(&mut w, c, Some(0));
+        assert_eq!(ai_level(&w, c), 3);
+        set_band(&mut w, c, Some(3));
+        assert_eq!(ai_level(&w, c), 1);
+        // The area written behind the engine's back is seen at the next change of level.
+        w.get_mut(c).unwrap().area = OTHER_AREA;
+        set_band(&mut w, c, Some(0));
+        assert_eq!(ai_level(&w, c), -1);
+    }
+
+    /// The JZ at 0x0069F1AE: the same band again leaves the level held, so no `UpdateAILevel` runs and the creature's level
+    /// stays as it was, though its area changed.
+    #[test]
+    fn set_model_lod_level_0x0069f180_the_level_held_runs_no_update() {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        set_band(&mut w, c, Some(2));
+        w.get_mut(c).unwrap().area = OTHER_AREA;
+        set_band(&mut w, c, Some(2));
+        assert_eq!(band(&w, c), Some(2));
+        assert_eq!(ai_level(&w, c), 2);
+    }
+
+    /// Bands 0 and 1 both draw level 0 (band 1's row is 1, 0, 2, 3 and level 1 is never free): the second is no change of
+    /// level, so no `UpdateAILevel` (0x0069F1AE).
+    #[test]
+    fn set_model_lod_level_0x0069f180_two_bands_of_one_level_are_no_change() {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        set_band(&mut w, c, Some(0));
+        assert_eq!(ai_level(&w, c), 3);
+        w.get_mut(c).unwrap().area = OTHER_AREA;
+        set_band(&mut w, c, Some(1));
+        assert_eq!(band(&w, c), Some(0));
+        assert_eq!(ai_level(&w, c), 3);
+    }
+
+    /// Only a creature's slot 0x144 is `CCCreature::SetModelLodLevel`: a placeable handed a band keeps none and its level is
+    /// not chosen again here.
+    #[test]
+    fn set_model_lod_level_0x0069f180_is_a_creatures_only() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
+        let before = held_ai_level(&w, p);
+        set_band(&mut w, p, Some(0));
+        assert_eq!(band(&w, p), None);
+        assert_eq!(held_ai_level(&w, p), before);
+    }
+
     /// The level is stored and changes only where the engine runs UpdateAILevel: a state written behind its back is not
     /// seen until one of them.
     #[test]
