@@ -365,14 +365,16 @@ pub const MODEL_OPACITY_FLOOR: f32 = 0.0;
 /// The opacity from which `AnimBase::ApplyModelOpacity` ends the fade instead (the FLD1 at 0x00A61344).
 pub const MODEL_OPACITY_FULL: f32 = 1.0;
 
-/// What a model's opacity does to each of its meshes' materials.
+/// What a model's opacity does to each of its meshes' materials (a model's, [`apply_model_opacity`], or a chunk tile's,
+/// [`set_model_opacity`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelOpacity {
-    /// Below 1: mml_fOpacityMultiplier is the opacity itself (`SetMaterialOpacity` 0x004F4900 -> `SetOpacity` 0x004F43C0
-    /// writes it over the instance's own), the pass blended under mode 4 ([`FadeMode::Model`]).
+    /// A model's below 1, a tile's away from 1: mml_fOpacityMultiplier is the opacity itself (`SetMaterialOpacity`
+    /// 0x004F4900 -> `SetOpacity` 0x004F43C0 writes it over the instance's own), the pass blended under mode 4
+    /// ([`FadeMode::Model`]) or mode 5 ([`FadeMode::Tile`]).
     Faded(f32),
-    /// At 1 or more, or NaN: `MaterialStateOverride::End` (0x004F3200): the pass's own state again, the multiplier
-    /// [`ENDED_MULTIPLIER`].
+    /// A model's at 1 or more, or NaN; a tile's within 0.001 of 1: `MaterialStateOverride::End` (0x004F3200): the pass's
+    /// own state again, the multiplier [`ENDED_MULTIPLIER`].
     Ended,
 }
 
@@ -393,6 +395,34 @@ pub fn apply_model_opacity(opacity: f32) -> ModelOpacity {
         ModelOpacity::Faded(opacity)
     } else {
         ModelOpacity::Ended
+    }
+}
+
+/// The opacity `ChunkTile::SetModelOpacity` ends a tile model's fade at, within [`TILE_OPACITY_TOLERANCE`] (the double
+/// 1.0 at 0x00ADE218, subtracted at 0x005CC804).
+pub const TILE_OPACITY_FULL: f64 = 1.0;
+
+/// How near [`TILE_OPACITY_FULL`] `ChunkTile::SetModelOpacity` takes an opacity as full (the float 0.001 at 0x00AE7110,
+/// compared at 0x005CC81E).
+pub const TILE_OPACITY_TOLERANCE: f32 = 0.001;
+
+/// `EC::ChunkTile::SetModelOpacity` (0x005CC7D0): a chunk tile's detail model given an opacity, as its two cross-faded
+/// details are (`ChunkTile::Update` 0x005CD180, `ChunkTile::PlaceModel` 0x005CC9E0). The opacity less 1, as a float, is
+/// taken within [`TILE_OPACITY_TOLERANCE`] of none (the FCOMP at 0x005CC81E, whose JNP at 0x005CC829 takes the end only
+/// for a strict less; a NaN is unordered and fades): there every mesh's mode-5 fade ends (`MaterialStateOverride::End`
+/// 0x004F3200, called only on an override in mode 5, 0x005CC9A8: a mesh never faded, or faded by another mode, is left as
+/// it is); else every mesh is faded to the opacity itself under mode 5 ([`ModelOpacity::Faded`], the opacity unclamped),
+/// entered from idle (`IsIdle` 0x004F25B0, then `Reset` and the states 0x005CC8BC-0x005CC906) or rewritten in mode 5
+/// already (`SetMaterialOpacity` 0x004F4900), a mesh in another mode left as it is (0x005CC8BA). The callers give it 0 to
+/// 1 only: 0 and 1 (0x005CCA90, 0x005CCB94), 1 (0x005CD1C9), and the sine fade's twice its progress or twice what is left
+/// of it (0x005CD207, 0x005CD219), so `SetMaterialOpacity`'s skip of a negative's write (0x004F4911) is never taken.
+/// Not drawn here: the nodes' flag 0x20, set while faded and cleared at the end (0x005CC917-0x005CC929,
+/// 0x005CC9B4-0x005CC9C6) for Umbra (`SyncUmbraProperties` 0x0053AD40), which Paragon has no reader of.
+pub fn set_model_opacity(opacity: f32) -> ModelOpacity {
+    if ((f64::from(opacity) - TILE_OPACITY_FULL) as f32).abs() < TILE_OPACITY_TOLERANCE {
+        ModelOpacity::Ended
+    } else {
+        ModelOpacity::Faded(opacity)
     }
 }
 
@@ -568,6 +598,41 @@ mod tests {
         assert_eq!(apply_cutoff_to_mesh(0.5), CutoffToMesh::Faded(0.5));
         assert_eq!(apply_cutoff_to_mesh(0.999), CutoffToMesh::Faded(0.999));
         assert_eq!(apply_cutoff_to_mesh(0.001), CutoffToMesh::Faded(0.001));
+    }
+
+    /// 0x005CC804-0x005CC829: within 0.001 of 1, either side, a tile's fade ends; from 1.001 too.
+    #[test]
+    fn a_tile_opacity_within_a_thousandth_of_one_ends_the_fade() {
+        assert_eq!(set_model_opacity(1.0), ModelOpacity::Ended);
+        assert_eq!(set_model_opacity(1.0005), ModelOpacity::Ended);
+        assert_eq!(set_model_opacity(0.9995), ModelOpacity::Ended);
+    }
+
+    /// The JNP at 0x005CC829 ends only on a strict less than 0.001: 0.998 and 1.002 fade, to themselves, unclamped,
+    /// and so do 0 and a value past 1 (0x005CC894 hands the opacity as given to `SetMaterialOpacity`).
+    #[test]
+    fn a_tile_opacity_away_from_one_fades_to_itself() {
+        assert_eq!(set_model_opacity(0.0), ModelOpacity::Faded(0.0));
+        assert_eq!(set_model_opacity(0.5), ModelOpacity::Faded(0.5));
+        assert_eq!(set_model_opacity(0.998), ModelOpacity::Faded(0.998));
+        assert_eq!(set_model_opacity(1.002), ModelOpacity::Faded(1.002));
+        assert_eq!(set_model_opacity(2.0), ModelOpacity::Faded(2.0));
+    }
+
+    /// The FCOMP at 0x005CC81E is unordered on a NaN: the JNP does not take the end, so it fades.
+    #[test]
+    fn a_nan_tile_opacity_fades_rather_than_ends() {
+        assert!(matches!(set_model_opacity(f32::NAN), ModelOpacity::Faded(x) if x.is_nan()));
+    }
+
+    /// A tile's end is not a model's: 2 ends a model's fade (0x00A61346) but fades a tile's, and 0.9995 fades a model
+    /// but ends a tile.
+    #[test]
+    fn a_tile_ends_near_one_where_a_model_ends_from_one_up() {
+        assert_eq!(apply_model_opacity(2.0), ModelOpacity::Ended);
+        assert_eq!(set_model_opacity(2.0), ModelOpacity::Faded(2.0));
+        assert_eq!(apply_model_opacity(0.9995), ModelOpacity::Faded(0.9995));
+        assert_eq!(set_model_opacity(0.9995), ModelOpacity::Ended);
     }
 
     fn request(name: &str, resource: &str, rendering: bool) -> TextureRequest {

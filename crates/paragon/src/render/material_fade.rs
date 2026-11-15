@@ -6,7 +6,7 @@ use crate::render::material::{DaoCharacter, DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 pub(crate) use crate::render::state::FadeMode;
 use bevy::prelude::*;
-use paragon_core::material_instance::{ModelOpacity, apply_model_opacity};
+use paragon_core::material_instance::{ModelOpacity, apply_model_opacity, set_model_opacity};
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
@@ -38,8 +38,9 @@ pub(crate) const ENDED_MULTIPLIER: f32 = 1.0;
 impl FadeAssets<'_> {
     /// One mesh at `alpha`: its own copies made at the first fade, blended and under the render state `mode` (the caller's)
     /// overrides, mml_fOpacityMultiplier the opacity itself (`SetOpacity` 0x004F43C0 writes it over the instance's own).
-    /// A cutoff's `alpha` is one core's `apply_cutoff_to_mesh` fades to, which never ends. A model's is
-    /// [`apply_model_opacity`]'s, and at its end the multiplier 1 and the pass's own state (the original given back when
+    /// A cutoff's `alpha` is one core's `apply_cutoff_to_mesh` fades to, which never ends. A tile's is
+    /// [`set_model_opacity`]'s, whose end gives a faded mesh back as a model's does and leaves one never faded. A model's
+    /// is [`apply_model_opacity`]'s, and at its end the multiplier 1 and the pass's own state (the original given back when
     /// that is what it has), on a mesh never faded too: `End` (0x004F3200) writes 1 through the instance's parameter where
     /// it has one (`GetFloatParameter` 0x004F2FD0), and a multiplier other than 1 is one its material gave it.
     pub(crate) fn set(
@@ -56,11 +57,19 @@ impl FadeAssets<'_> {
                 ModelOpacity::Faded(alpha) => Some(alpha),
                 ModelOpacity::Ended => None,
             },
+            FadeMode::Tile { .. } => match set_model_opacity(alpha) {
+                ModelOpacity::Faded(alpha) => Some(alpha),
+                ModelOpacity::Ended => None,
+            },
             // The caller's rule has already chosen to fade (the cutoff's `apply_cutoff_to_mesh`).
             _ => Some(alpha),
         };
         let Some(alpha) = alpha else {
             let Some(faded) = faded else {
+                // A tile's end is called only on a mesh in mode 5 (0x005CC9A8): one never faded is left as it is.
+                if matches!(mode, FadeMode::Tile { .. }) {
+                    return;
+                }
                 // `End` (0x00A61493) is run on every mesh, faded before or not: one whose multiplier is not the one it
                 // leaves is given it on a copy of its own, the material being shared.
                 if !self.ends_as_original(materials) {
@@ -115,7 +124,7 @@ impl FadeAssets<'_> {
     }
 
     /// Whether a model's fade's end leaves the original's materials as they are: when the original's multiplier is already
-    /// the one `End` leaves. Only a model's fade ends.
+    /// the one `End` leaves. Only a model's fade and a tile's end.
     fn ends_as_original(&self, original: &PathMaterials) -> bool {
         let opacity = match &original.vanilla {
             Vanilla::Static(o) => self.statics.get(o).map(|m| m.params.misc.x),
@@ -154,7 +163,7 @@ impl FadeAssets<'_> {
 
 /// The mml_fOpacityMultiplier of a mesh faded to `alpha` (none: a model's fade, ended): the alpha itself (`SetOpacity`
 /// 0x004F43C0, the model's and the cutoff's alike), [`ENDED_MULTIPLIER`] at a model's end (`ApplyModelOpacity`
-/// 0x00A61280), the only fade that ends.
+/// 0x00A61280) and at a tile's (`ChunkTile::SetModelOpacity` 0x005CC7D0), the only fades that end.
 fn multiplier(alpha: Option<f32>) -> f32 {
     alpha.unwrap_or(ENDED_MULTIPLIER)
 }
@@ -460,5 +469,98 @@ mod tests {
         assert_eq!(handle(&world, part), first);
         assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Cutoff)));
         assert_eq!(own(&world, &material), 1.0);
+    }
+
+    /// Mode 5 from idle (0x005CC8BC-0x005CC906): blended SRCALPHA over INVSRCALPHA, depth test on, depth write off, the
+    /// bias -0.00001 (0x00AF2668) with the flag and 0 without; the multiplier the opacity itself, the shared material
+    /// keeping its own.
+    #[test]
+    fn a_faded_tile_blends_unwritten_at_the_opacity_itself_biased_by_its_flag() {
+        for biased in [true, false] {
+            let mut world = world();
+            let material = material(&mut world, 0.5);
+            let part = mesh(&mut world, &material);
+            fade(&mut world, part, 0.25, FadeMode::Tile { biased });
+            let (opacity, state) = drawn(&world, part);
+            assert_eq!(opacity, 0.25);
+            let blend = state.blend.expect("blended");
+            assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
+            assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
+            assert!(state.depth_test);
+            assert!(!state.depth_write);
+            let bias = if biased { (-0.00001f32).to_bits() } else { 0 };
+            assert_eq!(state.depth_bias, bias);
+            assert_eq!(own(&world, &material), 0.5);
+        }
+    }
+
+    /// 0x005CC894: an opacity away from 1 is not clamped: 0 is drawn at 0, still blended.
+    #[test]
+    fn a_tile_faded_to_zero_is_drawn_at_zero() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, 0.0, FadeMode::Tile { biased: false });
+        assert_eq!(
+            drawn(&world, part),
+            (0.0, pass().faded(FadeMode::Tile { biased: false }))
+        );
+    }
+
+    /// The unordered FCOMP at 0x005CC81E: a NaN fades the tile rather than ending it, the mesh blended under mode 5.
+    #[test]
+    fn a_nan_fades_a_tile_rather_than_ending_it() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, f32::NAN, FadeMode::Tile { biased: true });
+        let (opacity, state) = drawn(&world, part);
+        assert!(opacity.is_nan());
+        assert_eq!(state, pass().faded(FadeMode::Tile { biased: true }));
+        assert!(world.get::<CameraFaded>(part).is_some());
+    }
+
+    /// Already in mode 5, `SetMaterialOpacity` succeeds (0x005CC8AD): the new opacity on the same copy, still blended.
+    #[test]
+    fn a_tile_faded_again_rewrites_the_opacity_on_its_own_copy() {
+        let mut world = world();
+        let material = material(&mut world, 1.0);
+        let part = mesh(&mut world, &material);
+        let mode = FadeMode::Tile { biased: true };
+        fade(&mut world, part, 0.75, mode);
+        let first = handle(&world, part);
+        fade(&mut world, part, 0.25, mode);
+        assert_eq!(handle(&world, part), first);
+        assert_eq!(drawn(&world, part), (0.25, pass().faded(mode)));
+        assert_eq!(own(&world, &material), 1.0);
+    }
+
+    /// The end (0x005CC9A8-0x005CC9AF) on a mesh in mode 5: `End` gives the pass's own state and a multiplier of 1, at 1
+    /// and within 0.001 of it alike.
+    #[test]
+    fn a_faded_tile_given_one_ends_its_fade() {
+        for given in [1.0, 0.9995, 1.0005] {
+            let mut world = world();
+            let material = material(&mut world, 1.0);
+            let part = mesh(&mut world, &material);
+            fade(&mut world, part, 0.5, FadeMode::Tile { biased: true });
+            fade(&mut world, part, given, FadeMode::Tile { biased: false });
+            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+            assert_eq!(handle(&world, part), material);
+            assert!(world.get::<CameraFaded>(part).is_none());
+        }
+    }
+
+    /// `End` is called only on an override in mode 5 (0x005CC9A8): a mesh never faded, whose own multiplier is 0.5, given
+    /// 1 keeps its shared material at 0.5, unlike a model's end, which writes 1 on every mesh.
+    #[test]
+    fn a_tile_never_faded_given_one_is_left_as_it_is() {
+        let mut world = world();
+        let material = material(&mut world, 0.5);
+        let part = mesh(&mut world, &material);
+        fade(&mut world, part, 1.0, FadeMode::Tile { biased: false });
+        assert_eq!(handle(&world, part), material);
+        assert_eq!(drawn(&world, part), (0.5, pass()));
+        assert!(world.get::<CameraFaded>(part).is_none());
     }
 }
