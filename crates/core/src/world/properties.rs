@@ -2073,6 +2073,65 @@ mod tests {
         assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 16_777_218.0);
     }
 
+    /// `DerivedFunctionality::Formula_Defense` (0x0079CC90): DEX's (property 2) total less 10 (FSUB at 0x0079CD23), read of
+    /// its total, base plus modifier, and not floored: DEX 12 + 3 shares 5, DEX 10.5 shares 0.5.
+    #[test]
+    fn formula_defense_0x0079cc90_shares_dex_total_less_ten() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        restore_property(&mut w, c, 2, 12.0, 3.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 9.0);
+        restore_property(&mut w, c, 2, 10.5, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.5);
+    }
+
+    /// `DerivedFunctionality::Formula_Defense` (0x0079CC90) with DEX at 10: total - 10 is not above 0 (FCOM at 0x0079CCDA,
+    /// JP at 0x0079CCE3), so the share is the 0 of FLDZ (0x0079CCD8).
+    #[test]
+    fn formula_defense_0x0079cc90_shares_nothing_at_dex_ten() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        restore_property(&mut w, c, 2, 10.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+    }
+
+    /// `DerivedFunctionality::Formula_Defense` (0x0079CC90) with DEX below 10 shares 0, never a negative share that would
+    /// lower the total (0x0079CCE0-0x0079CCE3).
+    #[test]
+    fn formula_defense_0x0079cc90_shares_nothing_below_dex_ten() {
+        let (mut w, c) = total_world(Kind::Attribute, 0.0, 1000.0, 2);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        for (base, modifier) in [(9.0, 0.0), (3.0, 0.0), (12.0, -5.0)] {
+            restore_property(&mut w, c, 2, base, modifier, None);
+            assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0, "DEX {base} + {modifier}");
+        }
+    }
+
+    /// `DerivedFunctionality::Formula_Defense` (0x0079CC90) on a creature holding no DEX (no slot 2 in its array,
+    /// 0x0079CC99-0x0079CCB2) reads DEX as 0 (FLDZ at 0x0079CCC8), so it shares 0.
+    #[test]
+    fn formula_defense_0x0079cc90_shares_nothing_without_dex() {
+        let mut table = rows();
+        table.remove(&2);
+        table.insert(
+            TOTAL_PROPERTY,
+            Row {
+                kind: Kind::Attribute,
+                min: 0.0,
+                max: 1000.0,
+                link: 2,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.property_rows = Some(Arc::new(table));
+        restore_property(&mut w, c, 2, 30.0, 0.0, None);
+        restore_property(&mut w, c, TOTAL_PROPERTY, 4.0, 0.0, None);
+        assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 4.0);
+    }
+
     /// Fixture: rows() with `property` a depletable of no engine link and the given limits, and a creature.
     fn depletable_world(property: i32, min: f32, max: f32) -> (Rows, World, u32) {
         let mut rows = rows();
