@@ -427,4 +427,26 @@ mod tests {
         assert_eq!(indicator_from(Some(pivot), Vec3::ZERO), pivot);
         assert_eq!(indicator_from(None, Vec3::ONE), Vec3::ONE);
     }
+
+    /// 0x006960C0's planes are the view's sides, each through the frustum's apex and two neighbouring corners (the
+    /// `Cross` / `SetFromPointNormal` pairs 0x00696287-0x0069639B): the plane holds the three points, and its facing does not
+    /// move where a line crosses it.
+    #[test]
+    fn get_offscreen_indicator_position_0x006960c0_a_side_holds_the_eye_and_two_corners() {
+        let (eye, a, b) = (Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), Vec3::new(-1.0, 1.0, 1.0));
+        let (n, d) = plane(eye, a, b, Vec3::new(0.0, 0.0, 10.0));
+        for p in [eye, a, b] {
+            assert!((n.dot(p) + d).abs() < 1e-6, "{p:?}");
+        }
+        assert!(n.dot(Vec3::new(0.0, 0.0, 10.0)) + d >= 0.0, "faced toward the inside");
+        let flipped = [((-n).core(), -d)];
+        let faced = [(n.core(), d)];
+        let (from, to) = (
+            paragon_core::math::Vec3::new(0.0, 0.0, 1.0),
+            paragon_core::math::Vec3::new(0.0, 4.0, 1.0),
+        );
+        let hit = edge_crossing(from, to, &faced);
+        assert!(hit.is_some(), "the line crosses the side y = z");
+        assert_eq!(hit, edge_crossing(from, to, &flipped));
+    }
 }

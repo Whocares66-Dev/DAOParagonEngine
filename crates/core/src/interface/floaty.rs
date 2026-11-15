@@ -3096,6 +3096,78 @@ mod tests {
         assert_eq!(edge_crossing(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &planes), None);
     }
 
+    /// The four sides of a view 4 m wide and high around the z axis, faced inward: x = ±2 and y = ±2.
+    fn sides() -> [(Vec3, f32); 4] {
+        [
+            (Vec3::new(-1.0, 0.0, 0.0), 2.0),
+            (Vec3::new(1.0, 0.0, 0.0), 2.0),
+            (Vec3::new(0.0, -1.0, 0.0), 2.0),
+            (Vec3::new(0.0, 1.0, 0.0), 2.0),
+        ]
+    }
+
+    /// 0x006960C0: a line from the pivot to a point inside the view crosses none of its sides (best still FLT_MAX at
+    /// 0x00696448), so no crossing is given and the first projection, the point's own, stays the answer.
+    #[test]
+    fn get_offscreen_indicator_position_0x006960c0_no_crossing_keeps_the_point() {
+        assert_eq!(edge_crossing(Vec3::ZERO, Vec3::new(1.0, -1.5, 30.0), &sides()), None);
+    }
+
+    /// 0x006960C0: the crossing is measured from the line's start, the pivot (slots 0x30 + 0x34), not its end: of two walls
+    /// a line from x = 10 back to 0 crosses, the one at 5 is kept.
+    #[test]
+    fn get_offscreen_indicator_position_0x006960c0_measures_from_the_pivot() {
+        let planes = [(Vec3::X, -2.0), (Vec3::X, -5.0)];
+        let hit = edge_crossing(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, &planes).unwrap();
+        assert_eq!(hit, Vec3::new(5.0, 0.0, 0.0));
+    }
+
+    /// 0x006960C0 keeps the nearest crossing whatever the planes' order (each replaced only by a strictly nearer one,
+    /// 0x00696425): the near wall listed first or last.
+    #[test]
+    fn get_offscreen_indicator_position_0x006960c0_the_nearest_crossing_whatever_the_order() {
+        let near = (Vec3::X, -2.0);
+        let far = (Vec3::X, -5.0);
+        let to = Vec3::new(10.0, 0.0, 0.0);
+        assert_eq!(
+            edge_crossing(Vec3::ZERO, to, &[near, far]),
+            Some(Vec3::new(2.0, 0.0, 0.0))
+        );
+        assert_eq!(
+            edge_crossing(Vec3::ZERO, to, &[far, near]),
+            Some(Vec3::new(2.0, 0.0, 0.0))
+        );
+    }
+
+    /// `IntersectSegment` (0x004D4300) with the clamp on (PUSH 1 at 0x006963C8): a crossing at either end of the segment
+    /// (t of 0 or 1) counts; one past either end (the clamped t unequal to t, 0x004D43E7) does not.
+    #[test]
+    fn intersect_segment_0x004d4300_the_clamp_takes_the_ends_and_nothing_past_them() {
+        let wall = [(Vec3::X, -1.0)];
+        let to_the_wall = edge_crossing(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), &wall);
+        assert_eq!(to_the_wall, Some(Vec3::new(1.0, 0.0, 0.0)), "t = 1");
+        let from_the_wall = edge_crossing(Vec3::new(1.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), &wall);
+        assert_eq!(from_the_wall, Some(Vec3::new(1.0, 0.0, 0.0)), "t = 0");
+        assert_eq!(
+            edge_crossing(Vec3::new(2.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), &wall),
+            None,
+            "t < 0"
+        );
+        assert_eq!(
+            edge_crossing(Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), &wall),
+            None,
+            "t > 1"
+        );
+    }
+
+    /// `IntersectSegment` (0x004D4300): the crossing is from + (to - from) * t, t = -(n.from + d) / n.(to - from), the
+    /// point on the segment itself, which 0x0069648E projects. A side the line leaves by is found with its y and z.
+    #[test]
+    fn get_offscreen_indicator_position_0x006960c0_the_crossing_is_on_the_line() {
+        let hit = edge_crossing(Vec3::ZERO, Vec3::new(4.0, 1.0, 8.0), &sides()).unwrap();
+        assert_eq!(hit, Vec3::new(2.0, 0.5, 4.0));
+    }
+
     /// A frame over a world: the party and the rooms the test gives, every place on the stage at its own x and y, 10 m away.
     #[derive(Default)]
     struct Host {
