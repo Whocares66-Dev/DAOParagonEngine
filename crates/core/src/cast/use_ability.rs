@@ -835,29 +835,31 @@ impl Casting {
         // ConjureAnim its held visual effect started and the caster's walk dropped.
         let (ability_type, conjure_anim, effect) = (self.row.ability_type, self.row.conjure_anim, self.conjure_effect);
         let first = crate::conjure_first_run(f.world, f.data, object, ability_type, conjure_anim, effect);
-        match first {
+        let conjures = match first {
             Err(status) => {
                 self.end(f, host, object, status);
                 return (None, None);
             }
-            Ok(true) => host.drop_walk(),
-            Ok(false) => {}
-        }
+            Ok(conjures) => conjures,
+        };
         let start = host.clip(self.row.conjure_anim);
         let looped = self.loop_anim.and_then(|r| host.clip(r));
-        let seconds = self.conjure;
-        // The conjure's own draw or sheathe, over its clip, also with no clip for a conjure time of 0; a use with no
-        // ConjureAnim has no conjure (0x007A66A0).
-        if self.row.conjure_anim > 0
-            && let Some(drawn) = self.stance
-        {
-            host.overlay_stance(f.world, object, drawn);
-        }
-        if seconds > 0.0 {
-            // The ConjureAnim at the step's float 0, its speed (0x007A6742, the call at 0x007A676C).
-            if start.is_some() {
+        // A use with no ConjureAnim has no conjure, whatever its time (int 5 is 0: done at 0x007A6709).
+        let seconds = if conjures { self.conjure } else { 0.0 };
+        if conjures {
+            host.drop_walk();
+            // The ConjureAnim at the step's float 0, its speed, for a conjure of some time (int 4 above 0, 0x007A673B; the
+            // float at 0x007A6742, the call at 0x007A676C).
+            if seconds > 0.0 && start.is_some() {
                 host.play_at_speed(self.row.conjure_anim, self.conjure_speed);
             }
+            // Then the conjure's own draw or sheathe over its clip, also with no clip for a conjure time of 0
+            // (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).
+            if let Some(drawn) = self.stance {
+                host.overlay_stance(f.world, object, drawn);
+            }
+        }
+        if seconds > 0.0 {
             let loop_from = self
                 .loop_anim
                 .and_then(|row| conjure_loop_from(now, seconds, start, looped.is_some()).map(|at| (at, row)));
@@ -1973,22 +1975,34 @@ mod tests {
         );
     }
 
-    /// With a ConjureAnim, the use's weapon state is set over the legs (`SetWeaponState(creature, int 6, 1)`, 0x007A6780).
+    /// With a ConjureAnim, the use's weapon state is set over the legs (`SetWeaponState(creature, int 6, 1)`, 0x007A6780),
+    /// after the conjure's clip is played (0x007A676C).
     #[test]
-    fn conjure_0x007a66a0_sets_the_weapon_state_over_the_legs() {
+    fn conjure_0x007a66a0_sets_the_weapon_state_over_the_legs_after_its_clip() {
         let (_, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, s| s.stance = Some(false));
-        assert!(host.asked.contains(&"overlay_stance"));
+        let at = |what: &str| host.asked.iter().position(|a| *a == what);
+        let (played, set) = (at("play"), at("overlay_stance"));
+        assert!(played.is_some() && set.is_some());
+        assert!(played < set);
     }
 
-    /// With no ConjureAnim (int 5 is 0, 0x007A6709) the conjure is done at once with nothing started: no walk dropped, no
-    /// clip, no weapon state, whatever the conjure's time.
+    /// With no ConjureAnim (int 5 is 0, 0x007A6709) the conjure is done at once with nothing started: no held effect, no
+    /// walk dropped, no clip, no weapon state, whatever the conjure's time.
     #[test]
     fn conjure_0x007a66a0_with_no_conjure_anim_starts_nothing() {
-        let (left, host, _, _) = first_conjure(0, 0.0, 1.0, |_, _, s| s.stance = Some(true));
+        let mut id = 0;
+        let (left, host, world, caster) = first_conjure(0, 0.5, 1.0, |w, caster, s| {
+            s.stance = Some(true);
+            let mut f = Functions::new(w);
+            id = crate::add_conjure_effect(&mut f, caster, 12, 1, 1500);
+            s.conjure_effect = id;
+        });
         assert!(!host.asked.contains(&"drop_walk"));
         assert!(!host.asked.contains(&"overlay_stance"));
         assert!(host.speeds.is_empty());
         assert!(left.is_none_or(|s| !matches!(s.phase, CastPhase::Conjure { .. })));
+        let e = world.get(caster).unwrap().effects.iter().find(|e| e.id == id);
+        assert!(e.is_none_or(|e| e.held()), "its held effect is not started");
     }
 
     /// The use's held visual effect (int 3) is started on the first run with a ConjureAnim
