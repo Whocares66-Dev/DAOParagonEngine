@@ -715,7 +715,7 @@ pub struct Object {
     /// id than the current command's is stale and means nothing.
     pub finished: Option<(u64, u64)>,
     /// The id of the Sheathing command under way whose first sub-action, the wait (36), is still running: its start
-    /// (`Commands::SheathingStart` 0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5E), then the draw or
+    /// (`Commands::SheathingStart` 0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5C), then the draw or
     /// sheathe (48) with byte +4 1 (`PUSH 0x1` at 0x00742A99), so the command gives way to a soft clear only while it waits
     /// (`ClearCurrentCommand` 0x0073C77F reads the front sub-action's byte). A mark for another id is stale.
     pub sheathing_wait: Option<u64>,

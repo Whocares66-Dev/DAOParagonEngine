@@ -1964,7 +1964,7 @@ mod tests {
         }
     }
 
-    /// `Commands::SheathingStart` (0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5E): while it runs, a soft
+    /// `Commands::SheathingStart` (0x007429F0) adds the wait with byte +4 0 (`PUSH 0` at 0x00742A5C): while it runs, a soft
     /// clear (`ClearCurrentCommand` 0x0073C77F, the front sub-action's byte 0) ends the command as cleared, and the draw or
     /// sheathe never comes.
     #[test]
