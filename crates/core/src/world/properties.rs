@@ -5537,6 +5537,73 @@ mod tests {
         assert_eq!(saved_modifier(o, 15), 0.0);
     }
 
+    /// Fixture: rows()'s depletable (Min 1, NonCombatEffect 14, CombatEffect 28).
+    const WRITE_DEPLETABLE: i32 = crate::combat::HEALTH;
+
+    /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the base and modifier first, by the attribute's write (CALL
+    /// 0x0079CA00 at 0x0079CA89).
+    #[test]
+    fn write_to_save_0x0079ca80_writes_a_depletables_base_and_modifier() {
+        let (mut w, _, c) = write_world();
+        restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 5.0, Some(20.0));
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_base(&w, o, WRITE_DEPLETABLE), 40.0);
+        assert_eq!(saved_modifier(o, WRITE_DEPLETABLE), 5.0);
+    }
+
+    /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the current +0x5C is written with no test (SetFloat at
+    /// 0x0079CA99): as stored, or the default (the row's Min) where nothing set it.
+    #[test]
+    fn write_to_save_0x0079ca80_always_writes_the_current() {
+        let (mut w, _, c) = write_world();
+        assert_eq!(saved_current(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some(1.0));
+        restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 0.0, Some(20.0));
+        assert_eq!(saved_current(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some(20.0));
+    }
+
+    /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the out-of-combat regeneration property +0x64 (kind 0 of
+    /// SetRegenerationParameter 0x0079C4D0; SetInt32 at 0x0079CAA9): a load's, else the row's NonCombatEffect.
+    #[test]
+    fn write_to_save_0x0079ca80_writes_the_out_of_combat_regeneration() {
+        let (mut w, _, c) = write_world();
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((14, 28)));
+        restore_regeneration(&mut w, c, WRITE_DEPLETABLE, Some(3), None);
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((3, 28)));
+    }
+
+    /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the in-combat regeneration property +0x6C (kind 1; SetInt32
+    /// at 0x0079CAB9): a load's, else the row's CombatEffect.
+    #[test]
+    fn write_to_save_0x0079ca80_writes_the_in_combat_regeneration() {
+        let (mut w, _, c) = write_world();
+        restore_regeneration(&mut w, c, WRITE_DEPLETABLE, None, Some(9));
+        assert_eq!(regeneration_of(&w, w.get(c).unwrap(), WRITE_DEPLETABLE), Some((14, 9)));
+    }
+
+    /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): nothing reads the "don't regenerate" flag +0x74 (kind 2,
+    /// SetPlot's): a creature's Health saves the same with it set as without.
+    #[test]
+    fn write_to_save_0x0079ca80_saves_no_dont_regenerate_flag() {
+        let (mut w, _, c) = write_world();
+        restore_property(&mut w, c, WRITE_DEPLETABLE, 40.0, 5.0, Some(20.0));
+        let saved = |w: &World| {
+            let o = w.get(c).unwrap();
+            (
+                saved_own_properties(w, o),
+                saved_base(w, o, WRITE_DEPLETABLE),
+                saved_modifier(o, WRITE_DEPLETABLE),
+                saved_current(w, o, WRITE_DEPLETABLE),
+                regeneration_of(w, o, WRITE_DEPLETABLE),
+            )
+        };
+        let without = saved(&w);
+        w.get_mut(c)
+            .unwrap()
+            .state
+            .insert(crate::world::creature::HEALTH_NO_REGEN, 1);
+        assert_eq!(saved(&w), without);
+    }
+
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.
     #[test]
     fn party_wide_properties_are_one_shared_set() {
