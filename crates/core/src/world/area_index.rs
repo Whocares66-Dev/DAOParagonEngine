@@ -397,8 +397,10 @@ impl WorldIds {
 
     /// The id a new object is given (`AddObjectWithId`, `AddObject` 0x004D6760): the one asked for when its pool grants it
     /// (`TakeId`), else the pool's next free one (`TakeNextId` 0x004D5DC0); an unasked one takes the first pool's next. `None`
-    /// when the pool is full (the exe's -1).
+    /// when the pool is full (the exe's -1). An id of -1 ([`crate::vm::value::OBJECT_INVALID`]) is none asked for
+    /// (`CMP EAX, -0x1` at 0x004D6626), as `AddObject` passes its caller's id through to `AddObjectWithId` unchanged.
     pub fn take(&mut self, asked: Option<u32>, exists: impl Fn(u32) -> bool) -> Option<u32> {
+        let asked = asked.filter(|&id| id != crate::vm::value::OBJECT_INVALID);
         let pool = match asked {
             Some(id) => {
                 let pool = self.pool_of(id);
@@ -733,6 +735,84 @@ mod tests {
         assert_eq!(pool.take_next(|_| false), Some(0x4000_0000));
         let mut pool = IdPool::new(0x8000_0000, 0xFFFF_FFFE);
         assert_eq!(pool.take_next(|_| false), Some(0x8000_0000));
+    }
+
+    /// CMP EAX, -0x1 at 0x004D6626 (AddObject passes its id through, PUSH EDI at 0x004D67C0): -1 is none asked for, so it
+    /// takes the first pool's next free id like `None`, and no pool's cursor moves to -1.
+    #[test]
+    fn world_database_add_object_0x004d6760_minus_one_asks_for_no_id() {
+        let invalid = crate::vm::value::OBJECT_INVALID;
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(invalid), |_| false), Some(1));
+        assert_eq!(ids.take(Some(invalid), |_| false), Some(2));
+        assert_eq!(
+            ids.cursors(),
+            [2, 0x3FFF_FFFF, 0x7FFF_FFFF],
+            "the second and third pools are untouched"
+        );
+        assert_eq!(ids.take(None, |_| false), Some(3));
+    }
+
+    /// TakeId (0x004D5E60) at 0x004D6659, JNZ at 0x004D6660: a free asked id is granted, and the cursor moves up to it.
+    #[test]
+    fn world_database_add_object_0x004d6760_grants_a_free_asked_id() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(500), |_| false), Some(500));
+        assert_eq!(ids.cursors()[0], 500);
+        assert_eq!(ids.take(None, |_| false), Some(501));
+        assert_eq!(
+            ids.take(Some(20), |_| false),
+            Some(20),
+            "a free id below the cursor is granted too"
+        );
+        assert_eq!(ids.cursors()[0], 501, "the cursor does not move down");
+    }
+
+    /// PUSH EBX at 0x004D6662 then TakeNextId (0x004D5DC0): a refused id gives the next free id of its own pool.
+    #[test]
+    fn world_database_add_object_0x004d6760_a_taken_id_gives_its_pools_next() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(Some(0x4000_0005), |_| false), Some(0x4000_0005));
+        let held = |i: u32| i == 0x4000_0005;
+        assert_eq!(ids.take(Some(0x4000_0005), held), Some(0x4000_0006));
+        assert_eq!(ids.cursors()[0], 0, "the first pool hands out nothing");
+        assert_eq!(ids.take(Some(0x8000_0000), |_| false), Some(0x8000_0000));
+        assert_eq!(ids.take(Some(0x8000_0000), |i| i == 0x8000_0000), Some(0x8000_0001));
+    }
+
+    /// 0x004D662D to 0x004D6650: the first pool for 1 to 0x3FFFFFFF, the third for 0x80000000 to 0xFFFFFFFE, the second
+    /// for everything else, 0 among them.
+    #[test]
+    fn world_database_add_object_0x004d6760_picks_the_asked_ids_pool() {
+        let ids = WorldIds::default();
+        for (id, pool) in [
+            (1, 0),
+            (0x3FFF_FFFF, 0),
+            (0x4000_0000, 1),
+            (0x7FFF_FFFF, 1),
+            (0x8000_0000, 2),
+            (0xFFFF_FFFE, 2),
+            (0, 1),
+        ] {
+            assert_eq!(ids.pool_of(id), pool, "id {id:#x}");
+        }
+    }
+
+    /// TakeNextId's none (-1) is what AddObject returns: a wrapped first pool whose every id is held has none to give.
+    #[test]
+    fn world_database_add_object_0x004d6760_a_full_pool_gives_none() {
+        let mut ids = WorldIds::default();
+        ids.load(0, 0x3FFF_FFFE);
+        assert_eq!(ids.take(None, |_| true), None);
+        assert_eq!(ids.take(Some(crate::vm::value::OBJECT_INVALID), |_| true), None);
+    }
+
+    /// PUSH 0 at 0x004D6667: ids with none asked for come from the first pool one after another.
+    #[test]
+    fn world_database_add_object_0x004d6760_unasked_ids_run_in_order() {
+        let mut ids = WorldIds::default();
+        let got: Vec<_> = (0..4).map(|_| ids.take(None, |_| false).unwrap()).collect();
+        assert_eq!(got, [1, 2, 3, 4]);
     }
 
     /// Applies a save's (pool number, cursor) entries to a fresh world's pools in order, as `WorldDatabase::ReadFromSave`

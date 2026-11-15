@@ -5083,6 +5083,20 @@ mod id_pool_tests {
         w.load_id_pool(FIXTURE_NO_POOL, FIXTURE_CURSORS[0]);
         assert_eq!(w.id_cursors(), FIXTURE_CURSORS, "another pool number is ignored");
     }
+
+    /// `WorldDatabase::AddObject` (0x004D6760) returns the id it gave (MOV EAX, EDI at 0x004D6694) and the object is stored
+    /// under it, an asked -1 taking the next free id like none asked.
+    #[test]
+    fn world_database_add_object_0x004d6760_stores_the_object_under_the_id_returned() {
+        let mut w = World::default();
+        let asked = w.add_as(Some(700), ObjectType::Waypoint, "a", "a", 0, Vec3::ZERO);
+        assert_eq!(asked, 700);
+        assert_eq!(w.get(asked).map(|o| o.id), Some(700));
+        let unasked = w.add_as(Some(OBJECT_INVALID), ObjectType::Waypoint, "b", "b", 0, Vec3::ZERO);
+        assert_eq!(unasked, 701);
+        assert_eq!(w.get(unasked).map(|o| o.tag.as_str()), Some("b"));
+        assert!(w.get(OBJECT_INVALID).is_none());
+    }
 }
 
 #[cfg(test)]
