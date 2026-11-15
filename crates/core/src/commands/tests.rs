@@ -6682,7 +6682,7 @@ fn set_local_command(
 }
 
 /// GetLocalCommand (0x00657500) of `name` on `object`: the command pushed.
-fn get_local_command(w: &mut World, caller: u32, object: u32, name: &str) -> CommandData {
+fn local_command(w: &mut World, caller: u32, object: u32, name: &str) -> CommandData {
     let v = call(
         w,
         caller,
@@ -6706,7 +6706,7 @@ fn set_local_command_0x0066e3f0_stores_the_command_on_an_object() {
         .insert("CMD".into(), CommandData::default());
     let wait = wait_for(&mut w, c, 2.0);
     set_local_command(&mut w, c, c, "CMD", &wait, Some(&Declared));
-    let got = get_local_command(&mut w, c, c, "CMD");
+    let got = local_command(&mut w, c, c, "CMD");
     assert_eq!((got.kind, got.floats.clone()), (WAIT, vec![2.0]));
 }
 
@@ -6720,7 +6720,7 @@ fn set_local_command_0x0066e3f0_stores_on_an_area_and_the_module() {
     let wait = wait_for(&mut w, c, 1.0);
     for id in [area, w.module()] {
         set_local_command(&mut w, c, id, "CMD", &wait, None);
-        assert_eq!(get_local_command(&mut w, c, id, "CMD").kind, WAIT, "{id}");
+        assert_eq!(local_command(&mut w, c, id, "CMD").kind, WAIT, "{id}");
     }
 }
 
@@ -6777,10 +6777,10 @@ fn set_local_command_0x0066e3f0_stores_a_copy_each_set_replacing_the_last() {
     let wait = wait_for(&mut w, c, 1.0);
     set_local_command(&mut w, c, c, "CMD", &wait, None);
     let _changed = call(&mut w, c, SET_COMMAND_FLOAT, &[wait.clone(), F(5.0), I(0)]);
-    assert_eq!(get_local_command(&mut w, c, c, "CMD").floats, [1.0]);
+    assert_eq!(local_command(&mut w, c, c, "CMD").floats, [1.0]);
     let longer = wait_for(&mut w, c, 3.0);
     set_local_command(&mut w, c, c, "CMD", &longer, None);
-    assert_eq!(get_local_command(&mut w, c, c, "CMD").floats, [3.0]);
+    assert_eq!(local_command(&mut w, c, c, "CMD").floats, [3.0]);
 }
 
 /// SetLocalCommand (0x0066E3F0) pushes nothing (0x0066E54C returns 0): the value under its arguments is left alone.
