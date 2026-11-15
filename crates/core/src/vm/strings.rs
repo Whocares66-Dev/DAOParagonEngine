@@ -836,6 +836,51 @@ mod tests {
         assert_eq!(find("|PlayHit", "Left", 0), -1);
     }
 
+    /// StringUpperCase run as a script runs it (COMMAND_STRINGUPPERCASE 0x0064FE30, its rule 0x004C38E0).
+    fn upper(s_: &str) -> Value {
+        match &run(vec![
+            s(s_),
+            Op::Action {
+                command: STRING_UPPER_CASE,
+                args: 1,
+            },
+            Op::Retn,
+        ])[..]
+        {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Each of 'a'..'z' (0x61..0x7A, the test at 0x004C3933) loses 0x20: its upper-case letter.
+    #[test]
+    fn upper_case_raises_each_ascii_lower_case_letter() {
+        assert_eq!(upper("abcdefghijklmnopqrstuvwxyz"), text("ABCDEFGHIJKLMNOPQRSTUVWXYZ"));
+        assert_eq!(upper("aBc"), text("ABC"));
+    }
+
+    /// Every unit outside 'a'..'z' is copied as it is, the neighbours of the range ('`' and '{') too.
+    #[test]
+    fn upper_case_copies_every_other_ascii_unit() {
+        assert_eq!(upper("`{AZ09 _-!@~"), text("`{AZ09 _-!@~"));
+    }
+
+    /// No locale: a letter outside ASCII keeps its case, and a character outside the Basic Multilingual Plane is copied.
+    #[test]
+    fn upper_case_leaves_non_ascii_letters() {
+        assert_eq!(upper("\u{e9}\u{3b1}\u{1F600}a"), text("\u{e9}\u{3b1}\u{1F600}A"));
+    }
+
+    /// The result is the source's length: the empty string gives the empty string.
+    #[test]
+    fn upper_case_keeps_the_length() {
+        assert_eq!(upper(""), text(""));
+        let Value::String(r) = upper("a\u{1F600}b") else {
+            panic!()
+        };
+        assert_eq!(r.encode_utf16().count(), 4);
+    }
+
     #[test]
     fn case_changes_only_ascii_letters() {
         // 0x004C38E0: 'a' to 'z' only, whatever the locale.
