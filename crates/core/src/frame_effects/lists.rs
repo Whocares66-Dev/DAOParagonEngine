@@ -1820,6 +1820,43 @@ mod tests {
         );
     }
 
+    fn last_ids(effects: &Effects) -> Vec<&str> {
+        effects.last.iter().map(|i| i.program.id.as_str()).collect()
+    }
+
+    /// Add 0x00457400 appends (0x0045740F) then sorts (Sort 0x00457250 at 0x0045741D): an effect added after a higher layer
+    /// draws before it.
+    #[test]
+    fn add_0x00457400_sorts_an_added_effect_into_layer_order() {
+        let mut effects = Effects::default();
+        effects.add_last(Instance::new(named("high", 30, 0, false), Owner::Game));
+        effects.add_last(Instance::new(named("mid", 20, 0, false), Owner::Game));
+        effects.add_last(Instance::new(named("low", 10, 0, false), Owner::Game));
+        assert_eq!(last_ids(&effects), ["low", "mid", "high"]);
+    }
+
+    /// The whole list is sorted again on each add, with the game's sort (0x00456900): B then C added after A, all of one
+    /// layer, leave C, A, B.
+    #[test]
+    fn add_0x00457400_resorts_the_whole_list_so_ties_follow_the_games_sort() {
+        let mut effects = Effects::default();
+        for id in ["a", "b", "c"] {
+            effects.add_last(Instance::new(named(id, 5, 0, false), Owner::Game));
+        }
+        assert_eq!(last_ids(&effects), ["c", "a", "b"]);
+    }
+
+    /// push_back only grows the list: a second instance of an effect already there is added beside it.
+    #[test]
+    fn add_0x00457400_adds_beside_an_instance_already_there() {
+        let mut effects = Effects::default();
+        effects.add_last(Instance::new(named("da_dof", 5, 0, false), Owner::Dialogue));
+        effects.add_last(Instance::new(named("da_dof", 5, 0, false), Owner::Cut(1, 2)));
+        assert_eq!(effects.last.len(), 2);
+        assert_eq!(last_ids(&effects), ["da_dof", "da_dof"]);
+        assert_eq!(effects.last[0].owner, Owner::Cut(1, 2));
+    }
+
     /// A cut's action lives while given, each its own instance, enabled by its actor.
     #[test]
     fn a_cuts_effects() {
