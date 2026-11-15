@@ -1206,6 +1206,80 @@ mod tests {
         assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, chest);
     }
 
+    /// `CCPlaceable::HandleMessage_AcquireItemMessage` (0x0074FCC0): a pack item dropped on the panel leaves the creature
+    /// for the placeable's own inventory (`ForScript_MoveItem` 0x007633F0 on the placeable's possessor, +0x440).
+    #[test]
+    fn container_acquire_item_0x0074fcc0_moves_a_pack_item_into_the_placeable() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(hero, "sword", 1);
+        let (loot, _) = s.with(|f| container_acquire_item(f, chest, sword));
+        assert_eq!(loot.moved, [sword]);
+        assert!(!loot.failed);
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+        assert!(s.world.get(hero).unwrap().inventory.is_empty());
+        assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, chest);
+    }
+
+    /// 0x0074FD1B: the move runs with 0x400 or'd in, so the placeable's INVENTORY_ADDED runs at once with the sword already
+    /// in it; the flags are put back as they were, bits set before included (0x0074FD7E).
+    #[test]
+    fn container_acquire_item_0x0074fcc0_delivers_the_events_at_once_and_restores_the_flags() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(hero, "sword", 1);
+        s.world.inventory_flags = NO_ALERT;
+        let (_, log) = s.with(|f| container_acquire_item(f, chest, sword));
+        // ADDED (6) on the chest, which counts its one sword; no REMOVED from the hero, a creature outside the party.
+        let digits = |l: &String| l.chars().filter(char::is_ascii_digit).collect::<String>();
+        let seen: Vec<String> = log.iter().map(digits).collect();
+        assert_eq!(seen, ["6", "1"], "{log:?}");
+        assert_eq!(s.world.inventory_flags, NO_ALERT, "0x0074FD7E: the flags are restored");
+    }
+
+    /// 0x0074FD0B: an id naming no item skips the move: nothing moves, no event runs, the flags are untouched.
+    #[test]
+    fn container_acquire_item_0x0074fcc0_does_nothing_for_no_item() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(hero, "sword", 1);
+        let before = s.world.inventory_flags;
+        let (loot, log) = s.with(|f| container_acquire_item(f, chest, 99_999));
+        assert_eq!(loot, Loot::default());
+        assert!(log.is_empty(), "{log:?}");
+        assert!(s.world.get(chest).unwrap().inventory.is_empty());
+        assert_eq!(s.world.get(hero).unwrap().inventory, [sword]);
+        assert_eq!(s.world.inventory_flags, before);
+    }
+
+    /// A placeable whose backpack is full refuses the add: the item stays with its holder, nothing lost (the rollback at
+    /// 0x0074FD68 has an empty list to send back).
+    #[test]
+    fn container_acquire_item_0x0074fcc0_leaves_a_refused_item_with_its_holder() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        for _ in 0..BACKPACK_MAX {
+            s.give(chest, "sword", 1);
+        }
+        let sword = s.give(hero, "sword", 1);
+        let (loot, _) = s.with(|f| container_acquire_item(f, chest, sword));
+        assert!(loot.failed);
+        assert!(loot.moved.is_empty());
+        assert_eq!(s.world.get(hero).unwrap().inventory, [sword]);
+        assert_eq!(s.world.get(chest).unwrap().inventory.len(), BACKPACK_MAX);
+        assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, hero);
+    }
+
+    /// 0x0074FCC0 plays no "Click" (no PlayGUISound): the container's take gives no sound row, the creature's does.
+    #[test]
+    fn container_acquire_item_0x0074fcc0_plays_no_click() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(hero, "sword", 1);
+        let (loot, _) = s.with(|f| container_acquire_item(f, chest, sword));
+        assert_eq!(loot.sound_row, None);
+    }
+
     /// 0x006A205B: a container or receiver that holds no items is a failed move, so the overlay flashes.
     #[test]
     fn acquire_all_items_0x006a1fd0_flashes_for_a_missing_possessor() {
