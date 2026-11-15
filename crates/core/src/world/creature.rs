@@ -4224,7 +4224,8 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(5), I(1)]);
         assert_eq!(w.get(c).unwrap().creature.modal, [5]);
-        // Switch 0 for ability 1: ability 1 is not listed, so nothing changes; were the two swapped, 5 would be taken out.
+        // Switch 0 for ability 1: ability 1 is not listed, so nothing changes; were the two swapped, the first call would
+        // have listed ability 1 and this one would add ability 0.
         call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(1), I(0)]);
         assert_eq!(w.get(c).unwrap().creature.modal, [5]);
     }
