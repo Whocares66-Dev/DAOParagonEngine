@@ -1513,6 +1513,115 @@ mod tests {
         assert_eq!(host.printed, ["7"]);
     }
 
+    /// An array of `tag` reserved, each `(value, index)` stored into it in turn; the array's elements as the run left them.
+    fn stored(tag: u8, writes: &[(Value, i32)]) -> Result<Vec<Value>, Error> {
+        let mut ops = vec![Op::RsAdd(Kind::Array(tag))];
+        for (value, index) in writes {
+            ops.extend([
+                Op::Const(value.clone()),
+                Op::Const(Value::Int(*index)),
+                Op::CpSpToAl { offset: -12, size: 4 },
+                Op::MovSp(-4),
+            ]);
+        }
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("store", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Recorder::default())?;
+        match machine.stack() {
+            [Value::Array(t, elements)] if *t == tag => Ok(elements.clone()),
+            other => panic!("the array, not {other:?}"),
+        }
+    }
+
+    /// WriteArrayElement (0x00A2EC20): an element index above 0x400 answers 0 (0x00A2EC80 to 0x00A2EF47) and the run
+    /// fails; a negative one is the same, taken unsigned.
+    #[test]
+    fn write_array_element_fails_an_index_above_0x400() {
+        assert!(stored(0x40, &[(Value::Int(7), ARRAY_INDEX_MAX + 1)]).is_err());
+        assert!(stored(0x40, &[(Value::Int(7), -1)]).is_err());
+    }
+
+    /// WriteArrayElement (0x00A2EC20): 0x400 itself passes the `JA` at 0x00A2EC80, the array grown to 0x401.
+    #[test]
+    fn write_array_element_stores_at_index_0x400() {
+        let elements = stored(0x40, &[(Value::Int(7), ARRAY_INDEX_MAX)]).unwrap();
+        assert_eq!(elements.len(), ARRAY_INDEX_MAX as usize + 1);
+        assert_eq!(elements[ARRAY_INDEX_MAX as usize], Value::Int(7));
+    }
+
+    /// WriteArrayElement (0x00A2EC20): a value of the element type replaces what the element held, for each of the int,
+    /// float, string, object and resource arrays (0x00A2ED07, 0x00A2ED49, 0x00A2EE2E, 0x00A2ED8B, 0x00A2EEE9).
+    #[test]
+    fn write_array_element_replaces_the_element() {
+        let cases = [
+            (0x40, Value::Int(1), Value::Int(2)),
+            (0x41, Value::Float(1.5), Value::Float(2.5)),
+            (0x42, Value::String(Arc::from("a")), Value::String(Arc::from("b"))),
+            (0x43, Value::Object(1), Value::Object(2)),
+            (
+                0x44,
+                Value::Resource(Arc::from("a.dlg")),
+                Value::Resource(Arc::from("b.dlg")),
+            ),
+        ];
+        for (tag, first, second) in cases {
+            let elements = stored(tag, &[(first, 0), (second.clone(), 0)]).unwrap();
+            assert_eq!(elements, [second], "array {tag:#x}");
+        }
+    }
+
+    /// WriteArrayElement (0x00A2EC20): a write past the end resizes to index + 1 with zeros (0x005AE960, 0x00534B10,
+    /// 0x0063D330 = fill with 0): object id 0, not OBJECT_INVALID; a null string or resource, read as an empty one.
+    #[test]
+    fn write_array_element_fills_the_gap_with_zeros() {
+        let cases = [
+            (0x40, Value::Int(7), Value::Int(0)),
+            (0x41, Value::Float(7.0), Value::Float(0.0)),
+            (0x42, Value::String(Arc::from("s")), Value::String(Arc::from(""))),
+            (0x43, Value::Object(7), Value::Object(0)),
+            (0x44, Value::Resource(Arc::from("r")), Value::Resource(Arc::from(""))),
+        ];
+        for (tag, value, zero) in cases {
+            let elements = stored(tag, &[(value.clone(), 2)]).unwrap();
+            assert_eq!(elements, [zero.clone(), zero, value], "array {tag:#x}");
+        }
+    }
+
+    /// WriteArrayElement (0x00A2EC20): a value whose type is not the element type (0x00A2ECA8) is not stored, nor does
+    /// it grow the array, and the store answers 1 (0x00A2EE30).
+    #[test]
+    fn write_array_element_skips_a_value_of_another_type_and_succeeds() {
+        let elements = stored(
+            0x40,
+            &[(Value::Int(7), 0), (Value::Float(1.5), 0), (Value::Object(3), 4)],
+        )
+        .unwrap();
+        assert_eq!(elements, [Value::Int(7)]);
+        let elements = stored(0x43, &[(Value::Int(3), 1)]).unwrap();
+        assert!(elements.is_empty());
+    }
+
+    /// WriteArrayElement (0x00A2EC20): an element type outside the jump table's cases (0x00A2ECB5) stores nothing and
+    /// still answers 1.
+    #[test]
+    fn write_array_element_stores_nothing_in_an_array_of_no_case() {
+        let elements = stored(0x45, &[(Value::Int(7), 0)]).unwrap();
+        assert!(elements.is_empty());
+    }
+
+    /// WriteArrayElement (0x00A2EC20): an engine-structure array (element type 0x10..0x19) takes its own structure
+    /// (0x00A2EEEE..0x00A2EF40), the gap null handles; another structure type is not stored.
+    #[test]
+    fn write_array_element_stores_an_engine_structure() {
+        use crate::vm::value::Engine;
+        let effect = Value::Engine(Engine { kind: 0x13, id: 5 });
+        let elements = stored(0x53, &[(effect.clone(), 1)]).unwrap();
+        assert_eq!(elements, [Value::Engine(Engine { kind: 0x13, id: 0 }), effect]);
+        let event = Value::Engine(Engine { kind: 0x10, id: 5 });
+        assert!(stored(0x53, &[(event, 0)]).unwrap().is_empty());
+    }
+
     #[test]
     fn an_index_past_1024_fails_the_script() {
         // int[] a; print(a[1025]): past the exe's cap, the script fails (-649); a[1024] is a
