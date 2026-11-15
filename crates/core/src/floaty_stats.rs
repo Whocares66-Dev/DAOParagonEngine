@@ -533,7 +533,7 @@ mod tests {
         for step in -10..=100 {
             let s = distance_scale(step as f32 * 0.5);
             assert!(s <= last);
-            assert!(s <= FLOATY_SCALE_NEAR && s >= FLOATY_SCALE_FAR - 1e-6);
+            assert!((FLOATY_SCALE_FAR - 1e-6..=FLOATY_SCALE_NEAR).contains(&s));
             last = s;
         }
     }
