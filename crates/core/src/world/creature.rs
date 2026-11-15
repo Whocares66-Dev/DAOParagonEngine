@@ -112,8 +112,8 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // GetPackage 0x00661430 (creature +0x7E8), GetPackageAI 0x00661490 (+0x7EC).
     (GET_PACKAGE, 0, "package", 0),
     (GET_PACKAGE_AI, 0, "package_ai", 0),
-    // GetCombatantType 0x00664640.
-    (GET_COMBATANT_TYPE, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
+    // GetCombatantType 0x00664640: the creature's `Combatant` (+0xBD4, read at 0x0066467E), 0 unless the template says otherwise.
+    (GET_COMBATANT_TYPE, 0, "combatant", 0),
     // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
     // falling below 1 (properties.rs).
     // IsImmortal 0x00659BE0, Engine_SetImmortal 0x00659C50 (is_immortal / set_immortal below).
@@ -441,7 +441,7 @@ const CREATURE_ONLY: &[u16] = &[
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
-/// GetActiveWeaponSet, 0x00661464 GetPackage and 0x006614C4 GetPackageAI).
+/// GetActiveWeaponSet, 0x00661464 GetPackage, 0x006614C4 GetPackageAI and 0x0066467C GetCombatantType).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
     SET_COMBAT_STATE,
     GET_COMBAT_STATE,
@@ -449,6 +449,7 @@ const CREATURE_BY_ID_ONLY: &[u16] = &[
     GET_ACTIVE_WEAPON_SET,
     GET_PACKAGE,
     GET_PACKAGE_AI,
+    GET_COMBATANT_TYPE,
 ];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
@@ -4808,6 +4809,58 @@ mod tests {
         w.get_mut(c).unwrap().state.remove("package_ai");
         w.get_mut(c).unwrap().state.insert("package", 5);
         assert_eq!(get_package_ai(&mut w, c), [I(0)]);
+    }
+
+    /// `GetCombatantType` (0x00664640, command 763) of `o`, asked by the hero.
+    fn get_combatant_type(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::vm::commands::GET_COMBATANT_TYPE, &[O(o)])
+    }
+
+    /// `GetCombatantType` (0x00664640): a creature answers its `Combatant` (+0xBD4, read at 0x0066467E) as stored, any int.
+    #[test]
+    fn getcombatanttype_0x00664640_a_creature_answers_its_combatant_as_stored() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        for v in [1, 0, 2, -1, 7] {
+            w.get_mut(c).unwrap().state.insert("combatant", v);
+            assert_eq!(get_combatant_type(&mut w, c), [I(v)], "{v}");
+        }
+    }
+
+    /// `GetCombatantType` (0x00664640): a creature never given a `Combatant` answers 0.
+    #[test]
+    fn getcombatanttype_0x00664640_a_creature_with_none_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.remove("combatant");
+        assert_eq!(get_combatant_type(&mut w, c), [I(0)]);
+    }
+
+    /// `GetCombatantType` (0x00664640): `GetCreatureById` answers null for any other kind, and the `JZ` at 0x0066467C pushes
+    /// the 0 it starts with (0x00664655), whatever value the object holds.
+    #[test]
+    fn getcombatanttype_0x00664640_answers_0_for_a_non_creature() {
+        let (mut w, area) = crate::test_support::world();
+        for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            w.get_mut(o).unwrap().state.insert("combatant", 1);
+            assert_eq!(get_combatant_type(&mut w, o), [I(0)], "{kind:?}");
+        }
+        w.get_mut(area).unwrap().state.insert("combatant", 1);
+        assert_eq!(get_combatant_type(&mut w, area), [I(0)]);
+    }
+
+    /// `GetCombatantType` (0x00664640): an id naming nothing (destroyed, never made, the invalid id) answers 0.
+    #[test]
+    fn getcombatanttype_0x00664640_an_id_naming_nothing_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let gone = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(gone).unwrap().state.insert("combatant", 1);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(get_combatant_type(&mut w, o), [I(0)], "{o}");
+        }
     }
 
     /// A creature holding `effects`.
