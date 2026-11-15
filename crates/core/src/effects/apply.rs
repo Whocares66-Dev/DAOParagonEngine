@@ -506,8 +506,10 @@ impl Functions<'_> {
             // `EffectsHolder::RaiseApplyEffect` (0x0079FE90, called at 0x007A110F) ends in `StartEffectVisual` (CALL at 0x007A0078)
             // for every effect it is handed, straight after the event and whether or not the script left it invalid: an
             // invalid one has its engine int 2 written 0 there (0x0079FC55). A sync refusal never reaches it (the call is gated
-            // on +0x48 at 0x007A1104).
-            e.start_effect_visual(false);
+            // on +0x48 at 0x007A1104). `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked of the holder's model level (-1 for
+            // no model, `GetModelLodLevel` 0x00695DE0); its refusal (an INSTANT effect above level 2) writes int 2 0 too (0x0079FC67).
+            let level = self.world.model_levels.get(&target).copied().unwrap_or(-1);
+            e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level));
         }
         if e.invalid {
             self.animate_effect(target, e, listed);

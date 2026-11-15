@@ -4503,31 +4503,148 @@ fn should_start_effect_visual_refuses_an_instant_above_level_2() {
     ));
 }
 
-/// `EffectsManager::StartEffectVisual` (0x0079FC10): the row stands where it makes a visual; at 0x0079FCD5 a refusal (0x0079FC4B row
-/// 0 or less, 0x0079FC55 invalid, 0x0079FC67 refused) writes engine int 2 as 0.
-#[test]
-fn start_effect_visual_clears_engine_int_2_where_it_refuses() {
-    /// Fixture: a visual row.
-    const ROW: i32 = 90139;
-    let with = |row: i32, invalid: bool| EffectData {
+/// Fixture: a visual row `StartEffectVisual`'s tests carry in engine int 2.
+const START_ROW: i32 = 90139;
+
+/// An effect carrying `row` in its engine int 2, invalid as given.
+fn with_start_row(row: i32, invalid: bool) -> EffectData {
+    EffectData {
         invalid,
         engine: EngineArguments {
             ints: vec![0, 0, row],
             ..Default::default()
         },
         ..Default::default()
-    };
-    let mut shown = with(ROW, false);
-    assert_eq!(shown.start_effect_visual(false), Some(ROW));
-    assert_eq!(shown.engine.ints[START_VISUAL_INT], ROW);
-    for (mut e, refused) in [
-        (with(-1, false), false),
-        (with(ROW, true), false),
-        (with(ROW, false), true),
-    ] {
-        assert_eq!(e.start_effect_visual(refused), None);
+    }
+}
+
+/// `EffectsManager::StartEffectVisual` (0x0079FC10): a valid effect with a row above 0, not refused, has its visual made of that
+/// row, and its engine int 2 is left as it was (no `SetInteger` on the path 0x0079FC69..0x0079FCD3).
+#[test]
+fn start_effect_visual_makes_the_row_and_keeps_engine_int_2() {
+    let mut e = with_start_row(START_ROW, false);
+    assert_eq!(e.start_effect_visual(false), Some(START_ROW));
+    assert_eq!(e.engine.ints[START_VISUAL_INT], START_ROW);
+    // A row of 1 is above 0 (`JLE` at 0x0079FC4B).
+    let mut one = with_start_row(1, false);
+    assert_eq!(one.start_effect_visual(false), Some(1));
+    assert_eq!(one.engine.ints[START_VISUAL_INT], 1);
+}
+
+/// 0x0079FC4B: a row of 0 or less (an unset engine int 2 reads 0) makes nothing and writes engine int 2 as 0 (0x0079FCDB).
+#[test]
+fn start_effect_visual_clears_a_row_of_0_or_less() {
+    for row in [0, -1] {
+        let mut e = with_start_row(row, false);
+        assert_eq!(e.start_effect_visual(false), None);
         assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
     }
+    let mut unset = EffectData::default();
+    assert_eq!(unset.start_effect_visual(false), None);
+    assert_eq!(unset.engine.ints.get(START_VISUAL_INT), Some(&0));
+}
+
+/// 0x0079FC55: an invalid effect (+0x48 set) makes nothing even with a row above 0, and its engine int 2 is written 0.
+#[test]
+fn start_effect_visual_clears_an_invalid_effects_row() {
+    let mut e = with_start_row(START_ROW, true);
+    assert_eq!(e.start_effect_visual(false), None);
+    assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+}
+
+/// 0x0079FC67: `ShouldStartEffectVisual`'s refusal (an INSTANT effect above model level 2) makes nothing and writes engine int 2 as
+/// 0; what it lets through (another duration type, level 2 or less, no model) makes the row.
+#[test]
+fn start_effect_visual_clears_the_row_should_start_effect_visual_refuses() {
+    let refused = !should_start_effect_visual(DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL + 1);
+    let mut e = with_start_row(START_ROW, false);
+    assert_eq!(e.start_effect_visual(refused), None);
+    assert_eq!(e.engine.ints[START_VISUAL_INT], 0);
+    for (duration_type, level) in [
+        (DURATION_INSTANT, INSTANT_VISUAL_LAST_LEVEL),
+        (DURATION_INSTANT, -1),
+        (DURATION_TEMPORARY, INSTANT_VISUAL_LAST_LEVEL + 1),
+    ] {
+        let refused = !should_start_effect_visual(duration_type, level);
+        let mut e = with_start_row(START_ROW, false);
+        assert_eq!(e.start_effect_visual(refused), Some(START_ROW));
+        assert_eq!(e.engine.ints[START_VISUAL_INT], START_ROW);
+    }
+}
+
+/// A scripted effect's apply ends in `StartEffectVisual` (`RaiseApplyEffect` 0x0079FE90, the call at 0x007A0078), which asks
+/// `ShouldStartEffectVisual` of the holder's model level (CALL 0x0079FC5D): an INSTANT one on a holder above level 2 is listed with
+/// its engine int 2 written 0; at level 2, or a temporary one above it, keeps its row.
+#[test]
+fn a_scripted_instant_above_level_2_has_its_engine_int_2_cleared() {
+    /// Fixture: a scripted type (above the native ones), _EffectDOT's.
+    const TYPE_DOT: i32 = 1017;
+    let listed_row = |level: i32, duration_type: i32| {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.model_levels.insert(c, level);
+        let e = EffectData {
+            kind: TYPE_DOT,
+            duration_type,
+            ..with_start_row(START_ROW, false)
+        };
+        Functions::new(&mut world).hold_effect(c, e);
+        let o = world.get(c).unwrap();
+        o.effects[0].engine.ints[START_VISUAL_INT]
+    };
+    assert_eq!(listed_row(FAR_LEVEL, DURATION_INSTANT), 0);
+    assert_eq!(listed_row(INSTANT_VISUAL_LAST_LEVEL, DURATION_INSTANT), START_ROW);
+    assert_eq!(listed_row(FAR_LEVEL, DURATION_TEMPORARY), START_ROW);
+}
+
+/// A scripted effect left invalid by its APPLY_EFFECT still reaches `StartEffectVisual` (0x007A0078 follows the event whatever
+/// it left), and its engine int 2 is written 0 there (0x0079FC55).
+#[test]
+fn a_scripted_effect_invalid_after_its_event_has_its_engine_int_2_cleared() {
+    const TYPE_DOT: i32 = 1017;
+    let mut world = World::default();
+    // The holder's script refuses its APPLY_EFFECT (`SetIsCurrentEffectValid(FALSE)`).
+    let c = creature(&mut world, "rejecter");
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    let e = EffectData {
+        kind: TYPE_DOT,
+        duration_type: DURATION_TEMPORARY,
+        ..with_start_row(START_ROW, false)
+    };
+    f.hold_effect(c, e);
+    let o = world.get(c).unwrap();
+    assert_eq!(o.effects[0].engine.ints[START_VISUAL_INT], 0);
+    assert!(world.applied_visuals.is_empty());
+}
+
+/// The visual made for a held scripted effect is its row, with the scale and tint `GetVisualParams` (0x0079F540) reads from it,
+/// handed to the host as the effect's picture (its handle kept at +0x74, 0x0079FCBA).
+#[test]
+fn a_scripted_effects_visual_is_made_of_its_row_scale_and_tint() {
+    const TYPE_DOT: i32 = 1017;
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let e = EffectData {
+        id: FIRST_ID,
+        kind: TYPE_DOT,
+        duration_type: DURATION_TEMPORARY,
+        engine: EngineArguments {
+            ints: vec![0, 0, START_ROW, 0, 1],
+            floats: vec![0.0, 0.0, 0.0, 2.0],
+            vectors: vec![Vec3::ZERO, Vec3::ZERO, Vec3::ZERO, Vec3::new(0.5, 0.25, 1.0)],
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    Functions::new(&mut world).hold_effect(c, e);
+    let o = world.get(c).unwrap();
+    let id = o.effects[0].id;
+    assert_eq!(world.applied_visuals, [(c, id, START_ROW)]);
+    assert_eq!(o.effects[0].visual_row(), Some(START_ROW));
+    assert_eq!(o.effects[0].visual_scale(), 2.0);
+    assert_eq!(o.effects[0].visual_tint(), Some([0.5, 0.25, 1.0, 1.0]));
 }
 
 /// Fixture: where the wide-model test's creature stands along the path, the path's end, the frame and the time flown, in m, m, s, s.
