@@ -1335,7 +1335,12 @@ fn set_command_float_0x0066ee60_returns_a_null_command_as_it_is() {
     let null = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
     let set = set_command_float(&mut w, c, &null, 5.0, 0);
     assert_eq!(
-        call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[set.clone()]),
+        call(
+            &mut w,
+            c,
+            crate::vm::commands::GET_COMMAND_TYPE,
+            std::slice::from_ref(&set)
+        ),
         [I(0)]
     );
     assert_eq!(
