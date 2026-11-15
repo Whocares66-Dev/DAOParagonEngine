@@ -880,14 +880,15 @@ impl Functions<'_> {
             }
             CHECK_LINE_OF_SIGHT_VECTOR => {
                 // CheckLineOfSightVector (0x00655CA0, math.md): the same ray between two ground points, 1.8 m
-                // added to each z, in OBJECT_SELF's area; FALSE for a caller in no area.
+                // added to each z (the float at 0x00B0F264, 0x00655D34), in OBJECT_SELF's area, the first vector popped
+                // the ray's start (`CCArea::LineOfSight` 0x0067C3F0, called at 0x00655D5E). FALSE for a caller that
+                // `GetGameObjectById` (0x00655D08) does not find, or whose slot 0x18 (AsCCObject, 0x00655D1A) answers
+                // null, an area, the module or the party (`World::object`); FALSE too for one in no area
+                // (`CCObject::Area` 0x00695180, the `JZ` at 0x00655D32: `World::area`).
                 let from = m.pop_vector()?;
                 let to = m.pop_vector()?;
                 let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::combat::perception::EYE_HEIGHT);
-                let in_area = self
-                    .world
-                    .get(m.caller)
-                    .is_some_and(|o| self.world.get(o.area).is_some());
+                let in_area = self.world.object(m.caller).is_some() && self.world.area(m.caller).is_some();
                 let seen = in_area
                     && self
                         .data
@@ -1511,8 +1512,8 @@ mod tests {
     // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a real
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
     use crate::script_commands::{
-        CHECK_LINE_OF_SIGHT_OBJECT, GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION, IS_LOCATION_SAFE,
-        LOCATION as LOCATION_COMMAND,
+        CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION,
+        IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
     };
     use crate::test_support::{creature, world};
     use crate::{
@@ -1656,6 +1657,158 @@ mod tests {
             &[Value::Object(a), Value::Object(b)],
         );
         assert_eq!(out, vec![Value::Int(0)]);
+    }
+
+    /// A host whose `CCArea::LineOfSight` (0x0067C3F0) answers `clear` and keeps the rays it was asked.
+    struct Sight {
+        clear: bool,
+        rays: std::cell::RefCell<Vec<(Vec3, Vec3)>>,
+    }
+
+    impl Sight {
+        fn new(clear: bool) -> Self {
+            Self {
+                clear,
+                rays: Default::default(),
+            }
+        }
+    }
+
+    impl Data for Sight {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn line_of_sight(&self, from: Vec3, to: Vec3) -> Option<bool> {
+            self.rays.borrow_mut().push((from, to));
+            Some(self.clear)
+        }
+    }
+
+    /// CheckLineOfSightVector(from, to) run by `caller` over `host`, as a script calls it: what it leaves on the stack.
+    fn check_line_of_sight_vector(
+        w: &mut World,
+        caller: u32,
+        from: Vec3,
+        to: Vec3,
+        host: Option<&dyn Data>,
+    ) -> Vec<Value> {
+        let mut ops = Vec::new();
+        for v in [to, from] {
+            ops.extend(v.to_array().map(|c| Op::Const(Value::Float(c))));
+        }
+        ops.push(Op::Action {
+            command: CHECK_LINE_OF_SIGHT_VECTOR,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut f = Functions::new(w);
+        f.data = host;
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    const FROM: Vec3 = Vec3::new(1.0, 2.0, 0.5);
+    const TO: Vec3 = Vec3::new(3.0, 4.0, -1.0);
+
+    /// 0x00655D08..0x00655D11: a caller id `GetGameObjectById` (0x005D5840) does not find answers FALSE, no ray cast.
+    #[test]
+    fn check_line_of_sight_position_is_false_for_a_caller_that_is_not_there() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let host = Sight::new(true);
+        for gone in [c + 1000, OBJECT_INVALID] {
+            assert_eq!(
+                check_line_of_sight_vector(&mut w, gone, FROM, TO, Some(&host)),
+                [Value::Int(0)],
+                "{gone}"
+            );
+        }
+        assert!(host.rays.borrow().is_empty());
+    }
+
+    /// 0x00655D1A..0x00655D1E: an area, the module or the party is found, but its slot 0x18 (AsCCObject) answers null:
+    /// FALSE, no ray cast, though an area's own area id names the module.
+    #[test]
+    fn check_line_of_sight_position_is_false_for_an_area_the_module_or_the_party() {
+        let (mut w, area) = world();
+        let host = Sight::new(true);
+        for caller in [area, w.module(), w.party()] {
+            assert_eq!(
+                check_line_of_sight_vector(&mut w, caller, FROM, TO, Some(&host)),
+                [Value::Int(0)],
+                "{caller}"
+            );
+        }
+        assert!(host.rays.borrow().is_empty());
+    }
+
+    /// 0x00655D2B..0x00655D32: `CCObject::Area` (0x00695180) null, the area id naming nothing or an object that is no
+    /// area: FALSE, no ray cast.
+    #[test]
+    fn check_line_of_sight_position_is_false_for_a_caller_in_no_area() {
+        let (mut w, area) = world();
+        let other = creature(&mut w, area, 0, Vec3::ZERO);
+        let host = Sight::new(true);
+        for id in [OBJECT_INVALID, other + 1000, other] {
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().area = id;
+            assert_eq!(
+                check_line_of_sight_vector(&mut w, c, FROM, TO, Some(&host)),
+                [Value::Int(0)],
+                "area id {id}"
+            );
+        }
+        assert!(host.rays.borrow().is_empty());
+    }
+
+    /// 0x00655D34..0x00655D5E: the ray runs from the first vector popped to the second, each z raised by 1.8 (the float
+    /// at 0x00B0F264, `EYE_HEIGHT`), its x and y as given.
+    #[test]
+    fn check_line_of_sight_position_casts_from_the_first_vector_raised_to_the_eyes() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(50.0, 50.0, 0.0));
+        let host = Sight::new(true);
+        check_line_of_sight_vector(&mut w, c, FROM, TO, Some(&host));
+        let eye = crate::combat::perception::EYE_HEIGHT;
+        assert_eq!(
+            host.rays.borrow()[..],
+            [(
+                Vec3::new(FROM.x, FROM.y, FROM.z + eye),
+                Vec3::new(TO.x, TO.y, TO.z + eye)
+            )]
+        );
+    }
+
+    /// 0x00655D63..0x00655D72: LineOfSight's boolean pushed as an int, 1 clear and 0 blocked.
+    #[test]
+    fn check_line_of_sight_position_answers_the_rays_verdict() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for (clear, want) in [(true, 1), (false, 0)] {
+            let host = Sight::new(clear);
+            assert_eq!(
+                check_line_of_sight_vector(&mut w, c, FROM, TO, Some(&host)),
+                [Value::Int(want)]
+            );
+            assert_eq!(host.rays.borrow().len(), 1);
+        }
+    }
+
+    /// Where the host has no collision (`Data::line_of_sight` None), a caller in an area is answered seen.
+    #[test]
+    fn check_line_of_sight_position_is_seen_without_collision() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(check_line_of_sight_vector(&mut w, c, FROM, TO, None), [Value::Int(1)]);
     }
 
     /// 0x00696E9D: an instant visual raised on an area of effect has that area's creator for its creator.
