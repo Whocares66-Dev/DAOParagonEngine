@@ -1603,6 +1603,7 @@ mod tests {
         GET_NEAREST_OBJECT_BY_GROUP,
         GET_NEAREST_OBJECT_BY_HOSTILITY,
         GET_NEAREST_OBJECT_BY_TAG,
+        GET_TEAM,
         GET_TEAM_ID,
         IS_IMMORTAL,
         IS_MODAL_ABILITY_ACTIVE,
@@ -2160,21 +2161,117 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_WEAPON_STYLE, &[O(p)]), [I(0)]);
     }
 
-    /// SetTeamID (0x0065BC30): the team is stored only where the object's area (slot 0xA0) is found (0x0065BC94 `JZ`);
-    /// an object in no area keeps its team, and GetTeam's join order takes no number for it.
-    #[test]
-    fn set_team_id_writes_only_in_an_area() {
+    /// A world whose hero (the controlled creature) stands in a new area, so GetTeam reads that area's teams; the area.
+    fn team_world() -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        (w, area)
+    }
+
+    /// GetTeam's creature members, by `OBJECT_TYPE_CREATURE`, in join order.
+    fn team(w: &mut World, team: i32) -> Vec<Value> {
+        let hero = w.hero();
+        match call(w, hero, GET_TEAM, &[I(team), I(ObjectType::Creature.bit())]).as_slice() {
+            [Value::Array(_, members)] => members.clone(),
+            other => panic!("GetTeam answers one array, not {other:?}"),
+        }
+    }
+
+    /// SetTeamID (0x0065BC30): an object in an area has the int stored raw as its team (+0x3C4, 0x0065BCB6), and the
+    /// handler pushes nothing.
+    #[test]
+    fn set_team_id_stores_the_team_raw() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert!(call(&mut w, c, SET_TEAM_ID, &[O(c), I(-7)]).is_empty());
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(-7)]);
+        assert!(call(&mut w, c, SET_TEAM_ID, &[O(c), I(12)]).is_empty());
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(12)]);
+    }
+
+    /// SetTeamID (0x0065BC30): with no area found (slot 0xA0 null, `JZ` at 0x0065BC94) nothing is removed, added or
+    /// stored: the object keeps its team and takes no place in a team's list.
+    #[test]
+    fn set_team_id_writes_only_in_an_area() {
+        let (mut w, area) = team_world();
         let inside = w.add(ObjectType::Creature, "in", "in", area, Vec3::ZERO);
         let outside = w.add(ObjectType::Creature, "out", "out", w.module(), Vec3::ZERO);
-        /// A team: any int, which SetTeamID stores raw at +0x3C4 (0x0065BCB6).
-        const TEAM: i32 = 0x3C4;
-        call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(TEAM)]);
-        call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(TEAM)]);
-        assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(TEAM)]);
-        assert_eq!(call(&mut w, outside, GET_TEAM_ID, &[O(outside)]), [I(-1)]);
+        w.get_mut(outside).unwrap().state.insert("team", 3);
+        call(&mut w, inside, SET_TEAM_ID, &[O(inside), I(7)]);
+        call(&mut w, outside, SET_TEAM_ID, &[O(outside), I(7)]);
+        assert_eq!(call(&mut w, inside, GET_TEAM_ID, &[O(inside)]), [I(7)]);
+        assert_eq!(call(&mut w, outside, GET_TEAM_ID, &[O(outside)]), [I(3)]);
         assert!(w.get(outside).is_some_and(|o| !o.state.contains_key("team_seq")));
+    }
+
+    /// SetTeamID (0x0065BC30) finds its object with `GetObjectById` (CALL 0x005D5BE0 at 0x0065BC78): an area, or an id
+    /// naming nothing, is no object and nothing is set (`JZ` at 0x0065BC81).
+    #[test]
+    fn set_team_id_changes_nothing_for_an_id_get_object_by_id_does_not_find() {
+        let (mut w, area) = team_world();
+        let hero = w.hero();
+        assert!(call(&mut w, hero, SET_TEAM_ID, &[O(area), I(7)]).is_empty());
+        assert!(w.get(area).is_some_and(|a| !a.state.contains_key("team")));
+        let nothing = w.add(ObjectType::Creature, "gone", "gone", area, Vec3::ZERO);
+        w.destroy(nothing);
+        assert!(call(&mut w, hero, SET_TEAM_ID, &[O(nothing), I(7)]).is_empty());
+        assert!(team(&mut w, 7).is_empty());
+    }
+
+    /// SetTeamID (0x0065BC30): `AddObjectToTeam` (CALL 0x00687980 at 0x0065BCAD) pushes the object at the back of the
+    /// team's list, so a member set again is listed after those that joined since.
+    #[test]
+    fn set_team_id_joins_at_the_back_of_the_team() {
+        let (mut w, area) = team_world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        call(&mut w, a, SET_TEAM_ID, &[O(a), I(7)]);
+        call(&mut w, b, SET_TEAM_ID, &[O(b), I(7)]);
+        assert_eq!(team(&mut w, 7), [O(a), O(b)]);
+        call(&mut w, a, SET_TEAM_ID, &[O(a), I(7)]);
+        assert_eq!(team(&mut w, 7), [O(b), O(a)]);
+    }
+
+    /// SetTeamID (0x0065BC30): `RemoveObjectFromTeam` (CALL 0x00687A50 at 0x0065BCA0) takes the object out of its old
+    /// team's list, so GetTeam lists it under the new team only.
+    #[test]
+    fn set_team_id_leaves_the_old_team() {
+        let (mut w, area) = team_world();
+        let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+        call(&mut w, a, SET_TEAM_ID, &[O(a), I(7)]);
+        call(&mut w, b, SET_TEAM_ID, &[O(b), I(7)]);
+        call(&mut w, a, SET_TEAM_ID, &[O(a), I(8)]);
+        assert_eq!(team(&mut w, 7), [O(b)]);
+        assert_eq!(team(&mut w, 8), [O(a)]);
+    }
+
+    /// SetTeamID (0x0065BC30) writes the current team (+0x3C4, 0x0065BCB6) alone: the original (+0x3C8), which a pooled
+    /// creature's reset (0x006AB900) puts back, stays the team held before the first change.
+    #[test]
+    fn set_team_id_keeps_the_original_team() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("team", 3);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(7)]);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(8)]);
+        let x = w.get(c).unwrap();
+        assert_eq!((x.state["team"], x.state["team_original"]), (8, 3));
+    }
+
+    /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
+    /// the object is in no list, while -1 is stored as its team.
+    #[test]
+    fn set_team_id_minus_one_is_no_team() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(7)]);
+        call(&mut w, c, SET_TEAM_ID, &[O(c), I(-1)]);
+        assert!(team(&mut w, 7).is_empty());
+        assert!(team(&mut w, -1).is_empty());
+        assert_eq!(call(&mut w, c, GET_TEAM_ID, &[O(c)]), [I(-1)]);
     }
 
     /// `ForScript_SetSoundSet` (0x006BD0E0): every assignment of a new, non-empty set hands its project's load to the host
