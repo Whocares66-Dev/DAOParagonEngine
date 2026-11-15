@@ -4160,4 +4160,109 @@ mod tests {
         w.interface.auto_pause_combat = false;
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
     }
+
+    /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
+    fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
+        use crate::script_commands::SET_LOC_NAME;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_LOC_NAME,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        (ran.is_ok(), machine.stack().to_vec())
+    }
+
+    fn name_strref(w: &mut crate::World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        crate::test_support::call(w, hero, crate::vm::commands::GET_NAME_STRREF, &[Value::Object(o)])
+    }
+
+    /// `ScriptCommand::SETLOCNAME` 0x00664440: the object's name attribute (+0xD4) is given the id through slot +0x130
+    /// (0x00699F80), which GetNameStrref reads back; the command pushes nothing.
+    #[test]
+    fn set_loc_name_0x00664440_gives_the_object_the_strref() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        let (ok, stack) = set_loc_name_run(&mut w, &[Value::Object(c), I(1234)]);
+        assert!(ok);
+        assert!(stack.is_empty(), "{stack:?}");
+        assert_eq!(name_strref(&mut w, c), [I(1234)]);
+        let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(c), I(77)]);
+        assert!(ok);
+        assert_eq!(name_strref(&mut w, c), [I(77)], "a second call replaces the first");
+    }
+
+    /// 0x00664440: the LocString is built with empty text (`LocString::LocString` 0x004D1C70), so a name SetName gave is gone.
+    #[test]
+    fn set_loc_name_0x00664440_clears_the_name_set_name_gave() {
+        use crate::script_commands::{GET_NAME, SET_NAME};
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        crate::test_support::call(&mut w, hero, SET_NAME, &[Value::Object(c), Value::String("Rex".into())]);
+        assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
+        let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(c), I(1234)]);
+        assert!(ok);
+        assert_eq!(w.get(c).unwrap().strings.get("name"), None);
+        let name = crate::test_support::call(&mut w, hero, GET_NAME, &[Value::Object(c)]);
+        assert_ne!(name, [Value::String("Rex".into())]);
+    }
+
+    /// 0x00664440 looks the id up with `GetObjectById` (0x005D5BE0), any object, and the slot is CCObject's: a placeable and a
+    /// waypoint take the name as a creature does.
+    #[test]
+    fn set_loc_name_0x00664440_names_any_kind_of_object() {
+        use crate::ObjectType;
+        let (mut w, area) = crate::test_support::world();
+        for kind in [ObjectType::Placeable, ObjectType::Waypoint, ObjectType::Item] {
+            let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
+            let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(o), I(500)]);
+            assert!(ok);
+            assert_eq!(name_strref(&mut w, o), [I(500)], "{kind:?}");
+        }
+    }
+
+    /// 0x00664440 passes the int to the LocString as it is (0x006644BC..0x006644C5, no compare): 0, a negative id and one no
+    /// talk table has are all stored.
+    #[test]
+    fn set_loc_name_0x00664440_does_not_check_the_strref() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        for id in [0, -5, 0x7FFF_FFF0] {
+            let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(c), I(id)]);
+            assert!(ok);
+            assert_eq!(name_strref(&mut w, c), [I(id)]);
+        }
+    }
+
+    /// 0x00664440: an id with no object (`JZ` at 0x006644BA) skips the name and answers 0 (0x006644F4): no failure, nothing set.
+    #[test]
+    fn set_loc_name_0x00664440_no_object_does_nothing_and_succeeds() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        let (ok, stack) = set_loc_name_run(&mut w, &[Value::Object(crate::OBJECT_INVALID), I(1234)]);
+        assert!(ok, "the command does not fail");
+        assert!(stack.is_empty());
+        assert_eq!(name_strref(&mut w, c), [I(-1)], "no other object named");
+        assert!(w.interface.names.is_empty());
+    }
+
+    /// 0x00664440: a first cell that is no object (`StackPopObject`, `JNZ` at 0x00664489 not taken) or a second that is no int
+    /// (`JZ` at 0x006644A4) fails the command with -639 (0x0066448B), and the name is not set.
+    #[test]
+    fn set_loc_name_0x00664440_a_bad_cell_fails_the_command() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        let (ok, _) = set_loc_name_run(&mut w, &[I(5), I(1234)]);
+        assert!(!ok, "no object first");
+        let (ok, _) = set_loc_name_run(&mut w, &[Value::Object(c), Value::String("x".into())]);
+        assert!(!ok, "no int second");
+        assert_eq!(name_strref(&mut w, c), [I(-1)]);
+    }
 }
