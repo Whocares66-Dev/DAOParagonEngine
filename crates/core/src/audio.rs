@@ -1309,6 +1309,7 @@ pub fn parent_category(category: &str) -> Option<&'static str> {
 /// 0x005C3A80): a duck on a named category is stored on it and, the same update, on each of its direct children and no
 /// deeper (the child set at +0x2C, 0x005C3BF7; [`parent_category`] has the tree), the lesser gain standing (0x005C3BB3); a duck
 /// with no category name is stored on every category (the empty-name walk, 0x005C3A90, under [`ALL_CATEGORIES`]).
+/// `ducks` is what [`set_category`] stored, where no named gain is above the empty name's.
 pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>) -> f32 {
     let held = |name: &str| ducks.get(name).copied().unwrap_or(1.0);
     held(category)
@@ -1319,6 +1320,34 @@ pub fn duck_gain(category: &str, ducks: &std::collections::HashMap<String, f32>)
 /// The name a duck gives for every category at once: the empty name `SetCategory` takes (the name's length at +0x14 zero,
 /// 0x005C3A8C).
 pub const ALL_CATEGORIES: &str = "";
+
+/// `CContentRenderer_FMOD::SetCategory` (0x005C3A80), its gain (the category node's +0x20), into the frame's gains by
+/// lower-case category name that [`duck_gain`] reads:
+/// - a named category takes the gain only where it is below the one it holds (`TEST AH,0x5; JP` at 0x005C3BB3 keeps the
+///   held one, an equal one too). Its direct children take it by the same test (0x005C3C75); here they read it through
+///   their parent in [`duck_gain`], which gives the same gain as they are written at no other time;
+/// - the empty name ([`ALL_CATEGORIES`]) writes every category, whatever each holds (0x005C3AF1, no compare): what the
+///   named ducks before it stored is gone, and the gain stands for every category until a named duck lowers one.
+///
+/// A category that holds nothing here holds what the last empty-name write gave, 1 before any.
+///
+/// Left: the options' volume (+0x24, written with no compare to the category and its children, 0x005C3BC3 and 0x005C3C85),
+/// which `ApplyVolumeOptions` (0x005BC2F0) alone passes and [`voice_category_gain`] gives; the pitch (+0x28, the largest
+/// magnitude kept, 0x005C3BF0), which no duck the game plays has ([`parse_duck_order`]); and the answer, false for a
+/// name the category table lacks (0x005C3B7C), which no caller reads (0x005BD571): such a name is held here and no
+/// voice reads it.
+pub fn set_category(ducks: &mut std::collections::HashMap<String, f32>, name: &str, gain: f32) {
+    if name == ALL_CATEGORIES {
+        ducks.clear();
+        ducks.insert(ALL_CATEGORIES.to_owned(), gain);
+        return;
+    }
+    let every = ducks.get(ALL_CATEGORIES).copied().unwrap_or(1.0);
+    let held = ducks.entry(name.to_owned()).or_insert(every);
+    if gain < *held {
+        *held = gain;
+    }
+}
 
 /// Whether a category is paused given the categories paused by name (lower case): by its own pause or its parent's.
 pub fn category_is_paused(category: &str, paused: impl Fn(&str) -> bool) -> bool {
@@ -3156,17 +3185,24 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     /// The end of `SoundManager::UpdateDucking` (0x005BD52E..0x005BD5D2): every category's duck back to 1 (`SetCategory` of
     /// the empty name with gain 1, 0x005BD56C), then each instance's ducks updated by dt
     /// (`SoundEventInstance::UpdateDucks` 0x005B90E0, called at 0x005BD5C8), the sources in `on` playing and the others
-    /// stopped; of several ducks on a category the smallest gain wins (0x005C3A80). The frame's gains by category.
+    /// stopped; each duck's gain stored by [`set_category`] (0x005C3A80): of several ducks on a category the smallest gain
+    /// wins. The frame's gains by category.
+    ///
+    /// Left: the order the instances are walked in (the manager's vector at +0xAC), and whether a finished duck still
+    /// stores its gain of 1. Neither changes what named ducks give, as the smaller gain stands whatever the order; they
+    /// would decide the frame only for a duck with no category name, which writes over the others. That is
+    /// `SoundEventInstance::UpdateDucks` (0x005B90E0), whose code is not in the facts store: here the sources are walked
+    /// in no kept order and a finished duck stores nothing.
     pub fn step(&mut self, on: &[K], dt: f32) -> std::collections::HashMap<String, f32> {
         let mut gains: std::collections::HashMap<String, f32> = std::collections::HashMap::new();
+        set_category(&mut gains, ALL_CATEGORIES, 1.0); // 0x005BD56C
         self.running.retain(|source, (playing, envelopes)| {
             *playing = on.contains(source);
             let still = *playing;
             // A released duck stays (its stage 4) for the event's next start to revive.
             for e in envelopes.iter_mut() {
                 if let Some(g) = e.step(dt, still) {
-                    let slot = gains.entry(e.order.category.clone()).or_insert(1.0);
-                    *slot = slot.min(g);
+                    set_category(&mut gains, &e.order.category, g);
                 }
             }
             still || envelopes.iter().any(|e| e.stage != DuckStage::Finished)
@@ -3996,6 +4032,111 @@ mod tests {
             duck_gain("music", &ducks(&[(ALL_CATEGORIES, MIDDLE_GAIN)])),
             MIDDLE_GAIN
         );
+    }
+
+    // 0x005C3BA6..0x005C3BB8 (`TEST AH,0x5; JP`): a named category takes a gain only where it is below the one it holds,
+    // so the smallest of several stands in either order.
+    #[test]
+    fn set_category_keeps_the_smaller_gain_of_a_named_category() {
+        let mut ducks = std::collections::HashMap::new();
+        set_category(&mut ducks, "music", 0.5);
+        set_category(&mut ducks, "music", 0.75);
+        assert_eq!(duck_gain("music", &ducks), 0.5);
+        set_category(&mut ducks, "music", 0.5);
+        assert_eq!(duck_gain("music", &ducks), 0.5);
+        set_category(&mut ducks, "music", 0.25);
+        assert_eq!(duck_gain("music", &ducks), 0.25);
+        let mut other_way = std::collections::HashMap::new();
+        set_category(&mut other_way, "music", 0.75);
+        set_category(&mut other_way, "music", 0.5);
+        assert_eq!(duck_gain("music", &other_way), 0.5);
+    }
+
+    // 0x005C3BF7..0x005C3C7A: the gain goes by the same test to each direct child (the set at +0x2C); a child's own duck
+    // stays on the child.
+    #[test]
+    fn set_category_gives_a_named_gain_to_the_direct_children_by_the_same_test() {
+        let mut ducks = std::collections::HashMap::new();
+        set_category(&mut ducks, "vfxamb_combat", 0.5);
+        set_category(&mut ducks, "vfxambient", 0.75);
+        assert_eq!(
+            duck_gain("vfxamb_combat", &ducks),
+            0.5,
+            "the child keeps its lower gain"
+        );
+        assert_eq!(
+            duck_gain("vfxambient", &ducks),
+            0.75,
+            "the child's duck is not the parent's"
+        );
+        set_category(&mut ducks, "vfxambient", 0.25);
+        assert_eq!(duck_gain("vfxamb_combat", &ducks), 0.25);
+        assert_eq!(duck_gain("vfxambient", &ducks), 0.25);
+    }
+
+    // 0x005C3AF1..0x005C3AF3: the empty name writes every category with no compare: what was ducked lower comes up to it,
+    // and the later of two such writes stands.
+    #[test]
+    fn set_category_of_the_empty_name_writes_every_category_whatever_it_holds() {
+        let mut ducks = std::collections::HashMap::new();
+        set_category(&mut ducks, "music", 0.25);
+        set_category(&mut ducks, "vfxambient", 0.125);
+        set_category(&mut ducks, ALL_CATEGORIES, 0.5);
+        for category in ["music", "vfxambient", "vfxamb_combat", "ambient"] {
+            assert_eq!(duck_gain(category, &ducks), 0.5, "{category}");
+        }
+        set_category(&mut ducks, ALL_CATEGORIES, 0.75);
+        assert_eq!(duck_gain("music", &ducks), 0.75, "the later write, not the smaller");
+        set_category(&mut ducks, ALL_CATEGORIES, 1.0);
+        assert_eq!(duck_gain("vfxamb_combat", &ducks), 1.0);
+    }
+
+    // 0x005C3AF1 then 0x005C3BB3: after an empty-name write a named duck is compared with the gain that write gave.
+    #[test]
+    fn set_category_lowers_a_named_category_from_what_the_empty_name_gave() {
+        let mut ducks = std::collections::HashMap::new();
+        set_category(&mut ducks, ALL_CATEGORIES, 0.5);
+        set_category(&mut ducks, "music", 0.75);
+        assert_eq!(duck_gain("music", &ducks), 0.5, "a gain above it changes nothing");
+        set_category(&mut ducks, "music", 0.25);
+        assert_eq!(duck_gain("music", &ducks), 0.25);
+        assert_eq!(duck_gain("ambient", &ducks), 0.5, "the others keep the empty name's");
+    }
+
+    // 0x005C3B54..0x005C3CF1: only the named node and its child set are written.
+    #[test]
+    fn set_category_of_a_name_leaves_the_other_categories() {
+        let mut ducks = std::collections::HashMap::new();
+        set_category(&mut ducks, "ambient", 0.5);
+        set_category(&mut ducks, "vfxamb_combat", 0.25);
+        assert_eq!(duck_gain("ambient", &ducks), 0.5);
+        assert_eq!(
+            duck_gain("vfxambient", &ducks),
+            1.0,
+            "a child's duck does not reach its parent"
+        );
+        assert_eq!(duck_gain("rat_ambient", &ducks), 1.0);
+        assert_eq!(duck_gain("music", &ducks), 1.0);
+    }
+
+    // SoundManager::UpdateDucking 0x005BD56C: the frame starts with the empty name at gain 1, then the ducks are stored
+    // through SetCategory: a category ducked last frame and not this one is back at 1, and a parent's duck is its child's.
+    #[test]
+    fn a_frames_ducks_are_stored_from_every_category_at_1() {
+        let mut d: Ducking<u32> = Ducking::default();
+        d.start(7, || {
+            vec![parse_duck_order("#duck:vfxambient,1000,0,1000,-60").unwrap()]
+        });
+        let gains = d.step(&[7], 0.5);
+        assert_eq!(gains.get(ALL_CATEGORIES), Some(&1.0));
+        assert_eq!(duck_gain("vfxambient", &gains), 0.5);
+        assert_eq!(duck_gain("vfxamb_combat", &gains), 0.5);
+        assert_eq!(duck_gain("music", &gains), 1.0);
+        // Stopped: through the attack and the hold, then past the release.
+        d.step(&[], 1.0);
+        d.step(&[], 0.0);
+        let gains = d.step(&[], 2.0);
+        assert_eq!(duck_gain("vfxambient", &gains), 1.0);
     }
 
     // SoundEventInstance::Start 0x005BAD48..0x005BADF9.
