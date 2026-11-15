@@ -682,6 +682,46 @@ mod tests {
         assert_eq!(w.get(t).unwrap().script, "instance_core");
     }
 
+    /// 0x0069ADCB: a trigger instance without an EventScript keeps its template's script.
+    #[test]
+    fn read_fields_0x0069adcb_a_trigger_without_an_event_script_keeps_its_templates() {
+        let mut w = World::default();
+        let t = trigger_with(&mut w, &InstanceReactions::default());
+        assert_eq!(w.get(t).unwrap().script, "template_core");
+    }
+
+    /// 0x0069B0EB, 0x0069B10E: GroupOverridden and GroupForceHsti are each read with the current value as the default, so
+    /// an override put on without GroupForceHsti keeps the hostility the object has, and a GroupForceHsti alone changes
+    /// the hostility of an override already on.
+    #[test]
+    fn read_fields_0x0069b10e_the_override_pair_defaults_each_to_its_current_value() {
+        let (mut w, c) = listened();
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                group_overridden: Some(1),
+                group_force_hostile: Some(1),
+                ..Default::default()
+            },
+        );
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                group_overridden: Some(1),
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
+        w.read_instance_reactions(
+            c,
+            &InstanceReactions {
+                group_force_hostile: Some(0),
+                ..Default::default()
+            },
+        );
+        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&0));
+    }
+
     /// `CCArea::ReadPlaceableList` (0x00683380) loads a placeable (0x0074EFE0, its ReadFields at 0x0074F0FA) before adding it to
     /// the area (0x006834DA): the instance's switched-off SPAWN, read first, holds back the add's SPAWN.
     #[test]
