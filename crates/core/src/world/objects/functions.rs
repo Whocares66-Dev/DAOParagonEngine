@@ -6359,4 +6359,120 @@ mod get_m2da_rows_tests {
         assert!(answer);
         assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
     }
+
+    /// SetPlotGiver(`args`) run over `7` as a script calls it, the arguments pushed last first: whether the run
+    /// succeeded, and the stack it leaves.
+    fn set_plot_giver(w: &mut World, args: &[Value]) -> (bool, Vec<Value>) {
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: crate::script_commands::SET_PLOT_GIVER,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    fn plot_giver(w: &World, o: u32) -> Option<i32> {
+        w.get(o).unwrap().state.get("plot_giver").copied()
+    }
+
+    /// 0x00663EE5 `SETNZ CL`: any non-zero flag, 2 or negative too, is stored as 1 (0x0074E6B0 writes the byte).
+    #[test]
+    fn set_plot_giver_0x00663e90_stores_any_non_zero_as_one_on_a_creature() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for v in [1, 2, -5] {
+            w.get_mut(c).unwrap().state.remove("plot_giver");
+            assert!(set_plot_giver(&mut w, &[Value::Object(c), Value::Int(v)]).0);
+            assert_eq!(plot_giver(&w, c), Some(1), "{v}");
+        }
+    }
+
+    /// 0x0074E6A8..0x0074E6B0: a flag 0 on a plot giver clears it, a creature's and a placeable's.
+    #[test]
+    fn set_plot_giver_0x00663e90_zero_clears_the_flag() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            set_plot_giver(&mut w, &[Value::Object(o), Value::Int(1)]);
+            assert_eq!(plot_giver(&w, o), Some(1));
+            assert!(set_plot_giver(&mut w, &[Value::Object(o), Value::Int(0)]).0);
+            assert_eq!(plot_giver(&w, o), Some(0));
+        }
+    }
+
+    /// Slot 0x188 of a placeable is `CCPlaceable::ForScript_SetPlotGiver` (0x0074E6A0): its +0x25A set as a creature's.
+    #[test]
+    fn set_plot_giver_0x00663e90_sets_a_placeables_flag() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(set_plot_giver(&mut w, &[Value::Object(p), Value::Int(3)]).0);
+        assert_eq!(plot_giver(&w, p), Some(1));
+    }
+
+    /// 0x00663ED6: `GetObjectById` (0x005D5BE0) finding nothing skips the slot and answers 0: the script goes on.
+    #[test]
+    fn set_plot_giver_0x00663e90_an_id_no_object_has_is_nothing() {
+        let (mut w, _) = world();
+        let (ok, stack) = set_plot_giver(&mut w, &[Value::Object(OBJECT_INVALID), Value::Int(1)]);
+        assert!(ok);
+        assert_eq!(stack, [Value::Int(7)]);
+        let (ok, _) = set_plot_giver(&mut w, &[Value::Object(987_654), Value::Int(1)]);
+        assert!(ok);
+    }
+
+    /// 0x00663ED6: an area, the module and the party are null to `GetObjectById` (0x005D5BE0): no flag.
+    #[test]
+    fn set_plot_giver_0x00663e90_leaves_an_area_the_module_and_the_party() {
+        let (mut w, area) = world();
+        for o in [area, w.module(), w.party()] {
+            assert!(set_plot_giver(&mut w, &[Value::Object(o), Value::Int(1)]).0);
+            assert_eq!(plot_giver(&w, o), None, "{o}");
+        }
+    }
+
+    /// Only a creature and a placeable carry +0x25A (dev/ledger_notes.csv, 0x006f20a9): a waypoint, a store, an item and
+    /// a trigger get no flag.
+    #[test]
+    fn set_plot_giver_0x00663e90_other_objects_get_no_flag() {
+        let (mut w, area) = world();
+        for kind in [
+            ObjectType::Waypoint,
+            ObjectType::Store,
+            ObjectType::Item,
+            ObjectType::Trigger,
+        ] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            assert!(set_plot_giver(&mut w, &[Value::Object(o), Value::Int(1)]).0);
+            assert_eq!(plot_giver(&w, o), None, "{kind:?}");
+        }
+    }
+
+    /// 0x00663EED: the handler answers 0 and pushes nothing; both arguments are consumed, the stack below left alone.
+    #[test]
+    fn set_plot_giver_0x00663e90_pushes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (ok, stack) = set_plot_giver(&mut w, &[Value::Object(c), Value::Int(1)]);
+        assert!(ok);
+        assert_eq!(stack, [Value::Int(7)]);
+    }
+
+    /// 0x00663E9D then 0x00663EBC: the object is popped first, then the integer; either pop failing is the error
+    /// 0xFFFFFD81 (0x00663EA6), so the arguments the other way round fail the call and set nothing.
+    #[test]
+    fn set_plot_giver_0x00663e90_pops_the_object_then_the_integer() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (ok, _) = set_plot_giver(&mut w, &[Value::Int(1), Value::Object(c)]);
+        assert!(!ok);
+        assert_eq!(plot_giver(&w, c), None);
+    }
 }
