@@ -74,7 +74,7 @@
 //!
 //! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
 //! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
-//! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
+//! (the GUI's slot 0x88, 0x00610860) and its leave closes it (slot 0x8C, 0x00610870, `CloseScene(4)`); seen in play. gui.rs plays it in
 //! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
 use crate::creature::anim::Layers;

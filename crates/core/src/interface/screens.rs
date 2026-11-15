@@ -7,9 +7,9 @@ use super::tree::{Hud, Screen, Tree};
 use super::{GameMode, Interface, scenes};
 
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::views::hud_closed_on_mode`]), the
-/// conversation's (GameModeCutscene's enter and leave, `ShowScene(4)` and `HideScene(4)`, 0x00610860, 0x00610870) and the
-/// slideshow's (0x30, 0x00610880). The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::views::hud_closed_on_mode`]) and the
+/// slideshow's (0x30, 0x00610880). Not the conversation's: GameModeCutscene's leave closes it (`CloseConversation`
+/// 0x00610870, `CloseScene(4)` by slot 0x38), its movie dropped. The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
 /// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
 pub const HIDDEN_NOT_CLOSED: [&str; 9] = [
     "floatylayer",
@@ -119,7 +119,7 @@ impl Tree {
             // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
             // and the HUD's scenes are not shown then. A script's cutscene shows the Conversation scene, not the Cutscene one
             // (0x05, cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), which is
-            // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870). The movie's subtitle is the
+            // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `CloseConversation` (0x00610870, `CloseScene(4)`). The movie's subtitle is the
             // cut's line (`Cutscene.SubtitleText`, Conversation.as's observer).
             "conversation" => {
                 tree.game_mode.is_dialog_or_cutscene() && !tree.conversation.as_ref().is_some_and(|c| c.slideshow)
@@ -709,6 +709,17 @@ mod tests {
         }
     }
 
+    /// `CloseConversation` (0x00610870) closes scene 4 (`CloseScene`, slot 0x38), not hides it (slot 0x3C): the conversation
+    /// is not among the scenes whose movies are kept down, while the slideshow (0x30) and the HUD's seven are.
+    #[test]
+    fn close_conversation_0x00610870_closes_rather_than_hides() {
+        assert!(!HIDDEN_NOT_CLOSED.contains(&"conversation"));
+        assert!(HIDDEN_NOT_CLOSED.contains(&"slideshow"));
+        for name in MAIN_INTERFACE {
+            assert!(HIDDEN_NOT_CLOSED.contains(&name), "{name}");
+        }
+    }
+
     /// `PopFullScreen` (0x0060F1E0): the stack's top alone is taken off (`Back` of +0x1E4, then the end moved down by one,
     /// 0x0060F227); the one under it is on top again and the rest stays, in order.
     #[test]
@@ -953,8 +964,9 @@ mod tests {
         }
     }
 
-    /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `HideScene(4)` (0x00610870): the
-    /// conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for explore.
+    /// `GameModeCutscene::Leave` (0x00692450) calls the GUI's slot 0x8C (0x0069260E), `CloseConversation` (0x00610870,
+    /// `CloseScene(4)`): the conversation scene its enter showed (slot 0x88, `ShowScene(4)`) goes as the cut is left for
+    /// explore.
     #[test]
     fn leave_0x00692450_hides_the_conversation_scene() {
         let tree = |mode| Tree {
