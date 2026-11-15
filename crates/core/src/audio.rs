@@ -5283,6 +5283,73 @@ mod tests {
         );
     }
 
+    /// `CCTriggerAudioMusicVolume::OnExit` (0x00799A80): a creature not controlled returns at once (JZ at 0x00799A88):
+    /// no order, and the inside byte as it was, set or clear.
+    #[test]
+    fn on_exit_0x00799a80_ignores_a_creature_not_controlled() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        assert_eq!(t.leave(false, GameMode::Explore), None);
+        assert!(!t.inside);
+        t.enter(true);
+        assert_eq!(t.leave(false, GameMode::Explore), None);
+        assert!(t.inside);
+    }
+
+    /// 0x00799A95: in mode 9, Loading, the leave is dropped: no order, and the inside byte stays set.
+    #[test]
+    fn on_exit_0x00799a80_does_nothing_while_loading() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        t.enter(true);
+        assert_eq!(t.leave(true, GameMode::Loading), None);
+        assert!(t.inside);
+    }
+
+    /// 0x00799A9A to 0x00799ABF: in every other mode, including GetGameMode's -1 with no mode object (0x005D5E7F), the
+    /// order is the exit state (+0x514) after the exit delay (+0x51C), not the enter ones.
+    #[test]
+    fn on_exit_0x00799a80_orders_the_exit_state_and_delay_in_every_mode_but_loading() {
+        let modes = [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Gui,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ];
+        for mode in modes {
+            let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+            t.enter(true);
+            assert_eq!(
+                t.leave(true, mode),
+                Some(MusicStateOrder {
+                    state: 1,
+                    delay_s: 0.25
+                }),
+                "{mode:?}"
+            );
+        }
+    }
+
+    /// 0x00799AC4: the leave clears the inside byte, so a later SetMusicVolumeStateByTag (0x00799350) only changes the
+    /// enter state and gives no order.
+    #[test]
+    fn on_exit_0x00799a80_clears_the_inside_byte_so_a_new_state_waits_for_the_next_enter() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        t.enter(true);
+        assert!(t.leave(true, GameMode::Explore).is_some());
+        assert!(!t.inside);
+        assert_eq!(t.set_state(7), None);
+        assert_eq!(t.enter_state, 7);
+        assert_eq!(t.enter(true).map(|o| o.state), Some(7));
+    }
+
     /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380): a creature not controlled returns at once (JZ at 0x00799388):
     /// no order, and the inside byte as it was, set or clear.
     #[test]
