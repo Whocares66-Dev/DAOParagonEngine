@@ -2165,9 +2165,9 @@ mod tests {
     }
 
     /// `CameraRig::UpdateOrbit` (0x006C2F78, 0x006C2FEF): with the trail on from the first substep, the yaw becomes the
-    /// azimuth of the camera's last place (+0x70 copied over +0x80) about the centre plus the turn, stored over the rigid yaw. A trail that comes on
-    /// only in a later substep swings about a place the rigid substeps already put at the stored yaw, so the frame keeps it.
-    /// A trail that is off keeps the rigid yaw.
+    /// azimuth of the camera's last place (+0x70 copied over +0x80) about the centre plus the turn, stored over the rigid
+    /// yaw. A trail that comes on only in a later substep swings about a place the rigid substeps already put at the stored
+    /// yaw, so the frame keeps it. A trail that is off keeps the rigid yaw.
     #[test]
     fn update_orbit_0x006c2c20_the_yaw_is_the_trails_from_the_first_substep() {
         let previous = Vec3::new(-3.0, 0.0, 5.0);
