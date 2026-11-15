@@ -848,7 +848,14 @@ impl Functions<'_> {
                 self.world.refresh_player_pins();
             }
             // SetWorldMapGuiStatus 0x00664EB0 (ForScript_SetWorldMapGuiStatus 0x006FFB00, the attribute's setter): WorldMap +0x98 stored as given, no range check.
-            SET_WORLD_MAP_GUI_STATUS => self.world.interface.world_map.gui_status = m.pop_int()?,
+            // A failed pop fails the script (-639). With no module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at
+            // 0x00664EDA): the int is popped and nothing is set.
+            SET_WORLD_MAP_GUI_STATUS => {
+                let status = m.pop_int()?;
+                if self.world.get(self.world.module()).is_some() {
+                    self.world.interface.world_map.gui_status = status;
+                }
+            }
             // OpenPrimaryWorldMap 0x00664FD0 (over 0x006FFF40): the full-screen GUI message for the WorldMap scene; no check of a primary map.
             OPEN_PRIMARY_WORLD_MAP => self.world.interface.world_map.open = true,
             // ClosePrimaryWorldMap 0x00664FF0 (ForScript_ClosePrimaryWorldMap 0x006FFFF0): HideGUIScreenMessage("WorldMap").
@@ -1594,6 +1601,67 @@ mod tests {
             Value::String("ran100ar".into()),
         ];
         assert_eq!(start_travelling(&mut w, cells, 3).unwrap(), [Value::Int(7)]);
+    }
+
+    /// Runs `SetWorldMapGuiStatus` over `cells`, given bottom first (the last is the one popped), and gives the stack the
+    /// script leaves, or its error.
+    fn set_gui_status(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_GUI_STATUS,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x00664EB0: a cell that is no int fails the script (-639 at 0x00664EC4), and the status is not touched.
+    #[test]
+    fn set_world_map_gui_status_0x00664eb0_fails_on_a_cell_that_is_no_int() {
+        for cell in [
+            Value::Float(1.0),
+            Value::String("1".into()),
+            Value::Object(OBJECT_INVALID),
+        ] {
+            let (mut w, ..) = world();
+            assert!(set_gui_status(&mut w, vec![cell.clone()]).is_err(), "{cell:?}");
+            assert_eq!(w.interface.world_map.gui_status, 0, "{cell:?}");
+        }
+    }
+
+    /// 0x00664EB0 → 0x006FFB00: with a module the int is WorldMap +0x98, as given: no range check, a negative kept.
+    #[test]
+    fn set_world_map_gui_status_0x00664eb0_stores_the_int_as_given() {
+        let (mut w, ..) = world();
+        for status in [1, 0, -5, 1000] {
+            assert!(set_gui_status(&mut w, vec![Value::Int(status)]).is_ok());
+            assert_eq!(w.interface.world_map.gui_status, status);
+        }
+    }
+
+    /// 0x00664EB0: with no module GetWorldMap 0x005D57E0 gives null and the setter is skipped (`JZ` at 0x00664EDA): the int
+    /// is popped, the command succeeds and the status stays as it was.
+    #[test]
+    fn set_world_map_gui_status_0x00664eb0_does_nothing_without_a_module() {
+        let (mut w, ..) = world();
+        w.interface.world_map.gui_status = 2;
+        let module = w.module();
+        w.destroy(module);
+        let stack = set_gui_status(&mut w, vec![Value::Int(7)]).expect("no module is no error");
+        assert!(stack.is_empty(), "the int is popped");
+        assert_eq!(w.interface.world_map.gui_status, 2);
+    }
+
+    /// 0x00664EB0: success returns 0 (0x00664EE7) with nothing pushed: what lay under the int is all that is left.
+    #[test]
+    fn set_world_map_gui_status_0x00664eb0_pushes_nothing() {
+        let (mut w, ..) = world();
+        let stack = set_gui_status(&mut w, vec![Value::Int(9), Value::Int(1)]).unwrap();
+        assert_eq!(stack, [Value::Int(9)]);
     }
 
     /// The route `WorldMapStartTravelling` finds from `from` to `to` (a straight travel, two arguments) on a map of `pins`, in
