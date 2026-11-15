@@ -382,10 +382,11 @@ pub fn refresh(
     refresh_saves(&mut t, world, install, talks);
 }
 
-/// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0): `ChooseHero` (0x006CBF10) then `RefreshSaves` (0x006D1160), on
-/// the hero list as it was last made: the list is not made again (no `RefreshHeroes`), so the first hero is the one the
-/// last refresh listed. SetMode (0x006D1A8A, 0x006D1A91), `LoadGameMessage` (0x006D1E60) and `GameModeDead::Enter`
-/// (0x0076E239) take this way.
+/// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0) on the tree: the rule is
+/// [`paragon_core::views::SaveView::choose_hero_and_refresh_saves`], given here the party's hero and the saves' listing
+/// from the install ([`list_saves`], `RefreshSaves` 0x006D1160). The hero list is the one last made (no `RefreshHeroes`).
+/// `LoadGameMessage` (0x006D1E60) and `GameModeDead::Enter` (the call at 0x0076E239) come here; SetMode (0x006D1A50)
+/// makes the same two calls itself (0x006D1A8A, 0x006D1A91), not this function.
 pub fn choose_hero_and_refresh_saves(
     tree: &crate::ui::gui::SharedTree,
     world: &ScriptWorld,
@@ -393,10 +394,14 @@ pub fn choose_hero_and_refresh_saves(
     talks: &Talks,
 ) {
     let mut t = tree.0.lock().unwrap();
+    let t = &mut *t;
     // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): its folder name is chosen over the list's first.
     let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
-    t.saves.choose_hero(playing.then(|| hero_name(world))); // ChooseHero 0x006CBF10
-    refresh_saves(&mut t, world, install, talks);
+    let class_id = hero_class_id(t);
+    t.saves
+        .choose_hero_and_refresh_saves(playing.then(|| hero_name(world)), |saves| {
+            list_saves(saves, class_id, world.0.play_time(), install, talks); // RefreshSaves 0x006D1160
+        });
 }
 
 /// `SaveLoadProxy::RefreshSaves` (0x006D1160) on the tree: the chosen hero's saves listed again, the New Save entry's class

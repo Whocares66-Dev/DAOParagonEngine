@@ -486,7 +486,7 @@ impl SaveView {
         }
     }
 
-    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first half of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
+    /// `SaveLoadProxy::ChooseHero` (0x006CBF10), the first call of `ChooseHeroAndRefreshSaves` (0x006D15D0), on the hero list
     /// as it stands (it is not made again): the list's first hero where there is one (0x006CBF35; an empty list leaves the
     /// one chosen before), then `party_hero` over it, the party's hero's folder where the party and its hero object exist
     /// (0x006CBFD9, 0x006CBFF2). The hero list is left as it is.
@@ -496,6 +496,19 @@ impl SaveView {
         } else if let Some(first) = self.heroes.first() {
             self.hero.clone_from(&first.folder);
         }
+    }
+
+    /// `SaveLoadProxy::ChooseHeroAndRefreshSaves` (0x006D15D0): `ChooseHero` (0x006CBF10, the call at 0x006D15D3,
+    /// [`SaveView::choose_hero`] with `party_hero`), then `RefreshSaves` (0x006D1160, the tail jump at 0x006D15DB) on the
+    /// same proxy, `refresh_saves`, which lists the saves of the hero just chosen. The hero list is not made again (no
+    /// `RefreshHeroes` 0x006CFB60) and the mode is not touched.
+    pub fn choose_hero_and_refresh_saves(
+        &mut self,
+        party_hero: Option<String>,
+        refresh_saves: impl FnOnce(&mut SaveView),
+    ) {
+        self.choose_hero(party_hero);
+        refresh_saves(self);
     }
 
     /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850, `ret 0x10`: the hero's and the save's places in the lists, whether
@@ -2125,10 +2138,59 @@ mod tests {
         let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
         v.hero = "Cousland".into();
         v.heroes = vec![new_hero("Tabris"), new_hero("Surana")];
-        v.choose_hero(None);
+        v.choose_hero_and_refresh_saves(None, |_| {});
         assert_eq!(v.hero, "Tabris");
         let folders: Vec<&str> = v.heroes.iter().map(|h| h.folder.as_str()).collect();
         assert_eq!(folders, ["Tabris", "Surana"]);
+        assert_eq!(v.mode, crate::panels::saves::MODE_LOAD, "the mode is not touched");
+        // The function itself clears nothing: the saves and the open slot change only by what RefreshSaves does.
+        assert_eq!((v.files.len(), v.open_slot), (2, 3));
+    }
+
+    /// 0x006D15D0's first call is `ChooseHero` (0x006D15D3): the list's first hero is chosen, the party's hero over it where
+    /// there is one, and an empty list with no party hero keeps the one chosen before.
+    #[test]
+    fn choose_hero_and_refresh_saves_0x006d15d0_chooses_the_hero_as_choose_hero_does() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.hero = "Tabris".into();
+        v.choose_hero_and_refresh_saves(None, |_| {});
+        assert_eq!(v.hero, "Surana", "the list's first");
+        v.choose_hero_and_refresh_saves(Some("Aeducan".into()), |_| {});
+        assert_eq!(v.hero, "Aeducan", "the party's hero over the list's first");
+        v.heroes.clear();
+        v.choose_hero_and_refresh_saves(None, |_| {});
+        assert_eq!(v.hero, "Aeducan", "an empty list keeps the choice");
+    }
+
+    /// No branch lies between the two calls (0x006D15D3 to 0x006D15DB): `RefreshSaves` runs exactly once each time, also
+    /// where the choice did not change the hero or had nothing to choose from.
+    #[test]
+    fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_the_saves_once_whatever_was_chosen() {
+        let mut runs = 0;
+        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        v.choose_hero_and_refresh_saves(None, |_| runs += 1);
+        assert_eq!(runs, 1, "the hero chosen is the one already current");
+        v.choose_hero_and_refresh_saves(Some("Tabris".into()), |_| runs += 1);
+        assert_eq!(runs, 2);
+        v.heroes.clear();
+        v.choose_hero_and_refresh_saves(None, |_| runs += 1);
+        assert_eq!(runs, 3, "an empty list and no party hero");
+    }
+
+    /// `RefreshSaves` (the jump at 0x006D15DB) comes after `ChooseHero` (0x006D15D3) on the same proxy: the hero it lists
+    /// the saves of is the one just chosen, not the one before, and what it writes stays on the view.
+    #[test]
+    fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_after_the_choice_on_the_same_proxy() {
+        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        v.hero = "Cousland".into();
+        let mut seen = Vec::new();
+        v.choose_hero_and_refresh_saves(None, |s| {
+            seen.push(s.hero.clone());
+            s.files.clear();
+        });
+        v.choose_hero_and_refresh_saves(Some("Mahariel".into()), |s| seen.push(s.hero.clone()));
+        assert_eq!(seen, ["Surana", "Mahariel"]);
+        assert!(v.files.is_empty(), "the refresh acts on the view itself");
     }
 
     /// `ChooseHero` 0x006CBF10 out of play: the list's first hero becomes the current one (0x006CBF35).
