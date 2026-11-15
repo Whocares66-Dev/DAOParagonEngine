@@ -3063,6 +3063,33 @@ fn get_previous_command_0x0073c5e0_is_empty_before_any_end() {
     assert_eq!(command(&w, &v).kind, 0);
 }
 
+/// GetPreviousCommand (0x0065BE80): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065BEB2), which finds no module,
+/// area or party, so for those, as for an id not there, ESI stays 0 (0x0065BEB0) and the null command (type 0) is pushed,
+/// whatever command their record keeps.
+#[test]
+fn get_previous_command_0x0065be80_the_module_an_area_or_the_party_give_the_null_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let kept = CommandData {
+        kind: WAIT,
+        ..CommandData::default()
+    };
+    for id in [area, w.module(), w.party()] {
+        if let Some(o) = w.get_mut(id) {
+            o.previous = Some(kept.clone());
+        }
+    }
+    for id in [area, w.module(), w.party(), 0x0012_3456, OBJECT_INVALID] {
+        let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(id)]).remove(0);
+        assert_eq!(command(&w, &v).kind, 0, "{id}");
+    }
+    // The same command kept on a creature is handed back.
+    w.get_mut(c).unwrap().previous = Some(kept);
+    let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, WAIT);
+}
+
 /// `Commands::MoveToLocationEnd` (0x00746D60): a deactivation pending (+0x421, read at 0x00746D87) is carried out after the
 /// shared end by SetActive(false) (slot +0x140 with 0, 0x00746DA9): the mark cleared, the object inactive, and what waits
 /// not static dropped by its ClearAllCommands(1, 1) (0x0073C930), a static command kept.

@@ -661,12 +661,16 @@ impl Functions<'_> {
                     }
                 }
             }
-            // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands)
+            // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
+            // (0x005D5BE0 at 0x0065BEB2, `World::object`), and its +0x2C8 (`CCObject::GetPreviousCommand` 0x0073C5E0 at
+            // 0x0065BEBD) the command its last end kept; an id not found, or the module's, an area's or the party's, pushes
+            // the null command (ESI cleared at 0x0065BEB0), type 0, which `keep_command` makes no id for.
+            // Left: the -0x27E of a push out of memory (0x0065BEDB): `Machine::push` cannot fail.
             GET_PREVIOUS_COMMAND => {
                 let object = m.pop_object()?;
                 let c = self
                     .world
-                    .get(object)
+                    .object(object)
                     .and_then(|o| o.previous.clone())
                     .unwrap_or_default();
                 let v = self.keep_command(c);
