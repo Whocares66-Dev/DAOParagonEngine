@@ -273,7 +273,8 @@ impl Functions<'_> {
         let Some(d) = self.data else { return true };
         let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0);
         let base = d.m2da_int(137, "ConditionBase", t.condition, "").unwrap_or(0);
-        let base_ai = ai(139, base);
+        // Table 139 is read only for a base of 0 or more (`JL` at 0x00661740); below, its flag stays 0.
+        let base_ai = if base >= 0 { ai(139, base) } else { 0 };
         ai(137, t.condition) != 0
             && base_ai != 0
             && ai(140, t.target_type) != 0

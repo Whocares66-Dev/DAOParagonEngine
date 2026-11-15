@@ -3421,6 +3421,230 @@ fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability
     assert_eq!(set(&mut w, 3, 999), use_ability, "offered: the param is not compared");
 }
 
+/// [`TacticRows`] with these cells, (table, row, column, value), put over it.
+struct TacticRowsWith(&'static [(i32, i32, &'static str, i32)]);
+
+impl crate::world::game::Data for TacticRowsWith {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        if let Some(c) = self.0.iter().find(|c| (c.0, c.1, c.2) == (table, row, column)) {
+            return Some(c.3);
+        }
+        crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The cells the SetTacticEntry tests add: condition 40 under base 5, whose FollowerAI is 0; condition 41 with a
+/// negative base, though 139 has a row -1 with FollowerAI; target type 5 without FollowerAI; command 9 without it.
+const SET_ENTRY_CELLS: &[(i32, i32, &str, i32)] = &[
+    (137, 40, "FollowerAI", 1),
+    (137, 40, "ConditionBase", 5),
+    (139, 5, "FollowerAI", 0),
+    (137, 41, "FollowerAI", 1),
+    (137, 41, "ConditionBase", -1),
+    (139, -1, "FollowerAI", 1),
+    (140, 5, "FollowerAI", 0),
+    (140, 5, "Type", 4),
+    (141, 9, "FollowerAI", 0),
+    (141, 9, "ValidForTarget", 262_143),
+];
+
+/// SetTacticEntry with the tables: what it leaves on the stack.
+fn set_tactic_entry(w: &mut World, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: SET_TACTIC_ENTRY,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let data = TacticRowsWith(SET_ENTRY_CELLS);
+    let mut f = Functions::new(w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// A pool creature with two fresh tactic rows.
+fn entry_rows() -> (World, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("follower_state", 2);
+    call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
+    (w, c)
+}
+
+/// An Attack (command 2) on an Enemy (target 3) under condition 10: every flag set and valid.
+fn attack(o: u32, index: i32, enabled: i32, param: i32) -> [Value; 7] {
+    [O(o), I(index), I(enabled), I(3), I(10), I(2), I(param)]
+}
+
+fn row(w: &World, c: u32, i: i32) -> Tactic {
+    w.get(c).unwrap().creature.tactics.get(&i).cloned().unwrap_or_default()
+}
+
+/// SetTacticEntry (0x006615F0) pops the object, the index, then enabled, target type, condition, command and param
+/// (0x006615FE-0x00661686), each in its own field, and pushes nothing.
+#[test]
+fn set_tactic_entry_pops_its_seven_in_order_and_pushes_nothing() {
+    let (mut w, c) = entry_rows();
+    assert!(set_tactic_entry(&mut w, &attack(c, 1, 0, 7)).is_empty());
+    let t = row(&w, c, 1);
+    assert_eq!(
+        (t.enabled, t.target_type, t.condition, t.command, t.param),
+        (false, 3, 10, 2, 7)
+    );
+}
+
+/// The index counts from 1 (0x0066162C): index 2 writes the second row alone.
+#[test]
+fn set_tactic_entry_writes_the_one_based_row_alone() {
+    let (mut w, c) = entry_rows();
+    let first = row(&w, c, 1);
+    set_tactic_entry(&mut w, &attack(c, 2, 1, 7));
+    assert_eq!((row(&w, c, 2).command, row(&w, c, 2).param), (2, 7));
+    assert_eq!(row(&w, c, 1), first);
+}
+
+/// Enabled is kept as nonzero (SETNZ at 0x00661802): 5 and -1 are on, 0 off.
+#[test]
+fn set_tactic_entry_takes_any_nonzero_enabled_as_on() {
+    let (mut w, c) = entry_rows();
+    for (enabled, on) in [(5, true), (0, false), (-1, true)] {
+        set_tactic_entry(&mut w, &attack(c, 1, enabled, 0));
+        assert_eq!(row(&w, c, 1).enabled, on, "enabled {enabled}");
+    }
+}
+
+/// Only +0x58, +0x68, +0x88, +0xA8 and +0xB8 are written: the row's objects, item, tag and resref stay.
+#[test]
+fn set_tactic_entry_keeps_the_rows_objects_item_and_strings() {
+    let (mut w, c) = entry_rows();
+    let kept = Tactic {
+        target_object: Some(40),
+        condition_object: Some(41),
+        command_item: 42,
+        item_tag: "tag".into(),
+        item_resref: "resref".into(),
+        ..Tactic::default()
+    };
+    w.get_mut(c).unwrap().creature.tactics.insert(1, kept.clone());
+    set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
+    let t = row(&w, c, 1);
+    assert_eq!(
+        (
+            t.target_object,
+            t.condition_object,
+            t.command_item,
+            t.item_tag.as_str(),
+            t.item_resref.as_str()
+        ),
+        (Some(40), Some(41), 42, "tag", "resref")
+    );
+    assert_eq!(
+        (t.enabled, t.target_type, t.condition, t.command, t.param),
+        (true, 3, 10, 2, 7)
+    );
+}
+
+/// EntryOf (0x007ADCF0) finds no row at 0, below it or past the count: nothing written (0x006617F6).
+#[test]
+fn set_tactic_entry_out_of_range_writes_nothing() {
+    let (mut w, c) = entry_rows();
+    let before = tactics_of(&w, c);
+    for i in [0, -1, i32::MIN, 3, i32::MAX] {
+        assert!(set_tactic_entry(&mut w, &attack(c, i, 1, 7)).is_empty(), "index {i}");
+        assert_eq!(tactics_of(&w, c), before, "index {i}");
+    }
+}
+
+/// No tactics object (out of the pool), a placeable, or no object: EntryOf null, nothing written.
+#[test]
+fn set_tactic_entry_without_a_tactics_object_writes_nothing() {
+    let (mut w, c) = entry_rows();
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("follower_state", 2);
+    for o in [p, 9999, OBJECT_INVALID] {
+        assert!(set_tactic_entry(&mut w, &attack(o, 1, 1, 7)).is_empty(), "object {o}");
+    }
+    assert_eq!(row(&w, c, 1).command, 0);
+    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
+    assert_eq!(row(&w, c, 1).command, 0);
+}
+
+/// A condition whose 137 FollowerAI is 0 (row 30) is refused (0x006617B4).
+#[test]
+fn set_tactic_entry_refuses_a_condition_without_follower_ai() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(30), I(2), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
+}
+
+/// The base condition's 139 FollowerAI must be set (0x006617D2): base 5's 0 refuses; a negative base is not read
+/// (JL at 0x00661740), so its flag stays 0 though 139 has a row -1 with FollowerAI.
+#[test]
+fn set_tactic_entry_refuses_a_base_condition_without_follower_ai_or_below_zero() {
+    let (mut w, c) = entry_rows();
+    for condition in [40, 41] {
+        set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(condition), I(2), I(7)]);
+        assert_eq!(row(&w, c, 1).command, 0, "condition {condition}");
+    }
+    // Condition 10's base 1 has it: taken.
+    set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
+    assert_eq!(row(&w, c, 1).command, 2);
+}
+
+/// A target type whose 140 FollowerAI is 0 (row 5, Type 4 as Enemy's) is refused (0x006617BE).
+#[test]
+fn set_tactic_entry_refuses_a_target_type_without_follower_ai() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(5), I(10), I(2), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
+}
+
+/// A command whose 141 FollowerAI is 0 (row 9) is refused (0x006617C8).
+#[test]
+fn set_tactic_entry_refuses_a_command_without_follower_ai() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(3), I(10), I(9), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
+}
+
+/// All four flags set, IsCommandValid (0x007B0040) still decides (0x006617DC): Attack's ValidForTarget 68 has no bit
+/// for Self (Type 1), so Attack on Self is refused; on an Enemy (Type 4) taken.
+#[test]
+fn set_tactic_entry_refuses_what_is_command_valid_refuses() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &[O(c), I(1), I(1), I(1), I(10), I(2), I(7)]);
+    assert_eq!(row(&w, c, 1).command, 0);
+    set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
+    assert_eq!(row(&w, c, 1).command, 2);
+}
+
+/// A refused write leaves every row as it was, and the count: a row already set keeps its five.
+#[test]
+fn set_tactic_entry_refused_leaves_the_rows_as_they_were() {
+    let (mut w, c) = entry_rows();
+    set_tactic_entry(&mut w, &attack(c, 1, 1, 7));
+    let before = tactics_of(&w, c);
+    for args in [
+        [O(c), I(1), I(0), I(3), I(30), I(2), I(8)],
+        [O(c), I(1), I(0), I(1), I(10), I(2), I(8)],
+        [O(c), I(1), I(0), I(3), I(10), I(9), I(8)],
+    ] {
+        set_tactic_entry(&mut w, &args);
+        assert_eq!(tactics_of(&w, c), before);
+    }
+    assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+}
+
 fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
