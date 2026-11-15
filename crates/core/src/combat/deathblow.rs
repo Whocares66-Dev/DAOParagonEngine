@@ -84,8 +84,15 @@ impl World {
     }
 
     /// `Commands::DeathblowEnd` (0x00747360) for whatever ended the command: the follow and the time scale let go, the controller
-    /// counted in again, and the safe place asked of the host's search ([`Functions::deathblow_safe_places`]).
+    /// counted in again, and the safe place asked of the host's search ([`Functions::deathblow_safe_places`]). Nothing of it for
+    /// an object that is no creature (its slot 0x10, `CALL EDX` at 0x00747398, null: the JZ at 0x0074739E straight to EndShared).
     pub(crate) fn deathblow_end(&mut self, attacker: u32, done: &CommandData) {
+        if !self
+            .get(attacker)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            return;
+        }
         if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
             self.interface.camera_followed.retain(|&c| c != attacker);
         }
@@ -511,5 +518,116 @@ mod tests {
         w.command_ended(a, &done, CLEARED, false);
         assert!(!w.get(a).unwrap().state.contains_key(MANUAL_PLACEMENT));
         assert_eq!(w.placement_snaps, [a]);
+    }
+
+    /// Without the manual placement set the end clears nothing and asks for no snap (EndManualPlacement's test of +0x420).
+    #[test]
+    fn the_end_asks_no_snap_where_no_manual_placement_was_set() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, SUCCESSFUL, false);
+        assert!(w.placement_snaps.is_empty());
+        assert!(w.deathblow_ends.contains(&a));
+    }
+
+    /// The count is set to 1, not counted up by one: a count of 3 before the end is 1 after it (0x007473E7).
+    #[test]
+    fn the_end_sets_the_interaction_count_to_exactly_one() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.get_mut(a).unwrap().state.insert(INTERACTION_COUNT, 3);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, CLEARED, false);
+        assert_eq!(w.get(a).unwrap().state[INTERACTION_COUNT], 1);
+    }
+
+    /// Without flag 1 the end leaves the follow list as it is (JZ 0x007473CF), even where the attacker is on it.
+    #[test]
+    fn without_flag_one_the_follow_list_is_left_as_it_is() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.interface.camera_followed.push(a);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        assert!(!done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false));
+        w.command_ended(a, &done, CLEARED, false);
+        assert_eq!(w.interface.camera_followed, [a]);
+    }
+
+    /// With flag 1 every entry of the attacker is taken off the follow list, another creature's kept (SetObjectFollowed(id, 0)).
+    #[test]
+    fn with_flag_one_every_entry_of_the_attacker_leaves_the_follow_list() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let other = attacker(&mut w);
+        w.deathblow_begun(a, 1);
+        w.interface.camera_followed.extend([other, a]);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, SUCCESSFUL, false);
+        assert_eq!(w.interface.camera_followed, [other]);
+    }
+
+    /// A sync rate still running is turned to the reverse (ReverseIfPositive at 0x007473FE); one already reversing is kept.
+    #[test]
+    fn the_end_turns_a_running_sync_rate_to_a_reverse() {
+        use crate::animation::sync_align::REVERSE_RATE;
+        for (before, after) in [(1.0, REVERSE_RATE), (-2.0, -2.0)] {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
+            let r = w.sync_align_mut(a).record_mut();
+            r.creature = Some(t);
+            r.a = Some(1);
+            r.b = Some(2);
+            r.rate = before;
+            let done = w.get_mut(a).unwrap().current.take().unwrap();
+            w.command_ended(a, &done, CLEARED, false);
+            assert_eq!(w.sync_align(a).unwrap().record().unwrap().rate, after, "rate {before}");
+        }
+    }
+
+    /// An object that is no creature (slot 0x10 null, 0x0074739E) gets nothing of the end: its hold of the time scale, its
+    /// follow, its count and its manual placement stay, and no safe place is asked; EndShared still keeps the command.
+    #[test]
+    fn a_non_creature_gets_only_the_shared_end() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "chest", "chest", 0, Vec3::ZERO);
+        let mut done = CommandData {
+            kind: DEATHBLOW,
+            ..CommandData::default()
+        };
+        done.flags.resize(FLAG_FOLLOWED + 1, false);
+        done.flags[FLAG_FOLLOWED] = true;
+        w.interface.time_scale.acquire(p);
+        w.interface.time_scale.animation_event("0.25", p);
+        w.interface.time_scale.advance(1.0);
+        let slowed = w.interface.time_scale.current();
+        assert!(slowed < 1.0);
+        w.interface.camera_followed.push(p);
+        let o = w.get_mut(p).unwrap();
+        o.state.insert(INTERACTION_COUNT, 3);
+        o.state.insert(MANUAL_PLACEMENT, 1);
+        w.command_ended(p, &done, CLEARED, false);
+        assert_eq!(w.interface.time_scale.current(), slowed);
+        assert_eq!(w.interface.camera_followed, [p]);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state[INTERACTION_COUNT], 3);
+        assert_eq!(o.state[MANUAL_PLACEMENT], 1);
+        assert!(w.deathblow_ends.is_empty());
+        assert!(w.placement_snaps.is_empty());
+        assert_eq!(o.previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
+        assert!(w.commands_ended.contains(&p));
+    }
+
+    /// EndShared (0x00746900) follows the deathblow's own end for a creature: the command kept as the previous one and the end
+    /// recorded.
+    #[test]
+    fn a_creatures_deathblow_end_chains_to_the_shared_end() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let done = w.get_mut(a).unwrap().current.take().unwrap();
+        w.command_ended(a, &done, SUCCESSFUL, false);
+        assert_eq!(w.get(a).unwrap().previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
+        assert!(w.commands_ended.contains(&a));
     }
 }
