@@ -175,10 +175,10 @@ pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
 
 /// Sub-action 12's first step (`super::talk_waits`, Talk 0x007A3700): a target gone or dead fails the command (-1); else the
 /// talk waits a step, and the next speaks ([`Carrying::talk_due`]).
-pub(super) fn begin_talk(world: &mut World, carrying: &mut Carrying, target: u32, speaker: u32, file: String) {
+pub(super) fn begin_talk(world: &mut World, carrying: &mut Carrying, target: u32, speaker: u32) {
     let mut started = false;
     match super::talk_waits(world, target, &mut started) {
-        Ok(_) => carrying.talk_due = Some((target, file)),
+        Ok(_) => carrying.talk_due = Some(target),
         Err(answer) => world.complete(speaker, answer),
     }
 }
@@ -269,7 +269,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
         return Outcome::Done;
     }
     // Sub-action 12's second step (Talk 0x007A3700): the dialogue event, unless the scripts cleared the command since.
-    if let Some((target, _)) = host.parts().0.talk_due.take() {
+    if let Some(target) = host.parts().0.talk_due.take() {
         let talking =
             cx.f.world
                 .get(object)
@@ -815,7 +815,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
     }
     let drawn = crate::controller_drawn(cx.f.world, object);
     let c = host.parts().0;
-    if let Some((target, file)) = c.talking.take() {
+    if let Some(target) = c.talking.take() {
         match c.talk_face.take() {
             // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the target's place,
             // `TurnToward` (0x007A51F0) on the normalised way to it, and the talk follows the turn.
@@ -829,9 +829,9 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
                         return true;
                     }
                     // Faced already: the talk follows at once, as with no turn.
-                    TurnRun::Done => begin_talk(cx.f.world, c, target, object, file),
+                    TurnRun::Done => begin_talk(cx.f.world, c, target, object),
                     TurnRun::Turning => {
-                        c.talking = Some((target, file));
+                        c.talking = Some(target);
                         c.moving = true;
                         w.running = false;
                         w.turning = Some(facing);
@@ -840,7 +840,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
                     }
                 }
             }
-            None => begin_talk(cx.f.world, c, target, object, file),
+            None => begin_talk(cx.f.world, c, target, object),
         }
     }
     // MoveToLocation is 36, 14, then 42 (0x00745630): the move done, the creature turns to the location's orientation
@@ -1141,8 +1141,8 @@ fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
 /// A conversation, as CommandStartConversation's start does it ([`super::talk_approach`], 0x007452A0): the speaker walks within
 /// reach of a target with no interaction radius (sub-action 15, reach max(3, PerSpace + 1)), or to the spot before one that
 /// has a radius, if it is farther than that spot (sub-action 14, float 0 its PerSpace), else stays; then EVENT_TYPE_DIALOGUE
-/// (18) is run on the target's script, its creator the speaker and resource 0 the dialog named (rules_core's UT_Talk begins
-/// it). After a walk to a spot the speaker first turns to face the target (sub-action 40: `talk_face`, taken at the walk's
+/// (18) is run on the target's script, its creator the speaker, on a copy of the command's data ([`super::speak_to`]: string 0
+/// the dialog named, and no resources). After a walk to a spot the speaker first turns to face the target (sub-action 40: `talk_face`, taken at the walk's
 /// end). The walk runs the move update 0x007A9130 from its first run (0x007AA200, 0x007A99B0): its search answers as a move's
 /// ([`step_search`]), a door's 6 failing the command with -9 for the scripts to open the door.
 /// Not kept: the follow's int 2 (`GetMovementMode` 0x00745250, stored at 0x007453D5), which only sub-action 15's first run
@@ -1151,7 +1151,6 @@ fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
 fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let object = cx.object;
     let target = command.objects.first().copied().unwrap_or(crate::OBJECT_INVALID);
-    let file = command.strings.first().cloned().unwrap_or_default();
     // The target's orientation as it stands, +0x130..+0x138 (0x007453EC..0x0074540A), tilted or zero as it may be:
     // `talk_approach` normalises it in 3-D (`Vector3::Normalized` 0x00451A30, CALL at 0x00745414).
     let Some((there, radius, facing)) =
@@ -1170,7 +1169,7 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
     let (goal, range, follows) = match super::talk_approach(radius, personal_space, there, facing, here) {
         TalkApproach::Follow { reach } => {
             if super::within_talk_reach(here.xy(), there.xy(), reach) {
-                begin_talk(cx.f.world, c, target, object, file);
+                begin_talk(cx.f.world, c, target, object);
                 return;
             }
             (there, (reach, 0.0), true)
@@ -1180,7 +1179,7 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
             (spot, (range, 0.0), false)
         }
         TalkApproach::Here => {
-            begin_talk(cx.f.world, c, target, object, file);
+            begin_talk(cx.f.world, c, target, object);
             return;
         }
     };
@@ -1196,7 +1195,7 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
         goal,
         range,
         calls: 0,
-        then: Then::Talk { target, file },
+        then: Then::Talk { target },
     });
     step_search(cx, host);
 }

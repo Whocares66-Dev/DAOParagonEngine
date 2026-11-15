@@ -311,7 +311,8 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// resource 0 reads empty. The event runs at once on the target's script (`CCObject::RunEventScript`, the call at
 /// 0x007A37DA), and the command is then done with success (1, 0x007A37DF). A target gone or dead by now fails the command
 /// (-1, `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. The data's flag 0, set by the first step
-/// ([`talk_waits`]), is not kept: an event's flags are read by no script command.
+/// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
+/// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
 pub fn speak_to(f: &mut crate::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
     if f.world.get(target).is_none() || f.world.is_dead(target) {
         f.world.complete(speaker, crate::FAILED);
@@ -1302,7 +1303,7 @@ mod tests {
         let mut host = Bare::default();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(host.carrying.follow.is_none() && host.carrying.searching.is_none());
-        assert_eq!(host.carrying.talk_due, Some((t, "d".to_string())));
+        assert_eq!(host.carrying.talk_due, Some(t));
 
         let (mut w, c, _) = talker(Vec3::new(4.0, 0.0, 0.0), 0.0, Vec3::Y);
         let mut host = Bare::default();
@@ -1318,7 +1319,7 @@ mod tests {
         let (mut w, c, t) = talker(Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
         let mut host = Bare::default();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-        assert_eq!(host.carrying.talk_due, Some((t, "d".to_string())));
+        assert_eq!(host.carrying.talk_due, Some(t));
         assert!(!w.finished(c));
         assert!(ends(&mut w, c).is_empty(), "nothing said or ended by the start");
         // Flag 0 clear: the talk's first step is the one that waits.
@@ -1392,13 +1393,18 @@ mod tests {
     }
 
     /// `CSSubActionHandler::Talk` (0x007A3700): the event is built on a copy of the command's data (`CScriptEvent` 0x0069BB30
-    /// over `CDataArrays_copy` 0x00A5B4A0): object 0 the target, string 0 the dialog, and the ints and floats set on it.
+    /// over `CDataArrays_copy` 0x00A5B4A0): object 0 the target, string 0 the dialog, and the ints and floats the command
+    /// came with.
     #[test]
     fn talk_0x007a3700_the_event_carries_the_commands_data() {
-        let (mut w, c, t, mut host) = talk_begun();
-        let command = w.get_mut(c).unwrap().current.as_mut().unwrap();
+        let (mut w, c, t) = talker(Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let o = w.get_mut(c).unwrap();
+        let command = o.current.as_mut().or(o.commands.front_mut()).unwrap();
         command.ints = vec![7, 8];
         command.floats = vec![1.5];
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(dialogues(&mut w).is_empty(), "the first step waits");
         step_on(&mut w, &mut host, c, 0.1, &mut open_ground());
         let said = dialogues(&mut w);
         let e = &said[0].1;
@@ -1501,7 +1507,7 @@ mod tests {
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         let carrying = &host.carrying;
         assert!(carrying.talk_face.is_none() && carrying.follow.is_none() && carrying.searching.is_none());
-        assert_eq!(carrying.talk_due, Some((t, "d".to_string())));
+        assert_eq!(carrying.talk_due, Some(t));
         assert!(!w.finished(c), "the talk is under way");
     }
 

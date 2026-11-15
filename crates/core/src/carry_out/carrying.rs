@@ -61,10 +61,10 @@ pub struct Carrying {
     /// approach's first run (`ApproachMelee` 0x007AA6A8, `ApproachRanged` 0x007AA312), ticked by the creature's own update
     /// ([`Carrying::tick_approach`]) and read by `ApproachTimedOut` (0x007A2210) for COMMAND_FAILED_TIMEOUT (-10).
     pub approach_timer: Option<Approach>,
-    /// The one a start-conversation command walks to, and the dialog named, spoken to when the walk ends.
-    pub talking: Option<(u32, String)>,
+    /// The one a start-conversation command walks to, spoken to when the walk ends.
+    pub talking: Option<u32>,
     /// A talk whose first step has run (`super::talk_waits`, sub-action 12's flag 0, 0x007A3700): spoken on the next.
-    pub talk_due: Option<(u32, String)>,
+    pub talk_due: Option<u32>,
     /// A conversation's walk to the spot before its target: the place it turns to face after the walk (sub-action 40,
     /// `CSSubActionHandler::TurnToPoint` 0x007A6AF0), before it speaks (`super::TalkApproach::ToSpot`).
     pub talk_face: Option<Vec3>,

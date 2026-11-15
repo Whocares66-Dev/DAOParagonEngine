@@ -41,7 +41,7 @@ pub enum Then {
     },
     /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; the band
     /// ([`Searching::range`]) ends a walk to a creature within its reach.
-    Talk { target: u32, file: String },
+    Talk { target: u32 },
     /// A move to an object that is no placeable (sub-action 15; a placeable's is [`Then::Use`]), with its approach's countdown
     /// while the search runs (the walk's once it begins, [`super::Carrying::approach_timer`]).
     Object { timer: Option<Approach> },
@@ -333,20 +333,20 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
             c.approach_timer = timer;
             host.begin_move();
         }
-        Then::Talk { target, file } => {
+        Then::Talk { target } => {
             // #277: decided on the path to the goal; the band, not a cut path, stops the walk (the engine's goal,
             // MovementPath +0x30, is the chooser's).
             let (c, w) = host.parts();
             w.running = runs(flag, fighting, points[0], goal, &points);
             if points.len() < 2 {
-                begin_talk(cx.f.world, c, target, object, file);
+                begin_talk(cx.f.world, c, target, object);
                 return;
             }
             w.path = points;
             w.next = 1;
             c.moving = true;
             c.band = Some(band());
-            c.talking = Some((target, file));
+            c.talking = Some(target);
             host.begin_move();
         }
         Then::Object { timer } => {
