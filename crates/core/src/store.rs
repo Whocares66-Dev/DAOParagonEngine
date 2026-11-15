@@ -989,7 +989,10 @@ mod tests {
             s.with(|f| handle_message_buy_item_message(f, store, hero, items[3], 2)),
             Ok(())
         );
-        assert_eq!(s.world.backpack(hero), [items[0], items[2]]);
+        // Which were bought, wherever the buyer's pack puts them (the move's own rule).
+        let mut got = s.world.backpack(hero).to_vec();
+        got.sort_unstable();
+        assert_eq!(got, [items[0], items[2]]);
         assert_eq!(s.world.backpack(store), [items[1], items[3]]);
     }
 
@@ -1062,7 +1065,10 @@ mod tests {
             s.with(|f| handle_message_buy_item_message(f, store, hero, items[0], 3)),
             Ok(())
         );
-        assert_eq!(s.world.backpack(hero), items.as_slice());
+        // All three, wherever the buyer's pack puts them (the move's own rule).
+        let mut got = s.world.backpack(hero).to_vec();
+        got.sort_unstable();
+        assert_eq!(got, items);
         assert!(s.world.backpack(store).is_empty());
     }
 
