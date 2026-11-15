@@ -667,6 +667,99 @@ mod tests {
         assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
     }
 
+    /// `SETPLOTACTIONCOUNT` (0x00665A50) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
+    /// succeeded and the stack after.
+    fn run_set_plot_action_count(w: &mut crate::world::World, pushed: &[crate::Value]) -> (bool, Vec<crate::Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::SET_PLOT_ACTION_COUNT,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("count", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(w);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// The first int popped (0x00665A5E) is the action, the second (0x00665A7C) its count, handed on as (id, count)
+    /// (0x00665AA1-0x00665AA3): the count is the action's after, 0 and negatives too.
+    #[test]
+    fn set_plot_action_count_0x00665a50_pops_the_id_then_the_count() {
+        use crate::Value::Int as I;
+        for count in [4, 0, -2] {
+            let (mut w, _, _) = army();
+            let (ok, _) = run_set_plot_action_count(&mut w, &[I(count), I(2)]);
+            assert!(ok);
+            assert_eq!(w.plot_actions.get_plot_action_count(2), count, "{count}");
+        }
+        let (mut w, _, _) = army();
+        run_set_plot_action_count(&mut w, &[I(1), I(2)]);
+        assert_eq!(
+            w.plot_actions.get_plot_action_count(1),
+            ARMY_INFO_DEFAULT_COUNT,
+            "not the id 1"
+        );
+    }
+
+    /// An id the list lacks stores nothing (`FindArmyInfoById` null in 0x006FD050): its count still answers 0.
+    #[test]
+    fn set_plot_action_count_0x00665a50_an_unknown_action_is_left_alone() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_count(&mut w, &[I(5), I(9)]);
+        assert!(ok);
+        assert!(!w.plot_actions.counts.contains_key(&9));
+        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+    }
+
+    /// Nothing pushed (`XOR EAX, EAX` at 0x00665AA8): only the two ints are taken, the value below kept.
+    #[test]
+    fn set_plot_action_count_0x00665a50_pushes_nothing() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_set_plot_action_count(&mut w, &[I(9), I(3), I(2)]);
+        assert!(ok);
+        assert_eq!(stack, [I(9)]);
+    }
+
+    /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count.
+    #[test]
+    fn set_plot_action_count_0x00665a50_a_non_int_id_fails() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_count(&mut w, &[I(3), crate::Value::Float(2.0)]);
+        assert!(!ok);
+        assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+    }
+
+    /// A non-int count fails the call (the `JZ` at 0x00665A83) and the action's count is left.
+    #[test]
+    fn set_plot_action_count_0x00665a50_a_non_int_count_fails() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, _) = run_set_plot_action_count(&mut w, &[crate::Value::Float(3.0), I(2)]);
+        assert!(!ok);
+        assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+    }
+
+    /// 0x006FD050 writes the count alone: the states, Updated, the shown list and the set are as they were.
+    #[test]
+    fn set_plot_action_count_0x00665a50_touches_only_the_count() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let before = w.plot_actions.clone();
+        run_set_plot_action_count(&mut w, &[I(6), I(1)]);
+        let a = &w.plot_actions;
+        assert_eq!(a.get_plot_action_count(1), 6);
+        assert_eq!(a.states, before.states);
+        assert_eq!(a.updated, before.updated);
+        assert_eq!(a.shown, before.shown);
+        assert_eq!(a.set, before.set);
+    }
+
     /// `GETPLOTACTIONSTATE` (0x006659E0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
     /// host's tables: whether the call succeeded and the stack after.
     fn run_get_plot_action_state(
