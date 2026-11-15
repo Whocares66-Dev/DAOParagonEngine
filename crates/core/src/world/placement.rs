@@ -897,6 +897,109 @@ mod tests {
         );
     }
 
+    /// The radius 0x0073D780 passes 0x0073D570: the creature's radius plus the mover's plus 0.01, summed as the exe does.
+    fn contact_reach(creature: f32, mover: f32) -> f32 {
+        creature + (mover + 0.01)
+    }
+
+    fn line_disc(id: u32, x: f32, radius: f32) -> Disc {
+        Disc {
+            id,
+            centre: Vec2::new(x, 0.0),
+            radius,
+        }
+    }
+
+    const LIMITED: Contact = Contact {
+        limit_to_start_radii: true,
+        walk_target: None,
+    };
+
+    /// 0x0073D570 (0x0073D579-0x0073D5EA): limited to the start radii, a creature whose centre is at the radius from the
+    /// segment's start, the boundary included, is no block.
+    #[test]
+    fn creature_contact_test_lets_through_a_creature_at_the_start_radius() {
+        let reach = contact_reach(0.3, 0.3);
+        let discs = [line_disc(7, reach, 0.3)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &discs, &LIMITED),
+            Ok(())
+        );
+        let inside = [line_disc(7, 0.1, 0.3)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &inside, &LIMITED),
+            Ok(())
+        );
+    }
+
+    /// 0x0073D570 (outId at 0x0073D5F7, answer 0 at 0x0073D6C6): limited to the start radii, a met creature past the radius
+    /// from the start blocks and its id is the one answered.
+    #[test]
+    fn creature_contact_test_blocks_a_creature_past_the_start_radius() {
+        let reach = contact_reach(0.3, 0.3);
+        let discs = [line_disc(7, reach + 0.01, 0.3)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &discs, &LIMITED),
+            Err(7)
+        );
+    }
+
+    /// 0x0073D570 (0x0073D63D-0x0073D6B6): with the walk-target test, a creature strictly within its own radius plus the
+    /// walk target's of the target is no block; at exactly that sum it blocks. The creature's own radius counts, not the
+    /// segment's reach.
+    #[test]
+    fn creature_contact_test_lets_through_only_strictly_within_the_walk_targets_radii() {
+        let walk = Contact {
+            limit_to_start_radii: false,
+            walk_target: Some((Vec2::new(2.0, 0.0), 0.25)),
+        };
+        let within = [line_disc(4, 2.25, 0.25)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &within, &walk),
+            Ok(())
+        );
+        // 0.5 from the target, the radii summed: d^2 = 0.25 is not < 0.25.
+        let at_sum = [line_disc(4, 2.5, 0.25)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &at_sum, &walk),
+            Err(4)
+        );
+        // Within the segment's reach of the target (0.25 + 0.31) but past the two radii: blocks.
+        let past = [line_disc(4, 2.55, 0.25)];
+        assert_eq!(
+            segment_clear_of_creatures(Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0), 0.3, &past, &walk),
+            Err(4)
+        );
+    }
+
+    /// 0x0073D570 with both modes 0 (as IsLocationSafe passes, 0x0073DF19-0x0073DF21): every met creature blocks, even one the
+    /// start lies on, and the first met is answered.
+    #[test]
+    fn creature_contact_test_with_both_modes_off_blocks_every_met_creature() {
+        let discs = [line_disc(5, 0.0, 0.3), line_disc(6, 2.0, 0.3)];
+        assert_eq!(
+            segment_clear_of_creatures(
+                Vec2::new(0.0, 0.0),
+                Vec2::new(4.0, 0.0),
+                0.3,
+                &discs,
+                &Contact::default()
+            ),
+            Err(5)
+        );
+        let later = [line_disc(6, 2.0, 0.3)];
+        assert_eq!(
+            segment_clear_of_creatures(
+                Vec2::new(0.0, 0.0),
+                Vec2::new(4.0, 0.0),
+                0.3,
+                &later,
+                &Contact::default()
+            ),
+            Err(6)
+        );
+    }
+
     /// The filters of 0x0073D780's list: the inactive, the dead and a stealthed creature outside the party are left out.
     #[test]
     fn creatures_not_active_or_stealthed_are_no_discs() {
