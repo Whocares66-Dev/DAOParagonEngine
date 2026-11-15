@@ -1944,13 +1944,10 @@ mod items_tests {
         assert!(r.w.tagged("player").iter().all(|&o| o != item));
     }
 
-    /// `CCItem::CreateItemsFromTemplate` (0x007595A0) through CreateItemOnObject (212): a count of 1 (0x00759612) is one item
-    /// with the template's own stack; a larger count of an item that stacks (0x00759621) is split into full stacks and the
-    /// rest (0x0075963A, 0x007596AD); one that does not stack (0x00759621) is that many items (0x00759719). No template
-    /// (0x007595DF) makes none.
-    #[test]
-    fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
-        let mut r = Rig::new();
+    /// A rig with two templates, "quiver" (arrows, which stack to 99, its own stack 20) and "blade" (a sword, which does
+    /// not stack, its own Tag "blade_tag"); and a creature to hold what is made.
+    fn quiver_rig() -> (Rig, u32) {
+        let (mut r, c) = blade_rig("blade_tag");
         r.rows.templates.insert(
             "quiver".into(),
             ItemTemplate {
@@ -1960,58 +1957,127 @@ mod items_tests {
                 ..Default::default()
             },
         );
-        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
-        let stack = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().stack;
+        (r, c)
+    }
+
+    /// The stacks of the items `CCItem::CreateItemsFromTemplate` (0x007595A0) makes of `resref` for `count`, in its order.
+    fn stacks_made(r: &mut Rig, resref: &str, count: i32) -> Vec<i32> {
+        let items = r.with(|f| f.items_from_template(resref, count));
+        items
+            .iter()
+            .map(|&i| r.w.get(i).unwrap().item.as_ref().unwrap().stack)
+            .collect()
+    }
+
+    /// No template (`CreateFromTemplate` answers none, 0x007595DF): no item is made, and CreateItemOnObject answers none.
+    #[test]
+    fn create_items_from_template_0x007595a0_makes_nothing_without_a_template() {
+        let (mut r, c) = quiver_rig();
+        let before = r.w.ids().len();
+        assert!(r.with(|f| f.items_from_template("nothing", 3)).is_empty());
+        assert_eq!(r.w.ids().len(), before);
+        let none = r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("nothing"), O(c), I(3), text(""), I(0), I(1)],
+        );
+        assert_eq!(none, [O(OBJECT_INVALID)]);
+        assert!(r.w.backpack(c).is_empty());
+    }
+
+    /// A count of 1 or less (0x00759612 JLE) is the one item, its stack the template's own, even for an item that stacks.
+    #[test]
+    fn create_items_from_template_0x007595a0_keeps_the_templates_stack_for_one() {
+        let (mut r, c) = quiver_rig();
+        assert_eq!(stacks_made(&mut r, "quiver", 1), [20]);
+        assert_eq!(stacks_made(&mut r, "quiver", 0), [20]);
         let one = r.call(
             c,
             CREATE_ITEM_ON_OBJECT,
             &[resource("quiver"), O(c), I(1), text(""), I(0), I(1)],
         );
         let [O(one)] = one[..] else { panic!("{one:?}") };
-        assert_eq!(stack(&r.w, one), 20);
+        assert_eq!(r.w.get(one).unwrap().item.as_ref().unwrap().stack, 20);
+    }
 
-        let mut r = Rig::new();
-        r.rows.templates.insert(
-            "quiver".into(),
-            ItemTemplate {
-                base_item: ARROWS,
-                stack: 20,
-                ability: -1,
-                ..Default::default()
-            },
-        );
-        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+    /// A count above 1 of an item that stacks: full stacks of the base item's StackSize while the rest is above it
+    /// (0x0075963A, 0x00759651), then the rest on the last (0x007596BD); a count within the StackSize is one item of that
+    /// count, over the template's own stack.
+    #[test]
+    fn create_items_from_template_0x007595a0_splits_a_stacking_count_into_full_stacks_and_the_rest() {
+        let (mut r, _) = quiver_rig();
+        assert_eq!(stacks_made(&mut r, "quiver", 150), [99, 51]);
+        assert_eq!(stacks_made(&mut r, "quiver", 250), [99, 99, 52]);
+        assert_eq!(stacks_made(&mut r, "quiver", 30), [30]);
+        assert_eq!(stacks_made(&mut r, "quiver", 2), [2]);
+    }
+
+    /// A count that is a multiple of the StackSize leaves no empty stack: a rest equal to the StackSize is the last item's
+    /// (0x00759638 JLE).
+    #[test]
+    fn create_items_from_template_0x007595a0_a_multiple_of_the_stack_size_ends_on_a_full_stack() {
+        let (mut r, _) = quiver_rig();
+        assert_eq!(stacks_made(&mut r, "quiver", 99), [99]);
+        assert_eq!(stacks_made(&mut r, "quiver", 198), [99, 99]);
+    }
+
+    /// A count above 1 of an item that does not stack (0x00759621) is that many items, each with the template's stack
+    /// (0x007596C5..0x00759719).
+    #[test]
+    fn create_items_from_template_0x007595a0_makes_count_items_of_one_that_does_not_stack() {
+        let (mut r, c) = quiver_rig();
+        assert_eq!(stacks_made(&mut r, "blade", 3), [1, 1, 1]);
         r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("blade"), O(c), I(3), text(""), I(0), I(1)],
+        );
+        assert_eq!(r.w.backpack(c).len(), 3);
+    }
+
+    /// Each further item is a copy of the first (`CCItem_copy` 0x00756DA0, `CopyFrom` 0x007589D0), which carries the tag the
+    /// first was given (0x00757F65): every item made carries the tag, of a stacking and of a non-stacking template.
+    #[test]
+    fn create_items_from_template_0x007595a0_copies_carry_the_given_tag() {
+        let (mut r, c) = quiver_rig();
+        r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("blade"), O(c), I(3), text("named"), I(0), I(1)],
+        );
+        r.call(
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[resource("quiver"), O(c), I(150), text("named"), I(0), I(1)],
+        );
+        let held = r.w.backpack(c).to_vec();
+        assert_eq!(held.len(), 5);
+        for item in held {
+            let o = r.w.get(item).unwrap();
+            assert_eq!(o.kind, ObjectType::Item);
+            assert_eq!(o.tag, "named");
+        }
+    }
+
+    /// The first item made is first in the list (0x00759602) and the copies follow in the order made (0x007596A6,
+    /// 0x00759712): CreateItemOnObject answers that first item, the full stack.
+    #[test]
+    fn create_items_from_template_0x007595a0_lists_the_first_item_first() {
+        let (mut r, c) = quiver_rig();
+        let made = r.call(
             c,
             CREATE_ITEM_ON_OBJECT,
             &[resource("quiver"), O(c), I(150), text(""), I(0), I(1)],
         );
-        let mut stacks: Vec<i32> = r.w.backpack(c).iter().map(|&i| stack(&r.w, i)).collect();
-        stacks.sort_unstable();
-        assert_eq!(stacks, [51, 99]);
-
-        r.rows.templates.insert(
-            "blade".into(),
-            ItemTemplate {
-                base_item: SWORD,
-                stack: 1,
-                ability: -1,
-                ..Default::default()
-            },
-        );
-        let d = creature(&mut r.w, r.area, 0, Vec3::ZERO);
-        r.call(
-            d,
-            CREATE_ITEM_ON_OBJECT,
-            &[resource("blade"), O(d), I(3), text(""), I(0), I(1)],
-        );
-        assert_eq!(r.w.backpack(d).len(), 3);
-        let none = r.call(
-            d,
-            CREATE_ITEM_ON_OBJECT,
-            &[resource("nothing"), O(d), I(3), text(""), I(0), I(1)],
-        );
-        assert_eq!(none, [O(OBJECT_INVALID)]);
+        let [O(first)] = made[..] else { panic!("{made:?}") };
+        assert_eq!(r.w.get(first).unwrap().item.as_ref().unwrap().stack, 99);
+        let rest: Vec<i32> =
+            r.w.backpack(c)
+                .iter()
+                .filter(|&&i| i != first)
+                .map(|&i| r.w.get(i).unwrap().item.as_ref().unwrap().stack)
+                .collect();
+        assert_eq!(rest, [51]);
     }
 
     /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0) is a round-robin: each call asks `CanUseAbility` of the one slot at
