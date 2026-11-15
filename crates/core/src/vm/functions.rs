@@ -3907,6 +3907,139 @@ mod tests {
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
         assert_eq!(machine.stack(), [O(crate::OBJECT_INVALID)]);
     }
+
+    /// `ScriptCommand::GETEVENTOBJECT` (0x00650990): the event popped, then the index, and the object
+    /// `CDataArrays::GetObject` (0x00A5A2B0) answers for it pushed as it is.
+    mod get_event_object_0x00650990 {
+        use crate::Value::{self, Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::GET_EVENT_OBJECT;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::events::EventData;
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, World};
+        use std::sync::Arc;
+
+        /// An event of kind 5 holding these objects, kept by the world, and its handle.
+        fn event_with(w: &mut World, objects: &[u32]) -> (u64, Value) {
+            let mut e = EventData::new(5);
+            e.objects = objects.to_vec();
+            let id = w.keep(EngineData::Event(e));
+            (id, Value::Engine(Engine { kind: super::EVENT, id }))
+        }
+
+        /// The command run with these cells, the first on top, as a failing call leaves its answer.
+        fn run(w: &mut World, caller: u32, cells: &[Value]) -> Result<Vec<Value>, String> {
+            let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = caller;
+            machine
+                .run(&script, &mut Functions::new(w))
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(machine.stack().to_vec())
+        }
+
+        /// An index inside the list gives the id stored there (0x00A5A2CF, pushed at 0x006509DB).
+        #[test]
+        fn gives_the_object_at_the_index() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &[me, 7, 9]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(0)]), [O(me)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(1)]), [O(7)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e, I(2)]), [O(9)]);
+        }
+
+        /// An index at or past the end gives 0xFFFFFFFF (`JNC` at 0x00A5A2CC to `OR EAX,-1` at 0x00A5A2D9): OBJECT_INVALID.
+        #[test]
+        fn past_the_end_gives_object_invalid() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &[me, 7]);
+            assert_eq!(
+                call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(2)]),
+                [O(OBJECT_INVALID)]
+            );
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e, I(100)]), [O(OBJECT_INVALID)]);
+        }
+
+        /// The index is compared unsigned (JNC at 0x00A5A2CC): a negative one is past the end.
+        #[test]
+        fn a_negative_index_gives_object_invalid() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &[me, 7]);
+            assert_eq!(
+                call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(-1)]),
+                [O(OBJECT_INVALID)]
+            );
+            assert_eq!(
+                call(&mut w, me, GET_EVENT_OBJECT, &[e, I(i32::MIN)]),
+                [O(OBJECT_INVALID)]
+            );
+        }
+
+        /// An event with no object list (`JZ` at 0x00A5A2B5 and 0x00A5A2BC) gives OBJECT_INVALID at index 0 too.
+        #[test]
+        fn an_event_with_no_objects_gives_object_invalid() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &[]);
+            assert_eq!(
+                call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(0)]),
+                [O(OBJECT_INVALID)]
+            );
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e, I(1)]), [O(OBJECT_INVALID)]);
+        }
+
+        /// The stored id is not looked up: one that names no object, and 0, come back as stored.
+        #[test]
+        fn the_id_is_pushed_unchecked() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let stray = 0x1234_5678;
+            assert!(w.get(stray).is_none());
+            let (_, e) = event_with(&mut w, &[stray, 0]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(0)]), [O(stray)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e, I(1)]), [O(0)]);
+        }
+
+        /// The event is popped first (0x0065099F), then the index (0x006509BE): a cell of the wrong type in either place
+        /// fails the command (-639, 0x006509A8).
+        #[test]
+        fn a_failed_pop_fails_the_command() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (_, e) = event_with(&mut w, &[me]);
+            assert_eq!(run(&mut w, me, &[e.clone(), I(0)]), Ok(vec![O(me)]));
+            assert!(run(&mut w, me, &[I(0), e.clone()]).is_err());
+            assert!(run(&mut w, me, &[I(0), I(0)]).is_err());
+            assert!(run(&mut w, me, &[e, F(0.0)]).is_err());
+        }
+
+        /// The event is only read (GetObject reads, the handler frees its own copy at 0x006509FC): the script's event keeps
+        /// its objects and can be read again.
+        #[test]
+        fn the_event_is_left_as_it_was() {
+            let (mut w, area) = world();
+            let me = creature(&mut w, area, 0, Vec3::ZERO);
+            let (id, e) = event_with(&mut w, &[me, 7]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e.clone(), I(1)]), [O(7)]);
+            assert_eq!(call(&mut w, me, GET_EVENT_OBJECT, &[e, I(1)]), [O(7)]);
+            let Some(EngineData::Event(kept)) = w.engine(id) else {
+                panic!("the event is gone")
+            };
+            assert_eq!(kept.objects, [me, 7]);
+            assert_eq!(kept.kind, 5);
+        }
+    }
 }
 
 /// Script commands as a script runs them, through the machine and the host's `Data`: the ini reader, the locals, the log
