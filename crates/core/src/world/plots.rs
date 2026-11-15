@@ -3429,6 +3429,240 @@ mod codex_flag_tests {
         assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }
 
+    /// `Plots::RunPlotScript` (0x0075BEA0), reached through `GetPlotFlag` (0x0075EA60) and `SetPlotFlag` (0x0075F7E0): the plot's
+    /// script run as the controlled creature on the event it builds, its answer the script's integer return, not 0.
+    mod run_plot_script {
+        use super::*;
+        use crate::vm::commands::{GET_EVENT_CREATOR, GET_EVENT_OBJECT, OBJECT_TO_STRING};
+
+        const PROBE_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
+        /// The probe plot's entry type.
+        const PROBE_TYPE: i32 = 7;
+
+        /// Plots by resref: "probe" (script "probe", file words with flag 3 set, flags 3, 127, 128 and 300), and one plot per
+        /// answering script ("ret0", "ret5", "retnone", "retfloat", "missing"), each script named as its plot, flag 256.
+        struct Probe;
+
+        impl Data for Probe {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let flag = |id| PlotFlagData {
+                    id,
+                    name: format!("F{id}"),
+                    journal: u32::MAX,
+                    ..PlotFlagData::default()
+                };
+                let (guid, entry_type, stored, flags) = match plot {
+                    "probe" | PROBE_GUID => (PROBE_GUID, PROBE_TYPE, [1 << 3, 0, 0, 0], vec![3, 127, 128, 300]),
+                    "ret0" | "ret5" | "retnone" | "retfloat" | "missing" => (plot, 1, [0; 4], vec![256]),
+                    _ => return None,
+                };
+                let resref = if guid == PROBE_GUID { "probe" } else { plot };
+                Some(Arc::new(PlotData {
+                    guid: guid.into(),
+                    resref: resref.into(),
+                    name: u32::MAX,
+                    script: resref.into(),
+                    entry_type,
+                    stored,
+                    flags: flags.into_iter().map(flag).collect(),
+                    ..PlotData::default()
+                }))
+            }
+        }
+
+        fn int(i: i32) -> Op {
+            Op::Const(Value::Int(i))
+        }
+
+        fn action(command: u16, args: u8) -> Op {
+            Op::Action { command, args }
+        }
+
+        /// probe: prints its event's type, creator, OBJECT_SELF, strings 0 and 1, ints 1 to 5 and object 0; returns nothing.
+        fn probe() -> Script {
+            let ev = || action(GET_CURRENT_EVENT, 0);
+            let mut ops = vec![
+                int(0),
+                ev(),
+                action(GET_EVENT_TYPE, 1),
+                action(INT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+            ];
+            ops.extend([
+                int(0),
+                ev(),
+                action(GET_EVENT_CREATOR, 1),
+                action(OBJECT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+            ]);
+            ops.extend([
+                int(0),
+                Op::SelfObject,
+                action(OBJECT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+            ]);
+            for i in 0..2 {
+                ops.extend([
+                    int(0),
+                    int(i),
+                    ev(),
+                    action(GET_EVENT_STRING, 2),
+                    action(PRINT_STRING, 2),
+                ]);
+            }
+            for i in 1..=5 {
+                ops.extend([
+                    int(0),
+                    int(i),
+                    ev(),
+                    action(GET_EVENT_INTEGER, 2),
+                    action(INT_TO_STRING, 1),
+                    action(PRINT_STRING, 2),
+                ]);
+            }
+            ops.extend([
+                int(0),
+                int(0),
+                ev(),
+                action(GET_EVENT_OBJECT, 2),
+                action(OBJECT_TO_STRING, 1),
+                action(PRINT_STRING, 2),
+                Op::Retn,
+            ]);
+            Script::assemble("probe", ops)
+        }
+
+        fn scripts() -> Table {
+            let returning = |name: &str, ops: Vec<Op>| (name.to_owned(), Arc::new(Script::assemble(name, ops)));
+            Table(
+                [
+                    ("probe".to_owned(), Arc::new(probe())),
+                    returning("ret0", vec![int(0), Op::Retn]),
+                    returning("ret5", vec![int(5), Op::Retn]),
+                    returning("retnone", vec![Op::Retn]),
+                    returning("retfloat", vec![Op::Const(Value::Float(0.0)), Op::Retn]),
+                ]
+                .into_iter()
+                .collect(),
+            )
+        }
+
+        /// A world of the hero, controlled, and an owner creature.
+        fn world() -> (World, u32) {
+            let mut world = World::default();
+            let owner = world.add(ObjectType::Creature, "owner", "owner", OBJECT_INVALID, Vec3::ZERO);
+            (world, owner)
+        }
+
+        /// What `run` printed, the world given its scripts and plots.
+        fn printed(world: &mut World, run: impl FnOnce(&mut Functions<'_>)) -> Vec<String> {
+            let mut scripts = scripts();
+            let mut f = Functions::new(world);
+            f.data = Some(&Probe);
+            f.scripts = Some(&mut scripts);
+            run(&mut f);
+            std::mem::take(&mut f.log)
+        }
+
+        /// The answer to GetPlotFlag of a defined flag of a plot whose script is `plot`.
+        fn answer(plot: &str) -> bool {
+            let (mut world, owner) = world();
+            let mut scripts = scripts();
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Probe);
+            f.scripts = Some(&mut scripts);
+            f.plot_flag(plot, 256, owner, false)
+        }
+
+        #[test]
+        fn with_no_controlled_creature_nothing_runs_and_the_answer_is_true() {
+            let (mut world, owner) = world();
+            world.party_state.selection.clear();
+            let mut got = None;
+            let log = printed(&mut world, |f| {
+                got = Some(f.plot_flag("ret0", 256, owner, false));
+                f.plot_flag("probe", 300, owner, false);
+            });
+            assert_eq!(got, Some(true), "ret0 would answer false had it run");
+            assert!(log.is_empty(), "{log:?}");
+        }
+
+        #[test]
+        fn the_script_runs_as_the_controlled_creature_on_an_event_it_created() {
+            let (mut world, owner) = world();
+            let a = world.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
+            world.party_state.selection = vec![a];
+            let log = printed(&mut world, |f| {
+                f.plot_flag("probe", 300, owner, false);
+            });
+            assert_eq!(log[..3], [GET_PLOT.to_string(), a.to_string(), a.to_string()]);
+            let log = printed(&mut world, |f| f.set_plot_flag("probe", 300, true, owner, false));
+            assert_eq!(log[..3], [SET_PLOT.to_string(), a.to_string(), a.to_string()]);
+        }
+
+        #[test]
+        fn string_0_is_the_guid_and_string_1_the_resref() {
+            let (mut world, owner) = world();
+            let log = printed(&mut world, |f| {
+                f.plot_flag("probe", 300, owner, false);
+            });
+            assert_eq!(log[3..5], [PROBE_GUID, "probe"]);
+        }
+
+        #[test]
+        fn ints_1_to_3_are_the_flag_the_new_value_and_the_old() {
+            let (mut world, owner) = world();
+            // Flag 3 is set in the file: set FALSE, the old value 1 and the new 0.
+            let log = printed(&mut world, |f| f.set_plot_flag("probe", 3, false, owner, true));
+            assert_eq!(log[5..8], ["3", "0", "1"]);
+            // Set TRUE again: the old value 0 and the new 1.
+            let log = printed(&mut world, |f| f.set_plot_flag("probe", 3, true, owner, true));
+            assert_eq!(log[5..8], ["3", "1", "0"]);
+        }
+
+        #[test]
+        fn int_4_is_whether_the_flag_is_past_127() {
+            let (mut world, owner) = world();
+            let log = printed(&mut world, |f| {
+                f.plot_flag("probe", FIRST_DEFINED - 1, owner, true);
+                f.plot_flag("probe", FIRST_DEFINED, owner, false);
+            });
+            assert_eq!((log[8].as_str(), log[11 + 8].as_str()), ("0", "1"));
+        }
+
+        #[test]
+        fn int_5_is_the_entry_type_and_object_0_the_owner() {
+            let (mut world, owner) = world();
+            let log = printed(&mut world, |f| {
+                f.plot_flag("probe", 300, owner, false);
+            });
+            assert_eq!(log[9..11], [PROBE_TYPE.to_string(), owner.to_string()]);
+        }
+
+        #[test]
+        fn the_answer_is_the_integer_returned_not_0() {
+            assert!(!answer("ret0"));
+            assert!(answer("ret5"));
+        }
+
+        /// GetReturnInteger (0x00A2D1B0) answers only for an integer returned: nothing, a float, or a script not run leaves -1.
+        #[test]
+        fn no_integer_returned_answers_true() {
+            assert!(answer("retnone"));
+            assert!(answer("retfloat"));
+            assert!(answer("missing"));
+        }
+    }
+
     /// `Plots::IsTutorialType` (0x0075BCF0), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: plottypes' (108,
     /// `PUSH 0x6c` at 0x0075BD00) IsTutorial cell of the entry type's row, non-zero a tutorial type (`SETNZ AL` at 0x0075BD27),
     /// zero or no row not one (the 0 stored at 0x0075BCF6 stands).
