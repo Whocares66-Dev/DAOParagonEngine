@@ -1637,37 +1637,78 @@ mod placeable_rule_tests {
     /// The delay of the destroy the animation's end asks for: 3000 ms (0x0074D200, the slot 0x198 call).
     const REMOVAL_DELAY_MS: f64 = 3000.0;
 
-    /// `OnAnimEventAnimationDone` (0x0074D200) clears the transition byte (+0x6CC); with health at or below 0 on a type removed when
-    /// dead it fades the placeable and asks slot 0x198 for a destroy in 3000 ms, which does nothing where one is pending: the first
-    /// deadline stands.
-    #[test]
-    fn on_anim_event_animation_done_0x0074d200_clears_the_byte_and_keeps_the_first_destroy() {
+    /// The destroy's deadline the animation's end at [`ANIMATION_DONE_AT`] asks for.
+    fn removal_due() -> Option<f64> {
+        Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
+    }
+
+    /// A placeable of appearance `appearance` (Rows: 5 removed when dead, 6 kept) with health `health`, in a transition, its
+    /// animation ended at [`ANIMATION_DONE_AT`].
+    fn ended(appearance: i32, health: i32) -> (World, u32) {
         let (mut w, area) = world();
-        let p = placeable(&mut w, area, 5);
+        let p = placeable(&mut w, area, appearance);
         w.get_mut(p).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
-        w.get_mut(p).unwrap().state.insert("health", 0);
+        w.get_mut(p).unwrap().state.insert("health", health);
         w.now = ANIMATION_DONE_AT;
         placeable_animation_done(&mut w, Some(&Rows), p);
-        assert!(!w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION));
-        assert_eq!(
-            destroy::due_at(&w, p),
-            Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
-        );
+        (w, p)
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200, 0x0074D20A): the transition byte (+0x6CC) is cleared before the health test, alive
+    /// or dead, removed or kept.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_clears_the_transition_byte_always() {
+        for (appearance, health) in [(5, 4), (5, 0), (6, 0), (6, 4)] {
+            let (w, p) = ended(appearance, health);
+            assert!(
+                !w.get(p).unwrap().state.contains_key(PLACEABLE_TRANSITION),
+                "appearance {appearance}, health {health}"
+            );
+        }
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200, 0x0074D22D): dead (health 0 and below) on a type removed when dead, slot 0x198 is asked
+    /// for a destroy 3000 ms on.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_destroys_a_dead_removed_type_in_3_s() {
+        for health in [0, -5] {
+            let (w, p) = ended(5, health);
+            assert_eq!(destroy::due_at(&w, p), removal_due(), "health {health}");
+        }
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200, `SetVisibilityTarget(0)` at 0x0074D220): the dead placeable of a removed type fades.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_fades_a_dead_removed_type() {
+        let (w, p) = ended(5, 0);
+        assert!(!w.get(p).unwrap().scene.shown());
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200): a second end while the destroy is pending asks again, and `ForScript_DestroyObject`
+    /// (0x00696A60) does nothing with one pending: the first deadline stands.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_keeps_the_first_destroy() {
+        let (mut w, p) = ended(5, 0);
         w.now = ANIMATION_DONE_AT + 1.0;
         placeable_animation_done(&mut w, Some(&Rows), p);
-        assert_eq!(
-            destroy::due_at(&w, p),
-            Some(ANIMATION_DONE_AT + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
-        );
-        // Alive, or of a type that stays: no destroy.
-        let alive = placeable(&mut w, area, 5);
-        w.get_mut(alive).unwrap().state.insert("health", 4);
-        placeable_animation_done(&mut w, Some(&Rows), alive);
-        assert!(!w.get(alive).unwrap().destroy_pending);
-        let stays = placeable(&mut w, area, 6);
-        w.get_mut(stays).unwrap().state.insert("health", 0);
-        placeable_animation_done(&mut w, Some(&Rows), stays);
-        assert!(!w.get(stays).unwrap().destroy_pending);
+        assert_eq!(destroy::due_at(&w, p), removal_due());
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200, JG at 0x0074D211): health above 0 skips the fade and the destroy.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_leaves_a_living_placeable() {
+        let (w, p) = ended(5, 1);
+        assert!(!w.get(p).unwrap().destroy_pending);
+        assert!(w.get(p).unwrap().scene.shown());
+    }
+
+    /// `OnAnimEventAnimationDone` (0x0074D200, JZ at 0x0074D21A): a dead placeable of a type kept when dead is neither faded nor
+    /// destroyed.
+    #[test]
+    fn on_anim_event_animation_done_0x0074d200_leaves_a_kept_type() {
+        let (w, p) = ended(6, 0);
+        assert!(!w.get(p).unwrap().destroy_pending);
+        assert!(w.get(p).unwrap().scene.shown());
     }
 
     /// `ForScript_SetPlaceableState` (0x0074F9D0): with no state controller (+0x654 null) it does nothing; a state at or past the
