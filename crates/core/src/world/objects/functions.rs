@@ -8519,3 +8519,103 @@ mod get_hashed_m2da_int_tests {
         assert_eq!(stack, [Value::Int(9), Value::Int(-4)]);
     }
 }
+
+/// `ScriptCommand::DOAREATRANSITION` (0x0065F5F0) over `CCModule::ForScript_DoAreaTransition` (0x00600A40).
+#[cfg(test)]
+mod do_area_transition_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::DO_AREA_TRANSITION;
+    use crate::test_support::{call, call_counted, creature, world};
+    use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn s(t: &str) -> Value {
+        Value::String(Arc::from(t))
+    }
+
+    /// A world whose module has the area tagged "far".
+    fn with_far() -> (World, u32) {
+        let (mut w, _) = world();
+        let module = w.module();
+        let far = w.add(ObjectType::Area, "far", "far", module, Vec3::ZERO);
+        (w, far)
+    }
+
+    /// 0x0065F662 pops the area's tag first, 0x0065F6A0 the waypoint second: a tag the module has files (area,
+    /// waypoint) and answers 1 (ForScript_DoAreaTransition's byte pushed at 0x0065F71C).
+    #[test]
+    fn do_area_transition_0x0065f5f0_files_the_known_area_with_its_waypoint_and_answers_1() {
+        let (mut w, _) = with_far();
+        let hero = w.hero();
+        assert_eq!(
+            call(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp_gate")]),
+            [Value::Int(1)]
+        );
+        assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
+    }
+
+    /// The first argument is the area: the same strings the other way round ask for an area "wp_gate", which the module
+    /// does not have, and answer 0 with nothing filed.
+    #[test]
+    fn do_area_transition_0x0065f5f0_the_first_argument_is_the_area() {
+        let (mut w, _) = with_far();
+        let hero = w.hero();
+        assert_eq!(
+            call(&mut w, hero, DO_AREA_TRANSITION, &[s("wp_gate"), s("far")]),
+            [Value::Int(0)]
+        );
+        assert!(w.area_transition.is_none());
+    }
+
+    /// ForScript_DoAreaTransition (0x00600A40) answers false for a tag the module does not hold: 0 pushed, no request.
+    #[test]
+    fn do_area_transition_0x0065f5f0_unknown_area_answers_0_and_files_nothing() {
+        let (mut w, _) = with_far();
+        let hero = w.hero();
+        let before = w.area_transition_caller;
+        assert_eq!(
+            call(&mut w, hero, DO_AREA_TRANSITION, &[s("nowhere"), s("wp")]),
+            [Value::Int(0)]
+        );
+        assert!(w.area_transition.is_none());
+        assert_eq!(w.area_transition_caller, before);
+    }
+
+    /// 0x0065F6E2: the command's +8, the object running the script, is the ArrivalPoint's caller (+0x7C).
+    #[test]
+    fn do_area_transition_0x0065f5f0_keeps_the_calling_object() {
+        let (mut w, area) = with_far();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        call(&mut w, c, DO_AREA_TRANSITION, &[s("far"), s("wp")]);
+        assert_eq!(w.area_transition_caller, c);
+    }
+
+    /// The two strings are popped and one int pushed (0x0065F71C): a value under the arguments stays under the answer.
+    #[test]
+    fn do_area_transition_0x0065f5f0_pushes_one_int_over_what_lies_under() {
+        let (mut w, _) = with_far();
+        let hero = w.hero();
+        let stack = call_counted(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp"), Value::Int(7)], 2);
+        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
+    }
+
+    /// StackPopString (0x00A2F4C0) fails on a non-string: -639 (0x0065F68F), the script aborted, nothing filed.
+    #[test]
+    fn do_area_transition_0x0065f5f0_a_non_string_argument_aborts() {
+        for args in [[Value::Int(1), s("wp")], [s("far"), Value::Int(1)]] {
+            let (mut w, _) = with_far();
+            let hero = w.hero();
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: DO_AREA_TRANSITION,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{args:?}");
+            assert!(w.area_transition.is_none(), "{args:?}");
+        }
+    }
+}
