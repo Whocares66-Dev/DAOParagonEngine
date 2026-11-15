@@ -2574,9 +2574,12 @@ impl Functions<'_> {
                 // active party or not; who the player controls does not change. Its move to the
                 // front of the active party's stored list is done here, once (`move_to_front`, 0x00636216). The talk
                 // table's gender is set from it (0x006361D5, called at 0x0066135A: female when the creature's gender is
-                // 2), which the host's tables follow.
-                let o = m.pop_object()?;
-                for_script_set_party_leader(self.world, o); // CALL 0x00636180 at 0x0066135A
+                // 2), which the host's tables follow. Only where the client has a party (`GetParty` 0x005D57C0 at 0x0066134B,
+                // the JZ at 0x00661352: `get_party`); with none, nothing.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661333
+                if get_party(self.world).is_some() {
+                    for_script_set_party_leader(self.world, o); // CALL 0x00636180 at 0x0066135A
+                }
             }
             // SetControllable 0x00660FF0: handler (DAOLib dev/script_commands)
             SET_CONTROLLABLE => {
@@ -3954,6 +3957,109 @@ mod tests {
         assert_eq!(leader(&w), a);
         assert_eq!(members_in_order(&w), [a, hero]);
         assert_eq!(w.party_state.talk_female, Some(true));
+    }
+
+    /// Runs SetPartyLeader on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn set_party_leader_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, SET_PARTY_LEADER, 1);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x00661333: one object is popped and nothing pushed; the cell beneath stays.
+    #[test]
+    fn set_party_leader_0x00661320_pops_one_object_and_pushes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let (r, stack) = set_party_leader_on(&mut w, &[I(7), O(a)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(7)]);
+        assert_eq!(leader(&w), a);
+        assert_eq!(members_in_order(&w), [a, hero]);
+    }
+
+    /// 0x0066133C: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the leader stays.
+    #[test]
+    fn set_party_leader_0x00661320_a_failed_pop_is_an_error_and_changes_nothing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let (r, _) = set_party_leader_on(&mut w, &[]);
+        assert!(r.is_err());
+        let (r, _) = set_party_leader_on(&mut w, &[I(a as i32)]);
+        assert!(r.is_err());
+        assert_eq!(leader(&w), hero);
+        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(w.party_state.talk_female, None);
+    }
+
+    /// 0x0066134B-0x00661352: with no party ForScript_SetPartyLeader is not called: leader, order and talk gender stay.
+    #[test]
+    fn set_party_leader_0x00661320_does_nothing_with_no_party() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, stack) = set_party_leader_on(&mut w, &[O(a)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        assert_eq!(leader(&w), hero);
+        assert_eq!(members_in_order(&w), [hero, a]);
+        assert_eq!(w.party_state.talk_female, None);
+    }
+
+    /// 0x0066135A to 0x00636180: a creature outside the active party is made the leader too; the active list is not
+    /// changed for it (VectorContains finds it not).
+    #[test]
+    fn set_party_leader_0x00661320_makes_a_creature_outside_the_party_leader() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(outside)]);
+        assert_eq!(leader(&w), outside);
+        assert_eq!(members_in_order(&w), [hero, a]);
+    }
+
+    /// The talk gender follows each new leader: female for GENDER_FEMALE, else male.
+    #[test]
+    fn set_party_leader_0x00661320_sets_the_talk_gender_from_the_leader() {
+        use crate::interface::portrait::GENDER_FEMALE;
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let b = tagged_follower(&mut w, "b", ACTIVE);
+        w.get_mut(a).unwrap().state.insert("gender", GENDER_FEMALE);
+        w.get_mut(b).unwrap().state.insert("gender", 1);
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
+        assert_eq!(w.party_state.talk_female, Some(true));
+        call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);
+        assert_eq!(w.party_state.talk_female, Some(false));
+    }
+
+    /// JZ at 0x00636199 through the command: a placeable, OBJECT_INVALID or an id of nothing changes no leader, order or
+    /// talk gender, and the command answers 0.
+    #[test]
+    fn set_party_leader_0x00661320_ignores_what_is_not_a_creature() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = tagged_follower(&mut w, "a", ACTIVE);
+        let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
+        for o in [thing, OBJECT_INVALID, 9999] {
+            let (r, _) = set_party_leader_on(&mut w, &[O(o)]);
+            assert_eq!(r, Ok(()), "{o}");
+            assert_eq!(leader(&w), hero, "{o}");
+            assert_eq!(members_in_order(&w), [hero, a], "{o}");
+            assert_eq!(w.party_state.talk_female, None, "{o}");
+        }
     }
 
     /// `CCParty::Load` calls it with the saved leader (0x00637EDD): the leader, its place at the head of the active list and
