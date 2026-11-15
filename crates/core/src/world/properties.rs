@@ -855,7 +855,13 @@ impl Functions<'_> {
     /// four ability vectors in turn (stats +0x150 talents, then spells, skills and item abilities,
     /// 0x0071BA1C), each in its order, and for each ability takes its passive off and puts it on
     /// again before the next (0x0071B9DD, 0x0071BA09); the new condition is stored after the walk
-    /// (0x0071BA2B).
+    /// (0x0071BA2B). Here it is stored before, since `apply_passive` reads it from the creature and
+    /// `remove_passive` takes off what was recorded, which is what the old condition gave
+    /// (0x0071B9CF). In the exe every held ability's passive is on from its add (0x0071EAC0);
+    /// here a template's wait for `sync_passives` before the spawn, so an ability whose passive
+    /// is not on yet is left for it, which puts it on for the condition stored here together
+    /// with its animation tree. The vector's shared default element (0x0071B9CA) is never read:
+    /// the walk's bound is the vector's own size.
     pub(crate) fn weapons_changed(&mut self, creature: u32) {
         use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
@@ -873,6 +879,7 @@ impl Functions<'_> {
         let held: Vec<i32> = [TALENT, SPELL, SKILL, ITEM]
             .into_iter()
             .flat_map(|k| o.abilities.of_type(k, type_of))
+            .filter(|a| o.creature.passives.contains_key(a))
             .collect();
         for ability in held {
             self.remove_passive(creature, ability);
@@ -3064,6 +3071,30 @@ mod tests {
         assert_eq!(property(&w, c, HEALTH, TOTAL), 120.0);
         assert_eq!(property(&w, c, HEALTH, CURRENT), 120.0);
         assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+    }
+
+    /// With the ability's add (`AddAbility` 0x0071EAC0, which puts the passive on and counts its animation tree): an
+    /// ability of a template whose weapons are equipped before its passives are synced has its passive on once, for the
+    /// hands' condition, and its tree applied once.
+    #[test]
+    fn reapply_passives_for_condition_0x0071b970_leaves_an_ability_not_yet_synced_to_its_add() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().abilities.add_ability(7000);
+        hold_swords(&mut w, c, true);
+        reapply(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.sync_passives(c);
+        assert_eq!(property(&w, c, 9, MODIFIER), 5.0);
+        let applied = w.get(c).unwrap().creature.tree_orders.iter();
+        assert_eq!(
+            applied
+                .filter(|o| matches!(o, TreeOrder::Apply { kind: 0, .. }))
+                .count(),
+            1
+        );
     }
 
     /// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
