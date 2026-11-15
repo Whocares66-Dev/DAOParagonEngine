@@ -971,6 +971,50 @@ mod tests {
         assert!(!lockout.locked());
     }
 
+    /// `GameModeDialog::Update` 0x0068DE2E: the lockout (+0x258) loses each frame's seconds exactly, `FSUB` of the frame.
+    #[test]
+    fn the_lockout_runs_down_by_each_frames_seconds() {
+        let mut lockout = Lockout::default();
+        lockout.start();
+        assert_eq!(lockout.left(), SKIP_LOCKOUT);
+        lockout.tick(0.25);
+        assert_eq!(lockout.left(), SKIP_LOCKOUT - 0.25);
+        lockout.tick(0.75);
+        assert_eq!(lockout.left(), 0.0);
+        assert!(!lockout.locked(), "0 left is not locked");
+        lockout.tick(0.5);
+        assert_eq!(lockout.left(), -0.5, "it keeps running down below 0");
+    }
+
+    /// `GameModeDialog::Update` 0x0068E05A-0x0068E065: a no-cut line's lone empty reply, its speaker's voice finished, is
+    /// queued as reply 0 (`QueueReply(0)`) and the lockout set to 1.0; the lone test takes no account of +0x1B4.
+    #[test]
+    fn a_finished_voice_queues_a_lone_continue_and_starts_the_lockout() {
+        let lone = lone_reply(1, true);
+        assert_eq!(voice_end(lone, true, true), VoiceEnd::TakeContinue);
+        let mut playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
+        playing.replies = vec![crate::conversation::NO_REPLY];
+        playing.timer.offer();
+        // What the update does of `TakeContinue`: the slot the next update takes, and the lockout.
+        playing.queued.get_or_insert(0);
+        playing.lockout.start();
+        assert_eq!(playing.queued, Some(0));
+        assert_eq!(playing.lockout.left(), SKIP_LOCKOUT);
+        assert!(!playing.accepts_reply(false), "a reply chosen meanwhile is refused");
+    }
+
+    /// `GameModeDialog::Update` 0x0068DE07-0x0068DE18 and `QueueReply` 0x0068D020: a reply chosen is written to the slot
+    /// (+0x254), which the next update takes and clears to -1, so it is taken once.
+    #[test]
+    fn a_queued_reply_is_taken_once_by_the_next_update() {
+        let mut playing = crate::conversation::playing::Playing::new(9, "", "c", 0, Default::default(), false);
+        playing.replies = vec![3, 4];
+        playing.timer.offer();
+        assert!(playing.select_reply(false, &[Some(true), Some(true)], 1));
+        assert_eq!(playing.queued.take(), Some(1));
+        assert_eq!(playing.queued.take(), None, "the slot is cleared once taken");
+    }
+
     /// 0x0068E250: event 86 once per no-cut line with a creature speaker.
     #[test]
     fn event_86_is_sent_for_a_no_cut_line_with_a_creature_speaker() {
