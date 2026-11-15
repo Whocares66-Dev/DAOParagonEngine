@@ -8321,6 +8321,58 @@ mod tests {
         assert_eq!(journal.conversations[0], [[5u32, 10, 0], [0, 11, 1], [6, 12, 0]]);
     }
 
+    /// `Journal::AddPlayerConversationLine` (0x006F26B0): with no record (+0x188 empty, 0x006F26F2/0x006F2700) nothing is added
+    /// and no record is made.
+    #[test]
+    fn add_player_conversation_line_0x006f26b0_adds_nothing_with_no_record() {
+        let mut journal = crate::Journal::default();
+        journal.add_player_line(9);
+        assert!(journal.conversations.is_empty());
+    }
+
+    /// `Journal::AddPlayerConversationLine` (0x006F26B0): the line goes at the end of the first record, the newest (0x006F27B1,
+    /// push_back 0x006F27CC); the older one is untouched.
+    #[test]
+    fn add_player_conversation_line_0x006f26b0_appends_to_the_newest_record() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(1, 2);
+        journal.begin_conversation();
+        journal.add_conversation_line(3, 4);
+        journal.add_player_line(5);
+        let expected: Vec<Vec<[u32; 3]>> = vec![vec![[3, 4, 0], [0, 5, 1]], vec![[1, 2, 0]]];
+        assert_eq!(journal.conversations, expected);
+    }
+
+    /// `Journal::AddPlayerConversationLine` (0x006F26B0): the line is `ConversationLine(line)` (0x006ED1C0): the line strref as
+    /// given, Speaker 0 (0x006ED1F8) and Player 1 (0x006ED23D).
+    #[test]
+    fn add_player_conversation_line_0x006f26b0_is_speaker_0_with_the_player_flag() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_player_line(12_233);
+        assert_eq!(journal.conversations[0], [[0u32, 12_233, 1]]);
+    }
+
+    /// `Journal::AddPlayerConversationLine` (0x006F26B0): the controlled creature's name it copies (0x006F271D-0x006F2760) never
+    /// reaches the line (the constructor at 0x006F2785 takes the line strref alone), so every reply keeps Speaker 0, whatever
+    /// speakers the NPC lines around it name.
+    #[test]
+    fn add_player_conversation_line_0x006f26b0_never_names_a_speaker() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(100_912, 1);
+        journal.add_player_line(2);
+        journal.add_conversation_line(100_913, 3);
+        journal.add_player_line(4);
+        let speakers: Vec<u32> = journal.conversations[0]
+            .iter()
+            .filter(|l| l[2] != 0)
+            .map(|l| l[0])
+            .collect();
+        assert_eq!(speakers, [0, 0]);
+    }
+
     /// `Journal::ReadFromSave` (0x006F7290) replays a save's records through `AddConversationLine` (0x006F25E0, 0x006F80B7) from the
     /// oldest, each after its record is begun, so the journal ends with the save's records, newest first, as saved.
     #[test]
