@@ -1547,6 +1547,43 @@ fn store_follower_inventory_0x00638eb0_does_nothing_without_a_creature_and_a_pla
     assert_eq!(w.get(other).unwrap().state.get("interactive"), None);
 }
 
+/// The follower is popped first (to GetCreatureById at 0x00665DAF), the chest second (to GetPlaceableById at 0x00665DC1):
+/// the two given the other way round store nothing.
+#[test]
+fn store_follower_inventory_0x00665d50_pops_the_follower_then_the_chest() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, _, _) = store_follower_fixture(&data);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(chest), O(c)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&worn));
+    assert!(w.backpack(chest).is_empty());
+    assert!(w.party_state.stored_items.is_empty());
+    assert_eq!(w.get(chest).unwrap().state.get("interactive"), None);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert!(w.backpack(chest).contains(&worn));
+}
+
+/// A store is no placeable (GetPlaceableById 0x005D5B40 answers 0, JZ at 0x00665DD0): nothing is stored into it.
+#[test]
+fn store_follower_inventory_0x00665d50_stores_nothing_into_a_store() {
+    let data = Tables::new();
+    let (mut w, c, _, worn, stored, _) = store_follower_fixture(&data);
+    let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
+    call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(shop)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&worn));
+    assert!(w.get(c).unwrap().weapon_sets.values().any(|&i| i == stored));
+    assert!(w.backpack(shop).is_empty());
+    assert!(w.party_state.stored_items.is_empty());
+}
+
+/// The handler returns 0 with nothing pushed (XOR EAX,EAX at 0x00665DDC), whether it stored or not.
+#[test]
+fn store_follower_inventory_0x00665d50_pushes_nothing() {
+    let data = Tables::new();
+    let (mut w, c, chest, _, _, _) = store_follower_fixture(&data);
+    assert!(call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(chest), O(chest)]).is_empty());
+    assert!(call(&mut w, &data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]).is_empty());
+}
+
 /// MoveAllItems (0x00762E90, CALL at 0x00639017) of the follower's Equipment (+0xBE0), whose iterator (0x00797510) walks the
 /// live slots and both sets' storage: the worn item and the other set's both go into the chest, the follower wears nothing.
 #[test]
