@@ -7487,6 +7487,44 @@ mod tests {
         }
     }
 
+    /// CCArea::ResumeAfterCutscene 0x0067CAD0: every object of the area, party or not, creature or placeable, is turned on (slot
+    /// +0x134 with 1, 0x0067CB83) and has its +0x23D set (0x0067CB85); an object of another area is not touched.
+    #[test]
+    fn resume_shows_every_object_of_the_area_and_gives_its_showing_back() {
+        use super::{resume_after_cutscene, shown_in_room};
+        use crate::test_support::{creature, world};
+        let (mut w, area) = world();
+        let other_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let far = creature(&mut w, other_area, 1, Vec3::ZERO);
+        for o in [hero, c, p, far] {
+            w.get_mut(o).unwrap().shown_automatic = false;
+        }
+        resume_after_cutscene(&mut w, area);
+        for o in [hero, c, p] {
+            assert!(shown_in_room(&w, o), "{o} shown");
+            assert!(w.get(o).unwrap().shown_automatic, "{o} automatic");
+        }
+        assert!(!shown_in_room(&w, far) && !w.get(far).unwrap().shown_automatic);
+    }
+
+    /// CCArea::ResumeAfterCutscene 0x0067CAD0: an object the release turns on is filed in `shown_on` for its throttle's wake
+    /// (`CCCreature::SetShownInRoom` 0x006A0EA0); one already on is not.
+    #[test]
+    fn resume_files_only_the_objects_it_turns_on() {
+        use super::{resume_after_cutscene, set_shown_in_room};
+        use crate::test_support::{creature, world};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        set_shown_in_room(&mut w, hero, true);
+        let off = creature(&mut w, area, 1, Vec3::ZERO);
+        w.shown_on.clear();
+        resume_after_cutscene(&mut w, area);
+        assert_eq!(w.shown_on, [off]);
+    }
+
     /// CCArea::SuspendForCutscene 0x0067C980: an object its slot +0x134 turns on (`CCCreature::SetShownInRoom` 0x006A0EA0 storing
     /// the throttle's wake value) is filed in `shown_on`; one already on, and a party member turned off, are not.
     #[test]

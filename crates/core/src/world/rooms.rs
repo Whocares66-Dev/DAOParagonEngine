@@ -546,6 +546,25 @@ mod tests {
         assert!(vis.dirty);
     }
 
+    /// `CCArea::ResumeAfterCutscene` (0x0067CAD0): fading enabled again (slot +0x70 with 1, `CRoom::SetFadeEnabled` 0x005D2100), a
+    /// room's darkness follows its fade from the 0 the suspension left: a new target starts from 0, not from where it stood before.
+    #[test]
+    fn resume_after_cutscene_0x0067cad0_fades_the_rooms_from_zero() {
+        /// Fixture: a room of the area, dark before the cut.
+        const ROOM: i32 = 1;
+        let mut vis = RoomVisibility::default();
+        vis.sees.insert(ROOM, vec![]);
+        vis.dark.insert(ROOM, SineFade::settled(1.0));
+        assert!(vis.suspended_for_cut(true));
+        assert!(!vis.suspended_for_cut(false));
+        let fade = vis.dark.get_mut(&ROOM).unwrap();
+        assert_eq!(fade.level, 0.0);
+        fade.retarget(1.0);
+        assert_eq!(fade.from, 0.0);
+        fade.advance(FADE_SECONDS / 2.0);
+        assert!(fade.level > 0.0 && fade.level < 1.0);
+    }
+
     /// `CCParty::GatherMemberRooms` (0x00635FD0): every member's room, once each in the party's order, a dead or inactive member's
     /// too; a member in no room adds none.
     #[test]
