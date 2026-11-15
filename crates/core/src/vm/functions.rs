@@ -3038,7 +3038,7 @@ mod tests {
         assert_eq!(stack.len(), 2);
         assert_eq!(stack[0], F(1.5));
         assert_eq!(event_of(&world, &stack[1]), Some(EventData::new(0)));
-        assert!(world.get(c).unwrap().locals.events.get("X").is_none());
+        assert!(!world.get(c).unwrap().locals.events.contains_key("X"));
     }
 
     /// The locals declared first, as a host with the templates' VarTables says.
