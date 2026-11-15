@@ -156,6 +156,74 @@ pub fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
     rows
 }
 
+/// A clip a phase hands a creature to play (`PlayClipWithPlacement` 0x007A6C10): its row, whether it is placed against the
+/// other creature or placeable (`ComputeClipPlacement` 0x007A5A30), and the record's initiator byte (+4) for that placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhaseClip {
+    pub row: i32,
+    pub placed: bool,
+    pub initiator: bool,
+}
+
+/// What a phase plays ([`interact_with_object_clips`]): the actor's row (which also times the phase), the actor's play,
+/// and a creature partner's play of the other side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PhaseClips {
+    pub row: i32,
+    pub own: Option<PhaseClip>,
+    pub partner: Option<PhaseClip>,
+}
+
+/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) at 0x007A6EE2: the partner (object 0) looked up each step; gone,
+/// the command fails with TARGET_DESTROYED (0x007A6EED), else whether it is a creature (its slot +0x10, 0x007A6F08).
+pub fn interact_with_object_partner(world: &crate::World, partner: u32) -> Result<bool, i32> {
+    world
+        .get(partner)
+        .map(|p| p.kind == crate::ObjectType::Creature)
+        .ok_or(crate::TARGET_DESTROYED)
+}
+
+/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) from 0x007A709D: the clips a phase plays. The actor's row is its
+/// side's cell (0x007A70C0; 0 fails the command with INVALID_DATA, 0x007A70D0). With a creature partner, both plays happen
+/// only when the actor is not already playing that row (`GetPlayingAnimation`, 0x007A7198). In that case the actor's side
+/// is the initiator flag (flag 2, 0x007A71B0), and the partner plays the other side's cell of the same row and pose
+/// (0x007A723F). With any other partner the actor always plays, as the first side, and no partner clip is played. Each
+/// play is placed in the Enter phase for the side that is the initiator (0x007A71ED, 0x007A724B). The exe also passes the
+/// partner a row of 0; that play is not returned here.
+pub fn interact_with_object_clips(
+    data: &dyn Data,
+    partner_is_creature: bool,
+    initiator: bool,
+    phase: u8,
+    id: i32,
+    pose: i32,
+    playing: i32,
+) -> Result<PhaseClips, i32> {
+    let table = table_of(partner_is_creature);
+    let row = clip_of(data, table, first_side(initiator, partner_is_creature), phase, id, pose);
+    if row == 0 {
+        return Err(super::INVALID_DATA);
+    }
+    let (plays, side) = if partner_is_creature {
+        (playing != row, initiator)
+    } else {
+        (true, true)
+    };
+    let own = plays.then_some(PhaseClip {
+        row,
+        placed: side && phase == ENTER,
+        initiator: side,
+    });
+    let partner = (plays && partner_is_creature)
+        .then(|| PhaseClip {
+            row: clip_of(data, table, !side, phase, id, pose),
+            placed: !side && phase == ENTER,
+            initiator: !side,
+        })
+        .filter(|p| p.row != 0);
+    Ok(PhaseClips { row, own, partner })
+}
+
 /// What sub-action 53's step asks of the host.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -836,6 +904,288 @@ mod tests {
         };
         c.flags[FLAG_PLAY_EXIT] = true;
         assert_eq!(asks(&c), (3, 2, -1, true));
+    }
+
+    /// 0x007A6EE2..0x007A6F08: the partner gone fails with -7; else whether it is a creature.
+    #[test]
+    fn interact_with_object_partner_gone_is_target_destroyed() {
+        let mut w = crate::World::default();
+        let creature = w.add(
+            crate::ObjectType::Creature,
+            "c",
+            "c",
+            crate::vm::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        let placeable = w.add(
+            crate::ObjectType::Placeable,
+            "p",
+            "p",
+            crate::vm::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        assert_eq!(interact_with_object_partner(&w, creature), Ok(true));
+        assert_eq!(interact_with_object_partner(&w, placeable), Ok(false));
+        assert_eq!(interact_with_object_partner(&w, 9999), Err(crate::TARGET_DESTROYED));
+    }
+
+    /// Each sync table's Enter and EnterSync distinct, row 5.
+    struct Sides;
+    impl Data for Sides {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_SYNC_PLACEABLE, "Enter", 5) => Some(1),
+                (TABLE_SYNC_PLACEABLE, "EnterSync", 5) => Some(2),
+                (TABLE_SYNC_CREATURE, "Enter", 5) => Some(3),
+                (TABLE_SYNC_CREATURE, "EnterSync", 5) => Some(4),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x007A6F00..0x007A6F36: table 124 for a creature partner, else 123; the plain side for the initiator or any
+    /// partner that is no creature.
+    #[test]
+    fn interact_with_object_table_and_side() {
+        let row = |creature, initiator| {
+            interact_with_object_clips(&Sides, creature, initiator, ENTER, 5, 0, 0)
+                .unwrap()
+                .row
+        };
+        assert_eq!(row(true, true), 3);
+        assert_eq!(row(true, false), 4);
+        assert_eq!(row(false, true), 1);
+        assert_eq!(row(false, false), 1);
+    }
+
+    /// 0x007A70EE..0x007A7140: the first step, and a changed row, play Enter.
+    #[test]
+    fn interact_with_object_first_step_and_new_row_play_enter() {
+        let mut i = Interaction::default();
+        assert_eq!(i.step(1, 1, 2, true, true), Step::Play(ENTER));
+        assert_eq!(i.step(1, 1, 2, true, true), Step::Play(POSE));
+        assert_eq!(i.step(4, 1, 2, true, false), Step::Play(ENTER));
+        assert_eq!(i.phase(), ENTER);
+        // A changed row in Exit also starts over at Enter.
+        let mut j = Interaction::default();
+        j.step(1, 1, 0, true, false);
+        assert_eq!(j.step(1, 1, 0, true, true), Step::Play(EXIT));
+        assert_eq!(j.step(2, 1, 0, true, false), Step::Play(ENTER));
+    }
+
+    /// 0x007A6FD7..0x007A6FEE: a changed pose replays the pose phase; outside it, it changes nothing.
+    #[test]
+    fn interact_with_object_changed_pose_replays_the_pose_phase() {
+        let mut i = Interaction::default();
+        i.step(1, 1, 2, true, false);
+        assert_eq!(i.step(1, 2, 2, true, false), Step::Wait);
+        assert_eq!(i.step(1, 2, 2, true, true), Step::Play(POSE));
+        assert_eq!(i.step(1, 3, 2, true, false), Step::Play(POSE));
+        assert_eq!(i.phase(), POSE);
+    }
+
+    /// 0x007A702F: time remaining waits.
+    #[test]
+    fn interact_with_object_waits_while_time_remains() {
+        let mut i = Interaction::default();
+        i.step(1, 1, 2, true, false);
+        for _ in 0..3 {
+            assert_eq!(i.step(1, 1, 2, true, false), Step::Wait);
+        }
+        assert_eq!(i.phase(), ENTER);
+    }
+
+    /// 0x007A703D..0x007A704D: Enter goes on to the pose with loops non-zero and a pose above 0; else it is an ended pose.
+    #[test]
+    fn interact_with_object_enter_goes_to_the_pose_only_with_loops_and_a_pose() {
+        assert_eq!(run(2, 1, false), (vec![ENTER, POSE], crate::SUCCESSFUL));
+        assert_eq!(run(0, 1, true), (vec![ENTER, EXIT], crate::SUCCESSFUL));
+        assert_eq!(run(2, 0, true), (vec![ENTER, EXIT], crate::SUCCESSFUL));
+        assert_eq!(run(2, -1, false), (vec![ENTER], crate::SUCCESSFUL));
+        assert_eq!(run(-1, 0, true), (vec![ENTER], crate::LOOPING));
+    }
+
+    /// 0x007A7068..0x007A7088: the pose ends looping for loops below 0, else plays Exit with play_exit, else succeeds.
+    #[test]
+    fn interact_with_object_pose_end_loops_exits_or_succeeds() {
+        assert_eq!(run(-1, 1, true), (vec![ENTER, POSE], crate::LOOPING));
+        assert_eq!(run(1, 1, true), (vec![ENTER, POSE, EXIT], crate::SUCCESSFUL));
+        assert_eq!(run(1, 1, false), (vec![ENTER, POSE], crate::SUCCESSFUL));
+    }
+
+    /// 0x007A705A: Exit ending succeeds, and no phase past Exit is ever played.
+    #[test]
+    fn interact_with_object_exit_end_succeeds() {
+        let (played, status) = run(3, 2, true);
+        assert_eq!(status, crate::SUCCESSFUL);
+        assert_eq!(played.last(), Some(&EXIT));
+        assert!(played.iter().all(|p| *p <= EXIT));
+    }
+
+    /// 0x007A70C0..0x007A70D0: the actor's side's cell; 0 fails with INVALID_DATA.
+    #[test]
+    fn interact_with_object_empty_cell_is_invalid_data() {
+        assert_eq!(
+            interact_with_object_clips(&Cells, true, true, POSE, 5, 2, 0)
+                .unwrap()
+                .row,
+            22
+        );
+        assert_eq!(
+            interact_with_object_clips(&Cells, true, true, POSE, 6, 2, 0),
+            Err(crate::INVALID_DATA)
+        );
+        assert_eq!(
+            interact_with_object_clips(&Cells, false, true, POSE, 5, 3, 0),
+            Err(crate::INVALID_DATA)
+        );
+        assert_eq!(
+            interact_with_object_clips(&Sides, true, true, EXIT, 5, 0, 0),
+            Err(crate::INVALID_DATA)
+        );
+    }
+
+    /// 0x007A70DA..0x007A714A: a looping clip lasts its length times the loops, else its step length; negative is over.
+    #[test]
+    fn interact_with_object_phase_time() {
+        assert_eq!(phase_seconds(true, 2.0, 0.5, 3), 6.0);
+        assert_eq!(phase_seconds(false, 2.0, 0.5, 3), 0.5);
+        assert_eq!(phase_seconds(true, 2.0, 0.5, -2), 0.0);
+    }
+
+    /// 0x007A7160..0x007A71AC: with a creature partner nothing plays where the actor already plays the row; with any other
+    /// partner the actor plays whatever plays.
+    #[test]
+    fn interact_with_object_already_playing_only_matters_with_a_creature_partner() {
+        let c = interact_with_object_clips(&Cells, true, true, ENTER, 5, 1, 10).unwrap();
+        assert_eq!((c.row, c.own, c.partner), (10, None, None));
+        let p = interact_with_object_clips(&Cells, false, true, ENTER, 5, 1, 10).unwrap();
+        assert_eq!(p.own.map(|o| o.row), Some(10));
+        assert_eq!(p.partner, None);
+        let fresh = interact_with_object_clips(&Cells, true, true, ENTER, 5, 1, 99).unwrap();
+        assert_eq!(fresh.own.map(|o| o.row), Some(10));
+        assert!(fresh.partner.is_some());
+    }
+
+    /// 0x007A71DD..0x007A71F6: the actor's play is placed in Enter for the initiator side, the record's byte that side.
+    #[test]
+    fn interact_with_object_own_play_is_placed_in_enter_for_the_initiator() {
+        let own = |creature, initiator, phase, pose| {
+            interact_with_object_clips(&Cells, creature, initiator, phase, 5, pose, 0)
+                .unwrap()
+                .own
+                .unwrap()
+        };
+        assert_eq!(
+            own(true, true, ENTER, 1),
+            PhaseClip {
+                row: 10,
+                placed: true,
+                initiator: true
+            }
+        );
+        assert_eq!(
+            own(true, false, ENTER, 1),
+            PhaseClip {
+                row: 11,
+                placed: false,
+                initiator: false
+            }
+        );
+        assert_eq!(
+            own(true, true, POSE, 2),
+            PhaseClip {
+                row: 22,
+                placed: false,
+                initiator: true
+            }
+        );
+        assert_eq!(
+            own(true, true, EXIT, 1),
+            PhaseClip {
+                row: 40,
+                placed: false,
+                initiator: true
+            }
+        );
+        // A placeable partner: the actor is the initiator side whatever its flag.
+        assert_eq!(
+            own(false, false, ENTER, 1),
+            PhaseClip {
+                row: 10,
+                placed: true,
+                initiator: true
+            }
+        );
+        assert_eq!(
+            own(false, false, EXIT, 1),
+            PhaseClip {
+                row: 40,
+                placed: false,
+                initiator: true
+            }
+        );
+    }
+
+    /// 0x007A7231..0x007A7261: a creature partner plays the other side's cell, placed in Enter for a non-initiator actor.
+    #[test]
+    fn interact_with_object_partner_plays_the_other_side() {
+        let partner = |initiator, phase, pose| {
+            interact_with_object_clips(&Cells, true, initiator, phase, 5, pose, 0)
+                .unwrap()
+                .partner
+        };
+        assert_eq!(
+            partner(true, ENTER, 1),
+            Some(PhaseClip {
+                row: 11,
+                placed: false,
+                initiator: false
+            })
+        );
+        assert_eq!(
+            partner(false, ENTER, 1),
+            Some(PhaseClip {
+                row: 10,
+                placed: true,
+                initiator: true
+            })
+        );
+        assert_eq!(
+            partner(true, POSE, 2),
+            Some(PhaseClip {
+                row: 32,
+                placed: false,
+                initiator: false
+            })
+        );
+        assert_eq!(
+            partner(false, EXIT, 1),
+            Some(PhaseClip {
+                row: 40,
+                placed: false,
+                initiator: true
+            })
+        );
+        // The other side's cell empty (PoseSync1): no partner play, the actor's still made.
+        let c = interact_with_object_clips(&Cells, true, true, POSE, 5, 1, 0).unwrap();
+        assert_eq!((c.own.map(|o| o.row), c.partner), (Some(21), None));
+    }
+
+    /// 0x007A6FF9: a step that plays a phase does not end the command.
+    #[test]
+    fn interact_with_object_a_play_goes_on() {
+        let mut i = Interaction::default();
+        for (finished, phase) in [(false, ENTER), (true, POSE), (true, EXIT)] {
+            assert_eq!(i.step(1, 1, 1, true, finished), Step::Play(phase));
+        }
+        assert_eq!(i.step(1, 1, 1, true, true), Step::End(crate::SUCCESSFUL));
     }
 
     /// Fixture for `Commands::InteractStart` (0x00743690) through [`begin`]: table 123 row 1 places at Distance 2 with both

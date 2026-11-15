@@ -24,15 +24,12 @@ use super::performer::{BLEND, TRANSITION_BLEND};
 use super::{ScriptTrace, ScriptWorld};
 use crate::creature::clipset::PAUSE_ROW;
 use bevy::prelude::*;
+use paragon_core::LOOPING;
 use paragon_core::interact::{self, Step};
-use paragon_core::{LOOPING, ObjectType};
 use std::time::Duration;
 
 /// The animation tables' number (anim_base): a row's `Type` bit 0 says it loops.
 const TABLE_ANIMATIONS: i32 = 0;
-
-/// COMMAND_FAILED_TARGET_DESTROYED and COMMAND_FAILED_INVALID_DATA.
-use paragon_core::{INVALID_DATA, TARGET_DESTROYED};
 
 /// One step of the animation under way (sub-action 53). Whether the command ended (its status given to the world).
 pub(super) fn tick(
@@ -51,40 +48,62 @@ pub(super) fn tick(
         return true;
     };
     // The partner gone: -7 (TARGET_DESTROYED).
-    let Some(partner_creature) = world.0.get(st.partner).map(|p| p.kind == ObjectType::Creature) else {
-        world.0.complete(object, TARGET_DESTROYED);
-        return true;
+    let partner_creature = match interact::interact_with_object_partner(&world.0, st.partner) {
+        Ok(creature) => creature,
+        Err(status) => {
+            world.0.complete(object, status);
+            return true;
+        }
     };
     let (id, pose, loops, play_exit) = interact::asks(&command);
     let table = interact::table_of(partner_creature);
-    let first = interact::first_side(command.flag(interact::FLAG_INITIATOR), partner_creature);
     match st.sequence.step(id, pose, loops, play_exit, now >= st.ends) {
         Step::Wait => {}
         Step::Play(phase) => {
             let data = InstallData::new(install, None);
-            let row = interact::clip_of(&data, table, first, phase, id, pose);
-            if row == 0 {
-                world.0.complete(object, INVALID_DATA);
-                trace_lines.push(format!(
-                    "{now:.2} s: object {object} has no clip for its interaction {id}"
-                ));
-                return true;
-            }
+            let initiator = command.flag(interact::FLAG_INITIATOR);
+            let playing = body.transitions.row();
+            let clips = match interact::interact_with_object_clips(
+                &data,
+                partner_creature,
+                initiator,
+                phase,
+                id,
+                pose,
+                playing,
+            ) {
+                Ok(clips) => clips,
+                Err(status) => {
+                    world.0.complete(object, status);
+                    trace_lines.push(format!(
+                        "{now:.2} s: object {object} has no clip for its interaction {id}"
+                    ));
+                    return true;
+                }
+            };
+            let row = clips.row;
             let looping = paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
             let clip = body.performer.clips.get(&row).copied();
             // A clip the creature lacks is 0 s long: the phase is over at once.
             let length = clip.map_or(0.0, |c| c.1);
             st.ends = now + interact::phase_seconds(looping, length, length, loops);
-            if let Some((node, _)) = clip {
-                // The initiator's Enter clip is placed against its partner (`InteractWithObject` 0x007A6EA0 asks
-                // `PlayClipWithPlacement` 0x007A6C10 for a placed play where the initiator flag is set and the phase is 0:
-                // `ComputeClipPlacement` 0x007A5A30, `PlayClipTimed` 0x007A4D50, which blends at 3.0 from a share of 0.01 and at
-                // -1.0 below it); any other is played plain with the blend code -2.0 (a fifth of the clip's length).
-                // (`InteractWithObject` calls `PlayClipWithPlacement` at 0x007A7206, which calls `ComputeClipPlacement` at 0x007A6C54,
-                // which reads the sync row through `GetSyncPlacement` at 0x007A5B1C.)
-                let already = body.transitions.row() == row;
-                let placed = (first && phase == interact::ENTER)
-                    .then(|| paragon_core::sync::clip_placement(&world.0, &data, object, st.partner, first, table, id)) // 0x007A7206
+            if let (Some((node, _)), Some(own)) = (clip, clips.own) {
+                // A placed play (`PlayClipWithPlacement` 0x007A6C10 at 0x007A7206: `ComputeClipPlacement` 0x007A5A30, then
+                // `PlayClipTimed` 0x007A4D50, which blends at 3.0 from a share of 0.01 and at -1.0 below it); any other is
+                // played plain with the blend code -2.0 (a fifth of the clip's length).
+                let placed = own
+                    .placed
+                    .then(|| {
+                        paragon_core::sync::clip_placement(
+                            &world.0,
+                            &data,
+                            object,
+                            st.partner,
+                            own.initiator,
+                            table,
+                            id,
+                        )
+                    })
                     .flatten();
                 // (`PlayClipTimed` 0x007A4D83: the share 0.01; `BlendLength` 0x00694FE0 over the clip's milliseconds.)
                 use paragon_core::performing::{BLEND_CODE_FIFTH, blend_length};
@@ -94,34 +113,11 @@ pub(super) fn tick(
                     Some(_) => Duration::ZERO,
                     None => Duration::from_millis(fifth_ms.max(0) as u64),
                 };
-                if !already {
-                    let played = body.transitions.play(body.player, row, node, blend);
-                    if looping {
-                        played.repeat();
-                    }
+                let played = body.transitions.play(body.player, row, node, blend);
+                if looping {
+                    played.repeat();
                 }
-                // A creature partner's clip of the other side is played in the same step, where the actor's was not already
-                // playing, placed for the non-initiator in phase 0 (0x007A70F5 onward).
-                if !already && partner_creature {
-                    let other = interact::clip_of(&data, table, !first, phase, id, pose);
-                    let other_looping =
-                        paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other, "").unwrap_or(0) & 1 != 0;
-                    // (the same `PlayClipWithPlacement` call, 0x007A7206, for the partner's side, played from the initiator's step: 0x007A7213)
-                    let placement = (!first && phase == interact::ENTER)
-                        .then(|| {
-                            paragon_core::sync::clip_placement(&world.0, &data, st.partner, object, !first, table, id) // 0x007A7206
-                        })
-                        .flatten();
-                    if other != 0 {
-                        motions.push(super::attack::MotionAsk::PartnerClip {
-                            object: st.partner,
-                            row: other,
-                            looping: other_looping,
-                            placement,
-                        });
-                    }
-                }
-                if let Some(placement) = placed.filter(|_| !already) {
+                if let Some(placement) = placed {
                     motions.push(super::attack::MotionAsk::Placed {
                         object,
                         row,
@@ -129,6 +125,31 @@ pub(super) fn tick(
                         placement,
                     });
                 }
+            }
+            // A creature partner's clip of the other side, played from the actor's step (0x007A7261).
+            if let Some(other) = clips.partner {
+                let other_looping =
+                    paragon_core::Data::m2da_int(&data, TABLE_ANIMATIONS, "Type", other.row, "").unwrap_or(0) & 1 != 0;
+                let placement = other
+                    .placed
+                    .then(|| {
+                        paragon_core::sync::clip_placement(
+                            &world.0,
+                            &data,
+                            st.partner,
+                            object,
+                            other.initiator,
+                            table,
+                            id,
+                        )
+                    })
+                    .flatten();
+                motions.push(super::attack::MotionAsk::PartnerClip {
+                    object: st.partner,
+                    row: other.row,
+                    looping: other_looping,
+                    placement,
+                });
             }
             trace_lines.push(format!(
                 "{now:.2} s: object {object} interacts: phase {phase}, animation {row}, {:.2} s",
