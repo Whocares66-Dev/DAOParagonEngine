@@ -93,8 +93,8 @@ pub(crate) fn effect_sounds(
             &[],
             what,
         );
-        // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0); a cell the row loader did not read is 0
-        // here, where the exe's reused entry would keep an earlier row's (daolib-sys's `load_row`).
+        // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0). Where daolib-sys's `load_row` gives `None`
+        // they are 0 here; the exe's entry, reused from the cache's queue (0x004E1140), keeps an earlier row's.
         let params = paragon_core::audio::SoundPlayParams {
             volume: Some(volume.unwrap_or(0.0)),
             pitch_offset: Some(pitch.unwrap_or(0.0)),
