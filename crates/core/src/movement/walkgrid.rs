@@ -4198,6 +4198,100 @@ pub(crate) mod tests {
         assert!(found.distance(probe) < NEAR, "{found:?} against {probe:?}");
     }
 
+    /// A grid of 0.5 m cells, 40 a side, all blocked but the cells given (row, column); a point is free only at a free
+    /// cell's centre, so each one the search may land on is plain.
+    fn blocked_but(free: &[(i32, i32)]) -> WalkGrid {
+        let mut g = make(vec![8u8; 40 * 40], 40);
+        for &(row, column) in free {
+            g.set_kind(row, column, 0);
+        }
+        g
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_answers_its_first_probe_half_a_cell_along_the_unit_direction() {
+        // Open ground: `at` itself is free, yet the answer is the first probe, one step (half a cell) along the direction
+        // made a unit (0x0073E842, 0x0073E8B1); a long direction steps no farther.
+        let g = make(vec![0u8; 40 * 40], 40);
+        let at = g.centre(20, 20).xy();
+        let found = g
+            .nearest_free(at, Vec2::new(0.0, -4.0), 3.0, Mover::default())
+            .expect("the probe");
+        assert!(found.distance(at + Vec2::new(0.0, -0.25)) < 1e-4, "{found:?}");
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_tries_a_row_from_minus_n_upward_its_points_a_metre_apart() {
+        // At d = 0.5, n = trunc(0.51 / 0.25) = 2; the points are at + (0.5, 0) + k (0, -1), k from -2 up. Free points at
+        // k = -1 (y + 1) and k = +1 (y - 1): the one at k = -1 is tried first and wins.
+        let g = blocked_but(&[(22, 11), (18, 11)]);
+        let at = g.centre(20, 10).xy();
+        let found = g.nearest_free(at, Vec2::X, 3.0, Mover::default()).expect("a row point");
+        assert!(found.distance(g.centre(22, 11).xy()) < 1e-4, "{found:?}");
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_takes_a_nearer_rows_far_point_before_a_farther_rows_middle() {
+        // The row at d = 0.5 reaches k = -2 (2 m across, about 2.06 m from `at`) before the row at d = 1.0 is tried, whose
+        // middle is only 1 m away.
+        let g = blocked_but(&[(24, 11), (20, 12)]);
+        let at = g.centre(20, 10).xy();
+        let found = g.nearest_free(at, Vec2::X, 3.0, Mover::default()).expect("a row point");
+        assert!(found.distance(g.centre(24, 11).xy()) < 1e-4, "{found:?}");
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_tries_rows_while_the_distance_is_at_most_the_reach() {
+        // The only free point is the middle of the row at d = 1.0 (four steps summed): a reach of exactly 1.0 tries that
+        // row (0x0073EA10 continues on equal), one just under it stops a row short, and GetSafeLocation's rings within it
+        // miss the point.
+        let g = blocked_but(&[(20, 12)]);
+        let at = g.centre(20, 10).xy();
+        let found = g
+            .nearest_free(at, Vec2::X, 1.0, Mover::default())
+            .expect("the row at the reach");
+        assert!(found.distance(g.centre(20, 12).xy()) < 1e-4, "{found:?}");
+        assert_eq!(g.nearest_free(at, Vec2::X, 0.9, Mover::default()), None);
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_skips_a_free_point_its_ray_refuses() {
+        // IsLocationSafe (0x0073DE70) is IsFree and the ray: open ground with the first probe refused by the ray, so the
+        // next candidate wins, the row at d = 0.25 (n = trunc(0.26 / 0.25) = 1) at k = -1, a metre across.
+        let g = make(vec![0u8; 40 * 40], 40);
+        let at = g.centre(20, 20).xy();
+        let probe = at + Vec2::new(0.25, 0.0);
+        let found = g
+            .nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &|p| p.distance(probe) > 1e-4)
+            .expect("the next candidate");
+        assert!(found.distance(at + Vec2::new(0.25, 1.0)) < 1e-4, "{found:?}");
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_ends_in_get_safe_location_about_at_itself() {
+        // Nothing along the direction is free but `at` itself: GetSafeLocation about `at` (0x0073EA3E, minimum radius 0)
+        // answers `at`. Its test is the same ray: refused there, nothing is found.
+        let g = blocked_but(&[(20, 10)]);
+        let at = g.centre(20, 10).xy();
+        let found = g.nearest_free(at, Vec2::X, 3.0, Mover::default()).expect("at itself");
+        assert!(found.distance(at) < 1e-4, "{found:?}");
+        let refused = g.nearest_free_with(at, Vec2::X, 3.0, Mover::default(), &|p| p.distance(at) > 1e-4);
+        assert_eq!(refused, None);
+    }
+
+    #[test]
+    fn nearest_free_0x0073e7f0_finds_ground_behind_at_by_get_safe_locations_rings_within_the_reach() {
+        // The rows lie only ahead of `at`; a free point a metre behind it is found by GetSafeLocation's square ring of
+        // radius 1.0, with the same reach (0x0073EA3E). A reach under a metre finds nothing.
+        let g = blocked_but(&[(20, 8)]);
+        let at = g.centre(20, 10).xy();
+        let found = g
+            .nearest_free(at, Vec2::X, 1.0, Mover::default())
+            .expect("the ring point");
+        assert!(found.distance(g.centre(20, 8).xy()) < 1e-4, "{found:?}");
+        assert_eq!(g.nearest_free(at, Vec2::X, 0.9, Mover::default()), None);
+    }
+
     #[test]
     fn fan_search_turns_by_its_jitter_as_radians_and_takes_a_reach_under_the_step() {
         let g = make(vec![0u8; 40 * 40], 40);
