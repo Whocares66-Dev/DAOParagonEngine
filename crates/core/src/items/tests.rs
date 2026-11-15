@@ -4,7 +4,7 @@ use crate::math::Vec3;
 use crate::vm::commands::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, COUNT_ITEMS_BY_TAG, CREATE_ITEM_ON_OBJECT,
     DESTROY_OBJECT, EQUIP_ITEM, GET_CREATURE_MONEY, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING, GET_ITEM_EQUIP_SLOT,
-    GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES,
+    GET_ITEM_HERALDRY, GET_ITEM_IN_EQUIP_SLOT, GET_ITEM_MATERIAL_TYPE, GET_ITEM_POSSESSED_BY, GET_ITEM_PROPERTIES,
     GET_ITEM_PROPERTY_POWER, GET_ITEM_STACK_SIZE, GET_ITEM_STAT, GET_ITEM_VISUAL_EFFECTS_IDS, GET_ITEMS_IN_INVENTORY,
     GET_MAX_INVENTORY_SIZE, GET_MAX_ITEM_STACK_SIZE, GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_ATTACK_RATING,
     GET_WEAPON_BASE_DAMAGE, GET_WEAPON_STYLE, IS_ITEM_DROPPABLE, LOAD_ITEMS_FROM_TEMPLATE, MOVE_ALL_ITEMS, MOVE_ITEM,
@@ -10048,6 +10048,64 @@ fn set_item_heraldry_0x0065d7d0_keeps_the_low_byte() {
         call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(value)]);
         assert_eq!(heraldry_of(&w, item), want, "value {value:#x}");
     }
+}
+
+/// GetItemHeraldry (0x0065D770) pops the item alone (StackPopObject at 0x0065D77B) and pushes one int: what lies under
+/// the item stays on the stack, under the heraldry.
+#[test]
+fn get_item_heraldry_0x0065d770_pops_one_object_and_pushes_one_int() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(4)]);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(item)),
+            Op::Action {
+                command: GET_ITEM_HERALDRY,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    machine.run(&script, &mut f).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(4)]);
+}
+
+/// GetItemHeraldry pushes the item's byte at +0x46C unsigned (MOVZX at 0x0065D7A3): what SetItemHeraldry stored, the
+/// low byte of the int it was given, 0 to 255.
+#[test]
+fn get_item_heraldry_0x0065d770_pushes_the_stored_byte_unsigned() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    for (value, want) in [
+        (0, 0),
+        (9, 9),
+        (200, 200),
+        (0xFF, 0xFF),
+        (-1, 0xFF),
+        (0x105, 5),
+        (0x1234_5678, 0x78),
+    ] {
+        call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(value)]);
+        assert_eq!(
+            call(&mut w, &data, c, GET_ITEM_HERALDRY, &[O(item)]),
+            [I(want)],
+            "value {value:#x}"
+        );
+    }
+}
+
+/// An object that is no item (GetItemById 0x005D5870 null, JZ at 0x0065D7A1): 0 pushed (ESI cleared at 0x0065D798), for
+/// a creature and for an id no object has.
+#[test]
+fn get_item_heraldry_0x0065d770_pushes_0_for_an_object_that_is_no_item() {
+    let (data, mut w, c, _) = heraldry_fixture(1 << SLOT_CHEST);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_HERALDRY, &[O(c)]), [I(0)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_HERALDRY, &[O(OBJECT_INVALID)]), [I(0)]);
 }
 
 /// The creature is the item's holder (+0x448 at 0x0065D826, GetCreatureById at 0x0065D834), not its wearer (+0x4A8): an
