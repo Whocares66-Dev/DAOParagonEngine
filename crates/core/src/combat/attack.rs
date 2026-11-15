@@ -142,7 +142,8 @@ pub struct Flying {
     /// `FireProjectile`'s `bWideAngle` (+0x4B9): a ballistic launch takes the high arc. The constructor clears it (0x007E8550).
     pub wide_angle: bool,
     /// The model's forward axis (its orientation's Y): the velocity's direction at the launch and after each update that does
-    /// not end the flight (0x007E9170 turns the model along it), zero until launched.
+    /// not end the flight (0x007E9170 turns the model along it), zero until launched unless a miss has turned it
+    /// ([`scatter_miss_aim`]), which the launch then keeps.
     heading: Vec3,
     launched: bool,
     /// A ballistic launch whose arc cannot reach the aim: marked for removal at the launch (0x007E6850), never flown.
@@ -245,15 +246,16 @@ impl Flying {
     }
 
     /// The model's forward axis (its orientation's Y, `GetYAxis` of `GetModelRotation` 0x007E6D80): the flight's direction, zero
-    /// before the launch.
+    /// before the launch unless a miss's scatter has turned it ([`scatter_miss_aim`]).
     pub fn heading(&self) -> Vec3 {
         self.heading
     }
 
     /// The model's turn (`GetModelRotation` 0x007E6D80, the orientation the flight gives it): `Quaternion::FromYawPitchRoll`
     /// of the heading's `ToAngle` and `Elevation`, no roll, as each update that flies on sets it (0x007E95E0 to 0x007E95FA) and
-    /// the launch sets it from the way to the aim (`GetLaunchRotation` 0x007E7F20), so its Y axis is [`Self::heading`]. None
-    /// before the launch, when the model keeps the turn it was made with.
+    /// the launch sets it from the way to the aim (`GetLaunchRotation` 0x007E7F20) or a miss's scatter from the way to its
+    /// destination (`ScatterMissAim` 0x007E79BC), so its Y axis is [`Self::heading`]. None before the launch and any scatter,
+    /// when the model keeps the turn it was made with.
     pub fn rotation(&self) -> Option<Quat> {
         (self.heading != Vec3::ZERO)
             .then(|| Quat::from_yaw_pitch_roll(self.heading.to_angle(), self.heading.elevation(), 0.0))
@@ -290,24 +292,23 @@ impl Flying {
         let toward = |from: Vec3| (aim - from).normalized();
         if !self.launched {
             self.launched = true;
-            // `GetLaunchRotation` (0x007E7F20): `Quaternion::FromYawPitchRoll` of two angles in degrees, the yaw `ToAngle`
-            // of the normalized direction to the aim (one straight above or below answers 0, along +y) and the pitch
-            // `ComputeLaunchAngle`'s for a solved arc, else the direction's `Elevation`. `Launch` (0x007E80E0) takes the
-            // model's way from that rotation's y axis (`Quaternion::GetYAxis` 0x004CBD30).
-            let n = toward(self.at);
-            let pitch = if flight.simulation {
-                let d = aim - self.at;
-                let x = d.x.hypot(d.y);
-                let Some(pitch) = launch_angle(flight.initial, flight.mass, x, d.z, self.wide_angle) else {
-                    self.unreachable = true;
-                    return (None, true);
-                };
-                pitch
+            // `Launch` (0x007E80E0) turns the model by `GetLaunchRotation` (0x007E7F20) and, for a miss, by `ScatterMissAim`'s
+            // turn after it (0x007E822A, [`scatter_miss_aim`], the heading it left): no arc is then flown. An arc out of
+            // reach of the usual aim marks it for removal either way (0x007E6850).
+            let turn = if self.unreachable {
+                None
+            } else if self.heading != Vec3::ZERO {
+                self.rotation()
             } else {
-                n.elevation()
+                self.launch_rotation(flight, aim)
             };
-            let forward = Quat::from_yaw_pitch_roll(n.to_angle(), pitch, 0.0).y_axis();
-            // The model leaves along the launch's direction (`GetLaunchRotation` 0x007E7F20), whatever its speed.
+            let Some(turn) = turn else {
+                self.unreachable = true;
+                return (None, true);
+            };
+            // The model leaves along its turn's y axis (`Quaternion::GetYAxis` 0x004CBD30 of `GetModelRotation` 0x007E6D80),
+            // whatever its speed.
+            let forward = turn.y_axis();
             self.velocity = forward * flight.initial;
             self.heading = forward;
             return (None, false);
@@ -339,6 +340,21 @@ impl Flying {
             self.heading = self.velocity.normalized();
         }
         (stop, arrived)
+    }
+
+    /// `CProjectile::GetLaunchRotation` (0x007E7F20) toward `aim`: `Quaternion::FromYawPitchRoll` of two angles in degrees,
+    /// the yaw `ToAngle` of the normalized direction to the aim (`Vector3::Normalized` 0x00451A30, the call at 0x007E7F56: one
+    /// straight above or below answers 0, along +y) and the pitch `ComputeLaunchAngle`'s for a solved arc, else the
+    /// direction's `Elevation`. None where a ballistic arc cannot reach the aim.
+    fn launch_rotation(&self, flight: &Flight, aim: Vec3) -> Option<Quat> {
+        let d = aim - self.at;
+        let n = d.normalized();
+        let pitch = if flight.simulation {
+            launch_angle(flight.initial, flight.mass, d.x.hypot(d.y), d.z, self.wide_angle)?
+        } else {
+            n.elevation()
+        };
+        Some(Quat::from_yaw_pitch_roll(n.to_angle(), pitch, 0.0))
     }
 
     /// The rest of the path in one step, to `aim`, swept as an update's is (`sweep`: the skip, none for no sweep): the planned
@@ -422,6 +438,12 @@ const MISS_DISTANCE: f32 = LONGEST_FLIGHT;
 /// min(|d| / 10, 1), at least 0.2 m (0x007E78E9). The destination is p + normalize(a + offset - p) x 1000 (0x007E7941): a fixed
 /// point, never re-aimed.
 pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
+    p + miss_way(p, a, angle_degrees, unit) * MISS_DISTANCE
+}
+
+/// The unit way from `p` to a miss's destination ([`miss_destination`]), normalize(a + offset - p) (0x007E7941), which the
+/// model is also turned along (0x007E798D to 0x007E79BC).
+fn miss_way(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3 {
     let d = a - p;
     let dn = d.normalized();
     let across = (-dn).cross(Vec3::Z).normalized();
@@ -432,8 +454,7 @@ pub fn miss_destination(p: Vec3, a: Vec3, angle_degrees: f32, unit: f32) -> Vec3
     let length = d.length();
     let size = (unit * (length / MISS_SCATTER_SPAN).min(1.0)).max(MISS_SCATTER_LEAST);
     let aim = a + (across * cos + turned * sin) * size;
-    let to = (aim - p).normalized();
-    p + to * MISS_DISTANCE
+    (aim - p).normalized()
 }
 
 /// The degrees a miss's scatter is turned by are drawn below this (`MOV ECX, 0xb4` at 0x007E77C0, the `IDIV` at 0x007E77C5).
@@ -442,13 +463,28 @@ const MISS_SCATTER_TURN: u32 = 180;
 /// `FDIV` at 0x007E78C4).
 const RAND_MAX: f32 = 32767.0;
 
-/// `CProjectile::ScatterMissAim` (0x007E76D0) with its draws: the turn `rand() % 180` (the call at 0x007E77BA) and then
-/// the size `rand() / 32767` (the call at 0x007E78B7), both the C runtime's `rand` (0x008E6A8E), into
-/// [`miss_destination`].
-pub fn scatter_miss_aim(random: &mut crate::random::Randoms, p: Vec3, a: Vec3) -> Vec3 {
+/// `CProjectile::ScatterMissAim` (0x007E76D0), run within `Launch` (0x007E822A) for an attack of result 3, on `arrow` not yet
+/// launched, `a` the usual aim (`GetDestination` 0x007E76E4): its draws, the turn `rand() % 180` (the call at 0x007E77BA)
+/// and then the size `rand() / 32767` (the call at 0x007E78B7), both the C runtime's `rand` (0x008E6A8E), into
+/// [`miss_destination`], which it answers (+0x4E0, 0x007E7985). The model is turned along the way there,
+/// `FromYawPitchRoll(ToAngle, Elevation, 0)` (`SetModelRotation` 0x007E79BC, after the launch's own turn), and the launch
+/// takes its velocity from that turn ([`Flying::update`]). `GetLaunchRotation` (0x007E7F20) has run first toward `a`: a
+/// ballistic `flight` whose arc cannot reach it marks the arrow for removal (0x007E6850), and the draws are made all the
+/// same. The target the arrow ignores (+0x4C0) is cleared (0x007E79C1): the caller flies it at the destination with none.
+pub fn scatter_miss_aim(
+    random: &mut crate::random::Randoms,
+    arrow: &mut Flying,
+    flight: Option<&Flight>,
+    a: Vec3,
+) -> Vec3 {
+    if flight.is_some_and(|flight| arrow.launch_rotation(flight, a).is_none()) {
+        arrow.unreachable = true;
+    }
     let angle = (random.crt_rand() % MISS_SCATTER_TURN) as f32;
     let unit = random.crt_rand() as f32 / RAND_MAX;
-    miss_destination(p, a, angle, unit)
+    let way = miss_way(arrow.at, a, angle, unit);
+    arrow.heading = way;
+    arrow.at + way * MISS_DISTANCE
 }
 
 /// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
@@ -2214,6 +2250,114 @@ mod tests {
         assert!(z > 0.0 && y.abs() < NEAR_ZERO, "{y} {z}");
         let above = miss_destination(P, ABOVE, NO_TURN, FULL);
         assert!(above.x > 0.0 && above.y.abs() < NEAR_ZERO, "{above:?}");
+    }
+
+    /// A miss's scatter at the aim: where the line from the origin to `dest` crosses the plane through `a` (on +x) across the
+    /// shot, which holds the scattered aim (the offset is at right angles to the shot), less `a`.
+    fn passes_from(dest: Vec3, a: Vec3) -> f32 {
+        (dest * (a.x / dest.x)).distance(a)
+    }
+
+    /// `ScatterMissAim` (0x007E76D0) draws the C runtime's rand() twice, the turn % 180 (0x007E77BA) and then the size / 32767
+    /// (0x007E78B7), and no other stream.
+    #[test]
+    fn scatter_miss_aim_0x007e76d0_draws_the_crt_rand_twice_turn_then_size() {
+        let (p, a) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(6.0, 3.0, 1.5));
+        let mut random = crate::random::Randoms::default();
+        let mut arrow = Flying::new(p);
+        let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&ARROW), a);
+        let mut by_hand = crate::random::Randoms::default();
+        let turn = (by_hand.crt_rand() % 180) as f32;
+        let size = by_hand.crt_rand() as f32 / 32767.0;
+        assert_eq!(dest, miss_destination(p, a, turn, size));
+        assert_eq!(random.crt_rand(), by_hand.crt_rand());
+        let mut fresh = crate::random::Randoms::default();
+        assert_eq!((random.unit(), random.next_word()), (fresh.unit(), fresh.next_word()));
+    }
+
+    /// The offset's length is the size draw x min(|aim - p| / 10, 1), at least 0.2 m (0x007E785D to 0x007E78ED).
+    #[test]
+    fn scatter_miss_aim_0x007e76d0_scatters_by_the_size_up_to_10_m_and_at_least_0_2() {
+        let p = Vec3::ZERO;
+        // Sizes: full at 10 m, capped past it, in proportion nearer, and floored at 0.2 m.
+        for (x, unit, want) in [
+            (10.0, 1.0, 1.0),
+            (40.0, 0.5, 0.5),
+            (5.0, 1.0, 0.5),
+            (2.0, 0.5, MISS_SCATTER_LEAST),
+            (10.0, 0.0, MISS_SCATTER_LEAST),
+        ] {
+            let a = Vec3::new(x, 0.0, 0.0);
+            let off = passes_from(miss_destination(p, a, 30.0, unit), a);
+            assert!((off - want).abs() < 2e-3, "{x} m, {unit}: {off}");
+        }
+    }
+
+    /// The model is turned along the way to the destination (`SetModelRotation` 0x007E79BC, FromYawPitchRoll of ToAngle and
+    /// Elevation) and the launch takes its velocity from that turn: a ballistic row's miss leaves straight along the way, not on
+    /// its arc.
+    #[test]
+    fn scatter_miss_aim_0x007e76d0_turns_the_model_and_the_launch_keeps_the_turn() {
+        let (p, a) = (Vec3::new(0.0, 0.0, 1.0), Vec3::new(20.0, 5.0, 1.0));
+        for flight in [ARROW, trap()] {
+            let mut random = crate::random::Randoms::default();
+            let mut arrow = Flying::new(p);
+            let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&flight), a);
+            let way = (dest - p).normalized();
+            let turn = arrow.rotation().expect("turned by the scatter");
+            assert_near(turn.y_axis(), way, 2.0);
+            let (stop, ended) = arrow.update(&flight, 0.1, dest, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+            assert_eq!((stop, ended, arrow.at), (None, false, p));
+            assert_near(arrow.velocity, turn.y_axis() * flight.initial, flight.initial);
+        }
+    }
+
+    /// `GetLaunchRotation` (0x007E7F20) has solved the arc toward the usual aim before the scatter: out of a ballistic row's
+    /// reach, the arrow is marked for removal (0x007E6850) and never flies, the two draws made all the same; in reach, it
+    /// flies although its 1000 m destination is past any arc.
+    #[test]
+    fn scatter_miss_aim_0x007e76d0_checks_the_arc_toward_the_usual_aim() {
+        let p = Vec3::ZERO;
+        let mut random = crate::random::Randoms::default();
+        let mut far = Flying::new(p);
+        let dest = scatter_miss_aim(&mut random, &mut far, Some(&trap()), Vec3::new(80.0, 0.0, 0.0));
+        assert!(far.lost());
+        let mut by_hand = crate::random::Randoms::default();
+        by_hand.crt_rand();
+        by_hand.crt_rand();
+        assert_eq!(random.crt_rand(), by_hand.crt_rand());
+        assert_eq!(
+            far.update(&trap(), 0.1, dest, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None),
+            (None, true)
+        );
+        assert_eq!(far.velocity, Vec3::ZERO);
+        let mut near = Flying::new(p);
+        let dest = scatter_miss_aim(&mut random, &mut near, Some(&trap()), Vec3::new(20.0, 0.0, 0.0));
+        assert!(!near.lost());
+        assert_eq!(
+            near.update(&trap(), 0.1, dest, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None),
+            (None, false)
+        );
+        assert!(near.speed() > 0.0);
+    }
+
+    /// The target the arrow ignores is cleared (+0x4C0 = -1, 0x007E79C1): flown at its destination with none, the arrow is
+    /// stopped by its former target.
+    #[test]
+    fn scatter_miss_aim_0x007e76d0_clears_the_target_so_it_stops_the_arrow() {
+        let (p, a) = (Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
+        let mut random = crate::random::Randoms::default();
+        let mut arrow = Flying::new(p);
+        let dest = scatter_miss_aim(&mut random, &mut arrow, Some(&ARROW), a);
+        arrow.update(&ARROW, 0.1, dest, 0.0, 1, OBJECT_INVALID, &mut || 0, &mut |_, _, _| {
+            panic!("swept")
+        });
+        let former = 2;
+        let (stop, _) = arrow.update(&ARROW, 0.1, dest, 0.0, 1, OBJECT_INVALID, &mut || 0, &mut |_, _, _| {
+            Some((Vec3::new(5.0, 0.0, 0.0), Struck::Object(former)))
+        });
+        assert_eq!(stop.map(|s| s.object), Some(Some(former)));
+        assert!(!arrow_stopped_by(Struck::Object(former), 1, former));
     }
 
     #[test]

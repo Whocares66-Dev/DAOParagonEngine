@@ -237,11 +237,12 @@ impl AttackState {
             // past the target. The aim it scatters from is `GetDestination`'s (0x007E76E4), the arrow's own hook first.
             let usual_aim = arrow_aim_of(f.world, target, &mut shot.hook);
             if s.swing.hands[0].result == crate::RESULT_MISS
-                && let (Some(arrow), Some(aim)) = (shot.arrow, usual_aim)
+                && let (Some(arrow), Some(aim)) = (shot.arrow.as_mut(), usual_aim)
             {
                 shot.miss = Some(crate::combat::attack::scatter_miss_aim(
                     &mut f.world.random,
-                    arrow.at,
+                    arrow,
+                    shot.flight.as_ref(),
                     aim,
                 ));
                 // The impact comes when the arrow stops, not at the planned time.
