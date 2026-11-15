@@ -2816,6 +2816,59 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_PLOT, &[O(p)]), [I(1)]);
     }
 
+    /// SetPlot (0x00659B70) hands slot +0x164 the int != 0 (SETNZ at 0x00659BC5): on a placeable or an item any non-zero
+    /// int, negative or large, stores 1, and 0 stores 0.
+    #[test]
+    fn set_plot_0x00659b70_takes_the_int_as_a_flag() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Item] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            for (v, plot) in [(7, 1), (0, 0), (-1, 1), (256, 1), (0, 0)] {
+                call(&mut w, c, SET_PLOT, &[O(o), I(v)]);
+                assert_eq!(w.get(o).unwrap().state.get("plot"), Some(&plot), "{v}");
+                assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(plot)], "{v}");
+            }
+        }
+    }
+
+    /// SetPlot finds its object with `GetObjectById` (0x005D5BE0, null for the module, an area and the party; the JZ at
+    /// 0x00659BB6): none of the three is set, its state left empty, and IsPlot answers 0.
+    #[test]
+    fn set_plot_0x00659b70_sets_nothing_on_the_module_an_area_or_the_party() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for o in [w.module(), area, party] {
+            let before = w.get(o).unwrap().state.clone();
+            call(&mut w, c, SET_PLOT, &[O(o), I(1)]);
+            assert_eq!(w.get(o).unwrap().state, before, "{o}");
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(o)]), [I(0)], "{o}");
+        }
+    }
+
+    /// SetPlot on an id naming no object does nothing and the command succeeds (0x00659BCD): no object is touched, and
+    /// like any call it pushes nothing.
+    #[test]
+    fn set_plot_0x00659b70_on_an_id_naming_nothing_does_nothing_and_pushes_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let states = |w: &World| [c, p].map(|o| w.get(o).unwrap().state.clone());
+        let before = states(&w);
+        for o in [p + 100, crate::OBJECT_INVALID] {
+            assert!(call(&mut w, c, SET_PLOT, &[O(o), I(1)]).is_empty(), "{o}");
+        }
+        assert_eq!(states(&w), before);
+        assert!(
+            call(&mut w, c, SET_PLOT, &[O(p), I(1)]).is_empty(),
+            "a found object: nothing pushed either"
+        );
+    }
+
     /// IsPlot (0x00659B10, 0x00659B43): the plot byte as it stands, whoever set it: a template's Plot loaded into the state
     /// answers 1 without SetPlot, and an object with none answers 0.
     #[test]
