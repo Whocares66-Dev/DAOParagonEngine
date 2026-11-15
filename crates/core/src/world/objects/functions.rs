@@ -5158,6 +5158,56 @@ mod destroy_object_tests {
         assert!(!w.get(kept_chest).unwrap().inventory.contains(&kept));
     }
 
+    /// `CCItem::ForScript_DestroyObject` 0x00752C90 with 0: a worn item is taken off its wearer at once (the holder's
+    /// `Remove` through `ForScript_RemoveItem(item, -1)`, CALL 0x00752CA7) and is there, its destroy pending, until its event.
+    #[test]
+    fn destroy_object_takes_a_worn_item_off_its_wearer_with_no_delay() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "blade", "blade", area, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.owner = c;
+        w.get_mut(item).unwrap().item = Some(data);
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, item);
+        destroy_object(&mut w, item, 0);
+        assert!(w.get(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
+        let x = w.get(item).expect("not destroyed before its event");
+        assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(x.destroy_pending);
+        assert_eq!(destroys_queued(&w, item), 1);
+    }
+
+    /// `ForScript_RemoveItem` (0x00762100) removes nothing for an item no location holds (0x007621B6), and 0x00752CBB runs
+    /// all the same: a loose item's destroy is queued due now, and its event destroys it.
+    #[test]
+    fn destroy_object_queues_the_destroy_of_an_item_with_no_holder() {
+        let (mut w, area) = world();
+        w.now = 4.0;
+        let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+        w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+        destroy_object(&mut w, item, 0);
+        assert!(w.get(item).expect("there until its event").destroy_pending);
+        assert_eq!(destroys_queued(&w, item), 1);
+        assert!((due_at(&w, item).unwrap() - 4.0).abs() < 1e-9);
+        w.destroy_due();
+        assert!(w.get(item).is_none());
+    }
+
+    /// `CCItem::EventHandler` (0x00753B10) calls the slot 0x198 with 0 for the last of a stack (CALL EDX at 0x00753B6C): the
+    /// event 0xB that 0x00752CBB queues is due at once, and `AIMaster::UpdateState` (0x0064AE30) delivers while an event is
+    /// pending, so the same drain that delivers the event 0x10 takes the item out of its holder and destroys it.
+    #[test]
+    fn destroy_queued_by_an_items_last_use_is_delivered_in_the_same_drain() {
+        let (mut w, area) = world();
+        let (chest, item) = chest_with_item(&mut w, area);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 1;
+        let now = w.now;
+        assert!(w.restore_plain_event(0x10, item, item, now));
+        assert!(w.next_due().is_none(), "no script for either event");
+        assert!(w.get(item).is_none(), "its event 0xB came in the same drain");
+        assert!(!w.get(chest).unwrap().inventory.contains(&item));
+    }
+
     /// 0x00659A26: `GetObjectById` answers null for an area, the module and the party: no flag, no event.
     #[test]
     fn destroy_object_leaves_an_area_the_module_and_the_party_alone() {

@@ -4184,6 +4184,9 @@ impl World {
         crate::effects::projectiles::land_projectiles(self);
         self.destroy_due();
         self.stack_uses_due();
+        // An item's last use asks its slot 0x198 with 0 (`CCItem::ForScript_DestroyObject` 0x00752C90), whose event 0xB is
+        // queued due now: `AIMaster::UpdateState` (0x0064AE30) delivers while an event is pending, so it comes in this drain.
+        self.destroy_due();
         loop {
             let Some(at) = self.is_front_event_due() else {
                 self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
