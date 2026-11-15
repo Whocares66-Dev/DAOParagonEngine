@@ -201,8 +201,12 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
     let ground = f.data.and_then(|d| d.ground_height(b.position));
     let Some(b) = f.world.get_mut(bag) else { return };
     b.set_facing(facing);
+    // `CCObject::SetPosition(p, 0)` (0x00695540, CALL 0x00752815): the place with its z on the ground, OnPositionChanged
+    // run as for any move (the region refresh among it); nothing where the bag lies there already.
     if let Some(z) = ground {
-        b.position.z = z;
+        let mut p = b.position;
+        p.z = z;
+        f.set_position(bag, p, false);
     }
 }
 
@@ -646,6 +650,10 @@ mod tests {
         init_body_bag_from_creature(&mut f, bag, c);
         init_body_bag_from_creature(&mut f, plain, c);
         assert!(w.get(bag).is_none(), "emptied and destroyed");
+        assert!(
+            w.get(plain).is_some(),
+            "no emptied check for a placeable that is no body bag"
+        );
         assert!(
             !w.get(plain)
                 .unwrap()
@@ -1094,6 +1102,61 @@ mod tests {
             w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
             Some(&CORPSE_LOOK)
         );
+    }
+
+    /// `InitBodyBagFromCreature` (0x007526F0): the model is named from the creature passed (CALL 0x00752764 with EDI, the
+    /// argument), not from the creature the bag records (+0x664).
+    #[test]
+    fn init_body_bag_from_creature_names_the_model_from_the_creature_passed() {
+        /// Fixture: the passed corpse's appearance.
+        const PASSED: i32 = 12;
+        /// Fixture: the recorded creature's appearance.
+        const RECORDED: i32 = 9;
+        let mut w = World::default();
+        let passed = corpse(&mut w, PASSED);
+        let recorded = corpse(&mut w, RECORDED);
+        let bag = bagged(&mut w, recorded);
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, passed);
+        assert_eq!(
+            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            Some(&PASSED)
+        );
+    }
+
+    /// `SetIsBodyBag(0)` (CALL 0x0075276D): the bag is shown, and the creature's destructor (0x006BB17F) leaves it.
+    #[test]
+    fn init_body_bag_from_creature_shows_the_bag_and_its_creature_leaves_it() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let bag = bagged(&mut w, c);
+        w.get_mut(bag).unwrap().active = true;
+        assert!(!crate::party::drawn(&w, bag), "fixture: a body bag is hidden");
+        let mut f = Functions::new(&mut w);
+        init_body_bag_from_creature(&mut f, bag, c);
+        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
+        assert!(crate::party::drawn(&w, bag));
+        w.destroy(c);
+        assert!(w.get(bag).is_some());
+    }
+
+    /// `SetPosition(p, 0)` (0x00695540, CALL 0x00752815): the bag keeps its x and y, its z the ground's there; a bag
+    /// already on the ground stays where it is.
+    #[test]
+    fn init_body_bag_from_creature_puts_the_bag_on_the_ground_under_it() {
+        let mut w = World::default();
+        let c = corpse(&mut w, 0);
+        let (high, low) = (bagged(&mut w, c), bagged(&mut w, c));
+        w.get_mut(high).unwrap().position = Vec3::new(6.0, 3.0, 20.0);
+        // The test's ground at x 6 is 1.0.
+        w.get_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
+        let data = Behaviours;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        init_body_bag_from_creature(&mut f, high, c);
+        init_body_bag_from_creature(&mut f, low, c);
+        assert_eq!(w.get(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
+        assert_eq!(w.get(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
