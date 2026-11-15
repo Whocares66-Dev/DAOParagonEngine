@@ -206,7 +206,13 @@ pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -
     }
     // The money is the message's creature's, not the item's owner's (`SellItem` reads the creature's purse, 0x007EC2C0).
     let holder = seller;
-    let have = stack(f.world, item);
+    // The size the removal compares the count with: an infinite item (+0x650) counts as 0x7FFFFFFF (`ItemLocation::Remove`
+    // 0x00761A70 to 0x00761A88), so any count above 0 of it is a copy and the seller keeps the item.
+    let have = if f.item(item).is_some_and(|i| i.props.infinite) {
+        i32::MAX
+    } else {
+        stack(f.world, item)
+    };
     // `WillBuy` and `GetSellPrice` are given the count as it came (0x007EC326, 0x007EC349), not cut to the stack: a count
     // under 1 is priced as one, and one over the stack is paid for in full.
     let price = pays(f.world, store, item, n);
@@ -1187,6 +1193,23 @@ mod tests {
         assert_eq!(stack(&s.world, arrows), 6);
         assert_eq!(s.held(store), [("arrows".to_owned(), 4)]);
         assert!(!s.world.backpack(store).contains(&arrows));
+    }
+
+    /// `ItemLocation::Remove` 0x00761A7F to 0x00761A88: an infinite item counts as a stack of 0x7FFFFFFF, so a count at its
+    /// stack or over it sells a split-off copy of the count and the seller keeps the item as it was.
+    #[test]
+    fn sell_item_of_an_infinite_item_sells_a_copy_and_keeps_the_item() {
+        for n in [3, 5] {
+            let (mut s, arrows) = arrows_for_sale(-1, 3);
+            let (store, hero) = (s.store, s.hero);
+            s.world.get_mut(arrows).unwrap().item.as_mut().unwrap().props.infinite = true;
+            assert_eq!(s.with(|f| sell(f, store, hero, arrows, n)), Ok(11 * n), "count {n}");
+            assert_eq!(owner_of(&s, arrows), hero, "count {n}");
+            assert_eq!(stack(&s.world, arrows), 3, "count {n}");
+            assert_eq!(s.held(hero), [("arrows".to_owned(), 3)], "count {n}");
+            assert_eq!(s.held(store), [("arrows".to_owned(), n)], "count {n}");
+            assert!(!s.world.backpack(store).contains(&arrows), "count {n}");
+        }
     }
 
     /// `ItemLocation::Remove` 0x00761AA7: a count at the stack sells the item itself.
