@@ -18,7 +18,7 @@ pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 /// The ability a party member needs to hold a heavy one-hander in the off hand (0xBDC, 0x006AF630).
 pub(crate) const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 /// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
-const EQUIPMENT_SLOTS: i32 = 20;
+pub(super) const EQUIPMENT_SLOTS: i32 = 20;
 /// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
 /// one not below it returns at once (`SwitchToSet` 0x0079780C).
 const WEAPON_SET_COUNT: i32 = 2;

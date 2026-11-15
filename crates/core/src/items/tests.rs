@@ -2024,6 +2024,71 @@ fn get_set_count_0x007977b0_a_creature_has_two_weapon_sets() {
     assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(first));
 }
 
+/// `Equipment::Equipment` (0x00798C60): a new creature's equipment is empty, every one of its slots in both sets (the
+/// SlotItemLocation and the sets made fresh, 0x00798D0A, 0x00798D1B, 0x00798D44).
+#[test]
+fn equipment_0x00798c60_a_new_creatures_equipment_is_empty() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get(c).unwrap();
+    assert!(o.equipped.is_empty());
+    assert!(o.weapon_sets.is_empty());
+    for set in 0..SETS {
+        for slot in 0..super::equipment::EQUIPMENT_SLOTS {
+            assert_eq!(in_slot(&w, c, slot, set), None);
+        }
+    }
+}
+
+/// `Equipment::Equipment` (0x00798C60): the active set's attribute (+0x10) is built from 0 (0x00798CE3..0x00798CEB), so a
+/// new creature's active set is 0, and an item equipped with the set -1 goes to set 0.
+#[test]
+fn equipment_0x00798c60_the_active_set_starts_at_0() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    assert_eq!(active_set(&w, c), 0);
+    let sword = made(&mut w, 2);
+    assert!(equip_in_set(&mut w, &data, c, sword, -1));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(sword));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), None);
+}
+
+/// `Equipment::Equipment` (0x00798C60): the equipment has the slots 0 to 19 and no more (`AddSlot` for 0..0x14,
+/// 0x00798D30..0x00798D3E). An item choosing its own slot (`FindLocationFor` 0x00797EC0) finds the last of them, and finds
+/// none for an item that fits only the slot past them.
+#[test]
+fn equipment_0x00798c60_has_the_slots_0_to_19_and_no_more() {
+    let slots = super::equipment::EQUIPMENT_SLOTS;
+    let mut data = Tables::new();
+    // Base item 201 fits the last slot alone, 202 the slot past the last alone.
+    data.ints
+        .insert((BITM_BASE, "equippableslots".into(), 201), 1 << (slots - 1));
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 202), 1 << slots);
+    let (mut w, c) = rigged(&data);
+    let last = made(&mut w, 201);
+    let past = made(&mut w, 202);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.find_location_for(c, last), Some((slots - 1, 0)));
+    assert_eq!(f.find_location_for(c, past), None);
+}
+
+/// `Equipment::Equipment` (0x00798C60): the equipment has two weapon sets (the resize to 2 at 0x00798D40), each holding its
+/// own: a sword put in set 1 while set 0 is active is in set 1 alone, and one put in set 0 does not displace it.
+#[test]
+fn equipment_0x00798c60_has_two_weapon_sets_each_with_its_own_items() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let first = made(&mut w, 2);
+    let second = made(&mut w, 2);
+    assert!(equip_in_set(&mut w, &data, c, second, 1));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), Some(second));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), None);
+    assert!(equip_in_set(&mut w, &data, c, first, 0));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(first));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 1), Some(second));
+}
+
 /// `Equipment::GetSetCount` (0x007977B0) as its callers read it: a set not below the count is no set. `SwitchToSet`
 /// (0x0079780C) refuses a switch to it, `ForScript_SwitchWeaponSet` (0x006A8FA0) refuses one to -5 (compared unsigned)
 /// and takes -1 as the set after the active one, wrapping past the last; a lookup with such a set (`GetItemAt` 0x00797C00)
