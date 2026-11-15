@@ -20,7 +20,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
     TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot, no_patch_spot_reach,
-    patch_index, patch_lost_dead, set_door_fade_scale, stamps_with, trap_step,
+    patch_index, set_door_fade_scale, stamps_with, trap_step, walk_patch_stamp,
 };
 use std::sync::Arc;
 
@@ -371,24 +371,13 @@ fn placeable_patches(
         }
         let state = o.state.get(paragon_core::PLACEABLE_STATE).copied().unwrap_or(0);
         let before = grid.0.placeable_stamp(object.0);
-        let at = Vec2::new(o.position.x, o.position.y);
-        // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
-        let facing = facing_direction(o.facing()).glam();
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
-        // A dead placeable of a type removed when dead has its patch taken out (SetCurrentHealth 0x0074E8E0, health <= 0
-        // and IsRemovedWhenDead: ApplyWalkPatch 0x0074DBA0 flag 1), as an inactive one has; one of a type that stays keeps it.
-        let dead = patch_lost_dead(o, || {
+        let wanted = walk_patch_stamp(o, || {
             install
                 .0
                 .table_number("placeable_types.gda", o.appearance, "RemoveWhenDead")
                 .is_ok_and(|n| n != 0.0)
-        });
-        let wanted = (o.active && !dead).then_some(paragon_core::movement::walkgrid::PlaceableStamp {
-            appearance: o.appearance,
-            state,
-            at: at.core(),
-            facing: facing.core(),
         });
         if before == wanted {
             continue;

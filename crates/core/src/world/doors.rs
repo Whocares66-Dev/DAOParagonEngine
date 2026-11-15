@@ -95,6 +95,26 @@ pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> 
     o.state.get("health").copied().unwrap_or(0) < 1 && removed_when_dead()
 }
 
+/// The stamp a placeable's walk patch should have on the grid now, none where it should have none. `CCPlaceable::SetActive`
+/// (0x0074F200) runs `CCObject::SetActive` (0x00698CD0), then `ApplyWalkPatch` (0x0074DBA0) for the current state (+0x658)
+/// with remove = !active: an active placeable has its state's patch at its place (+0x120) and facing (+0x130), an inactive one
+/// none. ApplyWalkPatch stamps nothing for a dead placeable of a type removed when dead (0x0074DBC3, [`patch_lost_dead`]),
+/// and `SetCurrentHealth` (0x0074E8E0) takes such a placeable's patch out. The active byte (+0x2C5) is read, not `IsActive`:
+/// a deactivation with an animation keeps the byte set until the clip ends and SetActive(0) is called. The host stamps and
+/// lifts the patch to match the answer. It also tests whether the appearance stamps at all ([`stamps_with`]) and whether the
+/// state has a patch ([`patch_index`]).
+pub fn walk_patch_stamp(
+    o: &Object,
+    removed_when_dead: impl FnOnce() -> bool,
+) -> Option<crate::movement::walkgrid::PlaceableStamp> {
+    (o.active && !patch_lost_dead(o, removed_when_dead)).then(|| crate::movement::walkgrid::PlaceableStamp {
+        appearance: o.appearance,
+        state: o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0),
+        at: Vec2::new(o.position.x, o.position.y),
+        facing: facing_direction(o.facing()),
+    })
+}
+
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
 /// 0x0074F240).
 pub fn no_patch_radius(personal_space: f32) -> f32 {
@@ -265,6 +285,92 @@ mod tests {
         );
     }
 
+    /// A placeable at (3, 4) in state 2, alive (health 5), active or not as asked.
+    fn placeable(world: &mut crate::World, active: bool) -> u32 {
+        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::new(3.0, 4.0, 1.0));
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 9;
+        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert("health", 5);
+        world.set_active(id, active);
+        id
+    }
+
+    /// `CCPlaceable::SetActive` (0x0074F200) runs `CCObject::SetActive` (0x00698CD0) first: the active byte is written and a
+    /// pending deactivation cleared, so the placeable answers IsActive as asked, and its patch follows the byte.
+    #[test]
+    fn set_active_0x0074f200_sets_the_objects_activity_first() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, false);
+        world.get_mut(id).unwrap().deactivating = true;
+        world.set_active(id, true);
+        let o = world.get(id).unwrap();
+        assert!(o.is_active() && !o.deactivating);
+        assert!(walk_patch_stamp(o, || true).is_some());
+        world.set_active(id, false);
+        let o = world.get(id).unwrap();
+        assert!(!o.is_active());
+        assert!(walk_patch_stamp(o, || true).is_none());
+    }
+
+    /// `CCPlaceable::SetActive(1)` (0x0074F200): ApplyWalkPatch(+0x658, 0) at 0x0074F21E stamps the current state's patch at
+    /// the placeable's place (+0x120) and facing (+0x130).
+    #[test]
+    fn set_active_0x0074f200_activating_stamps_the_states_patch_where_it_stands() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        let o = world.get(id).unwrap();
+        let stamp = walk_patch_stamp(o, || false).unwrap();
+        assert_eq!((stamp.appearance, stamp.state), (9, 2));
+        assert_eq!(stamp.at, Vec2::new(3.0, 4.0));
+        assert_eq!(stamp.facing, facing_direction(o.facing()));
+    }
+
+    /// `CCPlaceable::SetActive(0)` (0x0074F200): ApplyWalkPatch(+0x658, 1) at 0x0074F234 takes the patch out: an inactive
+    /// placeable has none on the grid.
+    #[test]
+    fn set_active_0x0074f200_deactivating_takes_the_patch_out() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
+        world.set_active(id, false);
+        assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
+    }
+
+    /// `CCPlaceable::SetActive` (0x0074F200) reads the state as it is now (MOVZX +0x658 at 0x0074F212): one whose state
+    /// changed while it was inactive stamps the new state's patch when activated.
+    #[test]
+    fn set_active_0x0074f200_stamps_the_state_it_has_now() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        assert_eq!(
+            walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
+            Some(2)
+        );
+        world.set_active(id, false);
+        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        world.set_active(id, true);
+        assert_eq!(
+            walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
+            Some(1)
+        );
+    }
+
+    /// `CCPlaceable::SetActive(1)` (0x0074F200) through ApplyWalkPatch's guard (0x0074DBC3-0x0074DBD3): a dead placeable
+    /// (health below 1) of a type removed when dead stamps nothing; one of a type that stays is stamped.
+    #[test]
+    fn set_active_0x0074f200_stamps_no_dead_placeable_of_a_removed_type() {
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        world.get_mut(id).unwrap().state.insert("health", 0);
+        assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || true), None);
+        assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
+        world.get_mut(id).unwrap().state.insert("health", 1);
+        assert!(walk_patch_stamp(world.get(id).unwrap(), || true).is_some());
+    }
+
+    /// `CCPlaceable::SetActive(1)` (0x0074F200) through ApplyWalkPatch's guard (0x0074DBB3-0x0074DBC1): bit 0 (Items) of a
+    /// non-door's groups mask keeps it off the grid.
     #[test]
     fn an_items_shape_keeps_a_placeable_off_the_grid() {
         assert!(stamps_with(0x8100_0004));
