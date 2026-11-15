@@ -2058,6 +2058,43 @@ mod tests {
         assert_eq!(alerts.uber.len(), 1);
     }
 
+    /// `Party.HideAlert` (0x0062F220 into `RemoveByType` 0x00628970): the alerts left keep their order and every field, `New`
+    /// included (the erase at 0x006289C6 moves the rest down untouched).
+    #[test]
+    fn hide_alert_0x0062f220_leaves_the_rest_as_they_were() {
+        let mut alerts = Alerts::default();
+        alerts.add_tactics_slot_alert(5, 2);
+        alerts.list.push(AlertView::of(ALERT_QUEST));
+        alerts.add_ability_alert(CREATURE, Some(ABILITY_TYPE), true);
+        alerts.list[2].new = false;
+        let mut expected = alerts.list.clone();
+        expected.remove(1);
+        alerts.hide(ALERT_QUEST);
+        assert_eq!(alerts.list.len(), 2);
+        for (a, b) in expected.iter().zip(&alerts.list) {
+            assert_eq!(
+                (a.kind, a.object, a.amount, a.new, a.was_uber),
+                (b.kind, b.object, b.amount, b.new, b.was_uber)
+            );
+        }
+    }
+
+    /// 0x0062F220: once a type's alert is hidden, the next add of it makes a fresh record (`New` true): FindByType no longer
+    /// finds the old one.
+    #[test]
+    fn hide_alert_0x0062f220_lets_the_type_be_raised_again() {
+        let mut alerts = Alerts::default();
+        alerts.add_tactics_slot_alert(5, 2);
+        alerts.list[0].new = false;
+        alerts.hide(ALERT_TACTICS_SLOT);
+        assert!(alerts.list.is_empty());
+        alerts.add_tactics_slot_alert(6, 3);
+        assert_eq!(alerts.list.len(), 1);
+        let a = &alerts.list[0];
+        assert!(a.new);
+        assert_eq!((a.object, a.amount), (6, 3));
+    }
+
     /// AddAbilityAlert 0x00629DC0: no record, or one of category 12 (the caller's `None`), and nothing: no alert, no notice
     /// (JZ 0x00629DD5, JZ 0x00629DE5).
     #[test]
