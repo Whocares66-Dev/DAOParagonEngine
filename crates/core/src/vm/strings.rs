@@ -822,6 +822,77 @@ mod tests {
         assert_eq!(wcstod_f32("2e"), 2.0);
     }
 
+    /// `ForScript_StringToInt` (0x004C0950) is `wcstol(s, &end, 0)`: C's blanks before the number are skipped.
+    #[test]
+    fn for_script_string_to_int_skips_leading_blanks() {
+        assert_eq!(wcstol(" \t\n\u{b}\u{c}\r7"), 7);
+        assert_eq!(wcstol("   12"), 12);
+    }
+
+    /// 0x004C0950: one sign is taken, a minus negating the value; a second sign is no digit.
+    #[test]
+    fn for_script_string_to_int_takes_a_sign() {
+        assert_eq!(wcstol("-5"), -5);
+        assert_eq!(wcstol("+5"), 5);
+        assert_eq!(wcstol(" -0x10"), -16);
+        assert_eq!(wcstol("--5"), 0);
+    }
+
+    /// 0x004C0950, base 0: `0x` or `0X` reads hex digits, of either case.
+    #[test]
+    fn for_script_string_to_int_reads_0x_as_hex() {
+        assert_eq!(wcstol("0x1A"), 26);
+        assert_eq!(wcstol("0Xff"), 255);
+        assert_eq!(wcstol("0x10"), 16);
+    }
+
+    /// 0x004C0950, base 0: a leading 0 alone is octal, so 8 and 9 end the number.
+    #[test]
+    fn for_script_string_to_int_reads_a_leading_zero_as_octal() {
+        assert_eq!(wcstol("010"), 8);
+        assert_eq!(wcstol("0777"), 511);
+        assert_eq!(wcstol("09"), 0);
+        assert_eq!(wcstol("018"), 1);
+    }
+
+    /// 0x004C0950, base 0: anything else is decimal.
+    #[test]
+    fn for_script_string_to_int_reads_decimal_otherwise() {
+        assert_eq!(wcstol("10"), 10);
+        assert_eq!(wcstol("123456"), 123456);
+    }
+
+    /// 0x004C0950: digits are read as far as the base allows and the rest is ignored (the end pointer is dropped).
+    #[test]
+    fn for_script_string_to_int_ignores_what_follows_the_digits() {
+        assert_eq!(wcstol("42abc"), 42);
+        assert_eq!(wcstol("-12z"), -12);
+        assert_eq!(wcstol("0x1fg"), 31);
+        assert_eq!(wcstol("3.9"), 3);
+        assert_eq!(wcstol("7 8"), 7);
+    }
+
+    /// 0x004C0950: no readable digits is 0, with nothing reporting the error.
+    #[test]
+    fn for_script_string_to_int_without_digits_is_zero() {
+        assert_eq!(wcstol(""), 0);
+        assert_eq!(wcstol("none"), 0);
+        assert_eq!(wcstol("-"), 0);
+        assert_eq!(wcstol("   "), 0);
+        assert_eq!(wcstol("x"), 0);
+    }
+
+    /// 0x004C0950: past a 32-bit `long` the value is the type's end on its side; the ends themselves are exact.
+    #[test]
+    fn for_script_string_to_int_clamps_to_a_32_bit_long() {
+        assert_eq!(wcstol("2147483647"), i32::MAX);
+        assert_eq!(wcstol("2147483648"), i32::MAX);
+        assert_eq!(wcstol("99999999999999999999999"), i32::MAX);
+        assert_eq!(wcstol("-2147483648"), i32::MIN);
+        assert_eq!(wcstol("-2147483649"), i32::MIN);
+        assert_eq!(wcstol("0xFFFFFFFF"), i32::MAX);
+    }
+
     /// `Pow(base, exponent)` run as a script calls it: the exponent pushed first, so the base is popped first.
     fn pow(base: f32, exponent: f32) -> f32 {
         let stack = run(vec![
