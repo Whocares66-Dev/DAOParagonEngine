@@ -145,11 +145,23 @@ impl<'a> IntoIterator for &'a Abilities {
 /// `CCCreatureStats::LoadFromStruct` (0x0071EDC0): the abilities and modes a save gives a creature's stats. The ability
 /// lists are read by type, 1 to 3 (the field ids at 0x00B17490, one per type; type 4's enable byte at 0x00B174A3 is 0,
 /// so an item's ability is not read), so `talents`, then `spells`, then `skills`. Each element goes to `AddAbility(ability,
-/// type, -1)` (0x0071EE48), which keeps it in its own abi_base type's vector, once. The creature's `CCCreature::Load`
+/// type, -1)` (0x0071EE48), which keeps it in its own abi_base type's vector, once, and keeps none that has no abi_base
+/// row or whose type is 0 (`AddAbility`'s `JZ` at 0x0071EB07: a save made with content the install has no more); with no
+/// tables at hand the row is not asked for, as the script's AddAbility. The creature's `CCCreature::Load`
 /// (0x006ABDC0) has set +0xC58 around this, so the adds are quiet: no ABILITY_ACQUIRED and no passive (the passives are
 /// [`crate::world::properties::restore_passives`]'). Then the modal list (0x4054): the stats' list of modes on (+0xF8)
 /// is emptied (`VectorClear` 0x0071EE9E) and each saved mode switched on through `Engine_SetModalAbilityGUI(ability, 1,
 /// 1)` (0x0071EEC5), quiet. The modes are not abilities given: a mode the lists lack is not added to the vectors.
+///
+/// Its two other calls are the caller's in Paragon, from the same record: `CreatureProperties::Load` (0x0071EDE2, the
+/// save's `restore_property` calls) and `CreatureAbilities::LoadQuickbars` (0x0071EEE2, `load_quickbars`, once the pack
+/// is back). `AddAbility`'s refresh of the party's tracking (0x0071EB7F) is the load's one `refresh_survival` after the
+/// party is restored.
+///
+/// Left: the list is emptied only where the save has the field 0x4054 (0x0071EE75), which the save's record does not
+/// tell; a creature restored was made just before and has no mode on, so the clear changes nothing either way.
+/// `AddAbility`'s animation tree for a new ability (0x0071EBED) is not counted here: every guitypes row of the install
+/// has an empty `BlendTree`, for which `ApplyAnimationTree` does nothing (0x006B5B3E).
 pub fn load_from_struct(
     f: &mut crate::vm::functions::Functions<'_>,
     creature: u32,
@@ -158,10 +170,18 @@ pub fn load_from_struct(
     skills: &[i32],
     modal: &[i32],
 ) {
+    let data = f.data;
     let Some(o) = f.world.get_mut(creature) else {
         return;
     };
-    o.abilities.extend(talents.iter().chain(spells).chain(skills)); // CALL 0x0071EE48
+    for &ability in talents.iter().chain(spells).chain(skills) {
+        // `GetAbilityType` (0x00719990) at 0x0071EAFB: no row, or type 0, and nothing is added.
+        let typed = data
+            .is_none_or(|d| list_of(d.m2da_int(crate::tables::TABLE_ABILITIES, "AbilityType", ability, "")).is_some());
+        if typed {
+            o.abilities.add_ability(ability); // CALL 0x0071EE48
+        }
+    }
     o.creature.modal.clear(); // CALL 0x0071EE9E
     for &ability in modal {
         f.set_modal_ability(creature, ability, true, true); // CALL 0x0071EEC5
@@ -225,6 +245,39 @@ mod tests {
         world.get_mut(id).unwrap().abilities.add_ability(100);
         load(&mut world, id, [&[100, 200, 200], &[], &[200]], &[]);
         assert_eq!(held(&world, id), [100, 200]);
+    }
+
+    /// abi_base as the tests' [`type_of`] has it, and row 8 with type 0.
+    struct Rows;
+
+    impl crate::world::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (crate::tables::TABLE_ABILITIES, "AbilityType", 8) => Some(0),
+                (crate::tables::TABLE_ABILITIES, "AbilityType", 9) => None,
+                (crate::tables::TABLE_ABILITIES, "AbilityType", a) => type_of(a),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `AddAbility` asks the ability's type first (`GetAbilityType` at 0x0071EAFB) and returns for none (`JZ` at
+    /// 0x0071EB07): a saved ability with no abi_base row (9), or of type 0 (8), is not given, and those around it are.
+    #[test]
+    fn load_from_struct_0x0071edc0_gives_no_ability_without_a_typed_row() {
+        let (mut world, id) = creature();
+        {
+            let mut f = crate::vm::functions::Functions::new(&mut world);
+            f.data = Some(&Rows);
+            load_from_struct(&mut f, id, &[100, 9, 200], &[8, 1000], &[600], &[]);
+        }
+        assert_eq!(held(&world, id), [100, 200, 1000, 600]);
     }
 
     /// The adds are quiet (the caller `CCCreature::Load` 0x006ABDC0 has set creature +0xC58): no ABILITY_ACQUIRED, nor
