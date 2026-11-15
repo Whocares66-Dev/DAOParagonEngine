@@ -796,19 +796,28 @@ impl Host for Functions<'_> {
                 let declared_first = self.data.is_some_and(|d| d.locals_declared_first());
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
-                let value = m.pop()?;
-                if let Some(o) = self.world.get_mut(object) {
+                // The value's typed pop comes before the object is looked up (SETLOCALINT 0x00656120: StackPopInteger at
+                // 0x006561C5, GetGameObjectById at 0x006561D9; the other three alike): a value of the wrong type fails
+                // the script whatever the object.
+                let value = match (command, m.pop()?) {
+                    (SET_LOCAL_INT, v @ Value::Int(_))
+                    | (SET_LOCAL_FLOAT, v @ Value::Float(_))
+                    | (SET_LOCAL_STRING, v @ Value::String(_))
+                    | (SET_LOCAL_OBJECT, v @ Value::Object(_)) => v,
+                    (_, v) => return Err(format!("SetLocal ({command}) given {v:?}")),
+                };
+                // The table as the getters find it (0x006561E7-0x0065621F): an area's, the module's, else slot 0x18's,
+                // which the party, a world map and a pin do not answer (`JZ` at 0x00656214): nothing is written.
+                if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
                     let l = &mut o.locals;
                     // The setters' flag argument is 1 (0x0065685C): the variable's changed byte is set, which every
                     // write through `Vars` does.
-                    match (command, value) {
-                        (SET_LOCAL_INT, Value::Int(v)) => store(&mut l.ints, name, v, declared_first),
-                        (SET_LOCAL_FLOAT, Value::Float(v)) => store(&mut l.floats, name, v, declared_first),
-                        (SET_LOCAL_STRING, Value::String(v)) => {
-                            store(&mut l.strings, name, v.to_string(), declared_first)
-                        }
-                        (SET_LOCAL_OBJECT, Value::Object(v)) => store(&mut l.objects, name, v, declared_first),
-                        (_, v) => return Err(format!("SetLocal ({command}) given {v:?}")),
+                    match value {
+                        Value::Int(v) => store(&mut l.ints, name, v, declared_first),
+                        Value::Float(v) => store(&mut l.floats, name, v, declared_first),
+                        Value::String(v) => store(&mut l.strings, name, v.to_string(), declared_first),
+                        Value::Object(v) => store(&mut l.objects, name, v, declared_first),
+                        _ => unreachable!("matched above"),
                     }
                 }
             }
@@ -2324,6 +2333,153 @@ mod tests {
         machine.run(&script, &mut Functions::new(&mut world)).unwrap();
         assert_eq!(machine.stack(), [F(1.5), I(0)]);
         assert!(world.get(c).unwrap().locals.ints.get("X").is_none());
+    }
+
+    /// SetLocalInt (0x00656120) run on its own: the int, the name, then the object pushed (the object on top), with
+    /// `below` under them; the run's result and the stack it leaves.
+    fn set_local_int(
+        world: &mut World,
+        below: &[Value],
+        object: Value,
+        name: Value,
+        value: Value,
+    ) -> (Result<(), crate::vm::machine::Error>, Vec<Value>) {
+        let mut ops: Vec<Op> = below.iter().cloned().map(Op::Const).collect();
+        ops.extend([
+            Op::Const(value),
+            Op::Const(name),
+            Op::Const(object),
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+            Op::Retn,
+        ]);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = world.module();
+        let result = machine.run(&script, &mut Functions::new(world));
+        (result, machine.stack().to_vec())
+    }
+
+    /// SetLocalInt (0x00656120): the object, the name, then the int popped; the int stored under the name, which
+    /// GetLocalInt (0x00655FA0) gives back, and a second set overwrites it.
+    #[test]
+    fn set_local_int_0x00656120_stores_the_int_under_the_name() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let (r, _) = set_local_int(&mut world, &[], O(c), st("N"), I(42));
+        assert!(r.is_ok());
+        assert_eq!(world.get(c).unwrap().locals.ints.get("N"), Some(&42));
+        assert_eq!(call(&mut world, a, GET_LOCAL_INT, &[O(c), st("N")]), [I(42)]);
+        set_local_int(&mut world, &[], O(c), st("N"), I(-3)).0.unwrap();
+        assert_eq!(world.get(c).unwrap().locals.ints.get("N"), Some(&-3));
+    }
+
+    /// SetLocalInt (0x00656120): the store's flag 1 (0x00656249) sets the variable's changed byte (+0x10), a declared
+    /// variable's too.
+    #[test]
+    fn set_local_int_0x00656120_marks_the_variable_changed() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.ints.declare("D".to_owned(), 1);
+        assert!(!l.is_changed(crate::world::LocalKind::Int, "D"));
+        set_local_int(&mut world, &[], O(c), st("D"), I(2)).0.unwrap();
+        set_local_int(&mut world, &[], O(c), st("N"), I(3)).0.unwrap();
+        let l = &world.get(c).unwrap().locals;
+        assert!(l.is_changed(crate::world::LocalKind::Int, "D"));
+        assert!(l.is_changed(crate::world::LocalKind::Int, "N"));
+    }
+
+    /// SetLocalInt (0x00656120): the int table alone; a name held as a float, string or object keeps it, and the int
+    /// is a variable of its own.
+    #[test]
+    fn set_local_int_0x00656120_writes_the_int_table_alone() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.floats.insert("V".to_owned(), 1.5);
+        l.strings.insert("V".to_owned(), "s".to_owned());
+        l.objects.insert("V".to_owned(), a);
+        set_local_int(&mut world, &[], O(c), st("V"), I(9)).0.unwrap();
+        let l = &world.get(c).unwrap().locals;
+        assert_eq!(l.ints.get("V"), Some(&9));
+        assert_eq!(l.floats.get("V"), Some(&1.5));
+        assert_eq!(l.strings.get("V").map(String::as_str), Some("s"));
+        assert_eq!(l.objects.get("V"), Some(&a));
+    }
+
+    /// SetLocalInt (0x00656120): an area (type byte 4, 0x006561E7) and the module (3, 0x006561FC) are written in their
+    /// own tables.
+    #[test]
+    fn set_local_int_0x00656120_writes_an_areas_and_the_modules_own_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let a = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        set_local_int(&mut world, &[], O(a), st("N"), I(1)).0.unwrap();
+        set_local_int(&mut world, &[], O(module), st("N"), I(2)).0.unwrap();
+        assert_eq!(world.get(a).unwrap().locals.ints.get("N"), Some(&1));
+        assert_eq!(world.get(module).unwrap().locals.ints.get("N"), Some(&2));
+    }
+
+    /// SetLocalInt (0x00656120): the party, a world map and a pin have no table (slot 0x18 null, `JZ` at 0x00656214):
+    /// nothing is written and the script goes on.
+    #[test]
+    fn set_local_int_0x00656120_writes_nothing_on_an_object_with_no_table() {
+        let mut world = World::default();
+        let module = world.module();
+        let party = world.party();
+        let map = world.add(ObjectType::Map, "m", "m", module, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", module, Vec3::ZERO);
+        for o in [party, map, pin] {
+            let (r, _) = set_local_int(&mut world, &[], O(o), st("N"), I(5));
+            assert!(r.is_ok(), "{o:x}");
+            assert!(world.get(o).unwrap().locals.ints.get("N").is_none(), "{o:x}");
+        }
+    }
+
+    /// SetLocalInt (0x00656120): an id GetGameObjectById does not find writes nothing, with no error (0x006561E2).
+    #[test]
+    fn set_local_int_0x00656120_writes_nothing_for_an_id_not_found() {
+        let mut world = World::default();
+        for o in [0xDEAD, OBJECT_INVALID] {
+            let (r, _) = set_local_int(&mut world, &[], O(o), st("N"), I(5));
+            assert!(r.is_ok(), "{o:x}");
+        }
+        assert!(world.get(0xDEAD).is_none());
+    }
+
+    /// SetLocalInt (0x00656120): a failed pop of the object (0x00656185), the name (0x006561B0) or the int (0x006561CC)
+    /// fails the script; the int's is popped before the lookup, so an object not found fails the same.
+    #[test]
+    fn set_local_int_0x00656120_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        assert!(set_local_int(&mut world, &[], I(1), st("N"), I(5)).0.is_err(), "object");
+        assert!(set_local_int(&mut world, &[], O(c), I(1), I(5)).0.is_err(), "name");
+        assert!(set_local_int(&mut world, &[], O(c), st("N"), F(5.0)).0.is_err(), "int");
+        assert!(
+            set_local_int(&mut world, &[], O(0xDEAD), st("N"), F(5.0)).0.is_err(),
+            "int, no object"
+        );
+        assert!(world.get(c).unwrap().locals.ints.get("N").is_none());
+    }
+
+    /// SetLocalInt (0x00656120) pushes nothing: what was under its arguments is left as it was.
+    #[test]
+    fn set_local_int_0x00656120_pushes_nothing() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let (r, stack) = set_local_int(&mut world, &[F(1.5)], O(c), st("N"), I(5));
+        assert!(r.is_ok());
+        assert_eq!(stack, [F(1.5)]);
     }
 
     /// GetArea (223, 0x00655000): the object's own area dword (+0x254, 0x00655048), whoever asks and whatever its kind;
