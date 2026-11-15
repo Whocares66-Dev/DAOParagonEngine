@@ -873,6 +873,46 @@ fn is_moving_reads_the_movers_state_not_the_command() {
     );
 }
 
+/// IsMoving (0x00666550): anything `GetCreatureById` (0x005D58C0) does not find a creature for answers 0 (the JZ at
+/// 0x00666589 leaves ESI's 0), even with its id among the movers.
+#[test]
+fn is_moving_answers_0_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.moving.insert(p);
+    assert_eq!(call(&mut w, c, IS_MOVING, &[O(p)]), [I(0)], "a placeable");
+    w.moving.insert(OBJECT_INVALID);
+    assert_eq!(call(&mut w, c, IS_MOVING, &[O(OBJECT_INVALID)]), [I(0)], "no object");
+    w.moving.insert(9_999);
+    assert_eq!(call(&mut w, c, IS_MOVING, &[O(9_999)]), [I(0)], "an id with no object");
+}
+
+/// IsMoving (0x00666550): one object popped (0x00666563) and one int pushed (0x0066659F); what lies beneath is kept.
+#[test]
+fn is_moving_pops_one_object_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.moving.insert(c);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(I(7)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: IS_MOVING,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(1)]);
+}
+
 /// `CharGen_ClearAbilityList` (0x0066A0D0 -> `ForScript_CharGen_ClearAbilityList` 0x0071F160): kind 1 to 3 empties that type's vector
 /// by `RemoveAbility` (0x0071EF00, the call at 0x0071F1D0), kind 0 the vectors of 1 to 3 (the item vector's skipped, 0x0071F18B),
 /// any other kind none; a member's survival is worked out again (0x0071F002), as with the script's RemoveAbility.
