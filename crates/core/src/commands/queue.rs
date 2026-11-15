@@ -1909,6 +1909,28 @@ mod move_blocked_by_hold_position_tests {
         w.get_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT;
         assert!(!blocked(&w, c));
     }
+
+    /// 0x007A2AE0-0x007A2B5A hold no store but the stack's: asking, held or by effects, leaves the command, the membership,
+    /// the hold flag and the effects as they were, and the answer the same.
+    #[test]
+    fn move_blocked_by_hold_position_0x007a2ae0_changes_nothing() {
+        let (mut w, c) = held();
+        for disabled in [false, true] {
+            if disabled {
+                disable_movement(&mut w, c);
+            }
+            for _ in 0..2 {
+                assert!(blocked(&w, c));
+                let o = w.get(c).unwrap();
+                let command = o.current.as_ref().unwrap();
+                assert_eq!(command.kind, MOVE_TO_LOCATION);
+                assert!(!command.player_issued);
+                assert_eq!(o.effects.len(), usize::from(disabled));
+                assert!(w.party_state.hold);
+                assert!(crate::party::is_active_party_member(&w, c));
+            }
+        }
+    }
 }
 
 /// `Command::RespectsHoldPosition` (0x007420F0): whether a command's type keeps it held by the party's HoldPositions is
