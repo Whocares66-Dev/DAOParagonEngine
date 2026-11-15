@@ -3413,6 +3413,22 @@ impl World {
         self.now - self.play_zero
     }
 
+    /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
+    /// (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC time
+    /// (`_time64` at 0x00643C77) and the text, as given; no dedup.
+    pub fn for_script_log_story_event(&mut self, id: i32, text: &str) {
+        let logged_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let event = crate::interface::StoryEvent {
+            id: id as u32,
+            play_time: self.play_time() as u32,
+            logged_at,
+            text: text.to_owned(),
+        };
+        self.interface.story_events.push(event);
+    }
+
     /// `CCPlayer::ResetPlayTime` (0x0069D2B0): the total played back to 0 (+0x88)
     /// at 0x0069D2B3, and the frame clock's whole seconds kept as the last sample (+0x84, the clock `g_eclipseGame`+0xB4
     /// truncated by `_ftol2_sse` at 0x0069D2CF).
@@ -5034,6 +5050,84 @@ mod id_pool_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn unix_now() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// `ForScript_LogStoryEvent` (0x00643BF0) appends at the end (0x00643C2F, element count-1 read at 0x00643C4A): the
+    /// events already there are kept, in order.
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_appends_after_the_events_there() {
+        let mut w = World::default();
+        w.for_script_log_story_event(3, "");
+        w.for_script_log_story_event(9, "");
+        w.for_script_log_story_event(5, "");
+        let ids: Vec<u32> = w.interface.story_events.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [3, 9, 5]);
+    }
+
+    /// Field 0x424B is the id as given (SetUInt32 at 0x00643CA8).
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_keeps_the_id_as_given() {
+        let mut w = World::default();
+        w.for_script_log_story_event(12345, "");
+        assert_eq!(w.interface.story_events[0].id, 12345);
+    }
+
+    /// Field 0x424C is GetPlayTime's answer at the log (0x0069D340, called at 0x00643C92): whole seconds, truncated.
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_takes_the_play_time_whole_seconds() {
+        let mut w = World::default();
+        w.tick(10.9);
+        w.for_script_log_story_event(1, "");
+        w.tick(42.2);
+        w.for_script_log_story_event(2, "");
+        let times: Vec<u32> = w.interface.story_events.iter().map(|e| e.play_time).collect();
+        assert_eq!(times, [10, 42], "truncated, not rounded, and read at each log");
+    }
+
+    /// The play time logged is the one GetPlayTime gives after a reset (`ResetPlayTime` 0x0069D2B0), not the world's clock.
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_play_time_counts_from_the_reset() {
+        let mut w = World::default();
+        w.tick(30.0);
+        w.reset_play_time();
+        w.tick(37.0);
+        w.for_script_log_story_event(1, "");
+        assert_eq!(w.interface.story_events[0].play_time, 7);
+    }
+
+    /// Field 0x424D is the UTC time of the log in seconds since 1970 (`_time64` at 0x00643C77, SetUInt64 at 0x00643CDC).
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_stamps_the_utc_time_of_the_log() {
+        let mut w = World::default();
+        let before = unix_now();
+        w.for_script_log_story_event(1, "");
+        let after = unix_now();
+        let at = w.interface.story_events[0].logged_at;
+        assert!((before..=after).contains(&at), "{before} <= {at} <= {after}");
+    }
+
+    /// Field 0x424E is the string as given (SetStringById at 0x00643CEF).
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_keeps_the_string_as_given() {
+        let mut w = World::default();
+        w.for_script_log_story_event(1, "shot_0001");
+        assert_eq!(w.interface.story_events[0].text, "shot_0001");
+    }
+
+    /// No search before the append: the same id logged twice is two elements.
+    #[test]
+    fn for_script_log_story_event_0x00643bf0_keeps_a_repeated_id() {
+        let mut w = World::default();
+        w.for_script_log_story_event(4, "");
+        w.for_script_log_story_event(4, "");
+        assert_eq!(w.interface.story_events.len(), 2);
+    }
 
     /// An object of `kind` at x made in no area, then put in `area` by `AddToObjectLists` (0x00682450).
     fn joined(w: &mut World, kind: ObjectType, x: f32, area: u32) -> u32 {

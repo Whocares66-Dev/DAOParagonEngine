@@ -373,12 +373,10 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == LOG_STORY_EVENT {
-            // LogStoryEvent (0x00666DA0 over 0x00643BF0): an id above 0 is appended to the save record's story-so-far events
-            // with the play time; no dedup.
+            // LogStoryEvent (0x00666DA0): an id above 0 (`JLE` at 0x00666DF6) is logged with an empty string (0x00666E13).
             let id = m.pop_int()?;
             if id > 0 {
-                let at = self.world.play_time();
-                self.world.interface.story_events.push((id, at));
+                self.world.for_script_log_story_event(id, ""); // CALL 0x00643BF0 at 0x00666E36
             }
             return Ok(());
         }

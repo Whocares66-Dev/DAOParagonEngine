@@ -13,11 +13,11 @@ use crate::vm::commands::{
     GET_M2DA_COLUMNS, GET_MAP_PIN_STATE, GET_MAX_LEVEL, GET_PARTY_PICKER_GUI_STATUS, GET_PLATFORM, GET_PLAY_TIME,
     GET_PLAYER_MAP_PATCH, GET_PRC_ENABLED, GET_QUICKSLOT, GET_STRING_BY_STRING_ID, GET_TIME, GET_TLK_TABLE_STRING,
     HIGHLIGHT_GUI_ELEMENT, INCREMENT_ACHIEVEMENT_COUNT_BY_ID, IS_PACKAGE_LOADED, IS_PRC_AVAILABLE, LOAD_CUTSCENE,
-    LOCK_QUICKSLOT_BAR, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE, PLAY_MUSIC,
-    PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET, RESET_ATMOSPHERE,
-    REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP,
-    SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE, SET_LOC_NAME,
-    SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
+    LOCK_QUICKSLOT_BAR, LOG_STORY_EVENT, OPEN_FADE_MAP, OPEN_INVENTORY, OPEN_ITEM_UPGRADE_GUI, OPEN_STORE, PLAY_MOVIE,
+    PLAY_MUSIC, PLAY_SOUND, PLAY_SOUND_OBJECT, PLAY_SOUND_SET, PRINT_STRING, READ_INI_ENTRY, REQUEST_TARGET,
+    RESET_ATMOSPHERE, REVEAL_CURRENT_MAP, SEND_ONLINE_TELEMETRY, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB, SET_AUTO_LEVEL_UP,
+    SET_CAN_LEVEL_UP, SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE,
+    SET_LOC_NAME, SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
     SET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT,
     SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE,
     SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI,
@@ -70,6 +70,39 @@ fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
 
 fn int(i: i32) -> Op {
     Op::Const(Value::Int(i))
+}
+
+/// LOGSTORYEVENT (0x00666DA0) logs only an id above 0 (`JLE` at 0x00666DF6), with an empty string (0x00666E13), through
+/// `ForScript_LogStoryEvent` (0x00643BF0); it answers nothing on the stack.
+#[test]
+fn log_story_event_0x00666da0_logs_an_id_above_0_with_an_empty_string() {
+    let mut world = World::default();
+    world.tick(5.5);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(0),
+            Op::Action {
+                command: LOG_STORY_EVENT,
+                args: 1,
+            },
+            int(-3),
+            Op::Action {
+                command: LOG_STORY_EVENT,
+                args: 1,
+            },
+            int(7),
+            Op::Action {
+                command: LOG_STORY_EVENT,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(stack.is_empty(), "{stack:?}");
+    let events = &world.interface.story_events;
+    assert_eq!(events.len(), 1, "0 and -3 are not logged: {events:?}");
+    assert_eq!((events[0].id, events[0].play_time, events[0].text.as_str()), (7, 5, ""));
 }
 
 fn s(text: &str) -> Op {
