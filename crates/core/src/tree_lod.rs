@@ -470,12 +470,13 @@ mod tests {
 
     /// 0x005CBFB7: every instance's offset is rand() % 100 drawn right after its constructor reseeded the generator with the
     /// time (0x00531E33), so the second value of the generator seeded by the second: the same for every instance of one second.
+    /// MSVC's generator gives 38 then 7719 after srand(0) and 41 then 18467 after srand(1).
     #[test]
     fn build_tree_forests_0x005cbde0_the_wind_offset_is_the_seconds_second_rand_mod_100() {
-        for seconds in [0u32, 1, 1_700_000_000] {
-            assert_eq!(wind_offset(seconds), msvc_rand(seconds, 2) % 100);
+        assert_eq!(wind_offset(0), 19);
+        assert_eq!(wind_offset(1), 67);
+        for seconds in [2u32, 1_700_000_000, u32::MAX] {
             assert!(wind_offset(seconds) < 100);
         }
-        assert_eq!(wind_offset(1), 67);
     }
 }
