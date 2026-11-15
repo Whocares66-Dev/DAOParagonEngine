@@ -23,6 +23,17 @@ pub fn list_of(kind: Option<i32>) -> Option<i32> {
     }
 }
 
+/// `ScriptBackend::GetAbilityType` (0x00719990): `kind` where it is not 0 (the `JNZ` at 0x0071999A, no table read),
+/// else abi_base's `AbilityType` of `ability` (`CRules::GetInt` 0x00A2CCC0 at 0x007199B3), 0 where it has none
+/// (0x007199BC).
+pub fn get_ability_type(data: &dyn crate::world::game::Data, ability: i32, kind: i32) -> i32 {
+    if kind != 0 {
+        return kind;
+    }
+    data.m2da_int(crate::tables::TABLE_ABILITIES, "AbilityType", ability, "")
+        .unwrap_or(0)
+}
+
 /// The number `LoadTemplateAbilityList` (0x0071ECD0) reads an entry's TalentNumber, SpellNumber or SkillID with as its
 /// default (`PUSH -0x1` at 0x0071ED66, to `CResGFF::ReadFieldINT` 0x00A37050) and tests its answer against (0x0071ED7A):
 /// no ability.
@@ -176,8 +187,7 @@ pub fn load_from_struct(
     };
     for &ability in talents.iter().chain(spells).chain(skills) {
         // `GetAbilityType` (0x00719990) at 0x0071EAFB: no row, or type 0, and nothing is added.
-        let typed = data
-            .is_none_or(|d| list_of(d.m2da_int(crate::tables::TABLE_ABILITIES, "AbilityType", ability, "")).is_some());
+        let typed = data.is_none_or(|d| list_of(Some(get_ability_type(d, ability, 0))).is_some());
         if typed {
             o.abilities.add_ability(ability); // CALL 0x0071EE48
         }
@@ -265,6 +275,28 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+    }
+
+    /// `GetAbilityType` (0x00719990): a type given not 0 is the answer whatever the row holds (`JNZ` at 0x0071999A), even
+    /// for an ability with no row.
+    #[test]
+    fn get_ability_type_0x00719990_a_type_given_is_returned_unread() {
+        assert_eq!(get_ability_type(&Rows, 1000, TALENT), TALENT);
+        assert_eq!(get_ability_type(&Rows, 9, SKILL), SKILL);
+    }
+
+    /// 0x007199B3: with 0 given, the ability's abi_base `AbilityType`.
+    #[test]
+    fn get_ability_type_0x00719990_with_none_given_reads_the_row() {
+        assert_eq!(get_ability_type(&Rows, 100, 0), TALENT);
+        assert_eq!(get_ability_type(&Rows, 1000, 0), SPELL);
+        assert_eq!(get_ability_type(&Rows, 7, 0), 9);
+    }
+
+    /// 0x007199BC: with 0 given and no `AbilityType` for the ability (no row), 0.
+    #[test]
+    fn get_ability_type_0x00719990_without_a_row_is_0() {
+        assert_eq!(get_ability_type(&Rows, 9, 0), 0);
     }
 
     /// `AddAbility` asks the ability's type first (`GetAbilityType` at 0x0071EAFB) and returns for none (`JZ` at
