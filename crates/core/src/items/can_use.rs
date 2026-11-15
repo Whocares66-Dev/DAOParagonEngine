@@ -866,10 +866,6 @@ mod tests {
         (world, item)
     }
 
-    fn places(world: &crate::world::World, item: u32) -> Vec<u32> {
-        world.get(item).unwrap().item.as_ref().unwrap().reservations.clone()
-    }
-
     /// `CCItem::ReleaseReservation` (0x006AEC10): the creature's id is taken out of the item's +0x6EC list
     /// (`VectorRemoveValue` 0x006AEC1B).
     #[test]
