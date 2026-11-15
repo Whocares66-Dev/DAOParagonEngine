@@ -1010,9 +1010,11 @@ impl Functions<'_> {
             GET_DISTANCE_BETWEEN => {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
-                let d = match (self.world.get(a), self.world.get(b)) {
-                    // No area test: two objects in different areas give the plain difference of their
-                    // coordinates (DAOLib dev/script_commands/math.md, GetDistanceBetween 0x00655A50).
+                // GetDistanceBetween (0x00655A50): each id found (`GetGameObjectById` 0x005D5840) and taken as an object (its
+                // slot +0x18, 0x00655AC9/0x00655ADA, as `GetObjectById` 0x005D5BE0 takes it): the module, an area or the
+                // party is no object, and the answer stays -1 (0x00655A59). No area test: two objects in different areas
+                // give the plain difference of their positions (+0x120, `SUBPS` at 0x00655B2A, `Magnitude` 0x00451990).
+                let d = match (self.world.object(a), self.world.object(b)) {
                     (Some(a), Some(b)) => a.position.distance(b.position),
                     _ => -1.0,
                 };
@@ -1718,6 +1720,80 @@ mod tests {
 
     fn held(w: &World, o: u32) -> Vec<i32> {
         w.get(o).unwrap().abilities.iter().copied().collect()
+    }
+
+    /// GetDistanceBetween (command 37, handler 0x00655A50) of `a` and `b`, as the one float it pushes.
+    fn distance_between(w: &mut World, a: u32, b: u32) -> f32 {
+        match call(w, a, crate::vm::commands::GET_DISTANCE_BETWEEN, &[O(a), O(b)])[..] {
+            [Value::Float(d)] => d,
+            ref other => panic!("pushed {other:?}"),
+        }
+    }
+
+    /// A world with an area holding two creatures at `at_a` and `at_b`.
+    fn pair(at_a: Vec3, at_b: Vec3) -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let a = w.add(ObjectType::Creature, "c1", "c1", area, at_a);
+        let b = w.add(ObjectType::Creature, "c2", "c2", area, at_b);
+        (w, area, a, b)
+    }
+
+    /// 0x00655B18..0x00655B38: two objects found give the magnitude of the difference of their positions (+0x120), in
+    /// three dimensions, z counted.
+    #[test]
+    fn get_distance_between_0x00655a50_is_the_3d_distance_of_two_objects() {
+        let (mut w, _, a, b) = pair(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 6.0, 15.0));
+        assert_eq!(distance_between(&mut w, a, b), 13.0);
+        let (mut w, _, a, b) = pair(Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0));
+        assert_eq!(distance_between(&mut w, a, b), 0.0, "one place: 0, not -1");
+        assert_eq!(distance_between(&mut w, a, a), 0.0, "an object and itself");
+    }
+
+    /// The handler has no area test: an object in another area gives the plain distance between the coordinates.
+    #[test]
+    fn get_distance_between_0x00655a50_ignores_the_areas() {
+        let (mut w, _, a, _) = pair(Vec3::ZERO, Vec3::ZERO);
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let far = w.add(ObjectType::Placeable, "p", "p", other, Vec3::new(3.0, 4.0, 0.0));
+        assert_eq!(distance_between(&mut w, a, far), 5.0);
+    }
+
+    /// Only the squares of the difference count (`Magnitude` 0x00451990): either order gives the same distance.
+    #[test]
+    fn get_distance_between_0x00655a50_is_the_same_either_way_round() {
+        let (mut w, _, a, b) = pair(Vec3::new(-2.5, 7.0, 1.0), Vec3::new(3.0, -1.0, 4.5));
+        let ab = distance_between(&mut w, a, b);
+        assert_eq!(ab, distance_between(&mut w, b, a));
+        assert!(ab > 0.0);
+    }
+
+    /// 0x00655AC0/0x00655AD1: an id `GetGameObjectById` finds nothing for, first or second (the invalid id or one never
+    /// made), leaves the -1 the handler started with (0x00655A59).
+    #[test]
+    fn get_distance_between_0x00655a50_is_minus_1_for_an_id_naming_nothing() {
+        let (mut w, _, a, b) = pair(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0));
+        let gone = b + 100;
+        for (x, y) in [
+            (a, gone),
+            (gone, a),
+            (a, crate::OBJECT_INVALID),
+            (crate::OBJECT_INVALID, a),
+        ] {
+            assert_eq!(distance_between(&mut w, x, y), -1.0, "{x} {y}");
+        }
+    }
+
+    /// Slot +0x18 (0x00655AC9, 0x00655ADA, the step `GetObjectById` 0x005D5BE0 takes) answers no object for the module, an
+    /// area or the party: either one, first or second, gives -1 though it exists.
+    #[test]
+    fn get_distance_between_0x00655a50_is_minus_1_for_the_module_an_area_or_the_party() {
+        let (mut w, area, a, _) = pair(Vec3::ZERO, Vec3::ZERO);
+        let party = w.add(ObjectType::Party, "party", "party", w.module(), Vec3::ZERO);
+        for none in [w.module(), area, party] {
+            assert_eq!(distance_between(&mut w, a, none), -1.0, "second {none}");
+            assert_eq!(distance_between(&mut w, none, a), -1.0, "first {none}");
+        }
     }
 
     /// The trees `o` asked applied or removed, in order.
