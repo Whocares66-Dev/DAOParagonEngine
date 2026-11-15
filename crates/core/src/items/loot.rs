@@ -136,8 +136,10 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 /// Neither plot nor stealable flags are tested. Each item moves
 /// as `MoveItem` moves it (0x00762C40), under the flags the caller has set, here none, so the events are
 /// queued. Then the money (0x006B9620; COMBAT.md "The body bag", read 2026-10-22): when the creature's count
-/// (+0xBF0 -> +0x28 -> +0x90) is above 0 a new `gen_im_copper` item of that stack is made (0x007595A0), put into the
-/// bag (0x007634B0), and the count lowered by the same amount (`Money::Subtract`, 0x007CA020, lowered). The order is
+/// (+0xBF0 -> +0x28 -> +0x90) is above 0 new `gen_im_copper` items of that count are made (0x007595A0: the template's own,
+/// split into full stacks), each moved into the bag as the others are (0x007634B0 over `MoveItemList` 0x00762D60, so a bag
+/// that cannot add one does not get it), and the count lowered by the same amount whether or not they went in
+/// (`Money::Subtract`, 0x007CA020); with no item made (JZ 0x006B9879) nothing is moved and the count stays. The order is
 /// the backpack, the equipment, the money. The creature's equipped items flagged +0x5D0 (made ammunition, DefaultAmmo)
 /// are destroyed first, for each weapon set (0x006A5CD0, `destroy_made_ammo`). Nothing for anything else.
 pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
@@ -172,8 +174,15 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     }
     let money = f.world.money(creature);
     if money > 0 {
-        f.create_items(COPPER_ITEM, bag, money, "", true);
-        f.world.set_money(creature, 0);
+        // `CreateItemsFromTemplate` (CALL 0x006B986F) with the empty tag: the items are the template's own, their droppable
+        // flag included. `ForScript_MoveItemList` (CALL 0x006B988B; `MoveItemList` 0x00762D60) moves each as any item is moved.
+        let coppers = f.items_from_template(COPPER_ITEM, money);
+        if !coppers.is_empty() {
+            for copper in coppers {
+                f.move_into(copper, bag);
+            }
+            f.world.purse_add(creature, -money);
+        }
     }
 }
 
@@ -1226,6 +1235,56 @@ mod tests {
         s.with(|f| fill_body_bag(f, bag));
         assert!(s.world.backpack(bag).is_empty());
         assert_eq!(s.world.money(corpse), -5);
+    }
+
+    /// CALL 0x006B986F: the copper is `CreateItemsFromTemplate`'s (0x007595A0) with the empty tag, nothing set on it after, so
+    /// it is the template's own item: not droppable (the template load's default).
+    #[test]
+    fn move_loot_to_bag_makes_the_copper_as_its_template_has_it() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        s.world.set_money(corpse, 250);
+        s.with(|f| fill_body_bag(f, bag));
+        let held = s.world.backpack(bag).to_vec();
+        assert_eq!(held.len(), 1);
+        let data = s.world.get(held[0]).unwrap().item.as_ref().unwrap();
+        assert_eq!((data.stack, data.droppable, data.owner), (250, false, bag));
+    }
+
+    /// CALL 0x006B988B: the copper goes in through `MoveItemList` (0x00762D60), each item as `MoveItemToSlot` moves it, so it
+    /// merges onto a copper stack the bag already holds; the purse is lowered by its whole count each time.
+    #[test]
+    fn move_loot_to_bag_merges_the_copper_onto_the_bags_stack() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        s.world.set_money(corpse, 250);
+        s.with(|f| fill_body_bag(f, bag));
+        s.world.set_money(corpse, 30);
+        s.with(|f| fill_body_bag(f, bag));
+        let held = s.world.backpack(bag).to_vec();
+        assert_eq!(held.len(), 1);
+        assert_eq!(s.stack(held[0]), 280);
+        assert_eq!(s.world.money(corpse), 0);
+    }
+
+    /// The moves run under the global flags as the caller left them, none (no 0x400 set before CALL 0x006B971A): the bag's
+    /// INVENTORY_ADDED is queued with int 0 at 0, and its script has not run when the fill answers.
+    #[test]
+    fn move_loot_to_bag_queues_the_bags_inventory_added() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_and_bag(&mut s);
+        let sword = s.give(corpse, "sword", 1);
+        s.world.truncate_queue(0);
+        let ((), printed) = s.with(|f| fill_body_bag(f, bag));
+        assert!(printed.is_empty());
+        let added: Vec<_> = s
+            .world
+            .pending_events()
+            .iter()
+            .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+            .map(|(_, q)| (q.event.target, q.event.objects.clone(), q.event.ints.clone()))
+            .collect();
+        assert_eq!(added, [(bag, vec![sword], vec![0])]);
     }
 
     #[test]
