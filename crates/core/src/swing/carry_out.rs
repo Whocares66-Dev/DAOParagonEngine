@@ -1354,6 +1354,70 @@ mod tests {
         assert!(host.lines.last().unwrap().ends_with(&format!(": {SUCCESSFUL}")));
     }
 
+    /// `CSSubActionHandler::Swing` (0x007A87C0) tests its attacker before the wait on every run (0x007A8830 before 0x007A8867):
+    /// an attacker disabled mid-clip (its effects' bit 4) ends the swing -8, its blow not yet struck never landing.
+    #[test]
+    fn swing_0x007a87c0_an_attacker_disabled_mid_clip_ends_minus_eight() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        state.swing = Some(swinging(target, 1));
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .effects
+            .push(crate::effects::EffectData {
+                flags: crate::combat::attack::FLAG_SWING_DISABLED,
+                ..Default::default()
+            });
+        let mut host = Recorded { now: 0.6, ..host() };
+        let mut f = Functions::new(&mut world);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        let disabled = crate::combat::ability::DISABLED;
+        assert!(
+            host.lines.last().unwrap().ends_with(&format!(": {disabled}")),
+            "{:?}",
+            host.lines
+        );
+        assert_eq!(current_kind(f.world, attacker), None, "the command is over");
+    }
+
+    /// A later run of the swing (its flag 0 set, 0x007A8867 `JNZ 0x007a8bb0`) only waits its time out (`RemainingMs`
+    /// 0x007A1AE0): the target is not asked again, so a target that dies mid-clip leaves the swing to go on, and it ends in
+    /// success once its time is over.
+    #[test]
+    fn swing_0x007a87c0_a_later_run_waits_without_testing_the_target() {
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        state.swing = Some(swinging(target, 1));
+        world.set_dead_for_test(target, true);
+        let mut host = Recorded { now: 0.6, ..host() };
+        let mut f = Functions::new(&mut world);
+        let state = state.carry_out(&mut f, &mut host, attacker).expect("the swing goes on");
+        assert_eq!(current_kind(f.world, attacker), Some(ATTACK));
+        host.now = 1.5;
+        let state = state
+            .carry_out(&mut f, &mut host, attacker)
+            .expect("still within its time");
+        host.now = 2.0;
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
+        assert!(host.lines.last().unwrap().ends_with(&format!(": {SUCCESSFUL}")));
+    }
+
+    /// A swing whose key merges to a result of 0 (0x007A8991 `JZ 0x007a8a7f`) plays no clip: its time stays 0 and flag 0
+    /// clear, so the run answers 1 at once (0x007A8BB0, `RemainingMs` 0) and the attack ends in success, with no lunge.
+    #[test]
+    fn swing_0x007a87c0_a_result_of_zero_plays_nothing_and_ends_at_once() {
+        let mut world = World::default();
+        let (attacker, _, state) = attacking(&mut world, 0);
+        let mut host = Recorded { now: 1.0, ..host() };
+        let mut f = Functions::new(&mut world);
+        assert!(state.swing(&mut f, &mut host, attacker, Swing::default()).is_none());
+        assert!(host.played.is_empty(), "{:?}", host.played);
+        assert!(host.lunges.is_empty());
+        assert!(!f.world.get(attacker).unwrap().creature.lunging);
+        assert!(host.lines.last().unwrap().ends_with(&format!(": {SUCCESSFUL}")));
+    }
+
     /// A hit asks no evade (`PlayMissEvadeReaction` 0x006AAE20 is reached for a miss's record alone).
     #[test]
     fn a_swing_that_hits_asks_no_evade() {

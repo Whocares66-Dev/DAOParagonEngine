@@ -5195,8 +5195,8 @@ mod tests {
         assert!(pending_ran(&world, attacker));
     }
 
-    /// The swing asks the same `ForScript_IsDead` (0x007A8892, `JNZ 0x007a8bf8`): a placeable with no health left is -7 to it
-    /// too.
+    /// The swing asks the same `ForScript_IsDead` (0x007A8892, `JNZ 0x007a8bf8`) of any object: a placeable with no health
+    /// left is -7 to it, as are a dead creature and a target that is no object (0x007A888A); none of them runs the scripts.
     #[test]
     fn swing_0x007a87c0_a_placeable_with_no_health_is_minus_seven() {
         let (mut world, mut scripts, attacker, target) = turn_scene(Vec3::new(2.0, 0.0, 0.0), command_result(1));
@@ -5207,6 +5207,132 @@ mod tests {
             pending(&mut world, &mut scripts, attacker, placeable),
             Err(TARGET_DESTROYED)
         );
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, OBJECT_INVALID),
+            Err(TARGET_DESTROYED)
+        );
+        crate::test_support::set_health(&mut world, target, 0.0);
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+        assert!(!pending_ran(&world, attacker));
+    }
+
+    /// `Swing` 0x007A880B and 0x007A8820 (`JZ 0x007a8965`, -1), on every run: an attacker that is no creature, no object or a
+    /// dead creature fails -1, not the shot's -3.
+    #[test]
+    fn swing_0x007a87c0_an_attacker_not_a_creature_or_dead_is_minus_one() {
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        let area = world.get(attacker).unwrap().area;
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        world.get_mut(chest).unwrap().state.insert("health", 5);
+        assert_eq!(swing_run_failure(&Functions::new(&mut world), chest), Some(FAILED));
+        assert_eq!(
+            swing_run_failure(&Functions::new(&mut world), OBJECT_INVALID),
+            Some(FAILED)
+        );
+        assert_eq!(swing_run_failure(&Functions::new(&mut world), attacker), None);
+        assert_eq!(pending(&mut world, &mut scripts, chest, target), Err(FAILED));
+        world.set_dead_for_test(attacker, true);
+        assert_eq!(swing_run_failure(&Functions::new(&mut world), attacker), Some(FAILED));
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
+    }
+
+    /// 0x007A8830 (`TEST AL, 0x4`, -8): a living attacker with bit 4 of its effects' flags fails -8, before its target is looked
+    /// at (a target gone is still -8).
+    #[test]
+    fn swing_0x007a87c0_a_disabled_attacker_is_minus_eight_before_its_target() {
+        let (mut world, mut scripts, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().effects.push(EffectData {
+            flags: FLAG_SWING_DISABLED,
+            ..EffectData::default()
+        });
+        assert_eq!(
+            swing_run_failure(&Functions::new(&mut world), attacker),
+            Some(crate::combat::ability::DISABLED)
+        );
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, OBJECT_INVALID),
+            Err(crate::combat::ability::DISABLED)
+        );
+    }
+
+    /// 0x007A88A9 (`InStrikingReach` false, `JZ 0x007a8965`): a target out of striking reach fails -1 before the scripts run, so
+    /// its records stay as they were.
+    #[test]
+    fn swing_0x007a87c0_out_of_striking_reach_is_minus_one_without_the_scripts() {
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().position = Vec3::new(30.0, 0.0, 0.0);
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
+        assert_eq!(world.get(attacker).unwrap().creature.attack.hands[0].result, 0);
+    }
+
+    /// 0x007A88E9 `FABS`, 0x007A88F3 `FCOMP` with 60, 0x007A88FE `TEST AH, 0x41; JZ`: an elevation of the target's position over
+    /// 60 degrees, above or below, fails -1; under it the swing goes on.
+    #[test]
+    fn swing_0x007a87c0_more_than_sixty_degrees_of_elevation_is_minus_one() {
+        let height = |degrees: f32| 2.0 * degrees.to_radians().tan();
+        for (z, ok) in [
+            (height(59.0), true),
+            (height(61.0), false),
+            (-height(61.0), false),
+            (-height(59.0), true),
+        ] {
+            let (mut world, mut scripts, attacker, target) = fight(1, 0);
+            world.get_mut(target).unwrap().position = Vec3::new(2.0, 0.0, z);
+            let got = pending(&mut world, &mut scripts, attacker, target);
+            assert_eq!(got.is_ok(), ok, "z {z}: {got:?}");
+            if !ok {
+                assert_eq!(got, Err(FAILED));
+            }
+        }
+    }
+
+    /// 0x007A8B31 `Vector3::Magnitude` of the attacker's place less its ring place, all three axes: an attacker straight under
+    /// its place, a metre below it, is off it and lunges.
+    #[test]
+    fn swing_0x007a87c0_the_lunges_least_distance_is_in_three_dimensions() {
+        let raised = |_: Vec2| Some(1.0);
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(attacker).unwrap().position = Vec3::new(-1.9, 0.0, 0.0);
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
+        let mut f = crate::world::game::human_spaces(&mut world);
+        let spot = swing_lunge(&mut f, attacker, target, &raised)
+            .unwrap()
+            .expect("a lunge");
+        assert!((spot.z - 1.0).abs() < 1e-6, "the place stands on the cell: {spot:?}");
+        let under = Vec3::new(spot.x, spot.y, 0.0);
+        world.get_mut(attacker).unwrap().position = under;
+        world.get_mut(attacker).unwrap().creature.lunging = false;
+        let f = crate::world::game::human_spaces(&mut world);
+        let way = crate::combat::melee_ring::striking_point(&f, target, under) - spot;
+        world.get_mut(attacker).unwrap().orientation = Vec3::new(way.x, way.y, 0.0).normalized();
+        let mut f = crate::world::game::human_spaces(&mut world);
+        assert!(swing_lunge(&mut f, attacker, target, &raised).unwrap().is_some());
+    }
+
+    /// 0x007A8B8E `FCOMP double [0x00af7068]` (30), 0x007A8B99 `TEST AH, 0x5; JP`: the lunge starts with the facing 29 degrees
+    /// off the way from the place to the strike point, and not at 31.
+    #[test]
+    fn swing_0x007a87c0_the_lunge_needs_the_facing_within_thirty_degrees() {
+        let open = |_: Vec2| Some(0.0);
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let here = Vec3::new(-1.9, 0.0, 0.0);
+        world.get_mut(attacker).unwrap().position = here;
+        world.get_mut(attacker).unwrap().set_facing(-90.0);
+        let mut f = crate::world::game::human_spaces(&mut world);
+        let spot = swing_lunge(&mut f, attacker, target, &open).unwrap().expect("a lunge");
+        let way = crate::combat::melee_ring::striking_point(&f, target, here) - spot;
+        let bearing = way.to_angle();
+        for (off, lunges) in [(29.0, true), (-29.0, true), (31.0, false), (-31.0, false)] {
+            world.get_mut(attacker).unwrap().creature.lunging = false;
+            world.get_mut(attacker).unwrap().set_facing(bearing + off);
+            let mut f = crate::world::game::human_spaces(&mut world);
+            let got = swing_lunge(&mut f, attacker, target, &open).unwrap();
+            assert_eq!(got.is_some(), lunges, "{off} degrees off");
+        }
+        assert_eq!(LUNGE_CONE, 30.0);
     }
 
     /// 0x007A6554 `JNZ 0x007a663a`: a forced result runs no COMMAND_PENDING, so the command result is never asked
