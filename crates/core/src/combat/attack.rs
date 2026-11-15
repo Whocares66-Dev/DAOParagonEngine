@@ -1412,6 +1412,18 @@ pub fn line_of_sight_passes(placeable_shape: bool, owner: Option<(u32, bool)>, i
     placeable_shape && owner.is_some_and(|(id, blocks)| id == ignore || !blocks)
 }
 
+/// How near the unraised end a blocking hit lets the sight through anyway (the double 0.1 at 0x00AE7D70, `FCOMP` at
+/// 0x0067C6CC), metres.
+pub const RAISED_END_REACH: f64 = 0.1;
+
+/// `CCArea::LineOfSightRaised` (0x0067C610): the sight `CCArea::LineOfSight` (0x0067C3F0) answers along the raised ray
+/// (`passes`), or seen anyway where the point that ray hit (`hit`) is strictly within [`RAISED_END_REACH`] of `end`, the
+/// unraised end (the distance stored as a float at 0x0067C6C4 and compared with the double; a NaN is not within, the `JP`
+/// at 0x0067C6D7). The result is the two ORed (0x0067C6DE, 0x0067C6EB).
+pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
+    f64::from(hit.distance(end)) < RAISED_END_REACH || passes
+}
+
 /// [`sight_ray`] from `attacker` to `target` with no start given, the shift its own; none where either is gone or the attacker
 /// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
 pub fn attack_sight_ray(f: &Functions<'_>, attacker: u32, target: u32) -> Option<SightRay> {
@@ -6784,6 +6796,91 @@ mod sight_tests {
         let ray = point_sight_ray(&w, a, point).unwrap();
         assert_eq!(ray.end, point);
         assert_ne!(ray.end, ray.to);
+    }
+
+    /// `CCArea::LineOfSightRaised` (0x0067C610): only z is raised (the FADDs at 0x0067C64E and 0x0067C67D on from[2] and
+    /// to[2]); x and y go to `CCArea::LineOfSight` as given, and the unraised point is kept for the near-end test.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_raises_z_alone_at_each_end() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::new(3.0, -4.0, 2.0));
+        let point = Vec3::new(-7.0, 9.0, 1.0);
+        let ray = point_sight_ray(&w, a, point).unwrap();
+        assert_eq!((ray.from.x, ray.from.y), (3.0, -4.0));
+        assert_eq!((ray.to.x, ray.to.y), (-7.0, 9.0));
+        assert_eq!(ray.from.z, 2.0 + crate::EYE_HEIGHT);
+        assert_eq!(ray.to.z, 1.0 + crate::EYE_HEIGHT);
+        assert_eq!(ray.end, point);
+    }
+
+    /// 0x0067C6DE / 0x0067C6EB: the line of sight's own answer is ORed in, so a sight that passes is seen wherever its hit
+    /// lies, near the end or far from it.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_is_seen_where_the_line_of_sight_passes() {
+        let end = Vec3::new(1.0, 2.0, 3.0);
+        assert!(line_of_sight_raised(true, end, end));
+        assert!(line_of_sight_raised(true, Vec3::new(50.0, -20.0, 7.0), end));
+        assert!(line_of_sight_raised(true, Vec3::ZERO, end));
+    }
+
+    /// 0x0067C6CC-0x0067C6D9: a blocking hit strictly within `RAISED_END_REACH` of the unraised end lets the sight through.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_lets_a_hit_just_short_of_the_end_through() {
+        let end = Vec3::new(1.0, 2.0, 3.0);
+        assert!(line_of_sight_raised(false, end, end));
+        assert!(line_of_sight_raised(false, Vec3::new(1.05, 2.0, 3.0), end));
+        assert!(line_of_sight_raised(false, Vec3::new(1.0, 2.0, 2.91), end));
+        assert!(
+            line_of_sight_raised(false, Vec3::new(1.05, 2.05, 3.05), end),
+            "√0.0075 ≈ 0.087"
+        );
+    }
+
+    /// The `JP` to 0x0067C6E8 for equal or greater: a blocking hit at `RAISED_END_REACH` or farther from the end blocks.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_blocks_a_hit_at_or_past_the_reach() {
+        let reach = RAISED_END_REACH as f32;
+        let end = Vec3::ZERO;
+        assert!(
+            !line_of_sight_raised(false, Vec3::new(reach, 0.0, 0.0), end),
+            "exactly the reach"
+        );
+        assert!(!line_of_sight_raised(false, Vec3::new(0.0, 0.2, 0.0), end));
+        assert!(
+            !line_of_sight_raised(false, Vec3::new(0.06, 0.06, 0.06), end),
+            "√0.0108 ≈ 0.104"
+        );
+        assert!(!line_of_sight_raised(false, Vec3::new(10.0, 0.0, 0.0), end));
+    }
+
+    /// The SUBPS at 0x0067C691 is of the unraised `to` and the length takes all three axes: a hit at the raised end,
+    /// `EYE_HEIGHT` above the point, is far from it and blocks; a hit 0.15 off in x alone blocks too.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_measures_in_three_axes_from_the_unraised_end() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let ray = point_sight_ray(&w, a, Vec3::new(4.0, 0.0, 0.0)).unwrap();
+        assert!(!line_of_sight_raised(false, ray.to, ray.end));
+        assert!(line_of_sight_raised(false, ray.end, ray.end));
+        assert!(!line_of_sight_raised(
+            false,
+            ray.end + Vec3::new(0.15, 0.0, 0.0),
+            ray.end
+        ));
+        assert!(!line_of_sight_raised(
+            false,
+            ray.end + Vec3::new(0.0, 0.0, 0.15),
+            ray.end
+        ));
+    }
+
+    /// The unordered compare of a NaN sets C0, C2 and C3 and the `JP` at 0x0067C6D7 is taken: a NaN distance is not within
+    /// reach, and the line of sight's own answer stands.
+    #[test]
+    fn line_of_sight_raised_0x0067c610_takes_a_nan_distance_as_out_of_reach() {
+        let nan = Vec3::new(f32::NAN, 0.0, 0.0);
+        assert!(!line_of_sight_raised(false, nan, Vec3::ZERO));
+        assert!(line_of_sight_raised(true, nan, Vec3::ZERO));
     }
 
     /// `CCPlaceable::BlocksSight` (0x0067A670): a door, BaseType 1, blocks sight (0x0067A676).

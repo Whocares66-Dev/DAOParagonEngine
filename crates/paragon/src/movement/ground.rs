@@ -952,23 +952,19 @@ impl Ground {
     /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask `paragon_core::SightRay`'s): the closest hit under `mask` (0x24 at
     /// a creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a placeable
     /// that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1 m of `end` (the
-    /// target's unraised point). Clear with no hit.
+    /// target's unraised point, [`paragon_core::line_of_sight_raised`]). Clear with no hit.
     pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
         let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
         };
-        let off = hit
-            .point
-            .iter()
-            .zip(end)
-            .map(|(p, e)| (p - e) * (p - e))
-            .sum::<f32>()
-            .sqrt();
-        // `CCArea::LineOfSightRaised` 0x0067C610: a hit within 0.1 of the unraised end is let through.
-        if off < 0.1 {
-            return true;
-        }
-        paragon_core::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), ignore)
+        let passes = paragon_core::line_of_sight_passes(hit.bits0 & 0x4 != 0, self.owner_of(&hit), ignore);
+        let [x, y, z] = hit.point;
+        let [ex, ey, ez] = end;
+        paragon_core::line_of_sight_raised(
+            passes,
+            paragon_core::math::Vec3::new(x, y, z),
+            paragon_core::math::Vec3::new(ex, ey, ez),
+        )
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
