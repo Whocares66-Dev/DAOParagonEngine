@@ -2561,6 +2561,130 @@ mod tests {
         assert_eq!(world.get(id).unwrap().inventory, vec![500, 501]);
     }
 
+    /// 0x0074FE50: a record loaded sets the first-entry flag (+0x6D0) to 1, so the placeable's entry into its area sends no
+    /// SPAWN (the area's loader marks it, `World::mark_spawned`); with no record (0x0074FE3B, the flag 0 at 0x007500BF) the
+    /// first entry sends one.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_loaded_placeable_sends_no_spawn_and_a_fresh_one_does() {
+        let (mut world, id) = placeable_loaded(SavedPlaceable::default());
+        world.mark_spawned(id);
+        let queued = world.queue_len();
+        world.add_to_area(id);
+        assert_eq!(world.queue_len(), queued, "loaded: no SPAWN");
+        let (mut world, fresh) = placeable_in_world();
+        world.get_mut(fresh).unwrap().disabled_events.clear();
+        let queued = world.queue_len();
+        world.add_to_area(fresh);
+        assert_eq!(world.queue_len(), queued + 1, "no record: its SPAWN");
+    }
+
+    /// SetMaxHealth (slot 0x12C, 0x00750F70) leaves the current health, and SetCurrentHealth (0x0074E8E0) stores the saved one
+    /// with no clamp: a saved health above the saved maximum is kept.
+    #[test]
+    fn load_from_struct_0x0074fe30_the_saved_health_is_not_clamped_to_the_maximum() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            health: 30.0,
+            max_health: 10.0,
+            useable: true,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, "health"), Some(30));
+        assert_eq!(state_of(&world, id, "max_health"), Some(10));
+    }
+
+    /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has no walk patch and its shapes
+    /// take Items alone; a type that stays keeps both; a saved health above 0 keeps both for either type.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_patch_or_collision() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            health: 0.0,
+            useable: true,
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert_eq!(paragon_core::doors::walk_patch_stamp(o, || true), None);
+        assert_eq!(
+            paragon_core::placeable_shapes(o, false, false, || true),
+            paragon_core::Shapes::Dead
+        );
+        assert!(paragon_core::doors::walk_patch_stamp(o, || false).is_some());
+        assert_eq!(
+            paragon_core::placeable_shapes(o, false, false, || false),
+            paragon_core::Shapes::Own
+        );
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            health: 5.0,
+            useable: true,
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert!(paragon_core::doors::walk_patch_stamp(o, || true).is_some());
+        assert_eq!(
+            paragon_core::placeable_shapes(o, false, false, || true),
+            paragon_core::Shapes::Own
+        );
+    }
+
+    /// HasField at 0x0074FFB1: with no corpse appearance in the record (0x3F81), the one the placeable had stays.
+    #[test]
+    fn load_from_struct_0x0074fe30_no_saved_lootable_appearance_keeps_the_one_it_had() {
+        let (mut world, id) = placeable_in_world();
+        world
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(paragon_core::doors::BODY_BAG_APPEARANCE, 4);
+        let saved = SavedPlaceable {
+            active: true,
+            lootable_appearance: None,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, paragon_core::doors::BODY_BAG_APPEARANCE), Some(4));
+    }
+
+    /// 0x0074FF3C: with no lootable object in the record, the corpse link the placeable had stays.
+    #[test]
+    fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
+        let (mut world, id) = placeable_in_world();
+        world.get_mut(id).unwrap().state.insert("body_bag_of", 9);
+        let saved = SavedPlaceable {
+            active: true,
+            lootable_object: None,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, "body_bag_of"), Some(9));
+    }
+
+    /// 0x0075003B stores the byte as +0x5EC with no `ForScript_SetTrapDetected` (0x0074FBD0): a trap saved undetected is
+    /// undetected after the load though the template's was detected.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
+        let (mut world, id) = placeable_in_world();
+        world.get_mut(id).unwrap().state.insert("trap_detected", 1);
+        let saved = SavedPlaceable {
+            active: true,
+            trap_detected: false,
+            ..Default::default()
+        };
+        apply_placeable(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(state_of(&world, id, "trap_detected"), Some(0));
+    }
+
+    /// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden and
+    /// still usable.
+    #[test]
+    fn load_from_struct_0x0074fe30_a_usable_body_bag_stays_usable() {
+        let (world, id) = placeable_loaded(SavedPlaceable {
+            body_bag: true,
+            useable: true,
+            ..Default::default()
+        });
+        assert_eq!(state_of(&world, id, paragon_core::IS_BODY_BAG), Some(1));
+        assert_eq!(state_of(&world, id, "interactive"), Some(1));
+    }
+
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
     fn creature_in_area() -> (World, u32, u32) {
         let mut world = World::default();
