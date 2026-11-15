@@ -456,11 +456,12 @@ impl Ground {
             let result = c.move_controller(movement, &others).and_then(|first| {
                 // The game's outer wrapper retries from the start without stepping after an overhead hit
                 // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
-                if first.flags & 2 != 0 {
-                    movement.step_offset = 0.0;
-                    c.move_controller(movement, &others)
-                } else {
-                    Ok(first)
+                match controller::retry_step_offset(controller::Flags::from_bits(first.flags)) {
+                    Some(step_offset) => {
+                        movement.step_offset = step_offset;
+                        c.move_controller(movement, &others)
+                    }
+                    None => Ok(first),
                 }
             });
             result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
@@ -472,11 +473,7 @@ impl Ground {
                 flags: controller::Flags::default(),
             },
             |m| {
-                let flags = controller::Flags {
-                    sides: m.flags & 1 != 0,
-                    up: m.flags & 2 != 0,
-                    down: m.flags & 4 != 0,
-                };
+                let flags = controller::Flags::from_bits(m.flags);
                 controller::Stepped {
                     feet: Vec3::new(m.centre[0], m.centre[1], m.centre[2] - capsule.above).core(),
                     grounded: flags.down,
