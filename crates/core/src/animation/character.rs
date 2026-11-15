@@ -556,6 +556,28 @@ mod tests {
         assert_eq!(one, vec![[0.0, 0.0, 0.0, 103.0]]);
     }
 
+    /// ApplySkinTintToParts (0x007494D0) copies the one skin block into every part's block in turn (0x00749510 to
+    /// 0x0074955E, TintBlock::CopySkinColor 0x007488F0): every part ends up with the same skin values while keeping its
+    /// own colours, and what one part held never reaches another.
+    #[test]
+    fn apply_skin_tint_to_parts_gives_every_part_the_same_skin_over_its_own_colours() {
+        let (_, block) = skin_case();
+        let mut parts: Vec<[[f32; 4]; 10]> = (0..3)
+            .map(|p| std::array::from_fn(|i| [(10 * p + i) as f32; 4]))
+            .collect();
+        let before = parts.clone();
+        for part in &mut parts {
+            copy_tint_block_to_tint_mask_colors(part, block);
+        }
+        for (part, own) in parts.iter().zip(&before) {
+            assert_eq!(part[0], [own[0][0], own[0][1], own[0][2], block[0][3]]);
+            assert_eq!(part[1], [own[1][0], own[1][1], own[1][2], block[1][3]]);
+            assert_eq!(part[2..8], own[2..8]);
+            assert_eq!(part[8], block[2]);
+            assert_eq!(part[9], block[3]);
+        }
+    }
+
     /// 0x006AB2AB: a part without the array, or with it empty, is left as it is.
     #[test]
     fn copy_tint_block_leaves_an_empty_array_empty() {
