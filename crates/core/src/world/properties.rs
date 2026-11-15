@@ -1382,6 +1382,61 @@ mod tests {
         assert_eq!(property_total(&w, c, ATTRIBUTE), 1000.0);
     }
 
+    /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
+    const PLAIN_ATTRIBUTE: i32 = 3;
+
+    /// A creature of [`set_current_world`] with [`PLAIN_ATTRIBUTE`]'s base at 10.
+    fn attribute_at_10() -> (World, u32) {
+        let (mut w, _, _) = set_current_world();
+        let c = creature(&mut w);
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, BASE, 10.0);
+        (w, c)
+    }
+
+    /// `CreaturePropertyAttribute::SetModifier` 0x00795A44 (`FSTP [ECX+0x54]`): the value replaces the modifier held, it is
+    /// not added to it.
+    #[test]
+    fn set_modifier_0x00795a40_replaces_the_modifier() {
+        let (mut w, c) = attribute_at_10();
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5.0);
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 3.0);
+        assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), 3.0);
+        assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 13.0);
+    }
+
+    /// `CreaturePropertyAttribute::SetModifier` 0x00795A40-0x00795A44: no compare between the load and the store: a modifier
+    /// past Max or below Min is kept as given and read back unchanged.
+    #[test]
+    fn set_modifier_0x00795a40_stores_the_value_unclamped() {
+        let (mut w, c) = attribute_at_10();
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5000.0);
+        assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), 5000.0);
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -500.0);
+        assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), -500.0);
+    }
+
+    /// `CreaturePropertyAttribute::SetModifier` writes +0x54 alone: the base stays, and the total (`GetTotal` 0x0079C760, base
+    /// plus modifier) follows the new modifier.
+    #[test]
+    fn set_modifier_0x00795a40_leaves_the_base_and_moves_the_total() {
+        let (mut w, c) = attribute_at_10();
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, 5.0);
+        assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, BASE), 10.0);
+        assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 15.0);
+    }
+
+    /// `CreaturePropertyAttribute::SetModifier`: a negative modifier is stored as given and lowers the total, which reads
+    /// within the property's Min (0).
+    #[test]
+    fn set_modifier_0x00795a40_a_negative_modifier_lowers_the_total_to_no_less_than_min() {
+        let (mut w, c) = attribute_at_10();
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -4.0);
+        assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 6.0);
+        Functions::new(&mut w).set_property(c, PLAIN_ATTRIBUTE, MODIFIER, -30.0);
+        assert_eq!(property(&w, c, PLAIN_ATTRIBUTE, MODIFIER), -30.0);
+        assert_eq!(property_total(&w, c, PLAIN_ATTRIBUTE), 0.0);
+    }
+
     /// `CreatureProperties::SetModifier` (0x0071A620) into `CreaturePropertyDepletable::SetModifier` (0x0079C890): the modifier
     /// stored, then the current set again through slot +0x2C, so a modifier lowered under the current clamps it to the total.
     #[test]
