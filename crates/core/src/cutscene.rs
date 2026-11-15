@@ -22,6 +22,7 @@ pub mod step;
 // 0x007d09c0 EC::Cutscene::Actor::HasHeadtrackingAction
 // 0x007d0a50 EC::Cutscene::Actor::HasRealignContAt
 // 0x007d2170 Stage::GetBounds
+// 0x007d2760 EC::Cutscene::Curve::SlopeAt
 // 0x007d2ca0 CutscenePlayer::GetStageBounds
 // 0x007d7180 EC::Cutscene::Actor::CollectDependencies
 // 0x007d7210 EC::Cutscene::Actor::ActionLinkToActor::CollectDependencies
@@ -691,22 +692,36 @@ pub struct Vertex {
     pub control2: [f32; 2],
 }
 
-/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time clamped to the curve's span; the
-/// segment the first whose end is not before it; 0 where the segment is no longer than 1e-6 s or its transition is a step (2)
-/// or unknown. Linear: the rise over the span. Bezier: dV/ds of the segment's value curve at the s where its time curve
-/// reaches the time (`Bezier::DerivativeAt`, bisection 0x007CCDF0), divided by the span, not by dT/ds (so true only for evenly
-/// spaced controls).
+/// A segment no longer than this has no slope (`Curve::SlopeAt`, the float at 0x00B23128 compared at 0x007D2851).
+pub const SLOPE_MIN_SPAN: f32 = 1e-6;
+/// `Bezier::SolveParameter` (0x007CCDF0) stops once its time curve is this near the time (the float at 0x00B23124, 0x007CCEA8).
+pub const SOLVE_PARAMETER_TOLERANCE: f32 = 1e-5;
+/// `Bezier::SolveParameter` (0x007CCDF0) halves its interval at most this many times (`CMP DL, 0x14` at 0x007CCED0).
+pub const SOLVE_PARAMETER_STEPS: u32 = 20;
+
+/// A curve's slope at a time (`Curve::SlopeAt` 0x007D2760): 0 under two vertices; the time put at the first vertex's where
+/// it is not past it, else at the last's where it is not before it (0x007D2783 to 0x007D27EA); the segment that of the
+/// first vertex after the first whose time is not before it, the first segment where none is (0x007D27F3 to 0x007D282B);
+/// 0 where the segment is no longer than `SLOPE_MIN_SPAN` or its transition (field 0x1504) is a step (2) or unknown.
+/// Linear (1): the rise over the span. Bezier (0): dV/ds of the segment's value curve at the s where its time curve
+/// reaches the time (`Bezier::DerivativeAt` 0x007CCF90, bisection 0x007CCDF0), divided by the span, not by dT/ds (so true
+/// only for evenly spaced controls).
 pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
     if v.len() < 2 {
         return 0.0;
     }
-    let t = time.clamp(v[0].time, v[v.len() - 1].time);
-    let Some(k) = (0..v.len() - 1).find(|&k| v[k + 1].time >= t) else {
-        return 0.0;
+    let (first, last) = (v[0].time, v[v.len() - 1].time);
+    let t = if first >= time {
+        first
+    } else if last <= time {
+        last
+    } else {
+        time
     };
+    let k = (1..v.len()).find(|&k| t <= v[k].time).map_or(0, |k| k - 1);
     let (a, b) = (&v[k], &v[k + 1]);
     let span = b.time - a.time;
-    if span <= 1e-6 {
+    if span <= SLOPE_MIN_SPAN {
         return 0.0;
     }
     match a.transition {
@@ -719,19 +734,20 @@ pub fn slope_at(v: &[Vertex], time: f32) -> f32 {
                     + 3.0 * u * s * s * a.control2[0]
                     + s * s * s * b.time
             };
-            // 0x007CCDF0: bisection on [0, 1], at most 20 steps, until |x(s) - t| <= 1e-5.
+            // 0x007CCDF0: bisection on [0, 1] until |x(s) - t| is within the tolerance; the upper end moves only where x(s)
+            // is past the time (0x007CCEB5 to 0x007CCEC4), the lower one otherwise.
             let (mut lo, mut hi) = (0.0f32, 1.0f32);
             let mut s = 0.5;
-            for _ in 0..20 {
-                s = 0.5 * (lo + hi);
+            for _ in 0..SOLVE_PARAMETER_STEPS {
+                s = (hi - lo) * 0.5 + lo;
                 let off = x(s) - t;
-                if off.abs() <= 1e-5 {
+                if off.abs() <= SOLVE_PARAMETER_TOLERANCE {
                     break;
                 }
-                if off < 0.0 {
-                    lo = s;
-                } else {
+                if off > 0.0 {
                     hi = s;
+                } else {
+                    lo = s;
                 }
             }
             let dv = a.value * (-3.0 + 6.0 * s - 3.0 * s * s)
@@ -1526,29 +1542,126 @@ mod tests {
         assert!(!wants_substeps(true, false), "0x007CD329");
     }
 
-    /// A linear curve's slope is its rise over its span, a step's is zero, and a curve is flat outside its span's ends.
-    #[test]
-    fn a_curves_slope_follows_its_segments() {
-        let v = |time, value, transition| Vertex {
+    fn slope_vertex(time: f32, value: f32, transition: u8) -> Vertex {
+        Vertex {
             time,
             value,
             transition,
             ..Vertex::default()
-        };
-        let linear = [v(0.0, 0.0, 1), v(2.0, 4.0, 1), v(3.0, 4.0, 2), v(4.0, 9.0, 1)];
-        assert_eq!(slope_at(&linear, 1.0), 2.0);
-        assert_eq!(slope_at(&linear, 2.5), 0.0);
-        assert_eq!(slope_at(&linear[..1], 1.0), 0.0);
-        // A bezier with controls at thirds is a line: its slope is the line's.
-        let line = [
+        }
+    }
+
+    /// A Bezier segment from (times[0], values[0]) to (times[3], values[3]), its controls the middle two of each.
+    fn slope_bezier(times: [f32; 4], values: [f32; 4]) -> [Vertex; 2] {
+        [
             Vertex {
-                control1: [1.0, 1.0],
-                control2: [2.0, 2.0],
-                ..v(0.0, 0.0, 0)
+                control1: [times[1], values[1]],
+                control2: [times[2], values[2]],
+                ..slope_vertex(times[0], values[0], 0)
             },
-            v(3.0, 3.0, 1),
+            slope_vertex(times[3], values[3], 1),
+        ]
+    }
+
+    #[test]
+    fn slope_at_is_zero_under_two_vertices() {
+        assert_eq!(slope_at(&[], 1.0), 0.0);
+        assert_eq!(slope_at(&[slope_vertex(0.0, 5.0, 1)], 0.0), 0.0);
+    }
+
+    #[test]
+    fn slope_at_takes_a_time_outside_the_span_at_its_end_vertex() {
+        let v = [
+            slope_vertex(1.0, 0.0, 1),
+            slope_vertex(2.0, 2.0, 1),
+            slope_vertex(3.0, 8.0, 1),
         ];
-        assert!((slope_at(&line, 1.5) - 1.0).abs() < 1e-3);
+        // Before the first vertex: the first segment's slope, not 0; after the last: the last segment's.
+        assert_eq!(slope_at(&v, -10.0), 2.0);
+        assert_eq!(slope_at(&v, 1.0), 2.0);
+        assert_eq!(slope_at(&v, 10.0), 6.0);
+        assert_eq!(slope_at(&v, 3.0), 6.0);
+    }
+
+    #[test]
+    fn slope_at_takes_the_segment_ending_at_a_vertex_time() {
+        let v = [
+            slope_vertex(0.0, 0.0, 1),
+            slope_vertex(1.0, 1.0, 1),
+            slope_vertex(2.0, 4.0, 1),
+        ];
+        assert_eq!(slope_at(&v, 0.5), 1.0);
+        // At the middle vertex's own time the segment ending there, not the one starting there.
+        assert_eq!(slope_at(&v, 1.0), 1.0);
+        assert_eq!(slope_at(&v, 1.5), 3.0);
+    }
+
+    #[test]
+    fn slope_at_uses_the_first_segment_where_no_vertex_is_found() {
+        // A NaN time passes both end tests and is not before any vertex: the index stays 0.
+        let v = [
+            slope_vertex(0.0, 0.0, 1),
+            slope_vertex(1.0, 3.0, 1),
+            slope_vertex(2.0, 13.0, 1),
+        ];
+        assert_eq!(slope_at(&v, f32::NAN), 3.0);
+    }
+
+    #[test]
+    fn slope_at_is_zero_for_a_segment_no_longer_than_the_minimum_span() {
+        let short = [slope_vertex(0.0, 0.0, 1), slope_vertex(SLOPE_MIN_SPAN, 1.0, 1)];
+        assert_eq!(slope_at(&short, 0.0), 0.0);
+        let long = [slope_vertex(0.0, 0.0, 1), slope_vertex(2.0 * SLOPE_MIN_SPAN, 1.0, 1)];
+        assert!(slope_at(&long, 0.0) > 0.0);
+        // Times running backwards: the time is put at the first vertex's, the first segment's span is negative.
+        let backwards = [
+            slope_vertex(5.0, 0.0, 1),
+            slope_vertex(1.0, 1.0, 1),
+            slope_vertex(2.0, 2.0, 1),
+        ];
+        assert_eq!(slope_at(&backwards, 0.0), 0.0);
+    }
+
+    #[test]
+    fn slope_at_of_a_linear_segment_is_its_rise_over_its_span() {
+        let v = [slope_vertex(1.0, 2.0, 1), slope_vertex(5.0, 10.0, 1)];
+        for t in [1.0, 2.0, 4.5, 5.0] {
+            assert_eq!(slope_at(&v, t), 2.0, "at {t}");
+        }
+    }
+
+    #[test]
+    fn slope_at_of_a_step_or_unknown_transition_is_zero() {
+        for transition in [2, 3, 255] {
+            let v = [slope_vertex(0.0, 0.0, transition), slope_vertex(1.0, 5.0, 1)];
+            assert_eq!(slope_at(&v, 0.5), 0.0, "transition {transition}");
+        }
+    }
+
+    #[test]
+    fn slope_at_of_a_bezier_is_dv_ds_at_the_solved_parameter_over_the_span() {
+        // Time controls at thirds: x(s) = 3s, so the time 1.5 is s = 0.5; values s³ give dV/ds = 3s² = 0.75, over 3.
+        let cubic = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
+        assert!((slope_at(&cubic, 1.5) - 0.25).abs() < 1e-6);
+        // Time curve s³ (span 1): the time 0.125 is s = 0.5; values at thirds give dV/ds = 1. The slope is that over the
+        // span, 1, not over dT/ds (0.75), which would be 4/3.
+        let eased = slope_bezier([0.0, 0.0, 0.0, 1.0], [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0]);
+        assert!((slope_at(&eased, 0.125) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn slope_at_solves_the_bezier_parameter_by_twenty_halvings_raising_the_lower_end_unless_past() {
+        // A span of 2^20 with time controls at a quarter and three quarters: the end time is never within the tolerance of
+        // a midpoint, every step raises the lower end, and the parameter after the 20 steps is 1 - 2^-20; values s³ give
+        // 3s² over the span.
+        let span = (1u32 << SOLVE_PARAMETER_STEPS) as f32;
+        let v = slope_bezier([0.0, span / 4.0, 3.0 * span / 4.0, span], [0.0, 0.0, 0.0, 1.0]);
+        let s = 1.0 - 1.0 / span;
+        assert_eq!(slope_at(&v, span), 3.0 * s * s / span);
+        // A NaN off the time curve is not past it: it raises the lower end too, to the same parameter.
+        assert_eq!(slope_at(&v, f32::NAN), 3.0 * s * s / span);
+        // Stopping within the tolerance: the midpoint 0.5 is exact at once.
+        assert_eq!(slope_at(&v, span / 2.0), 3.0 * 0.25 / span);
     }
 
     /// `HENCH:<tag>` names the member after the hero by tag; `HENCH...N` the Nth of the party but never the owner.
