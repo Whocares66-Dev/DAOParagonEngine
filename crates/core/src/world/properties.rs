@@ -20,7 +20,8 @@
 //! - CreaturePropertyAttribute::WriteToSave 0x0079CA00 and ReadFromSave 0x0079D200 (the base, field 16301 0x3FAD, after the simple
 //!   property's): `restore_property`, the reader being DAOLib's.
 //! - CreatureProperties::Load 0x00795E30, WriteToSave 0x00797000, WriteToSaveList 0x00796CD0 and the properties' ReadFromSave
-//!   0x0079D1E0-0x0079D230, WriteToSave 0x0079C9E0-0x0079CA80: `restore_property`, `restore_regeneration`.
+//!   0x0079D1E0-0x0079D230, WriteToSave 0x0079C9E0-0x0079CA80: `restore_property`, `restore_regeneration`; the write's
+//!   choice of properties, `write_to_save_list`, by their IsModified 0x0079C3F0-0x0079C510 (`is_modified`).
 //! - CreaturePropertySimple::GetBase 0x00795A10, SetBase 0x0079C6B0, GetTotal 0x0079C6D0; CreaturePropertyAttribute::
 //!   GetModifier 0x00795A20, AddModifier 0x00795A30, SetModifier 0x00795A40, GetTotal 0x0079C760; CreatureProperty::GetCurrent
 //!   0x00795940, SetLimits 0x0079C370, SetLimitsFromRow 0x0079C390 (the row's Max and Min): `get`, `Row`, `row`.
@@ -259,31 +260,130 @@ pub fn is_own_property(property: i32) -> bool {
     property < HEROIC_FIRST
 }
 
-/// The ids of a creature's own properties as a save lists them (the list 0x3FDE): each it holds once, in order of id.
-pub fn saved_own_properties(o: &Object) -> Vec<i32> {
-    let mut properties: Vec<i32> = o
-        .properties
+/// The three property vectors `CreatureProperties::WriteToSave` (0x00797000) hands `WriteToSaveList`, each with its list
+/// of the save: the creature's own (list 0x3FDE), its heroic one (+0x10, list 0x3FDF) and, for the hero alone, the
+/// party-wide `s_partyProperties` (0x00C3896C, list 0x3FE0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveList {
+    Own,
+    Heroic,
+    Party,
+}
+
+impl SaveList {
+    /// The ids of the vector's properties: its first is the id of its index 0.
+    fn ids(self) -> std::ops::Range<i32> {
+        match self {
+            SaveList::Own => 0..HEROIC_FIRST,
+            SaveList::Heroic => HEROIC_FIRST..PARTY_FIRST,
+            SaveList::Party => PARTY_FIRST..i32::MAX,
+        }
+    }
+
+    /// Whether the vector holds a property for the id (the null slot `WriteToSaveList` passes over, 0x00796D82): the test
+    /// the list's load makes ([`loads_own_property`], [`restore_heroic_property`], [`restore_party_property`]).
+    fn holds(self, world: &World, property: i32) -> bool {
+        let Some(rows) = world.property_rows.as_ref() else {
+            return true;
+        };
+        match self {
+            SaveList::Own | SaveList::Heroic => !holds_no_property(rows, property),
+            SaveList::Party => !world.party_rows_loaded || rows.contains_key(&property),
+        }
+    }
+
+    /// Whether the vector's properties have had `CreatureProperties::ClearAllModified` (0x00795DA0) run over them. It
+    /// walks the own vector only, from `CCCreatureStats::LoadFromTemplate` (0x0071F520, the CALL at 0x0071F547 under its
+    /// flags' bit 1, which every template load sets: `CCCreature::LoadTemplate` 0x006A27B0 passes 1 or 9 at 0x006A286B)
+    /// right after the reset to the defaults (0x0071F539). The heroic and the party-wide properties are made by `Create`
+    /// (0x00796230) and never cleared.
+    fn cleared(self) -> bool {
+        self == SaveList::Own
+    }
+}
+
+/// A property's `IsModified` (vtable slot 0x40, the CALL at 0x00796E6C): whether a field differs from the copy its
+/// `ClearModified` (slot 0x4C) last took of it. By class, each asking its base class first:
+/// - `CreatureProperty::IsModified` 0x0079C3F0 (a derived property's whole test): the Min (+0x2C against +0x30) and the
+///   Max (+0x34 against +0x38).
+/// - `CreaturePropertySimple::IsModified` 0x0079C430: then the base (+0x4C against +0x50).
+/// - `CreaturePropertyAttribute::IsModified` 0x0079C460: then the modifier (+0x54 against +0x58).
+/// - `CreaturePropertyDepletable::IsModified` 0x0079C510: then the current (+0x5C against +0x60) and the two regeneration
+///   properties (+0x64 against +0x68, +0x6C against +0x70).
+///
+/// The copies of a `cleared` property are the template load's: the row's limits and regeneration properties, the base and
+/// a depletable's current at the default (`ResetToDefaults` 0x00795C10) and no modifier. One never cleared still has
+/// its constructor's zeros (`CreaturePropertySimple` 0x0079C660 stores FLDZ in +0x30, +0x38 and +0x50; `SetLimits`
+/// 0x0079C370 writes the limits +0x2C and +0x34 alone), so limits that are not both 0 make it modified whatever it holds.
+/// A value nothing stored is the copy's.
+fn is_modified(r: &Row, stored: impl Fn(i32) -> Option<f32>, cleared: bool) -> bool {
+    let (min, max, base, regen, regen_combat) = if cleared {
+        (r.min, r.max, default(r), r.regen, r.regen_combat)
+    } else {
+        (0.0, 0.0, 0.0, 0, 0)
+    };
+    let differs = |kind, copy: f32| stored(kind).is_some_and(|value| value != copy);
+    let limits = r.min != min || r.max != max;
+    let simple = || limits || differs(BASE, base);
+    let attribute = || simple() || differs(MODIFIER, 0.0);
+    match r.kind {
+        Kind::Derived => limits,
+        Kind::Simple => simple(),
+        Kind::Attribute => attribute(),
+        Kind::Depletable => {
+            attribute()
+                || differs(CURRENT, base)
+                || differs(REGEN, regen as f32)
+                || differs(REGEN_COMBAT, regen_combat as f32)
+        }
+    }
+}
+
+/// `CreatureProperties::WriteToSaveList` (0x00796CD0): the properties of one vector that a save's list gets an element
+/// for, by id in the vector's order. The list comes empty (a save's record is built anew), so each property the vector
+/// holds is kept only where its `IsModified` says so ([`is_modified`], `TEST AL, AL` at 0x00796E6E); the kept ones are
+/// then added at the list's end in index order (`ResizeList` 0x00796EDC), each a struct of its class's type (slot 0x3C,
+/// `GetSaveStructType`) with its index (0x3FE1, the id less the vector's first) and what its `WriteToSave` (slot 0x44)
+/// writes.
+///
+/// Left: an element the list already has for a property is written again whatever `IsModified` says (0x00796E43); no
+/// save hands this a list with elements. And a heroic or party-wide property nothing has set is still written where its
+/// row's limits are not both 0 (see [`is_modified`]): `stored` has no entry for it, and which creatures have a heroic
+/// vector made (`LoadHeroicDefinitions` 0x007966D0, as each joins the pool) is not kept here.
+fn write_to_save_list(world: &World, stored: &HashMap<(i32, i32), f32>, list: SaveList) -> Vec<i32> {
+    let rows = world.property_rows.clone().unwrap_or_default();
+    let mut properties: Vec<i32> = stored
         .keys()
-        .map(|(p, _)| *p)
-        .filter(|p| is_own_property(*p))
+        .map(|(property, _)| *property)
+        .filter(|property| list.ids().contains(property) && list.holds(world, *property))
         .collect();
     properties.sort_unstable();
     properties.dedup();
+    properties.retain(|&property| {
+        let stored = |kind| stored.get(&(property, kind)).copied();
+        is_modified(&row(&rows, property), stored, list.cleared())
+    });
     properties
 }
 
-/// A creature's heroic properties as a save writes them: the index (the id less 1000), base and modifier of each it holds, in
-/// index order.
-pub fn heroic_properties_saved(o: &Object) -> Vec<(i32, f32, f32)> {
-    let mut found: Vec<i32> = o
-        .properties
-        .keys()
-        .map(|(property, _)| *property)
-        .filter(|p| (HEROIC_FIRST..PARTY_FIRST).contains(p))
-        .collect();
-    found.sort_unstable();
-    found.dedup();
-    found
+/// The ids of a creature's own properties as a save lists them (the list 0x3FDE, [`write_to_save_list`]): each one the
+/// template load's defaults no longer describe, in order of id. `o` is the creature as its properties are written
+/// ([`save_to_struct`]).
+pub fn saved_own_properties(world: &World, o: &Object) -> Vec<i32> {
+    write_to_save_list(world, &o.properties, SaveList::Own)
+}
+
+/// A property's base as a save writes it (`CreaturePropertySimple::WriteToSave` 0x0079C9E0, the field +0x4C): as stored,
+/// the default where nothing set it.
+pub fn saved_base(world: &World, o: &Object, property: i32) -> f32 {
+    let rows = world.property_rows.clone().unwrap_or_default();
+    get(&rows, o, property, BASE)
+}
+
+/// A creature's heroic properties as a save writes them (the list 0x3FDF, [`write_to_save_list`]): the index (the id less
+/// 1000), base and modifier of each, in index order.
+pub fn heroic_properties_saved(world: &World, o: &Object) -> Vec<(i32, f32, f32)> {
+    write_to_save_list(world, &o.properties, SaveList::Heroic)
         .into_iter()
         .map(|property| {
             let stored = |kind| o.properties.get(&(property, kind)).copied().unwrap_or(0.0);
@@ -410,17 +510,16 @@ pub(crate) fn party_get(rows: &Rows, shared: &HashMap<(i32, i32), f32>, property
     }
 }
 
-/// The party-wide set as a save keeps it (the hero's record, SavegameHeroicPartyStatList 16352): each base by index, the id
-/// less 2000, in index order.
+/// The party-wide set as a save keeps it (the hero's record, SavegameHeroicPartyStatList 16352, the list 0x3FE0 of
+/// [`write_to_save_list`]): each base by index, the id less 2000, in index order.
 pub fn party_properties_saved(world: &World) -> Vec<(i32, f32)> {
-    let mut found: Vec<(i32, f32)> = world
-        .party_properties
-        .iter()
-        .filter(|((_, kind), _)| *kind == BASE)
-        .map(|((property, _), base)| (property - PARTY_FIRST, *base))
-        .collect();
-    found.sort_by_key(|(index, _)| *index);
-    found
+    write_to_save_list(world, &world.party_properties, SaveList::Party)
+        .into_iter()
+        .map(|property| {
+            let base = world.party_properties.get(&(property, BASE)).copied().unwrap_or(0.0);
+            (property - PARTY_FIRST, base)
+        })
+        .collect()
 }
 
 /// A saved party-wide property put back (the load reads the list for the player character only, after SetFollowerState has
@@ -1778,7 +1877,7 @@ mod tests {
             assert_eq!(property_total(&w, c, id), 3.0);
         }
         assert_eq!(
-            heroic_properties_saved(w.get(c).unwrap()),
+            heroic_properties_saved(&w, w.get(c).unwrap()),
             [(heroic - HEROIC_FIRST, 3.0, 0.0)]
         );
     }
@@ -4102,7 +4201,7 @@ mod tests {
         restore_heroic_property(&mut w, a, 5, 9.0, 0.0, None);
         let mut f = Functions::new(&mut w);
         assert_eq!(f.property(a, 1001, BASE), Some(7.0));
-        assert_eq!(heroic_properties_saved(w.get(a).unwrap()), [(1, 7.0, 0.0)]);
+        assert_eq!(heroic_properties_saved(&w, w.get(a).unwrap()), [(1, 7.0, 0.0)]);
     }
 
     /// `CreatureProperties::CloneDefaultProperties` (0x00796170): a new creature holds a clone of every default property (one
@@ -4279,9 +4378,9 @@ mod tests {
         ];
         load(&mut w, c, &own, &[], &[]);
         let o = w.get(c).unwrap();
-        assert_eq!(saved_own_properties(o), [1]);
+        assert_eq!(saved_own_properties(&w, o), [1]);
         assert_eq!(property(&w, c, 1, BASE), 12.0);
-        assert!(heroic_properties_saved(o).is_empty());
+        assert!(heroic_properties_saved(&w, o).is_empty());
         assert!(party_properties_saved(&w).is_empty());
     }
 
@@ -4292,10 +4391,10 @@ mod tests {
         let (mut w, hero, c) = load_world();
         load(&mut w, c, &[], &[element(LOAD_INDEX, 7.0)], &[]);
         assert_eq!(property(&w, c, HEROIC_FIRST + LOAD_INDEX, BASE), 7.0);
-        assert_eq!(heroic_properties_saved(w.get(c).unwrap()), [(LOAD_INDEX, 7.0, 0.0)]);
-        assert!(heroic_properties_saved(w.get(hero).unwrap()).is_empty());
+        assert_eq!(heroic_properties_saved(&w, w.get(c).unwrap()), [(LOAD_INDEX, 7.0, 0.0)]);
+        assert!(heroic_properties_saved(&w, w.get(hero).unwrap()).is_empty());
         // Not the own property of the same index.
-        assert!(saved_own_properties(w.get(c).unwrap()).is_empty());
+        assert!(saved_own_properties(&w, w.get(c).unwrap()).is_empty());
     }
 
     /// `CreatureProperties::Load` (0x00795E30): a heroic-list element whose index is past the second vector, or negative,
@@ -4305,8 +4404,8 @@ mod tests {
         let (mut w, _, c) = load_world();
         load(&mut w, c, &[], &[element(LOAD_INDEX + 40, 7.0), element(-1, 7.0)], &[]);
         let o = w.get(c).unwrap();
-        assert!(heroic_properties_saved(o).is_empty());
-        assert!(saved_own_properties(o).is_empty());
+        assert!(heroic_properties_saved(&w, o).is_empty());
+        assert!(saved_own_properties(&w, o).is_empty());
     }
 
     /// `CreatureProperties::Load` (0x00795E30): the party-wide list (0x3FE0) is read only for a creature whose hero flag is set
@@ -4337,7 +4436,7 @@ mod tests {
         assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 150.0)]);
         // The one set, whichever creature asks.
         assert_eq!(property(&w, other, PARTY_FIRST + LOAD_INDEX, BASE), 150.0);
-        assert!(saved_own_properties(w.get(hero).unwrap()).is_empty());
+        assert!(saved_own_properties(&w, w.get(hero).unwrap()).is_empty());
     }
 
     /// `CreatureProperties::Load` (0x00795E30): for the hero, a party-wide element whose index is past `s_partyProperties`,
@@ -4348,6 +4447,181 @@ mod tests {
         let party = [element(NO_PARTY_ROW - PARTY_FIRST, 5.0), element(-1, 6.0)];
         load(&mut w, hero, &[], &[], &party);
         assert!(party_properties_saved(&w).is_empty());
+    }
+
+    /// Fixture: a heroic and a party-wide index whose row's Min and Max are both 0, the heroic one an attribute.
+    const WRITE_NO_LIMITS: i32 = 2;
+
+    /// Fixture: `load_world` with a derived own row (`DERIVED`) and, at `WRITE_NO_LIMITS`, a heroic attribute and a simple
+    /// party-wide row with Min 0 and Max 0.
+    fn write_world() -> (World, u32, u32) {
+        let (mut w, hero, c) = load_world();
+        let row = |kind, max| Row {
+            kind,
+            min: 0.0,
+            max,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut rows = (**w.property_rows.as_ref().unwrap()).clone();
+        rows.insert(DERIVED, row(Kind::Derived, 1000.0));
+        rows.insert(HEROIC_FIRST + WRITE_NO_LIMITS, row(Kind::Attribute, 0.0));
+        rows.insert(PARTY_FIRST + WRITE_NO_LIMITS, row(Kind::Simple, 0.0));
+        w.property_rows = Some(Arc::new(rows));
+        (w, hero, c)
+    }
+
+    /// Fixture: the own-list ids of a new creature of `write_world` after `set` has stored its values.
+    fn own_written(set: impl FnOnce(&mut World, u32)) -> Vec<i32> {
+        let (mut w, _, c) = write_world();
+        set(&mut w, c);
+        saved_own_properties(&w, w.get(c).unwrap())
+    }
+
+    /// `CreatureProperties::WriteToSaveList` (0x00796CD0): a property whose `IsModified` (slot 0x40, CALL 0x00796E6C)
+    /// answers false is not pushed (JZ at 0x00796E70): one holding what the template load's reset and
+    /// `ClearAllModified` (0x00795DA0) left, the base and a depletable's current at the default, no modifier and the
+    /// row's regeneration properties.
+    #[test]
+    fn write_to_save_list_0x00796cd0_skips_an_own_property_at_its_defaults() {
+        let written = own_written(|w, c| {
+            restore_property(w, c, 1, 0.0, 0.0, None);
+            restore_property(w, c, 7, 1.0, 0.0, Some(1.0));
+            restore_regeneration(w, c, 7, Some(14), Some(28));
+            restore_property(w, c, 15, 0.0, 0.0, None);
+        });
+        assert!(written.is_empty(), "{written:?}");
+    }
+
+    /// `CreaturePropertySimple::IsModified` (0x0079C430, slot 0x40 of 0x00796E6C): a simple property is written for a base
+    /// off its default (+0x4C against +0x50) and for nothing else: it has no modifier field to compare.
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_a_simple_property_for_its_base_alone() {
+        assert_eq!(own_written(|w, c| restore_property(w, c, 15, 4.0, 0.0, None)), [15]);
+        assert!(own_written(|w, c| restore_property(w, c, 15, 0.0, 3.0, None)).is_empty());
+    }
+
+    /// `CreaturePropertyAttribute::IsModified` (0x0079C460): an attribute is written for a base off its default or a
+    /// modifier that is not 0 (+0x54 against +0x58).
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_an_attribute_for_its_base_or_modifier() {
+        assert_eq!(own_written(|w, c| restore_property(w, c, 1, 12.0, 0.0, None)), [1]);
+        assert_eq!(own_written(|w, c| restore_property(w, c, 1, 0.0, 2.0, None)), [1]);
+        assert_eq!(own_written(|w, c| restore_property(w, c, 1, 0.0, -2.0, None)), [1]);
+    }
+
+    /// `CreaturePropertyDepletable::IsModified` (0x0079C510): a depletable is written for its base, its modifier, its
+    /// current (+0x5C against +0x60) or either regeneration property (+0x64 against +0x68, +0x6C against +0x70) off what
+    /// the template load left.
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_a_depletable_for_any_of_its_fields() {
+        assert_eq!(own_written(|w, c| restore_property(w, c, 7, 2.0, 0.0, Some(1.0))), [7]);
+        assert_eq!(own_written(|w, c| restore_property(w, c, 7, 1.0, 5.0, Some(1.0))), [7]);
+        assert_eq!(own_written(|w, c| restore_property(w, c, 7, 1.0, 0.0, Some(0.5))), [7]);
+        assert_eq!(own_written(|w, c| restore_regeneration(w, c, 7, Some(15), None)), [7]);
+        assert_eq!(own_written(|w, c| restore_regeneration(w, c, 7, None, Some(29))), [7]);
+    }
+
+    /// `CreatureProperty::IsModified` (0x0079C3F0), a derived property's slot 0x40: the Min and Max alone (+0x2C against
+    /// +0x30, +0x34 against +0x38), which the template load's clear made equal, so a derived property is never written
+    /// whatever base and modifier it holds.
+    #[test]
+    fn write_to_save_list_0x00796cd0_never_writes_an_own_derived_property() {
+        assert!(own_written(|w, c| restore_property(w, c, DERIVED, 20.0, 3.0, Some(5.0))).is_empty());
+    }
+
+    /// `CreatureProperties::WriteToSaveList` (0x00796CD0): the kept indices are pushed as the vector is walked from 0
+    /// (0x00796E7B, the index stepped at 0x00796E84) and added in that order (0x00796F07), each once, its index the
+    /// element's 0x3FE1 (0x00796F93).
+    #[test]
+    fn write_to_save_list_0x00796cd0_adds_the_kept_properties_in_index_order() {
+        let written = own_written(|w, c| {
+            restore_property(w, c, 6, 12.0, 1.0, None);
+            restore_property(w, c, 15, 4.0, 0.0, None);
+            restore_property(w, c, 2, 11.0, 0.0, None);
+            restore_property(w, c, 7, 30.0, 2.0, Some(9.0));
+        });
+        assert_eq!(written, [2, 6, 7, 15]);
+    }
+
+    /// `CreatureProperties::WriteToSaveList` (0x00796CD0): a null slot of the vector is passed over (`CMP dword [EAX], 0`
+    /// at 0x00796D82), so a value under an id the vector has no property for gets no element.
+    #[test]
+    fn write_to_save_list_0x00796cd0_passes_over_an_id_the_vector_has_no_property_for() {
+        let written = own_written(|w, c| {
+            restore_property(w, c, NO_ROW, 5.0, 2.0, None);
+            restore_property(w, c, 1, 12.0, 0.0, None);
+        });
+        assert_eq!(written, [1]);
+    }
+
+    /// `CreatureProperties::WriteToSaveList` (0x00796CD0) over the heroic vector (0x00797069), whose properties no
+    /// `ClearAllModified` reaches: each is tested against its constructor's zeros (0x0079C660), so one whose row's limits
+    /// are both 0 is written only for a base or a modifier that is not 0.
+    #[test]
+    fn write_to_save_list_0x00796cd0_tests_a_heroic_property_against_zeros() {
+        let heroic = |base, modifier| {
+            let (mut w, _, c) = write_world();
+            restore_heroic_property(&mut w, c, WRITE_NO_LIMITS, base, modifier, None);
+            heroic_properties_saved(&w, w.get(c).unwrap())
+        };
+        assert!(heroic(0.0, 0.0).is_empty());
+        assert_eq!(heroic(3.0, 0.0), [(WRITE_NO_LIMITS, 3.0, 0.0)]);
+        assert_eq!(heroic(0.0, 1.0), [(WRITE_NO_LIMITS, 0.0, 1.0)]);
+    }
+
+    /// `CreatureProperty::IsModified` (0x0079C3F0) on a property never cleared: `SetLimits` (0x0079C370) wrote its Min and
+    /// Max but not their copies, so limits that are not both 0 make a heroic or party-wide property written even at base
+    /// 0.
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_an_uncleared_property_for_its_limits() {
+        let (mut w, hero, c) = write_world();
+        restore_heroic_property(&mut w, c, LOAD_INDEX, 0.0, 0.0, None);
+        load(&mut w, hero, &[], &[], &[element(LOAD_INDEX, 0.0)]);
+        assert_eq!(heroic_properties_saved(&w, w.get(c).unwrap()), [(LOAD_INDEX, 0.0, 0.0)]);
+        assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 0.0)]);
+    }
+
+    /// `CreatureProperties::WriteToSaveList` (0x00796CD0) over `s_partyProperties` (0x007970B6): a party-wide simple
+    /// property whose row's limits are both 0 is written only for a base that is not 0.
+    #[test]
+    fn write_to_save_list_0x00796cd0_tests_a_party_property_against_zeros() {
+        let (mut w, _, _) = write_world();
+        restore_party_property(&mut w, WRITE_NO_LIMITS, 0.0);
+        assert!(party_properties_saved(&w).is_empty());
+        restore_party_property(&mut w, WRITE_NO_LIMITS, 4.0);
+        assert_eq!(party_properties_saved(&w), [(WRITE_NO_LIMITS, 4.0)]);
+    }
+
+    /// `CreatureProperties::WriteToSave` (0x00797000) hands `WriteToSaveList` one vector with each list (the own at
+    /// 0x00797024, the heroic +0x10 at 0x00797069, `s_partyProperties` at 0x007970B6): each list holds its own vector's
+    /// properties by their index in it and none of another's.
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_each_list_from_its_own_vector() {
+        let (mut w, hero, _) = write_world();
+        let (own, heroic, party) = (
+            [element(1, 12.0)],
+            [element(LOAD_INDEX, 7.0)],
+            [element(LOAD_INDEX, 5.0)],
+        );
+        load(&mut w, hero, &own, &heroic, &party);
+        let o = w.get(hero).unwrap();
+        assert_eq!(saved_own_properties(&w, o), [1]);
+        assert_eq!(heroic_properties_saved(&w, o), [(LOAD_INDEX, 7.0, 0.0)]);
+        assert_eq!(party_properties_saved(&w), [(LOAD_INDEX, 5.0)]);
+    }
+
+    /// `CreaturePropertySimple::WriteToSave` (0x0079C9E0, slot 0x44 at 0x00796FC1) writes the base field +0x4C: for a
+    /// property written for another field alone (here a regeneration property) that is the default the template load
+    /// left, not 0.
+    #[test]
+    fn write_to_save_list_0x00796cd0_writes_the_default_base_of_a_property_kept_for_another_field() {
+        let (mut w, _, c) = write_world();
+        restore_regeneration(&mut w, c, 7, Some(15), None);
+        let o = w.get(c).unwrap();
+        assert_eq!(saved_own_properties(&w, o), [7]);
+        assert_eq!(saved_base(&w, o, 7), 1.0);
     }
 
     /// An id of 2000 or more is the party's one set (0x00643746-0x0064377D), the same whichever creature asks.

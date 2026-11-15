@@ -193,18 +193,18 @@ fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
 }
 
 fn stats_of(world: &World, o: &Object) -> Vec<Stat> {
-    let properties = paragon_core::saved_own_properties(o);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them: its passives taken off for its weapon
     // condition and put on for none.
     let o = &paragon_core::save_to_struct(world, o);
-    properties
+    // The ones the list gets an element for (`CreatureProperties::WriteToSaveList` 0x00796CD0).
+    paragon_core::saved_own_properties(world, o)
         .into_iter()
         .map(|p| {
             // A depletable's regeneration properties (16304, 16303), its own or its row's.
             let regeneration = paragon_core::regeneration_of(world, o, p);
             Stat {
                 property: p,
-                base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
+                base: paragon_core::saved_base(world, o, p),
                 modifier: paragon_core::saved_modifier(o, p),
                 // Each property's slot 0x44 (its WriteToSave) from `CreatureProperties::WriteToSaveList` 0x00796CD0.
                 current: paragon_core::saved_current(world, o, p), // CALL EDX at 0x00796E43
@@ -304,7 +304,7 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
         skills: Vec::new(),
         modal_abilities: modal,
         stats: stats_of(world, o),
-        heroic_stats: paragon_core::heroic_properties_saved(o)
+        heroic_stats: paragon_core::heroic_properties_saved(world, o)
             .into_iter()
             .map(|(property, base, modifier)| Stat {
                 property,

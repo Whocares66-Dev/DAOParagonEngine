@@ -1018,11 +1018,17 @@ mod tests {
         restore_heroic_property(&mut world, active, 1, 7.0, 2.0, None);
         restore_heroic_property(&mut world, idle, 1, 4.0, 0.0, None);
         restore_property(&mut world, active, 1, 12.0, 0.0, None);
-        assert_eq!(heroic_properties_saved(world.get(active).unwrap()), [(1, 7.0, 2.0)]);
+        assert_eq!(
+            heroic_properties_saved(&world, world.get(active).unwrap()),
+            [(1, 7.0, 2.0)]
+        );
         crate::party::set_follower_state(&mut world, active, 0);
-        assert!(heroic_properties_saved(world.get(active).unwrap()).is_empty());
-        assert!(saved_own_properties(world.get(active).unwrap()).contains(&1));
-        assert_eq!(heroic_properties_saved(world.get(idle).unwrap()), [(1, 4.0, 0.0)]);
+        assert!(heroic_properties_saved(&world, world.get(active).unwrap()).is_empty());
+        assert!(saved_own_properties(&world, world.get(active).unwrap()).contains(&1));
+        assert_eq!(
+            heroic_properties_saved(&world, world.get(idle).unwrap()),
+            [(1, 4.0, 0.0)]
+        );
     }
 
     /// `DeleteHeroicStatList` (0x00796FF0) empties only the creature's own heroic vector (properties +0x10): the party-wide
