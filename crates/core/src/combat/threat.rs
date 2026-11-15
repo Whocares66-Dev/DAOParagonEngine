@@ -112,11 +112,16 @@ fn sort_threat(table: &mut [(u32, f32, f32)]) {
 /// more than 5 before, the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6,
 /// and a 7th newcomer erases the 6th-ranked, not itself).
 pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change: f32) {
+    // 0x00741DF8 and 0x00741E6E: `FCOM` with 0.0, `TEST AH, 5`: only a value below 0 is replaced, a NaN is kept.
+    let floor = |v: f32| if v < 0.0 { 0.0 } else { v };
     let n = table.len();
+    // `ThreatTable::FindEntryIndex` (0x00740D70) walks the whole table and answers the last match.
     match table.iter().rposition(|e| e.0 == enemy) {
-        Some(i) => table[i].1 = (table[i].1 + change).max(0.0),
+        Some(i) => table[i].1 = floor(table[i].1 + change),
+        // 0x00741E33 `FCOMPP`, `TEST AH, 0x41`: refused only when the fifth's total is strictly above the change.
         None if n == 5 && change < threat_total(&table[4]) => return,
-        None => table.push((enemy, change.max(0.0), 0.0)),
+        // `ThreatTable::Resize` (0x00670BA0) appends {-1, 0.0, 0.0}; the id and the threat are written over it.
+        None => table.push((enemy, floor(change), 0.0)),
     }
     sort_threat(table);
     if n > 5 {
@@ -506,5 +511,136 @@ mod tests {
                 (6, 10.0, 0.0)
             ]
         );
+    }
+
+    /// 0x00741DE9-0x00741E8F: an enemy already listed has the change added to its stored threat (+4); its proximity (+8)
+    /// is not touched.
+    #[test]
+    fn update_threat_table_0x00741d80_adds_the_change_to_the_stored_threat_and_keeps_the_proximity() {
+        let mut table = vec![(1, 10.0, 7.0), (2, 1.0, 0.0)];
+        update_threat(&mut table, 1, 3.0);
+        assert_eq!(table, [(1, 13.0, 7.0), (2, 1.0, 0.0)]);
+    }
+
+    /// `ThreatTable::FindEntryIndex` (0x00740D70) keeps the last match: of two entries for one enemy, the later is updated.
+    #[test]
+    fn update_threat_table_0x00741d80_updates_the_last_entry_of_an_enemy_listed_twice() {
+        let mut table = vec![(1, 10.0, 0.0), (1, 5.0, 0.0)];
+        update_threat(&mut table, 1, 2.0);
+        assert_eq!(table, [(1, 10.0, 0.0), (1, 7.0, 0.0)]);
+    }
+
+    /// 0x00741DF8-0x00741E07: a stored threat brought below 0 is 0.
+    #[test]
+    fn update_threat_table_0x00741d80_floors_a_lowered_threat_at_zero() {
+        let mut table = vec![(1, 10.0, 4.0), (2, 3.0, 0.0)];
+        update_threat(&mut table, 1, -25.0);
+        assert_eq!(table, [(1, 0.0, 4.0), (2, 3.0, 0.0)]);
+    }
+
+    /// `FCOM` with 0.0 and `TEST AH, 5` (0x00741DF8, 0x00741E6E): an unordered comparison jumps past the 0, so a NaN is
+    /// stored as it is, for a listed enemy and a newcomer alike.
+    #[test]
+    fn update_threat_table_0x00741d80_keeps_a_nan_threat() {
+        let mut table = vec![(1, 10.0, 0.0)];
+        update_threat(&mut table, 1, f32::NAN);
+        assert!(table[0].1.is_nan());
+        let mut table = Vec::new();
+        update_threat(&mut table, 2, f32::NAN);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table[0].0, 2);
+        assert!(table[0].1.is_nan());
+        assert_eq!(table[0].2, 0.0);
+    }
+
+    /// The enemy is not checked: OBJECT_INVALID becomes an entry as any id does.
+    #[test]
+    fn update_threat_table_0x00741d80_takes_an_invalid_enemy_as_an_entry() {
+        let mut table = Vec::new();
+        update_threat(&mut table, crate::vm::value::OBJECT_INVALID, 2.0);
+        assert_eq!(table, [(crate::vm::value::OBJECT_INVALID, 2.0, 0.0)]);
+    }
+
+    fn five() -> Vec<(u32, f32, f32)> {
+        vec![
+            (1, 50.0, 0.0),
+            (2, 40.0, 0.0),
+            (3, 30.0, 0.0),
+            (4, 20.0, 0.0),
+            (5, 2.0, 8.0),
+        ]
+    }
+
+    /// 0x00741E13-0x00741E3A: at exactly 5, a newcomer whose change is below the fifth's stored plus proximity is refused
+    /// and the table returned at once, not sorted.
+    #[test]
+    fn update_threat_table_0x00741d80_refuses_a_newcomer_below_the_fifth_at_five_unsorted() {
+        let mut table = vec![
+            (1, 10.0, 0.0),
+            (2, 40.0, 0.0),
+            (3, 30.0, 0.0),
+            (4, 20.0, 0.0),
+            (5, 2.0, 8.0),
+        ];
+        let before = table.clone();
+        update_threat(&mut table, 6, 9.5);
+        assert_eq!(table, before);
+    }
+
+    /// `TEST AH, 0x41` at 0x00741E37: a change equal to the fifth's total is taken, the table growing to 6.
+    #[test]
+    fn update_threat_table_0x00741d80_takes_a_newcomer_equal_to_the_fifth_at_five() {
+        let mut table = five();
+        update_threat(&mut table, 6, 10.0);
+        assert_eq!(table.len(), 6);
+        assert_eq!(table[4..], [(5, 2.0, 8.0), (6, 10.0, 0.0)]);
+    }
+
+    /// An unordered `FCOMPP` (a NaN change) sets C0 and C3, so the newcomer at 5 is not refused.
+    #[test]
+    fn update_threat_table_0x00741d80_takes_a_nan_newcomer_at_five() {
+        let mut table = five();
+        update_threat(&mut table, 6, f32::NAN);
+        assert_eq!(table.len(), 6);
+        assert!(table.iter().any(|e| e.0 == 6 && e.1.is_nan()));
+    }
+
+    /// 0x00741E16: below 5 entries no threshold is asked; any newcomer is appended.
+    #[test]
+    fn update_threat_table_0x00741d80_takes_any_newcomer_below_five() {
+        let mut table = vec![(1, 50.0, 0.0), (2, 40.0, 0.0), (3, 30.0, 0.0), (4, 20.0, 0.0)];
+        update_threat(&mut table, 5, 0.0);
+        assert_eq!(table.len(), 5);
+        assert_eq!(table[4], (5, 0.0, 0.0));
+    }
+
+    /// 0x00741E9F-0x00741EAA: at 6 an update of a listed enemy erases index 5 after the sort, the last-ranked, so the
+    /// table is back to 5.
+    #[test]
+    fn update_threat_table_0x00741d80_erases_the_last_ranked_on_an_update_at_six() {
+        let mut table = five();
+        table.push((6, 1.0, 0.0));
+        update_threat(&mut table, 1, -100.0);
+        assert_eq!(
+            table,
+            [
+                (2, 40.0, 0.0),
+                (3, 30.0, 0.0),
+                (4, 20.0, 0.0),
+                (5, 2.0, 8.0),
+                (6, 1.0, 0.0)
+            ]
+        );
+    }
+
+    /// At 5 the erase is not reached (`JBE` at 0x00741EA2): an accepted newcomer leaves 6 entries.
+    #[test]
+    fn update_threat_table_0x00741d80_erases_nothing_at_five() {
+        let mut table = five();
+        update_threat(&mut table, 1, 1.0);
+        assert_eq!(table.len(), 5);
+        update_threat(&mut table, 6, 60.0);
+        assert_eq!(table.len(), 6);
+        assert_eq!(table[0], (6, 60.0, 0.0));
     }
 }
