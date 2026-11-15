@@ -2002,6 +2002,61 @@ fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bo
     f.equip(c, item, SLOT_MAIN, set)
 }
 
+/// `Equipment::GetSetCount` (0x007977B0): a creature's equipment has two weapon sets (its set array's length,
+/// 0x007977BA..0x007977BF). A sword goes into each, each set keeps its own, and a switch to the last set (below the count,
+/// `SwitchToSet` 0x0079780C) makes it the active one.
+#[test]
+fn get_set_count_0x007977b0_a_creature_has_two_weapon_sets() {
+    assert_eq!(SETS, 2);
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let first = made(&mut w, 2);
+    let second = made(&mut w, 2);
+    assert!(equip_in_set(&mut w, &data, c, first, 0));
+    assert!(equip_in_set(&mut w, &data, c, second, SETS - 1));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, 0), Some(first));
+    assert_eq!(in_slot(&w, c, SLOT_MAIN, SETS - 1), Some(second));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, SETS - 1);
+    assert_eq!(active_set(f.world, c), SETS - 1);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&second));
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(first));
+}
+
+/// `Equipment::GetSetCount` (0x007977B0) as its callers read it: a set not below the count is no set. `SwitchToSet`
+/// (0x0079780C) refuses a switch to it, `ForScript_SwitchWeaponSet` (0x006A8FA0) refuses one to -5 (compared unsigned)
+/// and takes -1 as the set after the active one, wrapping past the last; a lookup with such a set (`GetItemAt` 0x00797C00)
+/// reads the active set.
+#[test]
+fn get_set_count_0x007977b0_a_set_not_below_the_count_is_no_set() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let first = made(&mut w, 2);
+    let second = made(&mut w, 2);
+    assert!(equip_in_set(&mut w, &data, c, first, 0));
+    assert!(equip_in_set(&mut w, &data, c, second, 1));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, SETS);
+    assert_eq!(active_set(f.world, c), 0);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&first));
+    super::switch_weapon_set(&mut f, c, SETS);
+    super::switch_weapon_set(&mut f, c, -5);
+    assert_eq!(active_set(f.world, c), 0);
+    // A set number not below the count names the active set.
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, SETS), Some(first));
+    assert_eq!(resolve_set(f.world, c, SETS), 0);
+    assert_eq!(resolve_set(f.world, c, -1), 0);
+    // -1 is the next set, wrapping from the last back to 0.
+    super::switch_weapon_set(&mut f, c, -1);
+    assert_eq!(active_set(f.world, c), 1);
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, SETS), Some(second));
+    super::switch_weapon_set(&mut f, c, -1);
+    assert_eq!(active_set(f.world, c), 0);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&first));
+}
+
 #[test]
 fn equipped_items_scaled_to_a_level() {
     let data = Tables::new();
