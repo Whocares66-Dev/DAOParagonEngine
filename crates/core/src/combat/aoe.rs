@@ -3583,6 +3583,95 @@ mod tests {
         assert_eq!(scanned(&mut w), [(ENTER, inside), (EXIT, after)]);
     }
 
+    /// An owner creature at the origin of one area and a sphere of radius 3 there that it owns, with the plate's script:
+    /// (world, area, owner, area of effect).
+    fn owned_sphere() -> (World, u32, u32, u32) {
+        let (mut w, area) = scan_world();
+        let owner = creature_at(&mut w, area, 0.0);
+        let aoe = sphere_at(&mut w, area, 0.0, 3.0);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+        a.owner = owner;
+        a.heartbeat_pending = false;
+        (w, area, owner, aoe)
+    }
+
+    /// The owner's location set (`carry_attached`, whose `ReattachAreasOfEffect` 0x006B3070 calls 0x007E5D80): what the
+    /// areas of effect's scripts ran at once.
+    fn reattach(w: &mut World, owner: u32) -> Vec<String> {
+        let mut scripts = Table;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Persistent);
+        f.carry_attached(owner);
+        std::mem::take(&mut f.log)
+    }
+
+    /// `ExitListedCreatures(0)` (0x007E5E16): a creature listed and inside is sent EXIT at once; one listed but outside
+    /// gets nothing then.
+    #[test]
+    fn reattach_to_owner_0x007e5d80_exits_those_listed_inside_at_once() {
+        let (mut w, area, owner, aoe) = owned_sphere();
+        let inside = creature_at(&mut w, area, 1.0);
+        let outside = creature_at(&mut w, area, 5.0);
+        for c in [owner, inside, outside] {
+            list_on(&mut w, c, aoe);
+        }
+        let log = reattach(&mut w, owner);
+        assert_eq!(log, printed(EXIT, OBJECT_INVALID, inside, 0, aoe, false));
+    }
+
+    /// `SetPosition(.., false)` (0x007E5E24): the area of effect goes to the owner's new place, and its move's scan
+    /// enters what it now covers, the owner (its listing just taken off) and the one beside it, by x.
+    #[test]
+    fn reattach_to_owner_0x007e5d80_moves_to_the_position_and_scans_the_move() {
+        let (mut w, area, owner, aoe) = owned_sphere();
+        let near = creature_at(&mut w, area, 11.0);
+        list_on(&mut w, owner, aoe);
+        w.get_mut(owner).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
+        reattach(&mut w, owner);
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::new(10.0, 0.0, 0.0));
+        assert!(listed(&w, near, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, owner), (ENTER, near)]);
+    }
+
+    /// `VectorRemoveValue` (0x007E5E0D) then `FindOrAppend` (0x007E5E3B): the owner ends listed exactly once, listed
+    /// before or not.
+    #[test]
+    fn reattach_to_owner_0x007e5d80_lists_the_owner_once() {
+        for before in [false, true] {
+            let (mut w, _, owner, aoe) = owned_sphere();
+            if before {
+                list_on(&mut w, owner, aoe);
+            }
+            reattach(&mut w, owner);
+            assert_eq!(regions(&w, owner), [aoe], "listed before: {before}");
+        }
+    }
+
+    /// `FindOrAppend` (0x007E5E3B) lists the owner with no event, and the last scan finds it listed: an owner not listed
+    /// at the area of effect's own place gets no ENTER.
+    #[test]
+    fn reattach_to_owner_0x007e5d80_lists_the_owner_without_enter() {
+        let (mut w, _, owner, aoe) = owned_sphere();
+        let log = reattach(&mut w, owner);
+        assert!(listed(&w, owner, aoe));
+        assert!(log.is_empty());
+        assert!(scanned(&mut w).iter().all(|&(_, c)| c != owner));
+    }
+
+    /// `ScanCreatures(0, 0)` (0x007E5E46): a creature inside that the EXIT took off is listed again and its ENTER queued.
+    #[test]
+    fn reattach_to_owner_0x007e5d80_scans_again_after_the_exit() {
+        let (mut w, area, owner, aoe) = owned_sphere();
+        let inside = creature_at(&mut w, area, 1.0);
+        list_on(&mut w, owner, aoe);
+        list_on(&mut w, inside, aoe);
+        reattach(&mut w, owner);
+        assert!(listed(&w, inside, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, inside)]);
+    }
+
     /// Two areas, an owner creature at (4, 0, 0) in the first and an area of effect at the origin in the second, owned
     /// by the owner, its placing pending (+0x4C4), its heartbeat done: (world, owner's area, other area, owner, area of effect).
     fn pending_placing() -> (World, u32, u32, u32, u32) {
