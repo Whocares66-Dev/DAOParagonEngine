@@ -72,37 +72,75 @@ fn int(i: i32) -> Op {
     Op::Const(Value::Int(i))
 }
 
-/// LOGSTORYEVENT (0x00666DA0) logs only an id above 0 (`JLE` at 0x00666DF6), with an empty string (0x00666E13), through
-/// `ForScript_LogStoryEvent` (0x00643BF0); it answers nothing on the stack.
+/// LOGSTORYEVENT (0x00666DA0) run on `world` with `pushed` under the call: the stack after, or the command's error.
+fn log_story_event(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: LOG_STORY_EVENT,
+        args: 1,
+    });
+    ops.push(Op::Retn);
+    run_status(world, ops)
+}
+
+/// An id above 0 is logged once through `ForScript_LogStoryEvent(id, L"")` (0x00643BF0, CALL at 0x00666E36; the empty
+/// string built at 0x00666E13): the id, the play time's whole seconds and an empty text.
 #[test]
-fn log_story_event_0x00666da0_logs_an_id_above_0_with_an_empty_string() {
+fn logstoryevent_0x00666da0_logs_an_id_above_0_with_an_empty_text() {
     let mut world = World::default();
     world.tick(5.5);
-    let (_, stack) = run(
-        &mut world,
-        vec![
-            int(0),
-            Op::Action {
-                command: LOG_STORY_EVENT,
-                args: 1,
-            },
-            int(-3),
-            Op::Action {
-                command: LOG_STORY_EVENT,
-                args: 1,
-            },
-            int(7),
-            Op::Action {
-                command: LOG_STORY_EVENT,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    );
-    assert!(stack.is_empty(), "{stack:?}");
+    log_story_event(&mut world, vec![int(7)]).unwrap();
     let events = &world.interface.story_events;
-    assert_eq!(events.len(), 1, "0 and -3 are not logged: {events:?}");
+    assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!((events[0].id, events[0].play_time, events[0].text.as_str()), (7, 5, ""));
+    // The smallest id that passes the test.
+    log_story_event(&mut world, vec![int(1)]).unwrap();
+    assert_eq!(world.interface.story_events.len(), 2);
+    assert_eq!(world.interface.story_events[1].id, 1);
+}
+
+/// `JLE` at 0x00666DF6 is a signed compare against 0: 0 and any negative id (i32::MIN included) are not logged, and the
+/// command still answers 0.
+#[test]
+fn logstoryevent_0x00666da0_logs_nothing_at_or_below_0() {
+    let mut world = World::default();
+    for id in [0, -3, i32::MIN] {
+        assert!(log_story_event(&mut world, vec![int(id)]).is_ok(), "{id}");
+    }
+    assert!(
+        world.interface.story_events.is_empty(),
+        "{:?}",
+        world.interface.story_events
+    );
+}
+
+/// A top cell that is no int, or an empty stack, fails StackPopInteger (0x00A2F3C0): -639 (0x00666DEA), the script
+/// fails and nothing is logged.
+#[test]
+fn logstoryevent_0x00666da0_a_failed_pop_fails_and_logs_nothing() {
+    for pushed in [vec![s("7")], vec![Op::Const(Value::Float(7.0))], vec![]] {
+        let mut world = World::default();
+        assert!(log_story_event(&mut world, pushed).is_err());
+        assert!(world.interface.story_events.is_empty());
+    }
+}
+
+/// After its pop the command pushes nothing and answers 0 (0x00666E4C), logged or not: the cell under the id stays alone.
+/// Each call with an id above 0 appends again, with no dedup.
+#[test]
+fn logstoryevent_0x00666da0_pushes_nothing_and_appends_every_call() {
+    let mut world = World::default();
+    assert_eq!(
+        log_story_event(&mut world, vec![int(9), int(4)]).unwrap(),
+        [Value::Int(9)]
+    );
+    assert_eq!(
+        log_story_event(&mut world, vec![int(9), int(0)]).unwrap(),
+        [Value::Int(9)]
+    );
+    log_story_event(&mut world, vec![int(4)]).unwrap();
+    let ids: Vec<u32> = world.interface.story_events.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [4, 4]);
 }
 
 fn s(text: &str) -> Op {
