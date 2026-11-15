@@ -150,7 +150,8 @@ pub use combat::melee_ring::{
     sweep as sweep_melee_rings, update_melee_ring_centre, width_in_places, with_own_stamp_lifted, within_band,
 };
 pub use combat::modal::{
-    AbilityGuiAttribute, BlendTreeChange, TYPE_SHAPECHANGE, order_modal_off, queue_player_command_now,
+    AbilityGuiAttribute, BlendTreeChange, MODE_NO_INSTANCE, MODE_ON, TYPE_SHAPECHANGE, is_mode_on, order_modal_off,
+    order_sees_mode_on, queue_player_command_now,
 };
 pub use combat::perception::cache_hostility;
 pub use combat::perception::creatures_near;

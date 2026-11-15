@@ -145,6 +145,46 @@ impl crate::world::Object {
     }
 }
 
+/// What [`is_mode_on`] answers for stats with no `CreatureAbilities` or no instance of the ability (`OR EAX, 0xFFFFFFFF` at
+/// 0x0071A1C5): neither on (1) nor off (0).
+pub const MODE_NO_INSTANCE: i32 = -1;
+
+/// `CCCreatureStats::IsModeOn` (0x0071A1A0): the Status of the ability's instance (`Attribute<int>::Get` of its +0x68,
+/// [`CreatureData::ability_status`](crate::combat::CreatureData)), which `FindInstance(ability, 0)` (0x0062AF90,
+/// [`crate::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
+/// [`crate::interface::quickbar::has_party_data`]); [`MODE_NO_INSTANCE`] without them or without the instance. The order
+/// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
+pub fn is_mode_on(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    who: u32,
+    ability: i32,
+) -> i32 {
+    if !crate::interface::quickbar::has_party_data(world, who)
+        || !crate::combat::ability::find_instance(world, data, who, ability)
+    {
+        return MODE_NO_INSTANCE;
+    }
+    world
+        .get(who)
+        .map_or(MODE_NO_INSTANCE, |o| o.creature.ability_status(ability))
+}
+
+/// The Status of a mode switched on, which `Engine_SetModalAbilityGUI` (0x0071DA90) stores and the order compares
+/// [`is_mode_on`]'s answer with (`PerformAbilityMessage`, 0x00711CD3).
+pub const MODE_ON: i32 = 1;
+
+/// Whether the order to use an ability (`PerformAbilityMessage` 0x00711B50) takes it as a mode the caster has on:
+/// [`is_mode_on`] is [`MODE_ON`] (0x00711CD3), so neither an off Status, INT_MIN, nor [`MODE_NO_INSTANCE`] is.
+pub fn order_sees_mode_on(
+    world: &crate::world::World,
+    data: Option<&dyn crate::world::game::Data>,
+    who: u32,
+    ability: i32,
+) -> bool {
+    is_mode_on(world, data, who, ability) == MODE_ON
+}
+
 impl Functions<'_> {
     /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
     pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {
@@ -1520,5 +1560,135 @@ mod tests {
         f.data = Some(&Rows);
         crate::vm::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
         assert_eq!(world.get(c).unwrap().appearance, 3);
+    }
+
+    /// The stats' CreatureAbilities, as the quickbars give them (`has_party_data`), and the ability as one the creature has.
+    fn with_instance(world: &mut World, c: u32, ability: i32) {
+        world.interface.quickbars.insert(c, Default::default());
+        world.get_mut(c).unwrap().abilities.add_ability(ability);
+    }
+
+    const KINDED: Option<&dyn crate::world::game::Data> = Some(&Kinded);
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_answers_minus_one_for_stats_without_their_creature_abilities() {
+        // +0x1B4 null: the JZ at 0x0071A1A8 to OR EAX, -1, though the mode is in the stats' list and the creature has it.
+        let (mut world, _, c) = scene(&[OTHER]);
+        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), MODE_NO_INSTANCE);
+        assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
+        // Nor for an object that is not there.
+        assert_eq!(is_mode_on(&world, KINDED, 9999, OTHER), MODE_NO_INSTANCE);
+    }
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_answers_minus_one_for_an_ability_find_instance_misses() {
+        // FindInstance(ability, 0) none: the JZ at 0x0071A1B8. No AbilityType, a talent the creature lacks, an item's ability
+        // with no item instance; each in the stats' modal list all the same.
+        let (mut world, _, c) = scene(&[UNTYPED, OTHER, ITEM_POWER]);
+        world.interface.quickbars.insert(c, Default::default());
+        world.get_mut(c).unwrap().abilities.add_ability(UNTYPED);
+        world.get_mut(c).unwrap().abilities.add_ability(ITEM_POWER);
+        for ability in [UNTYPED, OTHER, ITEM_POWER] {
+            assert_eq!(is_mode_on(&world, KINDED, c, ability), MODE_NO_INSTANCE, "{ability}");
+        }
+        // Without the abilities' table, no AbilityType either.
+        world.get_mut(c).unwrap().abilities.add_ability(OTHER);
+        assert_eq!(is_mode_on(&world, None, c, OTHER), MODE_NO_INSTANCE);
+    }
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_answers_the_instances_status_on_and_off() {
+        // Attribute::Get of the instance's +0x68 (0x0071A1BD): 1 once Engine_SetModalAbilityGUI switched it on, 0 once off.
+        let (mut world, _, c) = scene(&[]);
+        with_instance(&mut world, c, OTHER);
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0, "never switched on");
+        switch_on(&mut world, c, OTHER);
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), MODE_ON);
+        assert!(order_sees_mode_on(&world, KINDED, c, OTHER));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Kinded);
+        f.set_modal_ability(c, OTHER, false, false);
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
+        assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
+    }
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_answers_the_status_as_last_stored_not_the_modal_list() {
+        // The Status is what SetAbilityGuiAttribute last stored: the use's pending step's 0 (0x007A858A) leaves the mode in
+        // the stats' list but not on for the order; a repeated switch's INT_MIN is not on either.
+        let (mut world, _, c) = scene(&[]);
+        with_instance(&mut world, c, OTHER);
+        switch_on(&mut world, c, OTHER);
+        let has = crate::interface::quickbar::has_party_data(&world, c);
+        assert!(world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 0));
+        assert!(world.get(c).unwrap().creature.modal.contains(&OTHER));
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
+        assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
+        switch_on(&mut world, c, OTHER);
+        assert_eq!(
+            is_mode_on(&world, KINDED, c, OTHER),
+            i32::MIN,
+            "a switch that changed nothing"
+        );
+        assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
+        // Any other value stored is answered as it is.
+        assert!(world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 5));
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 5);
+        assert!(!order_sees_mode_on(&world, KINDED, c, OTHER));
+    }
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_finds_an_items_ability_among_the_item_instances() {
+        // FindInstance walks GetInstanceList(4) for an item's ability: the party's item instances, not the creature's own.
+        let (mut world, _, c) = scene(&[]);
+        world.interface.quickbars.insert(c, Default::default());
+        world.party_state.item_abilities.insert(
+            c,
+            vec![crate::ItemInstance {
+                ability: ITEM_POWER,
+                tag: "ring".into(),
+                item: 5,
+            }],
+        );
+        assert_eq!(is_mode_on(&world, KINDED, c, ITEM_POWER), 0);
+        switch_on(&mut world, c, ITEM_POWER);
+        assert_eq!(is_mode_on(&world, KINDED, c, ITEM_POWER), MODE_ON);
+        assert!(order_sees_mode_on(&world, KINDED, c, ITEM_POWER));
+    }
+
+    #[test]
+    fn is_mode_on_0x0071a1a0_reads_one_abilitys_status_alone() {
+        // The instance found is the ability's own: another mode switched on leaves this one's answer.
+        let (mut world, _, c) = scene(&[]);
+        with_instance(&mut world, c, OTHER);
+        with_instance(&mut world, c, PLAIN);
+        switch_on(&mut world, c, PLAIN);
+        assert_eq!(is_mode_on(&world, KINDED, c, OTHER), 0);
+        assert_eq!(is_mode_on(&world, KINDED, c, PLAIN), MODE_ON);
+    }
+
+    #[test]
+    fn perform_ability_0x00711b50_uses_a_mode_on_the_caster_only_where_is_mode_on_is_one() {
+        // CMP [ESP+0x1C], 1 at 0x00711CD3: a mode (UseType 2) goes to the caster with IsModeOn's 1, not with -1 or 0.
+        use crate::interface::explore_targeting::on_caster;
+        const ENEMY: i32 = 0x04;
+        let (mut world, _, c) = scene(&[OTHER]);
+        assert!(
+            !on_caster(ENEMY, false, order_sees_mode_on(&world, KINDED, c, OTHER)),
+            "-1"
+        );
+        with_instance(&mut world, c, OTHER);
+        let has = crate::interface::quickbar::has_party_data(&world, c);
+        world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 0);
+        assert!(
+            !on_caster(ENEMY, false, order_sees_mode_on(&world, KINDED, c, OTHER)),
+            "0"
+        );
+        world.get_mut(c).unwrap().set_ability_gui_attribute(has, true, OTHER, 1);
+        assert!(
+            on_caster(ENEMY, false, order_sees_mode_on(&world, KINDED, c, OTHER)),
+            "1"
+        );
     }
 }

@@ -59,8 +59,7 @@
 //! caster (`perform_ability`'s `force_self`).
 //!
 //! Open on #169: `g_selectedTarget` taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
-//! "Target Required" instead) taken as off; 0x0071A1A0's answer taken as the creature's switched-on modes
-//! (`creature.modal`); +0x4E8 as hostile to the controlled creature and slot 0x1D0 as dead, as glow.rs takes them; the
+//! "Target Required" instead) taken as off; +0x4E8 as hostile to the controlled creature and slot 0x1D0 as dead, as glow.rs takes them; the
 //! pick's point on an object taken as the object's position; the cone's
 //! point brought within range along the 3-D line to the caster (0x00451A30 is `Vector3::Normalized`, read: the line's direction
 //! is that of the two points); the room's creature query taken as
@@ -241,7 +240,9 @@ pub fn perform_ability(
         }
     }
     let w = &world.0;
-    let mode_on = w.get(caster).is_some_and(|o| o.creature.modal.contains(&ability));
+    // `CCCreatureStats::IsModeOn` (0x0071A1A0) of the caster's stats, taken as on where it is 1 (0x00711CD3).
+    let data = crate::scripting::install_data::InstallData::new(install, talks);
+    let mode_on = paragon_core::order_sees_mode_on(w, Some(&data as &dyn paragon_core::Data), caster, ability);
     let on_caster = on_caster(target_type, force_self, row("UseType") == USE_MODE && mode_on);
     let choice = if on_caster {
         Order::Use(caster)
