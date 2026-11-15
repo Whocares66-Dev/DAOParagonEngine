@@ -7103,6 +7103,49 @@ pub(crate) mod tests {
         assert_eq!(g.super_place(BLOCK, BEFORE), BEFORE_PLACE);
     }
 
+    /// `OverrideSuperEntrancePlace` (0x00A4A9D4-0x00A4A9DE): the column's sixteenth is the high nibble and the row's the
+    /// low, each read back on its own axis. On a side of 10, (row 3, column 9) is the sixteenths 4 and 14, read back
+    /// as row 2 and column 8, not transposed.
+    #[test]
+    fn override_super_entrance_place_0x00a4a8e0_column_high_row_low() {
+        let g = super_grid(4, 5, 2, 10, &[&[]]);
+        assert_eq!(g.super_place(0, (3, 9)), (2, 8));
+        assert_eq!(g.super_place(0, (9, 3)), (8, 2));
+    }
+
+    /// `_ftol2_sse` (0x00A4A98C, 0x00A4A9AA) truncates 16 * (cell - corner) / side toward zero: on a side of 10 a column
+    /// two left of block 1's edge (column 10) is -3.2, so -3, whose low four bits 13 read back as column 18; flooring
+    /// to -4 would give 17.
+    #[test]
+    fn override_super_entrance_place_0x00a4a8e0_truncates_toward_zero() {
+        let g = super_grid(4, 5, 2, 10, &[&[]]);
+        assert_eq!(g.super_place(1, (3, 8)), (2, 18));
+    }
+
+    /// 0x00A4A940-0x00A4A998: the corner takes the super blocks' width as the first level's columns halved up (2 for
+    /// 3, not the second level's 1, which would put block 2 at row 16) and the side twice the first level's block
+    /// cells (10 for 5, not the second level's own 7).
+    #[test]
+    fn override_super_entrance_place_0x00a4a8e0_corner_from_the_first_level() {
+        let g = super_grid(3, 4, 1, 8, &[&[]]);
+        assert_eq!(g.super_place(2, (11, 3)), (11, 3));
+        let g = super_grid(4, 5, 2, 7, &[&[]]);
+        assert_eq!(g.super_place(1, (3, 13)), (2, 12));
+    }
+
+    /// 0x00A4A8F0-0x00A4A8F8 and the one store at 0x00A4A9E3: the moved place is the given entrance's alone; it is
+    /// the same whatever the block's entrances are, and every super entrance keeps its own place.
+    #[test]
+    fn override_super_entrance_place_0x00a4a8e0_moves_only_the_given_place() {
+        let bare = super_grid(4, 4, 2, 8, &[&[], &[]]);
+        let g = super_grid(4, 4, 2, 8, &[&[(3, 4)], &[(11, 2), (13, 5)]]);
+        assert_eq!(g.super_place(1, (6, 9)), bare.super_place(1, (6, 9)));
+        assert_eq!(g.super_place(1, (6, 9)), (6, 9));
+        assert_eq!(g.super_entrance_cell(0, 0), (4, 3));
+        assert_eq!(g.super_entrance_cell(1, 0), (2, 11));
+        assert_eq!(g.super_entrance_cell(1, 1), (5, 13));
+    }
+
     /// FindChildEntrance 0x00A4A080: the right two candidates are dropped when the first level's columns are odd and the
     /// GOAL's block is in the last column (0x00A4A0D6, 0x00A4A0E9), whichever column the super node is in.
     #[test]
