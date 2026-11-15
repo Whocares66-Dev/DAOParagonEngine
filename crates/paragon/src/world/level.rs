@@ -3946,7 +3946,8 @@ struct Assembly {
     /// head's tint block 6: its tint vectors 3, 4, 5 and 2; white where the slot is empty).
     tattoo_colours: Option<[Vec4; 4]>,
     /// The facial hair colour by mesh node name in lower case (ApplyFacialHairColor 0x006A0FA0 at 0x006BDAF3 and
-    /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2).
+    /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2, white where
+    /// the slot names no file; core's `apply_facial_hair_color`).
     facial_hair: HashMap<String, Vec3>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     item_tints: HashMap<String, [Vec4; 10]>,
@@ -6238,10 +6239,15 @@ fn spawn_creature(
                     // "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the tint's vectors 3, 4, 5 and 2, go into elements 1 to 4 of
                     // `mml_vTattooParameters`.
                     assembly.tattoo_colours = Some(tattoo_colours(slot_tint(6).as_ref()));
-                    for (node, slot) in [("facem1", 10), ("hairm1", 11)] {
-                        if let Some(t) = slot_tint(slot) {
-                            assembly.facial_hair.insert(node.to_owned(), t[2].truncate());
-                        }
+                    // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's label
+                    // 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's own.
+                    for (node, slot) in paragon_core::animation::character::FACIAL_HAIR_SLOTS {
+                        let colour = paragon_core::animation::character::apply_facial_hair_color(
+                            slot_tint(slot).map(|t| t[2].to_array()),
+                        );
+                        assembly
+                            .facial_hair
+                            .insert(node.to_owned(), Vec4::from_array(colour).truncate());
                     }
                     assembly.offsets = head
                         .bones

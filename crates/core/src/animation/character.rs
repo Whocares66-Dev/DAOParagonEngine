@@ -45,6 +45,23 @@ pub fn body_tint_with_items(own: (i32, i32), items: impl IntoIterator<Item = (i3
         .fold(own, |drawn, item| if item.1 != 0 { item } else { drawn })
 }
 
+/// A tint block's colour where no tint file filled it: `TintBlock::TintBlock` (0x00748280) sets the eight colours from +0x3C to
+/// +0xAC to (1, 1, 1, 1) (0x007482EC on), and `CCCreature::ApplyHeadMorph` (0x006BD700) loads a slot's `.tnt` only where the
+/// morph names one (`TintFile::Load` 0x00749600), so an unnamed slot keeps it.
+pub const TINT_BLOCK_DEFAULT_COLOUR: [f32; 4] = [1.0; 4];
+
+/// The head morph's facial-hair meshes and the tint slot whose block colours each (`CCCreature::ApplyHeadMorph` 0x006BD700:
+/// the face's part with block 10 at 0x006BDAF3, the hair's with block 11 at 0x006BDB7C), node names in lower case.
+pub const FACIAL_HAIR_SLOTS: [(&str, usize); 2] = [("facem1", 10), ("hairm1", 11)];
+
+/// `ApplyFacialHairColor` (0x006A0FA0): the value the mesh's material takes as `g_vFacialHairColour`, its tint block's vector at
+/// +0x4C copied whole (0x006A103F, or set as a new parameter at 0x006A106F where the material has none). That vector is the
+/// block's file's label 14000 (`TintFile::Load` 0x00749600 reads 0x36B0 into +0x4C), `file_colour` here; a slot with no file
+/// keeps [`TINT_BLOCK_DEFAULT_COLOUR`]. The morph's own value on the material is replaced either way.
+pub fn apply_facial_hair_color(file_colour: Option<[f32; 4]>) -> [f32; 4] {
+    file_colour.unwrap_or(TINT_BLOCK_DEFAULT_COLOUR)
+}
+
 /// The mesh nodes a model's chest slot is drawn by, in the order the exe tries them: `<chest>` is the first of these the model has
 /// (`s_chestNodeNames`, three 28-byte names; ApplyMaterialOverrides 0x00A5DEC0, RemoveEquipmentPart, MML 0x006B7400).
 pub const CHEST_NODES: [&str; 3] = ["ArmorM1", "RobeM1", "ClothesM1"];
@@ -369,6 +386,41 @@ mod tests {
             "the cut took nothing off"
         );
         assert!(!wears_otherwise([], None, helmet_off), "nothing worn");
+    }
+
+    /// `ApplyFacialHairColor` (0x006A0FA0): the mesh's g_vFacialHairColour is its block's +0x4C, which `TintFile::Load`
+    /// (0x00749600) fills with the file's label 14000, copied whole (0x006A103F), alpha included.
+    #[test]
+    fn apply_facial_hair_color_0x006a103f_takes_the_files_colour_whole() {
+        assert_eq!(
+            apply_facial_hair_color(Some([0.2, 0.3, 0.4, 0.5])),
+            [0.2, 0.3, 0.4, 0.5]
+        );
+    }
+
+    /// A slot no file filled keeps `TintBlock::TintBlock`'s (1, 1, 1, 1) at +0x4C (0x007482EC): the mesh is coloured white,
+    /// not left black.
+    #[test]
+    fn apply_facial_hair_color_0x00748280_an_unnamed_slot_gives_the_blocks_white() {
+        assert_eq!(apply_facial_hair_color(None), TINT_BLOCK_DEFAULT_COLOUR);
+        assert_eq!(TINT_BLOCK_DEFAULT_COLOUR, [1.0; 4]);
+    }
+
+    /// The block's value is the parameter's whether the material held one (overwritten, 0x006A103F) or not (added,
+    /// 0x006A106F): the answer depends on the block alone, so a morph's own colour on the material never survives, even
+    /// where the slot is unnamed.
+    #[test]
+    fn apply_facial_hair_color_0x006a106f_the_block_replaces_the_morphs_own() {
+        let morph_own = [0.0, 0.0, 0.0, 0.0];
+        assert_ne!(apply_facial_hair_color(None), morph_own);
+        assert_ne!(apply_facial_hair_color(Some([0.7; 4])), morph_own);
+    }
+
+    /// `CCCreature::ApplyHeadMorph` (0x006BD700) colours the face with block 10 (0x006BDAF3) and the hair with block 11
+    /// (0x006BDB7C), and no other mesh.
+    #[test]
+    fn apply_head_morph_0x006bdaf3_the_face_takes_block_10_and_the_hair_block_11() {
+        assert_eq!(FACIAL_HAIR_SLOTS, [("facem1", 10), ("hairm1", 11)]);
     }
 
     /// The byte of the conversations' line cuts, 55 (0x37), takes the helmet alone off, and 255 nothing; a bit clear takes that
