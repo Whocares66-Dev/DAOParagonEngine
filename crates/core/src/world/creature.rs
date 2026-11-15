@@ -5754,21 +5754,76 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_COMBAT_STATE, &[O(c)]), [I(1)]);
     }
 
-    /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a non-creature answers 0 (0x0065F464).
+    /// `GetCreatureTreasureCategory` (0x0065F430, command 315): a creature answers the category it holds (+0xBD0, read at
+    /// 0x0065F466).
     #[test]
-    fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
-        use crate::ObjectType;
+    fn get_creature_treasure_category_0x0065f430_a_creature_answers_its_category() {
         use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
         use crate::test_support::{call, creature, world};
         use crate::vm::value::Value::{Int as I, Object as O};
         let (mut w, area) = world();
         let hero = w.hero();
-        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().state.insert("treasure_category", 7);
-        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(p)]), [I(0)]);
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.get_mut(c).unwrap().state.insert("treasure_category", 7);
         assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(7)]);
+        w.get_mut(c).unwrap().state.insert("treasure_category", 12);
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(12)]);
+    }
+
+    /// `GetCreatureTreasureCategory` (0x0065F430): `GetCreatureById` answers null for any other kind, and the `JZ` at
+    /// 0x0065F464 pushes the 0 it starts with (0x0065F43D), whatever category the object holds.
+    #[test]
+    fn get_creature_treasure_category_0x0065f430_answers_0_for_a_non_creature() {
+        use crate::ObjectType;
+        use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::test_support::{call, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            w.get_mut(o).unwrap().state.insert("treasure_category", 7);
+            assert_eq!(
+                call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(o)]),
+                [I(0)],
+                "{kind:?}"
+            );
+        }
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(area)]), [I(0)]);
+    }
+
+    /// `GetCreatureTreasureCategory` (0x0065F430): an id naming nothing (destroyed, never made, the invalid id) answers 0
+    /// (`JZ` at 0x0065F464).
+    #[test]
+    fn get_creature_treasure_category_0x0065f430_an_id_naming_nothing_answers_0() {
+        use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let gone = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(gone).unwrap().state.insert("treasure_category", 7);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(
+                call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(o)]),
+                [I(0)],
+                "{o}"
+            );
+        }
+    }
+
+    /// `GetCreatureTreasureCategory` (0x0065F430): a creature given no category answers 0.
+    #[test]
+    fn get_creature_treasure_category_0x0065f430_a_creature_without_one_answers_0() {
+        use crate::script_commands::GET_CREATURE_TREASURE_CATEGORY;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Value::{Int as I, Object as O};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().state.remove("treasure_category");
+        assert_eq!(call(&mut w, hero, GET_CREATURE_TREASURE_CATEGORY, &[O(c)]), [I(0)]);
     }
 
     /// `CCCreature::GetGender` (0x006A3650): a creature's gender is the one stored on its appearance (the record's byte
