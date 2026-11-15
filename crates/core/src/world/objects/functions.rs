@@ -4347,6 +4347,98 @@ mod get_local_location_tests {
     }
 }
 
+/// `GameModeDialog::ReactivateHostiles` (0x0068F7A0), from dialogue mode's leave (0x006910D0): the objects its enter
+/// deactivated (`DeactivateHostiles` 0x0068F6B0) activated again, through the mode switch as the game runs it.
+#[cfg(test)]
+mod reactivate_hostiles_tests {
+    use crate::math::Vec3;
+    use crate::{GameMode, ObjectType, World};
+
+    /// A world whose controlled creature is in an area, and the area.
+    fn scene() -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
+        crate::party::select(&mut crate::vm::functions::Functions::new(&mut w), hero, false);
+        (w, area)
+    }
+
+    /// A living creature of `group` in `area`, its hostility cached as its grouping writes it (group 1 hostile to the
+    /// party's, group 2 not).
+    fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("group", group);
+        crate::combat::perception::cache_hostility(w, c);
+        w.set_dead_for_test(c, false);
+        c
+    }
+
+    fn active(w: &World, o: u32) -> bool {
+        w.get(o).unwrap().active
+    }
+
+    /// Slot +0x140 with 1 (0x0068F800) for each listed object that exists, with no test of its death: one that died during
+    /// the conversation is activated as one alive.
+    #[test]
+    fn reactivate_hostiles_0x0068f7a0_activates_each_listed_object_dead_or_alive() {
+        let (mut w, area) = scene();
+        let alive = grouped(&mut w, area, 1);
+        let dying = grouped(&mut w, area, 1);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(!active(&w, alive) && !active(&w, dying));
+        w.set_dead_for_test(dying, true);
+        w.switch_mode(GameMode::Explore, true);
+        assert!(active(&w, alive));
+        assert!(active(&w, dying));
+    }
+
+    /// An id that resolves to no object any more (`GetObjectById` null, the JZ at 0x0068F7F4) is skipped and the walk goes
+    /// on: the listed object after it is activated.
+    #[test]
+    fn reactivate_hostiles_0x0068f7a0_skips_an_object_gone_and_goes_on() {
+        let (mut w, area) = scene();
+        let gone = grouped(&mut w, area, 1);
+        let kept = grouped(&mut w, area, 1);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(!active(&w, gone) && !active(&w, kept));
+        crate::world::destroy::queue(&mut w, gone, 0.0);
+        w.destroy_due();
+        assert!(w.get(gone).is_none());
+        w.switch_mode(GameMode::Explore, true);
+        assert!(w.get(gone).is_none());
+        assert!(active(&w, kept));
+    }
+
+    /// The list is emptied after the walk (0x005198D0 with 0 at 0x0068F80F): an object it held, made inactive again by
+    /// another cause after the leave, is not activated by a second walk.
+    #[test]
+    fn reactivate_hostiles_0x0068f7a0_empties_the_list() {
+        let (mut w, area) = scene();
+        let c = grouped(&mut w, area, 1);
+        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode(GameMode::Explore, true);
+        assert!(active(&w, c));
+        w.set_active(c, false);
+        w.reactivate_hostiles();
+        assert!(!active(&w, c));
+    }
+
+    /// Only the listed objects are activated: one made inactive during the conversation by another cause, not on the list,
+    /// stays inactive when the mode is left.
+    #[test]
+    fn reactivate_hostiles_0x0068f7a0_leaves_an_object_not_listed_inactive() {
+        let (mut w, area) = scene();
+        let hostile = grouped(&mut w, area, 1);
+        let friend = grouped(&mut w, area, 2);
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(active(&w, friend), "a friend is not deactivated, so not listed");
+        w.set_active(friend, false);
+        w.switch_mode(GameMode::Explore, true);
+        assert!(active(&w, hostile));
+        assert!(!active(&w, friend));
+    }
+}
+
 /// `CCObject::SetActive` (0x00698CD0), through `World::set_active` (the class's slot 0x140: `CCCreature::SetActive` 0x006B5D90,
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
