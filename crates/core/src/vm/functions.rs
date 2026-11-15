@@ -1528,6 +1528,86 @@ mod tests {
         assert!(is_object_valid(&mut world, area, vec![], F(1.0)).is_err());
     }
 
+    /// Runs `GetObjectType(object)` and answers the stack it leaves.
+    fn get_object_type(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(object),
+                Op::Action {
+                    command: GET_OBJECT_TYPE,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// GetObjectType 0x00659470: a found object pushes 1 << (its type byte at +0x14, minus 1) (0x006594AB-0x006594B7),
+    /// its OBJECT_TYPE_* mask.
+    #[test]
+    fn get_object_type_0x00659470_an_object_pushes_its_type_mask() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        for (kind, mask) in [
+            (ObjectType::Store, 16),
+            (ObjectType::Creature, 32),
+            (ObjectType::Item, 64),
+            (ObjectType::Trigger, 128),
+            (ObjectType::Placeable, 512),
+            (ObjectType::Waypoint, 4096),
+            (ObjectType::Sound, 16384),
+        ] {
+            let o = world.add(kind, "t", "r", area, Vec3::ZERO);
+            assert_eq!(get_object_type(&mut world, O(o)).unwrap(), [I(mask)], "{kind:?}");
+        }
+    }
+
+    /// The module (type byte 3) and an area (4) are found too: OBJECT_TYPE_MODULE 4 and OBJECT_TYPE_AREA 8.
+    #[test]
+    fn get_object_type_0x00659470_the_module_and_an_area_push_their_masks() {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        assert_eq!(get_object_type(&mut world, O(module)).unwrap(), [I(4)]);
+        assert_eq!(get_object_type(&mut world, O(area)).unwrap(), [I(8)]);
+    }
+
+    /// A pin (type byte 0x11) pushes 1 << 16 and a world map (0x13) 1 << 18.
+    #[test]
+    fn get_object_type_0x00659470_a_pin_and_a_world_map_push_their_masks() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let map = world.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+        let pin = world.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+        assert_eq!(get_object_type(&mut world, O(pin)).unwrap(), [I(65536)]);
+        assert_eq!(get_object_type(&mut world, O(map)).unwrap(), [I(262144)]);
+    }
+
+    /// An id GetGameObjectById does not answer pushes 0 (`JZ` at 0x006594A9, ESI zeroed at 0x006594A0): OBJECT_INVALID,
+    /// an id never made, an object destroyed.
+    #[test]
+    fn get_object_type_0x00659470_an_id_not_there_pushes_0() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(get_object_type(&mut world, O(OBJECT_INVALID)).unwrap(), [I(0)]);
+        assert_eq!(get_object_type(&mut world, O(c + 1000)).unwrap(), [I(0)]);
+        world.destroy(c);
+        assert_eq!(get_object_type(&mut world, O(c)).unwrap(), [I(0)]);
+    }
+
+    /// A value that is not an object fails StackPopObject and the script (-639, 0x0065948C).
+    #[test]
+    fn get_object_type_0x00659470_a_non_object_fails_the_script() {
+        let mut world = World::default();
+        assert!(get_object_type(&mut world, I(1)).is_err());
+        assert!(get_object_type(&mut world, F(1.0)).is_err());
+    }
+
     fn string(t: &str) -> Vec<Value> {
         vec![Value::String(Arc::from(t))]
     }
