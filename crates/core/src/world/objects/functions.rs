@@ -7057,4 +7057,98 @@ mod get_m2da_rows_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(set_name(&mut w, c, "Rex").is_empty());
     }
+
+    /// A host whose appearance table gives every row the `MeleeRingOffset` `.0` and lacks every other column and table.
+    struct RingOffset(f32);
+
+    impl Data for RingOffset {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (column == "MeleeRingOffset").then_some(self.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// GetMeleeRingPosition (0x0066CAC0) of `o` and `ring`, the object then the index as the script gives them
+    /// (StackPopObject at 0x0066CADC, StackPopInteger at 0x0066CB03), over `host`: the stack it leaves.
+    fn ring_position(w: &mut World, o: u32, ring: i32, host: Option<&dyn Data>) -> Vec<Value> {
+        let ops = vec![
+            Op::Const(Value::Int(ring)),
+            Op::Const(Value::Object(o)),
+            Op::Action {
+                command: crate::script_commands::GET_MELEE_RING_POSITION,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        f.data = host;
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    fn floats(v: Vec3) -> Vec<Value> {
+        vec![Value::Float(v.x), Value::Float(v.y), Value::Float(v.z)]
+    }
+
+    /// 0x0066CADC then 0x0066CB03: the object is the cell on top, the index under it; the creature's ring 0 is answered.
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_pops_the_object_then_the_index() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
+    }
+
+    /// `MeleeRings::At` (0x007CCC30, at 0x0066CB4F): ring 0's centre, its position plus its offset (the clamped
+    /// `MeleeRingOffset` times the share at 0x00B0F500) along its orientation.
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_answers_the_rings_centre() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let host = RingOffset(0.5);
+        let offset = 0.5 * crate::combat::melee_ring::OFFSET_SHARE;
+        assert_eq!(
+            ring_position(&mut w, c, 0, Some(&host)),
+            floats(Vec3::new(1.0, 2.0 + offset, 3.0))
+        );
+    }
+
+    /// The `JNC` at 0x0066CB4C: an index not below the ring count, compared unsigned, gives (0, 0, 0); -1 too.
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_an_index_past_the_rings_is_zero() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        for ring in [1, 2, -1, i32::MIN] {
+            assert_eq!(ring_position(&mut w, c, ring, None), floats(Vec3::ZERO), "{ring}");
+        }
+    }
+
+    /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066CB2C: a placeable, an area, the module, the party and an id of
+    /// nothing give (0, 0, 0).
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_anything_not_a_creature_is_zero() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 5.0, 6.0));
+        for o in [p, area, w.module(), w.party(), 0x7FFF_0000] {
+            assert_eq!(ring_position(&mut w, o, 0, None), floats(Vec3::ZERO), "{o}");
+        }
+    }
+
+    /// StackPushVector (0x0066CB7D) on both paths: one vector, its three floats and nothing more, found or not.
+    #[test]
+    fn get_melee_ring_position_0x0066cac0_pushes_one_vector() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(ring_position(&mut w, c, 0, None).len(), 3);
+        assert_eq!(ring_position(&mut w, c, 5, None).len(), 3);
+        assert_eq!(ring_position(&mut w, OBJECT_INVALID, 0, None).len(), 3);
+    }
 }

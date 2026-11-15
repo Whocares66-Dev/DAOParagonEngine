@@ -119,7 +119,7 @@ const MOST_OFFSET: f32 = 0.5;
 /// The share of the clamped `MeleeRingOffset` ring 0 keeps as its offset (+0x24): the double at `0x00B0F500`, multiplied at
 /// 0x006AC39E by `CreateMeleeRings` (the same double `SetupMovementPath` scales the personal space by,
 /// [`crate::movement::path_search::RADIUS_FACTOR`]).
-const OFFSET_SHARE: f32 = 0.6;
+pub(crate) const OFFSET_SHARE: f32 = 0.6;
 /// Places each side of a claimed run that are marked as its margin: `MarkMargin` (0x007CB920) takes the larger of two statics,
 /// both 1 (0x00C111D0, 0x00C111CC), and its loops run to it inclusive, so two places outward from each end.
 const MARGIN: i32 = 2;

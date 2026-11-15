@@ -14,14 +14,14 @@ use crate::math::Vec3;
 use crate::vm::commands::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
     CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
-    GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_MELEE_RING_POSITION, GET_NAME,
-    GET_OBJECTS_IN_AREA, GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_ACTION,
-    GET_PLACEABLE_BASE_TYPE, GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY,
-    GET_VISUAL_EFFECT_LOCATION, IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID,
-    LOCATION as LOCATION_COMMAND, SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION,
-    SET_LOCAL_PLAYER, SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME,
-    SET_OBJECT_ACTIVE, SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE,
-    SET_POSITION, SET_TAG, SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
+    GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_NAME, GET_OBJECTS_IN_AREA,
+    GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_ACTION, GET_PLACEABLE_BASE_TYPE,
+    GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION,
+    IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID, LOCATION as LOCATION_COMMAND,
+    SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION, SET_LOCAL_PLAYER,
+    SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME, SET_OBJECT_ACTIVE,
+    SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG,
+    SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
 use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
@@ -3083,35 +3083,6 @@ fn has_conversation_0x0065db60_follows_the_instance_conversation() {
     };
     world.read_instance_reactions(p, &set);
     assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(1)]);
-}
-
-/// GetMeleeRingPosition: a creature's ring centre while the index is below its ring count,
-/// else (0, 0, 0).
-#[test]
-fn melee_ring_centres() {
-    let mut world = World::default();
-    let area = area_with(&mut world);
-    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 3.0));
-    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(4.0, 5.0, 6.0));
-    let ring = |w: &mut World, o: u32, i: i32| {
-        run(
-            w,
-            c,
-            vec![
-                int(i),
-                object(o),
-                Op::Action {
-                    command: GET_MELEE_RING_POSITION,
-                    args: 2,
-                },
-            ],
-        )
-    };
-    let v = |x: f32, y: f32, z: f32| vec![Value::Float(x), Value::Float(y), Value::Float(z)];
-    assert_eq!(ring(&mut world, c, 0), v(1.0, 2.0, 3.0));
-    assert_eq!(ring(&mut world, c, 1), v(0.0, 0.0, 0.0));
-    assert_eq!(ring(&mut world, c, -1), v(0.0, 0.0, 0.0));
-    assert_eq!(ring(&mut world, p, 0), v(0.0, 0.0, 0.0));
 }
 
 /// GetPCSpeaker run by `caller` over the int `under`: what the stack holds after.
