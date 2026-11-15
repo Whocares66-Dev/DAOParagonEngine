@@ -81,8 +81,7 @@ use bevy::prelude::*;
 use bevy::shader::{ShaderDefVal, ShaderSettings};
 use paragon_core::shadow_maps::{ShadowMaps, ShadowReach};
 use paragon_core::shadow_partition::{
-    CasterBounds, EMPTY, NEAR_MARGIN, SIDE, add_sphere, compute_light_space_bounds, fit_projection, focus_place,
-    set_light_direction,
+    CasterBounds, EMPTY, SIDE, add_sphere, build_light_space_hull, fit_projection, focus_place, set_light_direction,
 };
 
 /// The vanilla path's near and far maps reach, in metres (kShadowMaps_SetPartitions, 0x004555E6),
@@ -463,8 +462,8 @@ fn fit(
                 // The slice's hull in the sun's frame (`ComputeLightSpaceBounds` 0x004534A0: the box of the slice's eight corners
                 // through the light's view), and the light camera about its centre (0x00452F90).
                 let to_sun = |p: Vec3| Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p));
-                let hull = compute_light_space_bounds(&sun_frame, &corners.map(ToCore::core));
-                let margin = ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs();
+                // `Partition::BeginFrame` (0x00453710): the hull and its margin (core's `build_light_space_hull`).
+                let (hull, margin) = build_light_space_hull(&sun_frame, &corners.map(ToCore::core));
                 let forward = level_from_world.transform_vector3(Vec3::from(eye.forward()));
                 let eye_at = level_from_world.transform_point3(eye.translation());
                 // The slice's centre (`BuildFrustum` 0x004522CB: the near plus half (the double at 0x00AE70F8) of the way to the far, along the view).
