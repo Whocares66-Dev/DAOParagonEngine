@@ -4585,7 +4585,7 @@ fn set_ability_result_0x0065e050_pops_the_projectile_target_only_for_three_argum
     assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4)]).is_empty());
 }
 
-/// `PlayOverlayAnimation` (0x00659300, command 196): the object must be found (0x006593A6) and the force int is passed on
+/// `PlayOverlayAnimation` (0x00659300, command 196): the object must be found (0x00659375) and the force int is passed on
 /// (0x00696B50's `force`); nothing is asked for a missing object.
 #[test]
 fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {

@@ -852,9 +852,10 @@ impl Functions<'_> {
             // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
             // then the target).
             PLAY_ADDITIVE_ANIMATION => {
-                // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x006593A6); the row's state tests
-                // (the playing animation's State 1 declines, the row's State 1 or 2, a weight not 0 unless forced:
-                // 0x00696B50) are the host's, which holds the animations.
+                // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x00659375); the row's state tests
+                // (the playing animation's State 1 declines, 0x00659387: `performing::script_command_play_overlay_animation`;
+                // the clip an override or additive one, a weight not 0 unless forced: 0x00696B50) are asked by the host,
+                // which holds the animations.
                 let o = m.pop_object()?;
                 let row = m.pop_int()?;
                 let force = m.pop_int()? != 0; // 0x00659358

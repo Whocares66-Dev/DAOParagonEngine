@@ -696,6 +696,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064C060,ScriptBackend::ForScript_SetGroupHostility,changed,False,,b9-1115-031649-33612,0.43,1.5
 0x0064C310,GroupHostility::Load,cannot,False,,b4-1114-120950-2456,0.0,0.0
 0x0064DC00,GUI::ShowContainerGUIMessage::ForScript_OpenInventory,changed,True,True,b5-1112-204331-10424,1.34,1.8
+0x0064DD60,CVirtualMachineCommands::ExecuteCommand,changed,True,,b4-1115-061336-49640,2.76,3.6
 0x0064E960,ScriptCommand::GETLOWRESTIMER,changed,False,,b12-1115-013144-44076,1.2,1.8
 0x0064EAB0,ScriptCommand::RANDOM,changed,False,,b9-1115-033715-33612,0.44,1.2
 0x0064EF00,ScriptCommand::POW,changed,True,,b9-1115-033715-33612,1.33,3.7
@@ -721,6 +722,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00651150,ScriptCommand::PopEquipSlotAndWeaponSet,changed,False,,b10-1115-004305-44076,0.59,1.4
 0x00651240,ScriptCommand::PLAYCUTSCENE,changed,False,,b12-1114-231232-44076,0.42,1.4
 0x00651610,ScriptCommand::GETPARTY,changed,False,,b12-1115-013144-44076,0.25,0.8
+0x00651650,ScriptCommand::GETTACTICPRESETID,changed,False,,b4-1115-061336-49640,0.74,2.3
+0x006516B0,ScriptCommand::SETTACTICPRESETID,changed,False,,b4-1115-061336-49640,1.0,2.9
+0x00651710,ScriptCommand::ADDTACTICPRESETID,changed,False,,b4-1115-061336-49640,0.58,1.4
 0x00651780,ScriptCommand::SHOWTUTORIAL,changed,False,,b12-1114-231232-44076,0.41,0.8
 0x006517D0,EffectMatcher::CreatorIs,changed,False,,b6-1115-021529-46700,0.24,1.0
 0x00651810,EffectMatcher::TypeIs,changed,False,,b5-1114-213845-44076,0.23,1.0
@@ -768,6 +772,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00658AA0,ScriptCommand::SETEVENTSCRIPT,changed,True,,b4-1115-030320-33612,1.69,3.4
 0x00658CC0,ScriptCommand::ENABLEEVENT,changed,True,,b4-1115-030320-33612,1.56,2.8
 0x00658DB0,ScriptCommand::REGISTEREVENTLISTENER,changed,True,,b4-1115-030320-33612,1.47,2.4
+0x00659300,ScriptCommand::PLAYOVERLAYANIMATION,changed,True,,b4-1115-061336-49640,2.1,3.5
 0x006596A0,ScriptCommand::GETTAG,changed,True,True,b3-1112-225827-10424,5.99,5.5
 0x006599E0,ScriptCommand::DESTROYOBJECT,changed,True,,b6-1115-043308-49640,2.37,3.7
 0x00659A50,ScriptCommand::ISDESTROYABLE,changed,True,,b6-1115-043308-49640,1.45,1.9
