@@ -457,16 +457,6 @@ mod tests {
         assert!(can_glow(world.get(id).unwrap(), true));
     }
 
-    /// A placeable that is active and interactive; its shown-in-room flag is what the caller passes.
-    fn glowing_placeable(world: &mut World) -> u32 {
-        let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let o = world.get_mut(id).unwrap();
-        o.active = true;
-        o.deactivating = false;
-        o.state.insert("interactive", 1);
-        id
-    }
-
     /// `CCPlaceable::CanGlow` (0x0074BCF0) calls `CCObject::CanGlow` (0x00695640) and answers its byte as a bool: shown,
     /// active and interactive, the placeable glows.
     #[test]
