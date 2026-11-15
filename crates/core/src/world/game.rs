@@ -3259,4 +3259,104 @@ mod tests {
         assert!(!run);
         assert!(log.is_empty(), "{log:?}");
     }
+
+    /// GetCreatureProperty(o, property, kind) as a script calls it, over the int 7: the kind pushed first, the object
+    /// last. The stack it leaves.
+    fn get_creature_property(world: &mut crate::world::World, o: u32, property: i32, kind: i32) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let ops = vec![
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(kind)),
+            Op::Const(Value::Int(property)),
+            Op::Const(Value::Object(o)),
+            Op::Action {
+                command: GET_CREATURE_PROPERTY,
+                args: 3,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// GetCreatureProperty 0x0066D0E0 pops the object, the property, then the value type (0x0066CF6E, 0x0066CF8C,
+    /// 0x0066CFA8 in the helper 0x0066CF60) and pushes one float (0x0066D105) over the cell beneath.
+    #[test]
+    fn get_creature_property_0x0066d0e0_pops_object_property_type_and_pushes_one_float() {
+        use crate::world::properties::BASE;
+        assert_eq!(arity(GET_CREATURE_PROPERTY), Some(3));
+        let (mut w, c, _) = set_creature_property_world();
+        assert_eq!(
+            get_creature_property(&mut w, c, ATTRIBUTE, BASE),
+            [Value::Int(7), Value::Float(10.0)]
+        );
+    }
+
+    /// The helper's jump table (0x0066CFEF): 1 the total (0x006435C0), 2 the base (0x006436B0), 3 the current
+    /// (0x006437A0), 4 the modifier (0x00643890).
+    #[test]
+    fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type() {
+        use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
+        let (mut w, c, _) = set_creature_property_world();
+        let props = &mut w.get_mut(c).unwrap().properties;
+        props.insert((crate::combat::HEALTH, MODIFIER), 6.0);
+        props.insert((crate::combat::HEALTH, CURRENT), 20.0);
+        let health = crate::combat::HEALTH;
+        assert_eq!(get_creature_property(&mut w, c, health, TOTAL)[1], Value::Float(56.0));
+        assert_eq!(get_creature_property(&mut w, c, health, BASE)[1], Value::Float(50.0));
+        assert_eq!(get_creature_property(&mut w, c, health, CURRENT)[1], Value::Float(20.0));
+        assert_eq!(get_creature_property(&mut w, c, health, MODIFIER)[1], Value::Float(6.0));
+    }
+
+    /// The value is pushed as the property's float (FLD/FSTP at 0x0066D0F8-0x0066D102, no `_ftol2_sse`): 12.75 stays
+    /// 12.75, -2.5 stays -2.5.
+    #[test]
+    fn get_creature_property_0x0066d0e0_pushes_the_float_untruncated() {
+        use crate::world::properties::{BASE, MODIFIER};
+        let (mut w, c, _) = set_creature_property_world();
+        let props = &mut w.get_mut(c).unwrap().properties;
+        props.insert((ATTRIBUTE, BASE), 12.75);
+        props.insert((ATTRIBUTE, MODIFIER), -2.5);
+        assert_eq!(
+            get_creature_property(&mut w, c, ATTRIBUTE, BASE)[1],
+            Value::Float(12.75)
+        );
+        assert_eq!(
+            get_creature_property(&mut w, c, ATTRIBUTE, MODIFIER)[1],
+            Value::Float(-2.5)
+        );
+    }
+
+    /// A value type outside 1 to 4 leaves the -1.0 (0x00AE2E00, stored at 0x0066D0EB; the JA at 0x0066CFE9).
+    #[test]
+    fn get_creature_property_0x0066d0e0_answers_minus_one_for_a_type_outside_1_to_4() {
+        let (mut w, c, _) = set_creature_property_world();
+        for kind in [0, 5, -1, 100] {
+            assert_eq!(
+                get_creature_property(&mut w, c, ATTRIBUTE, kind)[1],
+                Value::Float(-1.0),
+                "type {kind}"
+            );
+        }
+    }
+
+    /// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers -1.0 (the JZ at 0x0066CFC3): a placeable
+    /// holding health of its own, an item, an invalid id.
+    #[test]
+    fn get_creature_property_0x0066d0e0_answers_minus_one_for_anything_not_a_creature() {
+        use crate::world::properties::{BASE, CURRENT, TOTAL};
+        let (mut w, c, p) = set_creature_property_world();
+        let area = w.get(c).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for o in [p, item, OBJECT_INVALID] {
+            for kind in [TOTAL, BASE, CURRENT] {
+                assert_eq!(
+                    get_creature_property(&mut w, o, crate::combat::HEALTH, kind)[1],
+                    Value::Float(-1.0)
+                );
+            }
+        }
+    }
 }
