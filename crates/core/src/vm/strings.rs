@@ -1666,6 +1666,95 @@ mod tests {
         assert_eq!(log_stack(-3.0), [text("below"), Value::Float(0.0)]);
     }
 
+    /// `ScriptCommand::SQRT` (0x0064EFA0) run on one float, with a string below it: the whole stack it leaves.
+    fn sqrt_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: SQRT, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::SQRT` (0x0064EFA0) run on one float: what it pushes.
+    fn sqrt(x: f32) -> f32 {
+        match sqrt_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Sqrt of a positive argument is its square root (`_CIsqrt` at 0x0064EFD3).
+    #[test]
+    fn sqrt_0x0064efa0_pushes_the_square_root_of_a_positive_argument() {
+        assert_eq!(sqrt(4.0), 2.0);
+        assert_eq!(sqrt(0.25), 0.5);
+        assert_eq!(sqrt(1.0), 1.0);
+        assert!((sqrt(2.0) - 1.414_213_5).abs() < 1e-6);
+    }
+
+    /// `_CIsqrt` takes the root of the float in double and the result is rounded once to a float (`FSTP float` at
+    /// 0x0064EFD8): bit for bit, subnormals, the largest float and +infinity too.
+    #[test]
+    fn sqrt_0x0064efa0_rounds_the_double_square_root_once_to_a_float() {
+        for x in [
+            f32::from_bits(1),
+            f32::MIN_POSITIVE,
+            1.0e-10,
+            0.1,
+            0.3,
+            2.0,
+            3.0,
+            7.25,
+            12.345,
+            1000.0,
+            123_456.79,
+            1.0e30,
+            f32::MAX,
+        ] {
+            let expected = f64::from(x).sqrt() as f32;
+            assert_eq!(sqrt(x).to_bits(), expected.to_bits(), "sqrt({x})");
+        }
+        assert_eq!(sqrt(f32::INFINITY), f32::INFINITY);
+    }
+
+    /// `FCOM` against 0 and `TEST AH,0x41` (0x0064EFCC) skip the root for an argument less than or equal to 0: the 0.0 of
+    /// `FLDZ` (0x0064EFC2) is pushed, not NaN, and -0.0 gives +0.0.
+    #[test]
+    fn sqrt_0x0064efa0_of_zero_or_a_negative_argument_is_zero() {
+        for x in [0.0f32, -0.0, -1.0, -4.0, -1000.0, f32::NEG_INFINITY] {
+            assert_eq!(sqrt(x).to_bits(), 0.0f32.to_bits(), "sqrt({x})");
+        }
+    }
+
+    /// A NaN compares unordered, which sets C0 and C3: `TEST AH,0x41` skips the root and 0.0 is pushed.
+    #[test]
+    fn sqrt_0x0064efa0_of_a_nan_is_zero() {
+        assert_eq!(sqrt(f32::NAN).to_bits(), 0.0f32.to_bits());
+        assert_eq!(sqrt(-f32::NAN).to_bits(), 0.0f32.to_bits());
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EFAE): the command fails (-0x27F at 0x0064EFB7) and
+    /// pushes nothing.
+    #[test]
+    fn sqrt_0x0064efa0_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        for below in [Value::Int(4), text("x")] {
+            let ops = vec![Op::Const(below), Op::Action { command: SQRT, args: 1 }, Op::Retn];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
+    /// Sqrt pops its one float and pushes one float: the cell below is left as it was, in either branch.
+    #[test]
+    fn sqrt_0x0064efa0_pushes_one_float_and_leaves_the_cell_below() {
+        assert_eq!(sqrt_stack(9.0), [text("below"), Value::Float(3.0)]);
+        assert_eq!(sqrt_stack(-9.0), [text("below"), Value::Float(0.0)]);
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
