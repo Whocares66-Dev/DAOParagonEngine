@@ -73,6 +73,8 @@ pub fn rand() -> f32 {
 pub struct EventRef {
     pub fev: Arc<Fev>,
     pub index: usize,
+    /// The path the event was asked by, as it was asked (the content's +0x1C, `CContent_FMOD::LoadEvent` 0x005C3390).
+    pub asked: String,
 }
 
 impl EventRef {
@@ -82,6 +84,14 @@ impl EventRef {
 
     pub fn path(&self) -> &str {
         &self.event().path
+    }
+
+    /// The name an instance of the event goes by (`SoundEventInstance::GetProjectName` 0x005B6860, core's
+    /// `get_project_name`): the path it was asked by, ending in the event's own name as the project holds it.
+    pub fn project_name(&self) -> String {
+        let path = self.path();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        paragon_core::audio::get_project_name(&self.asked, name)
     }
 }
 
@@ -259,11 +269,16 @@ impl SoundBank {
     /// An event by its path (`global_amb_glo/fire_emitter/amb_ext_smfire_lp`): its project is the
     /// first segment.
     pub fn event(&self, path: &str) -> Option<EventRef> {
+        let asked = path;
         let path = path.replace('\\', "/");
         let project = path.split('/').next()?;
         let fev = self.project(project)?;
         let index = fev.events.iter().position(|e| e.path.eq_ignore_ascii_case(&path))?;
-        Some(EventRef { fev, index })
+        Some(EventRef {
+            fev,
+            index,
+            asked: asked.to_owned(),
+        })
     }
 
     /// A wave decoded. IMA ADPCM and PCM are kept (they are short); MPEG, the music's, is not.

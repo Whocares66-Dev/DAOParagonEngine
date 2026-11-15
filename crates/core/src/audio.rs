@@ -2874,10 +2874,24 @@ pub const MAIN_TRACK: &str = "main";
 /// The combat track's name (the string at 0x00AFED3C).
 pub const COMBAT_TRACK: &str = "combat";
 
-/// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name (`GetProjectName` 0x005B6860, the
-/// event's full path) equal to the one asked as `std::operator==` compares (0x005BA1A9, `TEST AL,AL` at 0x005BA1B0): the same
-/// characters, case and all, so a name differing in case or in its slashes stops nothing. Every instance the manager holds
-/// is walked (+0xAC, 0x005BA13B..0x005BA1F4), whoever started it, and each that matches is stopped.
+/// `SoundEventInstance::GetProjectName` (0x005B6860): the name an instance of an event goes by, which `ForScript_StopSound`
+/// compares. It is the path the event was asked by, kept as it was asked (`CContent_FMOD::LoadEvent` 0x005C3390 copies it
+/// into the content's +0x1C at 0x005C33DD; 0x005B68A7 copies that out), with what follows its last slash (the string at
+/// 0x00AEBF7C, searched from the end: 0x005B68EC, 0x004C0640) replaced by the event's own name as its project holds it
+/// (0x005B6904..0x005B6927). A path with no slash past its first character stays whole (`JLE` at 0x005B68F7). So the
+/// folders keep the asker's case and the event's name takes the project's.
+pub fn get_project_name(asked: &str, event_name: &str) -> String {
+    match asked.rfind('/') {
+        Some(slash) if slash > 0 => format!("{}{event_name}", &asked[..=slash]),
+        _ => asked.to_owned(),
+    }
+}
+
+/// Whether `ScriptBackend::ForScript_StopSound` (0x005BA100) stops an instance: its name ([`get_project_name`]) equal to
+/// the one asked as `std::operator==` compares (0x005BA1A9, `TEST AL,AL` at 0x005BA1B0): the same characters, case and
+/// all, so a name differing in case or in its slashes stops nothing. Every instance the manager holds is walked (+0xAC,
+/// 0x005BA13B..0x005BA1F4), whoever started it (`SoundEventInstance::Start` puts each that sounds there, 0x005BAE4D), and
+/// each that matches is stopped.
 pub fn stop_sound_matches(instance: &str, asked: &str) -> bool {
     instance == asked
 }
@@ -3555,6 +3569,37 @@ mod ducking_tests {
         m.play_sound(ON_CUTSCENE);
         m.stop_sound(ON_DEATH);
         assert_eq!(m.playing(), vec![ON_CUTSCENE]);
+    }
+
+    // GetProjectName 0x005B6860, which 0x005BA19B compares: the path as it was asked (the content's +0x1C, 0x005C33DD) up to
+    // its last slash, then the event's own name as its project holds it (0x005B6904..0x005B6927).
+    #[test]
+    fn an_instances_name_keeps_the_asked_folders_and_takes_the_projects_event_name() {
+        assert_eq!(get_project_name("GLO_GUI/Gui/click", "Click"), "GLO_GUI/Gui/Click");
+        assert_eq!(get_project_name("glo_gui/gui/click", "click"), "glo_gui/gui/click");
+        // So the string an event was played by stops it whatever the case of its folders, and a last segment in another
+        // case than the project's does not.
+        assert!(stop_sound_matches(
+            &get_project_name("GLO_GUI/gui/click", "click"),
+            "GLO_GUI/gui/click"
+        ));
+        assert!(!stop_sound_matches(
+            &get_project_name("GLO_GUI/gui/click", "click"),
+            "glo_gui/gui/click"
+        ));
+        assert!(!stop_sound_matches(
+            &get_project_name("glo_gui/gui/CLICK", "click"),
+            "glo_gui/gui/CLICK"
+        ));
+    }
+
+    // 0x005B68F7 (`JLE`): only a slash past the first character splits the path; with none the asked path is the name whole.
+    #[test]
+    fn an_instances_name_with_no_slash_past_its_start_is_the_asked_path_whole() {
+        assert_eq!(get_project_name("click", "Click"), "click");
+        assert_eq!(get_project_name("/click", "Click"), "/click");
+        assert_eq!(get_project_name("a\\b\\click", "Click"), "a\\b\\click");
+        assert_eq!(get_project_name("a/", "Click"), "a/Click");
     }
 
     /// A test's source: a music instance by its number and path.

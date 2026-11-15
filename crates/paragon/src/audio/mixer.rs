@@ -461,13 +461,11 @@ impl Mixer {
     /// creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order the instance
     /// holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds and lets hold and
     /// release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses ([`Mixer::start_pauses`]). Each voice
-    /// takes the event's name, which [`Mixer::stop_sound`] compares: the event's full path as the bank holds it
-    /// (`GetProjectName` 0x005B6860 builds it from the event the instance resolved, not from the string it was asked by;
-    /// that it is the path the bank's lookup gives is INFERRED from its project and name parts).
+    /// takes the instance's name, which [`Mixer::stop_sound`] compares ([`EventRef::project_name`]).
     pub fn on_start(&mut self, voices: &[VoiceId], event: &EventRef) {
         for v in voices {
             if let Some(e) = self.voices.get_mut(v) {
-                e.event = Some(event.path().to_owned());
+                e.event = Some(event.project_name());
             }
         }
         if let Some(&first) = voices.first()
@@ -1304,6 +1302,7 @@ mod tests {
                 group_properties: Vec::new(),
             }),
             index: 0,
+            asked: path.into(),
         }
     }
 
@@ -1356,6 +1355,24 @@ mod tests {
         assert_eq!(m.voices[&bare].stop_after, None);
         m.stop_sound("GLO_GUI/gui/hover");
         assert_eq!(m.voices[&c].stop_after, None, "another case stops nothing (0x005BA1B0)");
+    }
+
+    // 0x005BA19B: the name compared is the instance's GetProjectName (0x005B6860), the path as it was asked with the
+    // project's own event name last, not the bank's path: the asked string stops it, the bank's spelling does not.
+    #[test]
+    fn stop_sound_compares_the_name_the_event_was_asked_by() {
+        let mut m = test_mixer();
+        let mut event = event_named("glo_gui/gui/click", &[]);
+        event.asked = "GLO_GUI/Gui/click".into();
+        let v = test_voice(&mut m, "gui");
+        m.on_start(&[v], &event);
+        m.stop_sound("glo_gui/gui/click");
+        assert!(
+            m.voices[&v].stop_after.is_none(),
+            "the bank's spelling is not the instance's name"
+        );
+        m.stop_sound("GLO_GUI/Gui/click");
+        assert!(m.voices[&v].stop_after.is_some());
     }
 
     // SoundEventInstance::OnStart 0x005B9170: every instance's start walks its ducks (0x005B917A..0x005B91BF, SoundDuck::OnStart)
