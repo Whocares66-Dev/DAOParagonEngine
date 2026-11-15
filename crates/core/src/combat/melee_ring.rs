@@ -293,7 +293,8 @@ impl Ring {
 }
 
 /// Every target's rings (index 0 its own, then the meleering ones), by target. A target none has claimed
-/// is not kept (the exe empties such a ring), unless its ring is UpdateAlways (an ogre's, a dragon's, the broodmother's and the
+/// is not kept once its refresh has emptied its rings (the exe's `MeleeRing::Clear` 0x007CBDD0; a release alone empties
+/// nothing), unless its ring is UpdateAlways (an ogre's, a dragon's, the broodmother's and the
 /// archdemon's in apr_base): [`refresh_melee_ring`] makes those for their owner, whose bodies and near-only places are marked before any claim.
 #[derive(Clone, Debug, Default)]
 pub struct Rings {
@@ -307,7 +308,11 @@ impl Rings {
         self.release(object, None);
     }
 
-    /// Lets go of every place the attacker holds, or only on `target`'s rings.
+    /// Lets go of every place the attacker holds, or only on `target`'s rings: `MeleeRings::ReleaseClaim` (0x007CC060) runs
+    /// `MeleeRing::ReleaseClaim` (0x007CC000, [`Ring::release_claim`]) on each ring of one target's container (+0xB44), index 0
+    /// up to its count. That is all it does: a ring left with no claimant keeps its bodies, guard and near-only marks until its
+    /// owner's next refresh empties it ([`refresh_melee_ring`], `MeleeRing::Clear` 0x007CBDD0), so a claim made in between
+    /// (the choice's own release at 0x007CC5E5, then its claim) still sees them.
     pub fn release(&mut self, attacker: u32, target: Option<u32>) {
         for (t, rings) in &mut self.by_target {
             if target.is_none_or(|x| x == *t) {
@@ -316,8 +321,6 @@ impl Rings {
                 }
             }
         }
-        self.by_target
-            .retain(|_, r| !r.iter().all(|ring| ring.empty() && !ring.always));
     }
 
     /// The distinct claimants of `target`'s ring `ring` and the bearing of the middle of the first
@@ -1070,8 +1073,8 @@ fn mark_near(ring: &mut Ring, g: &Geom, face: f32, walls: &RingWalls<'_>) {
 /// the bodies (`MeleeRing::MarkPerceivedBody` `0x007CC870`), rebuilt from the creatures its owner perceives (every id
 /// of its set that is a creature, up to the owner's own), each on the places [`body_places`] gives, a place keeping the nearer, claims and margins on the places covered
 /// gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). A ring with no claimant is emptied, its
-/// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. A target's rings are kept only while it has a claimant
-/// or an UpdateAlways ring (see [`Rings`]).
+/// near-only marks too (`MeleeRing::Clear` `0x007CBDD0`), so a first claim sees none. A target's rings are dropped here once a refresh finds no
+/// claimant and no UpdateAlways ring (see [`Rings`]).
 ///
 /// The refresh is the owner's own: `CCCreature::Update` runs it over its rings (0x006BE83B, the loop on +0xB48..+0xB4C) in
 /// the statue block, so an owner whose update does not run this frame (its turn in the time slice, `World_Update`
@@ -1126,6 +1129,7 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
     let Some(rings) = f.world.melee.by_target.get_mut(&owner) else {
         return;
     };
+    let mut in_use = false;
     for (i, ring) in rings.iter_mut().enumerate() {
         // A ring with no claimant (0x006AC579) that is not UpdateAlways (0x006AC583) is emptied (`MeleeRing::Clear`
         // 0x007CBDD0), bodies and all.
@@ -1133,9 +1137,14 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
             ring.clear();
             continue;
         };
+        in_use = true;
         for &(who, at, space) in &bodies {
             ring.mark_perceived_body(g, who, at, space);
         }
+    }
+    // Every ring emptied: the owner's rings are as `BuildPlaces` made them, which Paragon keeps as no entry at all.
+    if !in_use {
+        f.world.melee.by_target.remove(&owner);
     }
 }
 
@@ -2332,10 +2341,56 @@ mod tests {
         refresh_bodies(&mut Functions::new(&mut world), &walls);
         assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().any(|n| *n));
         world.melee.release(a, Some(target));
+        // `MeleeRings::ReleaseClaim` 0x007CC060 empties nothing: the near-only marks stay until the owner's refresh.
+        assert!(world.melee.by_target.get(&target).unwrap()[0].near.iter().any(|n| *n));
         refresh_bodies(&mut Functions::new(&mut world), &walls);
-        // Paragon lets such a ring go altogether; either way no place is near-only to the next claim.
-        let rings = world.melee.by_target.get(&target);
-        assert!(rings.is_none_or(|r| r[0].near.iter().all(|n| !*n)));
+        // The refresh's `MeleeRing::Clear` (0x007CBDD0): Paragon then keeps no entry, a ring as `BuildPlaces` made it.
+        assert!(world.melee.by_target.get(&target).is_none());
+    }
+
+    /// `MeleeRings::ReleaseClaim` 0x007CC060 calls only 0x007CC000 (CALL at 0x007CC096), whose stores are the claim (+0x18),
+    /// the margin (+0x1C) and the claimant list: a ring its only claimant leaves keeps its body, guard and near-only marks.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_keeps_a_ring_left_with_no_claimant_marked() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let a = world.melee.holders(target, 0)[0].0;
+        let body = creature(&mut world, Vec3::new(0.0, -5.0, 0.0));
+        let ring = &mut world.melee.by_target.get_mut(&target).unwrap()[0];
+        ring.body[20] = body;
+        ring.body_distance[20] = 1.5;
+        ring.guard[18] = body;
+        ring.near[25] = true;
+        world.melee.release(a, Some(target));
+        assert!(world.melee.holders(target, 0).is_empty());
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert_eq!((ring.body[20], ring.body_distance[20]), (body, 1.5));
+        assert_eq!(ring.guard[18], body);
+        assert!(ring.near[25]);
+    }
+
+    /// `MeleeRings::ClaimNearest` (0x007CC5B0) releases the attacker on the target's rings (0x007CC5E5, 0x007CC060) and then
+    /// claims: the sole claimant's release leaves the bodies there, so its new claim avoids the places a body covers (its
+    /// whole old run due north, now under a body) even though no other claimant holds the ring.
+    #[test]
+    fn melee_rings_release_claim_0x007cc060_a_claim_after_the_choices_release_sees_the_bodies() {
+        let mut world = World::default();
+        let target = claimed_target(&mut world);
+        let a = world.melee.holders(target, 0)[0].0;
+        let claim = |r: &Ring| r.claim;
+        let old = held_by(&world, target, a, claim);
+        assert!(!old.is_empty());
+        let body = creature(&mut world, Vec3::new(0.0, 10.0, 0.0));
+        let ring = &mut world.melee.by_target.get_mut(&target).unwrap()[0];
+        for &p in &old {
+            ring.body[p] = body;
+            ring.body_distance[p] = 1.5;
+        }
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let run = held_by(&world, target, a, claim);
+        assert!(!run.is_empty());
+        assert!(run.iter().all(|p| !old.contains(p)), "{run:?} over {old:?}");
+        assert_eq!(held_by(&world, target, body, |r| r.body), old);
     }
 
     /// Appearance row 9 with `MeleeRingUpdateAlways` set on ring 0, every other column missing.
@@ -4803,7 +4858,7 @@ mod tests {
 
     /// The places of `target`'s ring 0 whose `field` is `who`.
     fn held_by(world: &World, target: u32, who: u32, field: fn(&Ring) -> [u32; PLACES]) -> Vec<usize> {
-        // A target whose rings have no claimant left is not kept: its places are all nobody's.
+        // A target whose rings a refresh emptied is not kept: its places are all nobody's.
         let ring = world
             .melee
             .by_target
