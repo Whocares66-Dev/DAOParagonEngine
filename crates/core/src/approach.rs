@@ -1300,41 +1300,56 @@ mod tests {
         assert!(!goal_far_from_camera_focus(3, Vec3::new(1000.0, 1000.0, 0.0), None));
     }
 
-    /// `CCPlaceable::InMeleeReach` (0x0074D0A0) measures in 3D and is on the spot only within 1e-6 (0x0074D183).
+    /// `CCPlaceable::InMeleeReach` (0x0074D0A0): a walker within 1.0 of the centre in 3D is in reach, 1.0 itself too
+    /// (0x0074D109), whatever the spot; its height counts.
     #[test]
-    fn in_melee_reach_is_three_dimensional_and_on_the_spot_within_a_micron() {
-        let centre = Vec3::new(0.0, 0.0, 0.0);
-        // Flat 0.9 away, but 3 m above the spot's floor level: the 3D distance to the centre is 1.0 + more.
-        assert!(!in_melee_reach(
-            centre,
-            Vec3::new(0.9, 0.0, 2.0),
-            Vec3::new(0.9, 0.0, 0.0)
-        ));
-        assert!(!in_melee_reach(
-            centre,
-            Vec3::new(3.0, 0.0, 0.0),
-            Vec3::new(2.0, 0.0, 0.0)
-        ));
+    fn in_melee_reach_within_the_reach_of_the_centre_in_3d() {
+        let centre = Vec3::ZERO;
+        let nearer_spot = Vec3::new(0.1, 0.0, 0.0);
+        assert!(in_melee_reach(centre, Vec3::new(MELEE_REACH, 0.0, 0.0), nearer_spot));
+        assert!(in_melee_reach(centre, Vec3::new(0.0, 0.0, MELEE_REACH), nearer_spot));
+        assert!(in_melee_reach(centre, Vec3::new(0.0, 0.5, 0.5), nearer_spot));
+        // Flat 0.9 away, but 0.5 up: 1.03 in 3D, beyond.
+        assert!(!in_melee_reach(centre, Vec3::new(0.9, 0.0, 0.5), nearer_spot));
+        assert!(!in_melee_reach(centre, Vec3::new(1.01, 0.0, 0.0), nearer_spot));
+    }
+
+    /// A spot no nearer to the centre than the walker (d2 >= d1, 0x0074D163) is in reach, however far, a tie too.
+    #[test]
+    fn in_melee_reach_when_the_spot_is_no_nearer_the_centre() {
+        let centre = Vec3::new(1.0, 1.0, 0.0);
+        let walker = Vec3::new(4.0, 1.0, 0.0);
+        assert!(in_melee_reach(centre, walker, Vec3::new(5.0, 1.0, 0.0)));
+        assert!(in_melee_reach(centre, walker, Vec3::new(1.0, 4.0, 0.0)));
+        assert!(in_melee_reach(centre, walker, Vec3::new(1.0, 1.0, 3.0)));
         assert!(in_melee_reach(
             centre,
-            Vec3::new(3.0, 0.0, 0.0),
-            Vec3::new(4.0, 0.0, 0.0)
+            Vec3::new(50.0, 1.0, 0.0),
+            Vec3::new(1.0, 1.0, 60.0)
         ));
-        assert!(in_melee_reach(
-            centre,
-            Vec3::new(0.0, 0.0, 0.9),
-            Vec3::new(0.0, 0.0, 0.0)
-        ));
-        assert!(!in_melee_reach(
-            centre,
-            Vec3::new(3.0, 0.0, 0.0),
-            Vec3::new(2.96, 0.0, 0.0)
-        ));
-        assert!(in_melee_reach(
-            centre,
-            Vec3::new(3.0, 0.0, 0.0),
-            Vec3::new(3.0, 0.0, 0.0)
-        ));
+        assert!(!in_melee_reach(centre, walker, Vec3::new(1.0, 1.0, 2.9)));
+    }
+
+    /// Else the walker strictly under 1e-6 from the spot in 3D (`Vector4f::Distance` 0x004519D0, 0x0074D191) is in reach;
+    /// at 1e-6 or more it is not.
+    #[test]
+    fn in_melee_reach_on_the_spot_strictly_within_a_micron() {
+        let centre = Vec3::new(-2.0, 0.0, 0.0);
+        let spot = Vec3::ZERO;
+        assert!(in_melee_reach(centre, spot, spot));
+        assert!(in_melee_reach(centre, Vec3::new(ON_SPOT / 2.0, 0.0, 0.0), spot));
+        assert!(!in_melee_reach(centre, Vec3::new(ON_SPOT, 0.0, 0.0), spot));
+        assert!(!in_melee_reach(centre, Vec3::new(2.0 * ON_SPOT, 0.0, 0.0), spot));
+    }
+
+    /// Beyond the reach, the spot nearer the centre and the walker not on it: not in reach.
+    #[test]
+    fn in_melee_reach_is_false_beyond_with_a_nearer_spot_not_reached() {
+        let centre = Vec3::ZERO;
+        let walker = Vec3::new(3.0, 0.0, 0.0);
+        assert!(!in_melee_reach(centre, walker, Vec3::new(2.0, 0.0, 0.0)));
+        assert!(!in_melee_reach(centre, walker, Vec3::new(2.96, 0.0, 0.0)));
+        assert!(!in_melee_reach(centre, walker, Vec3::new(0.0, 0.0, 0.0)));
     }
 
     /// RequestPath's time limit (0x0073EDEA-0x0073EE44): 3 ms an A* call, twice that over AI level 3 and no more: the factor
