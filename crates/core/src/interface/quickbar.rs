@@ -467,7 +467,7 @@ pub fn handle_message_set_quickslot_message(
 /// `GUI.SelectedChar.SwitchWeaponSet`): where the command the creature is doing (`GetCurrentCommandType` 0x0073C600, 0 for
 /// none) is an attack ([`crate::ATTACK`], 0x006AB388) or an ability ([`crate::USE_ABILITY`], 0x006AB38D), its commands are
 /// cleared the hard way (`ClearAllCommands(1, 0)` 0x0073C930 at 0x006AB398: a static one stays); then the next weapon set
-/// (`ForScript_SwitchWeaponSet(-1)` 0x006A8FA0 at 0x006AB3A1: the message's own set is not read), and one step of the
+/// (`ForScript_SwitchWeaponSet(-1)` 0x006A8FA0 at 0x006AB3A1, `PUSH -0x1` at 0x006AB39D), and one step of the
 /// quickbar's usable marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1`
 /// at 0x006AB3B8).
 pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
@@ -1650,7 +1650,11 @@ mod tests {
 #[cfg(test)]
 mod saved_tests {
     use super::*;
+    use crate::Value::Object as O;
+    use crate::math::Vec3;
     use crate::world::World;
+    use crate::{Op, Script};
+    use std::sync::Arc;
 
     /// An element with ability 0 makes no entry but its index counts (0x0062C486), and a slot's template is kept
     /// lowercased with its tag, the tag empty or not.
@@ -1869,7 +1873,10 @@ mod saved_tests {
         let (mut world, hero) = hero_with_bar(2);
         let bar = world.interface.quickbars.get_mut(&hero).unwrap();
         bar.slots.insert((2, 5), QuickSlot::ability(123));
-        bar.slots.insert((2, 6), tagged(500, "gen_im_potion"));
+        let mut item_slot = QuickSlot::ability(500);
+        item_slot.tag = "gen_im_potion".into();
+        item_slot.template = "gen_im_potion".into();
+        bar.slots.insert((2, 6), item_slot);
         assert_eq!(get_quickslot(&mut world, hero, 5), [crate::Value::Int(123)]);
         assert_eq!(get_quickslot(&mut world, hero, 6), [crate::Value::Int(500)]);
     }
