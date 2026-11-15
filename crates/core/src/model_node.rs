@@ -401,7 +401,7 @@ mod tests {
             lists.head_part(slot, name);
         }
         for (slot, name) in names.iter().enumerate().filter(|(_, n)| !n.is_empty()) {
-            for lod in [0, 2, 3] {
+            for lod in 0..4 {
                 let file = model_file_for_level(&lists, name, lod, |_| true);
                 let undrawn = LOD_UNDRAWN_HEAD_SLOTS.contains(&slot) && LOD_UNDRAWN_LEVELS.contains(&lod);
                 assert_eq!(file.is_none(), undrawn, "{name} at {lod}");

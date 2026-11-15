@@ -1102,6 +1102,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006BF8A0,CCCreature::GetKillerDeathAnimation,changed,False,True,b5-1114-101342-26000,1.15,2.8
 0x006C04C0,CCCreature::OnModelLoaded,changed,True,False,b3-1112-180823-48028,10.57,20.3
 0x006C06F0,CCCreature::ReadFields,changed,True,,b2-1114-215159-44076,6.14,9.1
+0x006C0DE0,BuildAppearanceModel,changed,True,,b5-1114-225731-44076,3.72,8.3
 0x006C13B0,CCCreature::OnModelLoadedCallback,same,False,,b3-1114-173512-32464,0.31,0.7
 0x006C1400,CCCreature::SetAppearance,changed,True,,b3-1114-180340-32464,4.76,9.6
 0x006C16E0,CCCreature::OnItemEquipped,changed,True,,b5-1114-170700-32464,7.91,14.3
