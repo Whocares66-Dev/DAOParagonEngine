@@ -186,8 +186,8 @@ impl Functions<'_> {
     /// or the party none), its slot 0x124 called with the value's low 16 bits sign-extended (`MOVSX ECX, word` at 0x0065A298)
     /// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
     /// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
-    /// keeps no health: GetHealth's slot 0x120 answers a waypoint 1 and the rest -1 whatever was set
-    /// (`properties::health_of`), so the call changes nothing a script reads.
+    /// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
+    /// (`properties::health_of`), so Paragon stores no value for it.
     pub fn set_health(&mut self, o: u32, value: i32) {
         let value = i32::from(value as i16); // 0x0065A298
         match self.world.object(o).map(|x| x.kind) {
