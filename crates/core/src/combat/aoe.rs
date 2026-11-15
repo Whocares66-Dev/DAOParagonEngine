@@ -8,6 +8,7 @@ use crate::effects::EffectData;
 use crate::interface::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
+use crate::movement::walkgrid::WalkGrid;
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
@@ -723,11 +724,8 @@ impl Functions<'_> {
 /// 0x007E60D0, finds it among the area's objects no longer: [`Functions::join_area`]), and one whose owner is not put back
 /// stays in none.
 ///
-/// Not ported: the walk grid's cells given back (0x007E56BB..0x007E573D: each cell kept at +0x4E0 popped and
-/// `Pathfinding::Grid::RemovePlaceableCounter` 0x00A49110 called on it, where the area has a grid). Only slot 62's
-/// marking for one applied at a location (+0x4A4; 0x007E6286..0x007E6390, `AddPlaceableCounter` 0x00A490B0 and the push
-/// at 0x007E6390) keeps those cells, and [`Functions::join_area`] and [`Functions::apply_area_of_effect`] mark none: there
-/// are no cells to give back until that marking is ported, and the two go together.
+/// The walk grid's cells it counted are given back (0x007E56BB..0x007E573D) by [`sync_walk_grid`], which the host runs on
+/// the grid it holds.
 fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     if f.world.area(aoe).is_some() {
         f.exit_listed_inside(aoe);
@@ -748,6 +746,48 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
     };
     a.effect = -1; // 0x007A056C
     crate::world::destroy::queue(world, aoe, now); // slot 0x198 at 0x007A0580
+}
+
+/// The walk grid of `area` brought to its areas of effect at a location (`stationary`, +0x4A4), the part of slot 62
+/// (`CCAreaOfEffectObject::SetLocation` 0x007E60D0, 0x007E6286-0x007E63B5) and slot 64 (`RemoveFromArea` 0x007E5670,
+/// 0x007E56BB-0x007E573D) that reaches the grid of the area (`AreaGridMap::Find` 0x00A486A0 for the area's id; none for an
+/// area whose grid is not loaded, 0x007E62C3). Each one in `area` not yet on the grid counts the cells around its centre
+/// that it holds (its own containment, [`AoeData::contains`] at its position, slot 0x180 at 0x007E6365) into their
+/// placeable counters ([`WalkGrid::mark_area_of_effect`]). Each one on the grid that is no longer an area of effect in
+/// `area` (taken out of it, or destroyed) gives them back ([`WalkGrid::unmark_area_of_effect`]). An area of effect on an
+/// object counts nothing. The host holds the grid and calls this with the area that grid is of; the counter is what
+/// the pathfinder's cost and the counted free test read.
+pub fn sync_walk_grid(world: &World, grid: &mut WalkGrid, area: u32) {
+    for id in grid.areas_of_effect_marked() {
+        if counted_on_grid(world, area, id).is_none() {
+            grid.unmark_area_of_effect(id);
+        }
+    }
+    for id in world.ids() {
+        if let Some((at, a)) = counted_on_grid(world, area, id) {
+            grid.mark_area_of_effect(id, at, a.radius, |p| a.contains(at, p));
+        }
+    }
+}
+
+/// Whether [`sync_walk_grid`] would change the grid: an area of effect on it that is no longer one to count, or one to
+/// count not yet on it. The host asks first, so a grid with nothing to do is not written.
+pub fn walk_grid_stale(world: &World, grid: &WalkGrid, area: u32) -> bool {
+    grid.areas_of_effect_marked()
+        .into_iter()
+        .any(|id| counted_on_grid(world, area, id).is_none())
+        || world
+            .ids()
+            .into_iter()
+            .any(|id| counted_on_grid(world, area, id).is_some() && !grid.area_of_effect_marked(id))
+}
+
+/// An area of effect at a location in `area`: its centre and its values; none for anything else.
+fn counted_on_grid(world: &World, area: u32, id: u32) -> Option<(Vec3, &AoeData)> {
+    world
+        .get(id)
+        .filter(|o| o.area == area)
+        .and_then(|o| o.aoe.as_ref().filter(|a| a.stationary).map(|a| (o.position, a)))
 }
 
 /// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius: the double at 0x00AE70F8
@@ -3629,6 +3669,212 @@ mod tests {
     #[test]
     fn cc_area_of_effect_object_0x007e5f10_lays_no_corners() {
         assert_eq!(AoeData::default().corners, [Vec2::ZERO; 4]);
+    }
+
+    /// An owner creature at (4, 0, 0) in one area and a sphere of radius 1 at the origin it owns, its placing at the owner
+    /// pending, in the same area or another: (world, owner's area, the area of effect's area, owner, area of effect).
+    fn placing(same_area: bool) -> (World, u32, u32, u32, u32) {
+        let (mut w, area) = scan_world();
+        let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let owner = creature_at(&mut w, area, 4.0);
+        let held = if same_area { area } else { other };
+        let aoe = sphere_at(&mut w, held, 0.0, 1.0);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+        a.owner = owner;
+        a.linked = true;
+        a.heartbeat_pending = false;
+        (w, area, held, owner, aoe)
+    }
+
+    /// The area of effect's update (`update_area_of_effect`), whose placing at its owner is slot 62 (0x007E60D0): what its
+    /// script ran at once.
+    fn place(w: &mut World, aoe: u32) -> Vec<String> {
+        let mut scripts = Table;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Persistent);
+        update_area_of_effect(&mut f, aoe, 0.0);
+        std::mem::take(&mut f.log)
+    }
+
+    /// `VectorContains` on the area's +0x690 (`JNZ` at 0x007E6107): one already in the area is not moved, scanned or
+    /// sent anything.
+    #[test]
+    fn set_location_0x007e60d0_leaves_one_already_in_the_area() {
+        let (mut w, area, _, owner, aoe) = placing(true);
+        let log = place(&mut w, aoe);
+        let o = w.get(aoe).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::ZERO));
+        assert!(log.is_empty());
+        assert!(!listed(&w, owner, aoe));
+        assert!(scanned(&mut w).is_empty());
+    }
+
+    /// `CCObject::SetLocation` (0x00696F90 at 0x007E6118): one in another area leaves it first, its listed creature inside
+    /// sent EXIT at once, and takes the new area and position.
+    #[test]
+    fn set_location_0x007e60d0_leaves_the_old_area_then_takes_the_new_place() {
+        let (mut w, area, other, _, aoe) = placing(false);
+        let there = creature_at(&mut w, other, 0.0);
+        list_on(&mut w, there, aoe);
+        let log = place(&mut w, aoe);
+        assert_eq!(log, printed(EXIT, OBJECT_INVALID, there, 0, aoe, false));
+        assert!(!listed(&w, there, aoe));
+        let o = w.get(aoe).unwrap();
+        assert_eq!((o.area, o.position), (area, Vec3::new(4.0, 0.0, 0.0)));
+    }
+
+    /// 0x007E611D-0x007E6283: a rectangle's corners are laid again at the new centre and facing; a sphere's are not laid.
+    #[test]
+    fn set_location_0x007e60d0_lays_a_rectangles_corners_at_the_new_place() {
+        let (mut w, _, other, owner, sphere) = placing(false);
+        let rect = rectangle_at(&mut w, other, 0.0);
+        {
+            let a = w.get_mut(rect).unwrap().aoe.as_mut().unwrap();
+            a.owner = owner;
+            a.linked = true;
+            a.heartbeat_pending = false;
+        }
+        let mut want = w.get(rect).unwrap().aoe.clone().unwrap();
+        want.place_corners(Vec3::new(4.0, 0.0, 0.0), w.get(rect).unwrap().facing());
+        place(&mut w, rect);
+        place(&mut w, sphere);
+        assert_eq!(w.get(rect).unwrap().aoe.as_ref().unwrap().corners, want.corners);
+        assert_eq!(w.get(sphere).unwrap().aoe.as_ref().unwrap().corners, [Vec2::ZERO; 4]);
+    }
+
+    /// `ScanCreatures(0, 0)` (0x007E63F9): the join's scan lists and enters the creature inside at the new place.
+    #[test]
+    fn set_location_0x007e60d0_scans_at_the_new_place() {
+        let (mut w, _, _, owner, aoe) = placing(false);
+        place(&mut w, aoe);
+        assert!(listed(&w, owner, aoe));
+        assert_eq!(scanned(&mut w), [(ENTER, owner)]);
+    }
+
+    /// An open walk grid of 20 by 20 cells of 0.5 m (padding 0.25, base at the origin): cell (r, c)'s position is
+    /// (c * 0.5 + 0.25, r * 0.5 + 0.25, 0).
+    fn open_grid() -> WalkGrid {
+        WalkGrid::test_grid(vec![0; 400], 20)
+    }
+
+    /// A sphere at a location (+0x4A4) of `radius` at `at` in `area`.
+    fn at_location(w: &mut World, area: u32, at: Vec3, radius: f32) -> u32 {
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, at);
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius,
+            stationary: true,
+            ..AoeData::default()
+        });
+        aoe
+    }
+
+    /// The middle of cell (10, 10) of [`open_grid`].
+    const CELL_10: Vec3 = Vec3::new(5.25, 5.25, 0.0);
+
+    /// 0x007E62D7-0x007E63B5: the cells within radius + [`crate::movement::walkgrid::AOE_MARK_PAD`], truncated, and one
+    /// more of the centre's cell, each whose position the area of effect holds, get one on their counter. With cells of
+    /// 0.1 m the reach, not the radius, bounds them: radius 1 reaches 3 cells, and all 7 by 7 lie within 1 m.
+    #[test]
+    fn set_location_0x007e60d0_counts_the_cells_within_its_reach() {
+        let (mut w, area) = scan_world();
+        let mut g = open_grid();
+        g.cell = 0.1;
+        let aoe = at_location(&mut w, area, Vec3::new(1.25, 1.25, 0.0), 1.0);
+        sync_walk_grid(&w, &mut g, area);
+        let reach = (1.0 + crate::movement::walkgrid::AOE_MARK_PAD) as i32 + 1;
+        let mut want = Vec::new();
+        for c in 10 - reach..=10 + reach {
+            for r in 10 - reach..=10 + reach {
+                want.push((r, c));
+            }
+        }
+        assert_eq!(
+            g.area_of_effect_cells(aoe),
+            want.as_slice(),
+            "column by column, row by row within"
+        );
+        assert!(want.iter().all(|&(r, c)| g.placeable_count(r, c) == 1));
+        assert_eq!(
+            g.placeable_count(10, 10 + reach + 1),
+            0,
+            "within the radius, past the reach"
+        );
+    }
+
+    /// 0x007E636D: a cell whose position the area of effect does not hold (slot 0x180) is neither counted nor kept. Radius 1
+    /// on 0.5 m cells holds the 13 cells of offsets (dr, dc) with dr² + dc² ≤ 4.
+    #[test]
+    fn set_location_0x007e60d0_counts_only_the_cells_it_holds() {
+        let (mut w, area) = scan_world();
+        let mut g = open_grid();
+        let aoe = at_location(&mut w, area, CELL_10, 1.0);
+        sync_walk_grid(&w, &mut g, area);
+        let mut want = Vec::new();
+        for dc in -3i32..=3 {
+            for dr in -3i32..=3 {
+                if dr * dr + dc * dc <= 4 {
+                    want.push((10 + dr, 10 + dc));
+                }
+            }
+        }
+        assert_eq!(want.len(), 13);
+        assert_eq!(g.area_of_effect_cells(aoe), want.as_slice());
+        assert_eq!(g.placeable_count(11, 12), 0);
+        assert_eq!(g.placeable_count(10, 13), 0);
+        assert_eq!(g.placeable_count(10, 12), 1);
+    }
+
+    /// `JZ` at 0x007E628D: an area of effect on an object (+0x4A4 clear) counts no cell.
+    #[test]
+    fn set_location_0x007e60d0_on_an_object_counts_nothing() {
+        let (mut w, area) = scan_world();
+        let mut g = open_grid();
+        let aoe = at_location(&mut w, area, CELL_10, 1.0);
+        w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().stationary = false;
+        sync_walk_grid(&w, &mut g, area);
+        assert!(!g.area_of_effect_marked(aoe));
+        assert_eq!(g.placeable_count(10, 10), 0);
+        assert!(!walk_grid_stale(&w, &g, area));
+    }
+
+    /// `RemoveFromArea` (0x007E5670, 0x007E56BB-0x007E573D): taken out of its area, it gives back each cell it counted.
+    #[test]
+    fn set_location_0x007e60d0_gives_its_cells_back_when_it_leaves() {
+        let (mut w, area) = scan_world();
+        let mut g = open_grid();
+        let aoe = at_location(&mut w, area, CELL_10, 1.0);
+        sync_walk_grid(&w, &mut g, area);
+        assert_eq!(g.placeable_count(10, 10), 1);
+        w.get_mut(aoe).unwrap().area = OBJECT_INVALID;
+        assert!(walk_grid_stale(&w, &g, area));
+        sync_walk_grid(&w, &mut g, area);
+        assert!(!g.area_of_effect_marked(aoe));
+        assert_eq!(g.placeable_count(10, 10), 0);
+        assert_eq!(g.placeable_count(10, 12), 0);
+    }
+
+    /// `AddPlaceableCounter` (0x00A490B0) and `RemovePlaceableCounter` (0x00A49110): a cell four areas of effect hold counts
+    /// to 3 and no further, and their four removals take it to 0 and no lower.
+    #[test]
+    fn set_location_0x007e60d0_counts_each_one_to_three_and_back_to_zero() {
+        let (mut w, area) = scan_world();
+        let mut g = open_grid();
+        let ids: Vec<u32> = (0..4).map(|_| at_location(&mut w, area, CELL_10, 1.0)).collect();
+        sync_walk_grid(&w, &mut g, area);
+        assert_eq!(g.placeable_count(10, 10), 3);
+        for &id in &ids[..1] {
+            w.destroy(id);
+        }
+        sync_walk_grid(&w, &mut g, area);
+        assert_eq!(g.placeable_count(10, 10), 2, "one off the capped 3");
+        for &id in &ids[1..] {
+            w.destroy(id);
+        }
+        sync_walk_grid(&w, &mut g, area);
+        assert_eq!(g.placeable_count(10, 10), 0);
     }
 
     /// An owner creature at the origin of one area and a sphere of radius 3 there that it owns, with the plate's script:

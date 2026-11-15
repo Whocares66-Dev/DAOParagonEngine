@@ -40,8 +40,28 @@ impl Plugin for DoorsPlugin {
                     .before(crate::scripting::world_pass::update_creatures),
                 placeable_looks,
                 trap_counts.after(placeable_patches),
+                area_of_effect_counts
+                    .after(crate::scripting::run_scripts)
+                    .before(crate::scripting::world_pass::update_creatures),
             ),
         );
+    }
+}
+
+/// The areas of effect at a location in the area shown counted into its walk grid's placeable counter, and given back
+/// when they leave it (`CCAreaOfEffectObject::SetLocation` 0x007E60D0 and `RemoveFromArea` 0x007E5670; the rule is
+/// `paragon_core::aoe_sync_walk_grid`'s). A grid read again has none, and they are counted anew.
+fn area_of_effect_counts(
+    world: Res<ScriptWorld>,
+    shown: Option<Res<crate::world::level::ShownArea>>,
+    grid: Option<ResMut<crate::movement::walk::Grid>>,
+) {
+    let (Some(mut grid), Some(area)) = (grid, shown.and_then(|s| s.0)) else {
+        return;
+    };
+    // Asked first, so a grid with nothing to change is not marked changed (its copy for the script host is made anew then).
+    if paragon_core::aoe_walk_grid_stale(&world.0, &grid.0, area) {
+        paragon_core::aoe_sync_walk_grid(&world.0, &mut grid.0, area);
     }
 }
 
@@ -260,7 +280,7 @@ fn grid_patches_of(
 /// change test and both stamps are `WalkGrid::for_script_set_trap_detected`'s). A grid read again has none, so a detected
 /// trap is counted anew: `RestoreState` (0x007500D0) re-applies the flag with force 1 as the areas are restored
 /// (`CCArea::RestoreStateOnObjects` 0x0067C0D0) and for each object made from a template (0x0068631A).
-/// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are not made (one reading only).
+/// The patch is the state's (+0x658); area-of-effect objects' counts (0x007E6375) are [`area_of_effect_counts`]'.
 /// The patch comes from the placeable's own list unfiltered: `StampTrapPatch` tests only the state against the list's count
 /// and the two pointers (0x0074E5ED, 0x0074E5FC, 0x0074E602), not whether the appearance stamps (that is `ApplyWalkPatch`'s
 /// +0x6D8 test, 0x0074DBA0), so a trap on a model that never stamps is counted too.

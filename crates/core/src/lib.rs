@@ -120,7 +120,8 @@ pub use combat::ability::{
     use_moves, use_target, uses_mana,
 };
 pub use combat::aoe::{
-    AoeData, creatures_moved, enter_regions, read_fields as aoe_read_fields, regions_at, update_area_of_effect,
+    AoeData, creatures_moved, enter_regions, read_fields as aoe_read_fields, regions_at,
+    sync_walk_grid as aoe_sync_walk_grid, update_area_of_effect, walk_grid_stale as aoe_walk_grid_stale,
 };
 pub use combat::attack::{
     APPEARANCE_RADIUS, ARROW_MASK, ATTACK_IMPACT, ArrowStop, AttackRecord, COMMAND_PENDING, CREATURE_SIGHT_MASK,
