@@ -2163,6 +2163,27 @@ mod orientation_tests {
         );
     }
 
+    /// `ScriptBackend::SetFacing` (0x00655170) on an active object that is neither a creature nor a placeable (slot +0x10 null,
+    /// 0x0065519B): `Vector3::ToAngle` (0x004EE570, atan2(-x, y)) of the direction to its slot 0x78 (`CCObject::SetFacing(float)`
+    /// 0x00699EB0): a waypoint faces along the direction on the ground, its tilt not kept.
+    #[test]
+    fn set_facing_0x00655170_sets_another_active_object_to_the_angle_along() {
+        let (mut w, area) = world();
+        let wp = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        assert!(w.get(wp).unwrap().is_active());
+        call_with_vector(&mut w, wp, SET_FACING_POSITION, Vec3::new(-3.0, 0.0, 0.0));
+        let facing = w.get(wp).unwrap().facing();
+        assert!((facing - 90.0).abs() < 1e-3, "west: {facing}");
+        call_with_vector(&mut w, wp, SET_FACING_POSITION, Vec3::new(0.0, 3.0, 4.0));
+        let facing = w.get(wp).unwrap().facing();
+        assert!(facing.abs() < 1e-3, "north, up: {facing}");
+        assert!(
+            orientation(&mut w, wp).z.abs() < 1e-5,
+            "the tilt is not kept: {:?}",
+            orientation(&mut w, wp)
+        );
+    }
+
     /// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
     /// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
     fn saved_and_read(o: &crate::Object) -> Vec3 {
