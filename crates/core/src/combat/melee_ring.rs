@@ -4359,6 +4359,39 @@ mod tests {
         }
     }
 
+    /// `Vector3::Normalized` (0x007CB6E2): the direction is unit, not the chord middle's own length, radius times cos 4.5.
+    #[test]
+    fn place_direction_is_unit_not_the_middles_length() {
+        let radius = 5.0;
+        let middle = place_middle(Vec3::ZERO, radius, 3);
+        assert!((middle.length() - radius * 4.5_f32.to_radians().cos()).abs() < 1e-4);
+        let d = place_direction(Vec3::ZERO, radius, 3);
+        assert!((d.length() - 1.0).abs() < 1e-6, "{d:?}");
+        assert!((d - middle.xy() * (1.0 / middle.length())).length() < 1e-6);
+    }
+
+    /// 0x007CB6D9: the middle keeps the centre's z, so the difference is level and the direction is horizontal: a ring 50
+    /// above the ground gives the very direction a ring on it does, unit in x and y alone.
+    #[test]
+    fn place_direction_is_level_for_a_raised_ring() {
+        for place in [0, 7, 21] {
+            let ground = place_direction(Vec3::ZERO, 2.0, place);
+            let raised = place_direction(Vec3::new(0.0, 0.0, 50.0), 2.0, place);
+            assert_eq!(ground.x.to_bits(), raised.x.to_bits(), "place {place}");
+            assert_eq!(ground.y.to_bits(), raised.y.to_bits(), "place {place}");
+            assert!((raised.length() - 1.0).abs() < 1e-6);
+        }
+    }
+
+    /// The last place's direction comes from the middle of vertex 39 and vertex 0 (`PlaceMiddle` 0x007CB620): bearing 355.5,
+    /// just west of +Y.
+    #[test]
+    fn place_direction_of_the_last_place_is_bearing_355_5() {
+        let d = place_direction(Vec3::new(3.0, -4.0, 1.0), 2.0, PLACES - 1);
+        assert!((d - on_bearing(355.5)).length() < 1e-5, "{d:?}");
+        assert!(d.x < 0.0 && d.y > 0.99);
+    }
+
     /// `RefreshMeleeRing`'s slope pass (0x006AC7C7..0x006AC8BD) reads the cell height at the place's middle (0x007CB620, in the
     /// world): ground 100 above a ring about (5, 5, 0) only at place 10's middle makes place 10 near-only and no other.
     #[test]
