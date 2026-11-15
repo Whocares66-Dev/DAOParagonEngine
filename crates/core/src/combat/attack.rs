@@ -1689,10 +1689,11 @@ pub fn deathblow_choice(
 
 /// Table 102's row for a deathblow's five columns ([`pick_random_animation`]; 0 for none), and the key.
 ///
-/// The rows are read here at each lookup, 1 to [`SYNC_DEATH_ROWS`], a cell that does not read as 0. The exe reads them once,
-/// in `Load` (0x00A3B240, rows 1 to the table's count), and files no row one of whose cells does not read (`ReadRowColumns`
-/// 0x00A3AEF0, the `JZ` at 0x00A3B3B7): that is `Load`'s reading of the table, not the lookup's, and is not ported here; it
-/// differs only for a table with a row short of a cell, which would be filed here as a row of 0 in that column.
+/// The rows are taken here at each lookup, 1 to [`SYNC_DEATH_ROWS`], a missing cell as 0. The exe takes them once, in `Load`
+/// (0x00A3B240, rows 1 to the table's count), filing a row only where `ReadRowColumns` (0x00A3AEF0) answers true for all
+/// three of its lists, the table's getter answering for every cell (the `AND` at 0x00A3AF5F; the `JZ` at 0x00A3B3B7 skips the
+/// row otherwise). That is `Load`'s reading of the table, which this lookup keeps as it was: a table with a row missing a
+/// cell is filed here as a row of 0 in that column.
 fn sync_death_match(
     data: &dyn crate::world::game::Data,
     partsbased: i32,
@@ -4473,7 +4474,8 @@ mod tests {
     }
 
     /// Table 102 whose listed rows hold a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0, and no
-    /// other row: the key a deathblow with no target and a stand-in (1, 1) looks up.
+    /// other row: the key a deathblow with no target looks up when the host gives the attacker's PiercingType and
+    /// WeaponWield as (1, 1).
     struct SyncRows(Vec<i32>);
 
     impl crate::world::game::Data for SyncRows {
