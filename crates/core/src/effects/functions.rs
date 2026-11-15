@@ -4441,6 +4441,9 @@ mod tests {
         use crate::math::Vec3;
         /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
         const NO_CREATOR: u32 = u32::MAX;
+        use super::super::super::{
+            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
+        };
         use crate::Value::{Int as I, Object as O};
         use crate::script_commands::REMOVE_EFFECTS_BY_PARAMETERS;
         use crate::test_support::{call, creature, world};
@@ -4485,6 +4488,173 @@ mod tests {
                 &[O(c), I(0), I(0), O(NO_CREATOR)],
             );
             assert!(ids(&w, c).is_empty());
+        }
+
+        fn with(id: i32, kind: i32, ability: i32, creator: u32, duration_type: i32) -> EffectData {
+            EffectData {
+                id,
+                kind,
+                ability,
+                creator,
+                duration_type,
+                ..EffectData::default()
+            }
+        }
+
+        /// `TypeIs` pushed at 0x00673A2A only for a type not 0: a type removes its own effects alone, 0 any type.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_type_0_is_any_else_that_type() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let both = || vec![with(1, 1013, 0, OBJECT_INVALID, 3), with(2, 1014, 0, OBJECT_INVALID, 3)];
+            w.get_mut(c).unwrap().effects = both();
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(1014), I(0), O(NO_CREATOR)],
+            );
+            assert_eq!(ids(&w, c), [1]);
+            w.get_mut(c).unwrap().effects = both();
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(0), I(0), O(NO_CREATOR)],
+            );
+            assert!(ids(&w, c).is_empty());
+        }
+
+        /// `JLE` at 0x00673A35: an ability above 0 is an `AbilityIs`; 0 and a negative one match any ability.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_ability_above_0_filters_else_any() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let both = || {
+                vec![
+                    with(1, 1013, 5, OBJECT_INVALID, 3),
+                    with(2, 1013, -2, OBJECT_INVALID, 3),
+                ]
+            };
+            w.get_mut(c).unwrap().effects = both();
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(0), I(5), O(NO_CREATOR)],
+            );
+            assert_eq!(ids(&w, c), [2]);
+            for any in [0, -2] {
+                w.get_mut(c).unwrap().effects = both();
+                call(
+                    &mut w,
+                    c,
+                    REMOVE_EFFECTS_BY_PARAMETERS,
+                    &[O(c), I(0), I(any), O(NO_CREATOR)],
+                );
+                assert!(ids(&w, c).is_empty(), "ability {any} matches any");
+            }
+        }
+
+        /// `CreatorIs` pushed at 0x00673A77 for any creator but -1: only that creator's effects go.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_a_creator_filters_by_creator() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3), with(2, 1013, 0, d, 3)];
+            call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(0), I(0), O(d)]);
+            assert_eq!(ids(&w, c), [1]);
+        }
+
+        /// The matchers together (0x00670A80 pushes each into one vector): an effect goes only when every given one matches.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_all_filters_must_match() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![
+                with(1, 1013, 5, d, 3),
+                with(2, 1014, 5, d, 3),
+                with(3, 1013, 6, d, 3),
+                with(4, 1013, 5, c, 3),
+            ];
+            call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(1013), I(5), O(d)]);
+            assert_eq!(ids(&w, c), [2, 3, 4]);
+        }
+
+        /// includeProtected 0 (`PUSH EBX` at 0x00673A7C into 0x007A0C90): an equipped, innate or death effect stays, though
+        /// it matches; a temporary or permanent one goes.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_protected_durations_stay() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![
+                with(1, 1013, 0, c, DURATION_TEMPORARY),
+                with(2, 1013, 0, c, DURATION_PERMANENT),
+                with(3, 1013, 0, c, DURATION_EQUIPPED),
+                with(4, 1013, 0, c, DURATION_INNATE),
+                with(5, 1013, 0, c, DURATION_DEATH),
+            ];
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(1013), I(0), O(NO_CREATOR)],
+            );
+            assert_eq!(ids(&w, c), [3, 4, 5]);
+        }
+
+        /// EndEffect (0x007A0A90, under RemoveMatchingEffects) passes over an effect already invalid: it is not ended again
+        /// and stays listed until its holder's age.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_an_invalid_effect_is_passed_over() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let ended = EffectData {
+                invalid: true,
+                ..with(1, 1013, 0, c, 3)
+            };
+            w.get_mut(c).unwrap().effects = vec![ended, with(2, 1013, 0, c, 3)];
+            call(
+                &mut w,
+                c,
+                REMOVE_EFFECTS_BY_PARAMETERS,
+                &[O(c), I(1013), I(0), O(NO_CREATOR)],
+            );
+            assert_eq!(ids(&w, c), [1]);
+        }
+
+        /// The target's own holder alone (slot 0x3C at 0x006739EF): another object's matching effects stay.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_only_the_targets_effects_go() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)];
+            w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, c, 3)];
+            call(&mut w, c, REMOVE_EFFECTS_BY_PARAMETERS, &[O(c), I(1013), I(0), O(c)]);
+            assert_eq!((ids(&w, c), ids(&w, d)), (vec![], vec![2]));
+        }
+
+        /// `JZ` at 0x006739E2: no such target, nothing removed anywhere and the command still succeeds.
+        #[test]
+        fn removeeffectsbyparameters_0x00673940_no_target_removes_nothing() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![with(1, 1013, 0, c, 3)];
+            for target in [9999, OBJECT_INVALID] {
+                assert!(
+                    call(
+                        &mut w,
+                        c,
+                        REMOVE_EFFECTS_BY_PARAMETERS,
+                        &[O(target), I(0), I(0), O(NO_CREATOR)]
+                    )
+                    .is_empty()
+                );
+            }
+            assert_eq!(ids(&w, c), [1]);
         }
     }
 }
