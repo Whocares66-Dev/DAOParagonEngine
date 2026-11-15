@@ -357,7 +357,7 @@ impl EventProperties {
     /// Part of `CCSoundObject::CreateEventInstance`: `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
     /// reads 0 and leaves the designer's event). Volume times the decibel factor, pitch added, fades replaced, both
     /// distances times the multiplier, cones replaced and the cone's outside volume times the factor of `ConeVolume`.
-    /// `SetEventProperties` writes the minimum distance only when it is above 0, and for a custom rolloff the maximum
+    /// `SetEventProperties` writes the minimum distance only when it is 0 or more, and for a custom rolloff the maximum
     /// as the ratio to the event's own, which is the multiplier ([`Self::max_distance_property`]).
     /// The pannable class (a sounds region's, 0x007C2750) then sets the outside volume to 1: its cone never attenuates.
     pub fn apply_object_fields_to_event(&mut self, f: &SoundObjectFields, pannable: bool) {
@@ -381,21 +381,23 @@ impl EventProperties {
         }
     }
 
-    /// The value `SetEventProperties` gives FMOD's 3D_MINDISTANCE: the new minimum only when above 0, else the event's
-    /// own `original`.
+    /// The value `SetEventProperties` (0x005BEC30) leaves FMOD's 3D_MINDISTANCE (index 17) at: the new minimum where it
+    /// is 0 or more (`FLDZ; FCOMP; TEST AH,0x41; JP` at 0x005BED1F..0x005BED2B skips only a negative one and NaN), else
+    /// the event's own `original`, not written.
     pub fn min_distance_property(&self, original: f32) -> f32 {
-        if self.min_distance > 0.0 {
+        if self.min_distance >= 0.0 {
             self.min_distance
         } else {
             original
         }
     }
 
-    /// The value it gives 3D_MAXDISTANCE (0x005BECE3): the maximum, or for a custom rolloff the maximum over the
-    /// event's own (`original_max`), the curve being scaled rather than cut.
-    pub fn max_distance_property(&self, original_max: f32) -> f32 {
-        if self.custom_rolloff && original_max > 0.0 {
-            self.max_distance / original_max
+    /// The value it gives 3D_MAXDISTANCE (index 18, 0x005BECCB): the maximum, or where the event's mode (index 16) has
+    /// the custom rolloff bit (0x005BECE3) the maximum over the event's maximum as it stands (`current_max`, read back at
+    /// 0x005BED05 and divided by with no test, 0x005BED0E), the curve being scaled rather than cut.
+    pub fn max_distance_property(&self, current_max: f32) -> f32 {
+        if self.custom_rolloff {
+            self.max_distance / current_max
         } else {
             self.max_distance
         }
@@ -4366,6 +4368,82 @@ mod tests {
         e.custom_rolloff = true;
         assert_eq!(e.max_distance_property(100.0), 0.5);
         assert_eq!(e.min_distance_property(2.0), 1.0);
+    }
+
+    /// `SetEventProperties` 0x005BEC30 writes 3D_MINDISTANCE where the block's minimum is 0 or more (`FLDZ; FCOMP; TEST
+    /// AH,0x41; JP` at 0x005BED1F..0x005BED2B): 0 itself is written, not the event's own.
+    #[test]
+    fn set_event_properties_writes_a_minimum_of_nought_or_more() {
+        let at = |min: f32| {
+            EventProperties {
+                min_distance: min,
+                ..event()
+            }
+            .min_distance_property(5.0)
+        };
+        assert_eq!(at(0.0), 0.0);
+        assert_eq!(at(1.5), 1.5);
+        assert_eq!(at(10.0), 10.0);
+    }
+
+    /// A negative or NaN minimum takes the JP at 0x005BED2B: nothing written, the event keeps its own.
+    #[test]
+    fn set_event_properties_keeps_the_events_minimum_for_a_negative_or_nan_one() {
+        let at = |min: f32| {
+            EventProperties {
+                min_distance: min,
+                ..event()
+            }
+            .min_distance_property(5.0)
+        };
+        assert_eq!(at(-1.0), 5.0);
+        assert_eq!(at(-0.001), 5.0);
+        assert_eq!(at(f32::NAN), 5.0);
+    }
+
+    /// Without the custom rolloff bit (the JZ at 0x005BECEF) 3D_MAXDISTANCE is the block's maximum, whatever the event's.
+    #[test]
+    fn set_event_properties_writes_the_maximum_as_given_without_a_custom_rolloff() {
+        let e = EventProperties {
+            max_distance: 40.0,
+            custom_rolloff: false,
+            ..event()
+        };
+        assert_eq!(e.max_distance_property(20.0), 40.0);
+        assert_eq!(e.max_distance_property(0.0), 40.0);
+    }
+
+    /// With the custom rolloff bit the maximum written is the block's over the event's maximum as it stands (0x005BED0E),
+    /// with no test of it: a doubled maximum writes 2, and an event's maximum of 0 is divided by as it is.
+    #[test]
+    fn set_event_properties_writes_a_custom_rolloffs_maximum_as_its_ratio() {
+        let e = EventProperties {
+            max_distance: 40.0,
+            custom_rolloff: true,
+            ..event()
+        };
+        assert_eq!(e.max_distance_property(20.0), 2.0);
+        assert_eq!(e.max_distance_property(80.0), 0.5);
+        assert_eq!(e.max_distance_property(0.0), f32::INFINITY);
+    }
+
+    /// `CreateEventInstance` 0x007C23D0 scales both distances by `MaxDistanceMult` before the write: for a custom rolloff
+    /// the maximum written is the multiplier itself, and the minimum is the scaled one.
+    #[test]
+    fn set_event_properties_after_an_objects_multiplier_writes_it_as_the_custom_ratio() {
+        let mut e = EventProperties {
+            custom_rolloff: true,
+            ..event()
+        };
+        e.apply_object_fields_to_event(
+            &SoundObjectFields {
+                max_distance_mult: 3.0,
+                ..fields()
+            },
+            false,
+        );
+        assert_eq!(e.max_distance_property(100.0), 3.0);
+        assert_eq!(e.min_distance_property(2.0), 6.0);
     }
 
     // AIUpdate 0x007C2150 and the two setters: a sound plays once active and in the world, never while loading.
