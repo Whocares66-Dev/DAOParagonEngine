@@ -493,10 +493,15 @@ impl Functions<'_> {
     /// each walked by the location's own iterator (`ItemIteratorHandle` 0x007641D0, slot +0x5C). The Inventory's
     /// (`Inventory::CreateIterator` 0x00740530) is made of the Backpack and the PlotItems alone, so a copper item in its
     /// Money is never counted. The Equipment's covers every weapon set (`EquipmentItemIteratorImpl` 0x00797510).
+    ///
+    /// The party's, a placeable's and a store's are `ItemPossessor::CountItemsByTag` (0x007630D0): the possessor's
+    /// location (slot +0x18) counted by `Backpack::CountByTag` (JMP 0x007615F0 at 0x007630EA), 0 for none (0x007630EF). The
+    /// party's location is its Inventory (+0x20C), walked by the same iterator as a creature's, so its copper is not
+    /// counted either; a placeable's or a store's one list is counted whole.
     pub(super) fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
-        let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let inventory = self.world.is_inventory(o);
         let mut pack = self.held(o, OPTION_BACKPACK);
-        if creature {
+        if inventory {
             pack.retain(|&i| {
                 self.item(i)
                     .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)

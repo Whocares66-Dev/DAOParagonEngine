@@ -2335,6 +2335,122 @@ fn count_items_by_tag_0x006a2ea0_leaves_out_copper_and_counts_plot_items() {
     assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("coin")]), [I(1)]);
 }
 
+/// `ItemPossessor::CountItemsByTag` 0x007630D0, the party's, a placeable's and a store's: its location counted by
+/// `Backpack::CountByTag` (JMP 0x007615F0 at 0x007630EA), a stack that stacks by its size (0x00761671), a lone item 1
+/// whatever its stack field (0x0076167A).
+#[test]
+fn count_items_by_tag_0x007630d0_counts_a_possessors_location_by_stack_or_one() {
+    let data = Tables::new();
+    for kind in [ObjectType::Party, ObjectType::Placeable, ObjectType::Store] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let holder = if kind == ObjectType::Party {
+            w.party()
+        } else {
+            w.add(kind, "h", "h", w.module(), Vec3::ZERO)
+        };
+        let arrows = packed_item(&mut w, &data, holder, 27, "ammo");
+        w.get_mut(arrows).unwrap().item.as_mut().unwrap().stack = 10;
+        let sword = packed_item(&mut w, &data, holder, 2, "ammo");
+        w.get_mut(sword).unwrap().item.as_mut().unwrap().stack = 4;
+        packed_item(&mut w, &data, holder, 2, "other");
+        assert!(
+            w.get(holder).unwrap().inventory.contains(&sword),
+            "fixture: the {kind:?} holds it"
+        );
+        assert_eq!(
+            call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(holder), s("ammo")]),
+            [I(11)],
+            "{kind:?}: 10 for the stack, 1 for the lone item"
+        );
+    }
+}
+
+/// `ItemPossessor::CountItemsByTag` 0x007630D0 to `Backpack::CountByTag`: the tag compared exactly (`std::operator==` at
+/// 0x00761657), so a tag differing in case counts none.
+#[test]
+fn count_items_by_tag_0x007630d0_compares_the_tag_exactly() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    packed_item(&mut w, &data, chest, 2, "blade");
+    assert_eq!(
+        call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(chest), s("BLADE")]),
+        [I(0)]
+    );
+    assert_eq!(
+        call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(chest), s("blade")]),
+        [I(1)]
+    );
+}
+
+/// `ItemPossessor::CountItemsByTag` 0x007630D0 on the party: its location is its Inventory, walked by
+/// `Inventory::CreateIterator` (0x00740530): the Backpack and the PlotItems, never the Money. A plot item with the tag
+/// counts; a copper one does not.
+#[test]
+fn count_items_by_tag_0x007630d0_leaves_out_the_partys_copper_and_counts_its_plot_items() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let party = w.party();
+    let copper = packed_item(&mut w, &data, party, 2, "coin");
+    {
+        let d = w.get_mut(copper).unwrap().item.as_mut().unwrap();
+        d.base_item = crate::items::loot::COPPER;
+        d.stack = 50;
+    }
+    let plot = packed_item(&mut w, &data, party, 2, "coin");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    assert!(
+        w.get(party).unwrap().inventory.contains(&copper),
+        "fixture: the party holds it"
+    );
+    assert_eq!(
+        call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(party), s("coin")]),
+        [I(1)]
+    );
+}
+
+/// `ItemPossessor::CountItemsByTag` 0x007630D0 on a placeable or a store: its one list is counted whole, a copper item
+/// with the tag included (only an Inventory's iterator, 0x00740530, leaves the Money out).
+#[test]
+fn count_items_by_tag_0x007630d0_counts_a_placeables_and_a_stores_copper() {
+    let data = Tables::new();
+    for kind in [ObjectType::Placeable, ObjectType::Store] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let holder = w.add(kind, "h", "h", w.module(), Vec3::ZERO);
+        let copper = packed_item(&mut w, &data, holder, 2, "coin");
+        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+        packed_item(&mut w, &data, holder, 2, "coin");
+        assert!(
+            w.get(holder).unwrap().inventory.contains(&copper),
+            "fixture: the {kind:?} holds it"
+        );
+        assert_eq!(
+            call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(holder), s("coin")]),
+            [I(2)],
+            "{kind:?}: the copper counts"
+        );
+    }
+}
+
+/// `ItemPossessor::CountItemsByTag` 0x007630D0: a possessor holding nothing with the tag answers 0 (0x007630EF for no
+/// location at all), whatever others hold.
+#[test]
+fn count_items_by_tag_0x007630d0_answers_0_for_a_possessor_holding_none() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
+    packed_item(&mut w, &data, c, 2, "blade");
+    for o in [chest, shop, w.party()] {
+        assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(o), s("blade")]), [I(0)]);
+    }
+}
+
 /// A chest in an area, holding `n` arrows made by CreateItemOnObject: the world, the chest, the arrows.
 fn chest_of_arrows(data: &Tables, n: i32) -> (World, u32, u32) {
     let mut w = World::default();
