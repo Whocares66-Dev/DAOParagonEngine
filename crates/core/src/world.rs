@@ -4729,6 +4729,105 @@ mod clock_tests {
         assert!(w.get(star).is_some() && w.get(other).is_none());
     }
 
+    /// IsHero on one object: what the command left on the stack.
+    fn is_hero_of(w: &mut World, o: u32) -> Vec<crate::vm::value::Value> {
+        let hero = w.hero();
+        crate::combat::tests::call(w, hero, IS_HERO, &[crate::vm::value::Value::Object(o)])
+    }
+
+    /// A creature whose CharType byte (+0x7D4) is 1 is a hero: 1 is pushed (`CMP byte [EAX+0x7D4],1` at 0x00660A6C,
+    /// `MOV EDI,1` at 0x00660A75).
+    #[test]
+    fn is_hero_0x00660a20_char_type_1_creature_pushes_1() {
+        use crate::vm::value::Value::Int as I;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert(CHAR_TYPE, 1);
+        assert_eq!(is_hero_of(&mut w, c), [I(1)]);
+    }
+
+    /// A creature with any other CharType, another value or the constructor's [`NO_CHAR_TYPE`] (none set), is not: 0
+    /// (the JNZ at 0x00660A73 past `MOV EDI,1`; EDI zeroed at 0x00660A49).
+    #[test]
+    fn is_hero_0x00660a20_other_char_type_creature_pushes_0() {
+        use crate::vm::value::Value::Int as I;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let two = w.add(ObjectType::Creature, "two", "two", area, Vec3::ZERO);
+        let zero = w.add(ObjectType::Creature, "zero", "zero", area, Vec3::ZERO);
+        let unset = w.add(ObjectType::Creature, "unset", "unset", area, Vec3::ZERO);
+        w.get_mut(two).unwrap().state.insert(CHAR_TYPE, 2);
+        w.get_mut(zero).unwrap().state.insert(CHAR_TYPE, NO_CHAR_TYPE);
+        assert_eq!(is_hero_of(&mut w, two), [I(0)]);
+        assert_eq!(is_hero_of(&mut w, zero), [I(0)]);
+        assert_eq!(is_hero_of(&mut w, unset), [I(0)]);
+    }
+
+    /// An object not a creature is never a hero, whatever CharType its state carries: the creature cast (vtable +0x10)
+    /// gives null and the JZ at 0x00660A61 skips the read.
+    #[test]
+    fn is_hero_0x00660a20_not_a_creature_pushes_0() {
+        use crate::vm::value::Value::Int as I;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(chest).unwrap().state.insert(CHAR_TYPE, 1);
+        w.get_mut(area).unwrap().state.insert(CHAR_TYPE, 1);
+        assert_eq!(is_hero_of(&mut w, chest), [I(0)]);
+        assert_eq!(is_hero_of(&mut w, area), [I(0)]);
+    }
+
+    /// An id that is no object, OBJECT_INVALID or a creature destroyed, pushes 0 (`GetObjectById` null, the JZ at
+    /// 0x00660A54).
+    #[test]
+    fn is_hero_0x00660a20_no_object_pushes_0() {
+        use crate::vm::value::Value::Int as I;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let gone = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(gone).unwrap().state.insert(CHAR_TYPE, 2);
+        destroy::queue(&mut w, gone, 0.0);
+        w.destroy_due();
+        assert!(w.get(gone).is_none());
+        assert_eq!(is_hero_of(&mut w, gone), [I(0)]);
+        assert_eq!(is_hero_of(&mut w, OBJECT_INVALID), [I(0)]);
+    }
+
+    /// One object popped, one int pushed, the stack below left as it was; with no object to pop the command fails and
+    /// pushes nothing (the JNZ at 0x00660A32 to the failed return).
+    #[test]
+    fn is_hero_0x00660a20_pops_one_object_pushes_one_int() {
+        use crate::vm::functions::Functions;
+        use crate::vm::machine::{Machine, Op, Script};
+        use crate::vm::value::Value::{Int as I, Object as O, String as S};
+        use std::sync::Arc;
+        let mut w = World::default();
+        let hero = w.hero();
+        let run = |w: &mut World, ops: Vec<Op>| {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut m = Machine::default();
+            m.caller = hero;
+            let r = m.run(&script, &mut Functions::new(w));
+            (r.is_ok(), m.stack().to_vec())
+        };
+        let action = Op::Action {
+            command: IS_HERO,
+            args: 1,
+        };
+        let below = S(Arc::from("below"));
+        let ops = vec![Op::Const(below.clone()), Op::Const(O(hero)), action.clone(), Op::Retn];
+        assert_eq!(run(&mut w, ops), (true, vec![below, I(1)]));
+        // Not an object on top: the pop fails.
+        let ops = vec![Op::Const(I(1)), action.clone(), Op::Retn];
+        let (ok, _) = run(&mut w, ops);
+        assert!(!ok);
+        // Nothing on the stack at all.
+        let (ok, stack) = run(&mut w, vec![action, Op::Retn]);
+        assert!(!ok);
+        assert!(!stack.contains(&I(0)) && !stack.contains(&I(1)));
+    }
+
     /// A day's seconds into the timer's day and whole days (`WorldTimer::SecondsToDayMilliseconds` 0x00A35CF0, `SecondsToDays`
     /// 0x00A35D80): the two split a count so that days times a day plus the milliseconds is the count.
     #[test]
