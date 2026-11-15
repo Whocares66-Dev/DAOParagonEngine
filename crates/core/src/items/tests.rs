@@ -4653,6 +4653,214 @@ fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack()
     assert!(f.world.get(f.world.pack_of(c)).unwrap().inventory.contains(&sword));
 }
 
+/// `Equipment::SwitchToSet` (0x007977D0): a set not below `GetSetCount` (0x007977B0, the `JNC` at 0x0079780C) returns at
+/// once: nothing moves, no event, the active set stays.
+#[test]
+fn switch_to_set_0x007977d0_a_set_past_the_count_changes_nothing() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (first, second) = (made(&mut w, LONGSWORD), made(&mut w, LONGSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, first, SLOT_MAIN, 0));
+    assert!(f.equip(c, second, SLOT_MAIN, 1));
+    f.log.clear();
+    f.switch_weapon_set(c, SETS);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(active_set(f.world, c), 0);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&first));
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_MAIN)), Some(&second));
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): a switch to the set already active (the compare with the attribute at
+/// 0x0079781E) returns at once: the worn items stay, with no UNEQUIP or EQUIP.
+#[test]
+fn switch_to_set_0x007977d0_the_active_set_changes_nothing() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (sword, shield) = (made(&mut w, LONGSWORD), made(&mut w, KITE_SHIELD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    f.log.clear();
+    f.switch_weapon_set(c, 0);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&sword));
+    assert_eq!(o.equipped.get(&SLOT_OFFHAND), Some(&shield));
+    assert!(o.weapon_sets.is_empty());
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0) phase 1: each item worn is filed in the old set's storage under the slot it was worn
+/// in (`TryAddItem` 0x0079790B with the iterator's key), so a switch back puts a longsword worn in the off hand back in the
+/// off hand, not the main hand it also fits.
+#[test]
+fn switch_to_set_0x007977d0_an_old_item_is_stored_under_its_own_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
+    f.switch_weapon_set(c, 1);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.weapon_sets.get(&(0, SLOT_OFFHAND)), Some(&sword));
+    assert_eq!(o.weapon_sets.get(&(0, SLOT_MAIN)), None);
+    f.switch_weapon_set(c, 0);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_OFFHAND), Some(&sword));
+    assert_eq!(o.equipped.get(&SLOT_MAIN), None);
+}
+
+/// Test script: prints `GetActiveWeaponSet(OBJECT_SELF)` for whatever event it is run on.
+fn active_set_printer() -> Script {
+    Script::assemble(
+        "creature_core",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::SelfObject,
+            Op::Action {
+                command: crate::vm::commands::GET_ACTIVE_WEAPON_SET,
+                args: 1,
+            },
+            Op::Action {
+                command: crate::vm::commands::INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: crate::vm::commands::PRINT_STRING,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    )
+}
+
+/// Scripts by name, for a test.
+struct ScriptTable(HashMap<String, Arc<Script>>);
+
+impl crate::vm::events::Scripts for ScriptTable {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.get(name).cloned()
+    }
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): the new set's items are equipped (phase 2, `CCCreature::Equip` 0x007979E4) before
+/// the active-set attribute is set (0x00797A6B-0x00797A79), so the creature's EQUIP handler reads the old set as active.
+#[test]
+fn switch_to_set_0x007977d0_an_equip_handler_reads_the_old_set_as_active() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (sword, shield) = (made(&mut w, LONGSWORD), made(&mut w, KITE_SHIELD));
+    let mut scripts = ScriptTable(HashMap::from([(
+        "creature_core".to_string(),
+        Arc::new(active_set_printer()),
+    )]));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, 1));
+    assert!(f.equip(c, shield, SLOT_OFFHAND, 1));
+    f.scripts = Some(&mut scripts);
+    f.log.clear();
+    // Set 0 is empty, so no UNEQUIP runs; each of the two EQUIPs prints the set it reads as active.
+    f.switch_weapon_set(c, 1);
+    assert!(f.log.iter().filter(|l| *l == "0").count() >= 2, "{:?}", f.log);
+    assert!(!f.log.iter().any(|l| l == "1"), "{:?}", f.log);
+    assert_eq!(active_set(f.world, c), 1);
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): the global flags have 0x2 set for the whole switch (0x00797833), so neither the
+/// moves out of the slots nor the equips raise INVENTORY_ADDED or INVENTORY_REMOVED, for a party member too.
+#[test]
+fn switch_to_set_0x007977d0_raises_no_inventory_event() {
+    let data = Tables::new();
+    let (mut w, c, _) = two_members(&data);
+    let (old, new) = (made(&mut w, LONGSWORD), made(&mut w, LONGSWORD));
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, old, SLOT_MAIN, 0));
+        assert!(f.equip(c, new, SLOT_MAIN, 1));
+    }
+    while w.next_due_to().is_some() {}
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, 1);
+    assert_eq!(sent(&f.log, EVENT_INVENTORY_ADDED, c), 0);
+    assert_eq!(sent(&f.log, EVENT_INVENTORY_REMOVED, c), 0);
+    let mut kinds = Vec::new();
+    while let Some((_, q)) = f.world.next_due_to() {
+        kinds.push(q.event.kind);
+    }
+    assert!(
+        !kinds.contains(&EVENT_INVENTORY_ADDED) && !kinds.contains(&EVENT_INVENTORY_REMOVED),
+        "{kinds:?}"
+    );
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): the global flags have 0x200 set for the whole switch (0x00797833), so taking a bow
+/// out of its slot does not destroy its set's made ammunition (`DestroyMadeAmmo` in the remove callback 0x00797E20). The
+/// made arrows are stored with the bow in set 0, and nothing is made for the empty set 1.
+#[test]
+fn switch_to_set_0x007977d0_keeps_made_ammunition_and_makes_none() {
+    /// Fixture: `Tables::new`'s shortbow, whose `Ammo` is arrows.
+    const BOW: i32 = 19;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let bow = made(&mut w, BOW);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, bow, SLOT_MAIN, -1));
+    let arrows = in_slot(f.world, c, SLOT_RANGEDAMMO, 0).expect("made with the bow");
+    f.switch_weapon_set(c, 1);
+    assert!(f.world.get(arrows).is_some());
+    assert_eq!(in_slot(f.world, c, SLOT_MAIN, 0), Some(bow));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 0), Some(arrows));
+    assert_eq!(in_slot(f.world, c, SLOT_RANGEDAMMO, 1), None);
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): the global flags saved at 0x0079782F are put back at 0x00797A7F, whatever the
+/// switch set in between (0x202, and 0x10 around a refused item's move).
+#[test]
+fn switch_to_set_0x007977d0_puts_the_global_flags_back() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    f.world.inventory_flags = NO_ALERT;
+    f.switch_weapon_set(c, 1);
+    assert_eq!(f.world.inventory_flags, NO_ALERT);
+    assert_eq!(active_set(f.world, c), 1);
+}
+
+/// `Equipment::SwitchToSet` (0x007977D0): phase 1 files the old set's shield away before phase 2 equips the new set's
+/// greatsword, so the two-hander's on-equip (0x006C16E0, which unequips the active off hand) finds the off hand empty: the
+/// shield stays in set 0's storage, not in the backpack, and no UNEQUIP comes after the shield's own.
+#[test]
+fn switch_to_set_0x007977d0_a_new_two_hander_leaves_the_old_shield_stored() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (shield, great) = (made(&mut w, KITE_SHIELD), made(&mut w, GREATSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert!(f.equip(c, great, SLOT_MAIN, 1));
+    f.log.clear();
+    f.switch_weapon_set(c, 1);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 1);
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&great));
+    assert_eq!(o.weapon_sets.get(&(0, SLOT_OFFHAND)), Some(&shield));
+    assert!(!f.world.backpack(c).contains(&shield));
+}
+
 #[test]
 fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
     // 0x006AB100: dead and a body bag (+0x790) with loot or items skips the recompute (0x006C1A6F).
