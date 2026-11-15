@@ -684,16 +684,19 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let target = m.pop_object()?;
                 let toward = m.pop_int()? != 0;
-                // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away.
-                let at = self.world.get(target).map(|t| t.position);
-                if let (Some(at), Some(from)) = (at, self.world.get(o).map(|o| o.position)) {
+                // SetFacingObject 0x00655790, as SetFacingPosition; the same spot is east, or west when facing away (the
+                // normalized 3D direction negated, 0x006558C9). Both ids must be objects: an area, the module or the party is
+                // found by `GetGameObjectById` (0x0065580B, 0x0065581D) but its slot 0x18 (AsCCObject, 0x00655833 and
+                // 0x0065584C) answers null, and nothing is done (`World::object`), the facer's place not reported either.
+                let at = self.world.object(target).map(|t| t.position);
+                if let (Some(at), Some(from)) = (at, self.world.object(o).map(|o| o.position)) {
                     let mut d = (at - from).normalized();
                     if !toward {
                         d = -d;
                     }
                     apply_facing(self.world, self.data, o, d); // SETFACINGOBJECT's call, 0x006558F7
+                    self.world.place(o);
                 }
-                self.world.place(o);
             }
             // SetLocationPosition 0x0065B580: handler (DAOLib dev/script_commands)
             SET_LOCATION_POSITION => {

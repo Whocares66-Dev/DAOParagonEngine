@@ -91,6 +91,7 @@ use crate::vm::commands::{
     SET_EVENT_OBJECT,
     SET_EVENT_STRING,
     SET_EVENT_TYPE,
+    SET_FACING_OBJECT,
     SET_LOCAL_EVENT,
     SET_LOCAL_FLOAT,
     SET_LOCAL_INT,
@@ -505,6 +506,9 @@ impl Host for Functions<'_> {
             // ADJUSTFOLLOWERAPPROVAL 0x006610D0 (COMMAND_ADJUSTFOLLOWERAPPROVAL 324): bNotify is popped for more than 2
             // arguments alone (`0066110d CMP argc,2 / JLE`), else it stays 0 (set at 0x006610DD).
             ADJUST_FOLLOWER_APPROVAL if args <= 2 => Some(Value::Int(0)),
+            // SETFACINGOBJECT 0x00655790 (command 24): bInvert is popped for more than 2 arguments alone (`006557de CMP
+            // argc,2 / JLE`), else it stays 1, toward the target (set at 0x006557E2).
+            SET_FACING_OBJECT if args <= 2 => Some(Value::Int(1)),
             _ => None,
         };
         let args = if let Some(default) = default {

@@ -1508,6 +1508,116 @@ fn facing_orientation_and_angles() {
     assert_eq!(world.placed, [a, b]);
 }
 
+/// SetFacingObject(facer, target, bInvert) called as a script calls it; `invert` None leaves bInvert out (two arguments).
+fn set_facing_object(world: &mut World, facer: u32, target: u32, invert: Option<i32>) {
+    let mut ops: Vec<Op> = invert.map(int).into_iter().collect();
+    ops.extend([object(target), object(facer)]);
+    ops.push(Op::Action {
+        command: SET_FACING_OBJECT,
+        args: if invert.is_some() { 3 } else { 2 },
+    });
+    run(world, facer, ops);
+}
+
+/// A facer at the origin facing south and a target at `at`, in one area.
+fn facer_and_target(at: Vec3) -> (World, u32, u32) {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let a = world.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+    let b = world.add(ObjectType::Creature, "b", "b", area, at);
+    world.get_mut(a).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
+    (world, a, b)
+}
+
+fn near(v: Vec3, w: Vec3) -> bool {
+    (v - w).length() < 1e-5
+}
+
+/// 0x00655790: an active creature turns to normalize(target - facer) through the facing apply (0x006558F7): a target
+/// to the east is the engine angle -90, the orientation (1, 0, 0); the place is reported.
+#[test]
+fn set_facing_object_turns_a_creature_toward_the_target() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(5.0, 0.0, 0.0));
+    set_facing_object(&mut world, a, b, Some(1));
+    let o = world.get(a).unwrap();
+    assert!((o.facing() + 90.0).abs() < 1e-3);
+    assert!(near(o.orientation, Vec3::new(1.0, 0.0, 0.0)));
+    assert_eq!(world.placed, [a]);
+}
+
+/// bInvert FALSE negates the normalized direction (0x006558C9 to 0x006558EC): a target to the east is faced away from, west.
+#[test]
+fn set_facing_object_with_invert_false_faces_away() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(5.0, 0.0, 0.0));
+    set_facing_object(&mut world, a, b, Some(0));
+    let o = world.get(a).unwrap();
+    assert!((o.facing() - 90.0).abs() < 1e-3);
+    assert!(near(o.orientation, Vec3::new(-1.0, 0.0, 0.0)));
+}
+
+/// bInvert is popped for more than two arguments alone; without it it is 1 (0x006557E2), toward the target.
+#[test]
+fn set_facing_object_without_invert_faces_the_target() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(0.0, 5.0, 0.0));
+    set_facing_object(&mut world, a, b, None);
+    let o = world.get(a).unwrap();
+    assert!(o.facing().abs() < 1e-3);
+    assert!(near(o.orientation, Vec3::new(0.0, 1.0, 0.0)));
+}
+
+/// A facer or a target that is no game object (`GetGameObjectById` null, 0x00655826 and 0x0065583F) does nothing: the
+/// orientation is kept and no place is reported.
+#[test]
+fn set_facing_object_with_a_missing_object_does_nothing() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(5.0, 0.0, 0.0));
+    let b_before = world.get(b).unwrap().orientation;
+    set_facing_object(&mut world, a, OBJECT_INVALID, Some(1));
+    set_facing_object(&mut world, a, 9999, Some(1));
+    set_facing_object(&mut world, 9999, b, Some(1));
+    assert_eq!(world.get(a).unwrap().orientation, Vec3::new(0.0, -1.0, 0.0));
+    assert_eq!(world.get(b).unwrap().orientation, b_before);
+    assert!(world.placed.is_empty());
+}
+
+/// An area, the module or the party, as target or facer, is found but its slot 0x18 (AsCCObject, 0x00655833 and
+/// 0x0065584C) answers null: nothing is done.
+#[test]
+fn set_facing_object_ignores_an_area_the_module_and_the_party() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(5.0, 0.0, 0.0));
+    let area = world.get(a).unwrap().area;
+    for other in [area, world.module(), world.party()] {
+        set_facing_object(&mut world, a, other, Some(1));
+        let before = world.get(other).map(|o| o.orientation);
+        set_facing_object(&mut world, other, b, Some(1));
+        assert_eq!(world.get(other).map(|o| o.orientation), before);
+    }
+    assert_eq!(world.get(a).unwrap().orientation, Vec3::new(0.0, -1.0, 0.0));
+    assert!(world.placed.is_empty());
+}
+
+/// The direction is taken in 3D (0x006558A9): an inactive facer stores it as it is (`ScriptBackend::SetFacing` 0x00655170),
+/// so a target 3 m east and 4 m up gives (0.6, 0, 0.8).
+#[test]
+fn set_facing_object_keeps_the_height_for_an_inactive_facer() {
+    let (mut world, a, b) = facer_and_target(Vec3::new(3.0, 0.0, 4.0));
+    world.get_mut(a).unwrap().active = false;
+    set_facing_object(&mut world, a, b, Some(1));
+    assert!(near(world.get(a).unwrap().orientation, Vec3::new(0.6, 0.0, 0.8)));
+    // Inverted: (-0.6, 0, -0.8).
+    set_facing_object(&mut world, a, b, Some(0));
+    assert!(near(world.get(a).unwrap().orientation, Vec3::new(-0.6, 0.0, -0.8)));
+}
+
+/// A target on the facer's spot: `Vector3::Normalized` (0x00451A30) answers (1, 0, 0), east (-90); inverted, west (90).
+#[test]
+fn set_facing_object_onto_the_same_spot_faces_east_or_west() {
+    let (mut world, a, b) = facer_and_target(Vec3::ZERO);
+    set_facing_object(&mut world, a, b, Some(1));
+    assert!((world.get(a).unwrap().facing() + 90.0).abs() < 1e-3);
+    set_facing_object(&mut world, a, b, Some(0));
+    assert!((world.get(a).unwrap().facing() - 90.0).abs() < 1e-3);
+}
+
 /// The exe's shape tests (0x004EB340, 0x004EB3B0, 0x004EB240): on the ground, the object's personal space added; a
 /// cone's centre strictly between its edges, or its space touching one.
 #[test]
