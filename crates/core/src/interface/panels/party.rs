@@ -105,14 +105,13 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
 }
 
 /// `HandleMessage_ExitPartyPickerMessage` (0x00765960): the cover scene 0x22 shown ([`gui_fade_to_black_loading_on_show`]), the
-/// closing flag set and its wait begun (+0xD4 = 0); the mode finishes in the host's closing step. No test of the state: a second
-/// exit begins the wait again, the cover already up and its byte as it was.
+/// closing flag set (+0xA1, 0x00765981) and its wait begun (+0xD4 = 0, 0x0076597B); the rest of the phase as it was. The mode
+/// finishes in the host's closing step. No test of the state: a second exit begins the wait again, the cover already up and its
+/// byte as it was.
 pub fn handle_message_exit_party_picker_message(t: &mut Tree) {
     gui_fade_to_black_loading_on_show(t);
-    t.picker_phase = crate::mode_effects::PartyPickerPhase {
-        closing: true,
-        ..Default::default()
-    };
+    t.picker_phase.waited = 0.0;
+    t.picker_phase.closing = true;
 }
 
 /// The cover scene 0x22 shown (`ShowScene` 0x0060AEB0) and its `GUIFadeToBlackLoading::OnShow` 0x007281C0: its fade-complete
@@ -196,6 +195,54 @@ mod tests {
         assert!(t.picker_phase.closing);
         let covers = t.pushed.iter().filter(|s| **s == Screen::FadeToBlackLoading).count();
         assert_eq!(covers, 1);
+    }
+
+    /// 0x0076597B: the exit sets the cover wait (+0xD4) back to 0, so time already waited, as on a second exit, is dropped: the
+    /// close waits a full `PICKER_COVER_WAIT` from the exit.
+    #[test]
+    fn the_exit_begins_the_cover_wait_again() {
+        use crate::mode_effects::{PICKER_COVER_WAIT, PickerStep};
+        let mut t = Tree::default();
+        handle_message_exit_party_picker_message(&mut t);
+        assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.75, false), PickerStep::Wait);
+        handle_message_exit_party_picker_message(&mut t);
+        assert_eq!(t.picker_phase.waited, 0.0);
+        assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.5, false), PickerStep::Wait);
+        assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.5, false), PickerStep::Close);
+    }
+
+    /// 0x00765977-0x00765981: the exit writes only the wait (+0xD4) and the closing flag (+0xA1); the opening (+0xA0) and
+    /// finished (+0x98) flags stay as they were.
+    #[test]
+    fn the_exit_leaves_the_opening_and_finished_flags() {
+        for (opening, finished) in [(true, false), (false, true), (true, true)] {
+            let mut t = Tree::default();
+            t.picker_phase.opening = opening;
+            t.picker_phase.finished = finished;
+            handle_message_exit_party_picker_message(&mut t);
+            assert!(t.picker_phase.closing);
+            assert_eq!(t.picker_phase.opening, opening);
+            assert_eq!(t.picker_phase.finished, finished);
+        }
+    }
+
+    /// Exit / Escape (0x00765960) raises no event: no PARTYPICKER_CLOSED, no member added or dropped (DAOLib PARTY.md:403).
+    #[test]
+    fn the_exit_raises_no_event() {
+        let mut world = World::default();
+        let mut t = Tree {
+            picker: Some(PickerView::default()),
+            ..Default::default()
+        };
+        let mut log = Vec::new();
+        assert!(message(
+            "GameModeController.ExitPartyPickerMessage",
+            &mut t,
+            &mut world,
+            &mut log
+        ));
+        assert!(t.picker_phase.closing);
+        assert!(world.take_due_for_test().is_empty());
     }
 
     /// 0x007281C0: the cover shown while it is not up clears its byte (+0xC0), set by an earlier FadeComplete.
