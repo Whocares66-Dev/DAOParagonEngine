@@ -4199,6 +4199,100 @@ fn resume_effects_0x006978f0_replays_the_top_effects_animation_and_queues_its_ex
     assert!(!queued(&world, bare));
 }
 
+/// How many ExecuteEffect commands an object has, current or queued.
+fn execute_effects(world: &World, object: u32) -> usize {
+    let o = world.get(object).unwrap();
+    o.current
+        .iter()
+        .chain(o.commands.iter())
+        .filter(|x| x.kind == EXECUTE_EFFECT)
+        .count()
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0): slot 0x14 with 0 (PUSH 0x0 at 0x006978FC, `ApplyAllEffects` 0x007A17D0, CALL at
+/// 0x006978FE) applies the effects again with the events off. A scripted effect raises no APPLY_EFFECT, and a visual stopped
+/// by the deactivation (`StopAllEffectVisuals` 0x007A0750) is made again.
+#[test]
+fn resume_effects_0x006978f0_applies_the_effects_again_with_the_events_off() {
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    assert!(!apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0).is_empty());
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, keeper, SECOND_ID);
+    vfx.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(keeper, vfx);
+    super::apply::stop_all_effect_visuals(&mut world, keeper);
+    world.applied_visuals.clear();
+    super::request_resume_effects(&mut world, keeper);
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    super::apply_requested_effects(&mut f);
+    assert!(f.log.is_empty(), "no APPLY_EFFECT: {:?}", f.log);
+    assert_eq!(f.world.applied_visuals, [(keeper, SECOND_ID, VISUAL_ROW)]);
+    assert_eq!(f.world.get(keeper).unwrap().effects.len(), 2);
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0) calls `ReplayEffectAnimation` with playPause 0 (PUSH 0x0 at 0x00697900): with no top
+/// effect animation, nothing is played, not the pause.
+#[test]
+fn resume_effects_0x006978f0_replays_no_pause_without_a_top_animation() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = vec![held(1014, DURATION_PERMANENT, 0, c, FIRST_ID)];
+    super::request_resume_effects(&mut world, c);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Loops);
+    super::apply_requested_effects(&mut f);
+    assert!(world.effect_animation_replays.is_empty());
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0, 0x0069790F to 0x0069791F) queues the top effect's ExecuteEffect (`QueueExecuteEffect`
+/// 0x00695F20) when the top is invalid too, and without looking for one already queued. The invalid effect is not applied
+/// again (0x007A0E58), so only the tail queues.
+#[test]
+fn resume_effects_0x006978f0_queues_an_invalid_top_even_with_one_queued() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut stun = held(1014, DURATION_PERMANENT, 0, c, FIRST_ID);
+    stun.animation = 148;
+    stun.priority = 981;
+    stun.invalid = true;
+    world.get_mut(c).unwrap().effects = vec![stun];
+    world
+        .get_mut(c)
+        .unwrap()
+        .commands
+        .push_back(crate::commands::CommandData {
+            kind: EXECUTE_EFFECT,
+            is_static: true,
+            ..crate::commands::CommandData::default()
+        });
+    super::request_resume_effects(&mut world, c);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Loops);
+    super::apply_requested_effects(&mut f);
+    assert_eq!(execute_effects(&world, c), 2);
+}
+
+/// `CCObject::ResumeEffects` (0x006978F0): the apply (0x006978FE) comes before the queue (0x0069791F). The apply's slot 0x1C
+/// (`QueueEffectAnimation` 0x006977C0) queues an ExecuteEffect for the valid top while there is none, and then the tail queues
+/// its own without looking. Had the tail come first, the apply would have found one and queued nothing.
+#[test]
+fn resume_effects_0x006978f0_applies_before_it_queues() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut stun = held(1014, DURATION_PERMANENT, 0, c, FIRST_ID);
+    stun.animation = 148;
+    stun.priority = 981;
+    world.get_mut(c).unwrap().effects = vec![stun];
+    super::request_resume_effects(&mut world, c);
+    let mut f = Functions::new(&mut world);
+    f.data = Some(&Loops);
+    super::apply_requested_effects(&mut f);
+    assert_eq!(world.effect_animation_replays, [(c, 148)]);
+    assert_eq!(execute_effects(&world, c), 2);
+}
+
 /// `EffectsHolder::ShouldStartEffectVisual` (0x007C4A60): only an INSTANT effect on a holder above model level 2 is refused.
 #[test]
 fn should_start_effect_visual_refuses_an_instant_above_level_2() {
