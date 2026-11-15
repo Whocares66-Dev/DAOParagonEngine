@@ -194,10 +194,21 @@ pub fn is_door(base_type: Option<i32>) -> bool {
     base_type == Some(DOOR_BASE_TYPE)
 }
 
-/// `CalcDistanceScale` (0x0063BFA0): full size to 5 m, two thirds (0x3F2AAAAB) from 30 m, linear between.
+/// `GUIFloatyLayer::s_depthNear` (0x00C00B1C): the depth, in metres, to which a floaty keeps [`FLOATY_SCALE_NEAR`].
+pub const FLOATY_DEPTH_NEAR: f32 = 5.0;
+/// `GUIFloatyLayer::s_depthFar` (0x00C00B24): the depth, in metres, from which a floaty has [`FLOATY_SCALE_FAR`].
+pub const FLOATY_DEPTH_FAR: f32 = 30.0;
+/// `GUIFloatyLayer::s_scaleNear` (0x00C00B18): a near floaty's scale, full size.
+pub const FLOATY_SCALE_NEAR: f32 = 1.0;
+/// `GUIFloatyLayer::s_scaleFar` (0x00C00B20): a far floaty's scale, two thirds (0x3F2AAAAB).
+pub const FLOATY_SCALE_FAR: f32 = 2.0 / 3.0;
+
+/// `CalcDistanceScale` (0x0063BFA0): `Math::InverseLerp` (0x0063BF80) of the depth over [`FLOATY_DEPTH_NEAR`] to
+/// [`FLOATY_DEPTH_FAR`], clamped to 0..1 (0 at or below 0, 1 at or above 1), then `Math::Lerp` (0x0063BF60) from
+/// [`FLOATY_SCALE_NEAR`] to [`FLOATY_SCALE_FAR`]: full size to 5 m, two thirds from 30 m, linear between.
 pub fn distance_scale(depth: f32) -> f32 {
-    let t = ((depth - 5.0) / (30.0 - 5.0)).clamp(0.0, 1.0);
-    1.0 + t * (2.0 / 3.0 - 1.0)
+    let t = ((depth - FLOATY_DEPTH_NEAR) / (FLOATY_DEPTH_FAR - FLOATY_DEPTH_NEAR)).clamp(0.0, 1.0);
+    FLOATY_SCALE_NEAR + t * (FLOATY_SCALE_FAR - FLOATY_SCALE_NEAR)
 }
 
 /// `CalcNearScale` (0x0063C020), the alpha: from 1 at 2 m to 1 at 7 m, always 1.
@@ -478,14 +489,48 @@ mod tests {
         );
     }
 
-    /// 0x0063BFA0: full size to 5 m, two thirds from 30 m, linear between; the alpha always 1 (0x0063C020).
+    /// 0x0063BFD4: a depth at or inside s_depthNear clamps t to 0, so the Lerp gives s_scaleNear, full size.
     #[test]
-    fn the_scale_falls_to_two_thirds_from_5_to_30_m() {
-        assert_eq!(distance_scale(2.0), 1.0);
-        assert_eq!(distance_scale(5.0), 1.0);
-        assert!((distance_scale(17.5) - (1.0 + 0.5 * (2.0 / 3.0 - 1.0))).abs() < 1e-6);
-        assert!((distance_scale(30.0) - 2.0 / 3.0).abs() < 1e-6);
-        assert!((distance_scale(90.0) - 2.0 / 3.0).abs() < 1e-6);
+    fn a_floaty_at_or_inside_the_near_depth_is_full_size() {
+        assert_eq!(distance_scale(FLOATY_DEPTH_NEAR), FLOATY_SCALE_NEAR);
+        assert_eq!(distance_scale(2.0), FLOATY_SCALE_NEAR);
+        assert_eq!(distance_scale(0.0), FLOATY_SCALE_NEAR);
+        assert_eq!(distance_scale(-3.0), FLOATY_SCALE_NEAR);
+    }
+
+    /// 0x0063BFE3: a depth at or beyond s_depthFar clamps t to 1, so the Lerp gives s_scaleFar, two thirds.
+    #[test]
+    fn a_floaty_at_or_beyond_the_far_depth_is_two_thirds() {
+        assert!((distance_scale(FLOATY_DEPTH_FAR) - FLOATY_SCALE_FAR).abs() < 1e-6);
+        assert!((distance_scale(90.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
+        assert!((distance_scale(1000.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
+        assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
+    }
+
+    /// 0x0063BF80 then 0x0063BF60: between the depths t = (depth - near) / (far - near) unclamped, and the scale is
+    /// near + t * (far - near): 1 at 5 m falling linearly to 2/3 at 30 m.
+    #[test]
+    fn between_the_depths_the_scale_falls_linearly() {
+        assert!((distance_scale(17.5) - 5.0 / 6.0).abs() < 1e-6);
+        assert!((distance_scale(10.0) - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
+        assert!((distance_scale(25.0) - (1.0 - 0.8 / 3.0)).abs() < 1e-6);
+    }
+
+    /// 0x0063BFA0: t is clamped before the Lerp, so the scale never rises with depth and stays within 2/3..1.
+    #[test]
+    fn the_scale_falls_with_depth_and_stays_between_two_thirds_and_one() {
+        let mut last = f32::INFINITY;
+        for step in -10..=100 {
+            let s = distance_scale(step as f32 * 0.5);
+            assert!(s <= last);
+            assert!(s <= FLOATY_SCALE_NEAR && s >= FLOATY_SCALE_FAR - 1e-6);
+            last = s;
+        }
+    }
+
+    /// 0x0063C020: the near alpha lerps from 1 to 1, always 1.
+    #[test]
+    fn the_near_alpha_is_always_one() {
         assert_eq!(near_alpha(1.0), 1.0);
     }
 
