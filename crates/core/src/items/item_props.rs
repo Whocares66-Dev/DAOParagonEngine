@@ -273,7 +273,16 @@ impl Functions<'_> {
         // item's +0x4A8, the wearer here): the visual's removal and the last on-hit visual's re-application need one.
         // `IsCurrentVfxProperty`'s call 0x006B35C1, `RemovePropertyEffects`' 0x006B35CE.
         let was_shown = wearer.is_some() && self.is_current_vfx_property(item, id); // 0x006B35C1
-        if wearer.is_some() {
+        if let Some(wearer) = wearer {
+            // `RemovePropertyEffects` (0x00757CF0) takes the property's effect (+0x6BC at the index) off the wearer first
+            // (`RemoveMatchingEffects` by id, 0x00757D81), then its visual off the item.
+            let effect = self
+                .item(item)
+                .and_then(|i| i.props.property_effects.get(at).copied())
+                .unwrap_or(-1);
+            if effect > 0 {
+                self.remove_effect(wearer, effect);
+            }
             self.remove_property_effect_vfx(item, at); // 0x006B35CE
         }
         let Some(i) = self.item_mut(item) else {
@@ -282,7 +291,7 @@ impl Functions<'_> {
         let n = i.props.properties.len();
         i.props.property_effects.resize(n, -1);
         i.property_vfx.effects.resize(n, -1);
-        let effect = i.props.property_effects.remove(at);
+        i.props.property_effects.remove(at);
         i.property_vfx.effects.remove(at);
         i.props.properties.remove(at);
         i.props.powers.remove(at);
@@ -290,9 +299,6 @@ impl Functions<'_> {
         // AddProperty does: a backpack's or repository's ReAddItem places the item again. Its own slot 0x64 after (0x007563B7)
         // is `Stub::NoOp` (0x005BDCF0, the vftable 0x00B1C61C).
         self.notify_holder(item); // the holder's slot 0x28, CALL at 0x007563AE
-        if let (Some(wearer), true) = (wearer, effect > 0) {
-            self.remove_effect(wearer, effect);
-        }
         if was_shown {
             self.apply_last_on_hit_property_vfx(item, item);
         }
@@ -409,5 +415,175 @@ pub fn landed_blow(
         if !ranged && let Some(chest) = held(f, target, SLOT_CHEST) {
             f.item_on_hit(target, target, chest);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::game::Data;
+
+    /// Properties 10 and 11 are on-hit with a visual each, 12 passive with a visual, 13 on-hit with none.
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (ITEM_PROPERTIES, "IPType", 10 | 11 | 13) => Some(IP_ON_HIT),
+                (ITEM_PROPERTIES, "IPType", 12) => Some(IP_PASSIVE),
+                (ITEM_PROPERTIES, "VFX", 10) => Some(5000),
+                (ITEM_PROPERTIES, "VFX", 11) => Some(5001),
+                (ITEM_PROPERTIES, "VFX", 12) => Some(5002),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An item worn by the hero with the properties (ids with powers), each with an effect of its own on the hero, made by
+    /// the item, whose id the item keeps at the property's index.
+    fn worn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
+        let hero = w.hero();
+        let area = w.get(hero).unwrap().area;
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&Default::default());
+        data.base_item = 2;
+        data.owner = hero;
+        data.props.properties = props.iter().map(|p| p.0).collect();
+        data.props.powers = props.iter().map(|p| p.1).collect();
+        data.props.property_effects = (0..props.len() as i32).map(|n| 100 + n).collect();
+        w.get_mut(item).unwrap().item = Some(data);
+        let o = w.get_mut(hero).unwrap();
+        o.equipped.insert(0, item);
+        for n in 0..props.len() as i32 {
+            o.effects.push(EffectData {
+                id: 100 + n,
+                kind: 1012,
+                creator: item,
+                duration_type: DURATION_EQUIPPED,
+                ints: vec![3, 0],
+                floats: vec![1.0, 0.0],
+                ..Default::default()
+            });
+        }
+        (hero, item)
+    }
+
+    fn on_hero(w: &World, hero: u32) -> Vec<i32> {
+        w.get(hero).unwrap().effects.iter().map(|e| e.id).collect()
+    }
+
+    /// The properties whose visuals are on the item.
+    fn shown(w: &World, item: u32) -> Vec<i32> {
+        w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+    }
+
+    /// An id the item does not have: IndexOf is -1 (0x006B35B9) and nothing is touched.
+    #[test]
+    fn remove_item_property_of_an_id_the_item_lacks_changes_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(10, 3), (12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert!(!f.remove_item_property(item, 11));
+        assert_eq!(f.item_properties(item), [(10, 3), (12, 1)]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101]);
+        assert_eq!(on_hero(f.world, hero), [100, 101]);
+        assert_eq!(shown(f.world, item), [10]);
+        assert!(f.is_current_vfx_property(item, 10));
+    }
+
+    /// `RemovePropertyEffects` (0x00757CF0) takes the effect kept at the property's index off the wearer, by its id
+    /// (0x00757D81), the others staying.
+    #[test]
+    fn remove_item_property_takes_its_kept_effect_off_the_wearer() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(13, 1), (12, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.remove_item_property(item, 12));
+        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
+    }
+
+    /// The property's own visual (+0x6CC at its index) comes off the item (0x00757E08); the shown on-hit one stays.
+    #[test]
+    fn remove_item_property_takes_its_own_visual_off_the_item() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, &[(12, 1), (10, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_passive_property_vfx(item, item, 0, 12);
+        f.apply_property_vfx(item, item, 1, 10, 3);
+        assert_eq!(shown(f.world, item), [12, 10]);
+        let kept = f.property_vfx_id(item, 1);
+        assert!(f.remove_item_property(item, 12));
+        assert_eq!(shown(f.world, item), [10]);
+        assert_eq!(
+            f.property_vfx_id(item, 0),
+            kept,
+            "the shown one's id moves up with its entry"
+        );
+        assert!(f.is_current_vfx_property(item, 10));
+    }
+
+    /// `RemoveProperty` (0x007562E0) takes the first entry with the id: the later ones move up, and a second entry of the
+    /// id stays, with its own effect on the wearer.
+    #[test]
+    fn remove_item_property_removes_only_the_first_entry_with_the_id() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(13, 1), (12, 2), (13, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.remove_item_property(item, 13));
+        assert_eq!(f.item_properties(item), [(12, 2), (13, 3)]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [101, 102]);
+        assert_eq!(on_hero(f.world, hero), [101, 102]);
+    }
+
+    /// The property was the one shown (IsCurrentVfxProperty, asked before the removal at 0x006B35C1): its visual goes and
+    /// the last on-hit property left is shown in its place (0x00759880, at 0x006B35E5), though it is weaker.
+    #[test]
+    fn remove_item_property_of_the_shown_one_shows_the_last_on_hit_left() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, &[(10, 3), (11, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 0, 10, 3);
+        assert_eq!(shown(f.world, item), [10]);
+        assert!(f.remove_item_property(item, 10));
+        assert_eq!(shown(f.world, item), [11]);
+        assert!(f.is_current_vfx_property(item, 11));
+        assert!(f.property_vfx_id(item, 0) > 0);
+    }
+
+    /// A property that was not the shown one: the shown visual stays and no other is put on (the JZ at 0x006B35E0).
+    #[test]
+    fn remove_item_property_of_another_leaves_the_shown_visual() {
+        let mut w = World::default();
+        let (_, item) = worn(&mut w, &[(11, 2), (10, 3), (13, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_property_vfx(item, item, 1, 10, 3);
+        let kept = f.property_vfx_id(item, 1);
+        assert!(f.remove_item_property(item, 13));
+        assert_eq!(shown(f.world, item), [10]);
+        assert!(f.is_current_vfx_property(item, 10));
+        assert_eq!(f.property_vfx_id(item, 1), kept);
+        assert_eq!(f.property_vfx_id(item, 0), -1, "property 11 is given no visual");
     }
 }
