@@ -445,25 +445,26 @@ impl Functions<'_> {
                 // creator: itself) and then the area's own, each holder's list in order, collected by
                 // `EffectList::CollectMatchingEffects` 0x00A64950: valid ones only, the type (0 any), the creator
                 // (invalid any), the ability (+0x44; 0 any, any other value exactly, -1 too).
+                // The area: the creator itself where it is one (slot +0x8 at 0x00674073), else a `CCObject`'s (slot +0x18 at
+                // 0x00674087) area id +0x254 through `GetAreaById` (0x005D5960 at 0x0067409E), which answers only an area; the
+                // module, or an object in no area, has none and the array is empty (`JZ` at 0x0067408B, 0x006740A7). The
+                // area's objects are walked in its list's order (+0x690 at 0x006740AD, `area_by_x`), its own holder (+0xCC
+                // at 0x00674135) last.
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let kind = m.pop_int()?;
                 let area = self
                     .world
                     .get(creator)
-                    .map(|c| if c.kind == ObjectType::Area { creator } else { c.area });
-                let mut holders: Vec<u32> = area.map_or_else(Vec::new, |area| {
-                    self.world
-                        .ids()
-                        .into_iter()
-                        .filter(|&id| {
-                            self.world
-                                .get(id)
-                                .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
-                        })
-                        .collect()
-                });
-                holders.extend(area.filter(|&a| self.world.get(a).is_some()));
+                    .and_then(|c| match c.kind {
+                        ObjectType::Area => Some(creator),
+                        k if k.is_object() => Some(c.area),
+                        _ => None,
+                    })
+                    .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area));
+                let mut holders: Vec<u32> =
+                    area.map_or_else(Vec::new, |area| crate::world::creature::area_by_x(self.world, area));
+                holders.extend(area);
                 let found: Vec<EffectData> = holders
                     .into_iter()
                     .flat_map(|id| self.effects_on(id, kind, 0, creator))
@@ -5033,6 +5034,222 @@ mod tests {
             w.get_mut(d).unwrap().effects = vec![with(2, 1013, 0, OBJECT_INVALID, 3)];
             assert_eq!(get(&mut w, c, 0, 0, OBJECT_INVALID, 0, -1), [1]);
             assert_eq!(get(&mut w, d, 0, 0, OBJECT_INVALID, 0, -1), [2]);
+        }
+    }
+
+    mod get_effects_by_creator {
+        use super::super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY};
+        use crate::Value::{self, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::GET_EFFECTS_BY_CREATOR;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Engine;
+        use crate::world::{EngineData, ObjectType};
+        use crate::{EffectData, OBJECT_INVALID, World};
+
+        /// `ScriptArray::ScriptArray(3)` (0x00674161; 0x00A2E689 adds 0x50): an effect array.
+        const EFFECT_ARRAY: u8 = 0x53;
+
+        fn by(id: i32, creator: u32) -> EffectData {
+            EffectData {
+                id,
+                kind: 1013,
+                creator,
+                duration_type: DURATION_TEMPORARY,
+                ..EffectData::default()
+            }
+        }
+
+        fn put(w: &mut World, o: u32, effects: Vec<EffectData>) {
+            w.get_mut(o).unwrap().effects = effects;
+        }
+
+        /// GetEffectsByCreator(creator, ability, type): the ids given back, in order.
+        fn get(w: &mut World, creator: u32, ability: i32, kind: i32) -> Vec<i32> {
+            let caller = w.module();
+            let stack = call(w, caller, GET_EFFECTS_BY_CREATOR, &[O(creator), I(ability), I(kind)]);
+            match &stack[..] {
+                [Value::Array(t, held)] => {
+                    assert_eq!(*t, EFFECT_ARRAY);
+                    held.iter()
+                        .map(|v| match v {
+                            Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+                                Some(EngineData::Effect(e)) => e.id,
+                                other => panic!("{other:?}"),
+                            },
+                            other => panic!("{other:?}"),
+                        })
+                        .collect()
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
+        /// Pops at 0x00674014, 0x00674032, 0x00674051: the creator, then the ability, then the type; one array pushed.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_pops_creator_then_ability_then_type() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let a = EffectData { ability: 5, ..by(1, c) };
+            let b = EffectData { kind: 1014, ..by(2, c) };
+            put(&mut w, c, vec![a, b]);
+            assert_eq!(get(&mut w, c, 5, 0), [1]);
+            assert_eq!(get(&mut w, c, 0, 1014), [2]);
+        }
+
+        /// Slot +0x8 at 0x00674073: an area as creator searches itself, its objects and its own effects.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_an_area_creator_searches_itself() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, c, vec![by(1, area)]);
+            put(&mut w, area, vec![by(2, area)]);
+            assert_eq!(get(&mut w, area, 0, 0), [1, 2]);
+        }
+
+        /// +0x254 through `GetAreaById` (0x0067409E): an object searches its own area alone; another area's holders are
+        /// not read.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_an_object_searches_its_own_area_alone() {
+            let (mut w, area) = world();
+            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let near = creature(&mut w, area, 0, Vec3::ZERO);
+            let far = creature(&mut w, elsewhere, 0, Vec3::ZERO);
+            put(&mut w, near, vec![by(1, c)]);
+            put(&mut w, far, vec![by(2, c)]);
+            put(&mut w, elsewhere, vec![by(3, c)]);
+            assert_eq!(get(&mut w, c, 0, 0), [1]);
+        }
+
+        /// `JZ` at 0x0067408B and 0x006740A7: the module, or an object whose area id is no area, finds no area and gives an
+        /// empty array, though effects by it are held in the world.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_no_area_gives_an_empty_array() {
+            let (mut w, area) = world();
+            let module = w.module();
+            let held = creature(&mut w, area, 0, Vec3::ZERO);
+            let lost = creature(&mut w, area, 0, Vec3::ZERO);
+            let other = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(lost).unwrap().area = OBJECT_INVALID;
+            w.get_mut(other).unwrap().area = OBJECT_INVALID;
+            put(&mut w, held, vec![by(1, module), by(2, lost)]);
+            put(&mut w, other, vec![by(3, lost)]);
+            put(&mut w, area, vec![by(4, module)]);
+            assert!(get(&mut w, module, 0, 0).is_empty());
+            assert!(get(&mut w, lost, 0, 0).is_empty());
+        }
+
+        /// The walk of +0x690 (0x006740AD): the area's list, by x, each holder's effects in its own order; the one at the
+        /// lower x first though it joined later.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_walks_the_area_list_in_x_order() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::new(9.0, 0.0, 0.0));
+            let right = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
+            let left = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+            put(&mut w, right, vec![by(1, c), by(2, c)]);
+            put(&mut w, left, vec![by(4, c), by(3, c)]);
+            put(&mut w, c, vec![by(5, c)]);
+            assert_eq!(get(&mut w, c, 0, 0), [4, 3, 1, 2, 5]);
+        }
+
+        /// The area's own holder (+0xCC, 0x00674135) after every object's, whatever the objects' x.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_takes_the_areas_own_effects_last() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::new(-50.0, 0.0, 0.0));
+            put(&mut w, area, vec![by(1, c)]);
+            put(&mut w, c, vec![by(2, c)]);
+            assert_eq!(get(&mut w, c, 0, 0), [2, 1]);
+        }
+
+        /// The creator passed at 0x00674109: another creator's effects, and those with no creator, are not taken.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_takes_only_the_creators_effects() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, d, vec![by(1, c), by(2, d), by(3, OBJECT_INVALID)]);
+            assert_eq!(get(&mut w, c, 0, 0), [1]);
+        }
+
+        /// 0x00A649EA: ability 0 is any; -1 is not taken as 0 here and is matched exactly, as any other value.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_ability_zero_is_any_minus_one_exact() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(
+                &mut w,
+                c,
+                vec![
+                    by(1, c),
+                    EffectData { ability: 7, ..by(2, c) },
+                    EffectData {
+                        ability: -1,
+                        ..by(3, c)
+                    },
+                ],
+            );
+            assert_eq!(get(&mut w, c, 0, 0), [1, 2, 3]);
+            assert_eq!(get(&mut w, c, 7, 0), [2]);
+            assert_eq!(get(&mut w, c, -1, 0), [3]);
+        }
+
+        /// 0x00A649B9: type 0 is any, another exactly.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_type_zero_is_any_else_exact() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(&mut w, c, vec![by(1, c), EffectData { kind: 1014, ..by(2, c) }]);
+            assert_eq!(get(&mut w, c, 0, 0), [1, 2]);
+            assert_eq!(get(&mut w, c, 0, 1013), [1]);
+        }
+
+        /// includeInvalid 0 (0x00A64D39): an effect marked invalid is left out.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_skips_invalid_effects() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(
+                &mut w,
+                c,
+                vec![
+                    EffectData {
+                        invalid: true,
+                        ..by(1, c)
+                    },
+                    by(2, c),
+                ],
+            );
+            assert_eq!(get(&mut w, c, 0, 0), [2]);
+        }
+
+        /// PUSH -1 and PUSH 0 (0x00674100, 0x0067412D): no id or duration filter, so the protected durations come too.
+        #[test]
+        fn get_effects_by_creator_0x00673fb0_any_id_and_duration_type() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            put(
+                &mut w,
+                c,
+                vec![
+                    by(-1, c),
+                    EffectData {
+                        duration_type: DURATION_EQUIPPED,
+                        ..by(2, c)
+                    },
+                    EffectData {
+                        duration_type: DURATION_INNATE,
+                        ..by(3, c)
+                    },
+                    EffectData {
+                        duration_type: DURATION_DEATH,
+                        ..by(4, c)
+                    },
+                ],
+            );
+            assert_eq!(get(&mut w, c, 0, 0), [-1, 2, 3, 4]);
         }
     }
 }
