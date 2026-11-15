@@ -301,8 +301,8 @@ pub(super) fn apply_visual_effect(world: &World, target: u32, e: &mut EffectData
         // nothing made.
         return VisualApplied::Answered(false);
     }
-    // The target's model level, -1 for no model (`GetModelLodLevel` 0x00695DE0).
-    let level = world.model_levels.get(&target).copied().unwrap_or(-1);
+    // The target's model level, as its slot 0x64 answers it (`GetModelLodLevel` 0x00695DE0, CALL EAX at 0x007C4A73).
+    let level = world.get_model_lod_level(target);
     if !super::should_start_effect_visual(e.duration_type, level) {
         // 0x007A00E4: ShouldStartEffectVisual answered 0, the answer 1 and nothing made.
         return VisualApplied::Refused;
