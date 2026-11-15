@@ -1248,6 +1248,130 @@ mod merge_tests {
     }
 }
 
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::vm::commands::{COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING};
+    use crate::vm::events::Scripts;
+    use crate::vm::machine::{Op, Script};
+    use crate::vm::value::Value;
+    use std::sync::Arc;
+
+    /// A chest in its own area, holding one item tagged "gem" in its backpack.
+    fn chest_with_gem() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate::default());
+        data.owner = chest;
+        w.get_mut(gem).unwrap().item = Some(data);
+        w.get_mut(chest).unwrap().inventory.push(gem);
+        (w, chest, gem)
+    }
+
+    /// "rec": prints the event's type, then how many items tagged "gem" its owner holds.
+    struct Recorder(Arc<Script>);
+
+    impl Scripts for Recorder {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "rec").then(|| self.0.clone())
+        }
+    }
+
+    fn recorder() -> Recorder {
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::String(Arc::from("gem"))),
+            Op::SelfObject,
+            Op::Action {
+                command: COUNT_ITEMS_BY_TAG,
+                args: 2,
+            },
+            Op::Action {
+                command: INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        Recorder(Arc::new(Script::assemble("rec", ops)))
+    }
+
+    /// `ItemPossessor::OnItemRemoved` (0x007633C0) sets the item's possessor (+0x440) to -1 (0x007633C8-0x007633D0): the
+    /// item taken off its holder is held by no one.
+    #[test]
+    fn on_item_removed_0x007633c0_leaves_the_item_held_by_no_one() {
+        let (mut w, chest, gem) = chest_with_gem();
+        let from = Functions::new(&mut w).take_item(gem);
+        assert_eq!(from, chest);
+        let item = w.get(gem).unwrap().item.as_ref().unwrap();
+        assert_eq!(item.owner, OBJECT_INVALID);
+        assert!(!w.get(chest).unwrap().inventory.contains(&gem));
+    }
+
+    /// `ItemPossessor::OnItemRemoved` (0x007633C0) raises INVENTORY_REMOVED on the holder with the item as object 0 (the
+    /// CALL 0x00763240 at 0x007633D8, ECX the holder, the item pushed); queued where the flags have no 0x400.
+    #[test]
+    fn on_item_removed_0x007633c0_tells_the_holder_inventory_removed_with_the_item() {
+        let (mut w, chest, gem) = chest_with_gem();
+        Functions::new(&mut w).take_item(gem);
+        let told: Vec<(u32, Vec<u32>, Vec<i32>)> = w
+            .pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_REMOVED)
+            .map(|(to, q)| (to, q.event.objects.clone(), q.event.ints.clone()))
+            .collect();
+        assert_eq!(told, [(chest, vec![gem], vec![0])]);
+    }
+
+    /// `ItemPossessor::OnItemRemoved` (0x007633C0) clears the possessor (0x007633D0) before it raises the event (0x007633D8):
+    /// a handler run at once (the flag 0x400) finds the item no longer its holder's.
+    #[test]
+    fn on_item_removed_0x007633c0_runs_a_handler_at_once_after_the_item_has_left() {
+        let (mut w, chest, gem) = chest_with_gem();
+        w.get_mut(chest).unwrap().script = "rec".into();
+        let mut scripts = recorder();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        f.with_flags(DELIVER_NOW, |f| f.take_item(gem));
+        let digits: Vec<String> = f
+            .log
+            .iter()
+            .map(|l| l.chars().filter(char::is_ascii_digit).collect())
+            .collect();
+        assert_eq!(
+            digits,
+            [EVENT_INVENTORY_REMOVED.to_string(), "0".to_owned()],
+            "{:?}",
+            f.log
+        );
+        drop(f);
+        assert_eq!(w.get(gem).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    }
+}
+
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
 /// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no ability
 /// (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
