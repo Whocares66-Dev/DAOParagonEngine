@@ -2332,7 +2332,8 @@ impl WalkGrid {
                     points: s.driver.smoother.points.clone(),
                     done: false,
                 },
-                Slice::Barred((r, c)) => Answer::Barred(self.centre(r, c).xy()),
+                // The barred position RunLeg notes (0x00A4D708): the cell at `CellPosition`, no trace.
+                Slice::Barred((r, c)) => Answer::Barred(self.cell_position(r, c).xy()),
                 // A goal the search could not reach ends the path at the nearest cell it could, given up: the 1 all the same.
                 Slice::Done { .. } => Answer::Path {
                     points: s.driver.smoother.points.clone(),
@@ -2675,10 +2676,13 @@ impl Driver {
         // a failed leg and returns 3 with the search still going).
         let routed = n > 0;
         let last = routed && self.index + 1 >= n;
+        // An end off the grid (0x00A4D3C3 to 0x00A4D3ED) or an empty path (0x00A4D47E) clears the active byte and answers 5.
         let Some((path, reached)) = grid.fine_search(self.at, target, m, self.failed == 0) else {
+            self.active = false;
             return Slice::NoPath;
         };
         let Some(&end) = path.last() else {
+            self.active = false;
             return Slice::NoPath;
         };
         // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
@@ -2699,32 +2703,37 @@ impl Driver {
         if reached && self.index + 1 < n && !far {
             cut = grid.corner_cut(&path, grid.node_cell(self.nodes[self.index + 1]));
         }
-        let mut appended: Vec<(i32, i32)> = append_cell_path(&path, cut, self.first_leg).to_vec();
-        // The cells AppendCellPath appends, each at `CellPosition` (0x00A49B70); what follows them is RunLeg's.
-        let cell_path = appended.len();
+        // The cells AppendCellPath appends, each at `CellPosition` (0x00A49B70).
+        let appended = append_cell_path(&path, cut, self.first_leg);
         let was_first = self.first_leg;
         self.first_leg = false;
-        // With no route nodes the next leg starts from the walk's own start again (0x00A4D2E0 reads P+0x50), not from
-        // where the failed one stopped.
+        // P+0x28: the cell the commit stops at (0x00A4D758). With no route nodes the next leg starts from the walk's own
+        // start again (0x00A4D2E0 reads P+0x50), not from where the failed one stopped.
         let stopped = path[path.len() - 1 - cut];
         self.at = if routed { stopped } else { self.start };
+        // 0x00A4D80B to 0x00A4D866: a leg that reached its end, or the route's last, resets the count, and the last (or
+        // the one leg of a walk with no route nodes) ends the search; one short of its end otherwise counts, and two in
+        // a row give up (the flag at +1 set with the count over 1).
         let mut ending = None;
         if !reached && !last {
             self.failed += 1;
             if self.failed > 1 {
-                // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
-                appended.push(stopped);
                 ending = Some(false);
             }
         } else {
             self.failed = 0;
             if last || !routed {
-                appended.push(end);
                 ending = Some(reached);
             }
         }
-        self.cells.extend_from_slice(&appended);
-        // The exact start leads the first leg's points, the exact goal follows the last leg once smoothed.
+        // The cells walked, ending with the leg's end where the search ends (the goal's, or the kept node's it gave up at).
+        self.cells.extend_from_slice(appended);
+        if ending.is_some() {
+            self.cells.push(end);
+        }
+        // The exact start leads the first leg's points (0x00A4D764, the path empty), the exact goal follows the last leg
+        // once smoothed (0x00A4D86C, only where the leg reached it). An ending short of the goal adds no point: the path
+        // ends with the last cell AppendCellPath appended, the end cell (V[0]) never among them.
         let mut new_points: Vec<Vec3> = Vec::new();
         if was_first {
             new_points.push(
@@ -2732,16 +2741,16 @@ impl Driver {
                     .map_or_else(|| grid.centre(self.start.0, self.start.1), |e| on_ground(e.0)),
             );
         }
-        let goal_point = self.ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
-        // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
-        let kept = appended.len() - usize::from(goal_point.is_some() && (last || !routed));
-        new_points.extend(appended[..kept].iter().enumerate().map(|(i, &(r, c))| {
-            if i < cell_path {
-                grid.cell_position(r, c)
-            } else {
-                grid.centre(r, c)
+        new_points.extend(appended.iter().map(|&(r, c)| grid.cell_position(r, c)));
+        let goal_point = match self.ends {
+            Some(e) if ending == Some(true) => Some(on_ground(e.1)),
+            // A search with no exact ends (the tests' cell searches): the goal cell's middle, smoothed with the leg.
+            None if ending == Some(true) => {
+                new_points.push(grid.centre(end.0, end.1));
+                None
             }
-        }));
+            _ => None,
+        };
         self.smoother.leg(grid, new_points, goal_point);
         self.done = ending;
         Slice::Partial
@@ -9851,5 +9860,186 @@ pub(crate) mod tests {
             &Clock::default(),
         );
         assert_eq!(route, Some(vec![s, b, g]));
+    }
+
+    /// Cells one king's step apart.
+    fn adjacent(a: (i32, i32), b: (i32, i32)) -> bool {
+        (a.0 - b.0).abs().max((a.1 - b.1).abs()) == 1
+    }
+
+    /// RunLeg (0x00A4D339 to 0x00A4D3A5) steps the route index past a node whose entrance cell is kind 8 or more, so
+    /// with walls on the entrances (2, 7) and (2, 12) the first leg runs to (2, 17) and the search reaches the goal.
+    /// Aimed at the walls, two legs in a row would fall short and give up. The route's last leg runs to the goal's own
+    /// cell, not block 4's entrance (2, 22).
+    #[test]
+    fn run_leg_0x00a4d1f0_skips_a_node_whose_entrance_cell_is_a_wall_and_aims_the_last_leg_at_the_goal() {
+        let mut g = row_of_blocks();
+        g.set_kind(2, 7, KIND_WALL);
+        g.set_kind(2, 12, KIND_WALL);
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
+        assert!(!found.cells.contains(&(2, 7)) && !found.cells.contains(&(2, 12)));
+    }
+
+    /// Each leg starts from P+0x28, the cell where the last leg's commit stopped (0x00A4D324, 0x00A4D758). AppendCellPath
+    /// appends a later leg's start cell and never a leg's end cell, so the cells walked are one chain of king's steps
+    /// from the start, with no cell twice.
+    #[test]
+    fn run_leg_0x00a4d1f0_each_leg_starts_where_the_last_ones_commit_stopped() {
+        let g = row_of_blocks();
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(found.complete);
+        assert_eq!(found.cells.first(), Some(&(2, 1)));
+        for w in found.cells.windows(2) {
+            assert!(adjacent(w[0], w[1]), "{:?}", found.cells);
+        }
+        let mut seen = found.cells.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), found.cells.len(), "{:?}", found.cells);
+    }
+
+    /// An end off the grid (-1 from ColumnOfPoint or RowOfPoint, 0x00A4D3C3 to 0x00A4D3ED) answers 5: no route, on a grid
+    /// with a coarse level and on one without.
+    #[test]
+    fn run_leg_0x00a4d1f0_an_end_off_the_grid_is_no_path() {
+        let g = row_of_blocks();
+        assert!(g.search_route((2, 1), (2, 30), Mover::default()).is_none());
+        assert!(g.search_route((-1, 1), (2, 23), Mover::default()).is_none());
+        let flat = make(vec![0u8; 625], 25);
+        assert!(flat.search_route((2, 1), (2, 30), Mover::default()).is_none());
+    }
+
+    /// A leg whose path holds a shut door's cell answers 6 (0x00A4D6EC to 0x00A4D726). It notes the cell's CellPosition
+    /// (0x00A49B70) as the barred position, adds no path, and clears the active byte. So the next call finds no search
+    /// under way and starts again from the setup's 4, not with a leg.
+    #[test]
+    fn run_leg_0x00a4d1f0_a_shut_doors_cell_answers_6_at_its_cell_position_and_clears_the_search() {
+        let mut g = row_of_blocks();
+        for r in 0..25 {
+            g.set_kind(r, 8, KIND_WALL);
+        }
+        g.set_kind(2, 8, KIND_DOOR);
+        g.set_kind(3, 8, KIND_DOOR);
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let (mut search, mut rng) = (None, Randoms::default());
+        let mut barred = None;
+        for _ in 0..50 {
+            let answer = g
+                .request(
+                    &mut search,
+                    a,
+                    b,
+                    Mover::default(),
+                    None,
+                    &|_| false,
+                    None,
+                    None,
+                    &mut rng,
+                )
+                .answer;
+            match answer {
+                Answer::Searching | Answer::Path { done: false, .. } => {}
+                Answer::Barred(at) => {
+                    barred = Some(at);
+                    break;
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert_eq!(barred, Some(g.cell_position(2, 8).xy()));
+        let next = g
+            .request(
+                &mut search,
+                a,
+                b,
+                Mover::default(),
+                None,
+                &|_| false,
+                None,
+                None,
+                &mut rng,
+            )
+            .answer;
+        assert_eq!(next, Answer::Searching, "the setup's call again");
+    }
+
+    /// The first leg's points start with the exact start (0x00A4D764, the path empty). A last leg that reaches the goal
+    /// adds the exact goal after its smoothing (0x00A4D86C), not the goal cell's middle.
+    #[test]
+    fn run_leg_0x00a4d1f0_the_path_starts_at_the_exact_start_and_a_reached_goal_ends_it_exactly() {
+        let mut g = row_of_blocks();
+        for r in 0..25 {
+            g.set_kind(r, 8, KIND_WALL);
+        }
+        g.set_kind(20, 8, 1);
+        let (a, b) = (
+            g.centre(2, 1).xy() + Vec2::new(0.1, 0.05),
+            g.centre(2, 23).xy() - Vec2::new(0.05, 0.1),
+        );
+        let route = g.find_route(a, b, Mover::default()).expect("a route");
+        assert!(route.barred.is_none() && route.points.len() > 2, "{:?}", route.points);
+        assert_eq!(route.points.first().map(|p| p.xy()), Some(a));
+        assert_eq!(route.points.last().map(|p| p.xy()), Some(b));
+    }
+
+    /// When the route's last leg falls short of the goal (here walled in), the search ends (flag +1, 0x00A4D891) and
+    /// adds no point: the exact goal only follows a leg that reached it (0x00A4D868), and AppendCellPath never appends
+    /// the leg's end cell. The path ends at the cell before the node the fine search kept.
+    #[test]
+    fn run_leg_0x00a4d1f0_a_last_leg_short_of_the_goal_ends_the_path_with_no_point_for_its_end() {
+        let mut g = row_of_blocks();
+        for r in 1..=3 {
+            for c in 22..=24 {
+                if (r, c) != (2, 23) {
+                    g.set_kind(r, c, KIND_WALL);
+                }
+            }
+        }
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(!found.complete && found.barred.is_none());
+        let kept = *found.cells.last().expect("cells");
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let route = g.find_route(a, b, Mover::default()).expect("a path");
+        let last = route.points.last().expect("points").xy();
+        assert_ne!(last, b);
+        assert_ne!(last, g.cell_position(kept.0, kept.1).xy(), "{:?}", route.points);
+        assert!(adjacent(g.cell_of(last), kept), "{last:?} {kept:?}");
+    }
+
+    /// A leg short of its end, not the route's last, counts a failure (0x00A4D81F). The second in a row gives up
+    /// (flag +1 with the count over 1) and adds no point: the path ends with the last cell the first leg appended,
+    /// before the node it kept by the wall across column 6.
+    #[test]
+    fn run_leg_0x00a4d1f0_two_short_legs_give_up_with_no_point_for_the_kept_node() {
+        let mut g = row_of_blocks();
+        for r in 0..25 {
+            g.set_kind(r, 6, KIND_WALL);
+        }
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(!found.complete && found.barred.is_none());
+        let kept = *found.cells.last().expect("cells");
+        let (a, b) = (g.centre(2, 1).xy(), g.centre(2, 23).xy());
+        let route = g.find_route(a, b, Mover::default()).expect("a path");
+        let last = route.points.last().expect("points").xy();
+        assert_ne!(last, g.cell_position(kept.0, kept.1).xy(), "{:?}", route.points);
+        assert!(adjacent(g.cell_of(last), kept), "{last:?} {kept:?}");
+    }
+
+    /// Once the route's last leg has run, the search is ended and no leg runs again (the head's index check at
+    /// 0x00A4D248). The goal's cell is walked once, at the end.
+    #[test]
+    fn run_leg_0x00a4d1f0_after_the_last_leg_no_leg_runs_again() {
+        let g = row_of_blocks();
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(found.complete);
+        assert_eq!(
+            found.cells.iter().filter(|&&c| c == (2, 23)).count(),
+            1,
+            "{:?}",
+            found.cells
+        );
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
     }
 }
