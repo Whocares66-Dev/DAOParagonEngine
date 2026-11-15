@@ -1820,6 +1820,93 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::EFFECT` (0x0065C460).
+    mod effect_command {
+        use super::super::{EFFECT, EFFECT_COMMAND};
+        use crate::Value::{Engine as E, Int as I, Object as O};
+        use crate::combat::aoe::AoeData;
+        use crate::math::Vec3;
+        use crate::script_commands::{GET_EFFECT_CREATOR, IS_EFFECT_VALID};
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, ObjectType, Value, World};
+
+        fn read(w: &World, v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, id }) = v else {
+                panic!("an effect handle wanted, {v:?} found")
+            };
+            match w.engine(*id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => panic!("no effect kept for {id}"),
+            }
+        }
+
+        /// Effect(kind) run as `caller`: the whole stack it leaves.
+        fn effect(w: &mut World, caller: u32, kind: i32) -> Vec<Value> {
+            call(w, caller, EFFECT_COMMAND, &[I(kind)])
+        }
+
+        /// 0x0065C49A, 0x0065C4DD, 0x0065C52F: the type popped, one effect of that type pushed.
+        #[test]
+        fn effect_0x0065c460_pops_the_type_and_pushes_one_effect_of_it() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let out = effect(&mut w, hero, 1013);
+            assert_eq!(out.len(), 1);
+            assert_eq!(read(&w, &out[0]).kind, 1013);
+        }
+
+        /// The constructor (0x00A652A0): a non-zero type takes the next id, so two in a row are consecutive; type 0 takes
+        /// none, its id 0 and the counter left.
+        #[test]
+        fn effect_0x0065c460_a_typed_effect_takes_the_next_id_type_zero_none() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let a = effect(&mut w, hero, 1).remove(0);
+            let b = effect(&mut w, hero, 2).remove(0);
+            let (a, b) = (read(&w, &a).id, read(&w, &b).id);
+            assert_eq!(b, a + 1);
+            let last = w.effect_events.last_id;
+            let z = effect(&mut w, hero, 0).remove(0);
+            assert_eq!(read(&w, &z).id, 0);
+            assert_eq!(w.effect_events.last_id, last);
+        }
+
+        /// SetCreatorFromObjectId (0x0079F410): an area of effect as caller makes its own creator (+0x4AC) the effect's;
+        /// an area or the module (GetObjectById 0x005D5BE0 null) is the creator itself.
+        #[test]
+        fn effect_0x0065c460_an_area_of_effect_stands_for_its_creator() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+                creator: hero,
+                ..AoeData::default()
+            });
+            let e = effect(&mut w, aoe, 1).remove(0);
+            assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(hero)]);
+            let module = w.module();
+            for caller in [area, module] {
+                let e = effect(&mut w, caller, 1).remove(0);
+                assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(caller)], "{caller}");
+            }
+        }
+
+        /// The new effect is valid for a non-zero type alone (IsEffectValid 0x0065D290), and nothing else is set: no
+        /// duration type, ability or arguments.
+        #[test]
+        fn effect_0x0065c460_valid_for_a_non_zero_type_alone_nothing_else_set() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let zero = effect(&mut w, hero, 0).remove(0);
+            assert_eq!(call(&mut w, hero, IS_EFFECT_VALID, &[zero]), [I(0)]);
+            let typed = effect(&mut w, hero, 1013).remove(0);
+            assert_eq!(call(&mut w, hero, IS_EFFECT_VALID, &[typed.clone()]), [I(1)]);
+            let e = read(&w, &typed);
+            assert_eq!((e.duration_type, e.ability), (0, 0));
+            assert!(e.ints.is_empty() && e.floats.is_empty() && e.objects.is_empty() && e.strings.is_empty());
+        }
+    }
+
     /// `ScriptCommand::SetEffectProperty` (0x0065C360), the handler of the four effect setters.
     mod set_effect_property {
         use super::super::{EFFECT, null_effect};
