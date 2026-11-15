@@ -390,6 +390,62 @@ mod console_tests {
         (answer.to_string(), world.recipes.iter().map(|&r| r as u32).collect())
     }
 
+    /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
+    fn run_with(world: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
+        use crate::vm::functions::Functions;
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: DEBUG_CONSOLE_COMMAND,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let failed = machine.run(&script, &mut Functions::new(world)).is_err();
+        (failed, machine.stack().to_vec())
+    }
+
+    /// DEBUG_ConsoleCommand 0x0064E990: the line is popped by StackPopString (0x0064E9E7); a cell that is no string, or none,
+    /// fails the command with -639 (0x0064E9EE..0x0064EA13) before the console is called: nothing runs, no answer is pushed.
+    #[test]
+    fn console_command_0x0064e990_fails_on_a_cell_that_is_no_string() {
+        let (mut world, _) = crate::test_support::world();
+        let (failed, stack) = run_with(&mut world, &[Value::Int(12)]);
+        assert!(failed);
+        assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        assert!(world.recipes.is_empty());
+        let (failed, stack) = run_with(&mut world, &[]);
+        assert!(failed);
+        assert!(stack.is_empty(), "{stack:?}");
+    }
+
+    /// DEBUG_ConsoleCommand 0x0064E990: the line goes to the console's Execute (slot +0x10 of 0x008445D0, 0x0064EA27), so the
+    /// command it names takes effect: "addrecipe 12" learns recipe 12, once per call.
+    #[test]
+    fn console_command_0x0064e990_runs_the_line_through_the_console() {
+        assert_eq!(run("addrecipe 12").1, vec![12]);
+        assert_eq!(run("AddRecipe 7").1, vec![7]);
+        assert_eq!(run("nosuch 12").1, Vec::<u32>::new());
+    }
+
+    /// DEBUG_ConsoleCommand 0x0064E990: Execute's answer is pushed as the command's one result (StackPushString at
+    /// 0x0064EA3E), the line's own cell gone; the flag is 0 (0x0064EA1F), so an unknown command answers its error.
+    #[test]
+    fn console_command_0x0064e990_pushes_the_consoles_answer() {
+        let (mut world, _) = crate::test_support::world();
+        let (failed, stack) = run_with(&mut world, &[Value::String(Arc::from("refreshmoduleresources"))]);
+        assert!(!failed);
+        assert_eq!(stack, [Value::String(Arc::from("Module Resources Refreshed"))]);
+        let (_, stack) = run_with(&mut world, &[Value::String(Arc::from(""))]);
+        assert_eq!(stack, [Value::String(Arc::from(""))]);
+        let (_, stack) = run_with(&mut world, &[Value::String(Arc::from("nosuch a"))]);
+        assert_eq!(
+            stack,
+            [Value::String(Arc::from("ERROR: Cannot execute function \"nosuch a\""))]
+        );
+    }
+
     /// Console::ExecuteCommand 0x008425C0: the command word starts at the first character that is not a space, tab or
     /// newline (0x0084264A) and ends at the next one (0x0084265E); the argument starts at the first character after the word
     /// that is not whitespace (0x008426AF) and runs to the line's end, "" where the word ends the line (0x008426A0) or only
