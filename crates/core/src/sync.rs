@@ -198,6 +198,10 @@ pub struct ClipRequest {
     pub table: i32,
     /// +0xC: its row.
     pub row: i32,
+    /// +0x10: put the actor on the ground last (`CCArea::GetGroundHeight` 0x0073D520 of its area, slot 0xA0, at 0x007A5E62).
+    /// Zero in the sync effect's, the interaction's and the deathblow's records; set by `PlayClipOnce` (0x007A5E80) where its
+    /// sixth argument is, as `ExecuteEffect` (0x007AAC10) passes it for an effect's clip that does not loop (0x007AB76E).
+    pub ground_height: bool,
     /// +0x14: the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`); below 0 pulls the actor to that distance from the partner,
     /// above 0 moves it that far back along its facing.
     pub float2: f32,
@@ -209,8 +213,7 @@ pub struct ClipRequest {
     pub face_float0: bool,
     /// +0x31: face the point, and skip the partner's row (the effect's int 1 is 2).
     pub face_point: bool,
-    /// +0x38: the share of the clip's length the lerp takes; 0 or less is [`DEFAULT_PERCENTAGE`]. The ground-height byte (+0x10)
-    /// is zero in all three callers' records, so no ground height is asked.
+    /// +0x38: the share of the clip's length the lerp takes; 0 or less is [`DEFAULT_PERCENTAGE`].
     pub percentage: f32,
 }
 
@@ -223,6 +226,7 @@ impl ClipRequest {
             initiator,
             table,
             row,
+            ground_height: false,
             float2: 0.0,
             float0: 0.0,
             point: Vec3::ZERO,
@@ -243,6 +247,7 @@ impl ClipRequest {
 ///   else it only turns to the partner. A float 2 below -1e-6 then puts it |float 2| from the partner on the line between them.
 /// - Facing float 0 (+0x30), or the point (+0x31: or away from it and |float 2| from it with a float 2 below -1e-6).
 /// - A float 2 above 1e-6 moves it that far back along its facing.
+/// - The ground-height byte (+0x10) then puts it on the ground ([`Data::ground_height`]).
 ///
 /// The partner's orientation vector (0, 1, 0) at rest is `Vector3::UnitY` (0x00C30260). The angles are in degrees
 /// (`FromYawPitchRoll` 0x004EE200).
@@ -310,6 +315,14 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
     if float2 > EPSILON {
         // `Vector3::UnitY` turned by `FromYawPitchRoll` of the facing in degrees (`RotateVector`), times float 2, taken off.
         position -= Quat::from_yaw_pitch_roll(facing, 0.0, 0.0).rotate(Vec3::Y) * float2;
+        moved = true;
+    }
+    if req.ground_height {
+        // The place's z the ground's under it (`GetGroundHeight` 0x0073D520 at 0x007A5E62, stored at +0x18), where the host
+        // has a ground; moved either way (byte 1 at 0x007A5E6A).
+        if let Some(z) = data.ground_height(position) {
+            position.z = z;
+        }
         moved = true;
     }
     (turned || moved).then_some(Placement {
@@ -1066,5 +1079,119 @@ mod tests {
         assert_eq!(end_ms(plain.percentage, 2000), 500);
         let grab = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 90036, hero)).unwrap();
         assert_eq!(end_ms(grab.percentage, 2000), 101);
+    }
+
+    /// A host whose ground lies at the height of a point's y (a slope), so a test can tell which x and y it was asked at.
+    struct Slope;
+
+    impl Data for Slope {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, at: Vec3) -> Option<f32> {
+            Some(at.y)
+        }
+    }
+
+    /// 0x007A5A3B..0x007A5A6F: the request's share (+0x38) where it is above 0, else 0.25 (0x00AFF3E8).
+    #[test]
+    fn compute_clip_placement_takes_the_requests_share_above_0_else_the_default() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
+        r.face_float0 = true;
+        r.percentage = ROW_SHARE;
+        assert_eq!(
+            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            ROW_SHARE
+        );
+        r.percentage = 0.0;
+        assert_eq!(
+            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            DEFAULT_PERCENTAGE
+        );
+        r.percentage = -1.0;
+        assert_eq!(
+            compute_clip_placement(&w, &Rows, actor, &r).unwrap().percentage,
+            DEFAULT_PERCENTAGE
+        );
+    }
+
+    /// 0x007A5CE4..0x007A5CED: facing float 0 (+0x30) wins over the point (+0x31): no turn to the point and no pull to it.
+    #[test]
+    fn compute_clip_placement_faces_float_0_over_the_point() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
+        r.face_float0 = true;
+        r.face_point = true;
+        r.float0 = degrees(EIGHTH);
+        r.point = Vec3::new(POINT_X, 0.0, 0.0);
+        r.float2 = -1.0;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        assert_eq!((p.facing, p.position), (Some(degrees(EIGHTH)), None));
+    }
+
+    /// 0x007A5D9E..0x007A5E44: a float 2 above 1e-6 with nothing else asked moves the actor that far back along its own facing
+    /// (UnitY turned by it), without turning it; one of 1e-6 itself does nothing.
+    #[test]
+    fn compute_clip_placement_pushes_back_along_the_actors_own_facing() {
+        let mut w = World::default();
+        // Facing 90 degrees is along -x.
+        let actor = creature(&mut w, Vec3::new(0.0, 0.0, 1.0), 90.0);
+        let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
+        r.float2 = SPOT;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let at = p.position.unwrap();
+        assert!(near(at.x, SPOT) && near(at.y, 0.0) && near(at.z, 1.0), "{at:?}");
+        assert_eq!(p.facing, None);
+        r.float2 = EPSILON;
+        assert_eq!(compute_clip_placement(&w, &Rows, actor, &r), None);
+    }
+
+    /// 0x007A5E48..0x007A5E6A: the ground byte (+0x10) puts the placement's z on the ground under its final x and y, after the
+    /// push, and moves the actor even where nothing else does; a host with no ground leaves z and still moves it.
+    #[test]
+    fn compute_clip_placement_puts_the_actor_on_the_ground_last() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::new(0.0, FAR, 1.0), 0.0);
+        let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
+        r.ground_height = true;
+        let p = compute_clip_placement(&w, &Slope, actor, &r).unwrap();
+        assert_eq!(p.position, Some(Vec3::new(0.0, FAR, FAR)));
+        assert_eq!((p.facing, p.percentage), (None, DEFAULT_PERCENTAGE));
+        // Pushed back along +y's opposite first, then put on the ground there.
+        r.float2 = SPOT;
+        let at = compute_clip_placement(&w, &Slope, actor, &r).unwrap().position.unwrap();
+        assert!(near(at.y, FAR - SPOT) && near(at.z, FAR - SPOT), "{at:?}");
+        // No ground: z as it was, moved still.
+        r.float2 = 0.0;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        assert_eq!(p.position, Some(Vec3::new(0.0, FAR, 1.0)));
+        // Unasked, the ground is not read.
+        r.ground_height = false;
+        assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
+    }
+
+    /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls the actor.
+    #[test]
+    fn compute_clip_placement_skips_the_partner_where_a_point_is_faced() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let other = creature(&mut w, Vec3::new(0.0, FAR, 0.0), 0.0);
+        let mut r = ClipRequest::new(other, false, 0, 0);
+        r.face_point = true;
+        r.point = Vec3::new(POINT_X, 0.0, 0.0);
+        r.float2 = -1.0;
+        let p = compute_clip_placement(&w, &Rows, actor, &r).unwrap();
+        let at = p.position.unwrap();
+        assert!(near(p.facing.unwrap(), degrees(1.0)), "away from the point: {p:?}");
+        assert!(near(at.x, POINT_X - 1.0) && near(at.y, 0.0), "{at:?}");
     }
 }
