@@ -757,7 +757,7 @@ impl Functions<'_> {
     /// protection off): every effect of duration type DEATH (matcher 0x00695400,
     /// 6) removed, each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19). Without it a resurrected creature stayed `IsDying`
     /// and its COMMAND_COMPLETE was discarded.
-    fn remove_death_effects(&mut self, o: u32) {
+    pub(crate) fn remove_death_effects(&mut self, o: u32) {
         let ids: Vec<i32> = self
             .world
             .get(o)

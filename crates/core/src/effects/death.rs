@@ -1,6 +1,7 @@
 //! Death as effects carry it: the death played and finished, the clip it shows, a creature spawned dead, a
 //! deathblow's death and a death applied natively.
 
+use super::manager::{EffectFilter, Test};
 use super::{DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_DEATH, TYPE_VISUAL_EFFECT, put};
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -345,41 +346,58 @@ impl Functions<'_> {
     ///   0x007A12E0). So it dies the ordinary way, with no killer: APPLY_EFFECT, the death command,
     ///   the die clip and the dead loop, DEATH (lib-agent-2-deadpose.md);
     /// - 2: unless it has one already, a permanent EFFECT_TYPE_SIMULATE_DEATH, the spawn's flag on
-    ///   it, health untouched (a creature playing dead; utility_h's combat start removes it);
-    /// - -1: every SimulateDeath taken off;
+    ///   it, health untouched (a creature playing dead; utility_h's combat start removes it),
+    ///   then the holder's slot 0x78 run once more ([`on_death`], CALL at 0x006BF816), after the apply's own;
+    /// - -1: the death effects removed (the holder's slot 0x54, `RemoveDeathEffects` 0x007A0D30, CALL at 0x006BF83A), then
+    ///   every SimulateDeath (`TypeIs` 0x415 the one matcher, 0x006BF842) with the protection off (`PUSH 0x1` at 0x006BF850);
     /// - anything else: nothing.
     ///
-    /// Not modelled: the reader's save and restore of the active bytes around it, and the obstacle
-    /// and physics controller dropped (Paragon keeps neither). The corpse decay the variable refuses (0x006A3AD0) is
-    /// decay.rs's, which reads it. A save's load does not run it (#20).
+    /// Throughout, the creature reads active (`CCCreature::ApplySpawnDead` 0x006BF710: +0x2C5 set to 1 and +0x421 to 0 at
+    /// 0x006BF759, both put back as they were at 0x006BF877), so the trigger refresh of a death hook inside it finds the
+    /// regions of an inactive creature's place. The keep byte (+0x75) set round the -1 removals is not modelled (an ended
+    /// effect leaves the list at once here: manager.rs). The obstacle and physics controller dropped are the host's. The
+    /// corpse decay the variable refuses (0x006A3AD0) is decay.rs's, which reads it. A save's load does not run it (#20).
     ///
     /// Answers whether the variable was set (not 0): `ApplySpawnDead` returns it (0x006BF710's `iVar7 != 0`), and a release
     /// passes it to `ReplayEffectAnimation` as its playPause (0x007F2B17).
     pub fn spawn_dead(&mut self, o: u32) -> bool {
-        let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+        let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) else {
             return false;
         };
         let value = c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0);
+        let saved = (c.active, c.deactivating);
+        c.active = true; // 0x006BF759
+        c.deactivating = false; // 0x006BF760
         match value {
             1 => {
-                // The health written 0 runs the health handler (flag 1), whose death branch applies the death effect unless the
-                // creature is immortal (combat.rs `health_changed`).
+                // Slot 0x124 (`SetCurrentHealth` 0x006A7DD0) with 0 and the flag 1: the health handler's death branch applies
+                // the death effect unless the creature is immortal (combat.rs `health_changed`).
                 self.set_property(o, crate::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
             }
             2 => {
-                let has = c
-                    .effects
-                    .iter()
-                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1));
+                // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
+                let has = self.world.get(o).is_some_and(|c| {
+                    c.effects.iter().any(|e| {
+                        e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1)
+                    })
+                });
                 if !has {
                     let mut e = self.new_effect(TYPE_SIMULATE_DEATH, o);
                     e.duration_type = DURATION_PERMANENT;
                     put(&mut e.marks, SPAWNED_DEAD_MARK, 0, 1);
-                    self.hold_effect(o, e);
+                    self.hold_effect(o, e); // CALL 0x007A1A20 at 0x006BF80A
+                    on_death(self.world, o); // slot 0x78, CALL at 0x006BF816
                 }
             }
-            -1 => self.remove_effects_where(o, |e| e.kind == TYPE_SIMULATE_DEATH),
+            -1 => {
+                self.remove_death_effects(o); // slot 0x54, CALL at 0x006BF83A
+                let filter = EffectFilter::default().require(Test::Type(TYPE_SIMULATE_DEATH));
+                self.remove_matching_effects(o, filter, true); // CALL 0x007A0C90 at 0x006BF85D
+            }
             _ => {}
+        }
+        if let Some(c) = self.world.get_mut(o) {
+            (c.active, c.deactivating) = saved; // 0x006BF877, 0x006BF881
         }
         value != 0
     }
@@ -574,5 +592,199 @@ mod tests {
         ]);
         assert_eq!(get_death_animation(Some(&cells), 3, false, true), 107);
         assert_eq!(get_death_animation(Some(&cells), 4, false, true), DIE_ANIMATION);
+    }
+
+    use super::{
+        DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH,
+    };
+    use crate::combat::aoe::{ENTER, refresh_trigger_membership};
+    use crate::effects::{DURATION_EQUIPPED, EffectData};
+    use crate::math::{Vec2, Vec3};
+    use crate::test_support::{creature, events, world};
+    use crate::vm::functions::Functions;
+    use crate::{ObjectType, World};
+
+    /// A living creature in the world's area with CREATURE_SPAWN_DEAD set to `value`.
+    fn spawned(value: i32) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+        (w, c)
+    }
+
+    fn spawn_dead(w: &mut World, c: u32) -> bool {
+        Functions::new(w).spawn_dead(c)
+    }
+
+    /// The valid SimulateDeath effects held.
+    fn simulated(w: &World, c: u32) -> Vec<EffectData> {
+        w.get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid)
+            .cloned()
+            .collect()
+    }
+
+    fn held(w: &mut World, c: u32, id: i32, kind: i32, duration_type: i32) {
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            id,
+            kind,
+            duration_type,
+            ..EffectData::default()
+        });
+    }
+
+    fn holds(w: &World, c: u32, id: i32) -> bool {
+        w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid)
+    }
+
+    /// 1: slot 0x124, `SetCurrentHealth(0, 1)` (0x006BF822..0x006BF827): the health handler's death, its own death effect
+    /// applied, so the creature is dead and dying.
+    #[test]
+    fn apply_spawn_dead_1_sets_the_health_to_0_and_the_creature_dies() {
+        let (mut w, c) = spawned(1);
+        assert!(spawn_dead(&mut w, c));
+        assert!(w.creature_dead(c));
+        assert!(w.dying.iter().any(|d| d.creature == c));
+    }
+
+    /// 2: a SimulateDeath (0x415) of duration type 3 (0x006BF7FB), the spawn's flag 4 set (0x006BF802), the creature its
+    /// creator (0x006BF7EF); the health untouched.
+    #[test]
+    fn apply_spawn_dead_2_adds_a_permanent_flagged_simulate_death() {
+        let (mut w, c) = spawned(2);
+        assert!(spawn_dead(&mut w, c));
+        let held = simulated(&w, c);
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].duration_type, DURATION_PERMANENT);
+        assert_eq!(held[0].marks.get(SPAWNED_DEAD_MARK), Some(&1));
+        assert_eq!(held[0].creator, c);
+        assert!(!w.creature_dead(c));
+    }
+
+    /// `HasSimulateDeath(1)` (0x006BF7A6, JNZ at 0x006BF7AD): a second read while the flagged one is held adds none.
+    #[test]
+    fn apply_spawn_dead_2_does_not_add_a_second_while_one_is_held() {
+        let (mut w, c) = spawned(2);
+        spawn_dead(&mut w, c);
+        spawn_dead(&mut w, c);
+        assert_eq!(simulated(&w, c).len(), 1);
+    }
+
+    /// After `AddEffect` the holder's slot 0x78 is called (0x006BF816): the death hook runs twice, the apply's
+    /// (0x007A0E30, no death state held) and this one.
+    #[test]
+    fn apply_spawn_dead_2_runs_the_death_hook_again_after_the_apply() {
+        let (mut w, c) = spawned(2);
+        spawn_dead(&mut w, c);
+        assert_eq!(w.death_notices, [c, c]);
+    }
+
+    /// -1: the holder's slot 0x54 first (`RemoveDeathEffects` 0x007A0D30, at 0x006BF83A): an effect of duration type 6 goes.
+    #[test]
+    fn apply_spawn_dead_minus_1_removes_the_death_effects() {
+        let (mut w, c) = spawned(-1);
+        held(&mut w, c, 900, 1, DURATION_DEATH);
+        assert!(spawn_dead(&mut w, c));
+        assert!(!holds(&w, c, 900));
+    }
+
+    /// -1: then `RemoveMatchingEffects(TypeIs 0x415, true)` (0x006BF83C..0x006BF85D): every SimulateDeath, an equipped or
+    /// innate one too (the protection off) and one without the spawn's flag; another type of those durations stays.
+    #[test]
+    fn apply_spawn_dead_minus_1_removes_every_simulate_death_protected_too() {
+        let (mut w, c) = spawned(-1);
+        held(&mut w, c, 901, TYPE_SIMULATE_DEATH, DURATION_EQUIPPED);
+        held(&mut w, c, 902, TYPE_SIMULATE_DEATH, DURATION_INNATE);
+        held(&mut w, c, 903, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+        held(&mut w, c, 904, 1, DURATION_INNATE);
+        spawn_dead(&mut w, c);
+        assert!(simulated(&w, c).is_empty());
+        assert!(holds(&w, c, 904));
+    }
+
+    /// A value not -1, 1 or 2 (0x006BF799 JNZ to the end) does nothing to health or effects.
+    #[test]
+    fn apply_spawn_dead_other_values_do_nothing() {
+        for value in [0, 3] {
+            let (mut w, c) = spawned(value);
+            held(&mut w, c, 905, TYPE_SIMULATE_DEATH, DURATION_PERMANENT);
+            spawn_dead(&mut w, c);
+            assert!(!w.creature_dead(c));
+            assert!(holds(&w, c, 905));
+            assert!(w.death_notices.is_empty());
+        }
+    }
+
+    /// The answer is whether the value is not 0 (SETNZ at 0x006BF887), a value acted on or not.
+    #[test]
+    fn apply_spawn_dead_answers_whether_the_variable_is_set() {
+        for (value, answer) in [(0, false), (1, true), (2, true), (-1, true), (3, true)] {
+            let (mut w, c) = spawned(value);
+            assert_eq!(spawn_dead(&mut w, c), answer, "value {value}");
+        }
+    }
+
+    /// +0x2C5 set and +0x421 cleared for the call (0x006BF759): an inactive creature made to play dead has its triggers
+    /// refreshed by the death hook as an active one's, the ENTER queued.
+    #[test]
+    fn apply_spawn_dead_reads_active_while_it_runs() {
+        let (mut w, area) = world();
+        let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        w.get_mut(trigger).unwrap().script = "plate".into();
+        w.triggers = vec![(
+            trigger,
+            vec![
+                Vec2::new(-1.0, -1.0),
+                Vec2::new(1.0, -1.0),
+                Vec2::new(1.0, 1.0),
+                Vec2::new(-1.0, 1.0),
+            ],
+        )];
+        let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
+        w.set_dead_for_test(c, false);
+        w.get_mut(c).unwrap().active = false;
+        refresh_trigger_membership(&mut w, c);
+        assert!(w.get(c).unwrap().creature.regions.is_empty());
+        events(&mut w);
+        w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 2);
+        spawn_dead(&mut w, c);
+        assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+        let kinds: Vec<i32> = events(&mut w)
+            .into_iter()
+            .filter(|e| e.0 == trigger)
+            .map(|e| e.1)
+            .collect();
+        assert_eq!(kinds, [ENTER]);
+        assert!(!w.get(c).unwrap().active);
+    }
+
+    /// Both bytes are put back as they were (0x006BF877, 0x006BF881), whatever the value.
+    #[test]
+    fn apply_spawn_dead_puts_the_active_bytes_back() {
+        for value in [0, 1, 2, -1] {
+            for (active, deactivating) in [(false, true), (true, true), (false, false)] {
+                let (mut w, c) = spawned(value);
+                let o = w.get_mut(c).unwrap();
+                (o.active, o.deactivating) = (active, deactivating);
+                spawn_dead(&mut w, c);
+                let o = w.get(c).unwrap();
+                assert_eq!((o.active, o.deactivating), (active, deactivating), "value {value}");
+            }
+        }
+    }
+
+    /// A CCCreature method: an object that is not a creature is left alone and answers false.
+    #[test]
+    fn apply_spawn_dead_leaves_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().locals.set_int(SPAWN_DEAD, 2);
+        assert!(!spawn_dead(&mut w, p));
+        assert!(w.get(p).unwrap().effects.is_empty());
+        assert!(w.death_notices.is_empty());
     }
 }
