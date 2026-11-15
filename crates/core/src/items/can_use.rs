@@ -525,6 +525,119 @@ mod tests {
         assert!(slot_fits(armour, available_slots(&Layouts(false), "gen00fl_dog")));
     }
 
+    /// An `equipmentlayout` table of rows: `(Tag, Layout, EnableWeaponSets, AvailableEquipmentSlots)`, `None` a missing cell;
+    /// row ids are the index plus 10, so a lookup by index instead of id finds nothing.
+    struct Table(Option<Vec<(&'static str, Option<i32>, Option<i32>, Option<i32>)>>);
+
+    impl Data for Table {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            let r = self.0.as_ref()?.get(usize::try_from(row - 10).ok()?)?;
+            match (table, column) {
+                (EQUIPMENT_LAYOUT, "Layout") => r.1,
+                (EQUIPMENT_LAYOUT, "EnableWeaponSets") => r.2,
+                (EQUIPMENT_LAYOUT, "AvailableEquipmentSlots") => r.3,
+                _ => None,
+            }
+        }
+
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let r = self.0.as_ref()?.get(usize::try_from(row - 10).ok()?)?;
+            (table == EQUIPMENT_LAYOUT && column == "Tag").then(|| r.0.to_string())
+        }
+
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            self.0
+                .as_ref()
+                .filter(|_| table == EQUIPMENT_LAYOUT)
+                .map(|r| r.len() as i32)
+        }
+
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == EQUIPMENT_LAYOUT && index < self.m2da_rows(table, "")?).then_some(index + 10)
+        }
+    }
+
+    fn layout_of(t: &Table, tag: &str) -> (u32, bool, i32) {
+        let l = equipment_layout(t, tag);
+        (l.layout, l.can_switch_weapon_sets, l.available_slots)
+    }
+
+    /// No table (0x006A3EF9): the constructor's layout 0, switchable sets, every slot.
+    #[test]
+    fn load_equipment_layout_no_table_leaves_the_constructor_values() {
+        assert_eq!(layout_of(&Table(None), "gen00fl_dog"), (0, true, -1));
+        assert_eq!(
+            equipment_layout(&Table(None), "gen00fl_dog"),
+            EquipmentLayout::default()
+        );
+    }
+
+    /// Row 0 applies whatever its tag (0x006A3F4F): a creature that no row names gets it.
+    #[test]
+    fn load_equipment_layout_row_zero_applies_to_any_creature() {
+        let t = Table(Some(vec![
+            ("DEFAULT", Some(1), Some(1), Some(0x3FF7)),
+            ("gen00fl_dog", Some(2), Some(0), Some(8)),
+        ]));
+        assert_eq!(layout_of(&t, "gen00fl_alistair"), (1, true, 0x3FF7));
+        assert_eq!(layout_of(&t, ""), (1, true, 0x3FF7));
+    }
+
+    /// A later row applies only on an exact, case-sensitive tag match (0x006A3F46).
+    #[test]
+    fn load_equipment_layout_later_row_needs_the_exact_tag() {
+        let t = Table(Some(vec![
+            ("DEFAULT", Some(1), Some(1), Some(7)),
+            ("gen00fl_dog", Some(2), Some(0), Some(8)),
+        ]));
+        assert_eq!(layout_of(&t, "gen00fl_dog"), (2, false, 8));
+        assert_eq!(layout_of(&t, "GEN00FL_DOG"), (1, true, 7));
+        assert_eq!(layout_of(&t, "gen00fl_do"), (1, true, 7));
+    }
+
+    /// Rows apply in order, each over the last: the last match stands.
+    #[test]
+    fn load_equipment_layout_last_matching_row_stands() {
+        let t = Table(Some(vec![
+            ("DEFAULT", Some(1), Some(1), Some(7)),
+            ("dog", Some(2), Some(0), Some(8)),
+            ("other", Some(9), Some(1), Some(9)),
+            ("dog", Some(3), Some(1), Some(4)),
+        ]));
+        assert_eq!(layout_of(&t, "dog"), (3, true, 4));
+        assert_eq!(layout_of(&t, "other"), (9, true, 9));
+    }
+
+    /// The layout is the row's `Layout` int (0x35A753C0).
+    #[test]
+    fn load_equipment_layout_layout_is_the_layout_column() {
+        let t = Table(Some(vec![("DEFAULT", Some(6), None, None)]));
+        assert_eq!(layout_of(&t, "x").0, 6);
+    }
+
+    /// Weapon sets switch exactly when `EnableWeaponSets` is nonzero (SETNZ 0x006A3F9F).
+    #[test]
+    fn load_equipment_layout_weapon_sets_follow_enable_weapon_sets_nonzero() {
+        for (v, expect) in [(0, false), (1, true), (2, true), (-1, true)] {
+            let t = Table(Some(vec![("DEFAULT", None, Some(v), None)]));
+            assert_eq!(layout_of(&t, "x").1, expect, "EnableWeaponSets {v}");
+        }
+    }
+
+    /// The slots mask is the row's `AvailableEquipmentSlots` as stored, -1 included (0x006A3FBF).
+    #[test]
+    fn load_equipment_layout_slots_are_the_column_as_stored() {
+        for v in [0, 0x10, 0xC_2000, -1] {
+            let t = Table(Some(vec![("DEFAULT", None, None, Some(v))]));
+            assert_eq!(layout_of(&t, "x").2, v);
+            assert_eq!(available_slots(&t, "x"), v);
+        }
+    }
+
     /// A stack is not used by more creatures than it has items: a full one is free only to those holding a place
     /// (`UseAbilityPending` 0x007A8600, `CanUseItem` 0x006AE8B0), and a use's end lets the place go.
     #[test]
