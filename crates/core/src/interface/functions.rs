@@ -4656,6 +4656,62 @@ mod tests {
         assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(2)]);
     }
 
+    /// GetTimePlayedSecond (0x00666B40): `ForScript_GetPlayTime` (CALL 0x0069D340 at 0x00666B57) pushed as an int: the
+    /// whole seconds played since the play time was reset.
+    #[test]
+    fn get_time_played_second_0x00666b40_pushes_the_play_time() {
+        use crate::vm::commands::GET_PLAY_TIME;
+        let mut w = crate::World::default();
+        w.tick(5.0);
+        w.reset_play_time();
+        w.tick(47.0);
+        let (result, stack) = run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(42)]);
+    }
+
+    /// The count is of whole seconds crossed since the reset's sample (the truncation at 0x0069D355, the change added at
+    /// 0x0069D368): reset at 10.7 s, 10.9 s answers 0 and 11.1 s answers 1.
+    #[test]
+    fn get_time_played_second_0x00666b40_counts_whole_seconds_crossed() {
+        use crate::vm::commands::GET_PLAY_TIME;
+        let mut w = crate::World::default();
+        w.tick(10.7);
+        w.reset_play_time();
+        w.tick(10.9);
+        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(0)]);
+        w.tick(11.1);
+        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(1)]);
+    }
+
+    /// A reading does not reset the count: two readings 3 s apart differ by 3, and the same instant read twice answers the
+    /// same.
+    #[test]
+    fn get_time_played_second_0x00666b40_reading_does_not_reset_the_count() {
+        use crate::vm::commands::GET_PLAY_TIME;
+        let mut w = crate::World::default();
+        w.reset_play_time();
+        w.tick(4.0);
+        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(4)]);
+        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(4)]);
+        w.tick(7.0);
+        assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(7)]);
+    }
+
+    /// GetTimePlayedSecond (0x00666B40) pops nothing: the cells beneath stay, one cell is added, and the script goes on (0
+    /// returned once the push succeeds, 0x00666B68..0x00666B71).
+    #[test]
+    fn get_time_played_second_0x00666b40_pops_nothing_and_succeeds() {
+        use crate::vm::commands::GET_PLAY_TIME;
+        let mut w = crate::World::default();
+        w.reset_play_time();
+        w.tick(2.0);
+        let cells = [I(9), Value::Float(1.5)];
+        let (result, stack) = run_no_arguments_in(&mut w, GET_PLAY_TIME, &cells);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(9), Value::Float(1.5), I(2)]);
+    }
+
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_LOC_NAME;
