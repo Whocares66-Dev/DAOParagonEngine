@@ -642,12 +642,65 @@ mod tests {
         assert_eq!(&got[..3], &all[..3]);
     }
 
+    /// `CCArea::ImportanceFilterMatches` (0x0067A170), 0x0067A174-0x0067A17B: an importance other than 0 or 1 matches
+    /// nothing, whatever the area and the mode.
     #[test]
-    fn importance_filter_is_the_exes_table() {
-        assert!(importance_filter_matches(0, 1, 0) && importance_filter_matches(1, 1, 0));
-        assert!(!importance_filter_matches(0, 1, 1) && importance_filter_matches(1, 1, 1));
-        assert!(importance_filter_matches(0, 0, 0) && !importance_filter_matches(1, 0, 0));
-        assert!(!importance_filter_matches(2, 1, 0) && !importance_filter_matches(0, 0, 1));
+    fn importance_filter_matches_0x0067a170_only_importance_0_or_1_can_match() {
+        for importance in [-1, 2, 3, i32::MIN, i32::MAX] {
+            for area in -1..=2 {
+                for mode in -1..=2 {
+                    assert!(
+                        !importance_filter_matches(importance, area, mode),
+                        "importance {importance}, area {area}, mode {mode}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// 0x0067A186-0x0067A19C: an area at importance 1 in mode 0 takes importance 0 and 1 alike.
+    #[test]
+    fn importance_filter_matches_0x0067a170_area_1_mode_0_takes_both() {
+        assert!(importance_filter_matches(0, 1, 0));
+        assert!(importance_filter_matches(1, 1, 0));
+    }
+
+    /// 0x0067A1B8-0x0067A1C4: an area at importance 1 in mode 1 takes only importance 1.
+    #[test]
+    fn importance_filter_matches_0x0067a170_area_1_mode_1_takes_only_1() {
+        assert!(importance_filter_matches(1, 1, 1));
+        assert!(!importance_filter_matches(0, 1, 1));
+    }
+
+    /// JNZ at 0x0067A1BB: an area at importance 1 in any other mode takes nothing.
+    #[test]
+    fn importance_filter_matches_0x0067a170_area_1_other_modes_take_nothing() {
+        for mode in [-1, 2, 3, i32::MAX] {
+            assert!(!importance_filter_matches(0, 1, mode), "mode {mode}");
+            assert!(!importance_filter_matches(1, 1, mode), "mode {mode}");
+        }
+    }
+
+    /// 0x0067A1A8-0x0067A1B3, JNZ at 0x0067A1AC: an area at importance 0 takes only importance 0, and only in mode 0.
+    #[test]
+    fn importance_filter_matches_0x0067a170_area_0_takes_only_0_in_mode_0() {
+        assert!(importance_filter_matches(0, 0, 0));
+        assert!(!importance_filter_matches(1, 0, 0));
+        for mode in [-1, 1, 2] {
+            assert!(!importance_filter_matches(0, 0, mode), "mode {mode}");
+            assert!(!importance_filter_matches(1, 0, mode), "mode {mode}");
+        }
+    }
+
+    /// JNZ at 0x0067A1A6: an area at an importance other than 0 or 1 takes nothing in any mode.
+    #[test]
+    fn importance_filter_matches_0x0067a170_other_area_importances_take_nothing() {
+        for area in [-1, 2, 3, i32::MAX] {
+            for mode in -1..=2 {
+                assert!(!importance_filter_matches(0, area, mode), "area {area}, mode {mode}");
+                assert!(!importance_filter_matches(1, area, mode), "area {area}, mode {mode}");
+            }
+        }
     }
 
     #[test]
