@@ -3794,11 +3794,11 @@ mod script_command_tests {
     use crate::math::Vec3;
     use crate::script_commands::{
         ANGLE_TO_VECTOR, FEET_TO_METERS, GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION,
-        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM, READ_INI_ENTRY,
-        SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT, SET_LOCAL_PLAYER, SET_LOCAL_STRING,
-        STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
+        GET_LOCAL_COMMAND, GET_LOCAL_LOCATION, GET_LOCAL_OBJECT, POW, PRINT_TO_LOG_WINDOW, PROBE, RANDOM,
+        READ_INI_ENTRY, SEND_GAME_EVENT_RUN_DATABASE, SET_AUTO_LEVEL_UP, SET_LOCAL_FLOAT, SET_LOCAL_OBJECT,
+        SET_LOCAL_PLAYER, SET_LOCAL_STRING, STRING_TO_FLOAT, VECTOR_TO_STRING, YARDS_TO_METERS,
     };
-    use crate::{Data, Functions, Machine, Op, Script, Value, World};
+    use crate::{Data, Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
     use std::sync::Arc;
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
