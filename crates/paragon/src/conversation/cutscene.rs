@@ -3878,6 +3878,65 @@ mod tests {
         );
     }
 
+    /// The default camera of the place a StageCameraDefault JumpToCamera's tag names, as
+    /// `Stage::GetPlaceDefaultCamera` (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0).
+    fn place_default_camera(places: Vec<daolib_sys::StagePlace>, tag: &str) -> String {
+        let file = daolib_sys::Stage {
+            places,
+            cameras: vec![],
+        };
+        let action = CutsceneAction {
+            kind_type: JUMP_TO_CAMERA,
+            tag: tag.into(),
+            stage_camera_default: true,
+            ..default()
+        };
+        camera_tag(&action, &file, &Cutscene::default(), None)
+    }
+
+    fn stage_place(tag: &str, camera: &str) -> daolib_sys::StagePlace {
+        daolib_sys::StagePlace {
+            tag: tag.into(),
+            position: [0.0; 3],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: camera.into(),
+        }
+    }
+
+    #[test]
+    fn get_place_default_camera_gives_the_matching_places_default_camera() {
+        let places = vec![stage_place("a", "cam_a"), stage_place("b", "cam_b")];
+        assert_eq!(place_default_camera(places.clone(), "b"), "cam_b");
+        assert_eq!(place_default_camera(places, "a"), "cam_a");
+    }
+
+    #[test]
+    fn get_place_default_camera_is_empty_where_no_place_has_the_tag() {
+        assert_eq!(place_default_camera(vec![stage_place("a", "cam_a")], "c"), "");
+        assert_eq!(place_default_camera(vec![], "a"), "");
+    }
+
+    #[test]
+    fn get_place_default_camera_compares_tags_exactly_case_counting() {
+        let places = vec![stage_place("Node", "cam_a")];
+        assert_eq!(place_default_camera(places.clone(), "node"), "");
+        assert_eq!(place_default_camera(places.clone(), "Nod"), "");
+        assert_eq!(place_default_camera(places, "Node"), "cam_a");
+    }
+
+    #[test]
+    fn get_place_default_camera_takes_the_first_place_with_the_tag() {
+        let places = vec![stage_place("a", "first"), stage_place("a", "second")];
+        assert_eq!(place_default_camera(places, "a"), "first");
+    }
+
+    #[test]
+    fn get_place_default_camera_is_empty_for_a_place_without_one_and_stops_there() {
+        // The first match ends the search even where its camera is empty: the later place's is not taken.
+        let places = vec![stage_place("a", ""), stage_place("a", "second")];
+        assert_eq!(place_default_camera(places, "a"), "");
+    }
+
     /// `CutscenePlayer::SetStageByTag` (0x007D2AA0) answers false, and so binds no stage resource (0x007D2BBC), for an empty tag
     /// (0x007D2AED), a missing speaker with StageAtCurrentLocation (0x007D2B43) and an area with no entry of the name (0x007D2B90).
     #[test]
