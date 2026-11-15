@@ -4966,7 +4966,6 @@ fn simulating_death(w: &mut World, c: u32) {
     w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
         id: 900,
         kind: crate::effects::death::TYPE_SIMULATE_DEATH,
-        duration_type: crate::effects::DURATION_PERMANENT,
         ..Default::default()
     });
 }
