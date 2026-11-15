@@ -6368,6 +6368,89 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
     assert!(w.get(c).unwrap().creature.party_ai_off);
 }
 
+/// GetConditionedAbilities' ints for `o` with the conditions `asked`, abi_base's rows as `AbilityRows` gives them.
+fn conditioned_abilities(w: &mut World, o: u32, asked: i32) -> Vec<Value> {
+    match &call_abi(w, GET_CONDITIONED_ABILITIES, &[O(o), I(asked)])[..] {
+        [Value::Array(INTS, v)] => v.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// GetConditionedAbilities (0x006743A0) pops the object (0x006743CF), then the conditions (0x006743FB), and pushes one
+/// int array (0x0067447E) over the cell beneath. The conditions are the second argument: 115 (a ranged weapon's 0x4)
+/// fails with 0xC7 asked and no bow, and is not tested with 0x1.
+#[test]
+fn get_conditioned_abilities_0x006743a0_pops_object_then_conditions_and_pushes_one_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().creature.modal.push(115);
+    for (asked, found) in [(0xC7, vec![I(115)]), (0x1, vec![])] {
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(I(asked)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: GET_CONDITIONED_ABILITIES,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&AbilityRows);
+        machine.run(&script, &mut f).unwrap();
+        assert_eq!(machine.stack(), [I(7), Value::Array(INTS, found)], "asked {asked:#x}");
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers the empty array (the `JZ` at 0x0067442B): a
+/// placeable whose data lists a failing mode, no object, an id the world does not have.
+#[test]
+fn get_conditioned_abilities_0x006743a0_is_empty_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().creature.modal.push(115);
+    for o in [p, OBJECT_INVALID, 0x7777] {
+        assert_eq!(conditioned_abilities(&mut w, o, -1), [], "object {o}");
+    }
+}
+
+/// A creature's answer is `ForScript_GetConditionedAbilities` (0x0071DD10) on its stats: the modes switched on (+0xF8)
+/// whose conditions fail (0x0071C310 not 1, 0x0071DD69), in the order switched on (0x0071DD20); one whose conditions hold
+/// (200, no row) is left out.
+#[test]
+fn get_conditioned_abilities_0x006743a0_answers_the_failing_modes_in_order() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // 102 needs mode 200 on, 115 a ranged weapon: neither met while 200 is off and no bow is held.
+    w.get_mut(c).unwrap().creature.modal.extend([102, 115]);
+    assert_eq!(conditioned_abilities(&mut w, c, -1), [I(102), I(115)]);
+    w.get_mut(c).unwrap().creature.modal.clear();
+    w.get_mut(c).unwrap().creature.modal.extend([115, 102]);
+    assert_eq!(conditioned_abilities(&mut w, c, -1), [I(115), I(102)]);
+    // Mode 200 switched on: 102's condition holds and it drops out; 200 itself fails nothing.
+    w.get_mut(c).unwrap().creature.modal.push(200);
+    assert_eq!(conditioned_abilities(&mut w, c, -1), [I(115)]);
+}
+
+/// The stats are read straight from +0x7C4 (`Attribute::Get` 0x0053CC40 at 0x00674433), not through GetStats: a creature
+/// without the party's data (stats+0x1B4) answers its failing modes as one with it does.
+#[test]
+fn get_conditioned_abilities_0x006743a0_needs_no_party_data() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().creature.modal.push(115);
+    w.interface.quickbars.remove(&c);
+    assert!(!crate::interface::quickbar::has_party_data(&w, c), "fixture");
+    assert_eq!(conditioned_abilities(&mut w, c, 0xC7), [I(115)]);
+    w.interface.quickbars.insert(c, Default::default());
+    assert_eq!(conditioned_abilities(&mut w, c, 0xC7), [I(115)]);
+}
+
 /// An object of `kind` carrying area-of-effect data with `ability`, in the creature's area.
 fn aoe_holder(w: &mut World, c: u32, kind: ObjectType, ability: i32) -> u32 {
     let area = w.get(c).unwrap().area;
