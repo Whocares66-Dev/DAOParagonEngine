@@ -5202,15 +5202,21 @@ fn find_item_by_tag_0x006a2e60_finds_a_backpack_item() {
     assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(sword)]);
 }
 
-/// `Backpack::FindByTag` 0x007613A0 answers its first match (0x0076140F): of two backpack items of the tag, the earlier.
+/// `Backpack::FindByTag` 0x007613A0 answers its first match (0x0076140F): of two backpack items of the tag, the one
+/// earlier in the backpack's list, wherever the list placed each as it came (`ListItemLocation::InsertItem` 0x007CAC30).
 #[test]
 fn find_item_by_tag_0x006a2e60_answers_the_first_in_the_backpack() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let first = tagged(&mut w, &data, c, "sword", "x");
-    tagged(&mut w, &data, c, "shield", "x");
-    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(first)]);
+    let a = tagged(&mut w, &data, c, "sword", "x");
+    let b = tagged(&mut w, &data, c, "shield", "x");
+    let listed = w.get(c).unwrap().inventory.clone();
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&a) && listed.contains(&b));
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(listed[0])]);
+    w.get_mut(c).unwrap().inventory.reverse();
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(listed[1])]);
 }
 
 /// The backpack is searched first (0x006A2E7D skips the equipment on a find): a worn item of the tag loses to a carried one,
@@ -5261,12 +5267,18 @@ fn find_item_by_tag_0x006a2e60_finds_plot_items_after_the_rest() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let plot = tagged(&mut w, &data, c, "sword", "x");
+    tagged(&mut w, &data, c, "sword", "x");
+    tagged(&mut w, &data, c, "shield", "x");
+    // The item the pack's list holds first is made the plot one, so only the Inventory's order puts it last.
+    let listed = w.get(c).unwrap().inventory.clone();
+    let [plot, plain] = listed[..] else {
+        panic!("{listed:?}")
+    };
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
-    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(plot)]);
-    let plain = tagged(&mut w, &data, c, "shield", "x");
-    assert_eq!(w.get(c).unwrap().inventory, [plot, plain]);
     assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(plain)]);
+    // Alone of its tag, the plot item is found.
+    w.get_mut(plain).unwrap().tag = "other".into();
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(plot)]);
 }
 
 /// No item of the tag in the backpack or the equipment: nothing, OBJECT_INVALID to the script (FindByTag's 0, 0x0076145A).
