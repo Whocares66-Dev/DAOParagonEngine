@@ -900,7 +900,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00658DB0,ScriptCommand::REGISTEREVENTLISTENER,changed,True,,b4-1115-030320-33612,1.47,2.4
 0x00659030,ScriptCommand::GETEVENTTARGET,changed,False,,b9-1115-111422-49640,1.07,2.5
 0x00659300,ScriptCommand::PLAYOVERLAYANIMATION,changed,True,,b4-1115-061336-49640,2.1,3.5
+0x006593C0,ScriptCommand::ISOBJECTVALID,changed,False,,b6-1115-115922-49640,0.44,2.0
+0x00659470,ScriptCommand::GETOBJECTTYPE,changed,False,,b6-1115-115922-49640,0.48,1.1
+0x006594E0,ScriptCommand::GETRESREF,changed,True,,b6-1115-115922-49640,1.6,2.8
 0x006596A0,ScriptCommand::GETTAG,changed,True,True,b3-1112-225827-10424,5.99,5.5
+0x006597E0,ScriptCommand::GETOBJECTBYTAG,changed,False,,b6-1115-115922-49640,0.69,1.4
 0x006598D0,ScriptCommand::CREATEPOOL,changed,True,,b5-1115-065659-49640,1.88,3.5
 0x006599E0,ScriptCommand::DESTROYOBJECT,changed,True,,b6-1115-043308-49640,2.37,3.7
 0x00659A50,ScriptCommand::ISDESTROYABLE,changed,True,,b6-1115-043308-49640,1.45,1.9
@@ -911,6 +915,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00659C50,ScriptCommand::SETIMMORTAL,changed,False,,b10-1114-221807-44076,0.62,2.1
 0x00659CC0,ScriptCommand::ISCONJURING,changed,True,,b5-1114-213845-44076,1.41,2.6
 0x00659D30,ScriptCommand::SetAttackOrAimLoopDuration,same,False,,b8-1115-045946-49640,2.58,6.4
+0x00659DE0,ScriptCommand::GETAILEVEL,changed,True,,b6-1115-115922-49640,1.88,3.1
 0x00659E40,ScriptCommand::SETAILEVEL,changed,True,,b9-1114-232528-44076,2.16,4.0
 0x00659EE0,ScriptCommand::UPDATETHREATTABLE,changed,False,,b4-1115-070410-49640,0.64,2.1
 0x00659F80,ScriptCommand::CLEARENEMYTHREAT,changed,False,,b4-1115-070410-49640,0.49,1.8
@@ -1224,6 +1229,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066CC30,ScriptCommand::GetCreatureManaOrStamina,changed,False,,b6-1115-113502-49640,0.53,1.1
 0x0066CD00,ScriptCommand::SetCreatureManaOrStamina,changed,True,,b6-1115-113502-49640,1.89,2.7
 0x0066CDC0,ScriptCommand::GetCreatureMaxManaOrStamina,changed,False,,b6-1115-113502-49640,0.46,0.9
+0x0066CF60,ScriptBackend::GetCreatureProperty,changed,False,,b5-1115-122614-40452,0.95,2.9
+0x0066D120,ScriptCommand::GETCREATUREPROPERTYTYPE,changed,False,,b5-1115-122614-40452,0.56,1.7
 0x0066D1C0,ScriptCommand::GETCOMMANDQUEUESIZE,changed,True,,b12-1115-064306-49640,1.98,4.1
 0x0066D230,ScriptCommand::LOADCUTSCENE,changed,True,,b12-1115-071718-49640,1.92,6.7
 0x0066D6D0,ScriptCommand::GETPRCENABLED,cannot,False,,b12-1115-071718-49640,1.86,2.7
@@ -1268,6 +1275,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00670EB0,ScriptCommand::FilterOrGetObjectsInShape,changed,True,False,b6-1112-232439-10424,6.18,13.7
 0x00671510,ScriptCommand::GetNearestObjects,changed,True,,b5-1115-053605-49640,2.81,5.7
 0x00671980,ScriptCommand::GETCLUSTERCENTER,changed,True,False,b3-1112-185053-48028,5.81,19.4
+0x00672AC0,ScriptCommand::GETPARTYPOOLLIST,changed,True,,b5-1115-122614-40452,1.25,2.3
+0x00672BA0,ScriptCommand::GETPARTYLIST,changed,True,,b5-1115-122614-40452,1.08,1.9
 0x00673280,ScriptCommand::COMMANDMOVETOMULTILOCATIONS,changed,False,,b5-1115-061314-49640,0.71,2.1
 0x00673630,ScriptCommand::CREATEITEMONOBJECT,changed,True,,b1-1115-073434-49640,3.44,6.7
 0x00673BE0,ScriptCommand::GETITEMVFXS,changed,False,,b1-1115-073434-49640,0.99,1.6
@@ -1275,6 +1284,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006747F0,ScriptCommand::REMOVEITEMVFX,changed,False,,b8-1115-062740-49640,0.69,2.6
 0x006748E0,ScriptCommand::REMOVEALLITEMVFXS,changed,False,,b8-1115-062740-49640,0.27,1.0
 0x00674C80,ScriptCommand::SETAPPEARANCETYPE,changed,True,,b9-1115-102019-49640,3.36,6.5
+0x00674E90,ScriptCommand::READINIENTRY,changed,False,,b5-1115-122614-40452,0.91,1.8
 0x006797D0,CProjectileManager::PickTargetHook,same,False,,by-hand-1114,0.0,0.0
 0x00679840,CProjectileManager::InitTargetHookTables,changed,False,,b7-1114-234011-44076,0.22,0.9
 0x00679A00,CProjectileManager::RemoveProjectilesStuckInTarget,same,False,,by-hand-1114,0.0,0.0
@@ -2463,6 +2473,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076F380,CameraControllerExplore::IsTacticalViewClear,changed,False,,b6-1115-105653-49640,0.92,3.2
 0x0076F420,CameraControllerExplore::PanClearsLevel,changed,False,,b6-1115-105653-49640,0.5,1.6
 0x0076F470,CameraControllerExplore::EaseFocusBackToTarget,changed,True,,b6-1115-105653-49640,1.7,3.6
+0x0076F550,CameraControllerExplore::SetPitchFromZoom,changed,False,,b12-1115-115024-49640,0.41,1.8
+0x0076F640,CameraControllerExplore::GetPivotOffset,changed,True,,b12-1115-115024-49640,1.19,3.3
+0x0076F7F0,Camera::VectorEase::Update,changed,False,,b12-1115-115024-49640,0.73,2.5
+0x0076F890,CameraControllerExplore::CameraControllerExplore,changed,True,,b12-1115-115024-49640,1.85,4.3
+0x0076FAA0,CameraControllerExplore::OnZoomChanged,changed,False,,b12-1115-115024-49640,0.52,1.9
 0x00771060,CameraControllerExplore::TacticalStep,changed,True,True,b1-1112-204903-10424,16.37,9.0
 0x00795940,CreatureProperty::GetCurrent,changed,False,,b1-1115-013646-44076,0.2,0.7
 0x00795A10,CreaturePropertySimple::GetBase,changed,True,,b1-1115-013646-44076,1.26,3.2

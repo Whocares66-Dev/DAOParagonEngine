@@ -356,7 +356,11 @@ impl crate::world::game::Data for AddIns {
         match (section, key) {
             ("GameOptions", "Locale") => Some("en".into()),
             ("GameOptions", "Long") => Some("x".repeat(254)),
+            ("GameOptions", "Longer") => Some("x".repeat(255)),
+            ("GameOptions", "Shorter") => Some("x".repeat(253)),
             ("GameOptions", "Unset") => Some("(UNASSIGNED)".into()),
+            ("OnlineOptions", "Locale") => Some("fr".into()),
+            ("onlineoptions", "Locale") => Some("de".into()),
             ("DebugOptions", "SkipCharGen") => Some("0".into()),
             _ => None,
         }
@@ -407,36 +411,91 @@ fn read_ini_entries(data: &dyn crate::world::game::Data, entries: &[(&str, &str)
     machine.stack().to_vec()
 }
 
-/// ReadIniEntry (0x00674E90) answers the host's ini value, "" for a missing one, one of 254 characters (the reader's
-/// failure, 0x004E1C66) or one equal to "(UNASSIGNED)" (0x004E1C8B), and "Access Denied" for the OnlineOptions heading
-/// whatever the file holds. Only a run started with runcutscene answers "1" to SkipCharGen (0x006750C5), in any case.
+fn ini_text(t: &str) -> Value {
+    Value::String(Arc::from(t))
+}
+
+/// `ScriptCommand::READINIENTRY` (0x00674E90): the heading is popped first (0x00674F1D), then the label (0x00674F81), and
+/// one string is pushed (0x00675142) for each call.
 #[test]
-fn read_ini_entry_reads_the_file_but_never_online_options() {
-    let text = |t: &str| Value::String(Arc::from(t));
+fn read_ini_entry_0x00674e90_pops_the_heading_then_the_label_and_pushes_one_string() {
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("GameOptions", "Locale")]),
+        [ini_text("en")]
+    );
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("GameOptions", "Locale"), ("GameOptions", "Missing")]),
+        [ini_text("en"), ini_text("")]
+    );
+}
+
+/// 0x00674E90: the heading "OnlineOptions" (the compare at 0x00674FAB, the `JZ` at 0x00674FC5) answers "Access Denied"
+/// (0x00675102) without the file being read, whatever it holds there.
+#[test]
+fn read_ini_entry_0x00674e90_answers_access_denied_for_online_options() {
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("OnlineOptions", "Locale"), ("OnlineOptions", "Missing")]),
+        [ini_text("Access Denied"), ini_text("Access Denied")]
+    );
+}
+
+/// 0x00674E90: the OnlineOptions compare (0x004C0E50, `wstring::compare`) is ordinal and case-sensitive, so the heading
+/// in another case is read from the file as any other.
+#[test]
+fn read_ini_entry_0x00674e90_reads_online_options_in_another_case_from_the_file() {
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("onlineoptions", "Locale")]),
+        [ini_text("de")]
+    );
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("ONLINEOPTIONS", "Locale")]),
+        [ini_text("")]
+    );
+}
+
+/// 0x00674E90: any other heading answers DragonAge.ini's value (`ReadIniString` 0x004E1BF0, called at 0x0067500D).
+#[test]
+fn read_ini_entry_0x00674e90_answers_the_files_value() {
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("GameOptions", "Locale"), ("GameOptions", "Shorter")]),
+        [ini_text("en"), ini_text(&"x".repeat(253))]
+    );
+}
+
+/// 0x00674E90: a failed read answers "" (0x00675016 to 0x00675035): a missing value, one of exactly 254 or 255
+/// characters (0x004E1C66, 0x004E1C6E), or "(UNASSIGNED)" (0x004E1C8B).
+#[test]
+fn read_ini_entry_0x00674e90_answers_empty_for_a_failed_read() {
     let entries = [
-        ("GameOptions", "Locale"),
         ("GameOptions", "Missing"),
         ("GameOptions", "Long"),
+        ("GameOptions", "Longer"),
         ("GameOptions", "Unset"),
-        ("OnlineOptions", "Locale"),
-        ("DebugOptions", "SkipCharGen"),
     ];
     assert_eq!(
         read_ini_entries(&AddIns, &entries),
-        [
-            text("en"),
-            text(""),
-            text(""),
-            text(""),
-            text("Access Denied"),
-            text("0")
-        ]
+        [ini_text(""), ini_text(""), ini_text(""), ini_text("")]
     );
-    // The fixture's file says 0; the launch option wins, and its names are compared without case.
-    assert_eq!(read_ini_entries(&RunCutscene, &entries)[5], text("1"));
+}
+
+/// 0x00674E90: in a run started with runcutscene (EclipseGame +0x251, 0x006750C5), ("DebugOptions", "SkipCharGen"),
+/// compared without case (0x006750D7, 0x006750E9), answers "1" (0x00AE8078) over the file's "0".
+#[test]
+fn read_ini_entry_0x00674e90_answers_1_for_skip_char_gen_under_runcutscene() {
+    let entries = [("DebugOptions", "SkipCharGen"), ("DEBUGOPTIONS", "skipchargen")];
+    assert_eq!(read_ini_entries(&RunCutscene, &entries), [ini_text("1"), ini_text("1")]);
     assert_eq!(
-        read_ini_entries(&RunCutscene, &[("DEBUGOPTIONS", "skipchargen")]),
-        [text("1")]
+        read_ini_entries(&RunCutscene, &[("GameOptions", "Locale")]),
+        [ini_text("en")]
+    );
+}
+
+/// 0x00674E90: without runcutscene (the `JZ` at 0x006750CC), SkipCharGen answers the file's value as any entry does.
+#[test]
+fn read_ini_entry_0x00674e90_reads_skip_char_gen_from_the_file_without_runcutscene() {
+    assert_eq!(
+        read_ini_entries(&AddIns, &[("DebugOptions", "SkipCharGen")]),
+        [ini_text("0")]
     );
 }
 
