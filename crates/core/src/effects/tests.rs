@@ -2631,6 +2631,79 @@ fn the_apply_and_remove_events_carry_no_creator() {
     }
 }
 
+/// A scripted effect (type 1013, permanent) by `holder` with `row` in its engine int 2 (`EFFECT_INTEGER_VFX`), held through
+/// the add (0x007A1920 -> 0x007A0E30 -> `RaiseApplyEffect` 0x0079FE90) with the holder's events byte on; the scripts' log.
+fn hold_scripted(world: &mut World, holder: u32, row: i32) -> Vec<String> {
+    let mut scripts = table();
+    let mut f = Functions::new(world);
+    f.scripts = Some(&mut scripts);
+    let mut e = f.new_effect(TYPE_DAMAGE, holder);
+    e.duration_type = DURATION_PERMANENT;
+    e.engine.ints = vec![0, 0, row];
+    f.hold_effect(holder, e);
+    std::mem::take(&mut f.log)
+}
+
+/// `RaiseApplyEffect` (0x0079FE90) with the events byte on: APPLY_EFFECT (0x21, at 0x007A005A) runs on the holder's own script
+/// (slot 0x28, 0x007A006E), the effect its current effect.
+#[test]
+fn raise_apply_effect_0x0079fe90_runs_apply_effect_on_the_holders_script() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_scripted(&mut world, c, 0);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
+    assert_eq!(log.get(1), Some(&TYPE_DAMAGE.to_string()), "the effect is the event's");
+}
+
+/// Then `StartEffectVisual` (0x0079FC10, CALL at 0x007A0078): a valid effect's engine int 2 above 0 is made on the holder.
+#[test]
+fn raise_apply_effect_0x0079fe90_starts_the_visual_after_the_event() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_scripted(&mut world, c, 10);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
+    let e = world.get(c).unwrap().effects[0].clone();
+    assert!(!e.invalid);
+    assert_eq!(e.engine.ints.get(2), Some(&10));
+    assert_eq!(world.applied_visuals, [(c, e.id, 10)]);
+}
+
+/// The visual start comes after the event whatever the script made of the effect: one its APPLY_EFFECT marked invalid has its
+/// engine int 2 written 0 (0x0079FC55, 0x0079FCD5) and no visual made.
+#[test]
+fn raise_apply_effect_0x0079fe90_clears_the_visual_row_of_an_effect_the_script_refused() {
+    let mut world = World::default();
+    let c = creature(&mut world, "rejecter");
+    let log = hold_scripted(&mut world, c, 10);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
+    let e = &world.get(c).unwrap().effects[0];
+    assert!(e.invalid);
+    assert_eq!(e.engine.ints.get(2), Some(&0));
+    assert!(world.applied_visuals.is_empty());
+}
+
+/// With the events byte off (JZ at 0x0079FED9, as `ApplyAllEffects` 0x007A17D0 sets it) no APPLY_EFFECT is raised, but the
+/// visual's start still runs (0x007A0070): a row of 0 or less is written 0, a row above 0 made again.
+#[test]
+fn raise_apply_effect_0x0079fe90_with_the_events_off_raises_nothing_and_still_starts_the_visual() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let d = creature(&mut world, "keeper");
+    hold_scripted(&mut world, c, 10);
+    hold_scripted(&mut world, d, 0);
+    world.get_mut(d).unwrap().effects[0].engine.ints[2] = -5;
+    world.applied_visuals.clear();
+    let mut scripts = table();
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    super::apply_all_effects(&mut f, c, false);
+    super::apply_all_effects(&mut f, d, false);
+    assert!(f.log.is_empty(), "no event: {:?}", f.log);
+    let id = world.get(c).unwrap().effects[0].id;
+    assert_eq!(world.applied_visuals, [(c, id, 10)]);
+    assert_eq!(world.get(d).unwrap().effects[0].engine.ints.get(2), Some(&0));
+}
+
 /// `CCObject::RunEventScript`adjustor{112}'` (0x0069A130, the holder's slot 0x28): an effect event raised through an object's
 /// effects holder runs on the object that owns the holder (ADD ECX, -0x70, then `RunEventScript` 0x00698960), on that object's
 /// own script and not on the effect creator's. The event goes on unchanged, its effect 0 the effect.
