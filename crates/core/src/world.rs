@@ -8073,6 +8073,51 @@ mod tests {
         assert_eq!(stored[0].1, [0; 4]);
     }
 
+    /// `PlotManager::WriteToSave` (0x0075CE00): the loop tests no word, so a plot whose words are all zero is written with them.
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_writes_a_zero_plot_with_zero_words() {
+        let mut w = crate::World::default();
+        w.set_plot_flag("cleared", 5, true);
+        w.set_plot_flag("cleared", 5, false);
+        assert_eq!(w.plots_stored(), [("cleared".to_owned(), [0; 4])]);
+    }
+
+    /// `PlotManager::WriteToSave` (0x0075CE00): each plot is written with its key (0x4012) and its four words in order
+    /// (0x4013 to 0x4016, node+0x2C to +0x38).
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_writes_each_plots_key_and_four_words_in_order() {
+        let mut w = crate::World::default();
+        w.set_plot_flag("words", 0, true);
+        w.set_plot_flag("words", 33, true);
+        w.set_plot_flag("words", 66, true);
+        w.set_plot_flag("words", 127, true);
+        w.set_plot_flag("other", 1, true);
+        let stored = w.plots_stored();
+        let words = stored.iter().find(|(k, _)| k == "words").map(|(_, v)| *v);
+        assert_eq!(words, Some([1, 2, 4, 1 << 31]));
+        let other = stored.iter().find(|(k, _)| k == "other").map(|(_, v)| *v);
+        assert_eq!(other, Some([2, 0, 0, 0]));
+    }
+
+    /// `PlotManager::WriteToSave` (0x0075CE00): the manager's list has one node per key and the loop writes each once, so a
+    /// plot set many times is one entry, holding its latest words.
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_a_plot_set_again_is_one_entry() {
+        let mut w = crate::World::default();
+        w.set_plot_flag("again", 1, true);
+        w.set_plot_flag("again", 2, true);
+        w.set_plot_flag("again", 1, false);
+        assert_eq!(w.plots_stored(), [("again".to_owned(), [4, 0, 0, 0])]);
+    }
+
+    /// `PlotManager::WriteToSave` (0x0075CE00): a manager with no plots writes an empty list (`ResizeList(0)`, the jump at
+    /// 0x0075CE96 past the loop).
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_no_plots_writes_an_empty_list() {
+        let w = crate::World::default();
+        assert!(w.plots_stored().is_empty());
+    }
+
     /// The variable writer (0x00705A70) writes the variables whose changed byte is set, and every `SetLocal*` that stores sets it
     /// (the setters' flag argument 1, 0x0065685C): a variable set to the value it already had is changed, one never set is not.
     #[test]

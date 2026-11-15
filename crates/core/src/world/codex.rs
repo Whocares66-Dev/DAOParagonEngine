@@ -415,6 +415,39 @@ mod tests {
         assert_eq!(c.groups[0].entries[0].resref, "cod_a");
     }
 
+    /// `PlotManager::WriteToSave` (0x0075CE00) writes `GetUnreadCodexEntryNames` (0x006F1EE0, CALL 0x0075D006) as PLMR 0x4089:
+    /// the Updated entries' resrefs, group by group and entry by entry; an entry not Updated is left out.
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_writes_the_updated_entries_group_by_group() {
+        let mut c = codex();
+        c.add_codex_entry(2, "cod_c", 1);
+        c.add_codex_entry(1, "cod_b", 2);
+        c.add_codex_entry(1, "cod_read", 3);
+        c.add_codex_entry(1, "cod_a", 4);
+        c.add_codex_entry(3, "cod_d", 5);
+        for resref in ["cod_c", "cod_b", "cod_a", "cod_d"] {
+            c.update_entry(resref, 0, 9, true, false, false);
+        }
+        c.update_entry("cod_read", 0, 9, false, false, false);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_b", "cod_a", "cod_c", "cod_d"]);
+    }
+
+    /// `PlotManager::WriteToSave` (0x0075CE00): each name goes to its own index in the journal's order (the loop 0x0075D053 to
+    /// 0x0075D093); a journal with none writes an empty list, and an entry marked read drops out of it.
+    #[test]
+    fn plot_manager_write_to_save_0x0075ce00_an_empty_or_read_codex_writes_no_names() {
+        let mut c = codex();
+        assert!(c.get_unread_codex_entry_names().is_empty());
+        c.add_codex_entry(1, "cod_a", 1);
+        c.add_codex_entry(1, "cod_b", 2);
+        c.update_entry("cod_a", 0, 9, true, false, false);
+        c.update_entry("cod_b", 0, 9, true, false, false);
+        c.handle_message_mark_codex_as_read_message("cod_a");
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_b"]);
+        c.handle_mark_all_codex_as_read_message();
+        assert!(c.get_unread_codex_entry_names().is_empty());
+    }
+
     /// An entry is locked until a flag gives it text, and only then can the player have anything unread in it
     /// (CodexEntry::CodexEntry 0x006F2810, SetDescription 0x006F2C50).
     #[test]
