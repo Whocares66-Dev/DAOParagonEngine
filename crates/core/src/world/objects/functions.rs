@@ -5696,4 +5696,91 @@ mod get_max_health_tests {
         assert_eq!(run(&mut w, Value::Object(p)).unwrap(), [Value::Int(5), Value::Int(9)]);
         assert!(run(&mut w, Value::Int(3)).is_err());
     }
+
+    /// GetNameStrref (838) over `cell`, run by the hero after a 5 pushed below it; the stack it leaves, or the failure.
+    fn get_name_strref_run(w: &mut World, cell: Value) -> Result<Vec<Value>, String> {
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(cell),
+            Op::Action {
+                command: crate::script_commands::GET_NAME_STRREF,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(w));
+        ran.map(|_| machine.stack().to_vec()).map_err(|e| format!("{e:?}"))
+    }
+
+    /// SetLocName (0x00664440) then GetNameStrref: the strref at +4 of the name LocString (+0xD4, 0x006693A6..0x006693B1),
+    /// for any kind of object `GetObjectById` (0x005D5BE0) finds.
+    #[test]
+    fn get_name_strref_0x00669370_answers_the_strref_set_loc_name_gave() {
+        use crate::script_commands::SET_LOC_NAME;
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+        let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        for (o, id) in [(c, 1234), (p, 7), (wp, 0), (item, -5)] {
+            crate::test_support::call(&mut w, hero, SET_LOC_NAME, &[Value::Object(o), Value::Int(id)]);
+            assert_eq!(
+                get_name_strref_run(&mut w, Value::Object(o)).unwrap(),
+                [Value::Int(5), Value::Int(id)]
+            );
+        }
+    }
+
+    /// An object found whose name LocString never had an id answers the LocString's unset id, -1, not the 0 of no object.
+    #[test]
+    fn get_name_strref_0x00669370_an_unnamed_object_answers_minus_one() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(
+            get_name_strref_run(&mut w, Value::Object(c)).unwrap(),
+            [Value::Int(5), Value::Int(-1)]
+        );
+    }
+
+    /// `GetObjectById` null (the `JZ` at 0x006693A4): 0 pushed (`uVar3 = 0`): no object of the id, OBJECT_INVALID, and an
+    /// area, the module or the party (their slot 0x18 null), even with a strref of their own.
+    #[test]
+    fn get_name_strref_0x00669370_an_id_that_is_no_object_answers_zero() {
+        let (mut w, area) = world();
+        w.get_mut(area).unwrap().state.insert("name_strref", 99);
+        let (module, party) = (w.module(), w.party());
+        for o in [OBJECT_INVALID, 0x7FFF_0000, area, module, party] {
+            assert_eq!(
+                get_name_strref_run(&mut w, Value::Object(o)).unwrap(),
+                [Value::Int(5), Value::Int(0)],
+                "{o:#x}"
+            );
+        }
+    }
+
+    /// A top cell that is no object (`StackPopObject` fails, the `JNZ` at 0x00669386 not taken) fails the command, -639
+    /// (0x00669388).
+    #[test]
+    fn get_name_strref_0x00669370_a_cell_that_is_no_object_fails_the_command() {
+        let (mut w, _) = world();
+        assert!(get_name_strref_run(&mut w, Value::Int(3)).is_err());
+        assert!(get_name_strref_run(&mut w, Value::String("x".into())).is_err());
+    }
+
+    /// One cell popped, one int pushed (the 5 below kept), and the object's name left as it was: a second read answers the same.
+    #[test]
+    fn get_name_strref_0x00669370_pops_one_pushes_one_and_changes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("name_strref", 42);
+        w.get_mut(c).unwrap().strings.insert("name", "Rex".into());
+        let first = get_name_strref_run(&mut w, Value::Object(c)).unwrap();
+        assert_eq!(first, [Value::Int(5), Value::Int(42)]);
+        assert_eq!(get_name_strref_run(&mut w, Value::Object(c)).unwrap(), first);
+        assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
+    }
 }
