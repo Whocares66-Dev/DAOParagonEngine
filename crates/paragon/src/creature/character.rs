@@ -49,15 +49,13 @@ pub struct CharacterParts {
 }
 
 /// A weapon or shield and its two places: the node it hangs from sheathed and the one it is held
-/// by drawn (weaponparts: Prop10 on the back, Prop01 in the hand), each with its push along the
-/// creature's +y (0 but on the back's nodes).
+/// by drawn (weaponparts: Prop10 on the back, Prop01 in the hand). Its push off the body on each is
+/// `paragon_core::animation::character::weapon_offset`, worked out where it is hung (level.rs `spawn_creature`).
 #[derive(Clone, Debug)]
 pub struct WeaponPart {
     pub model: String,
     pub sheathed: String,
-    pub sheathed_push: f32,
     pub drawn: String,
-    pub drawn_push: f32,
     /// The appearance slot: 3 the main hand, 4 the off hand.
     pub slot: i32,
     /// Its tint file, as a body part's: its slot's (EquipWeaponModel 0x006A6940, through LoadSlotTints).
@@ -398,9 +396,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             parts.weapons.push(WeaponPart {
                 model: found,
                 sheathed: weapon.sheathed.to_ascii_lowercase(),
-                sheathed_push: weapon.sheathed_offset,
                 drawn: weapon.drawn.to_ascii_lowercase(),
-                drawn_push: weapon.drawn_offset,
                 slot: weapon.slot,
                 tint: tint_of(weapon.material, weapon.tint_override),
                 heraldry: (weapon.heraldry > 0)

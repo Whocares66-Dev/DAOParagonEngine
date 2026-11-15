@@ -6382,27 +6382,77 @@ fn spawn_creature(
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting/commands.rs's `stance`).
     let mut wielded = Vec::new();
+    let equipment = match look {
+        Some(look) => look.equipment.clone(),
+        None => template_equipment(install, file),
+    };
+    // A table's cell as a number: apr_base 2, bitm_base 6 and weaponparts 91, as the exe numbers them.
+    let cell = |table: i32, row: Option<i32>, column: &str| {
+        install
+            .worksheet_cell(table, row?, column)
+            .ok()
+            .and_then(|c| c.number())
+    };
+    // The base item in a slot of the equipment (0 the main hand, 1 the off hand, 4 the chest): the look's own where it
+    // gives one, else its template's.
+    let base_of = |slot: i32| {
+        equipment
+            .iter()
+            .find(|i| i.slot == slot && i.base_item > 0)
+            .map(|i| i.base_item)
+            .or_else(|| base_item_of(install, &equipment, slot))
+    };
+    const CHEST: i32 = 4;
+    let chest_base = base_of(CHEST);
     for weapon in &weapons {
+        // The push off the body on a node (`weapon_offset`): the node's row of weaponparts is its base item's Wear or
+        // Wield cell of its hand, as AttachWeaponPart's callers read it (DAOLib dev/CHARACTERS.md, "Where a weapon hangs").
+        let weapon_base = base_of(weapon.slot - MAIN_HAND_SLOT);
+        let offset = |table: i32, row: Option<i32>| cell(table, row, "WeaponOffset");
+        let push_on = |column: &str| {
+            let part = cell(6, weapon_base, column).map(|row| row as i32);
+            paragon_core::animation::character::weapon_offset(
+                offset(91, part).map(|flag| flag != 0.0),
+                gender,
+                offset(2, appearance).map(|v| v as f32),
+                offset(6, chest_base).map(|v| v as f32),
+                offset(6, weapon_base).map(|v| v as f32),
+            )
+        };
+        let (wear, wield) = if weapon.slot == MAIN_HAND_SLOT {
+            ("WearR", "WieldR")
+        } else {
+            ("WearL", "WieldL")
+        };
         // A body without the node (the revenant's cn_bdy_reva_0 has no prop10 or prop11: its sword and shield are its
         // own RightSpawn and LeftSpawn meshes): AttachWeaponToNode (0x00A66B70) finds no node and attaches nothing, no
         // fallback, its callers going on (DAOLib dev/CHARACTERS.md, "A node the body lacks", 44788f4). Inferred
         // (#169): a weapon attached nowhere is not drawn.
-        let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
+        // The node and the push along the creature's +y, in the node's own frame, a translation only
+        // (`attach_weapon_to_node`): the node's turn is its rest's in the model's space, where the creature's is none.
+        let push = |node: &str, push: f32| {
+            let bone = assembly.bones.get(node).copied();
+            let turn = bone.map(|_| {
+                let rest = assembly
+                    .rest
+                    .get(node)
+                    .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
+                paragon_core::math::Quat::from_array(rest.to_array())
+            });
+            let at = paragon_core::animation::character::attach_weapon_to_node(
+                turn,
+                paragon_core::math::Quat::IDENTITY,
+                push,
+            )?;
+            Some((bone?, Transform::from_translation(Vec3::from_array(at.to_array()))))
+        };
+        let Some((sheathed, at_sheathed)) = push(&weapon.sheathed, push_on(wear)) else {
             debug!(
                 "{}: the body has no {}, so it is not attached",
                 weapon.model, weapon.sheathed
             );
             continue;
         };
-        // The push along the creature's +y, in the node's own frame, a translation only.
-        let push = |node: &str, push: f32| {
-            let turn = assembly
-                .rest
-                .get(node)
-                .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
-            Transform::from_translation(turn.inverse() * Vec3::Y * push)
-        };
-        let at_sheathed = push(&weapon.sheathed, weapon.sheathed_push);
         let holder = commands
             .spawn((
                 Name::new(format!("{} held", weapon.model)),
@@ -6470,10 +6520,7 @@ fn spawn_creature(
             files.push((file, variant.meshes));
         }
         lods.extend(lod_masks(install, &no_undrawn, &weapon.model, files));
-        let drawn_at = assembly
-            .bones
-            .get(&weapon.drawn)
-            .map(|&bone| (bone, push(&weapon.drawn, weapon.drawn_push)));
+        let drawn_at = push(&weapon.drawn, push_on(wield));
         wielded.push(Wielded {
             holder,
             slot: weapon.slot,
@@ -6481,10 +6528,6 @@ fn spawn_creature(
             drawn: drawn_at,
         });
     }
-    let equipment = match look {
-        Some(look) => look.equipment.clone(),
-        None => template_equipment(install, file),
-    };
     let record = weapon_record(install, appearance, &equipment);
     let arrangements = built_arrangements(install, appearance, gender, &equipment, record);
     if !wielded.is_empty() {

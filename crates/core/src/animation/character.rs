@@ -317,6 +317,64 @@ pub fn takes_model_scale(model_type: &str) -> bool {
     )
 }
 
+/// The gender whose appearance's WeaponOffset is scaled (`CMP byte ptr [EBP + 0x14], 0x2` at 0x00A66CA0): female.
+pub const WEAPON_OFFSET_SCALED_GENDER: i32 = 2;
+/// What a female's appearance's WeaponOffset is multiplied by: the float at 0x00C1CF34 (`FLD` at 0x00A66CA6), 0.2 as
+/// DAOLib read it (dev/CHARACTERS.md, "Where a weapon hangs"; `kFemaleOffset` in its Character.cpp).
+pub const FEMALE_WEAPON_OFFSET: f32 = 0.2;
+/// What the chest counts where its slot's base item has no WeaponOffset cell (nothing worn there): the float at
+/// 0x00C1CF30 (`FLD` at 0x00A66CB7), 0.02 as DAOLib read it (dev/CHARACTERS.md; `kNoChestOffset`), clothing's own value.
+pub const NO_CHEST_WEAPON_OFFSET: f32 = 0.02;
+
+/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the distance it pushes a weapon off the body (0x00A66C4D-0x00A66D06),
+/// each argument a `WeaponOffset` cell (column 0x15A045B8), none where the row has no such cell. `node` is the boolean of
+/// the node's weaponparts row (table 0x5B, `CRules::GetBool` at 0x00A66C6E): unset or missing, the push is 0 whatever the
+/// rest hold (`JZ 0x00a66d0a` at 0x00A66C78). Else it is the sum of `appearance`, apr_base's at the appearance's row (0
+/// without the cell; times [`FEMALE_WEAPON_OFFSET`] for gender [`WEAPON_OFFSET_SCALED_GENDER`]), `chest`, bitm_base's at
+/// the chest slot's base item ([`NO_CHEST_WEAPON_OFFSET`] without the cell), and `weapon`, bitm_base's at the weapon
+/// slot's base item (0 without the cell), added in the exe's order (0x00A66CFA-0x00A66D02).
+pub fn weapon_offset(
+    node: Option<bool>,
+    gender: i32,
+    appearance: Option<f32>,
+    chest: Option<f32>,
+    weapon: Option<f32>,
+) -> f32 {
+    if node != Some(true) {
+        return 0.0;
+    }
+    let mut appearance = appearance.unwrap_or(0.0);
+    if gender == WEAPON_OFFSET_SCALED_GENDER {
+        appearance *= FEMALE_WEAPON_OFFSET;
+    }
+    chest.unwrap_or(NO_CHEST_WEAPON_OFFSET) + appearance + weapon.unwrap_or(0.0)
+}
+
+/// The push under which a weapon sits on its node itself: the float 1e-6 at 0x00B59730, which
+/// `AnimBaseWield::AttachWeaponToNode` hands `Math::IsWithinTolerance` (0x004EDDE0) at 0x00A66D21.
+pub const WEAPON_PUSH_TOLERANCE: f32 = 1e-6;
+
+/// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70), the place it attaches a weapon at: the translation in the node's own
+/// frame, with no rotation added (the attach's last argument 0, 0x00A66DE6). `node` is the orientation of the body's node
+/// the weaponparts row names (its vtable +0x14, 0x00A66D66), none where the body has no such node: nothing is attached
+/// then, with no fallback (0x00A66C47). `creature` is the creature's orientation (`AnimBase::GetOrientation` 0x00A5CD00)
+/// and `push` the distance off the body ([`weapon_offset`]). A push within [`WEAPON_PUSH_TOLERANCE`] of zero, the ends included, leaves the
+/// weapon on the node (0x00A66D40); otherwise the creature's +Y (`Quaternion::GetYAxis` 0x004CBD30) is turned by the
+/// node's conjugate (0x004CBCB0, 0x004CB6D0) and scaled by the push (`Vector3::Scale3` 0x008D8B00).
+pub fn attach_weapon_to_node(
+    node: Option<crate::math::Quat>,
+    creature: crate::math::Quat,
+    push: f32,
+) -> Option<crate::math::Vec3> {
+    let node = node?;
+    // Math::IsWithinTolerance(push, 0, tolerance): 0 <= push + tolerance and push - tolerance <= 0, wider than a float.
+    let (p, t) = (f64::from(push), f64::from(WEAPON_PUSH_TOLERANCE));
+    if 0.0 <= p + t && p - t <= 0.0 {
+        return Some(crate::math::Vec3::ZERO);
+    }
+    Some(node.conjugate().rotate(creature.y_axis()) * push)
+}
+
 /// The model kinds `CAppearance::GetModelKind` (0x007490D0) answers by the first letter of apr_base's `ModelType`, lowered
 /// (its switch from 0x00749177: `s` 1 at 0x0074918D, `w` 2 at 0x00749194, `h` 4 at 0x0074919B, `p` 8 at 0x007491A2). `s` and
 /// `w` take the row's `ModelName` whole, `h` is a hybrid, `p` a humanoid built from parts (`BuildAppearanceModel` 0x006C0DE0).
@@ -450,6 +508,147 @@ pub fn tint_slot(part: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// A quarter turn about +Z, which takes +Y to -X.
+    fn quarter_z() -> crate::math::Quat {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        crate::math::Quat::from_xyzw(0.0, 0.0, s, s)
+    }
+
+    fn near(a: Vec3, b: [f32; 3]) -> bool {
+        a.to_array().iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6)
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a node whose weaponparts row has its WeaponOffset unset, or no
+    /// such row, gets no push whatever the creature wears (`JZ 0x00a66d0a` at 0x00A66C78); set, it gets the sum.
+    #[test]
+    fn weapon_offset_0x00a66b70_is_none_unless_the_nodes_row_asks_for_it() {
+        assert_eq!(weapon_offset(Some(false), 1, Some(0.5), Some(0.25), Some(0.125)), 0.0);
+        assert_eq!(weapon_offset(None, 2, Some(0.5), Some(0.25), Some(0.125)), 0.0);
+        assert_ne!(weapon_offset(Some(true), 1, Some(0.5), Some(0.25), Some(0.125)), 0.0);
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is the appearance's WeaponOffset, the chest's base item's
+    /// and the weapon's base item's added (0x00A66CFA-0x00A66D06).
+    #[test]
+    fn weapon_offset_0x00a66b70_sums_the_appearances_the_chests_and_the_weapons() {
+        assert_eq!(weapon_offset(Some(true), 1, Some(0.5), Some(0.25), Some(0.125)), 0.875);
+        assert_eq!(weapon_offset(Some(true), 1, Some(0.5), Some(-0.25), Some(-0.25)), 0.0);
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): gender 2 counts the appearance's WeaponOffset times the float at
+    /// 0x00C1CF34 and the other two whole (0x00A66CA0-0x00A66CB0); any other gender counts it whole.
+    #[test]
+    fn weapon_offset_0x00a66b70_scales_a_females_appearance_offset_alone() {
+        let scaled = 0.5 * FEMALE_WEAPON_OFFSET;
+        assert_eq!(
+            weapon_offset(Some(true), WEAPON_OFFSET_SCALED_GENDER, Some(0.5), Some(0.0), Some(0.0)),
+            scaled
+        );
+        assert_eq!(
+            weapon_offset(
+                Some(true),
+                WEAPON_OFFSET_SCALED_GENDER,
+                Some(0.0),
+                Some(0.25),
+                Some(0.125)
+            ),
+            0.375
+        );
+        for gender in [0, 1, 3] {
+            assert_eq!(
+                weapon_offset(Some(true), gender, Some(0.5), Some(0.0), Some(0.0)),
+                0.5,
+                "{gender}"
+            );
+        }
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a chest slot with no WeaponOffset cell counts the float at
+    /// 0x00C1CF30 (stored at 0x00A66CC1 before the read); the appearance and the weapon without theirs count 0
+    /// (0x00A66C8A, 0x00A66CDE). A chest cell of 0 is taken as 0.
+    #[test]
+    fn weapon_offset_0x00a66b70_counts_no_chest_as_its_default_and_the_others_as_0() {
+        assert_eq!(
+            weapon_offset(Some(true), 1, Some(0.0), None, Some(0.0)),
+            NO_CHEST_WEAPON_OFFSET
+        );
+        assert_eq!(weapon_offset(Some(true), 1, None, Some(0.25), None), 0.25);
+        assert_eq!(weapon_offset(Some(true), 1, Some(0.0), Some(0.0), Some(0.0)), 0.0);
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a body without the node the row names attaches nothing, whatever the
+    /// push (`JZ 0x00a66e24` at 0x00A66C47, answering false at 0x00A66E3B), with no fallback place.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_attaches_nothing_without_the_node() {
+        let turn = crate::math::Quat::IDENTITY;
+        assert_eq!(attach_weapon_to_node(None, turn, 0.0), None);
+        assert_eq!(attach_weapon_to_node(None, turn, 0.05), None);
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a push left at 0 (a node whose weaponparts row has no
+    /// WeaponOffset, `JZ 0x00a66d0a` at 0x00A66C78) attaches the weapon on the node itself, whatever the node's turn.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_puts_a_weapon_with_no_push_on_the_node() {
+        let at = attach_weapon_to_node(Some(quarter_z()), crate::math::Quat::IDENTITY, 0.0);
+        assert_eq!(at, Some(Vec3::ZERO));
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): a push within the tolerance of zero, the ends included
+    /// (`Math::IsWithinTolerance` 0x004EDDE0, `JNZ 0x00a66dd0` at 0x00A66D40), is no push; one past it is taken whole.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_takes_a_push_within_the_tolerance_as_none() {
+        let turn = crate::math::Quat::IDENTITY;
+        for push in [
+            WEAPON_PUSH_TOLERANCE,
+            -WEAPON_PUSH_TOLERANCE,
+            WEAPON_PUSH_TOLERANCE / 2.0,
+        ] {
+            assert_eq!(
+                attach_weapon_to_node(Some(turn), turn, push),
+                Some(Vec3::ZERO),
+                "{push}"
+            );
+        }
+        let past = WEAPON_PUSH_TOLERANCE * 2.0;
+        assert_eq!(
+            attach_weapon_to_node(Some(turn), turn, past),
+            Some(Vec3::new(0.0, past, 0.0))
+        );
+        assert_eq!(
+            attach_weapon_to_node(Some(turn), turn, -past),
+            Some(Vec3::new(0.0, -past, 0.0))
+        );
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the translation is the creature's +Y scaled by the push
+    /// (`Vector3::Scale3` at 0x00A66DAE), where neither the node nor the creature is turned.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_pushes_along_the_creatures_y_by_the_sum() {
+        let turn = crate::math::Quat::IDENTITY;
+        let at = attach_weapon_to_node(Some(turn), turn, 0.05).unwrap();
+        assert!(near(at, [0.0, 0.05, 0.0]), "{at:?}");
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the push is given in the node's own frame, the creature's +Y turned
+    /// by the node's conjugate (0x00A66D95, 0x00A66DA0): on a node a quarter turn about +Z, whose +X lies along the
+    /// creature's +Y, it is along the node's +X.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_gives_the_push_in_the_nodes_frame() {
+        let at = attach_weapon_to_node(Some(quarter_z()), crate::math::Quat::IDENTITY, 0.05).unwrap();
+        assert!(near(at, [0.05, 0.0, 0.0]), "{at:?}");
+    }
+
+    /// `AnimBaseWield::AttachWeaponToNode` (0x00A66B70): the axis is the creature's own +Y (`AnimBase::GetOrientation`
+    /// 0x00A5CD00 into `GetYAxis` at 0x00A66D86), not the world's: a creature and its node turned alike push along the
+    /// node's +Y, and a turned creature's push on an unturned node is along the node's -X.
+    #[test]
+    fn attach_weapon_to_node_0x00a66b70_pushes_along_the_creatures_own_y() {
+        let at = attach_weapon_to_node(Some(quarter_z()), quarter_z(), 0.05).unwrap();
+        assert!(near(at, [0.0, 0.05, 0.0]), "{at:?}");
+        let at = attach_weapon_to_node(Some(crate::math::Quat::IDENTITY), quarter_z(), 0.05).unwrap();
+        assert!(near(at, [-0.05, 0.0, 0.0]), "{at:?}");
+    }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): with the heraldry list in the save, slot `i` takes element `i` through
     /// `SetSlotHeraldry` (0x0074AA62), over what was written there.
