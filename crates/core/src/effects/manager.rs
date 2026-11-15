@@ -424,6 +424,23 @@ mod tests {
         }
     }
 
+    /// `EffectMatcher::CreatorIs` (0x006517D0): `CMP EDX, [ESP + 0x8]` / `SETZ AL` on +0x40 (0x006517D4..0x006517DD) accepts
+    /// exactly an effect whose creator is the one asked and refuses any other, its neighbours and OBJECT_INVALID included.
+    #[test]
+    fn creator_is_accepts_only_the_creator_asked() {
+        let creator_is = |creator: u32| move |e: &EffectData| e.creator == creator;
+        let made = creator_is(7);
+        let filter = EffectFilter::default().require(Test::When(&made));
+        let by = |creator: u32| EffectData {
+            creator,
+            ..effect(1, TYPE_ALPHA, false, 1.0)
+        };
+        assert!(filter.matches_all(&by(7)));
+        for other in [6, 8, 0, crate::vm::value::OBJECT_INVALID] {
+            assert!(!filter.matches_all(&by(other)), "creator {other:x}");
+        }
+    }
+
     /// Excluded (expected byte 1), the matcher lets through every type but the one asked.
     #[test]
     fn type_is_excluded_rejects_only_the_type_asked() {
