@@ -1200,4 +1200,136 @@ mod tests {
         rig.add_behaviour(SCALAR_BLEND, FOV_KEY);
         assert_eq!((rig.place, rig.blended, rig.orientation, rig.fov), before);
     }
+
+    /// The rotation record `SetOrientation` (0x006C4EC0) filled: (to, from, rate, angle, progress, in_seconds).
+    fn rotation(rig: &Rig) -> (Quat, Quat, f32, f32, f32, bool) {
+        match rig.find_behaviour(ROTATION_BLEND, POSITION_KEY).map(|b| b.data) {
+            Some(Data::Rotation {
+                to,
+                from,
+                rate,
+                angle,
+                progress,
+                in_seconds,
+            }) => (to, from, rate, angle, progress, in_seconds),
+            other => panic!("no rotation blend: {other:?}"),
+        }
+    }
+
+    /// 0x006C4ECA: `AddBehaviour(1, 0)`. The rotation blend takes the place of the position blend and of an earlier rotation
+    /// blend under key 0 (their masks meet), so one record stands.
+    #[test]
+    fn set_orientation_0x006c4ec0_puts_one_rotation_record_under_key_0() {
+        let mut rig = Rig::default();
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 2.0, 0);
+        assert!(rig.is_position_blending());
+        rig.set_orientation(Quat::from_rotation_z(1.0), 2.0, true);
+        rig.set_orientation(Quat::from_rotation_z(0.5), 3.0, true);
+        assert_eq!(rig.behaviours().len(), 1);
+        let b = rig.behaviours()[0];
+        assert_eq!((b.kind, b.key), (ROTATION_BLEND, POSITION_KEY));
+        assert_eq!(rotation(&rig).0, Quat::from_rotation_z(0.5));
+    }
+
+    /// 0x006C4EFA..0x006C4F13 and 0x006C4F9E..0x006C4FBF: the end is the given orientation, the start the rig's own at the
+    /// call.
+    #[test]
+    fn set_orientation_0x006c4ec0_blends_from_the_present_orientation_to_the_given_one() {
+        let mut rig = Rig {
+            orientation: Quat::from_rotation_z(0.3),
+            ..Rig::default()
+        };
+        rig.set_orientation(Quat::from_rotation_z(1.2), 2.0, true);
+        let (to, from, ..) = rotation(&rig);
+        assert_eq!(to, Quat::from_rotation_z(1.2));
+        assert_eq!(from, Quat::from_rotation_z(0.3));
+    }
+
+    /// 0x006C4F3F, 0x006C4F71: the record keeps the rate and whether it is seconds.
+    #[test]
+    fn set_orientation_0x006c4ec0_keeps_the_rate_and_its_unit() {
+        let mut rig = Rig::default();
+        rig.set_orientation(Quat::from_rotation_z(1.0), 2.5, true);
+        let (_, _, rate, _, _, in_seconds) = rotation(&rig);
+        assert_eq!((rate, in_seconds), (2.5, true));
+        rig.set_orientation(Quat::from_rotation_z(1.0), 40.0, false);
+        let (_, _, rate, _, _, in_seconds) = rotation(&rig);
+        assert_eq!((rate, in_seconds), (40.0, false));
+    }
+
+    /// 0x006C4FC2..0x006C4FD5: a rate of 0 updates the rig by 0 seconds, which ends the blend on the target, in either unit and
+    /// over a turn under way.
+    #[test]
+    fn set_orientation_0x006c4ec0_with_rate_0_turns_at_once() {
+        for in_seconds in [true, false] {
+            let mut rig = Rig::default();
+            rig.set_orientation(Quat::from_rotation_z(2.0), 1.0, true);
+            rig.update_blends(0.1);
+            rig.set_orientation(Quat::from_rotation_z(0.7), 0.0, in_seconds);
+            assert_eq!(rig.orientation, Quat::from_rotation_z(0.7));
+            assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+            assert!(rig.behaviours().is_empty());
+        }
+    }
+
+    /// 0x006C500B: with a rate the progress starts at 0, and the call itself does not turn the camera.
+    #[test]
+    fn set_orientation_0x006c4ec0_with_a_rate_starts_at_progress_0_and_does_not_turn() {
+        for in_seconds in [true, false] {
+            let start = Quat::from_rotation_z(0.2);
+            let mut rig = Rig {
+                orientation: start,
+                ..Rig::default()
+            };
+            rig.set_orientation(Quat::from_rotation_z(1.5), 30.0, in_seconds);
+            assert_eq!(rotation(&rig).4, 0.0);
+            assert_eq!(rig.orientation, start);
+        }
+    }
+
+    /// 0x006C5011/0x006C5015: in seconds the angle is 0 and the blend takes `rate` seconds.
+    #[test]
+    fn set_orientation_0x006c4ec0_in_seconds_has_no_angle_and_takes_the_rate() {
+        let mut rig = Rig::default();
+        let to = Quat::from_rotation_z(1.0);
+        rig.set_orientation(to, 0.5, true);
+        assert_eq!(rotation(&rig).3, 0.0);
+        for _ in 0..45 {
+            rig.update_blends(0.01);
+        }
+        assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        for _ in 0..10 {
+            rig.update_blends(0.01);
+        }
+        assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        assert_eq!(rig.orientation, to);
+    }
+
+    /// 0x006C5019..0x006C5055: in degrees a second the angle is acos(dot4(from, to)) x 57.295826 (the double at 0x00AF0E50).
+    #[test]
+    fn set_orientation_0x006c4ec0_in_degrees_measures_the_angle_by_the_dot() {
+        let from = Quat::from_rotation_z(0.4);
+        let to = Quat::from_rotation_z(1.4);
+        let mut rig = Rig {
+            orientation: from,
+            ..Rig::default()
+        };
+        rig.set_orientation(to, 10.0, false);
+        let angle = rotation(&rig).3;
+        assert_eq!(angle, from.dot(to).min(1.0).acos() * 57.295_826);
+        // The dot of two unit quaternions a turn of 1 rad apart is cos 0.5.
+        assert!((angle - 0.5 * 57.295_826).abs() < 1e-3, "{angle}");
+    }
+
+    /// 0x006C501E..0x006C502C: a dot of 1 or more is taken as 1, so the same orientation is an angle of 0 (not a NaN); the
+    /// blend's first step (rate x dt / 0) then ends it on the target.
+    #[test]
+    fn set_orientation_0x006c4ec0_in_degrees_to_the_same_orientation_has_angle_0() {
+        let mut rig = Rig::default();
+        rig.set_orientation(Quat::IDENTITY, 10.0, false);
+        assert_eq!(rotation(&rig).3, 0.0);
+        rig.update_blends(0.01);
+        assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        assert_eq!(rig.orientation, Quat::IDENTITY);
+    }
 }
