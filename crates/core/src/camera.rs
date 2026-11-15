@@ -3097,6 +3097,59 @@ mod tests {
         }
     }
 
+    /// A pull-in scene that keeps every capsule sweep it is asked (from, to, radius, mask) and touches nowhere.
+    struct Swept(std::cell::RefCell<Vec<(Vec3, Vec3, f32, u32)>>);
+    impl Sweeps for Swept {
+        fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
+            self.0.borrow_mut().push((from, to, radius, mask));
+            None
+        }
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+            true
+        }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
+    }
+
+    /// `UpdatePullIn` (0x006C3710) sweeps `World::SweepCapsuleNearest` (0x006490B0) from the pivot (`GetBehaviourCentre`
+    /// 0x006C2950) to the orbit's place (+0x80), radius 0.25 and mask 0x1024, mode 0: the nearest hit is measured from
+    /// the pivot.
+    #[test]
+    fn sweep_capsule_nearest_runs_from_the_pivot_to_the_place() {
+        let scene = Swept(std::cell::RefCell::new(Vec::new()));
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&scene), PLACE, PIVOT, 0.1);
+        assert_eq!(*scene.0.borrow(), vec![(PIVOT, PLACE, PULL_RADIUS, PULL_MASK)]);
+    }
+
+    /// `SweepCapsuleNearest` answers false where the capsule touches nothing (0x00649137), and `UpdatePullIn` then skips
+    /// `ApplyPullInHit`: the pull and the release's speed are as they were.
+    #[test]
+    fn sweep_capsule_nearest_without_a_touch_leaves_the_pull() {
+        let open = Hit {
+            touch: None,
+            clear: true,
+        };
+        let mut cam = pulling(2.0, 7.0, None);
+        let eye = cam.pull_in(Some(&open), PLACE, PIVOT, 0.1);
+        assert_eq!((cam.pull, cam.release), (2.0, 7.0));
+        assert_eq!(eye, Vec3::new(0.0, 8.0, 0.0));
+    }
+
+    /// `SweepCapsuleNearest`'s answer (the contact plus the normal times the radius, 0x00649316-0x00649364) is the touch
+    /// `ApplyPullInHit` measures from the place, as it is: a touch 4 m from the place wants a pull of 4.
+    #[test]
+    fn sweep_capsule_nearests_point_is_the_touch_as_given() {
+        let hit = Hit {
+            touch: Some(Vec3::new(0.0, 6.0, 0.0)),
+            clear: false,
+        };
+        let mut cam = pulling(0.0, 0.0, None);
+        cam.pull_in(Some(&hit), PLACE, PIVOT, 0.1);
+        assert_eq!(cam.pull, 4.0);
+    }
+
     /// `ApplyPullInHit`: a want at or out from the pull, or within 1e-6 of it, is taken at once, with no easing.
     #[test]
     fn a_want_further_out_is_taken_at_once() {
