@@ -2929,18 +2929,70 @@ mod tests {
         assert_eq!(w.interface.gui_highlights[2], Some(5));
     }
 
-    /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD): the event type (+0x9C), the argument (+0xA0) and the
-    /// step stored, then every GUI highlight off (`SetAllGuiHighlights(false)`, 0x006931CC).
+    /// The step a BeginTrainingStep(step, kind, arg) leaves the tutorial control waiting on (cells pushed last first).
+    fn step_after(w: &mut crate::World, step: i32, kind: i32, arg: i32) -> crate::tutorials::Waiting {
+        let (result, _) = begin_training_step(w, &[I(arg), I(kind), I(step)], 3, &[]);
+        assert!(result.is_ok());
+        w.interface.tutorials.waiting.expect("a step is stored")
+    }
+
+    /// `ForScript_BeginTrainingStep` (0x00693190, called at 0x006637FD) stores the step given through the step attribute's
+    /// setter (slot 0x54 of +0x8C, 0x006931B8).
     #[test]
-    fn begin_training_step_0x00663760_stores_the_step_and_clears_the_highlights() {
+    fn for_script_begin_training_step_0x00693190_stores_the_step() {
+        let (mut w, _) = crate::test_support::world();
+        assert_eq!(step_after(&mut w, 4, 7, 9).step, 4);
+        assert_eq!(step_after(&mut w, 0, 7, 9).step, 0, "a step of 0 is stored as given");
+    }
+
+    /// The event type is stored (+0x9C, 0x00693198) and the argument as the one event that counts (+0xA0, 0x006931A7); an
+    /// argument of 0 is any event of the type, as `TutorialControl::SendEvent` reads it.
+    #[test]
+    fn for_script_begin_training_step_0x00693190_stores_the_event_type_and_argument() {
+        let (mut w, _) = crate::test_support::world();
+        let waiting = step_after(&mut w, 4, 7, 9);
+        assert_eq!((waiting.kind, waiting.event), (7, Some(9)));
+        let waiting = step_after(&mut w, 4, 7, 0);
+        assert_eq!((waiting.kind, waiting.event), (7, None), "0: any event of the type");
+    }
+
+    /// A new step replaces the one before whatever it waited for: the type and argument are written unconditionally.
+    #[test]
+    fn for_script_begin_training_step_0x00693190_a_new_step_replaces_the_last() {
+        let (mut w, _) = crate::test_support::world();
+        step_after(&mut w, 4, 7, 9);
+        let waiting = step_after(&mut w, 5, 2, 0);
+        assert_eq!(
+            waiting,
+            crate::tutorials::Waiting {
+                step: 5,
+                kind: 2,
+                event: None
+            }
+        );
+    }
+
+    /// Every GUI highlight is turned off (`SetAllGuiHighlights(false)`, 0x006931CC), the first slot to the last.
+    #[test]
+    fn for_script_begin_training_step_0x00693190_turns_every_highlight_off() {
         let (mut w, _) = crate::test_support::world();
         w.interface.gui_highlights[0] = Some(1);
         w.interface.gui_highlights[GUI_HIGHLIGHTS - 1] = Some(2);
-        let (result, _) = begin_training_step(&mut w, &[I(9), I(7), I(4)], 3, &[]);
-        assert!(result.is_ok());
-        let waiting = w.interface.tutorials.waiting.unwrap();
-        assert_eq!((waiting.step, waiting.kind, waiting.event), (4, 7, Some(9)));
+        step_after(&mut w, 4, 7, 9);
         assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+    }
+
+    /// Nothing else changes: the training mode (+0x88), the completed sessions and the pause are as they were (the function
+    /// writes only +0x8C, +0x9C, +0xA0 and the highlights).
+    #[test]
+    fn for_script_begin_training_step_0x00693190_changes_nothing_else() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.training_mode = 3;
+        w.interface.completed_training = 0b10;
+        assert!(w.set_paused(true));
+        step_after(&mut w, 4, 7, 9);
+        assert_eq!((w.interface.training_mode, w.interface.completed_training), (3, 0b10));
+        assert!(w.paused());
     }
 
     /// `BeginTrainingStep` (0x00663760) answers 0 (`XOR EAX,EAX` at 0x00663802) and pushes nothing: the script goes on.
