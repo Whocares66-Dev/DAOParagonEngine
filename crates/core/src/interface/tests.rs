@@ -4028,6 +4028,136 @@ fn show_floaty_icon_0x00662db0_pushes_nothing() {
     }
 }
 
+/// AddGeneralScoreboardEntry(sName, nVictories, nDefeats, nFatalities, bQualified, bDead), pushed last argument first:
+/// `cells` in the order the command pops them.
+fn scoreboard_call(cells: [Op; 6]) -> Vec<Op> {
+    let mut ops: Vec<Op> = cells.into_iter().rev().collect();
+    ops.push(Op::Action {
+        command: crate::vm::commands::ADD_GENERAL_SCOREBOARD_ENTRY,
+        args: 6,
+    });
+    ops.push(Op::Retn);
+    ops
+}
+
+/// A general scoreboard call with every cell of its kind.
+fn scoreboard_entry_call(name: &str, ints: [i32; 5]) -> Vec<Op> {
+    let [v, d, f, q, x] = ints;
+    scoreboard_call([s(name), int(v), int(d), int(f), int(q), int(x)])
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210 pops the name (0x00663259), then the victories, the defeats and the fatalities
+/// (0x0066328C, 0x006632A4, 0x006632BC), and hands them in that order to ForScript_AddGeneralScoreboardEntry
+/// (0x0072D860, the pushes at 0x00663323 to 0x00663338): each lands in its own field, as given.
+#[test]
+fn add_general_scoreboard_entry_0x00663210_adds_the_name_and_three_counts_in_pop_order() {
+    let mut world = World::default();
+    run_status(
+        &mut world,
+        scoreboard_entry_call(" Ser Blackstone ", [7, -2, 300, 0, 0]),
+    )
+    .unwrap();
+    assert_eq!(
+        world.interface.general_scoreboard,
+        [ScoreboardEntry {
+            name: " Ser Blackstone ".into(),
+            victories: 7,
+            defeats: -2,
+            fatalities: 300,
+            qualified: false,
+            dead: false,
+        }]
+    );
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210: the fourth int is the qualified flag and the fifth the dead flag, each any
+/// non-zero (`SETNZ DL` at 0x00663320 over the fourth, `SETNZ CL` at 0x00663319 over the fifth).
+#[test]
+fn add_general_scoreboard_entry_0x00663210_takes_any_non_zero_as_qualified_and_as_dead() {
+    let mut world = World::default();
+    for (q, x) in [(1, 0), (0, 1), (-1, 0), (0, 256), (0, 0), (5, -7)] {
+        run_status(&mut world, scoreboard_entry_call("a", [0, 0, 0, q, x])).unwrap();
+    }
+    let flags: Vec<(bool, bool)> = world
+        .interface
+        .general_scoreboard
+        .iter()
+        .map(|e| (e.qualified, e.dead))
+        .collect();
+    assert_eq!(
+        flags,
+        [
+            (true, false),
+            (false, true),
+            (true, false),
+            (false, true),
+            (false, false),
+            (true, true)
+        ]
+    );
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210: ForScript_AddGeneralScoreboardEntry (0x0072D860) makes a new entry each call
+/// and pushes it at the list's end (`push_back` 0x006F1340 at 0x0072D947) with no search and no cap: a name given twice
+/// is two entries, the earlier ones as they were.
+#[test]
+fn add_general_scoreboard_entry_0x00663210_appends_without_merging_or_cap() {
+    let mut world = World::default();
+    run_status(&mut world, scoreboard_entry_call("first", [1, 2, 3, 1, 0])).unwrap();
+    run_status(&mut world, scoreboard_entry_call("second", [4, 5, 6, 0, 1])).unwrap();
+    run_status(&mut world, scoreboard_entry_call("first", [9, 9, 9, 0, 0])).unwrap();
+    let board = &world.interface.general_scoreboard;
+    let names: Vec<&str> = board.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["first", "second", "first"]);
+    assert_eq!((board[0].victories, board[2].victories), (1, 9));
+    for i in 0..200 {
+        run_status(&mut world, scoreboard_entry_call("more", [i, 0, 0, 0, 0])).unwrap();
+    }
+    let board = &world.interface.general_scoreboard;
+    assert_eq!(board.len(), 203);
+    assert_eq!(board[202].victories, 199);
+    assert_eq!(board[1].name, "second");
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210: a first cell that is no string fails the command (-639, `JNZ` at 0x00663260 not
+/// taken, 0x00663273) and nothing is added.
+#[test]
+fn add_general_scoreboard_entry_0x00663210_a_first_cell_that_is_no_string_fails() {
+    let mut world = World::default();
+    for first in [int(1), Op::Const(Value::Float(1.0)), Op::Const(Value::Object(1))] {
+        let call = scoreboard_call([first, int(1), int(2), int(3), int(0), int(0)]);
+        assert!(run_status(&mut world, call).is_err());
+    }
+    assert!(world.interface.general_scoreboard.is_empty());
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210: a cell that is no int at any of the five int pops fails the command (-639, the
+/// `JZ`s to 0x00663262 at 0x00663293, 0x006632AB, 0x006632C3, 0x006632DB and 0x006632F3) and nothing is added, the
+/// cells before it of their kind or not.
+#[test]
+fn add_general_scoreboard_entry_0x00663210_a_cell_that_is_no_int_fails_at_each_of_the_five() {
+    let mut world = World::default();
+    for bad in 1..6 {
+        for wrong in [s("x"), Op::Const(Value::Float(2.0))] {
+            let mut cells = [s("name"), int(1), int(2), int(3), int(1), int(1)];
+            cells[bad] = wrong;
+            assert!(run_status(&mut world, scoreboard_call(cells)).is_err(), "cell {bad}");
+        }
+    }
+    assert!(world.interface.general_scoreboard.is_empty());
+}
+
+/// ADDGENERALSCOREBOARDENTRY 0x00663210 answers a status alone (`XOR EAX,EAX` at 0x00663351, no StackPush call): the
+/// six cells are gone and what lay under them is left.
+#[test]
+fn add_general_scoreboard_entry_0x00663210_pushes_nothing() {
+    let mut world = World::default();
+    let mut ops = vec![int(42)];
+    ops.extend(scoreboard_entry_call("name", [1, 2, 3, 1, 0]));
+    assert_eq!(run_status(&mut world, ops).unwrap(), [Value::Int(42)]);
+    assert_eq!(world.interface.general_scoreboard.len(), 1);
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]

@@ -351,6 +351,13 @@ impl Functions<'_> {
         }
         if command == ADD_GENERAL_SCOREBOARD_ENTRY {
             // AddGeneralScoreboardEntry (0x00663210, ForScript_AddGeneralScoreboardEntry 0x0072D860): an entry appended to the scoreboard scene's list, no cap.
+            // The name, then five ints (victories, defeats, fatalities, qualified, dead); a cell of another kind fails the
+            // command (-639, the jumps to 0x00663262). The two flags are any non-zero (`SETNZ` at 0x00663319, 0x00663320).
+            // Left: the two null tests before the append. The GUI system (`ClientExoApp`+0x158, 0x00663304) is there
+            // while a script runs, and its slot 0x60 (`GUISystem::Scene` 0x00523FD0, a lookup in the scene map at +0x58,
+            // called with 0x18 at 0x0066330F) always finds the scene: the system's constructor makes
+            // `GUIGeneralScoreboard` and adds it under 0x18 (`AddScene` 0x005240D0 at 0x006153A8) whatever the install
+            // has, shown or not, so an entry added before ShowGeneralScoreboardGUI is kept.
             let name = m.pop_string()?.to_string();
             let (victories, defeats, fatalities) = (m.pop_int()?, m.pop_int()?, m.pop_int()?);
             let (qualified, dead) = (m.pop_int()? != 0, m.pop_int()? != 0);
