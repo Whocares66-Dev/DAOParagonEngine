@@ -2471,6 +2471,10 @@ mod tests {
     struct Passives;
 
     impl crate::world::game::Data for Passives {
+        /// Every placeable's state offers a primary action (a body bag's use, which `HasLootableBodyBag` 0x006AB100 asks).
+        fn placeable_state(&self, _: i32, _: i32) -> Option<[i32; 7]> {
+            Some([3, 0, 0, 0, 0, 0, 0])
+        }
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (TABLE_ABILITIES, "Passive_ID", 90103) => Some(17),
