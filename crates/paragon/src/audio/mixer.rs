@@ -711,6 +711,18 @@ impl Mixer {
         }
     }
 
+    /// `ForScript_PlaySound`'s settings (0x005BC7F0, [`paragon_core::audio::SoundPlayParams`]) on the voices of the
+    /// instance just started: the volume's gain on each one's, the pitch offset added to each one's pitch. The pitch is
+    /// taken when a voice's wave is loaded, so this is for voices not yet sounding, as the exe sets both before `Start`.
+    pub fn apply_play_params(&mut self, ids: &[VoiceId], params: &paragon_core::audio::SoundPlayParams) {
+        for id in ids {
+            if let Some(e) = self.voices.get_mut(id) {
+                e.spec.gain *= params.gain();
+                e.spec.pitch += params.pitch();
+            }
+        }
+    }
+
     /// A footstep's or a foley's voice, of a movement slot: whether it is tested for occlusion is
     /// [`paragon_core::audio::play_movement_sound_instance`]'s (`PlayMovementSoundInstance` 0x006AA940, the instance's +0xBD),
     /// by whether its creature is the controlled one and its event's category. A voice heard as it is has no occlusion test.
@@ -1188,6 +1200,38 @@ mod tests {
         );
         spec.category = category.into();
         m.play(spec)
+    }
+
+    /// `ForScript_PlaySound` 0x005BC7F0 sets the block's volume (0x005BC8AC) and pitch offset (0x005BC8BF) on its new
+    /// instance before `Start` (0x005BC8FC): each voice of the instance, not yet sounding, takes the gain on its own and
+    /// the offset added to its own pitch; a voice of another instance is untouched.
+    #[test]
+    fn for_script_play_sound_settings_reach_only_the_new_instances_voices_before_they_sound() {
+        let mut m = test_mixer();
+        let a = test_voice(&mut m, "ambient");
+        let b = test_voice(&mut m, "ambient");
+        let other = test_voice(&mut m, "ambient");
+        m.voices.get_mut(&b).unwrap().spec.gain = 0.5;
+        m.voices.get_mut(&b).unwrap().spec.pitch = 0.25;
+        let params = paragon_core::audio::SoundPlayParams {
+            volume: Some(-6.0),
+            pitch_offset: Some(0.5),
+        };
+        m.apply_play_params(&[a, b], &params);
+        let gain = paragon_core::audio::decibels_to_gain(-6.0);
+        assert!(matches!(m.voices[&a].state, State::Loading(_)));
+        assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (gain, 0.5));
+        assert_eq!((m.voices[&b].spec.gain, m.voices[&b].spec.pitch), (0.5 * gain, 0.75));
+        assert_eq!((m.voices[&other].spec.gain, m.voices[&other].spec.pitch), (1.0, 0.0));
+    }
+
+    /// A block of no flags (the null block of every caller but `PlayPhaseSound`) leaves the voices as the event made them.
+    #[test]
+    fn for_script_play_sound_without_settings_leaves_the_voices_as_they_are() {
+        let mut m = test_mixer();
+        let a = test_voice(&mut m, "ambient");
+        m.apply_play_params(&[a], &paragon_core::audio::SoundPlayParams::default());
+        assert_eq!((m.voices[&a].spec.gain, m.voices[&a].spec.pitch), (1.0, 0.0));
     }
 
     // SetCategoryPaused 0x005B7540: 0x005B7583 no backend does nothing; 0x005B75A7 ambient, 0x005B75B7 vfxamb_combat and

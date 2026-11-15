@@ -1046,6 +1046,48 @@ fn projectile_sounds(
 mod tests {
     use super::*;
 
+    fn sounding_mixer() -> Mixer {
+        let mut m = Mixer::new(Arc::new(crate::audio::soundbank::SoundBank::new(std::path::Path::new(
+            ".",
+        ))));
+        m.off = false;
+        m
+    }
+
+    /// `ForScript_PlaySound` 0x005BC7F0 returns at once on a path of length 0 (0x005BC819): no instance, nothing played.
+    #[test]
+    fn for_script_play_sound_plays_nothing_for_an_empty_path() {
+        let mut m = sounding_mixer();
+        let listener = Listener::default();
+        assert!(start_event(&mut m, &listener, "", Vec3::ZERO, true, false, false, &[], "test").is_empty());
+        assert!(m.take_music_orders().is_empty());
+    }
+
+    /// An event the bank does not hold fails `Resolve` (0x005BA530, the JZ at 0x005BC874): the instance is destroyed
+    /// (0x005BC90F) and nothing plays, with a position or without one.
+    #[test]
+    fn for_script_play_sound_plays_nothing_for_an_event_that_does_not_resolve() {
+        let mut m = sounding_mixer();
+        let listener = Listener::default();
+        let path = "no_project/no_group/no_event";
+        assert!(
+            start_event(
+                &mut m,
+                &listener,
+                path,
+                Vec3::new(1.0, 2.0, 3.0),
+                true,
+                false,
+                false,
+                &[],
+                "test"
+            )
+            .is_empty()
+        );
+        assert!(start_event(&mut m, &listener, path, listener.at, false, false, false, &[], "test").is_empty());
+        assert!(m.take_music_orders().is_empty());
+    }
+
     /// 0x006B62FB..0x006B6315: the first switch on `id - 1` builds a key for 1, 3 to 7, 9, 10, 14, 17, 18 and 19 and plays
     /// 20 and 28 themselves; every other id is its default (0x006B6331), which plays nothing.
     #[test]

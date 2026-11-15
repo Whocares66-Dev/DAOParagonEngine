@@ -325,6 +325,34 @@ const DECIBELS_PER_DECADE: f64 = 20.0;
 /// The float 0.001 at 0x00AE7110: a decibel factor not above it becomes 0 (0x007C25FA and 0x007C26A9).
 const SILENT_FACTOR: f32 = 0.001;
 
+/// The settings block `ScriptBackend::ForScript_PlaySound` (0x005BC7F0) takes after the path and the position
+/// (`SoundPlayParams`, whose constructor 0x0069F5C0 zeroes its flags at +0): each setting is applied to the new
+/// instance only where its flag is set, after `PinProject` and the position and before `Start`. None is a null block,
+/// which the callers but one pass. The one, `CCVisualEffect::PlayPhaseSound` (0x007EA220), sets the flags 3, the
+/// volume and the pitch (0x007EA36C, 0x007EA4D1), with its row's impact or cessation volume and pitch.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SoundPlayParams {
+    /// Flag 1 (0x005BC89E): the volume in decibels at +4, given to `SoundEventInstance::SetVolume` (0x005B9450), which
+    /// stores its gain ([`decibels_to_gain`]) as the content's volume (`CContent_FMOD::SetVolume` 0x005BF570, +0xD4).
+    pub volume: Option<f32>,
+    /// Flag 2 (0x005BC8B1): the pitch offset at +8, given to `SoundEventInstance::SetPitchOffset` (0x005B6980), which the
+    /// content keeps (`CContent_FMOD::SetPitchOffset` 0x005BF580, +0xD8) and adds to the event's own pitch, in the raw units
+    /// the event's pitch is read in (`ApplyVolumeAndPitch` 0x005C3D10: `setPitch` with units 0, 0x005C3E18).
+    pub pitch_offset: Option<f32>,
+}
+
+impl SoundPlayParams {
+    /// The factor the instance's volume is: the volume's gain, 1 where the flag is clear (the content's constructor's).
+    pub fn gain(&self) -> f32 {
+        self.volume.map_or(1.0, decibels_to_gain)
+    }
+
+    /// What is added to the event's pitch: the offset, 0 where the flag is clear.
+    pub fn pitch(&self) -> f32 {
+        self.pitch_offset.unwrap_or(0.0)
+    }
+}
+
 impl EventProperties {
     /// Part of `CCSoundObject::CreateEventInstance`: `CCSoundObject::CreateEventInstance` (0x007C23D0), step 5: only with `MaxDistanceMult` above 0 (a missing field
     /// reads 0 and leaves the designer's event). Volume times the decibel factor, pitch added, fades replaced, both
@@ -3835,6 +3863,81 @@ mod ducking_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ForScript_PlaySound` 0x005BC7F0 makes a new instance at each call (0x005BC83A): two plays of the same path are two
+    /// instances, each its own, both sounding.
+    #[test]
+    fn for_script_play_sound_makes_a_new_instance_every_call() {
+        let mut m = MusicDucks::default();
+        m.play_sound(ON_DEATH);
+        m.play_sound(ON_DEATH);
+        assert_eq!(m.playing(), vec![ON_DEATH, ON_DEATH]);
+        assert_ne!(m.instances[0].0, m.instances[1].0);
+    }
+
+    /// Flag 1 (0x005BC89E): the volume at +4 is decibels, its gain `DecibelsToGain`'s (0x005B6110): 0 dB is 1, a cut is
+    /// 10^(dB / 20), a boost is held at 1, -60 dB is silent. A block without the flag leaves the volume at 1.
+    #[test]
+    fn for_script_play_sound_volume_is_the_gain_of_its_decibels() {
+        let at = |db: f32| {
+            SoundPlayParams {
+                volume: Some(db),
+                pitch_offset: None,
+            }
+            .gain()
+        };
+        assert_eq!(at(0.0), 1.0);
+        assert!((at(-6.0) - 0.501_187).abs() < 1e-5);
+        assert_eq!(at(-6.0), decibels_to_gain(-6.0));
+        assert_eq!(at(6.0), 1.0);
+        assert_eq!(at(-60.0), 0.0);
+        assert_eq!(
+            SoundPlayParams {
+                volume: None,
+                pitch_offset: Some(1.0)
+            }
+            .gain(),
+            1.0
+        );
+    }
+
+    /// Flag 2 (0x005BC8B1): the pitch offset at +8 is added to the event's own pitch (CContent_FMOD +0xD8, summed at
+    /// 0x005C3DF7); without the flag nothing is added.
+    #[test]
+    fn for_script_play_sound_pitch_offset_is_added_where_its_flag_is_set() {
+        assert_eq!(
+            SoundPlayParams {
+                volume: None,
+                pitch_offset: Some(0.5)
+            }
+            .pitch(),
+            0.5
+        );
+        assert_eq!(
+            SoundPlayParams {
+                volume: None,
+                pitch_offset: Some(-1.0)
+            }
+            .pitch(),
+            -1.0
+        );
+        assert_eq!(
+            SoundPlayParams {
+                volume: Some(-6.0),
+                pitch_offset: None
+            }
+            .pitch(),
+            0.0
+        );
+    }
+
+    /// A null block, or one whose flags are all clear (the constructor 0x0069F5C0 zeroes them, 0x0069F5CB), changes
+    /// neither the volume nor the pitch.
+    #[test]
+    fn for_script_play_sound_without_settings_changes_neither_volume_nor_pitch() {
+        let none = SoundPlayParams::default();
+        assert_eq!((none.gain(), none.pitch()), (1.0, 0.0));
+    }
 
     /// Fixture: the gains a test's ducks hold.
     const NEAR_SILENT: f32 = 0.1;
