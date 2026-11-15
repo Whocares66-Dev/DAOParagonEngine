@@ -500,12 +500,17 @@ impl Functions<'_> {
             }
             GET_PARTY_LIST => {
                 // GetPartyList (COMMAND_GETPARTYLIST 0x00672BA0): the party object's member vector (+0x234), whichever
-                // object is asked about; empty with no party. The player's party (party.rs).
-                m.pop_object()?;
-                let party = crate::party::members(self.world)
-                    .into_iter()
-                    .map(Value::Object)
-                    .collect();
+                // object is asked about; empty with no party. The player's party (party.rs). The vector is copied (0x00672C24)
+                // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
+                // 0x00672C18: `get_party`); else the empty vector made at 0x00672BF6 is pushed as an object array (0x00672C5E).
+                m.pop_object()?; // CALL 0x00A2F6D0 at 0x00672BCF
+                let party = match crate::party::get_party(self.world) {
+                    Some(_) => crate::party::members(self.world)
+                        .into_iter()
+                        .map(Value::Object)
+                        .collect(),
+                    None => Vec::new(),
+                };
                 m.push(Value::Array(0x43, party));
             }
             // GetPartyList (504, GETPARTYLIST 0x00672BA0, whose object argument is popped and ignored) is above; GETPARTYSIZE (398) is not in script.ldf.
@@ -861,6 +866,61 @@ mod tests {
         w.destroy(party);
         assert_eq!(crate::party::get_party(&w), None);
         assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, Vec::new())]);
+    }
+
+    fn party_list(w: &mut World, cells: &[Value]) -> Vec<Value> {
+        let hero = w.hero();
+        crate::test_support::call_counted(w, hero, GET_PARTY_LIST, cells, 1)
+    }
+
+    /// `ScriptCommand::GETPARTYLIST` (0x00672BA0): one object popped (0x00672BCF) and one object array pushed (0x00672C5E);
+    /// a value beneath the argument is left under the answer.
+    #[test]
+    fn get_party_list_0x00672ba0_pops_one_object_and_pushes_one_object_array() {
+        let (mut w, [hero, a, ..]) = world_with_pool();
+        let stack = party_list(&mut w, &[Value::Object(hero), Value::Int(7)]);
+        let members = vec![Value::Object(hero), Value::Object(a)];
+        assert_eq!(stack, [Value::Int(7), Value::Array(0x43, members)]);
+    }
+
+    /// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the same.
+    #[test]
+    fn get_party_list_0x00672ba0_ignores_the_object_it_pops() {
+        let (mut w, [hero, a, b, _]) = world_with_pool();
+        let members = vec![Value::Object(hero), Value::Object(a)];
+        for o in [hero, b, OBJECT_INVALID] {
+            assert_eq!(
+                party_list(&mut w, &[Value::Object(o)]),
+                [Value::Array(0x43, members.clone())],
+                "{o}"
+            );
+        }
+    }
+
+    /// 0x00672BA0: with a party, its member vector (+0x234, copied at 0x00672C24): the active members, the hero first;
+    /// the pooled followers UNAVAILABLE and SUSPENDED are not in it.
+    #[test]
+    fn get_party_list_0x00672ba0_answers_the_active_members_alone() {
+        let (mut w, [hero, a, b, s]) = world_with_pool();
+        let stack = party_list(&mut w, &[Value::Object(hero)]);
+        let [Value::Array(0x43, list)] = stack.as_slice() else {
+            panic!("one object array");
+        };
+        assert_eq!(*list, [Value::Object(hero), Value::Object(a)]);
+        assert!(!list.contains(&Value::Object(b)) && !list.contains(&Value::Object(s)));
+    }
+
+    /// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is pushed.
+    #[test]
+    fn get_party_list_0x00672ba0_answers_an_empty_array_with_no_party() {
+        let (mut w, [hero, ..]) = world_with_pool();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(
+            party_list(&mut w, &[Value::Object(hero)]),
+            [Value::Array(0x43, Vec::new())]
+        );
     }
 
     /// A world whose property rows are 1 an attribute, 2 a simple one, 7 a depletable, 9 a derived one and 2000 a party-wide
