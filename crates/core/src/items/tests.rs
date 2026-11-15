@@ -1457,6 +1457,64 @@ fn store_party_inventory_0x00638d10_makes_the_placeable_interactive_with_an_empt
     assert!(w.backpack(chest).is_empty());
 }
 
+/// The handler (0x00665CF0) pops the one object (StackPopObject at 0x00665D03) and returns 0 (0x00665D43) with nothing
+/// pushed, whether the store ran or not.
+#[test]
+fn store_party_inventory_0x00665cf0_pops_one_object_and_pushes_nothing() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    assert!(call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]).is_empty());
+    assert_eq!(w.backpack(chest).to_vec(), [sword]);
+    let other = creature(&mut w);
+    assert!(call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(other)]).is_empty());
+}
+
+/// OBJECT_INVALID and an item are no placeable to `GetPlaceableById` (0x005D5B40, the type byte at 0x005D5B6F): the
+/// JZ at 0x00665D39 skips ForScript_StorePartyInventory, so the backpack stays and nothing is noted.
+#[test]
+fn store_party_inventory_0x00665cf0_does_nothing_for_no_object_or_an_item() {
+    let (mut w, data, hero, _) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    let shield = give(&mut w, &data, hero, "shield");
+    let mut want = vec![sword, shield];
+    want.sort_unstable();
+    for target in [OBJECT_INVALID, shield] {
+        call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(target)]);
+        let mut held = w.backpack(w.party()).to_vec();
+        held.sort_unstable();
+        assert_eq!(held, want);
+        assert!(w.party_state.stored_items.is_empty());
+    }
+    assert_eq!(w.get(shield).unwrap().state.get("interactive"), None);
+}
+
+/// A failed pop (StackPopObject 0x00A2F6D0 answering 0) fails the command with 0xFFFFFD81 (0x00665D0C) before anything:
+/// the backpack stays, the chest gets nothing and is not made interactive.
+#[test]
+fn store_party_inventory_0x00665cf0_fails_on_a_failed_pop_and_touches_nothing() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    w.get_mut(chest).unwrap().state.insert("interactive", 0);
+    let ops = vec![
+        Op::Const(I(5)),
+        Op::Action {
+            command: STORE_PARTY_INVENTORY,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = hero;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(machine.run(&script, &mut f).is_err());
+    assert_eq!(w.backpack(w.party()).to_vec(), [sword]);
+    assert!(w.backpack(chest).is_empty());
+    assert!(w.party_state.stored_items.is_empty());
+    assert_eq!(w.get(chest).unwrap().state.get("interactive"), Some(&0));
+}
+
 /// A follower (`rigged`) wearing a sword in the main hand of its active set and a shield in set 1's off hand, its backpack
 /// holding a third item, and a chest; the ids (follower, chest, worn, stored, carried).
 fn store_follower_fixture(data: &Tables) -> (World, u32, u32, u32, u32, u32) {
