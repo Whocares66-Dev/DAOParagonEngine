@@ -2576,6 +2576,59 @@ mod tests {
         assert_eq!(w.get(pin).unwrap().state, before);
     }
 
+    /// LinkAreaMiniMaps (0x0065F7C0): StackPopString (0x0065F817, 0x0065F84F) failing returns -639 (0x0065F83E): no pair
+    /// linked, nothing pushed.
+    #[test]
+    fn link_area_mini_maps_0x0065f7c0_fails_the_script_on_a_bad_pop() {
+        use crate::script_commands::LINK_AREA_MINI_MAPS;
+        let s = |t: &str| Value::String(t.into());
+        for cells in [
+            vec![],
+            vec![s("a")],
+            vec![I(1), s("a")],
+            vec![s("b"), I(1)],
+            vec![Value::Resource("b".into()), s("a")],
+        ] {
+            let mut w = crate::World::default();
+            assert!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.is_err());
+            assert!(w.interface.minimap_links.is_empty());
+        }
+    }
+
+    /// The first string popped is the first area (the pushes at 0x0065F868 and 0x0065F86D), kept as given and appended
+    /// again on a repeat (0x00602B24, 0x00602B38).
+    #[test]
+    fn link_area_mini_maps_0x0065f7c0_appends_the_pair_in_the_order_popped() {
+        use crate::script_commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::World::default();
+        let cells = [Value::String("lot101AR".into()), Value::String("Lot100ar".into())];
+        run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
+        run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
+        let pair = ("Lot100ar".to_owned(), "lot101AR".to_owned());
+        assert_eq!(w.interface.minimap_links, [pair.clone(), pair]);
+    }
+
+    /// `MOV AL,1` at 0x00602B4E, pushed at 0x0065F884: TRUE on every success, a repeat included.
+    #[test]
+    fn link_area_mini_maps_0x0065f7c0_answers_true() {
+        use crate::script_commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::World::default();
+        let cells = [Value::String("b".into()), Value::String("a".into())];
+        assert_eq!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).1, [I(1)]);
+        assert_eq!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).1, [I(1)]);
+    }
+
+    /// The two strings alone popped, the one int pushed above the cell beneath.
+    #[test]
+    fn link_area_mini_maps_0x0065f7c0_pops_its_two_strings_alone() {
+        use crate::script_commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::World::default();
+        let cells = [I(9), Value::String("b".into()), Value::String("a".into())];
+        let (result, stack) = run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(9), I(1)]);
+    }
+
     /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
