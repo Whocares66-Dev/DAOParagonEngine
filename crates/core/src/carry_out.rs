@@ -1720,7 +1720,7 @@ mod tests {
     use crate::movement::movement_controller::MovementController;
     use crate::movement::walkgrid::{Mover, WalkGrid};
     use crate::test_support::{creature, events, set_health, world};
-    use crate::{COMMAND_COMPLETE, FAILED, Functions, SUCCESSFUL, WAIT, World};
+    use crate::{COMMAND_COMPLETE, FAILED, Functions, SUCCESSFUL, SWITCH_WEAPON_SETS, WAIT, World};
 
     /// A body that has no clips, poses or level: the step's rule alone.
     #[derive(Default)]
@@ -1976,6 +1976,162 @@ mod tests {
             assert!(!w.finished(c));
             assert_eq!(ends(&mut w, c), [(WAIT, FAILED)]);
         }
+    }
+
+    // `CSSubActionHandler::SwitchWeaponSet` (0x007A1ED0), sub-action 22 of `CommandSwitchWeaponSets`: the command's int 0 to
+    // `CCCreature::ForScript_SwitchWeaponSet` (0x006A8FA0), then 1, the command done.
+
+    /// A live creature with a script, a sword worn in set 0 and another stored in set 1, and a weapon switch to `set` queued.
+    fn armed_switch(set: i32) -> (World, u32, u32, u32) {
+        use crate::items::{ItemData, ItemTemplate, SLOT_MAIN};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.get_mut(c).unwrap().script = "creature_core".into();
+        let sword = |w: &mut World| {
+            let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                base_item: 2,
+                stack: 1,
+                ability: -1,
+                ..ItemTemplate::default()
+            });
+            // No item ability (200000, the shipped items' none).
+            data.ability = 200_000;
+            w.get_mut(id).unwrap().item = Some(data);
+            id
+        };
+        let (first, second) = (sword(&mut w), sword(&mut w));
+        {
+            let mut f = Functions::new(&mut w);
+            assert!(f.equip(c, first, SLOT_MAIN, -1));
+            assert!(f.equip(c, second, SLOT_MAIN, 1));
+        }
+        w.add_command(
+            c,
+            CommandData {
+                kind: SWITCH_WEAPON_SETS,
+                ints: vec![set],
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c, first, second)
+    }
+
+    /// One command step of `c` at time 0, answering what its scripts' deliveries logged.
+    fn step_logged(w: &mut World, c: u32) -> Vec<String> {
+        let mut f = Functions::new(w);
+        let mut cx = StepCx {
+            f: &mut f,
+            ctx: crate::move_update::PathContext {
+                data: None,
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid: None,
+            object: c,
+            now: 0.0,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        step_commands(&mut cx, &mut Bare::default());
+        f.log
+    }
+
+    fn active(w: &World, c: u32) -> i32 {
+        w.get(c)
+            .unwrap()
+            .state
+            .get(crate::world::WEAPON_SET)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn main_hand(w: &World, c: u32) -> Option<u32> {
+        w.get(c).unwrap().equipped.get(&crate::items::SLOT_MAIN).copied()
+    }
+
+    /// 0x007A1EEB..0x007A1EF8: a creature's sub-action switches to the set of the command's int 0 and answers 1, so the
+    /// command ends in success.
+    #[test]
+    fn switch_weapon_set_0x007a1ed0_switches_to_the_commands_set_and_ends_in_success() {
+        let (mut w, c, first, second) = armed_switch(1);
+        step_logged(&mut w, c);
+        assert_eq!(active(&w, c), 1);
+        assert_eq!(main_hand(&w, c), Some(second));
+        assert_eq!(
+            w.get(c).unwrap().weapon_sets.get(&(0, crate::items::SLOT_MAIN)),
+            Some(&first)
+        );
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
+    }
+
+    /// `ForScript_SwitchWeaponSet` (0x006A8FB4..0x006A8FD4): an int 0 of -1 is the set after the active one, wrapping from the
+    /// last back to 0.
+    #[test]
+    fn switch_weapon_set_0x007a1ed0_minus_one_is_the_next_set_wrapping() {
+        let (mut w, c, first, second) = armed_switch(-1);
+        step_logged(&mut w, c);
+        assert_eq!(active(&w, c), 1);
+        assert_eq!(main_hand(&w, c), Some(second));
+        w.advance_step();
+        w.add_command(
+            c,
+            CommandData {
+                kind: SWITCH_WEAPON_SETS,
+                ints: vec![-1],
+                ..CommandData::default()
+            },
+        );
+        step_logged(&mut w, c);
+        assert_eq!(active(&w, c), 0);
+        assert_eq!(main_hand(&w, c), Some(first));
+    }
+
+    /// `ForScript_SwitchWeaponSet` (the unsigned `JNC` at 0x006A8FDF): a set at or past the two, or a negative one other than
+    /// -1, switches nothing; the sub-action still answers 1 (0x007A1EF8) and the command ends in success.
+    #[test]
+    fn switch_weapon_set_0x007a1ed0_a_set_out_of_range_changes_nothing_and_still_succeeds() {
+        for set in [2, 7, -5] {
+            let (mut w, c, first, second) = armed_switch(set);
+            let log = step_logged(&mut w, c);
+            assert_eq!(active(&w, c), 0, "set {set}");
+            assert_eq!(main_hand(&w, c), Some(first), "set {set}");
+            assert_eq!(
+                w.get(c).unwrap().weapon_sets.get(&(1, crate::items::SLOT_MAIN)),
+                Some(&second)
+            );
+            assert!(
+                !log.iter().any(|l| l.starts_with(&format!("event 11 of {c}:"))),
+                "{log:?}"
+            );
+            assert!(
+                !log.iter().any(|l| l.starts_with(&format!("event 12 of {c}:"))),
+                "{log:?}"
+            );
+            assert!(w.finished(c), "set {set}");
+            w.advance_step();
+            assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)], "set {set}");
+        }
+    }
+
+    /// `ForScript_SwitchWeaponSet` calls `SwitchToSet` directly (0x006A8FE4): the old sword's UNEQUIP (12) and the new one's
+    /// EQUIP (11) are delivered to the creature's script within the step itself, not queued.
+    #[test]
+    fn switch_weapon_set_0x007a1ed0_the_switch_events_reach_the_creatures_script_in_the_step() {
+        let (mut w, c, ..) = armed_switch(1);
+        let log = step_logged(&mut w, c);
+        let sent = |kind: i32| {
+            log.iter()
+                .filter(|l| l.starts_with(&format!("event {kind} of {c}:")))
+                .count()
+        };
+        assert_eq!(sent(12), 1, "{log:?}");
+        assert_eq!(sent(11), 1, "{log:?}");
     }
 }
 
