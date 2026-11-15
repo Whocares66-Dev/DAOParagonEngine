@@ -2674,6 +2674,20 @@ mod tests {
         }
     }
 
+    /// `CCPlaceable::AddToScene` (0x0074F7A0) makes the trigger twins only where the placeable_types row's
+    /// EnableCollisionEvent is not 0 (the JZ at 0x0074F82E skips CALL 0x0074F841): a creature inside the grown box of a
+    /// placeable without the event meets no trigger, and meets it with the event.
+    #[test]
+    fn add_to_scene_0x0074f7a0_makes_trigger_twins_only_with_the_collision_event() {
+        let g = boxes_at(&[(OWNER, [0.0; 3])]);
+        let feet = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
+        assert!(g.trigger_overlaps(CAPSULE, feet, &|_| false).is_empty());
+        assert_eq!(
+            g.trigger_overlaps(CAPSULE, feet, &|owner| owner == OWNER),
+            [(OWNER, 0)].into_iter().collect()
+        );
+    }
+
     /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the placeable
     /// has no shapes and a creature where a box would be meets nothing.
     #[test]

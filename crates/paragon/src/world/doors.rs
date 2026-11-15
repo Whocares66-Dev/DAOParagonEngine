@@ -20,7 +20,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::doors::{
     DoorFadeWrites, TrapStep, door_open, facing_direction, no_patch_centre_reach, no_patch_radius, no_patch_spot,
-    no_patch_spot_reach, patch_index, stamps_with, trap_step, walk_patch_stamp,
+    no_patch_spot_reach, patch_index, trap_step, walk_patch_stamp,
 };
 use std::sync::Arc;
 
@@ -251,18 +251,20 @@ pub(crate) fn patches_of(
 /// stamps. Only a placeable with no model at all (an empty ModelName) is never stamped (`AddToScene` 0x0074F7A0 tests the
 /// holder's answer for null).
 fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
-    if crate::movement::ground::is_door(install, appearance) {
-        return true;
-    }
-    let Some(model) = install
-        .table_cell("placeable_types.gda", appearance, "ModelName")
-        .ok()
-        .and_then(|c| c.text().map(str::to_ascii_lowercase))
-    else {
-        return false;
+    let door = crate::movement::ground::is_door(install, appearance);
+    // The model's physics object's mask: 0 for a model with no `.phy`, none with no model.
+    let groups_mask = || {
+        let model = install
+            .table_cell("placeable_types.gda", appearance, "ModelName")
+            .ok()
+            .and_then(|c| c.text().map(str::to_ascii_lowercase))
+            .filter(|model| !model.is_empty())?;
+        Some(
+            crate::movement::ground::model_shapes(install, &model)
+                .map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(&phy, &mmh)),
+        )
     };
-    crate::movement::ground::model_shapes(install, &model)
-        .is_none_or(|(phy, mmh)| stamps_with(daolib_sys::physics_object_get_groups_mask(&phy, &mmh)))
+    paragon_core::doors::stamps(door, if door { None } else { groups_mask() })
 }
 
 /// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.

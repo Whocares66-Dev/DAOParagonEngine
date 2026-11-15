@@ -5080,6 +5080,17 @@ impl Drawing<'_, '_, '_, '_> {
     }
 
     /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
+    ///
+    /// Left: the model's light subset. `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model
+    /// (its slot 0x38, `AnimBase::SetFlaggedMeshValue` 0x00A61920) the light subset of the walk grid's cell under the
+    /// placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's `WalkGrid::light_subset`; -1 with no area
+    /// or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500) writes into each mesh where the model's
+    /// Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is the light
+    /// manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel` 0x00464310 for
+    /// such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf` 0x00462470) and the
+    /// subset given to the static lights' choice. A placeable here is lit once, as it is drawn (`lighting_at`), by a
+    /// material that holds the whole sun for every object drawn with it: it has no light state for the index to be
+    /// read from, so none is kept. It comes with `ChooseForLevel`'s port for a drawn object.
     fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
         let model = model.to_owned();
         let entity = self.place(format!("placeable {}", placed.template), placed);

@@ -44,6 +44,15 @@ pub fn stamps_with(groups_mask: u32) -> bool {
     groups_mask & 1 == 0
 }
 
+/// Whether a placeable is ever put on the walk grid, by what `CCPlaceable::AddToScene` (0x0074F7A0) leaves in +0x6D8:
+/// `groups_mask` is its model's physics object's mask (0 for a model with no shapes), none for a placeable with no model.
+/// With no model the holder answers null (JZ 0x0074F80E), so the mask stays -1, bit 0 set, and nothing is stamped then
+/// or after; with one the mask is taken and [`stamps_with`] tests it. A door passes `ApplyWalkPatch`'s test whatever
+/// its mask (BaseType 1, 0x0074DBBB).
+pub fn stamps(door: bool, groups_mask: Option<u32>) -> bool {
+    door || groups_mask.is_some_and(stamps_with)
+}
+
 /// A state's index into a placeable's patches, none for a negative state; the patch itself is none past the patch count.
 pub fn patch_index(state: i32) -> Option<usize> {
     usize::try_from(state).ok()
@@ -643,6 +652,102 @@ mod tests {
         for on in [true, false] {
             assert!(!door_open(false, false, on));
         }
+    }
+
+    /// `CCPlaceable::AddToScene` (0x0074F7A0): with the mask still -1 it becomes the physics object's (slot 0x50 at
+    /// 0x0074F853, stored at 0x0074F861) and `ApplyWalkPatch(+0x658, 0)` runs (CALL 0x0074F867): under a mask that stamps,
+    /// the current state's patch goes on at the placeable's place (+0x120) and facing (+0x130).
+    #[test]
+    fn add_to_scene_0x0074f7a0_stamps_the_current_states_patch_under_the_mask_taken() {
+        /// Fixture: a tripwire post's groups mask, Placeables and Nonwalkable.
+        const TAKEN: u32 = 0x8100_0004;
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        let o = world.get(id).unwrap();
+        assert!(stamps_with(TAKEN));
+        let stamp = walk_patch_stamp(o, || false).expect("stamped");
+        assert_eq!((stamp.appearance, stamp.state), (9, 2));
+        assert_eq!(stamp.at, Vec2::new(3.0, 4.0));
+        assert_eq!(stamp.facing, facing_direction(o.facing()));
+    }
+
+    /// 0x0074F7A0 through `ApplyWalkPatch`'s test of the mask just stored (0x0074DBB3, bit 0, Items): a mask without the bit
+    /// stamps, the empty mask of a model with no shapes too; one with it never does, whatever else it holds. The -1 a
+    /// placeable has before its first add has the bit.
+    #[test]
+    fn add_to_scene_0x0074f7a0_stamps_by_the_items_bit_of_the_mask_taken() {
+        assert!(stamps_with(0x8100_0004));
+        assert!(stamps_with(0));
+        assert!(!stamps_with(1));
+        assert!(!stamps_with(0x8100_0005));
+        assert!(!stamps_with(u32::MAX));
+    }
+
+    /// 0x0074F7A0 with the mask taken already (+0x6D8 not -1: the CMPs at 0x0074F7F8 and 0x0074F843) stamps nothing more:
+    /// a placeable whose patch is on the grid as it stands is due no second stamp, and the grid's cells stay as the
+    /// first left them.
+    #[test]
+    fn add_to_scene_0x0074f7a0_stamps_once_only() {
+        use crate::movement::walkgrid::{WalkGrid, WalkPatch};
+        let mut world = crate::World::default();
+        let id = placeable(&mut world, true);
+        let patch = WalkPatch {
+            columns: 1,
+            rows: 1,
+            cell: 0.5,
+            base: Vec2::ZERO,
+            padding: 0.25,
+            cells: vec![1],
+        };
+        let mut grid = WalkGrid::test_grid(vec![0u8; 400], 20);
+        let first = walk_patch_stamp(world.get(id).unwrap(), || false).expect("stamped");
+        grid.stamp_placeable(id, first, Some(&patch));
+        let after_first = grid.clone();
+        // The add again: what the grid holds is what the placeable should have.
+        let again = walk_patch_stamp(world.get(id).unwrap(), || false);
+        assert_eq!(grid.placeable_stamp(id), again);
+        assert!(grid.same_bytes(&after_first));
+        assert_eq!(grid.stamped_placeables().collect::<Vec<_>>(), [id]);
+    }
+
+    /// 0x0074F7A0 ends with `UpdateDoorCollision(0)` (CALL 0x0074F8F0): a door's fade scale is written at its add by its
+    /// state, 0.6 (0x00C0CBC8) where it does not block and 1.0 where it does, over what an alpha effect left; in a
+    /// conversation or cutscene (the argument 0 leaves the mode's own test, 0x0074E880) it is 1.0.
+    #[test]
+    fn add_to_scene_0x0074f7a0_ends_with_the_doors_fade_scale_by_its_state() {
+        for (blocks, scene_on, scale) in [
+            (false, false, OPEN_DOOR_ALPHA),
+            (true, false, 1.0),
+            (false, true, 1.0),
+            (true, true, 1.0),
+        ] {
+            let (mut world, id) = door_with_effect();
+            let mut writes = DoorFadeWrites::default();
+            writes.scene(scene_on);
+            writes.door(world.get_mut(id).unwrap(), door_open(true, blocks, scene_on));
+            assert_eq!(
+                world.get(id).unwrap().fade_scale,
+                scale,
+                "blocks {blocks}, scene {scene_on}"
+            );
+        }
+        assert_eq!(OPEN_DOOR_ALPHA, 0.6);
+        // A placeable that is not a door (`UpdateDoorCollision` tests BaseType 1 first, 0x0074E854) is never drawn open.
+        for blocks in [true, false] {
+            assert!(!door_open(false, blocks, false));
+        }
+    }
+
+    /// 0x0074F7A0 for a placeable with no model (the holder's slot 0x60 answers null, JZ 0x0074F80E): the mask stays -1
+    /// and it is never stamped; with a model the mask taken decides, and a door may always be.
+    #[test]
+    fn add_to_scene_0x0074f7a0_never_stamps_a_placeable_with_no_model() {
+        assert!(!stamps(false, None));
+        assert!(stamps(false, Some(0)));
+        assert!(stamps(false, Some(0x8100_0004)));
+        assert!(!stamps(false, Some(1)));
+        assert!(stamps(true, None));
+        assert!(stamps(true, Some(1)));
     }
 
     #[test]

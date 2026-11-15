@@ -174,6 +174,14 @@ mod tests {
         (world, placeable, hero)
     }
 
+    /// `CCPlaceable::AddToScene` (0x0074F7A0) hands `PhysicsObject::CreateTriggerShapes` (slot 0x5C, CALL 0x0074F841) the
+    /// float at 0x00AE7524, 0.2 (the decompile's 0x3E4CCCCD): what each trigger twin's half-extents are grown by.
+    #[test]
+    fn add_to_scene_0x0074f7a0_grows_the_trigger_twins_by_a_fifth_of_a_metre() {
+        assert_eq!(TRIGGER_MARGIN.to_bits(), 0x3E4C_CCCD);
+        assert_eq!(TRIGGER_MARGIN, 0.2);
+    }
+
     #[test]
     fn a_trapped_placeable_used_by_a_creature_triggers_its_trap_and_is_not_used() {
         let (mut world, p, hero) = world();
