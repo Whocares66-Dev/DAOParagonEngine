@@ -4563,24 +4563,13 @@ fn screen_message(
             info!("gui: {name} {item} {slot}: {}", moved.done);
         }
         // The quickbar's swap button (EffectBar.as `OnButtonAction`) and the swap key through it (keymap.rs
-        // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): `CCCreature::HandleMessage` for
-        // SwitchWeaponSetMessage (0x006AB380) clears the creature's commands (ClearAllCommands(1)) when the one it is
-        // doing (+0x2DC's first, its byte +2, 0x0073C600) is an attack (1) or an ability (0x19), switches to the next set
-        // (ForScript_SwitchWeaponSet(-1): the set the movie sends is not read) and refreshes its quickbar (0x0071D4A0).
-        // The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage`
+        // `SwapWeaponSets` → `Quickbar.SwitchWeaponSet` → the button's push): the creature's SwitchWeaponSetMessage, to its
+        // handler (0x006AB380). The movie's `GUI.SelectedChar.SwitchWeaponSet` reaches that handler as `SetQuickslot` does (DAOLib dev/GUI.md): `BuildSendMessage`
         // (0x00524E30) cuts the text at its last dot, finds the object `GUI.SelectedChar` in the data tree and sends the message
         // to its receiver (slot +0x4C, the creature the attribute holds).
         "SelectedChar.SwitchWeaponSet" => {
-            let busy = matches!(
-                paragon_core::current_command_type(&world.0, who),
-                paragon_core::ATTACK | paragon_core::USE_ABILITY
-            );
-            if busy {
-                world.0.clear_all_commands_hard(who);
-            }
             crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::switch_weapon_set(f, who, -1);
-                paragon_core::update_quickbar_usable(f, who);
+                paragon_core::handle_message_switch_weapon_set_message(f, who);
             });
         }
         "SelectedChar.SwitchWeaponSetNow" => {

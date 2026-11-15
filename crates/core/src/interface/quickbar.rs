@@ -463,6 +463,24 @@ pub fn handle_message_set_quickslot_message(
     update_quickbar_usable(f, o);
 }
 
+/// `CCCreature::HandleMessage_SwitchWeaponSetMessage` (0x006AB380), the quickbar's swap (the movie's
+/// `GUI.SelectedChar.SwitchWeaponSet`): where the command the creature is doing (`GetCurrentCommandType` 0x0073C600, 0 for
+/// none) is an attack ([`crate::ATTACK`], 0x006AB388) or an ability ([`crate::USE_ABILITY`], 0x006AB38D), its commands are
+/// cleared the hard way (`ClearAllCommands(1, 0)` 0x0073C930 at 0x006AB398: a static one stays); then the next weapon set
+/// (`ForScript_SwitchWeaponSet(-1)` 0x006A8FA0 at 0x006AB3A1: the message's own set is not read), and one step of the
+/// quickbar's usable marks (`UpdateQuickbarUsable` 0x0071D4A0 at 0x006AB3B3). The message is always handled (`MOV AL,1`
+/// at 0x006AB3B8).
+pub fn handle_message_switch_weapon_set_message(f: &mut Functions<'_>, o: u32) {
+    if matches!(
+        crate::commands::current_command_type(f.world, o),
+        crate::ATTACK | crate::USE_ABILITY
+    ) {
+        f.world.clear_all_commands_hard(o);
+    }
+    crate::items::switch_weapon_set(f, o, -1);
+    update_quickbar_usable(f, o);
+}
+
 /// What `SetQuickslot` does with the ability a slot held (0x0071F480..0x0071F4B1): an item ability (`GetAbilityType` 0x00719990, abi_base
 /// AbilityType 4) with no source left (`HasAbilitySource` 0x0071C0A0) goes through `RemoveAbility(ability, 4, tag, 2)`
 /// (0x0071EF00): the creature's type-4 vector keeps the ability and only its instance for the tag is let go of
@@ -1004,6 +1022,35 @@ mod tests {
             crate::handle_message_set_quickslot_message(&mut f, o, slot, ability, tag, template);
         }
 
+        /// The hero's SwitchWeaponSetMessage, to its handler.
+        fn switch(&mut self) {
+            let mut f = Functions::new(&mut self.w);
+            f.data = Some(&Rows);
+            f.scripts = Some(&mut self.scripts);
+            crate::handle_message_switch_weapon_set_message(&mut f, self.hero);
+        }
+
+        /// The hero's active weapon set (`ForScript_SwitchWeaponSet`'s, 0 until switched).
+        fn weapon_set(&self) -> i32 {
+            self.w
+                .get(self.hero)
+                .unwrap()
+                .state
+                .get("weapon_set")
+                .copied()
+                .unwrap_or(0)
+        }
+
+        /// The hero doing a command of `kind`, with `queued` behind it.
+        fn doing(&mut self, kind: i32, queued: Vec<CommandData>) {
+            let o = self.w.get_mut(self.hero).unwrap();
+            o.current = Some(CommandData {
+                kind,
+                ..CommandData::default()
+            });
+            o.commands = queued.into();
+        }
+
         fn slot(&self, slot: i32) -> Option<&QuickSlot> {
             self.w.interface.quickbars[&self.hero].slots.get(&(0, slot))
         }
@@ -1302,6 +1349,106 @@ mod tests {
         r.handle(c, 3, SPELL, "", "");
         assert!(!r.w.interface.quickbars.contains_key(&c));
         assert!(!r.w.interface.quickbar_cursor.contains_key(&c));
+    }
+
+    /// `HandleMessage_SwitchWeaponSetMessage` 0x006AB380 (0x006AB388, 0x006AB398): a creature attacking has its commands
+    /// cleared the hard way, the queued ones and the one under way, before the switch.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_clears_an_attack() {
+        let mut r = Rig::new();
+        r.doing(crate::ATTACK, vec![CommandData::default()]);
+        r.switch();
+        let o = r.w.get(r.hero).unwrap();
+        assert!(o.current.is_none(), "the attack ended");
+        assert!(o.commands.is_empty(), "the queue cleared");
+        assert_eq!(r.weapon_set(), 1);
+    }
+
+    /// 0x006AB38D: an ability's use (USE_ABILITY, 0x19) is cleared as an attack is.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_clears_an_ability_use() {
+        let mut r = Rig::new();
+        r.doing(USE_ABILITY, vec![CommandData::default()]);
+        r.switch();
+        let o = r.w.get(r.hero).unwrap();
+        assert!(o.current.is_none());
+        assert!(o.commands.is_empty());
+    }
+
+    /// 0x006AB390: any other command, or none, is left as it is, the one under way and the queue; with none under way the
+    /// head of the queue is the type asked (`GetCurrentCommandType` 0x0073C600), so a queued attack is cleared.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_leaves_other_commands() {
+        let mut r = Rig::new();
+        r.doing(3, vec![CommandData::default()]);
+        r.switch();
+        let o = r.w.get(r.hero).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(3), "another command stays");
+        assert_eq!(o.commands.len(), 1, "its queue stays");
+        let o = r.w.get_mut(r.hero).unwrap();
+        o.current = None;
+        o.commands.clear();
+        r.switch();
+        assert_eq!(r.weapon_set(), 0, "with nothing to do the set still switches");
+        let o = r.w.get_mut(r.hero).unwrap();
+        o.commands = vec![
+            CommandData {
+                kind: crate::ATTACK,
+                ..CommandData::default()
+            },
+            CommandData::default(),
+        ]
+        .into();
+        r.switch();
+        assert!(
+            r.w.get(r.hero).unwrap().commands.is_empty(),
+            "a queued attack at the head is cleared"
+        );
+    }
+
+    /// `ClearAllCommands(1, 0)` 0x0073C930 (0x0073C985): the hard clear keeps a static queued command.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_keeps_a_static_queued_command() {
+        let mut r = Rig::new();
+        let kept = CommandData {
+            kind: 7,
+            is_static: true,
+            ..CommandData::default()
+        };
+        r.doing(crate::ATTACK, vec![CommandData::default(), kept]);
+        r.switch();
+        let o = r.w.get(r.hero).unwrap();
+        assert!(o.current.is_none());
+        let left: Vec<(i32, bool)> = o.commands.iter().map(|c| (c.kind, c.is_static)).collect();
+        assert_eq!(left, [(7, true)]);
+    }
+
+    /// 0x006AB3A1 (`ForScript_SwitchWeaponSet(-1)`): each message switches to the next set, wrapping, cleared or not.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_switches_to_the_next_set() {
+        let mut r = Rig::new();
+        assert_eq!(r.weapon_set(), 0);
+        r.switch();
+        assert_eq!(r.weapon_set(), 1);
+        r.doing(crate::ATTACK, vec![]);
+        r.switch();
+        assert_eq!(r.weapon_set(), 0, "after the clear, back to the first");
+    }
+
+    /// 0x006AB3B3 (`UpdateQuickbarUsable` 0x0071D4A0): the controlled creature's quickbar takes one step of its usable
+    /// marks each message.
+    #[test]
+    fn handle_message_switch_weapon_set_message_0x006ab380_steps_the_usable_marks() {
+        let mut r = Rig::new();
+        assert!(!r.w.interface.quickbar_cursor.contains_key(&r.hero));
+        r.switch();
+        assert_eq!(
+            r.w.interface.quickbar_cursor.get(&r.hero),
+            Some(&1),
+            "an empty bar's cursor counts on"
+        );
+        r.switch();
+        assert_eq!(r.w.interface.quickbar_cursor.get(&r.hero), Some(&2));
     }
 
     /// The hero and one member active, and one member AVAILABLE (in the pool, out of the active party), all in one area.
