@@ -4499,6 +4499,113 @@ mod tests {
             assert_eq!(kept.kind, 5);
         }
     }
+
+    /// GetLocalString(object, name) as a script calls it: the one value it pushes.
+    fn get_local_string(w: &mut World, object: u32, name: &str) -> Value {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                s(name),
+                Op::Const(O(object)),
+                Op::Action {
+                    command: GET_LOCAL_STRING,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(w)).unwrap();
+        match machine.stack() {
+            [v] => v.clone(),
+            stack => panic!("GetLocalString left {stack:?}"),
+        }
+    }
+
+    /// SetLocalString(object, name, value) as a script calls it.
+    fn set_local_string(w: &mut World, object: u32, name: &str, value: &str) {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                s(value),
+                s(name),
+                Op::Const(O(object)),
+                Op::Action {
+                    command: SET_LOCAL_STRING,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        Machine::default().run(&script, &mut Functions::new(w)).unwrap();
+    }
+
+    fn text_value(t: &str) -> Value {
+        Value::String(Arc::from(t))
+    }
+
+    /// `ForScript_GetLocalString` (0x00702EF0): a string variable found gives its string as stored (the copy of its +0xC at
+    /// 0x00702F5C), spaces and case kept.
+    #[test]
+    fn for_script_get_local_string_0x00702ef0_gives_the_variables_string() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        set_local_string(&mut w, c, "GREETING", " Hello, Warden ");
+        assert_eq!(get_local_string(&mut w, c, "GREETING"), text_value(" Hello, Warden "));
+        w.get_mut(c)
+            .unwrap()
+            .locals
+            .strings
+            .insert("PLAIN".to_string(), "x".to_string());
+        assert_eq!(get_local_string(&mut w, c, "PLAIN"), text_value("x"));
+    }
+
+    /// 0x00702F54 `JZ` to 0x00702F63: no string variable under the name gives the empty string (g_emptyString 0x00C2BE00).
+    #[test]
+    fn for_script_get_local_string_0x00702ef0_gives_the_empty_string_for_a_missing_name() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        set_local_string(&mut w, c, "GREETING", "hello");
+        assert_eq!(get_local_string(&mut w, c, "FAREWELL"), text_value(""));
+        assert_eq!(get_local_string(&mut w, c, ""), text_value(""));
+    }
+
+    /// `FindVariable`'s type 3 (`PUSH 0x3` at 0x00702F40): the string table alone is searched, so an int, a float or an
+    /// object of the same name is not read.
+    #[test]
+    fn for_script_get_local_string_0x00702ef0_reads_the_string_table_alone() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let l = &mut w.get_mut(c).unwrap().locals;
+        l.ints.insert("SHARED".to_string(), 7);
+        l.floats.insert("SHARED".to_string(), 2.5);
+        l.objects.insert("SHARED".to_string(), c);
+        assert_eq!(get_local_string(&mut w, c, "SHARED"), text_value(""));
+        set_local_string(&mut w, c, "SHARED", "s");
+        assert_eq!(get_local_string(&mut w, c, "SHARED"), text_value("s"));
+        assert_eq!(w.get(c).unwrap().locals.ints.get("SHARED"), Some(&7));
+    }
+
+    /// `CCPlaceable::HasLosMask` (0x0074D250) reads the door's PLC_AT_DEST_AREA_TAG through 0x00702EF0: set by SetLocalString
+    /// to an area's tag, the door is a transition; never set, or set empty (the empty string either way), it is not.
+    #[test]
+    fn for_script_get_local_string_0x00702ef0_is_what_has_los_mask_reads() {
+        let mut w = World::default();
+        let door = w.add(ObjectType::Placeable, "d", "d", w.module(), Vec3::ZERO);
+        w.get_mut(door)
+            .unwrap()
+            .state
+            .insert("base_type", crate::SIGHT_BLOCKING_DOOR);
+        assert!(!crate::has_los_mask(w.get(door).unwrap()), "no local: the empty string");
+        set_local_string(&mut w, door, crate::PLC_AT_DEST_AREA_TAG, "");
+        assert!(!crate::has_los_mask(w.get(door).unwrap()), "set empty");
+        set_local_string(&mut w, door, crate::PLC_AT_DEST_AREA_TAG, "den01al");
+        assert_eq!(
+            get_local_string(&mut w, door, crate::PLC_AT_DEST_AREA_TAG),
+            text_value("den01al")
+        );
+        assert!(crate::has_los_mask(w.get(door).unwrap()));
+    }
 }
 
 /// Script commands as a script runs them, through the machine and the host's `Data`: the ini reader, the locals, the log
