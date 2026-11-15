@@ -2771,6 +2771,175 @@ fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
     assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 2);
 }
 
+/// Fixture: `Tables::new`'s base items: a longsword (main or off hand), a greatsword (EquippableSlots 1, two-handed), a kite
+/// shield (off hand) and light boots (slot 6).
+const LONGSWORD: i32 = 2;
+const GREATSWORD: i32 = 5;
+const KITE_SHIELD: i32 = 6;
+const LIGHT_BOOTS: i32 = 1;
+
+/// Where in the log the first `kind` sent to `c` stands.
+fn sent_at(log: &[String], kind: i32, c: u32) -> Option<usize> {
+    log.iter().position(|l| l.starts_with(&format!("event {kind} of {c}:")))
+}
+
+/// `OnItemEquipped` (0x006C16E0, 0x006C1724-0x006C1757): a two-handed item has what the active set's off hand holds unequipped
+/// (`CCCreature::Unequip`, CALL at 0x006C174E): the shield goes to the backpack, its UNEQUIP before the greatsword's EQUIP.
+#[test]
+fn on_item_equipped_0x006c16e0_a_two_hander_unequips_the_active_off_hand_before_its_equip() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (shield, great) = (made(&mut w, KITE_SHIELD), made(&mut w, GREATSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    f.log.clear();
+    assert!(f.equip(c, great, SLOT_MAIN, -1));
+    assert_eq!(held(f.world, c, SLOT_MAIN), Some(great));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), None);
+    assert!(f.world.backpack(c).contains(&shield));
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 1);
+    let (off, on) = (sent_at(&f.log, EVENT_UNEQUIP, c), sent_at(&f.log, EVENT_EQUIP, c));
+    assert!(off.unwrap() < on.unwrap(), "the off hand's UNEQUIP comes first");
+}
+
+/// 0x006C175C-0x006C17A1: an item put in the off hand has a two-handed main hand unequipped (CALL at 0x006C1798); a
+/// one-handed main hand stays.
+#[test]
+fn on_item_equipped_0x006c16e0_an_off_hand_item_unequips_a_two_handed_main_hand_only() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (great, sword, shield) = (
+        made(&mut w, GREATSWORD),
+        made(&mut w, LONGSWORD),
+        made(&mut w, KITE_SHIELD),
+    );
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, great, SLOT_MAIN, -1));
+    assert!(f.equip(c, sword, SLOT_OFFHAND, -1));
+    assert_eq!(held(f.world, c, SLOT_MAIN), None);
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(sword));
+    assert!(f.world.backpack(c).contains(&great));
+    // A one-handed main hand: the shield goes beside it.
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert_eq!(held(f.world, c, SLOT_MAIN), Some(sword));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(shield));
+}
+
+/// The equipment's add runs the on-equip for the active set alone (0x00797D10): a two-hander put in a stowed set unequips
+/// nothing, neither that set's off hand nor the active set's, and raises no EQUIP.
+#[test]
+fn on_item_equipped_0x006c16e0_a_stowed_sets_two_hander_unequips_nothing() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (worn, stowed, great) = (
+        made(&mut w, KITE_SHIELD),
+        made(&mut w, KITE_SHIELD),
+        made(&mut w, GREATSWORD),
+    );
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, worn, SLOT_OFFHAND, -1));
+    assert!(f.equip(c, stowed, SLOT_OFFHAND, 1));
+    f.log.clear();
+    assert!(f.equip(c, great, SLOT_MAIN, 1));
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_MAIN)), Some(&great));
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_OFFHAND)), Some(&stowed));
+    assert_eq!(held(f.world, c, SLOT_OFFHAND), Some(worn));
+    assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+    assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 0);
+}
+
+/// 0x006C17B0: the item's wearer is the creature; 0x006C17C7-0x006C17ED: outside a load its stats go on (the kite shield's
+/// defense, 5 for leather, whose Defense rule 0 counts as 1).
+#[test]
+fn on_item_equipped_0x006c16e0_sets_the_wearer_and_adds_the_stats() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, KITE_SHIELD);
+    w.get_mut(shield).unwrap().item.as_mut().unwrap().material = 60;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+    assert_eq!(f.item(shield).unwrap().owner, c);
+    let defense = crate::combat::property(f.world.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    assert_eq!(defense, 5.0);
+}
+
+/// `CAppearance::SetSlotFromItem` (0x00748DA0, CALL at 0x006C1801): the appearance slot the main hand maps to holds the
+/// item's base item.
+#[test]
+fn on_item_equipped_0x006c16e0_writes_the_appearance_slot_from_the_item() {
+    use crate::animation::character::slot_of_inventory_slot;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    let looks = &f.world.get(c).unwrap().creature.slot_looks;
+    assert_eq!(
+        looks.get_slot_base_item(slot_of_inventory_slot(SLOT_MAIN)),
+        LONGSWORD as u16
+    );
+}
+
+/// 0x006C1889-0x006C1893: a ghost's (+0xC90) item put in a hand slot gets the ghost visual (`ApplyGhostVfxToItem`); an item
+/// in another slot (0x006C1855 not taken) does not.
+#[test]
+fn on_item_equipped_0x006c16e0_a_ghosts_hand_item_gets_the_ghost_effect_and_other_gear_not() {
+    use crate::effects::GHOST_ABILITY;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    w.get_mut(c).unwrap().state.insert("ghost", 1);
+    let (sword, boots) = (made(&mut w, LONGSWORD), made(&mut w, LIGHT_BOOTS));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, sword, SLOT_MAIN, -1));
+    assert!(f.equip(c, boots, 6, -1));
+    let abilities = |w: &World, item: u32| {
+        w.get(item)
+            .unwrap()
+            .effects
+            .iter()
+            .map(|e| e.ability)
+            .collect::<Vec<_>>()
+    };
+    assert!(abilities(f.world, sword).contains(&GHOST_ABILITY));
+    assert!(!abilities(f.world, boots).contains(&GHOST_ABILITY));
+}
+
+/// 0x006C1868-0x006C1881: a stealthed (+0x7F0) member of the party (+0x4F8, the hero) has its hand item marked by the stealth
+/// (`ApplyHandItemStealth`); a stealthed creature outside the party does not.
+#[test]
+fn on_item_equipped_0x006c16e0_a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
+    use crate::effects::STEALTH_ABILITY;
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let hero = w.hero();
+    for o in [hero, c] {
+        w.get_mut(o).unwrap().state.insert("stealth", 1);
+    }
+    let (mine, theirs) = (made(&mut w, LONGSWORD), made(&mut w, LONGSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(hero, mine, SLOT_MAIN, -1));
+    assert!(f.equip(c, theirs, SLOT_MAIN, -1));
+    let abilities = |w: &World, item: u32| {
+        w.get(item)
+            .unwrap()
+            .effects
+            .iter()
+            .map(|e| e.ability)
+            .collect::<Vec<_>>()
+    };
+    assert!(abilities(f.world, mine).contains(&STEALTH_ABILITY));
+    assert!(!abilities(f.world, theirs).contains(&STEALTH_ABILITY));
+}
+
 #[test]
 fn a_weapon_set_switch_moves_an_item_the_creature_cannot_equip_to_the_backpack() {
     // 0x007977D0 phase 2: `CCCreature::Equip` answering 0 (CALL 0x007979C5, the zero test) sends the item to the backpack

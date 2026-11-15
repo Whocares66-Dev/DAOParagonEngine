@@ -24,6 +24,8 @@ pub use apply::{apply_requested_effects, set_effects_active};
 pub(crate) mod death;
 pub(crate) mod functions;
 mod hand_items;
+#[cfg(test)]
+pub(crate) use hand_items::{GHOST_ABILITY, STEALTH_ABILITY};
 pub(crate) use hand_items::{
     build_model_effects, reapply_hand_item_effects, refresh_hand_item_stealth, set_stealth_enabled,
 };

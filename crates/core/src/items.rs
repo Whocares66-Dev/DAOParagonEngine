@@ -733,12 +733,14 @@ mod items_tests {
     use std::sync::Arc;
 
     use crate::script_commands::{
-        CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET,
-        GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM_PROPERTY, REMOVE_ITEMS_BY_TAG, SET_APPEARANCE_TYPE,
-        SET_ITEM_ABILITY_ID, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE, SET_ITEM_MATERIAL_TYPE,
-        SET_ITEM_STACK_SIZE, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE, SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
+        CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
+        GET_EVENT_TARGET, GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM_PROPERTY, REMOVE_ITEMS_BY_TAG,
+        SET_APPEARANCE_TYPE, SET_ITEM_ABILITY_ID, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE,
+        SET_ITEM_MATERIAL_TYPE, SET_ITEM_STACK_SIZE, SET_LOCAL_INT, SET_LOCAL_OBJECT, SET_MAX_INVENTORY_SIZE,
+        SET_QUICKSLOT_BAR, UNEQUIP_ITEM,
     };
 
+    use super::{EQUIP_EVENT_FLAG, EVENT_EQUIP};
     use crate::{
         Data, Functions, ItemData, ItemTemplate, Machine, OBJECT_INVALID, ObjectType, Op, QuickSlot, Script, Scripts,
         Value, World,
@@ -1210,6 +1212,130 @@ mod items_tests {
         assert!(r.equip(stranger, sword, 0));
         assert!(r.unequip(stranger, sword));
         assert_eq!(r.module_int("kind"), None);
+    }
+
+    /// The creature's script for the on-equip's event: its type, ints 0 and 1, object 0 and creator kept on the creature
+    /// (64, 108, 109, 111, 113, 117).
+    fn keep_equip(on: u32) -> Vec<Op> {
+        let mut ops = keep_kind(on, "kind");
+        for (index, name) in [(0, "int0"), (1, "int1")] {
+            ops.extend([
+                Op::Const(I(index)),
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Action {
+                    command: GET_EVENT_INTEGER,
+                    args: 2,
+                },
+                Op::Const(text(name)),
+                Op::Const(O(on)),
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+            ]);
+        }
+        ops.extend([
+            Op::Const(I(0)),
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_OBJECT,
+                args: 2,
+            },
+            Op::Const(text("object0")),
+            Op::Const(O(on)),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
+            Op::Const(text("creator")),
+            Op::Const(O(on)),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+        ]);
+        ops
+    }
+
+    /// A creature whose script keeps what its last event carried ([`keep_equip`]).
+    fn recording(r: &mut Rig) -> u32 {
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        r.w.get_mut(c).unwrap().script = "recorder".into();
+        r.scripts = std::mem::take(&mut r.scripts).with("recorder", keep_equip(c));
+        c
+    }
+
+    /// `OnItemEquipped` (0x006C16E0, 0x006C18D2-0x006C196F): EQUIP (11) delivered at once to the creature, its creator the
+    /// creature (+0x24 of the event), object 0 the item, int 0 the slot and int 1 bit 7 of the global inventory flags
+    /// (`SHR EBX, 0x7` / `AND BL, 0x1`).
+    #[test]
+    fn on_item_equipped_0x006c16e0_delivers_equip_with_the_slot_and_the_flags_bit_7() {
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        let int = |r: &Rig, name: &str| r.w.get(c).unwrap().locals.ints.get(name).copied();
+        let object = |r: &Rig, name: &str| r.w.get(c).unwrap().locals.objects.get(name).copied();
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 1));
+        assert_eq!(int(&r, "kind"), Some(EVENT_EQUIP));
+        assert_eq!((int(&r, "int0"), int(&r, "int1")), (Some(1), Some(0)));
+        assert_eq!(object(&r, "object0"), Some(sword));
+        assert_eq!(object(&r, "creator"), Some(c));
+        r.w.inventory_flags |= EQUIP_EVENT_FLAG;
+        let other = r.item(SWORD);
+        assert!(r.equip(c, other, 0));
+        assert_eq!(object(&r, "object0"), Some(other));
+        assert_eq!((int(&r, "int0"), int(&r, "int1")), (Some(0), Some(1)));
+    }
+
+    /// 0x006C18B1: a creature with event 11 switched off (`IsEventEnabled`) hears no EQUIP; 0x006C18C5: made ammunition
+    /// (item +0x5D0) raises none.
+    #[test]
+    fn on_item_equipped_0x006c16e0_raises_no_equip_switched_off_or_for_made_ammunition() {
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        r.w.set_event_enabled(c, EVENT_EQUIP, false);
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 0));
+        assert_eq!(r.slot(c, 0), Some(sword));
+        assert_eq!(r.w.get(c).unwrap().locals.ints.get("kind"), None);
+
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        let arrows = r.item(ARROWS);
+        r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().made = true;
+        assert!(r.with(|f| f.equip(c, arrows, 2, -1)));
+        assert_eq!(r.slot(c, 2), Some(arrows));
+        assert_eq!(r.w.get(c).unwrap().locals.ints.get("kind"), None);
+    }
+
+    /// The two-hander's unequip of the off hand is `CCCreature::Unequip` (0x006B7690, CALL at 0x006C174E): for a member of the
+    /// active party it sends the training event 1070 with the slot left, 1 (0x006B788D).
+    #[test]
+    fn on_item_equipped_0x006c16e0_unequips_the_off_hand_through_unequip_with_its_training_event() {
+        let mut r = Rig::new();
+        let hero = r.training(1070, Some(1));
+        let shield = r.item(SHIELD);
+        assert!(r.equip(hero, shield, 1));
+        assert_eq!(r.module_int("kind"), None);
+        let bow = r.item(BOW);
+        assert!(r.equip(hero, bow, 0));
+        assert_eq!(r.slot(hero, 1), None);
+        assert!(r.w.backpack(hero).contains(&shield));
+        assert_eq!(r.module_int("kind"), Some(1070));
     }
 
     /// Nothing in `CCCreature::Unequip` asks that the item is worn (0x006B776B): UnequipItem of an item in a chest moves it into

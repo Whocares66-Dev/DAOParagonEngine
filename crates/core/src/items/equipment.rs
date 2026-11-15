@@ -746,7 +746,8 @@ impl Functions<'_> {
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
     /// first EquippableSlots slot free, else its first; -1 the active set). What the slot held
-    /// goes to the inventory; a two-hander clears the other hand; a melee weapon, shield or staff
+    /// goes to the inventory; in the active set a two-hander unequips the other hand (the on-equip's `CCCreature::Unequip`,
+    /// 0x006C174E and 0x006C1798); a melee weapon, shield or staff
     /// clears the set's ammunition. In the active set the item's stats go on and EQUIP runs at
     /// once; in another set it waits there, with no stats and no EQUIP: the Equipment add callback
     /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
@@ -841,19 +842,6 @@ impl Functions<'_> {
         if let Some(old) = in_slot(self.world, creature, slot, set) {
             self.displace(old);
         }
-        let main = in_slot(self.world, creature, SLOT_MAIN, set);
-        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
-        if slot == SLOT_MAIN
-            && self.two_handed(item)
-            && let Some(off) = off
-        {
-            self.displace(off);
-        }
-        if slot == SLOT_OFFHAND
-            && let Some(main) = main.filter(|m| self.two_handed(*m))
-        {
-            self.displace(main);
-        }
         let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
         let o = self.world.get_mut(creature)?;
         if in_active {
@@ -870,6 +858,21 @@ impl Functions<'_> {
             }
         }
         if in_active {
+            // `CCCreature::OnItemEquipped` (0x006C16E0), which the equipment's add runs for the active set alone (0x00797D10),
+            // the item already in its slot: a two-handed item has whatever the active set's off hand holds unequipped
+            // (`CCCreature::Unequip` 0x006B7690, CALL at 0x006C174E), whatever slot it went to; then an item put in the off hand
+            // has the active set's main hand unequipped where that is two-handed (CALL at 0x006C1798), read after the first.
+            // A stowed set's item runs no on-equip, so nothing in that set is unequipped.
+            if self.two_handed(item)
+                && let Some(off) = in_slot(self.world, creature, SLOT_OFFHAND, active)
+            {
+                self.unequip(creature, off); // CALL 0x006C174E
+            }
+            if slot == SLOT_OFFHAND
+                && let Some(main) = in_slot(self.world, creature, SLOT_MAIN, active).filter(|m| self.two_handed(*m))
+            {
+                self.unequip(creature, main); // CALL 0x006C1798
+            }
             self.add_stats(creature, item);
             // Outside the weapons' slots (main hand, off hand, ranged: `OnItemEquipped` 0x006C16E0's `weapon` test) the item's
             // effect record is replayed (holder slot 5, 0x007A17D0 at 0x006C1859), before the stats' recompute and EQUIP
