@@ -1839,34 +1839,116 @@ mod tests {
         );
     }
 
-    /// A walker about to step into a conversation's box from outside is held there, once; one already inside, or heading elsewhere,
-    /// or in another mode, is not (KeepWalkerOutOfConversation 0x007A3B90). A stage's box is its points' extent plus a metre.
-    #[test]
-    fn a_walker_is_kept_out_of_the_conversations_box() {
-        let mut keep = KeepOut {
+    /// The box 0..10 in x and y that the KeepWalkerOutOfConversation (0x007A3B90) tests below walk toward, with nobody kept.
+    fn ten_box() -> KeepOut {
+        KeepOut {
             min: Vec2::new(0.0, 0.0),
             max: Vec2::new(10.0, 10.0),
             kept: Default::default(),
-        };
+        }
+    }
+
+    /// KeepWalkerOutOfConversation 0x007A3B90 returns at 0x007A3BB0 outside game mode 4: a walker that would be held in the
+    /// dialogue mode is neither held nor kept.
+    #[test]
+    fn keep_walker_out_of_conversation_does_nothing_outside_the_dialogue_mode() {
+        let mut keep = ten_box();
         let toward = Vec2::new(1.0, 0.0);
-        assert!(
-            !keep.keep_walker_out_of_conversation(false, Some(0), 1, Vec2::new(-1.0, 5.0), toward, 1.0),
-            "only in dialogue mode"
-        );
-        assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(4), 1, Vec2::new(-1.0, 5.0), toward, 1.0),
-            "already waiting"
-        );
-        assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(-5.0, 5.0), toward, 1.0),
-            "the point ahead is still outside"
-        );
-        assert!(
-            !keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(5.0, 5.0), toward, 1.0),
-            "already inside"
-        );
-        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, Vec2::new(-1.5, 5.0), toward, 1.0));
+        assert!(!keep.keep_walker_out_of_conversation(false, Some(0), 1, Vec2::new(-1.0, 5.0), toward, 1.0));
+        assert!(keep.kept.is_empty());
+    }
+
+    /// 0x007A3BC3 and 0x007A3BC9: no movement record, or one already in state 4, and the walker is left be and not kept.
+    #[test]
+    fn keep_walker_out_of_conversation_skips_a_walker_with_no_record_or_already_waiting() {
+        let mut keep = ten_box();
+        let toward = Vec2::new(1.0, 0.0);
+        assert!(!keep.keep_walker_out_of_conversation(true, None, 1, Vec2::new(-1.0, 5.0), toward, 1.0));
+        assert!(!keep.keep_walker_out_of_conversation(true, Some(KEPT_STATE), 1, Vec2::new(-1.0, 5.0), toward, 1.0));
+        assert!(keep.kept.is_empty());
+        // Any other state (nothing, search again, settling) is looked at.
+        for state in [0, 2, 3] {
+            assert!(keep.keep_walker_out_of_conversation(true, Some(state), 1, Vec2::new(-1.0, 5.0), toward, 1.0));
+        }
+    }
+
+    /// 0x007A3C52-0x007A3C67: a walker outside the box whose point ahead is inside it is held (state 4, timer 0x7FFFFFFF, which is
+    /// what the walk step writes through `Blocked::keep`) and its id added to the kept list.
+    #[test]
+    fn keep_walker_out_of_conversation_holds_and_keeps_a_walker_stepping_in() {
+        let mut keep = ten_box();
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, Vec2::new(-1.5, 5.0), Vec2::new(1.0, 0.0), 1.0));
         assert_eq!(keep.kept, [7].into());
+        let mut blocked = crate::in_way::Blocked::Clear;
+        blocked.keep();
+        assert_eq!(blocked, crate::in_way::Blocked::Waiting(KEPT_TIMER));
+        assert_eq!(blocked.state(), KEPT_STATE);
+        assert_eq!(KEPT_TIMER, 0x7FFF_FFFF);
+        // From below, along y, the same.
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 8, Vec2::new(5.0, -0.5), Vec2::new(0.0, 1.0), 1.0));
+        assert_eq!(keep.kept, [7, 8].into());
+    }
+
+    /// The first IsPointInBounds (0x007A3C39): a walker already inside the box is not held, even walking deeper in.
+    #[test]
+    fn keep_walker_out_of_conversation_leaves_a_walker_already_inside() {
+        let mut keep = ten_box();
+        assert!(!keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(5.0, 5.0), Vec2::new(1.0, 0.0), 1.0));
+        assert!(keep.kept.is_empty());
+    }
+
+    /// The second IsPointInBounds (0x007A3C49): a walker outside whose point ahead is outside too is not held, and nor is one
+    /// walking away from the box.
+    #[test]
+    fn keep_walker_out_of_conversation_leaves_a_walker_whose_point_ahead_is_outside() {
+        let mut keep = ten_box();
+        assert!(!keep.keep_walker_out_of_conversation(
+            true,
+            Some(0),
+            1,
+            Vec2::new(-5.0, 5.0),
+            Vec2::new(1.0, 0.0),
+            1.0
+        ));
+        assert!(!keep.keep_walker_out_of_conversation(
+            true,
+            Some(0),
+            1,
+            Vec2::new(-1.0, 5.0),
+            Vec2::new(-1.0, 0.0),
+            1.0
+        ));
+        assert!(keep.kept.is_empty());
+    }
+
+    /// 0x007A3BEF `FADD ST0,ST0`: the point looked at is two personal spaces ahead, not one.
+    #[test]
+    fn keep_walker_out_of_conversation_looks_two_personal_spaces_ahead() {
+        let mut keep = ten_box();
+        let toward = Vec2::new(1.0, 0.0);
+        // 1.5 m out with a space of 1.0: one space ahead (-0.5) is outside, two (0.5) inside.
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(-1.5, 5.0), toward, 1.0));
+        // 2.5 m out with a space of 1.0: two spaces ahead (-0.5) is still outside.
+        assert!(!keep.keep_walker_out_of_conversation(true, Some(0), 2, Vec2::new(-2.5, 5.0), toward, 1.0));
+        // The same 2.5 m with a space of 1.5: three metres ahead (0.5) is inside.
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 3, Vec2::new(-2.5, 5.0), toward, 1.5));
+        assert_eq!(keep.kept, [1, 3].into());
+    }
+
+    /// IsPointInBounds 0x0068CCF0 (`TEST AH,0x41` after each compare): the box is strict, so a point ahead exactly on its edge is
+    /// outside, and a walker standing on the edge counts as outside too.
+    #[test]
+    fn keep_walker_out_of_conversation_counts_the_edge_as_outside() {
+        let mut keep = ten_box();
+        let toward = Vec2::new(1.0, 0.0);
+        assert!(!keep.keep_walker_out_of_conversation(true, Some(0), 1, Vec2::new(-2.0, 5.0), toward, 1.0));
+        assert!(keep.keep_walker_out_of_conversation(true, Some(0), 2, Vec2::new(0.0, 5.0), toward, 1.0));
+        assert_eq!(keep.kept, [2].into());
+    }
+
+    /// A stage's box is its points' extent plus a metre; a stage with no points has none.
+    #[test]
+    fn stage_bounds_is_the_points_extent_widened_by_a_metre() {
         let (min, max) = stage_bounds(
             &[Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)],
             Vec3::new(10.0, 0.0, 0.0),
