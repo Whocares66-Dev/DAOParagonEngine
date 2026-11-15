@@ -463,6 +463,19 @@ pub fn set_controller(world: &mut crate::World, object: u32, on: bool) {
     crate::movement::set_controller_interaction_count(world, object, i32::from(on)); // SetControllerInteractionCount 0x0069EBB0
 }
 
+/// `Commands::InteractEnd` (0x007472E0), the interact command's end handler, run by every end of it whatever the status (a
+/// clear's, a failure's, a success's) before `EndShared` (0x00746900, at 0x0074731F): for an object that is a creature (its
+/// slot +0x10, 0x007472FD) the controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x00747309)
+/// and its manual placement ended (slot +0x178, `EndManualPlacement` 0x006BA870, at 0x00747318), which snaps it to the
+/// ground where sub-action 53 had set it. Nothing for an object that is no creature.
+pub fn interact_end(world: &mut crate::World, object: u32) {
+    if world.get(object).is_none_or(|o| o.kind != crate::ObjectType::Creature) {
+        return;
+    }
+    set_controller(world, object, true);
+    world.end_manual_placement(object);
+}
+
 impl Interacting {
     /// Whether sub-action 53 has begun (the controller off, manual placement set).
     pub fn playing(&self) -> bool {
@@ -1373,6 +1386,81 @@ mod tests {
         // A partner that is no creature, or the actor itself, is owed none.
         w.get_mut(actor).unwrap().commands[0].objects = vec![actor];
         assert_eq!(partner_rows(&w, actor, &Rows), None);
+    }
+
+    /// The statuses an interact command can end with: a success, a failure, a clear.
+    const END_STATUSES: [i32; 3] = [crate::SUCCESSFUL, crate::FAILED, crate::commands::CLEARED];
+
+    /// An interact command with `partner` as its object 0.
+    fn interact_command(partner: u32) -> CommandData {
+        CommandData {
+            kind: crate::commands::INTERACT,
+            objects: vec![partner],
+            ..CommandData::default()
+        }
+    }
+
+    /// 0x00747309: a creature's interact end, whatever its status, sets its interaction count to exactly 1
+    /// (`SetControllerInteractionCount(1)` 0x0069EBB0), from 0 (the animation's) as from 1 (never begun) or 2.
+    #[test]
+    fn interact_end_0x007472e0_sets_the_interaction_count_to_one() {
+        use crate::movement::{INTERACTION_COUNT, set_controller_interaction_count};
+        for status in END_STATUSES {
+            for before in [0, 1, 2] {
+                let (mut w, area) = crate::test_support::world();
+                let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+                let p = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+                set_controller_interaction_count(&mut w, c, before);
+                w.command_ended(c, &interact_command(p), status, false);
+                assert_eq!(
+                    w.get(c).unwrap().state.get(INTERACTION_COUNT),
+                    Some(&1),
+                    "status {status}, before {before}"
+                );
+            }
+        }
+    }
+
+    /// 0x00747318: the creature's slot +0x178 (`EndManualPlacement` 0x006BA870) clears a manual placement set and asks for the
+    /// creature's snap to the ground, whatever the status; with none set nothing is snapped.
+    #[test]
+    fn interact_end_0x007472e0_ends_the_manual_placement_with_a_snap() {
+        use crate::movement::MANUAL_PLACEMENT;
+        for status in END_STATUSES {
+            let (mut w, area) = crate::test_support::world();
+            let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+            let p = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+            w.get_mut(c).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+            w.command_ended(c, &interact_command(p), status, false);
+            assert!(
+                !w.get(c).unwrap().state.contains_key(MANUAL_PLACEMENT),
+                "status {status}"
+            );
+            assert_eq!(w.placement_snaps, [c], "status {status}");
+
+            let (mut w, area) = crate::test_support::world();
+            let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+            let p = crate::test_support::creature(&mut w, area, 1, Vec3::X);
+            w.command_ended(c, &interact_command(p), status, false);
+            assert!(w.placement_snaps.is_empty(), "status {status}");
+        }
+    }
+
+    /// 0x00747303: an object that is no creature (slot +0x10 null) keeps its interaction count and manual placement; the
+    /// shared end (`EndShared` 0x00746900 at 0x0074731F) still sends its COMMAND_COMPLETE.
+    #[test]
+    fn interact_end_0x007472e0_leaves_a_non_creature_but_still_ends_shared() {
+        use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
+        let (mut w, area) = crate::test_support::world();
+        let o = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = crate::test_support::creature(&mut w, area, 0, Vec3::X);
+        w.get_mut(o).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+        w.command_ended(o, &interact_command(p), crate::FAILED, true);
+        let s = &w.get(o).unwrap().state;
+        assert!(!s.contains_key(INTERACTION_COUNT));
+        assert_eq!(s.get(MANUAL_PLACEMENT), Some(&1));
+        assert!(w.placement_snaps.is_empty());
+        assert!(w.has_queued(crate::commands::COMMAND_COMPLETE));
     }
 }
 

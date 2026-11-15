@@ -375,7 +375,8 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
 }
 
 /// An interact command (type 37) under way ([`Carrying::interact`]): ended by the scripts' clearing it, or by a failure of its
-/// walk, the end handler (0x007472E0) still runs (the controller on, the creature on the ground); its animation is the host's
+/// walk, the end handler (0x007472E0) still runs (the controller on at the command's end, [`interact::interact_end`]; the
+/// creature on the ground); its animation is the host's
 /// to step; its walk or turn done, the next step. None where the step goes on.
 fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option<Outcome> {
     let object = cx.object;
@@ -389,7 +390,8 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
             .is_some_and(|c| c.kind == INTERACT && c.id == command);
     if !ours {
         host.parts().0.interact = None;
-        interact::set_controller(cx.f.world, object, true);
+        // The end handler's controller (0x007472E0) was the command's end's ([`interact::interact_end`]); its snap, of a creature
+        // whose sub-action 53 had begun, is the host's.
         if playing {
             host.end_manual_placement();
         }

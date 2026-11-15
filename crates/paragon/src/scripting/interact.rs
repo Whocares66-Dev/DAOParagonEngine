@@ -180,17 +180,11 @@ pub(super) fn tick(
     false
 }
 
-/// The end handler (0x007472E0), for every ending: the controller back on and the creature snapped to the ground
-/// (`EndManualPlacement`, which does so only if manual placement was set: the animation had begun).
-pub(super) fn finish(
-    world: &mut ScriptWorld,
-    object: u32,
-    at: &mut Transform,
-    ground: Option<&crate::movement::ground::Ground>,
-    began: bool,
-) {
-    interact::set_controller(&mut world.0, object, true);
-    if began && let Some(g) = ground {
+/// The end handler's snap (0x007472E0's `EndManualPlacement` 0x006BA870) as the animation ends: the creature, whose sub-action
+/// 53 had begun, put on the ground. Its controller is counted in again by the command's end in core
+/// (`paragon_core::interact::interact_end`).
+pub(super) fn finish(at: &mut Transform, ground: Option<&crate::movement::ground::Ground>) {
+    if let Some(g) = ground {
         at.translation.z = g.height(at.translation.to_array());
     }
 }

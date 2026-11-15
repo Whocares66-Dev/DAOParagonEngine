@@ -495,7 +495,7 @@ pub(crate) fn carry_out(
                     &mut trace_lines,
                     &mut motions,
                 ) {
-                    interact::finish(&mut world, object, &mut at, ground.as_deref(), true);
+                    interact::finish(&mut at, ground.as_deref());
                 }
             }
         }

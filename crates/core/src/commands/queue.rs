@@ -734,6 +734,11 @@ impl World {
         if done.kind == crate::commands::FLY {
             crate::movement::enable_controller_collision(self, object);
         }
+        // InteractEnd's (0x007472E0), whatever the status: a creature's controller counted in again and its manual placement
+        // ended ([`crate::interact::interact_end`]).
+        if done.kind == crate::commands::INTERACT {
+            crate::commands::interact::interact_end(self, object);
+        }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
         // (`crate::effects::death::death_command_ended`).
         if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
