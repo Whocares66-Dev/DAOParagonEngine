@@ -388,8 +388,9 @@ mod tests {
     use crate::combat::tests::call;
     use crate::math::Vec3;
     use crate::vm::commands::{
-        GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
-        GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES, RESET_REACTION, SET_NUM_TACTICS, SET_REACTION_OVERRIDE,
+        ADD_TACTIC_PRESET_ID, GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG,
+        GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES,
+        RESET_REACTION, SET_NUM_TACTICS, SET_REACTION_OVERRIDE, SET_TACTIC_PRESET_ID,
     };
     use crate::vm::value::{OBJECT_INVALID, Value};
     use crate::world::{ObjectType, World};
@@ -1075,6 +1076,116 @@ mod tests {
         w.get_mut(c).unwrap().creature.perceived = list.clone();
         assert_eq!(perceives_hostiles(&mut w, c), [I(1)]);
         assert_eq!(w.get(c).unwrap().creature.perceived, list);
+    }
+
+    /// A follower whose tactics have the preset fields given, the rest as a save of none leaves them.
+    fn with_preset(w: &mut World, preset_type: u8, dirty: bool, preset_index: u8, presets: &[i32]) -> u32 {
+        let c = follower(w);
+        assert!(restore_tactics(
+            w,
+            c,
+            TacticsData {
+                enabled: true,
+                dirty,
+                preset_type,
+                preset_index,
+                presets: presets.to_vec(),
+                ..TacticsData::default()
+            }
+        ));
+        c
+    }
+
+    fn preset_id(w: &mut World, o: u32) -> Vec<Value> {
+        call(w, o, GET_TACTIC_PRESET_ID, &[O(o)])
+    }
+
+    /// ForScript_GetTacticPresetID (0x007ADB13-0x007ADB28): PresetType 2, not dirty, answers PresetIdList[PresetIndex].
+    #[test]
+    fn get_tactic_preset_id_0x00651650_answers_the_list_entry_at_the_index() {
+        let mut w = World::default();
+        let c = with_preset(&mut w, 2, false, 1, &[3, 9, 12]);
+        assert_eq!(preset_id(&mut w, c), [I(9)]);
+        let c = with_preset(&mut w, 2, false, 0, &[3, 9, 12]);
+        assert_eq!(preset_id(&mut w, c), [I(3)]);
+    }
+
+    /// The one SetTacticPresetID made the creature's own is the one answered.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_answers_what_set_tactic_preset_id_chose() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert_eq!(preset_id(&mut w, c), [I(0)], "a new object's PresetType is 1");
+        for p in [4, 7, 11] {
+            call(&mut w, c, ADD_TACTIC_PRESET_ID, &[O(c), I(p)]);
+        }
+        call(&mut w, c, SET_TACTIC_PRESET_ID, &[O(c), I(7)]);
+        assert_eq!(preset_id(&mut w, c), [I(7)]);
+        call(&mut w, c, SET_TACTIC_PRESET_ID, &[O(c), I(11)]);
+        assert_eq!(preset_id(&mut w, c), [I(11)]);
+    }
+
+    /// PresetType other than 2 (0x007ADAC1 CMP EAX,2 / JNZ): 0, the index and list as they may be.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_is_0_unless_the_type_is_predefined() {
+        let mut w = World::default();
+        for preset_type in [0, 1, 3] {
+            let c = with_preset(&mut w, preset_type, false, 0, &[5, 6]);
+            assert_eq!(preset_id(&mut w, c), [I(0)], "type {preset_type}");
+        }
+    }
+
+    /// Dirty (+0xE4) set: 0 even with PresetType 2 (0x007ADAD1 TEST AL,AL / JNZ).
+    #[test]
+    fn get_tactic_preset_id_0x00651650_is_0_while_dirty() {
+        let mut w = World::default();
+        let c = with_preset(&mut w, 2, true, 0, &[5, 6]);
+        assert_eq!(preset_id(&mut w, c), [I(0)]);
+    }
+
+    /// PresetIndex at or past the list's length (0x007ADB0F CMP / JGE): 0, an empty list too.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_is_0_for_an_index_past_the_list() {
+        let mut w = World::default();
+        let c = with_preset(&mut w, 2, false, 2, &[5, 6]);
+        assert_eq!(preset_id(&mut w, c), [I(0)]);
+        let c = with_preset(&mut w, 2, false, 0, &[]);
+        assert_eq!(preset_id(&mut w, c), [I(0)]);
+    }
+
+    /// A creature outside the pool has no tactics object (PartyTactics::Of 0x007AD0D0 null; 0x00651681 JZ): 0, whatever
+    /// its fields hold.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_is_0_outside_the_pool() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let data = &mut w.get_mut(c).unwrap().creature;
+        data.tactic_preset_type = 2;
+        data.tactic_dirty = false;
+        data.tactic_preset_index = 0;
+        data.tactic_presets = vec![5];
+        assert_eq!(preset_id(&mut w, c), [I(0)]);
+    }
+
+    /// Not a creature (GetCreatureById 0x005D58C0 null inside PartyTactics::Of), or no object: 0.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_is_0_for_no_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        assert_eq!(preset_id(&mut w, p), [I(0)]);
+        let c = follower(&mut w);
+        assert_eq!(call(&mut w, c, GET_TACTIC_PRESET_ID, &[O(OBJECT_INVALID)]), [I(0)]);
+    }
+
+    /// One object popped, one integer pushed (0x0065165F, 0x00651693): the stack holds the answer alone.
+    #[test]
+    fn get_tactic_preset_id_0x00651650_pops_one_object_and_pushes_one_int() {
+        let mut w = World::default();
+        let c = with_preset(&mut w, 2, false, 0, &[8]);
+        let stack = preset_id(&mut w, c);
+        assert_eq!(stack.len(), 1);
+        assert!(matches!(stack[0], I(8)));
     }
 }
 
