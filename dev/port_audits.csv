@@ -1157,6 +1157,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066AC60,ScriptCommand::ISPARTYAIENABLED,changed,False,,b8-1115-032857-33612,0.61,1.6
 0x0066ACC0,ScriptCommand::ISTACTICENABLED,changed,False,,b11-1115-095327-49640,0.71,2.2
 0x0066AD80,ScriptCommand::GETTACTICTARGETTYPE,changed,False,,b11-1115-095327-49640,0.47,1.0
+0x0066AE10,ScriptCommand::GETTACTICTARGETOBJECT,changed,False,,b9-1115-104823-49640,0.64,1.8
+0x0066AEA0,ScriptCommand::GETTACTICCONDITION,changed,False,,b9-1115-104823-49640,0.46,1.2
+0x0066AF30,ScriptCommand::GETTACTICCONDITIONOBJECT,changed,False,,b9-1115-104823-49640,0.54,1.5
+0x0066AFC0,ScriptCommand::GETTACTICCOMMAND,changed,False,,b9-1115-104823-49640,0.4,0.9
+0x0066B050,ScriptCommand::GETTACTICCOMMANDPARAM,changed,False,,b9-1115-104823-49640,0.5,1.0
 0x0066B0E0,ScriptCommand::STARTCHARGEN,changed,True,,b2-1114-224611-44076,5.2,10.7
 0x0066B690,ScriptCommand::SETQUICKSLOT,changed,True,,b11-1115-023930-46700,2.08,3.9
 0x0066B800,ScriptCommand::GETQUICKSLOT,changed,True,,b6-1115-001317-44076,3.13,2.7
@@ -1768,6 +1773,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006C4430,CameraRig::AddBehaviour,changed,False,True,b3-1112-180823-48028,1.33,3.3
 0x006C4A00,CameraRig::StartLookAt,changed,False,True,b3-1112-180823-48028,0.91,2.3
 0x006C4C60,CameraRig::Update,changed,True,,b8-1115-084108-49640,2.39,4.6
+0x006C51E0,GameModeLoading::IsFinished,changed,False,,b12-1115-102409-49640,0.17,1.1
 0x006C8720,GameModeLoading::RemovePartyFromArea,changed,True,,b5-1115-040701-33612,1.35,4.2
 0x006CBA90,SaveLoadProxy::SetFlag_0x170,changed,True,True,b5-1112-163542-48472,1.5,6.8
 0x006CC090,HeroInfo::ReadMetaName,changed,True,False,b6-1112-213836-10424,3.44,8.6
@@ -1828,6 +1834,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006F6130,Journal::AddPlotDestination,same,False,,by-hand-1114,0.0,0.0
 0x006F6350,Journal::Journal,changed,True,,b7-1114-162159-32464,3.55,5.7
 0x006F7290,Journal::ReadFromSave,changed,True,,b7-1114-162159-32464,4.21,5.9
+0x006FA700,CSAreaList::UpdateStep,changed,True,,b12-1115-102409-49640,1.46,3.2
 0x006FABB0,CSAreaList::LoadAreas,changed,True,,b2-1114-215159-44076,7.1,12.4
 0x006FC480,ArmyControl::HandleMessage_UsePlotActionMessage,changed,True,,b11-1115-035103-33612,1.4,4.3
 0x006FC7B0,ArmyControl::UpdateCooldowns,changed,True,,b11-1115-004414-44076,3.95,8.7
@@ -1840,6 +1847,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FDCF0,ArmyControl::ReadFromSave,changed,True,,b8-1115-013117-44076,2.04,4.3
 0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
 0x00701240,WorldMap::HandleMessage_WorldMapSwapMapsMessage,changed,False,,b11-1114-213817-44076,0.16,0.8
+0x00702BC0,ScriptVariableTable::WriteValueField,changed,False,,b12-1115-102409-49640,0.64,1.6
 0x00702D50,ScriptVariableTable::FindVariable,same,False,,by-hand-1114,0.0,0.0
 0x00702E90,ScriptBackend::ForScript_GetLocalInt,changed,False,,b2-1114-213157-44076,0.43,1.2
 0x00702EF0,ScriptBackend::ForScript_GetLocalString,changed,False,,b8-1115-054702-49640,1.89,3.0
@@ -2242,6 +2250,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007532E0,ItemTemplate::ReadDisplay,changed,True,,b8-1114-212920-44076,2.56,5.0
 0x007536C0,CCItem::SetPropertyVfxId,same,False,,by-hand-1114,0.0,0.0
 0x00753710,CCItem::ReadEntryFields,same,False,True,b3-1112-215101-10424,0.99,2.2
+0x00753B10,CCItem::EventHandler,changed,False,,b12-1115-102409-49640,1.93,2.9
 0x00753BE0,CCItem::ClearPropertyEffectIds,changed,False,,b10-1114-214020-44076,0.47,1.4
 0x00753C60,CCItem::IsStackable,same,False,,by-hand-1114,0.0,0.0
 0x00753C90,CCItem::GetMaterialTypeMaterial,same,False,,by-hand-1114,0.0,0.0
@@ -2417,6 +2426,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0079AAA0,CCTriggerAudioMusicVolume::LoadFromStruct,changed,False,False,b1-1113-021728-40724,1.59,2.8
 0x0079AB40,CCTriggerAudioVolume::LoadFromStruct,changed,True,False,b3-1113-110008-18144,2.57,6.6
 0x0079AF30,Stub::ReturnThis,changed,False,True,b4-1112-182241-48028,0.54,1.9
+0x0079B6B0,CCTrigger::SetLocation,changed,True,,b12-1115-102409-49640,2.49,5.5
 0x0079BDF0,CAIEvent::GetSaveStructType,changed,False,,b3-1114-144947-32464,1.13,1.7
 0x0079BF10,CAIEvent::WriteToSave,changed,False,,b10-1114-154628-32464,0.79,1.9
 0x0079BF60,CAIEvent::ReadBaseFromSave,changed,False,,b7-1114-164754-32464,0.44,1.4

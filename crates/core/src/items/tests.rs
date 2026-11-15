@@ -10906,8 +10906,10 @@ fn event_handler_0x00753b10_destroy_of_an_item_not_destroyable_leaves_it_held() 
     w.take_due_events_for_test();
     crate::world::destroy::queue(&mut w, item, 0.0);
     w.destroy_due();
-    assert!(w.get(c).unwrap().inventory.contains(&item), "still held");
-    assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, c);
+    // The hero's backpack is the party's pack (`World::pack_of`), its holder.
+    let holder = w.pack_of(c);
+    assert!(w.get(holder).unwrap().inventory.contains(&item), "still held");
+    assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().owner, holder);
     let removed = w
         .take_due_for_test()
         .into_iter()
