@@ -147,6 +147,24 @@ pub fn resolves(id: i32, string: impl Fn(u32) -> Option<String>) -> bool {
 /// GUIPopupLayer token), as the movie's buttons send it.
 pub const SCRIPT_DIALOG_RESULT: &str = "GUIPopupLayer.ScriptDialogResult";
 
+/// A script box's button columns in its popups.gda row, in order: Button1 to Button4 (their hashes 0x335F4422,
+/// 0x187217E1, 0x016926A0 and 0x4E28B067 pushed at 0x00663946, 0x00663972, 0x0066399D and 0x006639C8).
+pub const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "Button4"];
+
+/// The buttons of a script's box, as `ScriptCommand::SHOWPOPUP` (0x00663810) fills its `PopupData`: each label is
+/// `label` of its column of the row ([`BUTTON_COLUMNS`], the table's slot +0x28 at 0x00663952..0x006639D0), and button
+/// `i` (1 to 4) sends `GUIPopupLayer.ScriptDialogResult <row> <i> <owner>` (the format at 0xB07FD8, its arguments pushed
+/// at 0x00663A0B..0x00663A10), the owner's id written by `%d`, so OBJECT_INVALID is -1.
+pub fn show_popup_buttons(
+    kind: i32,
+    owner: u32,
+    label: impl Fn(&str) -> String,
+) -> ([String; BUTTONS], [String; BUTTONS]) {
+    let labels = BUTTON_COLUMNS.map(label);
+    let callbacks = std::array::from_fn(|i| format!("{SCRIPT_DIALOG_RESULT} {kind} {} {}", i + 1, owner as i32));
+    (labels, callbacks)
+}
+
 /// A ScriptDialogResult text's numbers (row, button, owner); none for any other text, which is not the layer's.
 pub fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
     let args = message.strip_prefix(SCRIPT_DIALOG_RESULT)?;
@@ -596,6 +614,29 @@ mod tests {
         );
         let plain = crate::failed_popup();
         assert_eq!(plain.text("100% %ls"), "100% %ls");
+    }
+
+    /// 0x00663938..0x006639E0: the four labels are the row's Button1 to Button4 cells, in that order.
+    #[test]
+    fn show_popup_0x00663810_labels_are_the_rows_four_button_columns() {
+        let (labels, _) = show_popup_buttons(2, 5, |column| format!("<{column}>"));
+        assert_eq!(labels, BUTTON_COLUMNS.map(|c| format!("<{c}>")));
+        assert_eq!(BUTTON_COLUMNS, ["Button1", "Button2", "Button3", "Button4"]);
+    }
+
+    /// 0x00663A03..0x00663A37: button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>`, the owner by `%d`, so
+    /// OBJECT_INVALID is -1; the layer's handler reads the row, the button and the owner back from it.
+    #[test]
+    fn show_popup_0x00663810_each_button_sends_row_number_and_owner() {
+        let (_, callbacks) = show_popup_buttons(3, 42, |_| String::new());
+        assert_eq!(
+            callbacks,
+            [1, 2, 3, 4].map(|i| format!("{SCRIPT_DIALOG_RESULT} 3 {i} 42"))
+        );
+        let (_, callbacks) = show_popup_buttons(1, crate::OBJECT_INVALID, |_| String::new());
+        assert_eq!(callbacks[1], format!("{SCRIPT_DIALOG_RESULT} 1 2 -1"));
+        let n = script_dialog_result(&callbacks[1]).unwrap();
+        assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
     }
 
     /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer (0)

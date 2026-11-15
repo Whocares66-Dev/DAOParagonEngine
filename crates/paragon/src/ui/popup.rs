@@ -46,12 +46,9 @@ use crate::ui::gui::SharedTree;
 use crate::world::level::Install;
 use bevy::prelude::*;
 use paragon_core::panels::popup::{
-    BUTTONS, OWNER_ARG, PopupData, SCRIPT_DIALOG_RESULT, gui_dialog_result, handle_message_gui_dialog_result_message,
-    resolves, script_dialog_result, set_popup_data,
+    OWNER_ARG, PopupData, gui_dialog_result, handle_message_gui_dialog_result_message, resolves, script_dialog_result,
+    set_popup_data, show_popup_buttons,
 };
-
-/// A box's button columns in its popups row, in order.
-const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "Button4"];
 
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
@@ -95,11 +92,6 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
     // A script's box has the row's four labels, each column's, and a callback for each, numbered by its column (1 to 4);
     // the layer counts the labels up to the first without text (0x00709280). A box the engine builds itself (`PopupData`)
     // has its one button's label and callback set (LoadGameFromSlot 0x005DA500).
-    let owner = if p.owner == paragon_core::OBJECT_INVALID {
-        -1
-    } else {
-        i64::from(p.owner)
-    };
     let mut data = PopupData {
         // A box the engine words itself has its string's `%ls` filled (`LoadModule`'s missing module, 0x005DA3CF).
         message: p.text(&text(p.message)),
@@ -117,17 +109,16 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
             data.callbacks[0] = n.callback.clone();
         }
         None => {
-            for (i, column) in BUTTON_COLUMNS.iter().enumerate() {
-                data.labels[i] = install
+            (data.labels, data.callbacks) = show_popup_buttons(p.kind, p.owner, |column| {
+                install
                     .0
                     .worksheet_cell(POPUPS, p.kind, column)
                     .ok()
                     .and_then(|c| c.number())
                     .filter(|n| *n > 0.0)
                     .map(|label| text(label as i32))
-                    .unwrap_or_default();
-                data.callbacks[i] = format!("{SCRIPT_DIALOG_RESULT} {} {} {owner}", p.kind, i + 1);
-            }
+                    .unwrap_or_default()
+            });
         }
     }
     let w = &mut t.written;

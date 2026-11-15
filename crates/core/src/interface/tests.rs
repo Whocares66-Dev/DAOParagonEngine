@@ -6813,3 +6813,93 @@ fn set_game_mode_0x006414a0_stack_requests_are_taken_first_in_first_out() {
     let order: Vec<_> = w.interface.mode_requests.iter().map(|r| r.mode).collect();
     assert_eq!(order, [GameMode::Movie, GameMode::Pregame]);
 }
+
+/// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last):
+/// the run's stack, or the error the command failed with.
+fn show_popup(world: &mut World, cells: [Op; 5]) -> Result<Vec<Value>, String> {
+    let [message, kind, owner, input, default_input] = cells;
+    run_status(
+        world,
+        vec![
+            default_input,
+            input,
+            owner,
+            kind,
+            message,
+            Op::Action {
+                command: SHOW_POPUP,
+                args: 5,
+            },
+        ],
+    )
+}
+
+/// An object cell.
+fn object(o: u32) -> Op {
+    Op::Const(Value::Object(o))
+}
+
+/// 0x00663856, 0x00663874, 0x00663888, 0x006638AE, 0x006638CB: the message, the type (its popups row), the owner, the
+/// input flag and the default input popped in that order, the box carrying each.
+#[test]
+fn showpopup_0x00663810_pops_message_type_owner_flag_and_default_in_order() {
+    let mut world = World::default();
+    let owner = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+    show_popup(&mut world, [int(7), int(2), object(owner), int(1), int(9)]).unwrap();
+    assert_eq!(
+        world.interface.popups,
+        [Popup {
+            message: 7,
+            kind: 2,
+            owner,
+            input: true,
+            default_input: 9,
+            notice: None,
+            argument: None,
+        }]
+    );
+}
+
+/// 0x006638D4: a type of 0 jumps to the return of 0: no box, and the command succeeds with nothing pushed.
+#[test]
+fn showpopup_0x00663810_type_0_shows_nothing() {
+    let mut world = World::default();
+    let stack = show_popup(&mut world, [int(7), int(0), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
+    assert!(stack.is_empty(), "{stack:?}");
+    assert!(world.interface.popups.is_empty());
+}
+
+/// 0x00663A5F: any type but 0, a negative one too, gives the popup layer one box per call.
+#[test]
+fn showpopup_0x00663810_a_nonzero_type_queues_one_box() {
+    for kind in [1, 3, -1] {
+        let mut world = World::default();
+        show_popup(&mut world, [int(7), int(kind), object(OBJECT_INVALID), int(0), int(0)]).unwrap();
+        assert_eq!(world.interface.popups.len(), 1, "type {kind}");
+        assert_eq!(world.interface.popups[0].kind, kind);
+    }
+}
+
+/// 0x00663919..0x00663924: the input flag is `SETNZ`, so any non-zero int turns the field on.
+#[test]
+fn showpopup_0x00663810_the_input_flag_is_any_nonzero() {
+    for (flag, on) in [(1, true), (5, true), (-1, true), (0, false)] {
+        let mut world = World::default();
+        show_popup(&mut world, [int(7), int(1), object(OBJECT_INVALID), int(flag), int(0)]).unwrap();
+        assert_eq!(world.interface.popups[0].input, on, "flag {flag}");
+    }
+}
+
+/// The jumps to 0x0066385F (-639): a cell of the wrong kind in any of the five places fails the command, and no box is
+/// shown.
+#[test]
+fn showpopup_0x00663810_a_cell_of_the_wrong_kind_fails_and_shows_nothing() {
+    for wrong in 0..5 {
+        let mut world = World::default();
+        let mut cells = [int(7), int(1), object(OBJECT_INVALID), int(0), int(0)];
+        cells[wrong] = s("x");
+        let result = show_popup(&mut world, cells);
+        assert!(result.is_err(), "argument {wrong}");
+        assert!(world.interface.popups.is_empty(), "argument {wrong}");
+    }
+}
