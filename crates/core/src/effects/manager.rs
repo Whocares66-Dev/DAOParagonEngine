@@ -393,6 +393,39 @@ mod tests {
         assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
     }
 
+    /// `EffectMatcher::TypeIs` (0x00651810): `CMP EDX, [ESP + 0x8]` / `SETZ AL` on +0x24 (0x00651819..0x0065181D) accepts an
+    /// effect of the type asked.
+    #[test]
+    fn type_is_accepts_the_type_asked() {
+        let filter = EffectFilter::default().require(Test::Type(TYPE_MOVEMENT_RATE));
+        assert!(filter.matches_all(&effect(1, TYPE_MOVEMENT_RATE, false, 1.0)));
+    }
+
+    /// The compare is of the whole word: any other type, its neighbours included, is refused.
+    #[test]
+    fn type_is_refuses_every_other_type() {
+        let filter = EffectFilter::default().require(Test::Type(TYPE_MOVEMENT_RATE));
+        for other in [
+            TYPE_MOVEMENT_RATE - 1,
+            TYPE_ALPHA,
+            TYPE_MOVEMENT_RATE_DEBUFF,
+            TYPE_CAMERA_SHAKE,
+            0,
+            -1,
+            1004,
+        ] {
+            assert!(!filter.matches_all(&effect(1, other, false, 1.0)), "type {other}");
+        }
+    }
+
+    /// Excluded (expected byte 1), the matcher lets through every type but the one asked.
+    #[test]
+    fn type_is_excluded_rejects_only_the_type_asked() {
+        let filter = EffectFilter::default().exclude(Test::Type(TYPE_ALPHA));
+        assert!(!filter.matches_all(&effect(1, TYPE_ALPHA, false, 1.0)));
+        assert!(filter.matches_all(&effect(1, TYPE_MOVEMENT_RATE, false, 1.0)));
+    }
+
     /// Fixture: an effect of duration type `duration`.
     fn lasting(duration: i32) -> EffectData {
         EffectData {
