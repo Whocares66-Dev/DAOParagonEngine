@@ -8123,6 +8123,95 @@ fn can_use_conditioned_ability_0x0071c310_dual_needs_a_melee_weapon_in_each_hand
     }
 }
 
+/// CanUseConditionedAbility (819) run as a script calls it, with `data` as the game's tables: the whole stack left.
+fn call_can_use(w: &mut World, data: &dyn crate::world::game::Data, args: &[Value]) -> Vec<Value> {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: CAN_USE_CONDITIONED_ABILITY,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+/// Fixture: [`CondRows`], except that only row 50 has Conditions, the ranged bit; every other row none.
+struct OneConditionedRow;
+
+impl crate::world::game::Data for OneConditionedRow {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, s: &str) -> Option<i32> {
+        match (table, column) {
+            (1, "Conditions") => Some(if row == 50 { 0x4 } else { 0 }),
+            _ => CondRows.m2da_int(table, column, row, s),
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// The handler pops the object, then the ability (handed first to 0x0071C310, 0x0066C266), then the asked mask (second,
+/// 0x0066C265): ability 50 asked everything is refused without a bow; the two swapped name row -1, with no Conditions.
+#[test]
+fn can_use_conditioned_ability_0x0066c1f0_pops_the_ability_then_the_mask() {
+    let (mut w, c) = cond_creature(Some(COND_SWORD), None, 1);
+    assert_eq!(call_can_use(&mut w, &OneConditionedRow, &[O(c), I(50), I(-1)]), [I(0)]);
+    assert_eq!(call_can_use(&mut w, &OneConditionedRow, &[O(c), I(-1), I(50)]), [I(1)]);
+}
+
+/// Anything not a creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066C24E) answers 0 untested, even for an ability
+/// whose conditions a creature would pass.
+#[test]
+fn can_use_conditioned_ability_0x0066c1f0_answers_0_for_anything_not_a_creature() {
+    let (mut w, c) = cond_creature(Some(COND_BOW), None, 1);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0), I(0)]), [I(1)]);
+    let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(p), I(0), I(0)]), [I(0)]);
+    assert_eq!(
+        call_can_use(&mut w, &CondRows, &[O(OBJECT_INVALID), I(0), I(0)]),
+        [I(0)]
+    );
+}
+
+/// A creature asked no bit its ability's Conditions have passes (0x0071C310 on an empty mask): 1.
+#[test]
+fn can_use_conditioned_ability_0x0066c1f0_passes_when_no_asked_condition_is_the_abilitys() {
+    let (mut w, c) = cond_creature(None, None, 1);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0x4), I(0x1)]), [I(1)]);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0x4), I(0)]), [I(1)]);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0), I(-1)]), [I(1)]);
+}
+
+/// A failed asked condition answers 0: ranged asked without a bow; the same creature asked a mask without that bit, 1.
+#[test]
+fn can_use_conditioned_ability_0x0066c1f0_refuses_a_failed_asked_condition() {
+    let (mut w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0x4 | 0x2), I(-1)]), [I(0)]);
+    assert_eq!(call_can_use(&mut w, &CondRows, &[O(c), I(0x4 | 0x2), I(0x2)]), [I(1)]);
+}
+
+/// The answer is the backend's `== 1` (0x0066C26E..0x0066C275) pushed as one int, 1 or 0, and nothing else.
+#[test]
+fn can_use_conditioned_ability_0x0066c1f0_pushes_one_int_1_or_0() {
+    let (mut w, c) = cond_creature(Some(COND_BOW), None, 1);
+    assert_eq!(
+        call_can_use(&mut w, &CondRows, &[O(c), I(0x4), I(-1)]),
+        vec![Value::Int(1)]
+    );
+    let (mut w, c) = cond_creature(None, None, 1);
+    assert_eq!(
+        call_can_use(&mut w, &CondRows, &[O(c), I(0x4), I(-1)]),
+        vec![Value::Int(0)]
+    );
+}
+
 /// Two-handed (0x80) needs a two-handed melee main hand (`IsTwoHanded` 0x00A664C0): then the weapons pass whatever failed
 /// before (0x0071C47A), its reason left written; else it fails at once with 378484, over an earlier test's reason.
 #[test]
