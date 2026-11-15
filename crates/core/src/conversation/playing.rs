@@ -596,6 +596,56 @@ mod tests {
         playing
     }
 
+    /// `GameModeDialog::ResetConversationState` (0x0068F420) writes 0.0 to the line timer (+0x2C4, the `FSTP` at
+    /// 0x0068F429): a conversation the mode takes starts with its timer at 0, not below it, so no reply is on offer until a
+    /// line is shown, whatever the last conversation's timer was.
+    #[test]
+    fn reset_conversation_state_0x0068f420_starts_the_line_timer_at_zero() {
+        let mut last = playing_of(9, 1);
+        last.replies = vec![3];
+        last.timer.offer();
+        assert!(last.timer.offered());
+        drop(last);
+        let mut next = playing_of(9, 1);
+        assert_eq!(next.timer, LineTimer::default());
+        assert!(!next.timer.offered());
+        next.replies = vec![3];
+        assert!(!next.offering(false), "nothing offered before a line is shown");
+    }
+
+    /// Ends `owner`'s conversation `playing`, begun, through its destructor's leave (`Playing::close`); the effects asked for.
+    fn close_begun(world: &mut World, owner: u32, playing: &mut Playing) -> Vec<(u32, crate::world::HolderEffects)> {
+        playing.begun = true;
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        playing.close(&mut run, &C::default());
+        std::mem::take(&mut run.world.effects_requests)
+    }
+
+    /// `ResetConversationState` (0x0068F420) puts -1 in the mode's owner (+0x170, 0x0068F43E): a conversation gone ambient,
+    /// whose `EndConversation` (0x0068F640) ran the reset, leaves `AbortConversation` (0x0068F470) no owner at its teardown,
+    /// so no effects are resumed; one not ambient still has its owner there, whose effects are resumed.
+    #[test]
+    fn reset_conversation_state_0x0068f420_leaves_an_ambient_conversations_abort_no_owner() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let mut ambient = playing_of(owner, crate::OBJECT_INVALID);
+        ambient.ambient = true;
+        assert!(close_begun(&mut world, owner, &mut ambient).is_empty());
+        let mut dialogue = playing_of(owner, crate::OBJECT_INVALID);
+        assert_eq!(
+            close_begun(&mut world, owner, &mut dialogue),
+            [(owner, crate::world::HolderEffects::Resume)]
+        );
+    }
+
     /// PlayLine (0x007F1EF0) and HasParticipant (0x007F0930): every line's speaker joins the participants and is frozen while
     /// it stays listed, a third party (a companion interjecting) as much as the owner; a line spoken clears its speaker's
     /// barks (0x007F20DD); the first line shown begins dialogue mode once (BeginOnce 0x007EED30) and opens the journal's
