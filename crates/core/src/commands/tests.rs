@@ -4412,6 +4412,147 @@ fn get_command_object_0x0066ef20_pops_the_command_then_the_index_and_changes_not
     assert_eq!(command(&w, &v).objects, [5, 9]);
 }
 
+/// Keeps an attack holding `objects` (and an int and a float, to see they are kept) and answers its script value.
+fn object_command(w: &mut World, objects: &[u32]) -> Value {
+    let data = CommandData {
+        kind: ATTACK,
+        id: 3,
+        ints: vec![4],
+        floats: vec![2.5],
+        objects: objects.to_vec(),
+        ..CommandData::default()
+    };
+    let id = w.keep(EngineData::Command(data));
+    Value::Engine(Engine { kind: COMMAND, id })
+}
+
+/// `ScriptCommand::SETCOMMANDOBJECT` (0x0066EFC0): the command is popped first (0x0066EFEB), then the object
+/// (0x0066F00B), then the index (0x0066F01F); one command is pushed (0x0066F04F).
+#[test]
+fn set_command_object_0x0066efc0_pops_command_object_index_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5, 9]);
+    let out = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(7), I(1)]);
+    assert_eq!(out.len(), 1);
+    assert!(matches!(out[0], Value::Engine(Engine { kind: COMMAND, .. })));
+    assert_eq!(command(&w, &out[0]).objects, [5, 7]);
+}
+
+/// `CDataArrays::SetObject` (0x00A5B950): an index inside the list replaces that id alone (no resize, `JC` at
+/// 0x00A5B9C9; the store at 0x00A5B9F8).
+#[test]
+fn set_command_object_0x0066efc0_an_index_inside_replaces_that_object() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5, 9]);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(7), I(0)]).remove(0);
+    assert_eq!(command(&w, &set).objects, [7, 9]);
+}
+
+/// `CDataArrays::SetObject` (0x00A5B950): an index past the end grows the list to index + 1 (`resize` at 0x00A5B9CF),
+/// the gap value-initialised to the id 0, not OBJECT_INVALID, as GetCommandObject then reads it.
+#[test]
+fn set_command_object_0x0066efc0_past_the_end_grows_the_list_with_id_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5]);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(7), I(3)]).remove(0);
+    assert_eq!(command(&w, &set).objects, [5, 0, 0, 7]);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(1)]),
+        [O(0)]
+    );
+}
+
+/// `CDataArrays::SetObject` (0x00A5B950) given -1: unsigned it is past the end, `resize(0)` empties the list and the
+/// value goes to the static default (0x00A5B9EF): every object reads OBJECT_INVALID afterwards.
+#[test]
+fn set_command_object_0x0066efc0_index_minus_1_empties_the_objects() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5, 9]);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(7), I(-1)]).remove(0);
+    assert!(command(&w, &set).objects.is_empty());
+    for index in [0, 1] {
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                crate::vm::commands::GET_COMMAND_OBJECT,
+                &[set.clone(), I(index)]
+            ),
+            [O(OBJECT_INVALID)],
+            "{index}"
+        );
+    }
+}
+
+/// A jump to a location keeps its area as object 0 (`SetObject(0, ..)` at 0x0067012A): SetCommandObject with -1
+/// empties the list (0x00A5B9CF `resize(0)`), so the area is lost and object 0 reads OBJECT_INVALID.
+#[test]
+fn set_command_object_0x0066efc0_index_minus_1_loses_a_jumps_area() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = jump_to_location(&mut w, c, 7, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(12), I(-1)]).remove(0);
+    assert_eq!(command(&w, &set).location.map(|l| l.area), Some(OBJECT_INVALID));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// A null command (GetCurrentCommand of a creature with none under way) skips the set (`JZ` at 0x0066F02E) and is
+/// pushed as it is: type 0, no objects.
+#[test]
+fn set_command_object_0x0066efc0_a_null_command_is_returned_as_it_is() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let null = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[null, O(7), I(0)]).remove(0);
+    let back = command(&w, &set);
+    assert_eq!((back.kind, back.objects.len()), (0, 0));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(0)]),
+        [O(OBJECT_INVALID)]
+    );
+}
+
+/// The set is on the handler's copy, pushed and then released (`CommandPool::ReleaseCommand` 0x0066E3A0 at
+/// 0x0066F06B): the command the script passed keeps its objects.
+#[test]
+fn set_command_object_0x0066efc0_leaves_the_command_passed_unchanged() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5, 9]);
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_COMMAND_OBJECT,
+        &[v.clone(), O(7), I(0)],
+    );
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::SET_COMMAND_OBJECT,
+        &[v.clone(), O(7), I(-1)],
+    );
+    assert_eq!(command(&w, &v).objects, [5, 9]);
+}
+
+/// Only `CDataArrays::SetObject` is called (0x0066F03D): the returned command keeps its type, id and other data.
+#[test]
+fn set_command_object_0x0066efc0_keeps_everything_else() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = object_command(&mut w, &[5]);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(7), I(0)]).remove(0);
+    let back = command(&w, &set);
+    assert_eq!((back.kind, back.id), (ATTACK, 3));
+    assert_eq!((back.ints.as_slice(), back.floats.as_slice()), (&[4][..], &[2.5][..]));
+}
+
 /// Keeps command data holding `floats` and answers its script value.
 fn float_data(w: &mut World, floats: &[f32]) -> Value {
     let data = CommandData {

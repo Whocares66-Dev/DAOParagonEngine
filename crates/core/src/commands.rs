@@ -372,12 +372,25 @@ impl CommandData {
         }
     }
 
-    /// Sets its object `index`, the objects before it kept or OBJECT_INVALID; a jump to a location's object 0 is its
-    /// location's area ([`Self::object`]), which the jump then goes to.
+    /// Sets its object `index` (`CDataArrays::SetObject` 0x00A5B950): an index past the end grows the list to index + 1
+    /// (`resize` at 0x00A5B9CF), the gap the id 0 (`EVENT_OBJECT_FILL`, the same `vector<unsigned int>` resize), not
+    /// OBJECT_INVALID; a jump to a location's object 0 is its location's area ([`Self::object`]), which the jump then
+    /// goes to.
     pub fn set_object(&mut self, index: usize, value: u32) {
         match (self.kind, index, self.location.as_mut()) {
             (JUMP_TO_LOCATION, 0, Some(l)) => l.area = value,
-            _ => put(&mut self.objects, index, OBJECT_INVALID, value),
+            _ => put(&mut self.objects, index, crate::vm::functions::EVENT_OBJECT_FILL, value),
+        }
+    }
+
+    /// `CDataArrays::SetObject` (0x00A5B950) given the index -1: the unsigned compare (`JC` at 0x00A5B9C9) takes it as
+    /// past the end, `resize(index + 1)` (0x00A5B9CF) is `resize(0)`, and the value goes to the array's static default
+    /// (0x00C313C0, at 0x00A5B9EF), so every object is lost; a jump to a location loses its area with its object 0
+    /// ([`Self::object`]), which then reads OBJECT_INVALID.
+    pub fn clear_objects(&mut self) {
+        self.objects.clear();
+        if let (JUMP_TO_LOCATION, Some(l)) = (self.kind, self.location.as_mut()) {
+            l.area = OBJECT_INVALID;
         }
     }
 }
