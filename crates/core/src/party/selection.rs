@@ -524,7 +524,7 @@ mod tests {
         w.get_mut(p).unwrap().state.insert("ai_level", 0);
         assert!(set_selection_list(&mut w, &[b], true));
         assert_eq!(super::super::controlled(&w), b);
-        assert_eq!(super::super::held_ai_level(&w, p), 1);
+        assert_eq!(super::super::ai_level(&w, p), 1);
     }
 
     /// 0x0063583A-0x00635849 runs on every list that passed the lookup: one that adds nothing still runs the observer
