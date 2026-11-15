@@ -2569,6 +2569,91 @@ mod tests {
         assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
     }
 
+    /// An impact effect of id `id`, told apart by its one float `mark`.
+    fn kept_effect(id: i32, mark: f32) -> EffectData {
+        EffectData {
+            id,
+            kind: 1,
+            floats: vec![mark],
+            ..EffectData::default()
+        }
+    }
+
+    /// GetAttackImpactDamageEffect(attacker, id): the effect it hands the script.
+    fn impact_effect(world: &mut World, attacker: u32, id: i32) -> EffectData {
+        let stack = crate::combat::tests::call(
+            world,
+            attacker,
+            GET_ATTACK_IMPACT_DAMAGE_EFFECT,
+            &[Value::Object(attacker), Value::Int(id)],
+        );
+        let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
+            panic!("{stack:?}")
+        };
+        let Some(EngineData::Effect(e)) = world.engine(id) else {
+            panic!("no effect")
+        };
+        e.clone()
+    }
+
+    /// `CCCombatData::FindImpactEffect` (0x007C36E0): the kept effect whose own id (+0x20) is the one asked for is found
+    /// (0x007C3721, returned at 0x007C3743), and GetAttackImpactDamageEffect (0x007C3770) hands it over.
+    #[test]
+    fn find_impact_effect_0x007c36e0_finds_the_effect_of_the_id() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let e = kept_effect(7, 5.0);
+        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        assert_eq!(impact_effect(&mut world, attacker, 7), e);
+    }
+
+    /// `CCCombatData::FindImpactEffect` (0x007C36E0): with no kept effect of the id the search runs out (0x007C3701) and
+    /// finds none (0x007C375A), so the script gets an empty effect and the kept one stays.
+    #[test]
+    fn find_impact_effect_0x007c36e0_an_id_not_kept_finds_none() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let e = kept_effect(7, 5.0);
+        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        assert_eq!(impact_effect(&mut world, attacker, 8), EffectData::default());
+        assert_eq!(world.get(attacker).unwrap().creature.attack.effects, vec![(7, e)]);
+    }
+
+    /// `CCCombatData::FindImpactEffect` (0x007C36E0): with no kept effects at all (the array null or empty, 0x007C36F5 and
+    /// 0x007C3701) none is found.
+    #[test]
+    fn find_impact_effect_0x007c36e0_no_kept_effects_finds_none() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        world.get_mut(attacker).unwrap().creature.attack.effects.clear();
+        assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
+    }
+
+    /// `CCCombatData::FindImpactEffect` (0x007C36E0) walks up from index 0 (0x007C36EC, 0x007C3726) and stops at the first
+    /// match: of two kept effects of one id the earlier is found, and the later, left kept, answers the next ask.
+    #[test]
+    fn find_impact_effect_0x007c36e0_finds_the_earliest_of_one_id() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let (first, second) = (kept_effect(7, 1.0), kept_effect(7, 2.0));
+        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, first.clone()), (7, second.clone())];
+        assert_eq!(impact_effect(&mut world, attacker, 7), first);
+        assert_eq!(impact_effect(&mut world, attacker, 7), second);
+        assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
+    }
+
+    /// `CCCombatData::FindImpactEffect` (0x007C36E0) finds only the matching effect: the others around it stay kept and are
+    /// each found by their own id.
+    #[test]
+    fn find_impact_effect_0x007c36e0_leaves_the_others_kept() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let (a, b, c) = (kept_effect(3, 1.0), kept_effect(7, 2.0), kept_effect(9, 3.0));
+        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(3, a.clone()), (7, b.clone()), (9, c.clone())];
+        assert_eq!(impact_effect(&mut world, attacker, 7), b);
+        assert_eq!(
+            world.get(attacker).unwrap().creature.attack.effects,
+            vec![(3, a.clone()), (9, c.clone())]
+        );
+        assert_eq!(impact_effect(&mut world, attacker, 9), c);
+        assert_eq!(impact_effect(&mut world, attacker, 3), a);
+    }
+
     #[test]
     fn pending_fails_without_a_result_or_a_living_target() {
         let (mut world, mut scripts, attacker, target) = fight(0, 0);
