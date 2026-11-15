@@ -5501,6 +5501,56 @@ mod tests {
     }
 
     /// One metre ahead of [`screen_view`] at the pixel (`px`, `py`), y down.
+    /// `ObjectScreenPosition` (0x0076EBE0) gives `IsObjectOnScreen` margins of 0 (0x0076EBE8, 0x0076EBEA): the whole client
+    /// counts, a pixel at either edge inside it on the screen and one past it not, where any margin would drop the edge.
+    #[test]
+    fn object_screen_position_0x0076ebe0_counts_the_whole_client() {
+        let (view, frame) = screen_view();
+        for (px, py) in [(0.25, 200.0), (799.75, 200.0), (400.0, 0.25), (400.0, 399.75)] {
+            let p = screen_point(&view, px, py);
+            assert!(view.on_screen(&frame, p, NO_MARGIN), "({px}, {py})");
+            assert!(!view.on_screen(&frame, p, [1.0, 1.0]), "({px}, {py}) with a margin");
+        }
+        for (px, py) in [(800.25, 200.0), (400.0, 400.25)] {
+            assert!(
+                !view.on_screen(&frame, screen_point(&view, px, py), NO_MARGIN),
+                "({px}, {py})"
+            );
+        }
+    }
+
+    /// `ObjectScreenPosition` (0x0076EBE0) passes its caller's offset on, added to the object's place (0x007C4D59): a
+    /// member just past the screen's edge whose push toward the last focus (`PartyInView` 0x00770230) brings it on counts;
+    /// with no offset (`KeepInView`'s, 0x00770E66) the creature's own place is tested.
+    #[test]
+    fn object_screen_position_0x0076ebe0_tests_the_place_with_the_offset() {
+        let view = tactical_view(Vec3::new(1000.0, 1000.0, 0.0));
+        let trial = Vec2::ZERO;
+        let last = Vec2::new(0.0, -10.0);
+        let frame = view.camera(trial);
+        assert!(view.on_screen(&frame, Vec3::ZERO, NO_MARGIN));
+        let mut edge = 0.0;
+        while view.on_screen(&frame, Vec3::new(0.0, edge, 0.0), NO_MARGIN) {
+            edge += 0.05;
+            assert!(edge < 100.0, "no edge found");
+        }
+        let member = Vec3::new(0.0, edge + 0.3, 0.0);
+        assert!(!view.on_screen(&frame, member, NO_MARGIN));
+        assert!(view.party_in_view(last, Some(trial), &[(member, true)], &[MEMBER_SPACE]));
+        // With no trial there is no offset: on the same camera the member's own place is not on the screen.
+        assert!(!view.party_in_view(trial, None, &[(member, true)], &[MEMBER_SPACE]));
+
+        // `KeepInView` with no hostile target: holds still only while the creature's own place is off the screen.
+        let alone = Watched {
+            members: vec![],
+            spaces: vec![],
+            hostile_targets: vec![],
+        };
+        let near = tactical_view(Vec3::ZERO);
+        assert!(!near.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &alone));
+        assert!(view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &alone));
+    }
+
     fn screen_point(view: &View, px: f32, py: f32) -> Vec3 {
         let half = (view.fov / 2.0).tan();
         Vec3::new((px / 400.0 - 1.0) * half * 2.0, 1.0, (1.0 - py / 200.0) * half)
