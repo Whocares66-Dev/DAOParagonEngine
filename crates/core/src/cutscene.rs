@@ -53,6 +53,7 @@ pub mod step;
 // 0x007ce990 EC::Cutscene::Actor::ActionAnimateFace::SetPaused
 // 0x007cfdb0 EC::Cutscene::Actor::ActionDrawWeapon::AttachSlot
 // 0x007d1260 EC::Cutscene::Actor::ActionDrawWeapon::Reset
+// 0x007d44d0 EC::Cutscene::Actor::ActionChangeVisibility::Reset
 // 0x007d6140 EC::Cutscene::Actor::UpdateFollowerAniHack
 // 0x007e0d20 CutscenePlayer::AddActor
 // 0x007e26e0 CutscenePlayer::CutscenePlayer
@@ -1228,6 +1229,21 @@ pub fn movie_reset_acts(seeking: bool) -> bool {
     !seeking
 }
 
+/// `EC::Cutscene::Actor::ActionChangeVisibility::Reset` (0x007D44D0), run by the action's destructor (0x007DBAE0): the
+/// visibility its actor is set back to (`Actor::SetVisible` 0x007D4220). With a creature mapped (`GetMappedCreature`
+/// 0x007CDD10: the actor's object id through `GetCreatureById` 0x005D58C0, which answers none for an object that is no
+/// creature) it is the creature's `IsActive` (slot 0x6C of the holder at +0x70, CALL at 0x007D44E7, `CCObject::IsActive`
+/// 0x00699FA0: active with no deactivation pending); with none it is visible (`PUSH 0x1` at 0x007D44F7).
+///
+/// `GetMappedCreature`'s own tests, an id of -1 (0x007CDD16) and no client app (0x007CDD21), are `object` being none: an
+/// actor bound to nothing has no id, and the app exists while a cut plays.
+pub fn action_change_visibility_reset(world: &crate::World, object: Option<u32>) -> bool {
+    object
+        .and_then(|object| world.get(object))
+        .filter(|o| o.kind == crate::ObjectType::Creature)
+        .is_none_or(|o| o.is_active())
+}
+
 /// Pausing a cut pauses its sound but never a face: `ActionAnimateFace::SetPaused` (0x007CE990) only fetches the facial player
 /// and does nothing with it, and `ActionSpeakLine::SetPaused` leaves the sound alone when there is one.
 pub const ANIMATE_FACE_PAUSES: bool = false;
@@ -1348,6 +1364,78 @@ pub fn letterbox(aspect: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its active
+    /// byte and its pending deactivation as given.
+    fn reset_world(kind: crate::ObjectType, active: bool, deactivating: bool) -> (crate::World, u32) {
+        let mut w = crate::World::default();
+        let area = w.add(crate::ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+        let object = w.add(kind, "c", "c", area, Vec3::ZERO);
+        let o = w.get_mut(object).unwrap();
+        o.active = active;
+        o.deactivating = deactivating;
+        (w, object)
+    }
+
+    /// 0x007D44E7, 0x007D44EC: a mapped creature's `IsActive` (0x00699FA0) is what `SetVisible` is given; an active creature
+    /// with no deactivation pending is set visible.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_an_active_creature_is_visible() {
+        let (w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        assert!(action_change_visibility_reset(&w, Some(c)));
+    }
+
+    /// 0x007D44E7: a mapped creature whose active byte is clear (0x00699FA0 answers 0 at 0x00699FA7) is set not visible.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_an_inactive_creature_is_not_visible() {
+        let (w, c) = reset_world(crate::ObjectType::Creature, false, false);
+        assert!(!action_change_visibility_reset(&w, Some(c)));
+    }
+
+    /// 0x007D44E7 calls `IsActive` (0x00699FA0), which also asks the pending deactivation (0x00699FA9): an active creature
+    /// with one pending is set not visible.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_a_pending_deactivation_is_not_visible() {
+        let (w, c) = reset_world(crate::ObjectType::Creature, true, true);
+        assert!(!action_change_visibility_reset(&w, Some(c)));
+    }
+
+    /// 0x007D44DD, 0x007D44F7: with nothing mapped to the actor (`GetMappedCreature` 0x007CDD10 answers none) the actor is
+    /// set visible.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_nothing_mapped_is_visible() {
+        let (w, _) = reset_world(crate::ObjectType::Creature, false, false);
+        assert!(action_change_visibility_reset(&w, None));
+    }
+
+    /// `GetCreatureById` (0x005D58C0, the type test at 0x005D58EF) answers none for an object that is no creature, so the
+    /// actor is set visible (0x007D44F7) whatever that object's own activity.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_an_object_that_is_no_creature_is_visible() {
+        for (active, deactivating) in [(false, false), (true, true), (true, false)] {
+            let (w, p) = reset_world(crate::ObjectType::Placeable, active, deactivating);
+            assert!(action_change_visibility_reset(&w, Some(p)));
+        }
+    }
+
+    /// `GetCreatureById` (0x005D58C0) finds no object for the id (0x005D58EA): the actor is set visible (0x007D44F7).
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_an_id_of_no_object_is_visible() {
+        let (mut w, c) = reset_world(crate::ObjectType::Creature, false, false);
+        w.destroy(c);
+        assert!(action_change_visibility_reset(&w, Some(c)));
+    }
+
+    /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask, and no effects are asked for.
+    #[test]
+    fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
+        let (w, c) = reset_world(crate::ObjectType::Creature, true, true);
+        let asked = w.effects_requests.len();
+        action_change_visibility_reset(&w, Some(c));
+        let o = w.get(c).unwrap();
+        assert!(o.active && o.deactivating);
+        assert_eq!(w.effects_requests.len(), asked);
+    }
 
     /// Fixture: a time past the cut's start, in seconds.
     const FIXTURE_LATER: f32 = 1.5;

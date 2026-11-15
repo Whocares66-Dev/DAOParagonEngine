@@ -1685,21 +1685,15 @@ fn release(
             sounds.write(CutsceneSound::Release { stop });
         }
     });
-    // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with the mapped
-    // creature's `IsActive` (slot 0x6C of the holder at +0x70, CALL at 0x007D44E7, 0x00699FA0: active with no deactivation
-    // pending), true with no creature mapped (`GetMappedCreature` 0x007CDD10: the actor's object id, +0x1C0, through
-    // `GetCreatureById` 0x005D58C0, which answers none for an object that is no creature).
+    // Each ChangeVisibility action's destructor (0x007DBAE0) runs `Reset` (0x007D44D0): `Actor::SetVisible` with what
+    // `rules::action_change_visibility_reset` answers for the actor's object.
     for i in 0..playing.actors.len() {
         if playing.cut.actors[i]
             .actions
             .iter()
             .any(|x| x.kind_type == CHANGE_VISIBILITY)
         {
-            let active = playing.actors[i]
-                .object
-                .and_then(|object| world.0.get(object))
-                .filter(|o| o.kind == paragon_core::ObjectType::Creature)
-                .is_none_or(|o| o.is_active());
+            let active = rules::action_change_visibility_reset(&world.0, playing.actors[i].object);
             set_visible(&mut world.0, &playing.cut.actors, i, &mut playing.actors[i], active);
         }
     }
