@@ -76,9 +76,6 @@ const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 const CURSOR_HITS: usize = 32;
 /// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
 const SOUND_RAY_HITS: usize = 64;
-/// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
-/// Items alone.
-const DOOR_OPEN_MASK: u32 = 0x1;
 /// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636; 0x0067D038
 /// leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
 const SAFE_FLAG_MASK: u32 = 0x0201_1124;
@@ -1256,10 +1253,13 @@ pub fn is_door(install: &Index, appearance: i32) -> bool {
 fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
     c.set_prop_enabled(prop, shapes != Shapes::Off);
     let mask = match shapes {
-        Shapes::Door { blocks: true } => {
-            model.map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(phy, mmh))
-        }
-        Shapes::Door { blocks: false } => DOOR_OPEN_MASK,
+        Shapes::Door { blocks } => paragon_core::set_collision_blocking(
+            blocks,
+            match (blocks, model) {
+                (true, Some((phy, mmh))) => daolib_sys::physics_object_get_groups_mask(phy, mmh),
+                _ => 0,
+            },
+        ),
         Shapes::Off | Shapes::Own => 0,
     };
     c.set_prop_mask(prop, mask);

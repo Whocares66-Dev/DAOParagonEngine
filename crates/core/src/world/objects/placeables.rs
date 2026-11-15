@@ -662,6 +662,18 @@ pub enum Shapes {
     Door { blocks: bool },
 }
 
+/// The groups mask `CCPlaceable::SetCollisionBlocking` (0x0074D350, `MOV ECX, 0x1` at 0x0074D39A) writes over a door's
+/// shapes while its state does not block: Items alone.
+pub const DOOR_OPEN_MASK: u32 = 0x1;
+
+/// `CCPlaceable::SetCollisionBlocking` (0x0074D350): the groups mask written over every shape of a door's physics object
+/// (slot 0x58 -> `PhysicsActor::SetGroupsMask` 0x0081E5F0): `own_mask`, the object's groups mask as made (+0x6D8,
+/// `PhysicsObject::GetGroupsMask` 0x00839080), while `blocks`, else [`DOOR_OPEN_MASK`]. A placeable with no physics object
+/// has nothing written (0x0074D379); the host's is a prop with no shapes.
+pub fn set_collision_blocking(blocks: bool, own_mask: u32) -> u32 {
+    if blocks { own_mask } else { DOOR_OPEN_MASK }
+}
+
 /// A placeable's shapes in the scene by its activity, whether it is a door and whether a door's state blocks.
 pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
     match (active, door) {
@@ -2432,5 +2444,44 @@ mod placeable_rule_tests {
             super::shapes_of(true, true, false),
             super::Shapes::Door { blocks: false }
         );
+    }
+
+    /// 0x0074D382: a blocking door's shapes get the physics object's own groups mask (+0x6D8), whatever it is.
+    #[test]
+    fn set_collision_blocking_writes_the_doors_own_mask_while_it_blocks() {
+        assert_eq!(super::set_collision_blocking(true, 0x8100_0004), 0x8100_0004);
+        assert_eq!(super::set_collision_blocking(true, 0x10), 0x10);
+        assert_eq!(super::set_collision_blocking(true, 0), 0);
+    }
+
+    /// 0x0074D39A: a door that does not block gets 1 (Items), whatever its own mask, so the walkers, sight and the arrows
+    /// pass it.
+    #[test]
+    fn set_collision_blocking_writes_items_alone_while_the_door_is_open() {
+        for own in [0x8100_0004, 0x10, 0, u32::MAX] {
+            assert_eq!(super::set_collision_blocking(false, own), super::DOOR_OPEN_MASK);
+        }
+        assert_eq!(super::DOOR_OPEN_MASK, 1);
+        let open = super::set_collision_blocking(false, 0x8100_0004);
+        assert_eq!(open & crate::movement::controller::MOVE_MASK, 0);
+        assert_eq!(open & crate::combat::attack::CREATURE_SIGHT_MASK, 0);
+        assert_eq!(open & crate::combat::attack::ARROW_MASK, 0);
+    }
+
+    /// Opening then closing gives the shapes their own mask back: the mask follows the state of the last call alone.
+    #[test]
+    fn set_collision_blocking_closing_after_opening_gives_the_own_mask_back() {
+        let own = 0x8100_0004;
+        let open = super::set_collision_blocking(false, own);
+        assert_ne!(open, own);
+        assert_eq!(super::set_collision_blocking(true, own), own);
+    }
+
+    /// 0x0074E850 calls it for a door alone: only a door's shapes are given a written mask; an inactive door is off.
+    #[test]
+    fn only_an_active_doors_shapes_take_set_collision_blockings_mask() {
+        assert_eq!(super::shapes_of(true, false, false), super::Shapes::Own);
+        assert_eq!(super::shapes_of(true, false, true), super::Shapes::Own);
+        assert_eq!(super::shapes_of(false, true, false), super::Shapes::Off);
     }
 }
