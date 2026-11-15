@@ -369,6 +369,13 @@ pub fn attach_to_object_node<E: Copy + Eq + Hash>(
 /// detached from the target's node it hangs on (slot 0xF8 at 0x007D11D2), its dependency gone: the answer is each such
 /// model with the parent it had before the link, which it goes back under (none, none). A link still updated is kept, and
 /// a model never linked has nothing to detach (no node, the test at 0x007D11C4).
+///
+/// The exe finds the node again as Update (0x007D3CF0) found it: the target's default node while the name Update kept
+/// (+0x2C, its length at +0x40 tested at 0x007D1194) is empty, else the node of that name (slot 0x10 at 0x007D11BA). That
+/// is the node the links held remember, so it is not looked up twice here. Left out, as nothing a link that was attached
+/// can meet: a target no longer among the cut's actors (0x007D116A), a target or an actor without its model (0x007D1185,
+/// 0x007D1192, 0x007D11C0); Update attached only past the same tests, and the cut's actors keep their objects and models
+/// while the cut plays.
 pub fn action_link_to_actor_unlink<E: Copy + Eq + Hash>(
     active: &mut HashMap<E, (Option<E>, E)>,
     linked: impl Fn(E) -> bool,
