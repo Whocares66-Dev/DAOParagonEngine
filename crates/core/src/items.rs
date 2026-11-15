@@ -3131,7 +3131,7 @@ mod items_tests {
     }
 
     /// `CCCreature::OnItemAdded` (0x006A2EE0, slot 7 of the possessor): an item added to a creature outside the party, or with
-    /// no party, raises no INVENTORY_ADDED (the OR of 2 into the flags at 0x006A2F32, which `RaiseInventoryAddedEvent`
+    /// no party, raises no INVENTORY_ADDED (the OR of 2 into the flags at 0x006A2F5B, which `RaiseInventoryAddedEvent`
     /// 0x00763100 tests at 0x00763123); a party member's is told.
     #[test]
     fn on_item_added_0x006a2ee0_tells_only_a_party_member() {

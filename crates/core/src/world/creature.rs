@@ -1473,7 +1473,7 @@ pub(crate) fn raises_item_removed(world: &crate::world::World, holder: u32) -> b
 }
 
 /// Whether a holder's adding an item tells the holder INVENTORY_ADDED (the possessor's slot 7, `CCCreature::OnItemAdded`
-/// 0x006A2EE0, its OR of 2 into the flags at 0x006A2F32, which `RaiseInventoryAddedEvent` 0x00763100 tests at 0x00763123):
+/// 0x006A2EE0, its OR of 2 into the flags at 0x006A2F5B, put back at 0x006A2F7B, which `RaiseInventoryAddedEvent` 0x00763100 tests at 0x00763123):
 /// a creature's own possessor raises it only with a party (`GetParty` 0x006A2CC0, the JZ at 0x006A2F14) that has the
 /// creature active in it (`IsInParty` 0x00631830, the JZ at 0x006A2F32). A pool member's backpack is the party's, whose
 /// possessor is `CCParty` (`CCParty::OnItemAdded` 0x006313A0, not this one), so an add into a member at camp is told as
