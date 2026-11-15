@@ -6758,6 +6758,62 @@ mod tests {
         w.add(ObjectType::Creature, "banded", "", here, Vec3::ZERO)
     }
 
+    /// Fixture: a creature of the hero's area, alive or dead, in combat (base 2) or not (base 1), handed `band`.
+    fn adjusted(dead: bool, in_combat: bool, band: Option<i32>) -> i32 {
+        let mut w = World::default();
+        let c = banded_creature(&mut w);
+        w.set_dead_for_test(c, dead);
+        if in_combat {
+            w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        }
+        set_band(&mut w, c, band);
+        chosen_ai_level(&w, c)
+    }
+
+    /// 0x007C49C8 / 0x007C49E9: a dead creature is one under its base, whatever its band (the band is not read).
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_dead_is_base_less_one() {
+        for band in [None, Some(0), Some(2), Some(3)] {
+            assert_eq!(adjusted(true, true, band), 1, "band {band:?}");
+        }
+    }
+
+    /// 0x007C49D8 -> 0x007C49E4: a living creature drawn at level 0 is two over its base.
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_level_zero_adds_two() {
+        assert_eq!(adjusted(false, false, Some(0)), 3);
+    }
+
+    /// 0x007C49DA..0x007C49DF: a living creature drawn at level 2 is one over its base.
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_level_two_adds_one() {
+        assert_eq!(adjusted(false, false, Some(2)), 2);
+        assert_eq!(adjusted(false, true, Some(2)), 3);
+    }
+
+    /// 0x007C49DD: any other level (3, or none: -1) adds nothing.
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_other_levels_add_nothing() {
+        assert_eq!(adjusted(false, false, Some(3)), 1);
+        assert_eq!(adjusted(false, false, None), 1);
+        assert_eq!(adjusted(false, true, Some(3)), 2);
+        assert_eq!(adjusted(false, true, None), 2);
+    }
+
+    /// 0x007C49EE..0x007C49F7: a result at or under 0 is 0; a dead creature at base 1 is at 0, not -1 (which would be
+    /// "never updated").
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_floors_at_zero() {
+        assert_eq!(adjusted(true, false, Some(0)), 0);
+        assert_eq!(adjusted(true, false, None), 0);
+    }
+
+    /// 0x007C49F9..0x007C49FF: a result of 4 or more is 4; a living creature in combat (base 2) at level 0 is at 4.
+    #[test]
+    fn adjust_ai_level_for_band_0x007c49b0_caps_at_four() {
+        assert_eq!(adjusted(false, true, Some(0)), 4);
+    }
+
     /// The model stores the level the band draws, not the band (0x00A5D5F0-0x00A5D61B): the band itself with no level
     /// unavailable, and the one free level of a model pinned to it.
     #[test]
