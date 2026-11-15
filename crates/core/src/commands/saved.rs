@@ -841,4 +841,106 @@ mod tests {
         assert_eq!(o.current.as_ref().map(|c| c.kind as u8), Some(animation.kind));
         assert!(o.commands.is_empty() && o.finished.is_some() && o.resumed.is_none());
     }
+
+    /// Fixture: a wait as a save holds it, its milliseconds int 0.
+    fn saved_wait(ms: i32) -> SavedCommand {
+        SavedCommand {
+            kind: WAIT as u8,
+            data: DataArrays {
+                ints: vec![ms],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        }
+    }
+
+    /// `CurrentActionQueue::Read` (0x00747100) reads the command of reference 0x4150 into the action queue's command
+    /// (`Command::Read` at 0x0074716B), not the object's queue, and calls no start handler: it is current, the queue is
+    /// the saved queue alone, and nothing marks it finished.
+    #[test]
+    fn current_action_queue_read_0x00747100_puts_the_saved_command_under_way() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let subs = vec![Subaction {
+            kind: SUBACTION_WAIT,
+            elapsed_ms: 200,
+            length_ms: 900,
+            ..Subaction::default()
+        }];
+        world.load_commands(hero, Some(&saved_wait(900)), &[saved_wait(100)], Some(subs));
+        let o = world.get(hero).unwrap();
+        assert_eq!(
+            o.current.as_ref().map(|c| (c.kind, c.floats.clone())),
+            Some((WAIT, vec![0.9]))
+        );
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].floats, [0.1]);
+        assert!(o.finished.is_none());
+    }
+
+    /// `CurrentActionQueue::Read` (0x00747100) reads the 0x415A list apart from the command (0x00747183 follows both
+    /// branches): a command under way with no list has the empty list the queue starts with, so its first step ends it.
+    #[test]
+    fn current_action_queue_read_0x00747100_a_command_with_no_list_has_an_empty_one() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.load_commands(hero, Some(&saved_wait(500)), &[], None);
+        let o = world.get(hero).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(WAIT));
+        assert!(o.resumed.is_none());
+        assert_eq!(o.finished.map(|f| f.0), o.current.as_ref().map(|c| c.id));
+    }
+
+    /// `CurrentActionQueue::Read` (0x00747100) appends each sub-action in the list's order (push_back at 0x00747209),
+    /// dropping none: `SubAction::Read` (0x00744FC0) always answers true.
+    #[test]
+    fn current_action_queue_read_0x00747100_keeps_every_sub_action_in_order() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let subs: Vec<Subaction> = [36, 37, 42]
+            .into_iter()
+            .map(|kind| Subaction {
+                kind,
+                ..Subaction::default()
+            })
+            .collect();
+        world.load_commands(hero, Some(&saved_wait(500)), &[], Some(subs));
+        let resumed = world.get(hero).unwrap().resumed.clone().expect("the list");
+        assert_eq!(resumed.iter().map(|s| s.kind).collect::<Vec<_>>(), [36, 37, 42]);
+    }
+
+    /// `SubAction::Read` (0x00744FC0), called for each element by `CurrentActionQueue::Read` (0x00747100), reads every field
+    /// raw: the bytes, the four millisecond dwords and the data as saved, none rebased.
+    #[test]
+    fn current_action_queue_read_0x00747100_reads_each_sub_action_raw() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let sub = Subaction {
+            kind: SUBACTION_WAIT,
+            flag: true,
+            interruptable: 1,
+            elapsed_ms: 1200,
+            last_ms: 1150,
+            length_ms: 3000,
+            delay_ms: 250,
+            ints: vec![3000],
+            flags: vec![true, false],
+            floats: vec![0.25],
+            ..Subaction::default()
+        };
+        world.load_commands(hero, Some(&saved_wait(3000)), &[], Some(vec![sub.clone()]));
+        assert_eq!(world.get(hero).unwrap().resumed, Some(vec![sub]));
+    }
+
+    /// `CurrentActionQueue::Read` (0x00747100) reads no command where reference 0x4150 is null (0x0074712C): none is under
+    /// way, and the saved queue is all the object has.
+    #[test]
+    fn current_action_queue_read_0x00747100_a_null_reference_leaves_none_under_way() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.load_commands(hero, None, &[saved_wait(100), saved_wait(200)], None);
+        let o = world.get(hero).unwrap();
+        assert!(o.current.is_none() && o.finished.is_none());
+        assert_eq!(o.commands.iter().map(|c| c.floats[0]).collect::<Vec<_>>(), [0.1, 0.2]);
+    }
 }
