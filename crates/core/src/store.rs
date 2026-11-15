@@ -1138,4 +1138,79 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(stack, [Value::Int(77)]);
     }
+
+    #[test]
+    fn set_store_mark_up_writes_the_int_as_given_and_nothing_else() {
+        for v in [300, 0, -20] {
+            let mut s = priced_store();
+            let store = s.store;
+            let (result, _) = run(
+                &mut s.world,
+                SET_STORE_MARK_UP,
+                2,
+                &[Value::Int(v), Value::Object(store)],
+            );
+            assert!(result.is_ok());
+            let d = data(&s.world, store).unwrap();
+            assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (v, 25, 500, 300));
+        }
+    }
+
+    #[test]
+    fn set_store_mark_up_changes_what_the_store_charges() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let store = s.store;
+        let sword = s.world_first(store);
+        // The sword is worth 7: at the mark-up of 150 the store asks trunc(1.5 * 7) = 10.
+        assert_eq!(charges(&s.world, store, sword, 1), 10);
+        run(
+            &mut s.world,
+            SET_STORE_MARK_UP,
+            2,
+            &[Value::Int(200), Value::Object(store)],
+        );
+        assert_eq!(charges(&s.world, store, sword, 1), 14);
+        assert_eq!(marks(&s.world, store), (200, 25));
+    }
+
+    #[test]
+    fn set_store_mark_up_on_a_non_store_or_no_object_changes_nothing() {
+        let mut s = priced_store();
+        let hero = s.hero;
+        for o in [hero, OBJECT_INVALID, 987_654] {
+            let (result, stack) = run(&mut s.world, SET_STORE_MARK_UP, 2, &[Value::Int(9), Value::Object(o)]);
+            assert!(result.is_ok());
+            assert!(stack.is_empty(), "both arguments consumed");
+            assert_eq!(data(&s.world, s.store).unwrap().markup, 150);
+        }
+    }
+
+    #[test]
+    fn set_store_mark_up_with_a_failed_pop_fails_and_sets_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        for cells in [
+            vec![Value::Int(9), Value::Int(9)],
+            vec![Value::Object(store)],
+            vec![Value::String("x".into()), Value::Object(store)],
+        ] {
+            let (result, _) = run(&mut s.world, SET_STORE_MARK_UP, 2, &cells);
+            assert!(result.is_err());
+            assert_eq!(data(&s.world, store).unwrap().markup, 150);
+        }
+    }
+
+    #[test]
+    fn set_store_mark_up_pushes_nothing() {
+        let mut s = priced_store();
+        let store = s.store;
+        let (result, stack) = run(
+            &mut s.world,
+            SET_STORE_MARK_UP,
+            2,
+            &[Value::Int(77), Value::Int(9), Value::Object(store)],
+        );
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::Int(77)]);
+    }
 }
