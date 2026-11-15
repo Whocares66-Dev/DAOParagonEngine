@@ -1045,6 +1045,128 @@ fn health_of_placeables_waypoints_and_the_rest() {
     assert!(w.get(p).unwrap().properties.is_empty());
 }
 
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) pops its object and its integer (0x0065A33D, 0x0065A35C) and pushes nothing,
+/// whatever the object is: a creature, a placeable, another kind, or none.
+#[test]
+fn set_max_health_0x0065a330_takes_its_two_arguments_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    for o in [c, p, item, OBJECT_INVALID] {
+        assert!(call(&mut w, c, SET_MAX_HEALTH, &[O(o), I(7)]).is_empty(), "object {o}");
+    }
+}
+
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) hands the object its integer's low 16 bits, sign-extended (the MOVSX at
+/// 0x0065A378): read back from a placeable, whose slot stores it as given (0x00750F70).
+#[test]
+fn set_max_health_0x0065a330_passes_the_low_sixteen_bits_sign_extended() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for (given, kept) in [
+        (65536 + 20, 20),
+        (32767, 32767),
+        (32768, -32768),
+        (65535, -1),
+        (-65536 - 3, -3),
+    ] {
+        call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(given)]);
+        assert_eq!(
+            call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]),
+            [I(kept)],
+            "given {given}"
+        );
+    }
+}
+
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on a creature is `CCCreature::SetHealth` (0x006AB5B0): the health's current
+/// set within its minimum and its total (the depletable's SetCurrent, 0x0079C8D0), the base and the total as they were.
+#[test]
+fn set_max_health_0x0065a330_sets_a_creatures_current_health_within_its_total() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    for (given, current) in [(30, 30), (80, 50), (50, 50), (-5, 0), (1, 1)] {
+        call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(given)]);
+        assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(current)], "given {given}");
+        assert_eq!(
+            call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(c)]),
+            [I(50)],
+            "the maximum, given {given}"
+        );
+        assert_eq!(
+            w.get(c).unwrap().properties.get(&(HEALTH, BASE)),
+            Some(&50.0),
+            "the base, given {given}"
+        );
+    }
+}
+
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on a placeable is `CCPlaceable::SetMaxHealth` (0x00750F70): one store of the
+/// maximum (+0x670), replaced by each call; the health (+0x66C) is not touched, a maximum below it included.
+#[test]
+fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("health", 40);
+    for maximum in [70, 10, 0, -4] {
+        call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(maximum)]);
+        assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(maximum)]);
+        assert_eq!(
+            call(&mut w, c, GET_HEALTH, &[O(p)]),
+            [I(40)],
+            "the health, maximum {maximum}"
+        );
+    }
+    assert!(w.get(p).unwrap().properties.is_empty(), "no creature property made");
+}
+
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) on any other kind of object calls the plain CCObject's slot +0x12C,
+/// `Stub::NoOp_4` (0x00455850, a bare `RET 0x4`): nothing is kept, and its health and maximum read as before.
+#[test]
+fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_placeable() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for (kind, health) in [
+        (ObjectType::Item, -1),
+        (ObjectType::Trigger, -1),
+        (ObjectType::Waypoint, 1),
+    ] {
+        let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+        call(&mut w, c, SET_MAX_HEALTH, &[O(o), I(5)]);
+        assert_eq!(call(&mut w, c, GET_HEALTH, &[O(o)]), [I(health)], "{kind:?}");
+        assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
+        let o = w.get(o).unwrap();
+        assert!(o.properties.is_empty(), "{kind:?}");
+        assert!(o.state.get(crate::world::objects::MAX_HEALTH).is_none(), "{kind:?}");
+    }
+}
+
+/// `ScriptCommand::SETMAXHEALTH` (0x0065A330) with an id that names no object (`GetObjectById` null, the JZ at 0x0065A376)
+/// writes nothing and still completes: the objects that are there keep their health and maximum.
+#[test]
+fn set_max_health_0x0065a330_of_no_object_writes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(c), I(30)]);
+    call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
+    assert!(call(&mut w, c, SET_MAX_HEALTH, &[O(OBJECT_INVALID), I(9)]).is_empty());
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(c)]), [I(30)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(c)]), [I(50)]);
+    assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(p)]), [I(70)]);
+    assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
+}
+
 /// IsDead (237) is GetHealth (233) at or below 0 for every kind of object (0x0065A3A0 and
 /// 0x0065A1E0 call the same slot +0x120); an invalid object is not dead.
 #[test]

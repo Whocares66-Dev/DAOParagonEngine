@@ -65,7 +65,9 @@ impl Functions<'_> {
                 // (script.ldf's "maximum health" is not what the exe does): within its minimum and
                 // its total, the base and modifier untouched, and with no health-changed notification
                 // (`set_health`). A placeable's (0x00750F70) keeps it as
-                // its maximum (+0x670), its health left as it is. Anything else, nothing.
+                // its maximum (+0x670), its health left as it is. Anything else, nothing: the plain CCObject's slot, which
+                // an item, a trigger, a waypoint, an area of effect, a sound object and a visual effect inherit, is
+                // `Stub::NoOp_4` (0x00455850, a bare `RET 0x4`). No object (0x0065A376), nothing.
                 let o = m.pop_object()?;
                 let n = i32::from(m.pop_int()? as i16);
                 match self.world.get(o).map(|o| o.kind) {
