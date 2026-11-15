@@ -1229,6 +1229,110 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::GETEFFECTVALID` (0x0065D290): IsEffectValid.
+    mod get_effect_valid {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Int as I};
+        use crate::script_commands::IS_EFFECT_VALID;
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, Value, World};
+
+        fn handle(w: &mut World, e: EffectData) -> Value {
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        fn ask(w: &mut World, v: Value) -> Vec<Value> {
+            let hero = w.hero();
+            call(w, hero, IS_EFFECT_VALID, &[v])
+        }
+
+        /// StackPopEngineStructure(3) at 0x0065D2A5, StackPushInteger at 0x0065D2D7: one effect in, one int out.
+        #[test]
+        fn geteffectvalid_0x0065d290_pops_one_effect_and_pushes_one_int() {
+            let (mut w, _) = world();
+            let v = handle(
+                &mut w,
+                EffectData {
+                    kind: 1000,
+                    ..EffectData::default()
+                },
+            );
+            let out = ask(&mut w, v);
+            assert_eq!(out.len(), 1);
+            assert!(matches!(out[0], I(_)));
+        }
+
+        /// `TEST EAX,EAX / JZ` at 0x0065D2BA: the null effect answers 0.
+        #[test]
+        fn geteffectvalid_0x0065d290_answers_0_for_the_null_effect() {
+            let (mut w, _) = world();
+            assert_eq!(ask(&mut w, null_effect()), [I(0)]);
+        }
+
+        /// `CMP [EAX+0x24],0` at 0x0065D2C3: type 0 answers 0, even not marked invalid.
+        #[test]
+        fn geteffectvalid_0x0065d290_answers_0_for_type_0() {
+            let (mut w, _) = world();
+            let v = handle(&mut w, EffectData::default());
+            assert_eq!(ask(&mut w, v), [I(0)]);
+        }
+
+        /// `CMP [EAX+0x48],1` at 0x0065D2C9: an effect marked invalid answers 0 whatever its type.
+        #[test]
+        fn geteffectvalid_0x0065d290_answers_0_for_an_effect_marked_invalid() {
+            let (mut w, _) = world();
+            let v = handle(
+                &mut w,
+                EffectData {
+                    kind: 1000,
+                    invalid: true,
+                    ..EffectData::default()
+                },
+            );
+            assert_eq!(ask(&mut w, v), [I(0)]);
+        }
+
+        /// 0x0065D2BC: a non-zero type not marked invalid answers 1, a negative type too.
+        #[test]
+        fn geteffectvalid_0x0065d290_answers_1_for_a_typed_effect_not_marked_invalid() {
+            for kind in [1, 1000, -1] {
+                let (mut w, _) = world();
+                let v = handle(
+                    &mut w,
+                    EffectData {
+                        kind,
+                        ..EffectData::default()
+                    },
+                );
+                assert_eq!(ask(&mut w, v), [I(1)], "type {kind}");
+            }
+        }
+
+        /// The popped copy is only read (and freed at 0x0065D2F6): the kept effect is unchanged and asks again the same.
+        #[test]
+        fn geteffectvalid_0x0065d290_changes_nothing_and_answers_the_same_again() {
+            let (mut w, _) = world();
+            let e = EffectData {
+                kind: 1000,
+                ability: 5,
+                ints: vec![3],
+                ..EffectData::default()
+            };
+            let v = handle(&mut w, e.clone());
+            assert_eq!(ask(&mut w, v.clone()), [I(1)]);
+            assert_eq!(ask(&mut w, v.clone()), [I(1)]);
+            let E(Engine { id, .. }) = v else { unreachable!() };
+            let Some(EngineData::Effect(kept)) = w.engine(id) else {
+                panic!("the effect is still kept");
+            };
+            assert_eq!(
+                (kept.kind, kept.ability, &kept.ints, kept.invalid),
+                (e.kind, e.ability, &e.ints, false)
+            );
+        }
+    }
+
     /// `ScriptCommand::GetEffectValue` (0x00651270): GetEffectInteger, Float, Object and String.
     mod get_effect_value {
         use super::super::{EFFECT, null_effect};
