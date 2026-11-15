@@ -907,6 +907,41 @@ mod rules {
         w.get(p).unwrap().state.get(TURNING).copied().unwrap_or(0) != 0
     }
 
+    /// `SetFacingAngle` (0x0074BB10, FSTP at 0x0074BB1B): the turn target is the angle as given, a later call's replacing an
+    /// earlier one: with no turn rate the update ends on it (0x0074CEF2).
+    #[test]
+    fn set_facing_angle_0x0074bb10_stores_the_target_replacing_the_earlier() {
+        let (mut w, p) = turning(10.0, 50.0);
+        placeable_set_facing_angle(&mut w, p, 120.0);
+        placeable_update_turn(&mut w, Some(&TurnRate(0.0)), p, 0.1);
+        assert!((w.get(p).unwrap().facing() - 120.0).abs() < 1e-3);
+        assert!(!still_turning(&w, p));
+    }
+
+    /// `SetFacingAngle` (0x0074BB10, 0x0074BB14): the turning flag is set, so the next update turns toward the target.
+    #[test]
+    fn set_facing_angle_0x0074bb10_begins_the_turn() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        assert!(!still_turning(&w, p));
+        placeable_set_facing_angle(&mut w, p, 50.0);
+        assert!(still_turning(&w, p));
+        let before = w.get(p).unwrap().facing();
+        placeable_update_turn(&mut w, Some(&TurnRate(90.0)), p, 0.1);
+        assert!((w.get(p).unwrap().facing() - before).abs() > 1.0);
+    }
+
+    /// `SetFacingAngle` (0x0074BB10): nothing but the target and the flag is written; the facing is the same until an update.
+    #[test]
+    fn set_facing_angle_0x0074bb10_leaves_the_facing_until_an_update() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        w.get_mut(p).unwrap().set_facing(30.0);
+        let before = w.get(p).unwrap().facing();
+        placeable_set_facing_angle(&mut w, p, 100.0);
+        assert_eq!(w.get(p).unwrap().facing(), before);
+    }
+
     /// `UpdateTurn` (0x0074CE50): a placeable not turning (+0x6E0 clear, `JZ` 0x0074CE64) keeps its facing.
     #[test]
     fn update_turn_0x0074ce50_a_placeable_not_turning_is_left_alone() {
