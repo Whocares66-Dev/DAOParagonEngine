@@ -1636,4 +1636,79 @@ mod tests {
         crate::test_support::call(&mut w, hero, SET_CHEAT_USED_FLAG, &[]);
         assert!(w.interface.cheat_used);
     }
+
+    /// A talk table holding the one string id 42.
+    struct Talk;
+
+    impl crate::world::game::Data for Talk {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn string(&self, id: i32) -> Option<String> {
+            (id == 42).then(|| "Ostagar".to_owned())
+        }
+    }
+
+    /// GetStringByStringId run over `cell`, with `data` as the tables: the run's result and the stack it leaves.
+    fn get_string_by_string_id(
+        data: Option<&dyn crate::world::game::Data>,
+        cell: Value,
+    ) -> (Result<(), String>, Vec<Value>) {
+        use crate::vm::commands::GET_STRING_BY_STRING_ID;
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        let mut w = World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(cell),
+                Op::Action {
+                    command: GET_STRING_BY_STRING_ID,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut w);
+        functions.data = data;
+        let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
+        (result, machine.stack().to_vec())
+    }
+
+    /// The id is looked up in the talk table (LocString 0x004D1C70, GetText 0x004D1EB0) and its text pushed (StackPushString at
+    /// 0x006506F7); the command answers 0 and the script goes on.
+    #[test]
+    fn get_string_by_strid_0x00650680_pushes_the_talk_tables_text() {
+        let (result, stack) = get_string_by_string_id(Some(&Talk), I(42));
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::String("Ostagar".into())]);
+    }
+
+    /// An id the talk table lacks (GetString fails, `JZ` at 0x004D1DBA) or no talk table at all (`JZ` at 0x004D1D9A) leaves the
+    /// LocString's text empty (0x004D1E49): the empty string is pushed and the script goes on.
+    #[test]
+    fn get_string_by_strid_0x00650680_pushes_empty_for_an_id_not_found() {
+        let (result, stack) = get_string_by_string_id(Some(&Talk), I(43));
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::String("".into())]);
+        let (result, stack) = get_string_by_string_id(None, I(42));
+        assert!(result.is_ok());
+        assert_eq!(stack, [Value::String("".into())]);
+    }
+
+    /// A top cell that is no int fails StackPopInteger (`JNZ` at 0x006506C8 not taken): -639, the script fails and no string
+    /// is pushed.
+    #[test]
+    fn get_string_by_strid_0x00650680_fails_the_script_for_a_cell_not_an_int() {
+        let (result, stack) = get_string_by_string_id(Some(&Talk), Value::Float(42.0));
+        assert!(result.is_err());
+        assert!(!stack.iter().any(|v| matches!(v, Value::String(_))));
+    }
 }
