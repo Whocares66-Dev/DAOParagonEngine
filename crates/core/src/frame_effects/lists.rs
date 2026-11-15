@@ -1801,4 +1801,77 @@ mod tests {
         assert_eq!(effects.first[0].get("Value"), 1.0);
         assert_eq!(effects.last[0].get("Value"), 1.0);
     }
+
+    /// `FB_SETEFFECTENABLED` (0x006519B0): `Find` (0x00456CA0 at 0x00651A3E) takes the area's effect by name in any case,
+    /// and a name not found (JZ at 0x00651A45) switches nothing.
+    #[test]
+    fn fb_set_effect_enabled_0x006519b0_finds_the_effect_in_any_case() {
+        let mut effects = script_area();
+        effects.script_set_enabled("DA_TINT", true);
+        assert!(effects.area[0].enabled);
+        assert!(!effects.area[1].enabled);
+        effects.script_set_enabled("da_missing", false);
+        assert!(effects.area[0].enabled);
+        assert!(!effects.area[1].enabled);
+    }
+
+    /// Only the area's list is searched (the object in 0x00C1E8B0, the area's `+0x5F4`): an effect of the name in the first
+    /// or last list is left.
+    #[test]
+    fn fb_set_effect_enabled_0x006519b0_switches_only_the_areas_effect() {
+        let mut effects = script_area();
+        effects
+            .first
+            .push(Instance::new(named("da_Tint", 0, 0, true), Owner::Game));
+        effects
+            .last
+            .push(Instance::new(named("da_Tint", 0, 0, true), Owner::Game));
+        effects.script_set_enabled("da_tint", true);
+        assert!(effects.area[0].enabled);
+        assert!(!effects.first[0].enabled);
+        assert!(!effects.last[0].enabled);
+    }
+
+    /// The flag goes through `SetEnabled` (0x0045FA10, CALL at 0x00651A52): switching on restarts `effect_time` on the
+    /// rising edge only, a second on keeps it, and off clears the byte.
+    #[test]
+    fn fb_set_effect_enabled_0x006519b0_switches_through_set_enabled() {
+        let mut effects = script_area();
+        effects.area[0].time = FIXTURE_TIME;
+        effects.script_set_enabled("da_Tint", true);
+        assert!(effects.area[0].enabled);
+        assert_eq!(effects.area[0].time, 0.0);
+        effects.area[0].time = FIXTURE_TIME;
+        effects.script_set_enabled("da_Tint", true);
+        assert_eq!(effects.area[0].time, FIXTURE_TIME, "already on: no edge");
+        effects.script_set_enabled("da_Tint", false);
+        assert!(!effects.area[0].enabled);
+        assert_eq!(effects.area[0].time, FIXTURE_TIME);
+    }
+
+    /// `SetEnabled`'s `UpdateDependencies`: switching an area effect on enables what it requires (0x0045FA50), and off
+    /// releases it (0x0045FA34) once no other dependent holds it.
+    #[test]
+    fn fb_set_effect_enabled_0x006519b0_carries_the_requirements() {
+        let mut effects = Effects::default();
+        let needing = Arc::new(Program {
+            id: "da_glow".to_owned(),
+            layer: 0,
+            min_lod: 0,
+            available: true,
+            floats: Vec::new(),
+            vectors: Vec::new(),
+            requires: vec!["da_blur".to_owned()],
+            targets: Vec::new(),
+            steps: Vec::new(),
+        });
+        effects.area.push(Instance::new(needing, Owner::Game));
+        effects
+            .first
+            .push(Instance::new(named("da_blur", 0, 0, true), Owner::Game));
+        effects.script_set_enabled("da_glow", true);
+        assert!(effects.first[0].enabled);
+        effects.script_set_enabled("da_glow", false);
+        assert!(!effects.first[0].enabled);
+    }
 }

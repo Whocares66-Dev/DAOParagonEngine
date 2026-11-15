@@ -3422,6 +3422,85 @@ fn fb_set_effect_resource_0x00651880_pops_effect_resource_then_value() {
     }
 }
 
+/// Runs `FB_SETEFFECTENABLED` (0x006519B0) over the cells pushed, its two arguments declared; the machine is kept for its stack.
+fn run_fb_set_effect_enabled(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Machine) {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: crate::vm::commands::FB_SET_EFFECT_ENABLED,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
+    (result, machine)
+}
+
+/// `FB_SETEFFECTENABLED` (0x006519B0): the effect's name popped first (StackPopString, CALL 0x00A2F4C0 at 0x006519FA), then
+/// the int (StackPopInteger, CALL 0x00A2F3C0 at 0x00651A26); the requests reach the effects in the order the script made them.
+#[test]
+fn fb_set_effect_enabled_0x006519b0_pops_the_effect_then_the_flag() {
+    let mut world = World::default();
+    let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(1), s("da_tint")]);
+    assert!(result.is_ok());
+    let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(0), s("da_fade")]);
+    assert!(result.is_ok());
+    assert_eq!(
+        world.interface.fb_effect_enabled,
+        [("da_tint".to_owned(), true), ("da_fade".to_owned(), false)]
+    );
+}
+
+/// Any non-zero int switches the effect on (`CMP` / `SETNZ` at 0x00651A47..0x00651A4C), 0 off.
+#[test]
+fn fb_set_effect_enabled_0x006519b0_any_non_zero_is_on() {
+    for (flag, on) in [(0, false), (1, true), (-1, true), (7, true)] {
+        let mut world = World::default();
+        let (result, _) = run_fb_set_effect_enabled(&mut world, vec![int(flag), s("da_tint")]);
+        assert!(result.is_ok());
+        assert_eq!(
+            world.interface.fb_effect_enabled,
+            [("da_tint".to_owned(), on)],
+            "flag {flag}"
+        );
+    }
+}
+
+/// A name that is no string fails the command with -639 (`JNZ` at 0x00651A01, 0x00651A14) before the int is popped; nothing
+/// is switched.
+#[test]
+fn fb_set_effect_enabled_0x006519b0_fails_on_a_name_that_is_no_string() {
+    for pushed in [vec![int(1), int(1)], vec![]] {
+        let mut world = World::default();
+        let (result, _) = run_fb_set_effect_enabled(&mut world, pushed);
+        assert!(result.is_err());
+        assert!(world.interface.fb_effect_enabled.is_empty());
+    }
+}
+
+/// A flag that is no int, or missing, fails the command with -639 (`JZ` at 0x00651A2D to 0x00651A03); nothing is switched.
+#[test]
+fn fb_set_effect_enabled_0x006519b0_fails_on_a_flag_that_is_no_int() {
+    for pushed in [vec![s("on"), s("da_tint")], vec![s("da_tint")]] {
+        let mut world = World::default();
+        let (result, _) = run_fb_set_effect_enabled(&mut world, pushed);
+        assert!(result.is_err());
+        assert!(world.interface.fb_effect_enabled.is_empty());
+    }
+}
+
+/// With both pops taken the command answers 0 (`XOR EAX,EAX` at 0x00651A68) and pushes nothing, whatever the effects hold:
+/// the world here has none, and whether there are frame effects or the name is found (0x00651A37, 0x00651A45) is the
+/// renderer's, which ignores the request.
+#[test]
+fn fb_set_effect_enabled_0x006519b0_answers_zero_and_pushes_nothing() {
+    let mut world = World::default();
+    let (result, machine) = run_fb_set_effect_enabled(&mut world, vec![int(1), s("da_missing")]);
+    assert!(result.is_ok());
+    assert!(machine.stack().is_empty());
+}
+
 /// #356: ShowFloatyIcon (0x00662DB0) asks the layer for a creature's icon only; DisplayStatusMessage (0x006623E0) for the
 /// status line; SignalDamage (0x00662310) for the arrow, damager first, only between two creatures.
 #[test]
