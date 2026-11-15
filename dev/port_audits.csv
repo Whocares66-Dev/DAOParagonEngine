@@ -681,6 +681,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00643890,CreatureProperties::GetModifier,changed,False,,b9-1114-153234-32464,2.17,3.7
 0x00643BF0,ScriptBackend::ForScript_LogStoryEvent,changed,True,,b3-1114-222720-44076,2.2,4.1
 0x00643DD0,SaveGame::SlotFolder,changed,True,,b9-1114-214233-44076,1.12,2.8
+0x00645510,SaveGame::IsSupportedVersion,changed,True,,b2-1115-080024-49640,0.89,2.9
+0x00645650,SaveGame::Read,changed,True,,b2-1115-080024-49640,3.92,9.9
+0x00645E00,SaveGame::FindSave,cannot,True,,b2-1115-080024-49640,1.43,4.5
 0x00648B70,World::ClassifyHit,changed,True,,b8-1115-042801-49640,1.67,4.9
 0x00648C60,World::RaycastClosest,same,False,,b8-1115-045946-49640,1.77,4.4
 0x00648DA0,World::IsRayClear,changed,False,,b9-1115-062734-49640,0.47,2.0
@@ -959,6 +962,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065FFB0,ScriptCommand::GETPLOTFLAGNAME,changed,False,,b4-1115-043737-49640,0.57,1.4
 0x00660100,ScriptCommand::GETPLOTREWARDID,changed,False,,b5-1115-082106-49640,0.98,2.0
 0x00660390,ScriptCommand::GETPLOTNAME,changed,False,,b4-1115-043737-49640,0.67,1.6
+0x00660A20,ScriptCommand::ISHERO,changed,False,,b1-1115-083101-49640,0.47,1.7
 0x00660AA0,ScriptCommand::GETHERO,changed,False,,b4-1115-043737-49640,0.57,1.4
 0x00660AE0,ScriptCommand::GETCONTROLLED,changed,True,,b3-1115-010100-44076,1.23,2.6
 0x00660B20,ScriptCommand::AUTOSAVE,changed,False,,b10-1115-014521-44076,0.73,1.5
@@ -1158,6 +1162,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067F660,CCArea::ResortObjectByX,changed,True,,b6-1114-214048-44076,1.31,3.0
 0x0067F960,KDCreatureBranch::Set,changed,False,,b5-1114-125401-26884,0.43,1.1
 0x0067FEC0,CCArea::ObjectPassesSearchFilter,changed,False,,b5-1115-053605-49640,0.42,1.4
+0x00682420,CCArea::AddToMobileObjectList,changed,False,,b1-1115-083101-49640,0.36,1.4
 0x00682450,CCArea::AddToObjectLists,changed,False,,b6-1114-214048-44076,0.59,1.7
 0x00682A70,CCArea::ReadAreaFields,cannot,False,False,b2-1113-004446-46964,1.79,2.4
 0x00683C80,CCArea::WriteToSave,changed,False,,b10-1115-062216-49640,1.09,2.9
@@ -1172,7 +1177,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00687830,CCArea::CreateObject,changed,False,,b4-1114-222010-44076,0.4,1.0
 0x00687A50,CCArea::RemoveObjectFromTeam,changed,True,,b7-1115-065520-49640,1.51,2.8
 0x006882C0,CCArea::ReadFromSave,cannot,False,,b4-1114-210318-44076,1.91,3.0
+0x0068B1B0,CCArea::Load,changed,True,,b2-1115-080024-49640,5.63,10.4
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
+0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
+0x006910D0,GameModeDialog::Leave,changed,False,,b1-1115-083101-49640,1.7,5.1
+0x00691F40,GameModeCutscene::MarkFinished,changed,False,,b1-1115-083101-49640,0.89,2.5
 0x00692E60,TutorialControl::SetEnabled,same,False,,by-hand-1114,0.0,0.0
 0x00692E90,ScriptBackend::ForScript_SetTrainingMode,changed,True,,b12-1115-071718-49640,4.58,8.9
 0x00693190,ScriptBackend::ForScript_BeginTrainingStep,changed,False,,b12-1115-071718-49640,0.76,1.7
@@ -2637,6 +2646,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EA220,CCVisualEffect::PlayPhaseSound,cannot,True,False,b1-1113-012715-46964,4.41,13.3
 0x007EAB50,CCVisualEffect::SetPhase,cannot,True,False,b1-1113-012715-46964,1.77,6.3
 0x007EAC30,CCVisualEffect::AdvancePhase,changed,True,True,b6-1113-103024-30288,2.03,7.7
+0x007EB510,Store::SaveToStruct,changed,True,,b2-1115-080024-49640,1.78,5.0
 0x007EB6F0,Store::GetSellPrice,same,False,,by-hand-1114,0.0,0.0
 0x007EB770,Store::GetBuyPrice,same,False,,by-hand-1114,0.0,0.0
 0x007EBD00,Store::WillBuy,changed,False,,b12-1115-032421-33612,0.56,1.9

@@ -4423,6 +4423,30 @@ mod reactivate_hostiles_tests {
         assert!(!active(&w, c));
     }
 
+    /// The walk is the list's order, index 0 upward (ESI from 0 at 0x0068F7BF, stepped at 0x0068F804): the order the enter
+    /// listed the objects in, so each activation's `ResumeEffects` request is filed in that order.
+    #[test]
+    fn reactivate_hostiles_0x0068f7a0_activates_in_the_lists_order() {
+        use crate::world::HolderEffects;
+        let (mut w, area) = scene();
+        let listed = [
+            grouped(&mut w, area, 1),
+            grouped(&mut w, area, 1),
+            grouped(&mut w, area, 1),
+        ];
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(listed.iter().all(|&c| !active(&w, c)));
+        w.effects_requests.clear();
+        w.switch_mode(GameMode::Explore, true);
+        let resumed: Vec<u32> = w
+            .effects_requests
+            .iter()
+            .filter(|(o, request)| *request == HolderEffects::Resume && listed.contains(o))
+            .map(|&(o, _)| o)
+            .collect();
+        assert_eq!(resumed, listed);
+    }
+
     /// Only the listed objects are activated: one made inactive during the conversation by another cause, not on the list,
     /// stays inactive when the mode is left.
     #[test]
