@@ -2698,6 +2698,100 @@ mod tests {
         assert_eq!(ends(&mut w, p), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
     }
 
+    /// A Fly command to `position` turned to `toward` (its vector 1), its flag 0 (skip the straight-walk test) as given.
+    fn fly_to(position: Vec3, toward: Vec3, skip_walk_test: bool) -> CommandData {
+        CommandData {
+            kind: crate::commands::FLY,
+            flags: vec![skip_walk_test],
+            location: Some(crate::Location {
+                position,
+                orientation: Some(toward),
+                ..crate::Location::default()
+            }),
+            ..CommandData::default()
+        }
+    }
+
+    /// A live creature at the origin facing +y with `command` queued.
+    fn flier(command: CommandData) -> (World, u32) {
+        let (mut w, c) = mover(command);
+        w.get_mut(c).unwrap().orientation = Vec3::Y;
+        (w, c)
+    }
+
+    /// `Commands::FlyStart` (0x00742C30): an object whose creature cast (slot +0x10) is null answers 0 with no sub-action (JZ
+    /// at 0x00742C60), so the flight ends in success at the next step, the object not moved nor its controller touched.
+    #[test]
+    fn fly_start_0x00742c30_adds_nothing_for_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add_command(p, fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
+        events(&mut w);
+        step(&mut w, &mut Bare::default(), p, 0.0);
+        assert!(w.finished(p));
+        assert_eq!(w.get(p).unwrap().position, Vec3::ZERO);
+        assert!(!w.get(p).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(crate::commands::FLY, SUCCESSFUL)]);
+    }
+
+    /// `Commands::FlyStart` (0x00742C30): a creature's flight is sub-action 47 of the command's data (0x00742C86, 0x00742CA2)
+    /// toward its vector 0: a point 5 m off is flown, the command under way for the clip's step; one where the creature stands,
+    /// facing the command's orientation, is done in success at once.
+    #[test]
+    fn fly_start_0x00742c30_flies_a_creature_to_the_commands_point() {
+        let (mut w, c) = flier(fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 2.0);
+        assert!(!w.finished(c), "the flight plays");
+        assert_eq!(host.carrying.until, Some(2.0));
+        assert!(w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+
+        let (mut w, c) = flier(fly_to(Vec3::ZERO, Vec3::Y, true));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, SUCCESSFUL)]);
+    }
+
+    /// `Commands::FlyStart` (0x00742C30) copies the command's data whole (`CDataArrays_copy` 0x00A5B4A0 at 0x00742C86): its
+    /// flag 0 and vector 1 are the sub-action's. With flag 0 clear and no straight way (no walk grid), the flight fails with -4;
+    /// with flag 0 set it plays; over open ground with flag 0 clear it plays. At the creature's own point but turned away from
+    /// its vector 1, it is not done: it turns.
+    #[test]
+    fn fly_start_0x00742c30_gives_the_sub_action_the_commands_flag_0_and_orientation() {
+        let to = Vec3::new(0.0, 3.0, 0.0);
+        let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
+
+        let (mut w, c) = flier(fly_to(to, Vec3::Y, true));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(!w.finished(c), "flag 0 set: no walk test");
+
+        let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
+        step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "a straight way: the flight plays");
+
+        let (mut w, c) = flier(fly_to(Vec3::ZERO, Vec3::X, true));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(!w.finished(c), "turned away from vector 1: the turn plays");
+    }
+
+    /// `Commands::FlyStart` (0x00742C30) answers 1 whatever the place: the flight's end is its sub-action's (`Fly` 0x007A2B60).
+    /// A point past the reach (30 m) fails the command with -4.
+    #[test]
+    fn fly_start_0x00742c30_leaves_the_end_to_the_sub_action() {
+        let far = Vec3::new(0.0, FLY_MAX_DISTANCE + 1.0, 0.0);
+        let (mut w, c) = flier(fly_to(far, Vec3::Y, true));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
+    }
+
     /// Sub-action 36 first (`PUSH 0x24` at 0x007456B5, its int 0 the command's int 0): a move with a delay does not walk until
     /// the delay is out; one with none walks in the step it starts (here with no grid its search fails at once).
     #[test]
