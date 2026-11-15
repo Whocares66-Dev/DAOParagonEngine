@@ -4932,12 +4932,15 @@ fn set_current_health_0x006a7dd0_without_stats_does_nothing() {
 }
 
 /// The health handler's world: [`set_modifier_world`]'s creature (health 50 of 50) with another creature in its perception
-/// list, the queue left empty.
+/// list, the queue left empty. The making's own write of the health from 0 to 50 is a revive (0x006BC586), so the look-at
+/// enable its hook queued is dropped here: the world starts with no look-at switch and no death notice.
 fn health_handler_world() -> (World, u32) {
     let (mut w, c) = set_modifier_world();
     let area = w.get(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
     w.get_mut(c).unwrap().creature.perceived.push(seen);
+    w.look_at_switches.clear();
+    w.death_notices.clear();
     (w, c)
 }
 
