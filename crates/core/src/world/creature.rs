@@ -2705,6 +2705,19 @@ mod tests {
         assert_eq!(stack[0], I(1));
     }
 
+    /// `ScriptBackend::ForScript_GetActiveWeaponSet` (0x00797410): a read of the equipment's +0x10 attribute (the tail call
+    /// to `SmartData::Attribute::Get` at 0x00797413) stores nothing, so reading twice answers the same set and the set the
+    /// last switch stored stays active.
+    #[test]
+    fn for_script_get_active_weapon_set_0x00797410_a_read_changes_nothing() {
+        let (mut w, area) = team_world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(1)]);
+        assert_eq!(w.get(c).unwrap().state.get(crate::world::WEAPON_SET).copied(), Some(1));
+    }
+
     /// SetTeamID (0x0065BC30) with -1: `AddObjectToTeam` returns at once for team -1 (`CMP EBP, -1` at 0x006879AB), so
     /// the object is in no list, while -1 is stored as its team.
     #[test]
