@@ -2696,24 +2696,124 @@ mod tests {
     #[test]
     fn draw_or_sheathe_quick_rows_on_a_nonzero_state() {
         let has = |_| true;
-        assert_eq!(draw_or_sheathe_step(true, 2, has), StanceStep::Clip(177));
-        assert_eq!(draw_or_sheathe_step(false, 3, has), StanceStep::Clip(178));
-        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(100));
-        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(101));
+        assert_eq!(
+            draw_or_sheathe_step(true, 2, has),
+            StanceStep::Clip(QUICK_DRAW_ANIMATION)
+        );
+        assert_eq!(
+            draw_or_sheathe_step(false, 3, has),
+            StanceStep::Clip(QUICK_SHEATHE_ANIMATION)
+        );
+        assert_eq!(
+            draw_or_sheathe_step(true, 1, has),
+            StanceStep::Clip(QUICK_DRAW_ANIMATION)
+        );
+        assert_eq!(
+            draw_or_sheathe_step(true, -1, has),
+            StanceStep::Clip(QUICK_DRAW_ANIMATION)
+        );
+        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(DRAW_ANIMATION));
+        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(SHEATHE_ANIMATION));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: int 0 of 0 sheathes, 1 draws, any other toggles the drawn state (0x007A2745..0x007A2773).
+    #[test]
+    fn draw_or_sheathe_int_0_sheathes_draws_or_toggles() {
+        let with = |mode: i32| CommandData {
+            ints: vec![mode],
+            ..CommandData::default()
+        };
+        assert!(!sheathing_drawn(&with(0), true));
+        assert!(!sheathing_drawn(&with(0), false));
+        assert!(sheathing_drawn(&with(1), false));
+        assert!(sheathing_drawn(&with(1), true));
+        assert!(sheathing_drawn(&with(2), false));
+        assert!(!sheathing_drawn(&with(2), true));
+        assert!(sheathing_drawn(&with(-1), false));
+        assert!(!sheathing_drawn(&with(-1), true));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: a draw with the weapons drawn, or a sheathe with them sheathed, ends at once (0x007A27DF,
+    /// 0x007A27FB), whatever overlay is under way.
+    #[test]
+    fn draw_or_sheathe_done_at_once_where_already_as_asked() {
+        assert!(stance_already(true, true, None));
+        assert!(stance_already(false, false, None));
+        assert!(stance_already(true, true, Some(OVERLAY_SHEATHE)));
+        assert!(stance_already(false, false, Some(OVERLAY_DRAW)));
+        assert!(!stance_already(true, false, None));
+        assert!(!stance_already(false, true, None));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: the draw is stopped by 108's weight alone (0x007A27E7), the sheathe by 109's alone (0x007A2803).
+    #[test]
+    fn draw_or_sheathe_stopped_by_its_own_halfs_overlay_only() {
+        assert!(stance_already(true, false, Some(OVERLAY_DRAW)));
+        assert!(!stance_already(true, false, Some(OVERLAY_SHEATHE)));
+        assert!(stance_already(false, true, Some(OVERLAY_SHEATHE)));
+        assert!(!stance_already(false, true, Some(OVERLAY_DRAW)));
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: a creature with the row's clip plays it (sub-action 37, 0x007A2883) with flag 3 set, so the
+    /// step is the clip's length less a fifth in whole milliseconds; the hands are left to the clip.
+    #[test]
+    fn draw_or_sheathe_plays_the_rows_clip_for_its_length_less_a_fifth() {
+        let has = |r| r == DRAW_ANIMATION || r == SHEATHE_ANIMATION;
+        assert_eq!(draw_or_sheathe_step(true, 0, has), StanceStep::Clip(DRAW_ANIMATION));
+        assert_eq!(draw_or_sheathe_step(false, 0, has), StanceStep::Clip(SHEATHE_ANIMATION));
+        assert!((stance_step(1.5) - 1.2).abs() < 1e-6);
+        assert!((stance_step(0.0101) - 0.008).abs() < 1e-6);
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: a quick row the creature lacks gets no fall back to 100 or 101, nor to the unarmed rows, even
+    /// where it has them (EBP is 177 or 178 by 0x007A28EF): the hands change and the trees follow (0x007A296D).
+    #[test]
+    fn draw_or_sheathe_quick_row_without_clip_does_not_fall_back() {
+        let plain = |r| {
+            [
+                DRAW_ANIMATION,
+                SHEATHE_ANIMATION,
+                UNARMED_DRAW_ANIMATION,
+                UNARMED_SHEATHE_ANIMATION,
+            ]
+            .contains(&r)
+        };
+        assert_eq!(
+            draw_or_sheathe_step(true, 1, plain),
+            StanceStep::Hands { unarmed: None }
+        );
+        assert_eq!(
+            draw_or_sheathe_step(false, 2, plain),
+            StanceStep::Hands { unarmed: None }
+        );
+    }
+
+    /// `DrawOrSheathe` 0x007A26E0: the clipless path's combat trees follow the new state (`SetCombatTrees(!was)`, 0x007A296D), the
+    /// unarmed rows asking the same of `Play` (0x006AA7E0): on for a draw, off for a sheathe.
+    #[test]
+    fn draw_or_sheathe_unarmed_rows_ask_the_new_states_trees() {
+        assert_eq!(combat_trees_asked_by(UNARMED_DRAW_ANIMATION), Some(true));
+        assert_eq!(combat_trees_asked_by(UNARMED_SHEATHE_ANIMATION), Some(false));
+        assert_eq!(combat_trees_asked_by(QUICK_DRAW_ANIMATION), None);
+        assert_eq!(combat_trees_asked_by(QUICK_SHEATHE_ANIMATION), None);
     }
 
     /// `DrawOrSheathe` 0x007A26E0: with no clip for the row the hands are set and the unarmed 110 or 111 plays where the creature has
     /// it (0x007A28F4); for the quick rows the unarmed row is none (0x007A28F2), so the trees follow (0x007A296D).
     #[test]
     fn draw_or_sheathe_unarmed_rows() {
-        let only_unarmed = |r| r == 110 || r == 111;
+        let only_unarmed = |r| r == UNARMED_DRAW_ANIMATION || r == UNARMED_SHEATHE_ANIMATION;
         assert_eq!(
             draw_or_sheathe_step(true, 0, only_unarmed),
-            StanceStep::Hands { unarmed: Some(110) }
+            StanceStep::Hands {
+                unarmed: Some(UNARMED_DRAW_ANIMATION)
+            }
         );
         assert_eq!(
             draw_or_sheathe_step(false, 0, only_unarmed),
-            StanceStep::Hands { unarmed: Some(111) }
+            StanceStep::Hands {
+                unarmed: Some(UNARMED_SHEATHE_ANIMATION)
+            }
         );
         assert_eq!(
             draw_or_sheathe_step(true, 1, only_unarmed),
