@@ -476,6 +476,8 @@ mod tests {
     fn run_prc_scripts_0x006fa480_with_no_controlled_creature_runs_on_object_invalid() {
         let mut world = World::default();
         let invalid = crate::vm::value::OBJECT_INVALID;
+        // A default world has the hero selected: empty the selection, so nobody is controlled.
+        crate::party::set_selection(&mut world, invalid, false);
         assert_eq!(crate::party::controlled(&world), invalid);
         let mut scripts = recording(&["s"]);
         let ran = run_list(&mut world, &mut scripts, &table(&[(1, "any", "s")]), "l");
