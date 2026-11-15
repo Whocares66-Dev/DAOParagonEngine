@@ -3365,9 +3365,13 @@ fn is_conjuring_anything_not_a_creature_answers_false() {
 fn is_conjuring_pops_one_object_and_pushes_one_int() {
     let mut w = World::default();
     let c = creature(&mut w);
-    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]).len(), 1);
-    set_conjuring(&mut w, c, Some(9));
-    assert_eq!(call(&mut w, c, IS_CONJURING, &[O(c)]).len(), 1);
+    for conjuring in [None, Some(9)] {
+        set_conjuring(&mut w, c, conjuring);
+        for o in [c, OBJECT_INVALID] {
+            let stack = call(&mut w, c, IS_CONJURING, &[O(o)]);
+            assert!(matches!(stack[..], [I(_)]), "{conjuring:?} {o}: {stack:?}");
+        }
+    }
 }
 
 /// SetCombatState (0x006AE0A0): a value held is a no-op; only 1 enters, any other value runs the leave (the attack target
