@@ -8276,6 +8276,61 @@ mod tests {
         assert_eq!(names, [(GROUP, GROUP_NAME), (OTHER_GROUP, GROUP_NAME)]);
     }
 
+    /// `Journal::AddConversationLine` (0x006F25E0): with no record (the list at +0x188 empty, 0x006F2614/0x006F2622) nothing is
+    /// added and no record is made.
+    #[test]
+    fn add_conversation_line_0x006f25e0_adds_nothing_with_no_record() {
+        let mut journal = crate::Journal::default();
+        journal.add_conversation_line(7, 8);
+        assert!(journal.conversations.is_empty());
+    }
+
+    /// `Journal::AddConversationLine` (0x006F25E0): the line goes to the first record (0x006F267C), the newest
+    /// (`BeginConversationRecord` 0x006F4A40 puts it at the front); the older one is untouched.
+    #[test]
+    fn add_conversation_line_0x006f25e0_adds_to_the_newest_record() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(1, 2);
+        journal.begin_conversation();
+        journal.add_conversation_line(3, 4);
+        let expected: Vec<Vec<[u32; 3]>> = vec![vec![[3, 4, 0]], vec![[1, 2, 0]]];
+        assert_eq!(journal.conversations, expected);
+    }
+
+    /// `Journal::AddConversationLine` (0x006F25E0): the line keeps the speaker's name strref and the line's as given, its
+    /// Player flag 0 (`ConversationLine::ConversationLine` 0x006ECFE0, 0x006ED059).
+    #[test]
+    fn add_conversation_line_0x006f25e0_keeps_both_strrefs_and_no_player_flag() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(100_912, 12_194);
+        journal.add_conversation_line(NO_STRING, 0);
+        assert_eq!(journal.conversations[0], [[100_912u32, 12_194, 0], [NO_STRING, 0, 0]]);
+    }
+
+    /// `Journal::AddConversationLine` (0x006F25E0): lines are pushed at the end (0x006F2697), so a record keeps NPC lines and
+    /// replies (`AddPlayerConversationLine` 0x006F26B0) in the order said.
+    #[test]
+    fn add_conversation_line_0x006f25e0_appends_in_the_order_said() {
+        let mut journal = crate::Journal::default();
+        journal.begin_conversation();
+        journal.add_conversation_line(5, 10);
+        journal.add_player_line(11);
+        journal.add_conversation_line(6, 12);
+        assert_eq!(journal.conversations[0], [[5u32, 10, 0], [0, 11, 1], [6, 12, 0]]);
+    }
+
+    /// `Journal::ReadFromSave` (0x006F7290) replays a save's records through `AddConversationLine` (0x006F25E0, 0x006F80B7) from the
+    /// oldest, each after its record is begun, so the journal ends with the save's records, newest first, as saved.
+    #[test]
+    fn add_conversation_line_0x006f25e0_replays_a_saves_records_as_saved() {
+        let saved: Vec<Vec<[u32; 3]>> = vec![vec![[3, 4, 0], [0, 5, 1]], vec![[1, 2, 0]]];
+        let mut journal = crate::Journal::default();
+        journal.read_conversations_from_save(&saved);
+        assert_eq!(journal.conversations, saved);
+    }
+
     /// A game load (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the module's load reads the GROU list first (`CCModule::Load` at
     /// 0x006C7B83, `Journal::ReadFromSave` 0x006F7290), each group added with an empty name (0x006F7398) and its saved values; the
     /// plot manager's load after it (`CCParty::Load` at 0x006C817E, `LoadPlotResources` 0x0075DB80) names the groups of its plots
