@@ -893,6 +893,76 @@ fn getcommandint_0x0066ec70_leaves_the_command_as_it_is() {
     assert_eq!(w.get(c).unwrap().commands, queued_before);
 }
 
+/// SETCOMMANDINT (0x0066ED10): the int goes into the handler's own copy (`CDataArrays::SetInteger` 0x00A5B710 at
+/// 0x0066ED8D), released at 0x0066ED99: the script's command keeps its data, and GetCommandInt reads the old int.
+#[test]
+fn setcommandint_0x0066ed10_the_scripts_command_keeps_its_ints() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let attack = call(&mut w, c, COMMAND_ATTACK, &[O(c), I(3)]).remove(0);
+    let before = command(&w, &attack);
+    for (value, index) in [(9, 2), (9, 0), (4, 6)] {
+        call(&mut w, c, SET_COMMAND_INT, &[attack.clone(), I(value), I(index)]);
+    }
+    assert_eq!(command(&w, &attack), before);
+    assert_eq!(get_command_int(&mut w, c, &attack, 2), [I(3)]);
+    assert_eq!(get_command_int(&mut w, c, &attack, 6), [I(0)]);
+}
+
+/// SETCOMMANDINT (0x0066ED10): a handle to a queued command or the one under way sets only a copy: both keep their ints,
+/// and the queue its length and order.
+#[test]
+fn setcommandint_0x0066ed10_a_queued_or_current_command_is_unchanged() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for seconds in [1.0, 2.0, 3.0] {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(seconds)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    w.start_next(c);
+    let current_before = w.get(c).unwrap().current.clone();
+    let queued_before = w.get(c).unwrap().commands.clone();
+    let current = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let queued = call(&mut w, c, GET_COMMAND_BY_INDEX, &[O(c), I(1)]).remove(0);
+    for v in [current, queued] {
+        call(&mut w, c, SET_COMMAND_INT, &[v, I(77), I(0)]);
+    }
+    let o = w.get(c).unwrap();
+    assert_eq!(o.current, current_before);
+    assert_eq!(o.commands, queued_before);
+}
+
+/// SETCOMMANDINT (0x0066ED10): a null command skips the write (`JZ` at 0x0066ED7E); nothing changes, nothing is pushed.
+#[test]
+fn setcommandint_0x0066ed10_a_null_command_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let queued_before = w.get(c).unwrap().commands.clone();
+    let none = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    for v in [none.clone(), null] {
+        assert!(call(&mut w, c, SET_COMMAND_INT, &[v, I(5), I(0)]).is_empty());
+    }
+    assert_eq!(command(&w, &none).kind, 0);
+    assert_eq!(get_command_int(&mut w, c, &none, 0), [I(0)]);
+    assert_eq!(w.get(c).unwrap().commands, queued_before);
+}
+
+/// SETCOMMANDINT (0x0066ED10): the command and both ints are popped (0x0066ED3B, 0x0066ED5B, 0x0066ED6F) and nothing is
+/// pushed (0x0066ED9E returns 0): the stack is left empty, for an index in range, past the end or negative.
+#[test]
+fn setcommandint_0x0066ed10_pops_three_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    for index in [0, 10, -1] {
+        let stack = call(&mut w, c, SET_COMMAND_INT, &[wait.clone(), I(1), I(index)]);
+        assert!(stack.is_empty(), "{index}: {stack:?}");
+    }
+}
+
 #[test]
 fn queue_indices_are_their_low_16_bits() {
     let mut w = World::default();
