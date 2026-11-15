@@ -7642,7 +7642,13 @@ mod tests {
             }
 
             fn hint_strref(&self, table: i32, row: i32) -> Option<u32> {
-                matches!((table, row), (206, 3) | (206, 5) | (205, 7) | (272, 2)).then_some(1000 + row as u32)
+                matches!((table, row), (206, 3) | (206, 5)).then_some(1000 + row as u32)
+            }
+
+            /// SetDeathHint's StrRef cell, read by its column's hash (0x00660E82).
+            fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+                let strref = column_hash == crate::interface::functions::STRREF_HASH as i32;
+                (strref && matches!((table, row), (205, 7) | (272, 2))).then_some(1000 + row)
             }
         }
 

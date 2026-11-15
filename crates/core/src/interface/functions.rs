@@ -141,6 +141,19 @@ fn largest_achievement_id(data: &dyn crate::world::game::Data) -> Option<i32> {
     Some(initialize_offline_achievements(data)?.into_iter().fold(0, i32::max))
 }
 
+/// The hash of the column name `StrRef`, the immediate SETDEATHHINT gives the table's int getter (0x00660E7A).
+pub const STRREF_HASH: u32 = 0x4063_41BE;
+
+/// `ScriptCommand::SETDEATHHINT` (0x00660DC0): the StrRef of row `hint` in hint table `table` (205 `deathhints` by
+/// default). The table's int getter by row ID and column hash (slot +0x28, `CALL EDX` at 0x00660E82) reads it. The
+/// value is handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative ones too, and becomes the death
+/// screen's hint text (slot +0x54 on the GUI's +0xC0, 0x00660EAE). None, and the earlier hint stays, when the install has
+/// no such table (`JZ` at 0x00660E6A) or the getter finds no such row or cell (`JZ` at 0x00660E86).
+pub fn set_death_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32) -> Option<u32> {
+    data.m2da_int_hashed(table, STRREF_HASH as i32, hint)
+        .map(|strref| strref as u32)
+}
+
 const NOTHING_YET: &[(u16, u8)] = &[
     // TakeScreenshot 0x00653700: needs both strrefs in a talk table and the AutoScreenshots option, then hands a message to the game mode controller; the host writes the file (no game state).
     (TAKE_SCREENSHOT, 5),      // TakeScreenshot: the achievement screenshots
@@ -1025,11 +1038,9 @@ impl Functions<'_> {
             return self.sound_function(m, command);
         }
         if command == SET_DEATH_HINT {
-            // SetDeathHint(nDeathHint, n2DAReference = 205): kept for the death screen, which resolves it.
-            let hint = m.pop_int()?;
-            let table = m.pop_int()?;
-            // FindTable null (0x00660E6A) or the cell unread (0x00660E86) returns with no hint set: the old one stays.
-            if let Some(strref) = self.data.and_then(|d| d.hint_strref(table, hint)) {
+            let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660DF7
+            let table = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
+            if let Some(strref) = self.data.and_then(|d| set_death_hint(d, table, hint)) {
                 self.world.interface.death_hint = Some(strref);
             }
             return Ok(());
@@ -5971,5 +5982,128 @@ mod tests {
             assert!(ran, "{o:#x}");
             assert_eq!(stack, [I(5)], "{o:#x}");
         }
+    }
+
+    /// A hint host: tables 205 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given here; row
+    /// 5 of 205 has a StrRef of 0 and row 6 of -1.
+    struct Hints;
+
+    impl crate::Data for Hints {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+            if column_hash != super::STRREF_HASH as i32 {
+                return None;
+            }
+            match (table, row) {
+                (205, 5) => Some(0),
+                (205, 6) => Some(-1),
+                (205 | 272, 1..=4) => Some(table * 100 + row),
+                _ => None,
+            }
+        }
+    }
+
+    /// Runs SetDeathHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
+    fn set_death_hint_with(w: &mut crate::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
+        use crate::script_commands::SET_DEATH_HINT;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_DEATH_HINT,
+            args: cells.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(w);
+        if host {
+            f.data = Some(&Hints);
+        }
+        let ran = machine.run(&script, &mut f).is_ok();
+        (ran, machine.stack().to_vec())
+    }
+
+    /// `ScriptCommand::SETDEATHHINT` 0x00660DC0: the hint is the StrRef (hash 0x406341BE, 0x00660E7A) of the row in the
+    /// table, read by the table's int getter (0x00660E82).
+    #[test]
+    fn set_death_hint_0x00660dc0_reads_the_rows_strref_by_its_hash() {
+        assert_eq!(super::set_death_hint(&Hints, 272, 3), Some(27203));
+        assert_eq!(super::set_death_hint(&Hints, 205, 1), Some(20501));
+    }
+
+    /// One argument: the table stays 205, deathhints (0x00660E1D), the second pop skipped (`JL` at 0x00660E25).
+    #[test]
+    fn set_death_hint_0x00660dc0_takes_table_205_with_one_argument() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_death_hint_with(&mut w, &[I(2)], true);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, Some(20502));
+    }
+
+    /// Two arguments: the second is popped (0x00660E32) and is the table.
+    #[test]
+    fn set_death_hint_0x00660dc0_takes_the_second_argument_as_the_table() {
+        let mut w = crate::World::default();
+        let (ran, _) = set_death_hint_with(&mut w, &[I(2), I(272)], true);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, Some(27202));
+    }
+
+    /// The StrRef read is made a LocString as it is (0x00660E88-0x00660E91): 0 and a negative one are set too.
+    #[test]
+    fn set_death_hint_0x00660dc0_sets_a_strref_of_0_or_below() {
+        let mut w = crate::World::default();
+        set_death_hint_with(&mut w, &[I(1)], true);
+        set_death_hint_with(&mut w, &[I(5)], true);
+        assert_eq!(w.interface.death_hint, Some(0));
+        set_death_hint_with(&mut w, &[I(6)], true);
+        assert_eq!(w.interface.death_hint, Some(u32::MAX));
+    }
+
+    /// A row the table has not: the getter answers false (`JZ` at 0x00660E86) and the earlier hint stays.
+    #[test]
+    fn set_death_hint_0x00660dc0_keeps_the_hint_for_a_row_not_found() {
+        let mut w = crate::World::default();
+        set_death_hint_with(&mut w, &[I(3)], true);
+        let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, Some(20503));
+    }
+
+    /// A table the install has not: `FindTable` answers null (`JZ` at 0x00660E6A) and the earlier hint stays; so too with no
+    /// tables at all.
+    #[test]
+    fn set_death_hint_0x00660dc0_keeps_the_hint_for_a_table_not_found() {
+        let mut w = crate::World::default();
+        set_death_hint_with(&mut w, &[I(3), I(272)], true);
+        let (ran, _) = set_death_hint_with(&mut w, &[I(3), I(17)], true);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, Some(27203));
+        let (ran, _) = set_death_hint_with(&mut w, &[I(1)], false);
+        assert!(ran);
+        assert_eq!(w.interface.death_hint, Some(27203));
+    }
+
+    /// The command pushes nothing (0x00660EC1); a failed pop of either int fails it (-639, 0x00660E00): with nothing to pop,
+    /// or a table that is not an int.
+    #[test]
+    fn set_death_hint_0x00660dc0_pushes_nothing_and_fails_a_failed_pop() {
+        let mut w = crate::World::default();
+        let (ran, stack) = set_death_hint_with(&mut w, &[I(1), I(205)], true);
+        assert!(ran);
+        assert!(stack.is_empty());
+        let (ran, _) = set_death_hint_with(&mut w, &[I(1), st("x")], true);
+        assert!(!ran);
+        assert_eq!(w.interface.death_hint, Some(20501));
+        let (ran, _) = set_death_hint_with(&mut w, &[st("x")], true);
+        assert!(!ran);
     }
 }

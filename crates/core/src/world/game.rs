@@ -287,8 +287,9 @@ pub trait Data {
     fn string(&self, _id: i32) -> Option<String> {
         None
     }
-    /// The `StrRef` of a hint table's row (SetLoadHint's `loadhints`, SetDeathHint's `deathhints`: `FindTable` then the
-    /// row's cell read at 0x00660F8A and 0x00660FA6, 0x00660E6A and 0x00660E86); none for no such table, row or cell.
+    /// The `StrRef` of a hint table's row (SetLoadHint's `loadhints`: `FindTable` then the row's cell read at 0x00660F8A
+    /// and 0x00660FA6); none for no such table, row or cell. SetDeathHint reads its cell itself
+    /// (`interface::functions::set_death_hint`).
     fn hint_strref(&self, _table: i32, _row: i32) -> Option<u32> {
         None
     }
