@@ -147,14 +147,10 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (SCREENSHOT, 3),           // Screenshot (0x0064E7B0): pops its arguments, takes none
     (SEND_TO_RUN_DATABASE, 1), // SendToRunDatabase: the game's telemetry
     (SET_LOAD_HINT, 2),        // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
-    // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
-    // (sounds.md); music is the area's and its music-volume triggers'.
-    (PLAY_MUSIC, 1),         // PlayMusic
-    (SET_ATMOSPHERE_RGB, 4), // SetAtmosphereRGB: its parameter checked (interface_function)
+    (SET_ATMOSPHERE_RGB, 4),   // SetAtmosphereRGB: its parameter checked (interface_function)
     // PreloadCharGen 0x00651770: calls the backend preload (0x007C0480) and pops nothing; a resource warm-up, no state.
     (PRELOAD_CHAR_GEN, 0),            // PreloadCharGen: no character generation yet
     (CHAR_GEN_CLEAR_ABILITY_LIST, 2), // CharGen_ClearAbilityList: done in interface_function
-    (STOP_MUSIC, 1),                  // StopMusic
     (SET_LOAD_IMAGE, 1),              // SetLoadImage: no loading screen
     // ShowAllCodexEntries 0x006658B0 (ForScript_ShowAllCodexEntries 0x00760250: every plot of a codex type, each of its flags set TRUE by SetPlotFlag with no script): a debug command; a census of every .ncs of the install finds no script that calls command 619, so it
     // stays a no-op (the ledger's not-needed rows, 0x006658B0 and 0x00760250).
@@ -636,6 +632,9 @@ impl Functions<'_> {
             let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
             self.world.interface.camera_zoom = Some(z + z - 1.0); // 0x006667E1: value + value - 1.0
             return Ok(());
+        }
+        if matches!(command, PLAY_MUSIC | STOP_MUSIC) {
+            return play_or_stop_music(m);
         }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
             for _ in 0..args {
@@ -1403,6 +1402,15 @@ impl Functions<'_> {
     }
 }
 
+/// `ScriptCommand::PlayOrStopMusic` (0x0065CFD0), PlayMusic's and StopMusic's one handler: the name popped as a string
+/// (StackPopString, CALL 0x00A2F4C0 at 0x0065D01A), a cell that is no string (a resource's included) or an empty stack
+/// failing the command with -639 (0x0065D034). Then only `SoundManager::Get` (0x005B9020), its answer unused, and 0: no music
+/// is played or stopped (DAOLib sounds.md); music is the area's and its music-volume triggers'.
+fn play_or_stop_music(m: &mut Machine) -> Result<(), String> {
+    m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x0065D01A
+    Ok(())
+}
+
 /// The arguments the interface and meta functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
@@ -1468,6 +1476,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | CLOSE_QUEST_GROUP
         | REMOVE_QUEST
         | LOG_STORY_EVENT
+        | PLAY_MUSIC
+        | STOP_MUSIC
         | SHOW_SPEC_UNLOCKED_NOTIFICATION => 1,
         ENABLE_WEAPON_TRAIL
         | READ_INI_ENTRY
@@ -1753,6 +1763,60 @@ mod tests {
         let mut machine = Machine::default();
         let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
         (result, machine.stack().to_vec())
+    }
+
+    /// PlayOrStopMusic (0x0065CFD0), PlayMusic's and StopMusic's handler: the name popped as a string (0x0065D01A), 0 answered
+    /// (0x0065D051) and nothing pushed; the script goes on to the command after it.
+    #[test]
+    fn play_or_stop_music_0x0065cfd0_pops_the_name_and_goes_on() {
+        use crate::script_commands::{PLAY_MUSIC, SHOW_TUTORIAL, STOP_MUSIC};
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        for command in [PLAY_MUSIC, STOP_MUSIC] {
+            let mut w = World::default();
+            let ops = vec![
+                Op::Const(Value::String("mus_a".into())),
+                Op::Action { command, args: 1 },
+                Op::Const(I(9)),
+                Op::Action {
+                    command: SHOW_TUTORIAL,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(&mut w);
+            assert!(machine.run(&script, &mut f).is_ok());
+            assert!(
+                f.log.iter().any(|l| l == "tutorial: 9"),
+                "the script ran past the music command"
+            );
+            assert_eq!(machine.stack(), []);
+        }
+    }
+
+    /// StackPopString (0x00A2F4C0) asks for a string's tag 5: an int, a resource or an empty stack fails the pop, and the
+    /// command returns -639 (0x0065D034), failing the script.
+    #[test]
+    fn play_or_stop_music_0x0065cfd0_fails_the_script_without_a_string() {
+        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
+        for command in [PLAY_MUSIC, STOP_MUSIC] {
+            assert!(run_one_argument(command, &[]).0.is_err());
+            assert!(run_one_argument(command, &[I(3)]).0.is_err());
+            assert!(run_one_argument(command, &[Value::Resource("mus_a".into())]).0.is_err());
+        }
+    }
+
+    /// One cell popped, the name: the cell beneath it stays.
+    #[test]
+    fn play_or_stop_music_0x0065cfd0_pops_the_name_alone() {
+        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
+        for command in [PLAY_MUSIC, STOP_MUSIC] {
+            let (result, stack) = run_one_argument(command, &[I(5), Value::String("mus_a".into())]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(5)]);
+        }
     }
 
     /// `StackPopObject` (CALL 0x00A2F6D0 at 0x00651253) takes the one object off the top; the cell beneath it stays.
