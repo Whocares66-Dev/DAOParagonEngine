@@ -17,7 +17,7 @@
 //!   (a placeable itself, 0x0079AF30; a creature none) has a detected trap (+0x5EC, `SetTrapDetected` 0x0074FBD0);
 //!   else 1 with the key's byte, +0x42F or +0x430 set, or +0x42E (inside an aimed ability's area, 0x00710B90); else 0.
 //!   Its slot 0x1B8 draws it.
-//!   - A placeable: 0x19C is `CCObject` 0x00695640 (`CCPlaceable::CanGlow` 0x0074BCF0 forwards to `CCObject::CanGlow`; +0x238, its slot 28 and +0x428); 0x1A4 (0x0074CA70) its rooms in
+//!   - A placeable: 0x19C is `CCObject` 0x00695640 (`CCPlaceable::CanGlow` 0x0074BCF0 forwards to `CCObject::CanGlow`; +0x23C, its +0x70 holder's slot 0x6C `IsActive` and +0x42C); 0x1A4 (0x0074CA70) its rooms in
 //!     view (+0x6E4 == 1). Drawn (0x0074BD00) at 1 in (70, 70, 170)/255 (0x00C0CBCC), at 2 in (130, 40, 40)/255
 //!     (0x00C0CBD8).
 //!   - A creature: 0x19C (0x006AD200) is 0x00695640, then for a corpse its lootable body bag, else true when
@@ -32,9 +32,10 @@
 //!   the object brightened toward its colour, nothing drawn around it.
 //!
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
-//! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
-//! interactive, +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
-//! creature's `combat_state`, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
+//! room's darkness or the fade) kept. Slot 0x19C's `CCObject::CanGlow` is the core's
+//! (`paragon_core::use_rules::can_glow`), a creature's +0x23C its own flag and a placeable's its rooms in view.
+//! INFERRED (#169): +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
+//! creature's `combat_state`. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
@@ -199,8 +200,8 @@ fn colour_of(
     };
     match o.kind {
         paragon_core::ObjectType::Placeable => {
-            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) with +0x23C its rooms seen, and slot 0x1A4 (0x0074CA70) the
-            // same rooms' state in view (0x0074D8C0 makes both).
+            // Slot 0x19C, `CCObject::CanGlow` (0x00695640), and slot 0x1A4 (0x0074CA70), its rooms' state in view
+            // (0x0074D8C0 makes it and +0x23C, set from the same state when it is in view or seen before).
             let in_view = crate::input::controls::placeable_in_view(w, ground, rooms, id);
             match update_glow(o, can_glow(o, in_view), in_view, marks) {
                 GlowLevel::None => Vec3::ZERO,

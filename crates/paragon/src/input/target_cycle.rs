@@ -73,7 +73,7 @@ pub fn track_pending_target(
 
 /// The pending target as `GetTargetingStartObjectId` (0x0070C7D0) takes it: an object that is there, whose slot 0x19C
 /// (`CanGlow` for a creature, 0x006AD200: [`crate::render::glow::creature_can_glow`]; else `CCObject::CanGlow` 0x00695640, a
-/// placeable's +0x23C its rooms seen) answers true, and that is not dead (`CCObject::ForScript_IsDead`).
+/// placeable's +0x23C taken as its rooms in view, see [`paragon_core::use_rules::can_glow`]) answers true, and that is not dead (`CCObject::ForScript_IsDead`).
 fn live_pending(
     w: &paragon_core::World,
     install: &daolib_sys::Index,
@@ -85,7 +85,10 @@ fn live_pending(
     let o = w.get(id)?;
     let selectable = match o.kind {
         paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
-        _ => paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id)),
+        paragon_core::ObjectType::Placeable => {
+            paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id))
+        }
+        _ => paragon_core::use_rules::can_glow(o, o.shown_in_room),
     };
     (selectable && !w.is_dead(id)).then_some(id)
 }
