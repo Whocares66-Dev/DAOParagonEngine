@@ -1820,4 +1820,87 @@ mod tests {
         assert!(regions(&w, c).is_empty());
         assert_eq!(kinds(&mut w, trigger), [crate::combat::aoe::EXIT]);
     }
+
+    /// A host whose ground rises with x (z = x / 2) west of x = 10, has no ground from there, and where nothing overlaps:
+    /// the ground the cache (`CCObject::RefreshGroundCache` 0x006954C0) holds under a place for the snap.
+    struct Slope;
+    impl crate::world::game::Data for Slope {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, at: Vec3) -> Option<f32> {
+            (at.x < 10.0).then_some(at.x / 2.0)
+        }
+        fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
+            Some(false)
+        }
+        fn controllers_overlap(&self, _: Placed, _: Placed) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    /// A lone creature in an area of its own, at the origin.
+    fn lone(w: &mut crate::world::World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
+    }
+
+    /// `RefreshGroundCache` (0x006954C0) asks `GroundHeight` (CALL 0x00685430 at 0x0069551A) under the object's own place
+    /// (+0x120, LEA at 0x00695511): the height the snap (0x006B1790) puts it at is the ground straight under the place it is
+    /// given, its x and y kept.
+    #[test]
+    fn refresh_ground_cache_0x006954c0_holds_the_ground_straight_under_the_place() {
+        let mut w = crate::world::World::default();
+        let c = lone(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Slope);
+        assert_eq!(f.snap_placement(c, Vec3::new(4.0, 3.0, 9.0)), Vec3::new(4.0, 3.0, 2.0));
+        assert_eq!(
+            f.snap_placement(c, Vec3::new(6.0, -1.0, -5.0)),
+            Vec3::new(6.0, -1.0, 3.0)
+        );
+    }
+
+    /// Where no ground is met under the place, the cached height is the object's own z (+0x128 stored at 0x006954FC, which
+    /// `GroundHeight`'s miss answers again, its result being the place's z): the snap leaves the place as it is.
+    #[test]
+    fn refresh_ground_cache_0x006954c0_keeps_the_own_z_where_no_ground_is_met() {
+        let mut w = crate::world::World::default();
+        let c = lone(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Slope);
+        assert_eq!(
+            f.snap_placement(c, Vec3::new(12.0, 3.0, 9.0)),
+            Vec3::new(12.0, 3.0, 9.0)
+        );
+    }
+
+    /// With no area to ask (GetArea null, JZ at 0x0069550C) the cache keeps the own z: a host with no ground leaves the
+    /// place as given.
+    #[test]
+    fn refresh_ground_cache_0x006954c0_keeps_the_own_z_with_nothing_to_ask() {
+        let mut w = crate::world::World::default();
+        let c = lone(&mut w);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.snap_placement(c, Vec3::new(4.0, 3.0, 9.0)), Vec3::new(4.0, 3.0, 9.0));
+    }
+
+    /// The level normal (0, 0, 1) the cache starts from (0x006954D6..0x006954F1) leaves a run's step whole
+    /// (`CornerFactor` 0x00A63450 reads it at +0x1B0), whatever way the creature faces.
+    #[test]
+    fn refresh_ground_cache_0x006954c0_level_normal_leaves_the_step_whole() {
+        for facing in [
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+            Vec3::new(0.6, 0.8, 0.0),
+        ] {
+            assert_eq!(crate::movement::slope_factor(Vec3::new(0.0, 0.0, 1.0), facing), 1.0);
+        }
+    }
 }
