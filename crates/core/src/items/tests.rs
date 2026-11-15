@@ -10186,7 +10186,8 @@ fn get_item_attack_rating_0x0065e230_pushes_the_base_items_combat_rating_alone()
     i.material_progress = 3;
     i.value = 999;
     assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(item)]), [F(3.5)]);
-    // Another base item's row is not read.
+    // `GetFloat` is given the item's own base item as the row (MOVZX of +0x464 at 0x0065E272): an item of another row reads
+    // that row, here without a cell, so 0.0.
     let other = made(&mut w, RATING_BASE + 1);
     assert_eq!(call(&mut w, &data, c, GET_ITEM_ATTACK_RATING, &[O(other)]), [F(0.0)]);
 }
