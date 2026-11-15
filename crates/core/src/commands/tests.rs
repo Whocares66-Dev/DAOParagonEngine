@@ -3769,6 +3769,13 @@ fn getcurrentscriptname_0x00654d40_a_nested_script_reads_its_own_name() {
     );
 }
 
+/// The degrees `Vector3::ToAngle` (0x004EE570) gives for an atan2 of `turns_of_pi` times pi: the radians rounded to a
+/// float, times the double at 0x00AF0E50 (`DEGREES_PER_RADIAN`, not 180 / pi: half a turn reads 180.00015), rounded again.
+fn bearing(turns_of_pi: f64) -> f32 {
+    let radians = (turns_of_pi * std::f64::consts::PI) as f32;
+    (f64::from(radians) * crate::math::angle::DEGREES_PER_RADIAN) as f32
+}
+
 /// GetFacing(c, mirror) of a creature whose orientation (+0x130) is `v`, the float it pushes.
 fn get_facing_of(v: Vec3, mirror: i32) -> f32 {
     let mut w = World::default();
@@ -3785,9 +3792,9 @@ fn get_facing_of(v: Vec3, mirror: i32) -> f32 {
 #[test]
 fn getfacing_0x00655090_mirror_one_negates_y_before_to_angle() {
     let f = get_facing_of(Vec3::new(-1.0, 1.0, 0.0), 1);
-    assert!((f - 135.0).abs() < 1e-4, "{f}");
+    assert!((f - bearing(0.75)).abs() < 1e-4, "{f}");
     let f = get_facing_of(Vec3::new(1.0, 1.0, 0.0), 1);
-    assert!((f + 135.0).abs() < 1e-4, "{f}");
+    assert!((f - bearing(-0.75)).abs() < 1e-4, "{f}");
 }
 
 /// GetFacing (0x00655090): any bMirrorYAxis but exactly 1 skips the negation (`JNZ` at 0x0065511B): the engine angle.
@@ -3795,7 +3802,7 @@ fn getfacing_0x00655090_mirror_one_negates_y_before_to_angle() {
 fn getfacing_0x00655090_other_mirror_values_give_the_engine_angle() {
     for mirror in [0, 2, -1] {
         let f = get_facing_of(Vec3::new(-1.0, 1.0, 0.0), mirror);
-        assert!((f - 45.0).abs() < 1e-4, "mirror {mirror}: {f}");
+        assert!((f - bearing(0.25)).abs() < 1e-4, "mirror {mirror}: {f}");
     }
 }
 
@@ -3804,11 +3811,11 @@ fn getfacing_0x00655090_other_mirror_values_give_the_engine_angle() {
 #[test]
 fn getfacing_0x00655090_keeps_the_sign_of_a_zero_x() {
     let south = get_facing_of(Vec3::new(0.0, -1.0, 0.0), 0);
-    assert!((south + 180.0).abs() < 1e-4, "{south}");
+    assert!((south - bearing(-1.0)).abs() < 1e-4, "{south}");
     let north_mirrored = get_facing_of(Vec3::new(0.0, 1.0, 0.0), 1);
-    assert!((north_mirrored + 180.0).abs() < 1e-4, "{north_mirrored}");
+    assert!((north_mirrored - bearing(-1.0)).abs() < 1e-4, "{north_mirrored}");
     let negative_zero = get_facing_of(Vec3::new(-0.0, -1.0, 0.0), 0);
-    assert!((negative_zero - 180.0).abs() < 1e-4, "{negative_zero}");
+    assert!((negative_zero - bearing(1.0)).abs() < 1e-4, "{negative_zero}");
 }
 
 /// GetFacing (0x00655090): ToAngle (0x004EE570) reads x and y alone, so a tilted or long orientation gives its bearing
@@ -3816,9 +3823,9 @@ fn getfacing_0x00655090_keeps_the_sign_of_a_zero_x() {
 #[test]
 fn getfacing_0x00655090_ignores_z_and_length() {
     let f = get_facing_of(Vec3::new(-2.0, 2.0, 5.0), 0);
-    assert!((f - 45.0).abs() < 1e-4, "{f}");
+    assert!((f - bearing(0.25)).abs() < 1e-4, "{f}");
     let f = get_facing_of(Vec3::new(-2.0, 2.0, -5.0), 1);
-    assert!((f - 135.0).abs() < 1e-4, "{f}");
+    assert!((f - bearing(0.75)).abs() < 1e-4, "{f}");
 }
 
 /// GetFacing (0x00655090): an id GetObjectById (0x005D5BE0) does not find pushes the -1.0 stored first (0x006550A9).
@@ -3882,7 +3889,7 @@ fn getfacing_0x00655090_a_failed_pop_fails_the_command() {
     let mut machine = Machine::default();
     machine.run(&script, &mut Functions::new(&mut w)).unwrap();
     assert!(
-        matches!(machine.stack(), [F(f)] if (f - 135.0).abs() < 1e-4),
+        matches!(machine.stack(), [F(f)] if (f - bearing(0.75)).abs() < 1e-4),
         "{:?}",
         machine.stack()
     );
