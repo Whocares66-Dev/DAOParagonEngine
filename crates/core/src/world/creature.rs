@@ -643,8 +643,8 @@ pub fn ignores_2da_probabilities(world: &crate::world::World, creature: u32) -> 
 /// What a GetNearestObject* asks for (the shared handler ScriptCommand::GetNearestObjects 0x00671510 serves 127 and 433
 /// to 436) besides the type and the flags: a tag (435; empty for the
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
-/// on/off switch; off for the rest). The handler never sets the group and hostility slots for
-/// 433, 435 and 436 (lib-agent-2-nearest.md): -1 and off are the evident intent.
+/// on/off switch; off for the rest). The handler starts the group at -1 and the hostility at 0
+/// (0x0067156E, 0x00671572), which the commands that pop neither keep.
 pub(crate) struct Nearest {
     pub(crate) tag: String,
     pub(crate) group: i32,
@@ -1236,9 +1236,16 @@ impl Functions<'_> {
                 let living = m.pop_int()? != 0;
                 let perceived = m.pop_int()? != 0;
                 let include_self = m.pop_int()? != 0;
-                let (area, at) = self.world.get(from).map_or((0, Vec3::ZERO), |o| (o.area, o.position));
-                let found =
-                    self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what); // 0x00671800
+                // The source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none)
+                // and its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
+                // missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).
+                let source = self
+                    .world
+                    .object(from)
+                    .and_then(|o| self.world.area(from).map(|area| (area, o.position)));
+                let found = source.map_or_else(Vec::new, |(area, at)| {
+                    self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
+                });
                 m.push(Value::Array(0x43, found));
             }
             GET_NEAREST_OBJECT_TO_LOCATION => {
@@ -1247,7 +1254,7 @@ impl Functions<'_> {
                 let l = self.pop_location(m)?;
                 let kind = m.pop_int()?;
                 // A count of 0 or less is 1 (0x006716AB), and the ids are cut to it (0x00671845).
-                let count = m.pop_int()?.max(1) as usize; // StackPopInteger called at 0x0067166D
+                let count = m.pop_int()?.max(1) as usize; // StackPopInteger called at 0x0067169A
                 let sorted = area_by_x(self.world, l.area);
                 let world = &*self.world;
                 let found = crate::area_index::nearest_objects(
@@ -6195,6 +6202,117 @@ mod tests {
             &[O(me), I(-1), I(CREATURE), I(5), I(0), I(0), I(0)],
         ));
         assert_eq!(by_group.len(), 3);
+    }
+
+    /// A source creature in an area with three creatures at x 1, 2 and 3 in groups 0, 4 and 4; the area, the source and
+    /// the three, nearest first.
+    fn nearest_scene() -> (World, u32, u32, [u32; 3]) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let me = w.add(ObjectType::Creature, "me", "", area, Vec3::ZERO);
+        let near = w.add(ObjectType::Creature, "near", "", area, Vec3::new(1.0, 0.0, 0.0));
+        let mid = w.add(ObjectType::Creature, "mid", "", area, Vec3::new(2.0, 0.0, 0.0));
+        let far = w.add(ObjectType::Creature, "far", "", area, Vec3::new(3.0, 0.0, 0.0));
+        for (o, g) in [(me, 0), (near, 0), (mid, 4), (far, 4)] {
+            w.get_mut(o).unwrap().state.insert("group", g);
+        }
+        (w, area, me, [near, mid, far])
+    }
+
+    fn nearest_ids(v: Vec<Value>) -> Vec<Value> {
+        match v.as_slice() {
+            [Value::Array(0x43, items)] => items.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The handler (0x00671510) pops the source, then the command's own argument (436's group), then the type mask and the
+    /// count, then living, perceived and include-self.
+    #[test]
+    fn get_nearest_objects_pops_source_argument_type_then_count() {
+        let (mut w, _, me, [near, mid, far]) = nearest_scene();
+        let creature = ObjectType::Creature.bit() as i32;
+        let args = [O(me), I(4), I(creature), I(5), I(0), I(0), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_GROUP, &args)),
+            [O(mid), O(far)]
+        );
+        // Include-self, the last popped: the source comes first, at distance 0.
+        let args = [O(me), I(creature), I(2), I(0), I(0), I(1)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)),
+            [O(me), O(near)]
+        );
+    }
+
+    /// A count of 0 or less is 1 (0x006716A7 to 0x006716AD).
+    #[test]
+    fn get_nearest_objects_count_below_one_is_one() {
+        let (mut w, _, me, [near, ..]) = nearest_scene();
+        for count in [0, -3] {
+            let got = call(
+                &mut w,
+                me,
+                GET_NEAREST_OBJECT,
+                &[O(me), I(-1), I(count), I(0), I(0), I(0)],
+            );
+            assert_eq!(nearest_ids(got), [O(near)], "count {count}");
+        }
+    }
+
+    /// The ids are cut to the count (0x00671843 to 0x00671856): two of three, the nearest.
+    #[test]
+    fn get_nearest_objects_cuts_to_the_count() {
+        let (mut w, _, me, [near, mid, _]) = nearest_scene();
+        let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(2), I(0), I(0), I(0)]);
+        assert_eq!(nearest_ids(got), [O(near), O(mid)]);
+    }
+
+    /// The source is found by `GetObjectById` (0x006717B7): an area is none, and the empty array is pushed (`JZ` at
+    /// 0x006717C0), though objects stand in the area that holds it.
+    #[test]
+    fn get_nearest_objects_from_an_area_is_empty() {
+        let (mut w, area, me, _) = nearest_scene();
+        w.add(ObjectType::Area, "b", "b", w.module(), Vec3::new(1.0, 0.0, 0.0));
+        let got = call(
+            &mut w,
+            me,
+            GET_NEAREST_OBJECT,
+            &[O(area), I(-1), I(5), I(0), I(0), I(0)],
+        );
+        assert_eq!(got, [Value::Array(0x43, vec![])]);
+    }
+
+    /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds nothing,
+    /// though another object shares its area id.
+    #[test]
+    fn get_nearest_objects_from_an_object_in_no_area_is_empty() {
+        let mut w = World::default();
+        let me = w.add(ObjectType::Creature, "me", "", w.module(), Vec3::ZERO);
+        w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
+        let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
+        assert_eq!(got, [Value::Array(0x43, vec![])]);
+    }
+
+    /// The group starts at -1 and the hostility at 0 (0x0067156E, 0x00671572): GetNearestObject finds every group, hostile or
+    /// not; ByHostility's int is on for any value but 0 (the filter's test, 0x0067FEC0).
+    #[test]
+    fn get_nearest_objects_defaults_any_group_and_hostility_off() {
+        let (mut w, _, me, [near, mid, far]) = nearest_scene();
+        w.set_hostile(0, 4, true);
+        let creature = ObjectType::Creature.bit() as i32;
+        let got = call(
+            &mut w,
+            me,
+            GET_NEAREST_OBJECT,
+            &[O(me), I(creature), I(5), I(0), I(0), I(0)],
+        );
+        assert_eq!(nearest_ids(got), [O(near), O(mid), O(far)]);
+        let args = [O(me), I(2), I(creature), I(5), I(0), I(0), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_HOSTILITY, &args)),
+            [O(mid), O(far)]
+        );
     }
 
     /// SetCreatureIsStatue (`SetIsStatue` 0x0069F4A0): a creature made a statue stops what it is doing, and the byte is a flag.
