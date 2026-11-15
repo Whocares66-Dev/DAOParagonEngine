@@ -396,9 +396,10 @@ pub(crate) fn place(
     };
     tactical_step(&mut game, &view, &watched, ground.sweeps(), dt);
     // While the focus's ease runs that is the focus, with no pan or party's height.
+    let rise = game.pan_rise_in_focus(t);
     let focus = game
         .step_ease(live.core(), dt)
-        .unwrap_or(Vec3::new(live.x + game.pan.x, live.y + game.pan.y, focus_z).core());
+        .unwrap_or(Vec3::new(live.x + game.pan.x, live.y + game.pan.y, focus_z + rise).core());
     game.focus = Some(focus);
     crate::camera::publish_focus(game.focus);
     game.target_was = Some(Vec2::new(live.x, live.y).core());

@@ -616,6 +616,10 @@ pub struct Camera {
     /// The tactical view's pan over the ground (the game's x and y), as the view's tests last kept it: the focus's offset
     /// (`GetFocusOffset` 0x0076EBB0, the controller's +0xF0 and +0x100 summed).
     pub pan: Vec2,
+    /// The pan's height (its z lane, +0x108), which [`Camera::pan`] leaves out: `PullToParty` (0x0076FDD0) moves it along
+    /// with x and y, the way to the member being 3D (0x0077000C); `ClearPan` zeroes it; its square counts in the pull's
+    /// least pan (0x0076FE01); and the focus takes it ([`Camera::pan_rise_in_focus`]).
+    pub pan_rise: f32,
     /// The pan the player's input asks for this frame (an arrow, the screen's edge or the middle button's grab, without the
     /// act button): the frame's `TacticalStep` goes to `PlayerPan` with it, and takes it.
     pub pan_wanted: Option<Vec2>,
@@ -751,6 +755,7 @@ impl Default for Camera {
             pan_wanted: None,
             target_was: None,
             pull_party: 0.0,
+            pan_rise: 0.0,
             height: 1.75,
             // 0x0076FA3A: +0xE8 is 0 (the FLDZ of 0x0076F8FF still on the stack).
             party_z: Some(0.0),
@@ -806,9 +811,18 @@ impl Camera {
     /// is now.
     pub fn clear_pan(&mut self) {
         self.pan = Vec2::ZERO;
+        self.pan_rise = 0.0;
         if let Some(grab) = &mut self.grab {
             grab.1 = Vec2::ZERO;
         }
+    }
+
+    /// What the pan's height adds to the focus's height at the view blend `t` ([`Camera::toward_tactical`]):
+    /// `UpdateFocus` (0x00771250) adds the whole focus offset (`GetFocusOffset` 0x0076EBB0, 0x007712F5) to the creature's
+    /// place, then under the close view's zoom blends its height toward the party's by `t` (0x0077132A..0x0077133E), so the
+    /// pan's height is kept times 1 - t.
+    pub fn pan_rise_in_focus(&self, t: f32) -> f32 {
+        (1.0 - t) * self.pan_rise
     }
 
     /// After a conversation the zoom is snapped to the setting (CAMERA.md "After a conversation", `GameModeDialog::Leave`):
@@ -1552,7 +1566,8 @@ impl View {
 ///   (`EaseFocusBackToTarget` 0x0076F470): over max(0.3, 0.6 (1 - d / 60)) s from the focus to the creature, at once past
 ///   60 m.
 /// - `PullToParty` (0x0076FDD0): with a pan, when no member is on the screen its speed grows 30 m/s² (0x00C0E038), else
-///   falls 900 m/s² to nothing; while it runs the pan moves toward the member nearest the focus (in x and y).
+///   falls 900 m/s² to nothing; while it runs the pan moves toward the member nearest the focus (chosen by x and y, the
+///   way 3D: the pan's height, [`Camera::pan_rise`], moves with it). A pan under 1e-6 squared in 3D zeroes the speed.
 /// - only while a member is on the screen (`PartyInView` 0x00770230): `PlayerPan` (0x007703F0) when the player pans, which
 ///   holds the view against the creature's move and keeps the result when the moved camera still shows a member, or drops
 ///   the frame's pan and starts a grab again at the cursor; otherwise `KeepInView` (0x00770BB0, [`View::keeps_still`]).
@@ -1592,7 +1607,8 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         return;
     }
     let visible = view.party_in_view(last, None, &watched.members, &watched.spaces);
-    if game.pan.length_squared() < PAN_MIN_SQ {
+    // The pan's length in 3D (0x0076FDD9..0x0076FE03), its height with it.
+    if game.pan.length_squared() + game.pan_rise * game.pan_rise < PAN_MIN_SQ {
         game.pull_party = 0.0;
     } else if !watched.members.is_empty() {
         // `PullToParty` (0x0076FDD0): with no member to pull toward it returns before the speed is touched (0x0076FE32,
@@ -1602,7 +1618,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
         } else {
             game.pull_party + PARTY_PULL * dt
         };
-        // Measured from last frame's focus (+0x70); the pan takes x and y.
+        // Measured from last frame's focus (+0x70); the pan takes x and y, its height the z (`ADDPS` 0x00770015).
         let focus = game.focus.unwrap_or_else(|| (at + game.pan).extend(view.focus_z));
         // The nearest member by x and y alone (0x0076FEAB: the z term is the 0 stored at 0x0076FE67), starting from member 0 at
         // 65505 (0x0076FE46) and replaced only by a strictly nearer one (0x0076FECA).
@@ -1621,6 +1637,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
             let way = (nearest.0 - focus).normalized();
             game.pan.x += way.x * game.pull_party * dt;
             game.pan.y += way.y * game.pull_party * dt;
+            game.pan_rise += way.z * game.pull_party * dt;
         }
     }
     if visible {
@@ -3908,6 +3925,144 @@ mod tests {
         assert!(b.pan.x > 0.0, "{:?}", b.pan);
         // No member: the speed stays.
         assert_eq!(pulled(vec![], SPEED_HELD).pull_party, SPEED_HELD);
+    }
+
+    /// A tactical step with the pan at `pan` and height `rise`, the last focus at `focus`, the pull's speed at `speed` and
+    /// the party `members`: the camera after it.
+    fn pull_step(pan: Vec2, rise: f32, focus: Vec3, speed: f32, members: Vec<(Vec3, bool)>) -> Camera {
+        let view = tactical_view(Vec3::ZERO);
+        let watched = Watched {
+            spaces: vec![MEMBER_SPACE; members.len()],
+            members,
+            hostile_targets: vec![],
+        };
+        let mut game = tactical_camera();
+        game.pan = pan;
+        game.pan_rise = rise;
+        game.focus = Some(focus);
+        game.pull_party = speed;
+        tactical_step(&mut game, &view, &watched, None, FRAME);
+        game
+    }
+
+    /// `PullToParty` (0x0076FE0D..0x0076FE1C): a pan under `PAN_MIN_SQ` in 3D zeroes the speed and moves nothing.
+    #[test]
+    fn pull_to_party_0x0076fdd0_a_pan_under_the_least_zeroes_the_speed() {
+        let tiny = Vec2::new(1e-4, 0.0);
+        assert!(tiny.length_squared() < PAN_MIN_SQ);
+        let game = pull_step(tiny, 0.0, OFF_SCREEN.extend(0.0), SPEED_HELD, vec![(Vec3::ZERO, true)]);
+        assert_eq!(game.pull_party, 0.0);
+        assert_eq!(game.pan_rise, 0.0);
+        let still = pull_step(
+            Vec2::ZERO,
+            0.0,
+            OFF_SCREEN.extend(0.0),
+            SPEED_HELD,
+            vec![(Vec3::ZERO, true)],
+        );
+        assert_eq!(still.pull_party, 0.0);
+        assert_eq!(still.pan, Vec2::ZERO);
+    }
+
+    /// `PullToParty` (0x0076FE01): the pan's height counts in its length, so a pan with no x and y but a height pulls.
+    #[test]
+    fn pull_to_party_0x0076fdd0_a_pan_height_alone_still_pulls() {
+        let game = pull_step(
+            Vec2::ZERO,
+            1.0,
+            OFF_SCREEN.extend(1.0),
+            SPEED_HELD,
+            vec![(Vec3::ZERO, true)],
+        );
+        assert_eq!(game.pull_party, SPEED_HELD + PARTY_PULL * FRAME);
+        assert!(game.pan.y < 0.0, "{:?}", game.pan);
+    }
+
+    /// `PullToParty` (0x0076FE32, 0x0076FE40): with no member neither the speed nor the pan moves.
+    #[test]
+    fn pull_to_party_0x0076fdd0_no_member_moves_nothing() {
+        let game = pull_step(OFF_SCREEN, 1.0, OFF_SCREEN.extend(1.0), SPEED_HELD, vec![]);
+        assert_eq!(game.pull_party, SPEED_HELD);
+        assert_eq!(game.pan, OFF_SCREEN);
+        assert_eq!(game.pan_rise, 1.0);
+    }
+
+    /// `PullToParty` (0x0076FECA): a later member as near as the best is not taken, so of two members tied in x and y the
+    /// first is pulled toward.
+    #[test]
+    fn pull_to_party_0x0076fdd0_a_tie_keeps_the_earlier_member() {
+        let east = (Vec3::new(100.0, OFF_SCREEN.y, 0.0), true);
+        let west = (Vec3::new(-100.0, OFF_SCREEN.y, 0.0), true);
+        let focus = OFF_SCREEN.extend(0.0);
+        assert!(pull_step(OFF_SCREEN, 0.0, focus, SPEED_HELD, vec![east, west]).pan.x > 0.0);
+        assert!(pull_step(OFF_SCREEN, 0.0, focus, SPEED_HELD, vec![west, east]).pan.x < 0.0);
+    }
+
+    /// `PullToParty` (0x0076FF40..0x0076FF63, 0x0076FF91): with a member on the screen the speed falls by 30² dt and stops
+    /// at 0, never below; at 0 the pan (and its height) does not move.
+    #[test]
+    fn pull_to_party_0x0076fdd0_the_falling_speed_stops_at_zero_and_moves_nothing() {
+        let pan = Vec2::new(0.0, 1.0);
+        assert!(SPEED_HELD < PARTY_PULL * PARTY_PULL * FRAME);
+        let game = pull_step(pan, 0.5, pan.extend(0.0), SPEED_HELD, vec![(Vec3::ZERO, true)]);
+        assert_eq!(game.pull_party, 0.0);
+        assert_eq!(game.pan, pan);
+        assert_eq!(game.pan_rise, 0.5);
+    }
+
+    /// `PullToParty` (0x0076FF97..0x00770018): the pan and its height move by (way x speed) x dt, the way the 3D direction
+    /// from the last focus to the member normalised, the speed this frame's.
+    #[test]
+    fn pull_to_party_0x0076fdd0_moves_the_pan_and_its_height_along_the_3d_way() {
+        let member = Vec3::new(0.0, 0.0, -80.0);
+        let focus = OFF_SCREEN.extend(0.0);
+        let game = pull_step(OFF_SCREEN, 0.0, focus, SPEED_HELD, vec![(member, true)]);
+        let speed = SPEED_HELD + PARTY_PULL * FRAME;
+        assert_eq!(game.pull_party, speed);
+        let way = (member - focus).normalized();
+        assert_eq!(
+            game.pan,
+            Vec2::new(
+                OFF_SCREEN.x + way.x * speed * FRAME,
+                OFF_SCREEN.y + way.y * speed * FRAME
+            )
+        );
+        assert_eq!(game.pan_rise, way.z * speed * FRAME);
+        assert!(game.pan_rise < 0.0);
+    }
+
+    /// `UpdateFocus` (0x00771250) on the pull's height: the focus offset's height is added to the creature's, then blended
+    /// toward the party's height by t under the close view's zoom (0x0077132A..0x0077133E): kept times 1 - t.
+    #[test]
+    fn update_focus_keeps_the_pan_height_times_one_less_the_blend() {
+        let game = Camera {
+            pan_rise: 2.0,
+            ..tactical_camera()
+        };
+        assert_eq!(game.pan_rise_in_focus(0.0), 2.0);
+        assert_eq!(game.pan_rise_in_focus(0.25), 1.5);
+        assert_eq!(game.pan_rise_in_focus(1.0), 0.0);
+    }
+
+    /// `ClearPan` (0x0076EC00) zeroes the pan's height (+0x108) with x and y, so the next pull finds no pan and zeroes the
+    /// speed.
+    #[test]
+    fn clear_pan_zeroes_the_pan_height_and_the_next_pull_stops() {
+        let mut game = Camera {
+            pan: PAN_HELD,
+            pan_rise: 1.0,
+            ..tactical_camera()
+        };
+        game.clear_pan();
+        assert_eq!(game.pan_rise, 0.0);
+        let after = pull_step(
+            game.pan,
+            game.pan_rise,
+            OFF_SCREEN.extend(0.0),
+            SPEED_HELD,
+            vec![(Vec3::ZERO, true)],
+        );
+        assert_eq!(after.pull_party, 0.0);
     }
 
     /// The creature alone at the origin, the tactical camera's party.
