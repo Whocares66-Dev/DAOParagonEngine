@@ -565,8 +565,11 @@ impl Functions<'_> {
             .map(|o| crate::world::properties::get(&rows, o, p, kind))
     }
 
-    /// Sets an object's property as `SetCreatureProperty` does: its flag 1 (`PUSH 1` before `SetCurrent` 0x0071B320 at
-    /// 0x00669970 and `SetBase` 0x0071B230 at 0x0066994A), so a health that reaches 0 kills.
+    /// Sets an object's property as `SetCreatureProperty` does: its flag 1 (`PUSH 1` before `SetBase` 0x0071B230 at
+    /// 0x0066994A, `SetCurrent` 0x0071B320 at 0x00669970 and `SetModifier` 0x0071B280 at 0x00669982), so a health that
+    /// reaches 0 kills. The three `CCCreatureStats` setters work the same way. Each reads the property's own current
+    /// before it writes (`CreatureProperties::GetCurrent`, 0x0071B292 in `SetModifier`), writes, and then hands that old
+    /// value to `NotifyPropertyChanged` (0x0071B2BB) for the same property.
     pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
         let rows = self.property_rows();
         if p >= crate::world::properties::PARTY_FIRST {
@@ -575,18 +578,38 @@ impl Functions<'_> {
             }
             return;
         }
-        let was_dead = self.world.creature_dead(o);
-        let old_mana = self.mana_before(o, p);
+        let old = self.property(o, p, crate::world::properties::CURRENT).unwrap_or(0.0);
         if let Some(x) = self.world.get_mut(o) {
             crate::world::properties::set(&rows, x, p, kind, value);
         }
-        self.health_changed(o, was_dead, true);
-        self.mana_changed(o, p, old_mana);
+        self.notify_property_changed(o, p, old, true);
     }
 
-    /// A creature's mana or stamina current before a write of property `p` (the old value `CCCreatureStats::SetBase`,
-    /// `SetCurrent` and `SetModifier` take with `CreatureProperties::GetCurrent` before they write: 0x0071B230, 0x0071B320,
-    /// 0x0071B280); 0 for any other property.
+    /// `CCCreatureStats::NotifyPropertyChanged` (0x00719A00): `old` is property `p`'s current from before the write. Only a
+    /// creature's stats notify (stats+0x5C, `TEST ECX, ECX; JZ` at 0x00719A03). Health (7) goes to `OnHealthChanged`
+    /// (0x006BC4B0) and mana or stamina (8) to `OnManaStaminaChanged`; no other property notifies.
+    ///
+    /// `OnHealthChanged` compares the old float itself. The creature counts as alive before the write when `old` is
+    /// strictly above 0 (FCOM, `TEST AH, 0x41; JNZ` at 0x006BC4DD), and as dead before it when `old` is at or below 0. A
+    /// NaN goes down neither branch (0x006BC573, `JP` past both).
+    pub(crate) fn notify_property_changed(&mut self, o: u32, p: i32, old: f32, flag: bool) {
+        use std::cmp::Ordering::Greater;
+        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+            return;
+        }
+        match p {
+            HEALTH => match old.partial_cmp(&0.0) {
+                Some(Greater) => self.health_changed(o, false, flag),
+                Some(_) => self.health_changed(o, true, flag),
+                None => {}
+            },
+            MANA_STAMINA => self.mana_changed(o, p, old),
+            _ => {}
+        }
+    }
+
+    /// A creature's mana or stamina current before an add to property `p` (the old value an update reads with
+    /// `CreatureProperties::GetCurrent` before it writes); 0 for any other property.
     fn mana_before(&mut self, o: u32, p: i32) -> f32 {
         if p == MANA_STAMINA {
             self.property(o, MANA_STAMINA, crate::world::properties::CURRENT)

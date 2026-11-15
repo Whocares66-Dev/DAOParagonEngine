@@ -4083,3 +4083,175 @@ fn notify_property_changed_0x00719a00_of_another_property_notifies_nothing() {
     assert!(depleted_creators(&mut w, c).is_empty());
     assert_eq!(death_effects(&w, c), 0);
 }
+
+/// Fixture: an attribute that is neither health nor mana or stamina.
+const SET_MODIFIER_OTHER: i32 = 1;
+
+/// A world whose properties.gda rows hold health (7) and mana or stamina (8) as depletables from 0, and an attribute
+/// (`SET_MODIFIER_OTHER`), each from 0 to 999; and a creature in it with health 50 of 50 and mana 30 of 30. The queue is
+/// left empty.
+fn set_modifier_world() -> (World, u32) {
+    use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+    let row = |kind| Row {
+        kind,
+        min: 0.0,
+        max: 999.0,
+        link: 0,
+        regen: 0,
+        regen_combat: 0,
+    };
+    let mut rows = Rows::new();
+    rows.insert(SET_MODIFIER_OTHER, row(Kind::Attribute));
+    rows.insert(HEALTH, row(Kind::Depletable));
+    rows.insert(MANA_STAMINA, row(Kind::Depletable));
+    let mut w = World::default();
+    w.property_rows = Some(Arc::new(rows));
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.set_property(c, HEALTH, BASE, 50.0);
+    f.set_property(c, HEALTH, CURRENT, 50.0);
+    f.set_property(c, MANA_STAMINA, BASE, 30.0);
+    f.set_property(c, MANA_STAMINA, CURRENT, 30.0);
+    depleted_creators(&mut w, c);
+    (w, c)
+}
+
+/// `SetCreatureProperty`'s modifier: `CCCreatureStats::SetModifier` 0x0071B280 with flag 1 (0x00669982).
+fn set_modifier(w: &mut World, o: u32, p: i32, value: f32) {
+    Functions::new(w).set_property(o, p, crate::world::properties::MODIFIER, value);
+}
+
+fn current(w: &mut World, o: u32, p: i32) -> f32 {
+    Functions::new(w)
+        .property(o, p, crate::world::properties::CURRENT)
+        .unwrap()
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280 writes the modifier through `CreatureProperties::SetModifier` (0x0071B2A6),
+/// and a depletable's current is then kept within its new total.
+#[test]
+fn set_modifier_0x0071b280_writes_the_modifier_and_keeps_the_current_within_the_total() {
+    use crate::world::properties::{MODIFIER, TOTAL};
+    let (mut w, c) = set_modifier_world();
+    set_modifier(&mut w, c, HEALTH, -20.0);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(c, HEALTH, MODIFIER), Some(-20.0));
+    assert_eq!(f.property(c, HEALTH, TOTAL), Some(30.0));
+    assert_eq!(current(&mut w, c, HEALTH), 30.0);
+    assert_eq!(death_effects(&w, c), 0);
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280: the health read before the write (GetCurrent, 0x0071B292) is handed to
+/// `NotifyPropertyChanged(7, old, 1)` (0x0071B2BB). A modifier that takes the health from above 0 to 0 kills the creature,
+/// and the script's flag 1 applies the death effect (`OnHealthChanged` 0x006BC4B0).
+#[test]
+fn set_modifier_0x0071b280_that_takes_health_to_zero_kills() {
+    let (mut w, c) = set_modifier_world();
+    set_modifier(&mut w, c, HEALTH, -50.0);
+    assert_eq!(current(&mut w, c, HEALTH), 0.0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 1);
+}
+
+/// `OnHealthChanged` (0x006BC4B0, FCOM at 0x006BC4D2) compares the old health as the float `SetModifier` read, against the
+/// new health as an int (slot 0x120). A creature at 0.5 is alive before the write, and its health reads 0 after it, so even a
+/// modifier that leaves its current where it is kills it.
+#[test]
+fn set_modifier_0x0071b280_compares_the_old_health_as_a_float() {
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.5);
+    set_modifier(&mut w, c, HEALTH, 0.0);
+    assert_eq!(current(&mut w, c, HEALTH), 0.5);
+    assert_eq!(death_effects(&w, c), 1);
+
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.5);
+    set_modifier(&mut w, c, HEALTH, -49.7);
+    assert!(current(&mut w, c, HEALTH) > 0.0);
+    assert_eq!(death_effects(&w, c), 1, "0.5 falling to 0.3 is a death");
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280 never raises a health from 0: a depletable's current is only clamped down to its
+/// total. So a dead creature's health old value is 0, its new one 0, and `OnHealthChanged` (0x006BC4B0) goes down neither
+/// branch: no death effect is added and the creature stays dead.
+#[test]
+fn set_modifier_0x0071b280_leaves_a_dead_creature_dead_without_another_death() {
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.0);
+    set_modifier(&mut w, c, HEALTH, 100.0);
+    assert_eq!(current(&mut w, c, HEALTH), 0.0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0);
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280: `NotifyPropertyChanged(8, old, 1)` (0x0071B2BB) with the mana or stamina from
+/// before the write. A modifier that takes it from above 0 to 0 raises MANA_STAM_DEPLETED once (`OnManaStaminaChanged`
+/// 0x006AFB90).
+#[test]
+fn set_modifier_0x0071b280_that_takes_mana_to_zero_raises_depleted() {
+    let (mut w, c) = set_modifier_world();
+    set_modifier(&mut w, c, MANA_STAMINA, -10.0);
+    assert!(depleted_creators(&mut w, c).is_empty());
+    set_modifier(&mut w, c, MANA_STAMINA, -30.0);
+    assert_eq!(current(&mut w, c, MANA_STAMINA), 0.0);
+    assert_eq!(depleted_creators(&mut w, c), [c]);
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280 notifies the property it wrote, and `NotifyPropertyChanged` (0x00719A0B-0x00719A13)
+/// handles only 7 and 8. Another property's modifier does not touch health, even for a creature at 0.5 health, which
+/// would die if health were notified.
+#[test]
+fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.5);
+    set_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0);
+    assert_eq!(death_effects(&w, c), 0);
+    assert!(depleted_creators(&mut w, c).is_empty());
+}
+
+/// `CCCreatureStats::SetModifier` 0x0071B280 on a non-creature: `NotifyPropertyChanged` returns with no creature behind the
+/// stats (0x00719A03), so a placeable's health or mana taken to 0 by a modifier gets no death effect and raises nothing.
+#[test]
+fn set_modifier_0x0071b280_of_a_non_creature_notifies_nothing() {
+    use crate::world::properties::{BASE, CURRENT};
+    let (mut w, c) = set_modifier_world();
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let props = &mut w.get_mut(p).unwrap().properties;
+    props.insert((HEALTH, BASE), 50.0);
+    props.insert((HEALTH, CURRENT), 50.0);
+    props.insert((MANA_STAMINA, BASE), 30.0);
+    props.insert((MANA_STAMINA, CURRENT), 30.0);
+    set_modifier(&mut w, p, HEALTH, -50.0);
+    set_modifier(&mut w, p, MANA_STAMINA, -30.0);
+    assert_eq!(current(&mut w, p, HEALTH), 0.0);
+    assert_eq!(current(&mut w, p, MANA_STAMINA), 0.0);
+    assert_eq!(death_effects(&w, p), 0);
+    assert!(depleted_creators(&mut w, p).is_empty());
+}
+
+/// `OnHealthChanged` (0x006BC4B0): an old health that is NaN compares unordered with 0 and goes down neither the death branch
+/// (`JNZ` at 0x006BC4DD) nor the revive branch (`JP` at 0x006BC573). Its new health reads 0, but no death effect is applied.
+#[test]
+fn set_modifier_0x0071b280_of_a_nan_old_health_neither_kills_nor_revives() {
+    let (mut w, c) = set_modifier_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), f32::NAN);
+    set_modifier(&mut w, c, HEALTH, -10.0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0);
+}
