@@ -586,10 +586,8 @@ impl Tree {
             "GUI.DebugDirtyTokenObservers" | "GUI.DebugMoviesUnderMouse" | "GUI.TestBool" => return Some("0".into()),
             "GUI.TestString" => return Some("Default".into()),
             "GUI.TestInt" | "GUI.TestInt2" => return Some("0".into()),
-            // No training step runs (issue #122): unanswered, `undefined` read as a step and the training box was shown
-            // empty, its divider a gold line across the frame (popuplayer's UpdateTrainingText). The rest of `Tutorials` is
-            // the engine's tutorial control (gui_tutorials.rs, #162).
-            "Tutorials.TrainingStep" => return Some("0".into()),
+            // `Tutorials` (TrainingStep among them, 0 while no step runs: unanswered, `undefined` read as a step and the
+            // training box was shown empty, issue #122) is the engine's tutorial control, below (panels/tutorials.rs, #162).
             _ => {}
         }
         // The skills' and the spells' screen: which list it shows (`GUI.AbilityScene`), and the lists, under the creature

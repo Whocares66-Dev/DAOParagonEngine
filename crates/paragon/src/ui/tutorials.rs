@@ -36,6 +36,7 @@ pub fn refresh(world: Res<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>
                 codex: t.codex.clone(),
             })
             .collect(),
+        training_step: control.training_step(),
     };
     let mut t = tree.0.lock().unwrap();
     if t.tutorials != view {

@@ -157,6 +157,12 @@ pub fn refresh_popup(world: &mut World) {
 }
 
 impl Default for TutorialControl {
+    /// `TutorialControl::TutorialControl` (0x006939E0, made by `CCModule::CCModule` 0x00604410): the list empty (+0x58, from an
+    /// empty vector, 0x00693A3A), `Enabled` off (+0x74, from a byte of 0, 0x00693A60), the pause not the control's (+0x84,
+    /// 0x00693A74), no training step (+0x88 and the attribute +0x8C from 0, 0x00693A7A/0x00693A80) and no event waited for
+    /// (+0x9C and +0xA0, 0x00693A97/0x00693A9D). Its token is `Tutorials` (`TokenManager::SetObject`, 0x00693BF0), with the
+    /// members `TutorialList`, `Enabled` and `TrainingStep` (panels/tutorials.rs `get`). `show` is the client option, not the
+    /// control's.
     fn default() -> Self {
         Self {
             entries: Vec::new(),
@@ -211,6 +217,12 @@ pub fn queue_training_event(world: &mut World, kind: i32) {
 }
 
 impl TutorialControl {
+    /// `Tutorials.TrainingStep`, the attribute at +0x8C the constructor (0x006939E0) makes from 0 (0x00693A80) and files in
+    /// the token (0x00693B95): the step `BeginTrainingStep` stores, 0 while none is waited on.
+    pub fn training_step(&self) -> i32 {
+        self.waiting.map_or(0, |w| w.step)
+    }
+
     /// The gates of `TutorialControl::SendEvent` (0x00693290; DAOLib dev/PLOTS.md, "Training mode"): the argument is 0
     /// (None) or the one event waited for (+0xA0; 0x006932BE, 0x006932C6), a training mode is set (`mode`, the control's
     /// +0x88, not the step; 0x006932D3) and the event is the type waited for (+0x9C; 0x006932E3). The answer is the mode,
@@ -666,6 +678,90 @@ mod tests {
         set(&mut world, "tut", 0);
         assert_eq!(world.interface.tutorials.entries.len(), 3);
         assert!(!world.interface.tutorials.paused);
+    }
+
+    /// The tree's view of a control, as the host's refresh fills it (crates/paragon/src/ui/tutorials.rs `refresh`).
+    fn tree_of(t: &TutorialControl) -> crate::interface::tree::Tree {
+        use crate::interface::panels::tutorials::{Entry, View};
+        let mut tree = crate::interface::tree::Tree::default();
+        tree.tutorials = View {
+            enabled: t.enabled,
+            entries: t
+                .entries
+                .iter()
+                .map(|e| Entry {
+                    title: e.title.to_string(),
+                    text: e.text.to_string(),
+                    codex: e.codex.clone(),
+                })
+                .collect(),
+            training_step: t.training_step(),
+        };
+        tree
+    }
+
+    /// TutorialControl::TutorialControl 0x006939E0: the list (+0x58) is made from an empty vector (0x00693A3A).
+    #[test]
+    fn a_new_control_has_an_empty_list() {
+        assert!(TutorialControl::default().entries.is_empty());
+    }
+
+    /// +0x74 is made from a byte of 0 (0x00693A60).
+    #[test]
+    fn a_new_control_is_not_enabled() {
+        assert!(!TutorialControl::default().enabled);
+    }
+
+    /// +0x84 = 0 (0x00693A74): a consume that empties the list lifts no pause the control never took.
+    #[test]
+    fn a_new_control_does_not_hold_the_pause() {
+        let mut t = TutorialControl::default();
+        assert!(!t.paused);
+        t.entries = vec![page(1, "a")];
+        assert!(!t.consume_in(Consume::All, GameMode::Explore));
+        assert!(!t.unpause);
+    }
+
+    /// +0x88, +0x8C, +0x9C and +0xA0 from 0 (0x00693A7A..0x00693A9D): no step, no event waited for, so SendEvent sends nothing.
+    #[test]
+    fn a_new_control_waits_for_no_training_event() {
+        let t = TutorialControl::default();
+        assert_eq!(t.waiting, None);
+        assert_eq!(t.training_step(), 0);
+        for kind in [0, 5, crate::world::TRAINING_UNPAUSE] {
+            assert_eq!(t.send_event(2, kind, None), None, "event {kind}");
+        }
+        assert_eq!(World::default().interface.training_mode, 0);
+    }
+
+    /// The token Tutorials (0x00693BF0) has TrainingStep (+0x8C, 0x00693B95): 0 at first, then the step BeginTrainingStep
+    /// stores (0x00693190), and 0 again once SetTrainingMode resets it.
+    #[test]
+    fn the_tokens_training_step_reads_the_controls_step() {
+        let mut t = TutorialControl::default();
+        assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("0"));
+        t.waiting = Some(Waiting {
+            step: 3,
+            kind: 5,
+            event: None,
+        });
+        assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("3"));
+        t.waiting = None;
+        assert_eq!(tree_of(&t).get("Tutorials.TrainingStep").as_deref(), Some("0"));
+    }
+
+    /// Enabled (+0x74, 0x00693B36) reads the flag, 0 at first; TutorialList (+0x58, 0x00693AD5) reads the list.
+    #[test]
+    fn the_tokens_enabled_and_list_read_the_control() {
+        let mut t = TutorialControl::default();
+        let tree = tree_of(&t);
+        assert_eq!(tree.get("Tutorials.Enabled").as_deref(), Some("0"));
+        assert_eq!(tree.get("Tutorials.TutorialList.0.CodexResRef"), None);
+        t.enabled = true;
+        t.entries = vec![page(1, "x"), page(2, "y")];
+        let tree = tree_of(&t);
+        assert_eq!(tree.get("Tutorials.Enabled").as_deref(), Some("1"));
+        assert_eq!(tree.get("Tutorials.TutorialList.1.CodexResRef").as_deref(), Some("y"));
     }
 
     fn paused_with(titles: &[u32]) -> TutorialControl {

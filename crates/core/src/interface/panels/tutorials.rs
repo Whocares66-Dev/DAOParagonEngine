@@ -14,12 +14,17 @@ pub struct Entry {
 pub struct View {
     pub enabled: bool,
     pub entries: Vec<Entry>,
+    /// `Tutorials.TrainingStep`, the control's +0x8C ([`crate::tutorials::TutorialControl::training_step`]).
+    pub training_step: i32,
 }
 
-/// A path below `Tutorials` (`Enabled`, `TutorialList`, `TutorialList.<i>.<field>`); `TrainingStep` is the tree's own.
+/// A path below `Tutorials`: the three members `TutorialControl::TutorialControl` (0x006939E0) files in its token by name
+/// (slots 0xC and 0x14 of the node at +0x1C), `TutorialList` (+0x58, 0x00693AD5), `Enabled` (+0x74, 0x00693B36) and
+/// `TrainingStep` (+0x8C, 0x00693B95), and the list's `TutorialList.<i>.<field>`.
 pub fn get(view: &View, rest: &[&str]) -> Option<String> {
     match rest {
         ["Enabled"] => Some(u8::from(view.enabled).to_string()),
+        ["TrainingStep"] => Some(view.training_step.to_string()),
         // The list's token: its length and head, so a change wakes the movie's observer.
         ["TutorialList"] => Some(format!(
             "{}:{}",
@@ -64,6 +69,7 @@ mod tests {
                     codex: "plt_tut_combat_basic".into(),
                 },
             ],
+            ..View::default()
         };
         assert_eq!(get(&view, &["Enabled"]).as_deref(), Some("1"));
         assert_eq!(get(&view, &["TutorialList", "1", "Text"]).as_deref(), Some("Page two"));
