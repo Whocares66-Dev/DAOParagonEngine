@@ -718,6 +718,33 @@ mod tests {
         assert_eq!((row.command, row.param, row.command_item), (0, 0, OBJECT_INVALID));
     }
 
+    /// `HandleMessage_DirtyPresetMessage` (0x007AD100) writes 1 into the Dirty attribute (+0xE4) at 0x007AD10E,
+    /// whether it was clear or already set.
+    #[test]
+    fn party_tactics_handle_message_dirty_preset_message_sets_dirty_whatever_it_was() {
+        for before in [false, true] {
+            let mut t = TacticsData {
+                dirty: before,
+                ..data()
+            };
+            mark_dirty(&mut t);
+            assert!(t.dirty, "dirty before {before}");
+        }
+    }
+
+    /// 0x007AD100 writes only the Dirty attribute: Enabled, the preset's type, index and ids, the custom slots and every
+    /// row stay as they were.
+    #[test]
+    fn party_tactics_handle_message_dirty_preset_message_changes_nothing_but_dirty() {
+        let mut t = TacticsData {
+            preset_index: 2,
+            ..data()
+        };
+        let before = t.clone();
+        mark_dirty(&mut t);
+        assert_eq!(t, TacticsData { dirty: true, ..before });
+    }
+
     use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
 
     /// The creature whose abilities `PartyTactics::ListAbilities` (0x007AED50) walks.

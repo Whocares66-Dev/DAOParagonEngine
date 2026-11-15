@@ -633,6 +633,47 @@ mod tests {
         }
     }
 
+    /// 0x007AD100 calls the Dirty attribute's change notification (virtual +0x24 on +0xE4, 0x007AD118): the creature's
+    /// own Dirty is 1 after, so the world's tactics read Dirty set at the next sync; the other member's stay clear.
+    #[test]
+    fn dirty_preset_0x007ad100_reaches_the_creatures_attribute() {
+        let _queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut world, mut tree, other, selected) = two_members();
+        assert!(!paragon_core::tactics_of(&world, selected).unwrap().dirty);
+        let tables = Tables::default();
+        assert!(hook_message_rows(
+            &mut tree,
+            &tables,
+            "GUI.SelectedChar.Tactics.DirtyPreset"
+        ));
+        assert_eq!(tree.tactics_written, Some(selected));
+        apply_pending(&mut tree, &mut world, None);
+        assert!(paragon_core::tactics_of(&world, selected).unwrap().dirty);
+        assert!(!paragon_core::tactics_of(&world, other).unwrap().dirty);
+    }
+
+    /// 0x007AD100 answers handled (MOV AL, 1 at 0x007AD11A), also when the selected member has no tactics.
+    #[test]
+    fn dirty_preset_0x007ad100_is_handled() {
+        let tables = Tables::default();
+        for tactics in [Some(data()), None] {
+            let mut tree = Tree {
+                members: vec![Member {
+                    id: 7,
+                    tactics,
+                    ..Member::default()
+                }],
+                selected: 0,
+                ..Tree::default()
+            };
+            assert!(hook_message_rows(
+                &mut tree,
+                &tables,
+                "GUI.SelectedChar.Tactics.DirtyPreset"
+            ));
+        }
+    }
+
     /// `hook_message` for the messages that read no table (ValidateAction's does, and is not tested here).
     fn hook_message_rows(tree: &mut Tree, tables: &Tables, message: &str) -> bool {
         hook_message(tree, tables, None, message)
