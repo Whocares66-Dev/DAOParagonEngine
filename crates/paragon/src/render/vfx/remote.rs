@@ -183,6 +183,8 @@ struct Candidate {
 }
 
 /// Whether an effect's attach is a crust's (0x0079D690: the row's CrustEffect and a crust map in its model; effect +0x440).
+/// Asked only of an effect made or about to be made on an owner drawn, so the owner, its model and the effect's object
+/// are there (the starts skip an owner not drawn before they ask), and the model itself is the caller's entity.
 pub(super) fn crust_attached(asset: &EffectAsset) -> bool {
     let crust_map = asset.effect.items.iter().any(|i| i.crust_hook.is_some());
     paragon_core::scene_object::attach_to_owner_model(Some(Some(())), None, true, asset.row.crust, crust_map)

@@ -731,21 +731,51 @@ mod tests {
     /// Fixture: the crust target's model the caller gives.
     const TARGET_MODEL: u32 = 2;
 
-    /// `AttachToOwnerModel` (0x0079D690): an owner the client does not find (0x0079D6AD), one with no model and none
-    /// given (0x0079D6CC), or an effect with no graphics object (0x0079D6E8) is not attached, and its placement fails.
+    /// `AttachToOwnerModel` (0x0079D690), 0x0079D6AD: an owner the client does not find is not attached to, even where
+    /// a model is given: the given model is read only after the owner is found (0x0079D6C1).
     #[test]
-    fn attach_to_owner_model_0x0079d690_fails_without_an_owner_a_model_or_an_object() {
+    fn attach_to_owner_model_0x0079d690_fails_for_an_owner_the_client_does_not_find() {
         for crust in [false, true] {
-            assert_eq!(attach_to_owner_model(None, None, true, crust, crust), None);
+            assert_eq!(attach_to_owner_model::<u32>(None, None, true, crust, crust), None);
             assert_eq!(
                 attach_to_owner_model(None, Some(TARGET_MODEL), true, crust, crust),
                 None
             );
+        }
+    }
+
+    /// 0x0079D6CC: an owner with no model of its own and none given has nothing to attach to.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_fails_with_no_model() {
+        for crust in [false, true] {
             assert_eq!(attach_to_owner_model::<u32>(Some(None), None, true, crust, crust), None);
+        }
+    }
+
+    /// 0x0079D6E8: an effect with no graphics object is not attached, whichever model was chosen.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_fails_for_an_effect_with_no_object() {
+        for crust in [false, true] {
             assert_eq!(
                 attach_to_owner_model(Some(Some(OWN_MODEL)), None, false, crust, crust),
                 None
             );
+            assert_eq!(
+                attach_to_owner_model(Some(None), Some(TARGET_MODEL), false, crust, crust),
+                None
+            );
+        }
+    }
+
+    /// 0x0079D75B and 0x0079D726 (`AttachEffectObject`'s constant true, 0x00543CA5): with a model and the effect's
+    /// object there, the attach succeeds on either path.
+    #[test]
+    fn attach_to_owner_model_0x0079d690_succeeds_with_a_model_and_an_object() {
+        for crust_row in [false, true] {
+            for crust_map in [false, true] {
+                assert!(attach_to_owner_model(Some(Some(OWN_MODEL)), None, true, crust_row, crust_map).is_some());
+                assert!(attach_to_owner_model(Some(None), Some(TARGET_MODEL), true, crust_row, crust_map).is_some());
+            }
         }
     }
 
