@@ -2022,6 +2022,23 @@ pub fn for_script_set_follower_approval_enabled(world: &mut World, follower: u32
             } else if let Some(at) = unplaced {
                 world.party_state.approval_unplaced.remove(at);
             }
+        } else if !own
+            && is_creature(world, follower)
+            && let Some(at) = unplaced
+        {
+            // The record a load kept for this id is the one found (0x006359EC) and kept as it is: now that a creature has the
+            // id it is held on the creature, its place, approval and description unchanged, so the creature's approval
+            // changes (ModifyFollowerApproval 0x006311A0) reach it.
+            let (seq, (_, approval, desc)) = world.party_state.approval_unplaced.remove(at);
+            if let Some(c) = world.get_mut(follower) {
+                c.state.insert("approval_enabled", 1);
+                c.state.insert("approval_seq", seq);
+                c.state.insert("approval", approval);
+                match desc {
+                    Some(d) => c.state.insert("approval_description", d as i32),
+                    None => c.state.remove("approval_description"),
+                };
+            }
         }
         return; // 0x00635A29: enabled, the record is kept as it is
     }
@@ -3111,15 +3128,25 @@ mod tests {
         let mut w = World::default();
         let ids = unlevelled(&mut w, 2);
         let (a, b) = (ids[0], ids[1]);
+        // The two alone, in their list's order (the controlled hero holds 4 too).
+        let ours = |w: &World, level: usize| {
+            w.slice
+                .list(level)
+                .iter()
+                .copied()
+                .filter(|o| [a, b].contains(o))
+                .collect::<Vec<_>>()
+        };
         for_script_set_ai_level(&mut w, a, 1);
         for_script_set_ai_level(&mut w, b, 4);
         for_script_set_ai_level(&mut w, a, 4);
         assert_eq!(held_ai_level(&w, a), 4);
-        assert!(w.slice.list(1).is_empty());
-        assert_eq!(w.slice.list(4), &[b, a]);
+        assert!(ours(&w, 1).is_empty());
+        assert_eq!(ours(&w, 4), [b, a]);
+        assert_eq!(w.slice.list(4).last(), Some(&a), "at the end of the list");
         for_script_set_ai_level(&mut w, a, 0);
-        assert_eq!(w.slice.list(0), &[a]);
-        assert_eq!(w.slice.list(4), &[b]);
+        assert_eq!(ours(&w, 0), [a]);
+        assert_eq!(ours(&w, 4), [b]);
     }
 
     /// `CMP EDX, 4; JA` at 0x0064B4AF is unsigned: past 4, and a negative other than -1, change nothing.
