@@ -131,4 +131,61 @@ mod tests {
         }
         assert_eq!(background_defaults_index(&w, hero), 1_203);
     }
+
+    /// `GetClass` (0x0071B010) calls slot 0x14, the base getter, not the total: a modifier on the class (an attribute-kind
+    /// row, which keeps one) leaves the index as the base makes it.
+    #[test]
+    fn background_defaults_index_reads_the_base_and_not_the_modifier() {
+        use crate::world::properties::{BASE, Kind, MODIFIER, Row};
+        let mut w = World::default();
+        let hero = w.hero();
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        w.property_rows = Some(std::sync::Arc::new(
+            [(27, row(Kind::Attribute)), (37, row(Kind::Attribute))]
+                .into_iter()
+                .collect(),
+        ));
+        {
+            let h = w.get_mut(hero).unwrap();
+            h.state.insert("race", 4);
+            h.properties.insert((27, BASE), 2.0);
+            h.properties.insert((27, MODIFIER), 5.0);
+            h.properties.insert((37, BASE), 1.0);
+            h.properties.insert((37, MODIFIER), 3.0);
+        }
+        assert_eq!(background_defaults_index(&w, hero), 4_201);
+    }
+
+    /// A class or background the creature holds no property for counts 0 (`FLDZ` at 0x0071B059, taken where the property
+    /// array is too short or its slot empty): only the race and the property held remain.
+    #[test]
+    fn background_defaults_index_counts_a_property_not_held_as_zero() {
+        use crate::world::properties::{BASE, Kind, Row};
+        let mut w = World::default();
+        let hero = w.hero();
+        let row = Row {
+            kind: Kind::Simple,
+            min: 0.0,
+            max: 10.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        // Only the background is a row of the table: the class (27) is no property the creature holds.
+        w.property_rows = Some(std::sync::Arc::new([(37, row)].into_iter().collect()));
+        {
+            let h = w.get_mut(hero).unwrap();
+            h.state.insert("race", 3);
+            h.properties.insert((27, BASE), 6.0);
+            h.properties.insert((37, BASE), 2.0);
+        }
+        assert_eq!(background_defaults_index(&w, hero), 3_002);
+    }
 }
