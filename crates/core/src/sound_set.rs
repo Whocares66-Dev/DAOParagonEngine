@@ -322,6 +322,33 @@ mod tests {
         assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), None);
     }
 
+    /// `WStringMap::Find` 0x005B8060 (0x005B809E): a key the map holds gives that key's own value, matched exactly, so a
+    /// set whose name is a prefix of another's, or differs only in case, finds nothing of the other's.
+    #[test]
+    fn w_string_map_find_0x005b8060_a_held_key_gives_its_own_value() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        bags.add_sound_set_entries("ss_a", 1, &[5]);
+        bags.add_sound_set_entries("ss_ab", 1, &[6]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_A", 1), None);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_ab", 1), Some(6));
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(5));
+    }
+
+    /// `WStringMap::Find` 0x005B8060 (0x005B8079): a key the map lacks gives nothing and adds nothing, so the
+    /// `AddSoundSetEntries` 0x005B8970 that follows fills a new bag of every line, and the bags already held are left whole.
+    #[test]
+    fn w_string_map_find_0x005b8060_a_missing_key_gives_nothing_and_changes_nothing() {
+        let (mut bags, mut r) = (SoundSetBags::default(), Randoms::default());
+        bags.add_sound_set_entries("ss_a", 1, &[3]);
+        let before = r;
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_b", 1), None);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_b", 1), None);
+        assert_eq!(r, before, "nothing drawn for a missing key");
+        bags.add_sound_set_entries("ss_b", 1, &[9]);
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_b", 1), Some(9));
+        assert_eq!(bags.pick_random_sound_set_entry(&mut r, "ss_a", 1), Some(3));
+    }
+
     /// A line never plays twice in a row (a bag holds each line once, and a refill leaves out the line played last,
     /// 0x005B8970), and every line comes up.
     #[test]
