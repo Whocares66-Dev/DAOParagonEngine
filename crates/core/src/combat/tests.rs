@@ -4225,8 +4225,8 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
     assert!(depleted_creators(&mut w, c).is_empty());
 }
 
-/// `CCCreatureStats::AddModifier` 0x0071B2D0 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A61), 0 from
-/// the engine's passives, effects and equipment.
+/// `CCCreatureStats::AddModifier` 0x0071B2D0 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A61) and
+/// from the passives (`ApplyPassive`, 0x0071B82F), 0 from the engine's effects and equipment.
 fn add_modifier(w: &mut World, o: u32, p: i32, value: f32, flag: bool) {
     Functions::new(w).update_property_flagged(o, p, crate::world::properties::MODIFIER, value, flag);
 }
