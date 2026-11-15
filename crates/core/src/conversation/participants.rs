@@ -416,6 +416,42 @@ mod tests {
         assert_eq!(o.equipped.get(&5), Some(&helmet), "the helmet is worn again");
     }
 
+    /// RebuildAppearanceFromEquipment (0x006C1BF0) fills a slot only from an item of no weapon set or of the active one
+    /// (0x006C1CE8..0x006C1CF1, against ForScript_GetActiveWeaponSet at 0x006C1C85): the other set's weapon is not what the
+    /// released creature holds, and stays in its set.
+    #[test]
+    fn a_release_wears_the_active_weapon_set_alone() {
+        use crate::animation::character::CUT_WORN;
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let sword = world.add(crate::ObjectType::Item, "s", "s", 0, Vec3::ZERO);
+        let bow = world.add(crate::ObjectType::Item, "b", "b", 0, Vec3::ZERO);
+        let o = world.get_mut(c).unwrap();
+        o.equipped.insert(0, sword);
+        o.weapon_sets.insert((1, 0), bow);
+        // A cut that takes the main hand's weapon off.
+        o.state.insert(CUT_WORN, 0xFE);
+        let_go(
+            &mut world,
+            &Released {
+                id: c,
+                froze: false,
+                ambient: -1,
+            },
+        );
+        let o = world.get(c).unwrap();
+        assert_eq!(
+            o.equipped.values().copied().collect::<Vec<_>>(),
+            [sword],
+            "the active set's weapon alone"
+        );
+        assert_eq!(
+            o.weapon_sets.get(&(1, 0)),
+            Some(&bow),
+            "the other set's stays in its set"
+        );
+    }
+
     /// RebuildAppearanceFromEquipment (0x006C1BF0) frees the bind's saved appearance and clears +0x7B8 (0x006C1DB6): a second
     /// release finds none and does nothing.
     #[test]
