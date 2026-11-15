@@ -6391,6 +6391,47 @@ mod tests {
         }
     }
 
+    /// `CAIEvent::ReadFromSaveWithData` (0x0079C000) answers `ReadBaseFromSave` AND `CScriptEvent::ReadFromSave`
+    /// (`AND EDI, EAX` at 0x0079C07F), both of which always answer true (0x0079BFE8, 0x0069CF6B): every record of id 10 or
+    /// 0x18 is kept with its event, whatever its fields, with or without its struct.
+    #[test]
+    fn read_from_save_with_data_0x0079c000_always_keeps_the_record() {
+        let invalid = crate::vm::value::OBJECT_INVALID;
+        for id in SAVED_DATA_EVENTS {
+            let mut w = World::default();
+            w.set_clocks(3, 1000, 0.0);
+            let kept = w.load([
+                read_event(0, 0, invalid, invalid, id, Some(script_struct())),
+                read_event(-1, -5, 0, 0, id, None),
+                read_event(3, 2000, 7, 4, id, Some(script_struct())),
+            ]);
+            assert_eq!(kept, 3, "id {id}");
+            assert_eq!(w.queue_len(), 3);
+            assert!(w.write_event_queue().iter().all(|e| e.id == id && e.data.is_some()));
+        }
+    }
+
+    /// `CAIEvent::ReadFromSaveWithData` (0x0079C000) reads the base fields first (`ReadBaseFromSave` 0x0079BF60, CALL at
+    /// 0x0079C02E): the event with its data is queued for the record's object at the record's due day and milliseconds,
+    /// and the next save writes both back as read, beside the event's own data.
+    #[test]
+    fn read_from_save_with_data_0x0079c000_queues_the_event_for_the_records_object_at_its_time() {
+        for id in SAVED_DATA_EVENTS {
+            let mut w = World::default();
+            w.now = 10.0;
+            w.set_clocks(3, 1000, 0.0);
+            assert_eq!(w.load([read_event(3, 2500, 7, 42, id, Some(script_struct()))]), 1);
+            let pending = w.pending_events();
+            let (to, q) = pending[0];
+            assert_eq!(to, 42, "id {id}");
+            assert_eq!(q.at, 11.5);
+            assert_eq!(q.event.kind, 81);
+            let written = w.write_event_queue();
+            assert_eq!((written[0].day, written[0].time, written[0].target), (3, 2500, 42));
+            assert!(written[0].data.is_some());
+        }
+    }
+
     /// Any other id is deleted (`ReadFromSave` answers false; slot 0 called at 0x0064ABCD): not queued, so the next save
     /// does not write it, and the records after it are still read.
     #[test]
