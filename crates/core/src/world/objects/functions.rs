@@ -3361,13 +3361,13 @@ mod set_location_position_tests {
     }
 
     /// 0x0065B5AD then 0x0065B5CD: the location is popped first, then the vector, and one location is pushed with the
-    /// stack below left alone; the vector on top fails the location's pop and the call with it (0x0065B5B4).
+    /// stack below left alone (0x0065B5EF).
     #[test]
     fn set_location_position_0x0065b580_pops_the_location_then_the_vector() {
         let (mut w, area) = world();
         let l = handle(&mut w, given(area));
         let f = |x: f32| Value::Float(x);
-        let stack = over(&mut w, vec![l.clone(), f(3.0), f(2.0), f(9.0)]).unwrap();
+        let stack = over(&mut w, vec![l, f(3.0), f(2.0), f(9.0)]).unwrap();
         match &stack[..] {
             [
                 Value::Int(5),
@@ -3381,9 +3381,28 @@ mod set_location_position_tests {
             },
             s => panic!("{s:?}"),
         }
-        assert!(over(&mut w, vec![f(3.0), f(2.0), f(9.0), l.clone()]).is_none());
-        // 0x0065B5D4: a vector's pop that fails fails the call.
-        assert!(over(&mut w, vec![l, Value::Int(1), f(2.0), f(9.0)]).is_none());
+    }
+
+    /// 0x0065B5B4: a top of the stack that is no location fails the location's pop and the call with it, the vector
+    /// where the location belongs too.
+    #[test]
+    fn set_location_position_0x0065b580_fails_without_a_location_on_top() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let f = |x: f32| Value::Float(x);
+        assert!(over(&mut w, vec![f(3.0), f(2.0), f(9.0), l]).is_none());
+        assert!(over(&mut w, vec![Value::Int(1), f(3.0), f(2.0), f(9.0)]).is_none());
+    }
+
+    /// 0x0065B5D4: a vector's pop that fails fails the call, whichever of its cells is no float.
+    #[test]
+    fn set_location_position_0x0065b580_fails_without_a_vector_under_the_location() {
+        let (mut w, area) = world();
+        let l = handle(&mut w, given(area));
+        let f = |x: f32| Value::Float(x);
+        assert!(over(&mut w, vec![l.clone(), Value::Int(1), f(2.0), f(9.0)]).is_none());
+        assert!(over(&mut w, vec![l.clone(), f(3.0), f(2.0), Value::Int(9)]).is_none());
+        assert!(over(&mut w, vec![l]).is_none());
     }
 
     /// The location pushed is a copy (0x0065B5EF pushes the popped copy): the handle given still holds the old position.
