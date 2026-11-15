@@ -528,10 +528,13 @@ mod tests {
         }
     }
 
-    /// 0x0063C020: the near alpha lerps from 1 to 1, always 1.
+    /// 0x0063C020: t clamped to 0..1 over 2 m to 7 m, then lerped from s_valueNear 1 to s_valueFar 1: the alpha is 1
+    /// inside 2 m, between, at the ends and beyond 7 m.
     #[test]
     fn the_near_alpha_is_always_one() {
-        assert_eq!(near_alpha(1.0), 1.0);
+        for depth in [-1.0, 0.0, 1.0, 2.0, 3.5, 4.5, 7.0, 30.0, 1000.0] {
+            assert_eq!(near_alpha(depth), 1.0);
+        }
     }
 
     /// 0x00765290-0x007652DE: the type is 0 for a party member, 1 for any other creature, in every mode and view.
