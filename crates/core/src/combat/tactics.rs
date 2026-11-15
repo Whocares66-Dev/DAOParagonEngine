@@ -384,17 +384,23 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{TACTIC_USE_ITEM, TACTICS_AT_FIRST, Tactic, TacticsData, restore_tactics, tactics_of};
+    use super::{
+        LOAD_TACTICS_PRESET, TACTIC_USE_ITEM, TACTICS_AT_FIRST, Tactic, TacticsData, restore_tactics, tactics_of,
+    };
     use crate::combat::tests::call;
     use crate::math::Vec3;
     use crate::vm::commands::{
-        ADD_TACTIC_PRESET_ID, GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG,
-        GET_TACTIC_CONDITION_OBJECT, GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES,
-        RESET_REACTION, SET_NUM_TACTICS, SET_REACTION_OVERRIDE, SET_TACTIC_PRESET_ID,
+        ADD_TACTIC_PRESET_ID, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
+        GET_EVENT_TYPE, GET_NUM_TACTICS, GET_TACTIC_COMMAND, GET_TACTIC_COMMAND_ITEM_TAG, GET_TACTIC_CONDITION_OBJECT,
+        GET_TACTIC_PRESET_ID, GET_TACTIC_TARGET_OBJECT, IS_PERCEIVING_HOSTILES, RESET_REACTION, SET_LOCAL_INT,
+        SET_LOCAL_OBJECT, SET_NUM_TACTICS, SET_REACTION_OVERRIDE, SET_TACTIC_PRESET_ID,
     };
     use crate::vm::value::{OBJECT_INVALID, Value};
     use crate::world::{ObjectType, World};
+    use crate::{Functions, Machine, Op, Script, Scripts};
     use Value::{Int as I, Object as O};
+    use std::collections::HashMap;
+    use std::sync::Arc;
 
     /// A row with every field PartyTacticEntry::Reset (0x007ABEC0) touches, and the two objects it does not, set.
     fn used_row() -> Tactic {
@@ -1186,6 +1192,287 @@ mod tests {
         let stack = preset_id(&mut w, c);
         assert_eq!(stack.len(), 1);
         assert!(matches!(stack[0], I(8)));
+    }
+
+    /// Scripts by name, for the events SetTacticPresetID delivers at once.
+    #[derive(Default)]
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    fn text(t: &str) -> Value {
+        Value::String(Arc::from(t))
+    }
+
+    /// `SetLocalInt(object, name, <value>)`, the value left on the stack by `value`.
+    fn keep_int(object: u32, name: &str, value: Vec<Op>) -> Vec<Op> {
+        let mut ops = value;
+        ops.extend([
+            Op::Const(text(name)),
+            Op::Const(O(object)),
+            Op::Action {
+                command: SET_LOCAL_INT,
+                args: 3,
+            },
+        ]);
+        ops
+    }
+
+    /// `SetLocalObject(object, name, <value>)`.
+    fn keep_object(object: u32, name: &str, value: Vec<Op>) -> Vec<Op> {
+        let mut ops = value;
+        ops.extend([
+            Op::Const(text(name)),
+            Op::Const(O(object)),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+        ]);
+        ops
+    }
+
+    /// A function of the current event: `command(GetCurrentEvent(), index)`, or `command(GetCurrentEvent())`.
+    fn of_event(command: u16, index: Option<i32>) -> Vec<Op> {
+        let mut ops = Vec::new();
+        if let Some(i) = index {
+            ops.push(Op::Const(I(i)));
+        }
+        ops.push(Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        });
+        ops.push(Op::Action {
+            command,
+            args: 1 + u8::from(index.is_some()),
+        });
+        ops
+    }
+
+    /// The creature's event script: what LOAD_TACTICS_PRESET carries, and the preset and row 1's command as it runs.
+    fn recorder(c: u32) -> Vec<Op> {
+        let mut ops = keep_int(c, "ran", vec![Op::Const(I(1))]);
+        ops.extend(keep_int(c, "type", of_event(GET_EVENT_TYPE, None)));
+        ops.extend(keep_int(c, "int0", of_event(GET_EVENT_INTEGER, Some(0))));
+        ops.extend(keep_object(c, "object0", of_event(GET_EVENT_OBJECT, Some(0))));
+        ops.extend(keep_object(c, "creator", of_event(GET_EVENT_CREATOR, None)));
+        ops.extend(keep_int(
+            c,
+            "preset_during",
+            vec![
+                Op::Const(O(c)),
+                Op::Action {
+                    command: GET_TACTIC_PRESET_ID,
+                    args: 1,
+                },
+            ],
+        ));
+        ops.extend(keep_int(
+            c,
+            "command_during",
+            vec![
+                Op::Const(I(1)),
+                Op::Const(O(c)),
+                Op::Action {
+                    command: GET_TACTIC_COMMAND,
+                    args: 2,
+                },
+            ],
+        ));
+        ops.push(Op::Retn);
+        ops
+    }
+
+    /// Runs SetTacticPresetID(c, preset) as c's script, c's own script the recorder; answers what was left on the stack.
+    fn set_preset(w: &mut World, c: u32, preset: i32) -> Vec<Value> {
+        w.get_mut(c).unwrap().script = "rec".into();
+        let mut scripts = Table::default();
+        scripts
+            .0
+            .insert("rec".into(), Arc::new(Script::assemble("rec", recorder(c))));
+        let ops = vec![
+            Op::Const(I(preset)),
+            Op::Const(O(c)),
+            Op::Action {
+                command: SET_TACTIC_PRESET_ID,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("caller", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = Functions::new(w);
+        f.scripts = Some(&mut scripts);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    fn local(w: &World, o: u32, name: &str) -> i32 {
+        w.get(o).unwrap().locals.ints.get(name).copied().unwrap_or(0)
+    }
+
+    fn local_object(w: &World, o: u32, name: &str) -> Option<u32> {
+        w.get(o).unwrap().locals.objects.get(name).copied()
+    }
+
+    /// A row SetTacticEntry or the screen filled, its objects set.
+    fn filled_row() -> Tactic {
+        Tactic {
+            enabled: false,
+            target_type: 2,
+            condition: 3,
+            command: 4,
+            param: 5,
+            target_object: Some(40),
+            condition_object: Some(41),
+            ..Tactic::default()
+        }
+    }
+
+    /// A follower on custom preset 0 (PresetType 1) with the presets [4, 7] added and two filled rows.
+    fn on_custom(w: &mut World) -> u32 {
+        let c = follower(w);
+        assert!(restore_tactics(
+            w,
+            c,
+            TacticsData {
+                enabled: true,
+                preset_type: 1,
+                preset_index: 0,
+                entries: vec![filled_row(), filled_row()],
+                presets: vec![4, 7],
+                ..TacticsData::default()
+            }
+        ));
+        c
+    }
+
+    /// The search of PresetIdList (0x007ADB80-0x007ADBC5) ends at its length to 0x007ADCD6: an id not added changes
+    /// nothing, no row, no event, no preset.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_an_id_not_added_changes_nothing() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        let before = tactics_of(&w, c);
+        set_preset(&mut w, c, 9);
+        assert_eq!(tactics_of(&w, c), before);
+        assert_eq!(local(&w, c, "ran"), 0, "no event");
+    }
+
+    /// 0x007ADCAD and 0x007ADCB4: PresetIndex is the id's position in the list, PresetType 2; GetTacticPresetID answers it.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_makes_the_preset_its_own() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        set_preset(&mut w, c, 7);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!((t.preset_type, t.preset_index), (2, 1));
+        assert_eq!(preset_id(&mut w, c), [I(7)]);
+        set_preset(&mut w, c, 4);
+        assert_eq!(tactics_of(&w, c).unwrap().preset_index, 0);
+        assert_eq!(preset_id(&mut w, c), [I(4)]);
+    }
+
+    /// The ids AddTacticPresetID adds are those SetTacticPresetID takes, by their order of adding.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_takes_an_id_add_tactic_preset_id_added() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        set_preset(&mut w, c, 6);
+        assert_eq!(tactics_of(&w, c).unwrap().preset_type, 1, "not added yet");
+        for p in [3, 6] {
+            call(&mut w, c, ADD_TACTIC_PRESET_ID, &[O(c), I(p)]);
+        }
+        set_preset(&mut w, c, 6);
+        let t = tactics_of(&w, c).unwrap();
+        assert_eq!((t.preset_type, t.preset_index), (2, 1));
+    }
+
+    /// PartyTacticEntry::Reset (0x007ABEC0) on every live row (0x007ADBF0-0x007ADC22): on, target, condition, command
+    /// and param 0; the per-follower objects kept.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_resets_every_row() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        set_preset(&mut w, c, 4);
+        let mut reset = filled_row();
+        reset.reset();
+        assert!(reset.enabled);
+        assert_eq!((reset.target_object, reset.condition_object), (Some(40), Some(41)));
+        assert_eq!(tactics_of(&w, c).unwrap().entries, vec![reset.clone(), reset]);
+    }
+
+    /// 0x007ADC4B-0x007ADC8F: EVENT_TYPE_LOAD_TACTICS_PRESET, created by the creature, object 0 the creature and int 0
+    /// the id, delivered at once (AIMaster::DeliverNow) to the creature's script.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_delivers_load_tactics_preset_at_once() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        set_preset(&mut w, c, 7);
+        assert_eq!(local(&w, c, "ran"), 1);
+        assert_eq!(local(&w, c, "type"), LOAD_TACTICS_PRESET);
+        assert_eq!(local(&w, c, "int0"), 7);
+        assert_eq!(local_object(&w, c, "object0"), Some(c));
+        assert_eq!(local_object(&w, c, "creator"), Some(c));
+    }
+
+    /// The event (0x007ADC8F) runs after the rows' reset and before the preset's writes (0x007ADCAD, 0x007ADCB4): its
+    /// script sees the rows reset and the old preset.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_the_event_sees_rows_reset_and_the_old_preset() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        set_preset(&mut w, c, 4);
+        set_preset(&mut w, c, 7);
+        assert_eq!(local(&w, c, "preset_during"), 4, "PresetType 2 and index 0 still");
+        assert_eq!(local(&w, c, "command_during"), 0, "row 1 already reset");
+        assert_eq!(preset_id(&mut w, c), [I(7)]);
+    }
+
+    /// No write to Dirty (+0xE4) in 0x007ADB40: a dirty creature stays dirty, and GetTacticPresetID answers 0.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_leaves_dirty_as_it_was() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        w.get_mut(c).unwrap().creature.tactic_dirty = true;
+        set_preset(&mut w, c, 7);
+        let t = tactics_of(&w, c).unwrap();
+        assert!(t.dirty);
+        assert_eq!(t.preset_type, 2);
+        assert_eq!(preset_id(&mut w, c), [I(0)]);
+    }
+
+    /// PartyTactics::Of (0x007AD0D0) null (0x006516F3 JZ): outside the pool, not a creature, or no object, nothing.
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_does_nothing_without_a_tactics_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let data = &mut w.get_mut(c).unwrap().creature;
+        data.tactic_presets = vec![7];
+        data.tactic_preset_type = 1;
+        set_preset(&mut w, c, 7);
+        assert_eq!(local(&w, c, "ran"), 0, "no event");
+        assert_eq!(w.get(c).unwrap().creature.tactic_preset_type, 1);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(set_preset(&mut w, p, 7).is_empty());
+        assert_eq!(local(&w, p, "ran"), 0);
+        assert!(call(&mut w, c, SET_TACTIC_PRESET_ID, &[O(OBJECT_INVALID), I(7)]).is_empty());
+        assert_eq!(w.get(c).unwrap().creature.tactic_preset_type, 1);
+    }
+
+    /// The object then the integer popped (0x006516BD, 0x006516DC), nothing pushed (0x00651701).
+    #[test]
+    fn set_tactic_preset_id_0x006516b0_pops_two_and_pushes_nothing() {
+        let mut w = World::default();
+        let c = on_custom(&mut w);
+        assert!(set_preset(&mut w, c, 7).is_empty());
+        assert!(set_preset(&mut w, c, 9).is_empty());
     }
 }
 
