@@ -3406,6 +3406,35 @@ mod tests {
         m
     }
 
+    /// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) keeps a party member's mirror at its property 15 Total
+    /// (0x0071E49A), so the tracking test reads its Level, truncated (0x006B87E2), against the threshold (0x006B87EE):
+    /// 12.9 is 12, tracked at a threshold of 12; 13 is not.
+    #[test]
+    fn refresh_creature_attributes_0x0071e300_a_members_level_is_its_property_15() {
+        let mut w = World::default();
+        let s = Survival {
+            detect: 12,
+            ..Survival::default()
+        };
+        let low = member(&mut w, 12.9, &[]);
+        let high = member(&mut w, 13.0, &[]);
+        assert!(tracked(&w, &s, low));
+        assert!(!tracked(&w, &s, high));
+    }
+
+    /// A creature `RefreshCreatureAttributes` (0x0071E300) never refreshes, outside the party, keeps the mirror as made, its
+    /// Total 0.0 (`CCreatureAttribute` 0x006A96C0): tracked at a threshold of 0 whatever its property 15, at -1 not.
+    #[test]
+    fn refresh_creature_attributes_0x0071e300_an_outsiders_level_reads_zero() {
+        let (w, _, foe) = tracking_world(Vec3::new(5.0, 0.0, 0.0), 50.0);
+        let at = |detect| Survival {
+            detect,
+            ..Survival::default()
+        };
+        assert!(tracked(&w, &at(0), foe));
+        assert!(!tracked(&w, &at(-1), foe));
+    }
+
     /// `~CCCreature` (0x006BAFE0) runs `CCParty::Remove(id, 1)`, which works the tracking out again without the member
     /// (0x00637990): the destroyed member's rank no longer counts, at once.
     #[test]
