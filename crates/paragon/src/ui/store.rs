@@ -188,6 +188,33 @@ mod tests {
         assert_eq!(invoke.argument.as_deref(), Some(""));
     }
 
+    /// `ItemMove::ItemMove` 0x007617F0 clears the success byte (+0, 0x0076181B): a move that stops at the default, here
+    /// `CCCreature::Unequip` and `Equip` of an id that is no item, is answered not done.
+    #[test]
+    fn a_default_item_move_is_not_done() {
+        let mut w = paragon_core::World::default();
+        let mut f = paragon_core::Functions::new(&mut w);
+        assert!(!paragon_core::unequip_item(&mut f, 0x7FFF_0001, 0x7FFF_0000));
+        assert!(!paragon_core::equip_item(&mut f, 0x7FFF_0001, 0x7FFF_0000, 255));
+        assert!(!paragon_core::GuiItemMove::default().done);
+    }
+
+    /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
+    /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
+    #[test]
+    fn a_move_that_stops_at_the_default_moves_nothing() {
+        let mut w = paragon_core::World::default();
+        let mut f = paragon_core::Functions::new(&mut w);
+        let none = paragon_core::GuiItemMove::default();
+        assert_eq!(paragon_core::unequip_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000), none);
+        assert_eq!(paragon_core::drop_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000), none);
+        assert_eq!(
+            paragon_core::equip_item_gui(&mut f, 0x7FFF_0001, 0x7FFF_0000, 255),
+            none
+        );
+        assert_eq!((none.sound_row, none.flash_full), (None, false));
+    }
+
     use paragon_core::panels::item_list::{ItemFilter, refresh};
 
     /// Two swords (slot mask 1, the main hand) and a shield (mask 2, the off hand alone).
