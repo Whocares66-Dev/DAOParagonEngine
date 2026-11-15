@@ -2700,13 +2700,49 @@ mod conversation_tests {
         assert!(world.interface.tutorials.enabled);
     }
 
-    /// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) asks the ambient manager's `Clear(id, id == -1, 1)` (0x006FF8E0) and answers
-    /// 1: a creature's barks, or every bark for OBJECT_INVALID (0x006FF997), each ended with its speaker's face fade cut
-    /// (`EndEntry`'s flag, 0x006FF0B0).
+    /// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) with a creature asks `Clear(id, 0, 1)` (0x006FF8E0; `id == -1` false
+    /// at 0x0065111B, the flag 1 at 0x0065111E): that creature's barks alone, those it owns or takes part in, each ended
+    /// with its face fade cut.
     #[test]
-    fn clear_ambient_dialogs_0x006510f0_asks_the_managers_clear() {
-        use crate::Value::{Int, Object};
+    fn clear_ambient_dialogs_0x006510f0_clears_one_creatures_barks() {
+        use crate::Value::Object;
         use crate::conversation::BarkClear;
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let other = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(c)]);
+        assert_eq!(w.bark_clears, [BarkClear::of(c, true)]);
+        let clear = w.bark_clears[0];
+        assert!(clear.takes(c, &[]));
+        assert!(clear.takes(other, &[other, c]));
+        assert!(!clear.takes(other, &[other]));
+    }
+
+    /// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) with OBJECT_INVALID asks `Clear(-1, 1, 1)`: `all` set by the
+    /// `SETZ` at 0x0065111B, so every bark ends (0x006FF997), each with its face fade cut.
+    #[test]
+    fn clear_ambient_dialogs_0x006510f0_clears_every_bark_for_object_invalid() {
+        use crate::Value::Object;
+        use crate::conversation::BarkClear;
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        let other = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(crate::OBJECT_INVALID)]);
+        assert_eq!(
+            w.bark_clears,
+            [BarkClear {
+                of: None,
+                cancel_fade: true
+            }]
+        );
+        assert!(w.bark_clears[0].takes(other, &[other]));
+    }
+
+    /// `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0) answers 1 (`StackPushInteger(1)` at 0x00651136) whatever it
+    /// cleared.
+    #[test]
+    fn clear_ambient_dialogs_0x006510f0_answers_1() {
+        use crate::Value::{Int, Object};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(
@@ -2716,16 +2752,6 @@ mod conversation_tests {
         assert_eq!(
             crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(crate::OBJECT_INVALID)]),
             [Int(1)]
-        );
-        assert_eq!(
-            w.bark_clears,
-            [
-                BarkClear::of(c, true),
-                BarkClear {
-                    of: None,
-                    cancel_fade: true
-                }
-            ]
         );
     }
 
