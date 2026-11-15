@@ -261,6 +261,17 @@ pub fn newest_first(entries: &mut [SaveEntry]) {
     entries.sort_by_key(|e| std::cmp::Reverse(e.at));
 }
 
+/// `SaveLoadProxy::AddHero` (0x006CEA00): a hero, whose newest save is of time `at`, goes into the list before the first
+/// hero strictly older (0x006CEF58 to 0x006CEF6A, `InsertAt` 0x006CEF86), else at its end (0x006CEFA5, 0x006CEFCC):
+/// the list stays newest first, a hero as new as one listed going after it.
+pub fn add_hero(heroes: &mut Vec<(u64, crate::views::HeroEntry)>, at: u64, hero: crate::views::HeroEntry) {
+    let index = heroes
+        .iter()
+        .position(|(listed, _)| at > *listed)
+        .unwrap_or(heroes.len());
+    heroes.insert(index, (at, hero));
+}
+
 /// The character folders' names in the order the hero list takes them: by name without regard to case, one for the names alike.
 pub fn hero_folders(names: &mut Vec<String>) {
     names.sort_by_key(|n| n.to_lowercase());
@@ -382,6 +393,62 @@ pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn hero(folder: &str) -> crate::views::HeroEntry {
+        crate::views::HeroEntry {
+            folder: folder.into(),
+            ..Default::default()
+        }
+    }
+
+    fn folders(heroes: &[(u64, crate::views::HeroEntry)]) -> Vec<&str> {
+        heroes.iter().map(|(_, h)| h.folder.as_str()).collect()
+    }
+
+    /// `AddHero` (0x006CEA00) puts a hero before the first one strictly older (0x006CEF5F, 0x006CEF6A → InsertAt
+    /// 0x006CEF86), so a list built in any order is newest first.
+    #[test]
+    fn add_hero_0x006cea00_goes_before_the_first_older_hero() {
+        let mut heroes = Vec::new();
+        add_hero(&mut heroes, 20, hero("B"));
+        add_hero(&mut heroes, 10, hero("C"));
+        add_hero(&mut heroes, 30, hero("A"));
+        add_hero(&mut heroes, 15, hero("D"));
+        assert_eq!(folders(&heroes), ["A", "B", "D", "C"]);
+    }
+
+    /// A hero older than every listed one finds none older and is appended (0x006CEF73 to 0x006CEFCC); the first
+    /// goes into the empty list.
+    #[test]
+    fn add_hero_0x006cea00_appends_the_oldest() {
+        let mut heroes = Vec::new();
+        add_hero(&mut heroes, 5, hero("A"));
+        assert_eq!(folders(&heroes), ["A"]);
+        add_hero(&mut heroes, 1, hero("B"));
+        add_hero(&mut heroes, 0, hero("C"));
+        assert_eq!(folders(&heroes), ["A", "B", "C"]);
+    }
+
+    /// The test is strictly newer (`JG`/`JA`, an equal time falls through to the next record at 0x006CEF6C): a hero
+    /// as new as one listed goes after it, so equal heroes keep the order the folders were added in.
+    #[test]
+    fn add_hero_0x006cea00_puts_an_equal_time_after_the_listed_one() {
+        let mut heroes = Vec::new();
+        add_hero(&mut heroes, 10, hero("A"));
+        add_hero(&mut heroes, 10, hero("B"));
+        add_hero(&mut heroes, 5, hero("D"));
+        add_hero(&mut heroes, 10, hero("C"));
+        assert_eq!(folders(&heroes), ["A", "B", "C", "D"]);
+    }
+
+    /// The record keeps the folder it is given and its time (HeroInfo's constructor at 0x006CEA6B).
+    #[test]
+    fn add_hero_0x006cea00_keeps_the_folder_and_time() {
+        let mut heroes = Vec::new();
+        add_hero(&mut heroes, 7, hero("Surana"));
+        assert_eq!(heroes[0].0, 7);
+        assert_eq!(heroes[0].1.folder, "Surana");
+    }
 
     /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's length:
     /// an empty one is replaced by `Hero` (0x00B04D58) or `savegame` (0x00B06ADC); anything left is used as it is.

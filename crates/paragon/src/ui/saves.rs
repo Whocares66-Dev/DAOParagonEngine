@@ -225,100 +225,100 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
             .filter(|h| !h.is_empty()),
     );
     hero_folders(&mut names);
-    let mut heroes: Vec<(u64, HeroEntry)> = names
-        .into_iter()
-        .filter_map(|name| {
-            // A character with no valid save is left out (0x006CF23C).
-            let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
-            let at = newest.as_ref().map_or(0, |e| e.at);
-            // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
-            // 0xB22D0123 at 16805; `ReadMetaClass` 0x006CC300,
-            // classes' `NameStrRef` 0x3273F70D at 16803): empty where the table has no such row or cell.
-            let row_name = |table: i32, row: i32, column: &str| -> String {
-                install
-                    .worksheet_cell(table, row, column)
-                    .ok()
-                    .and_then(|c| c.number())
-                    .and_then(|n| talks.string(n as u32))
-                    .unwrap_or_default()
-            };
-            let meta = newest
-                .as_ref()
-                .and_then(|e| {
-                    // An own save's sidecar keeps what the original's `.das.met` does (write_meta).
-                    if let Some(stem) = e.load.strip_prefix("paragon:") {
-                        let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
-                        // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
-                        return Some(daolib_sys::save::Meta {
-                            character: own.hero,
-                            class: own.class_id,
-                            race: own.race,
-                            gender: own.gender,
-                            background: own.background,
-                            modules: "single player;".into(),
-                            module_overrides: "SP;".into(),
-                            ..Default::default()
-                        });
-                    }
-                    let dir = daolib_sys::save::find_save(&e.load)?;
-                    let met = PathBuf::from(format!("{}.met", dir.display()));
-                    daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
-                })
-                .unwrap_or_default();
-            if let Some(current) = for_import {
-                let current = (!current.is_empty()).then_some(current);
-                if paragon_core::panels::saves::import_leaves_out(
-                    &meta.modules,
-                    &meta.module_overrides,
-                    current,
-                    overrides.as_deref(),
-                ) {
-                    return None;
+    let mut heroes: Vec<(u64, HeroEntry)> = Vec::new();
+    for (at, hero) in names.into_iter().filter_map(|name| {
+        // A character with no valid save is left out (0x006CF23C).
+        let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
+        let at = newest.as_ref().map_or(0, |e| e.at);
+        // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
+        // 0xB22D0123 at 16805; `ReadMetaClass` 0x006CC300,
+        // classes' `NameStrRef` 0x3273F70D at 16803): empty where the table has no such row or cell.
+        let row_name = |table: i32, row: i32, column: &str| -> String {
+            install
+                .worksheet_cell(table, row, column)
+                .ok()
+                .and_then(|c| c.number())
+                .and_then(|n| talks.string(n as u32))
+                .unwrap_or_default()
+        };
+        let meta = newest
+            .as_ref()
+            .and_then(|e| {
+                // An own save's sidecar keeps what the original's `.das.met` does (write_meta).
+                if let Some(stem) = e.load.strip_prefix("paragon:") {
+                    let own: OwnMeta = serde_json::from_slice(&std::fs::read(meta_path(stem)).ok()?).ok()?;
+                    // The modules the engine writes into a single-player save's metadata (core's `SaveMeta` defaults).
+                    return Some(daolib_sys::save::Meta {
+                        character: own.hero,
+                        class: own.class_id,
+                        race: own.race,
+                        gender: own.gender,
+                        background: own.background,
+                        modules: "single player;".into(),
+                        module_overrides: "SP;".into(),
+                        ..Default::default()
+                    });
                 }
+                let dir = daolib_sys::save::find_save(&e.load)?;
+                let met = PathBuf::from(format!("{}.met", dir.display()));
+                daolib_sys::save::Meta::parse(&std::fs::read(met).ok()?).ok()
+            })
+            .unwrap_or_default();
+        if let Some(current) = for_import {
+            let current = (!current.is_empty()).then_some(current);
+            if paragon_core::panels::saves::import_leaves_out(
+                &meta.modules,
+                &meta.module_overrides,
+                current,
+                overrides.as_deref(),
+            ) {
+                return None;
             }
-            let hero = HeroEntry {
-                race: row_name(5, meta.race, "Name"),
-                // `ReadMetaGender` (0x006CC570): the genders' `Name` at the `.das.met`'s gender (16804), by the table's
-                // getter by row ID and column hash.
-                gender: paragon_core::views::read_meta_gender(
-                    meta.gender,
-                    |table, row, column| {
-                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                        cell.number().map(|n| n as u32)
-                    },
-                    |id| talks.string(id),
-                ),
-                // `ReadMetaBackground` (0x006CC6A0): background_names' cell at the `.das.met`'s background (16806), in the
-                // column the races' `Label` of the `.das.met`'s race (16805) names, by the tables' getters by row ID and
-                // column hash.
-                background: paragon_core::views::read_meta_background(
-                    meta.race,
-                    meta.background,
-                    |table, row, column| {
-                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                        cell.text().map(str::to_owned)
-                    },
-                    |table, row, column| {
-                        let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
-                        cell.number().map(|n| n as u32)
-                    },
-                    |id| talks.string(id),
-                ),
-                class: row_name(3, meta.class, "NameStrRef"),
-                class_id: newest.as_ref().map_or(0, |e| e.class_id),
-                level: newest.as_ref().map_or(0, |e| e.level),
-                time_played: newest.as_ref().map(|e| e.time_played.clone()).unwrap_or_default(),
-                last_played: newest.as_ref().map(|e| e.last_played.clone()).unwrap_or_default(),
-                location: newest.as_ref().map(|e| e.area.clone()).unwrap_or_default(),
-                screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
-                // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
-                name: paragon_core::views::read_meta_name(&meta.character, &name),
-                folder: name,
-            };
-            Some((at, hero))
-        })
-        .collect();
-    heroes.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+        }
+        let hero = HeroEntry {
+            race: row_name(5, meta.race, "Name"),
+            // `ReadMetaGender` (0x006CC570): the genders' `Name` at the `.das.met`'s gender (16804), by the table's
+            // getter by row ID and column hash.
+            gender: paragon_core::views::read_meta_gender(
+                meta.gender,
+                |table, row, column| {
+                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                    cell.number().map(|n| n as u32)
+                },
+                |id| talks.string(id),
+            ),
+            // `ReadMetaBackground` (0x006CC6A0): background_names' cell at the `.das.met`'s background (16806), in the
+            // column the races' `Label` of the `.das.met`'s race (16805) names, by the tables' getters by row ID and
+            // column hash.
+            background: paragon_core::views::read_meta_background(
+                meta.race,
+                meta.background,
+                |table, row, column| {
+                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                    cell.text().map(str::to_owned)
+                },
+                |table, row, column| {
+                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                    cell.number().map(|n| n as u32)
+                },
+                |id| talks.string(id),
+            ),
+            class: row_name(3, meta.class, "NameStrRef"),
+            class_id: newest.as_ref().map_or(0, |e| e.class_id),
+            level: newest.as_ref().map_or(0, |e| e.level),
+            time_played: newest.as_ref().map(|e| e.time_played.clone()).unwrap_or_default(),
+            last_played: newest.as_ref().map(|e| e.last_played.clone()).unwrap_or_default(),
+            location: newest.as_ref().map(|e| e.area.clone()).unwrap_or_default(),
+            screenshot: newest.map(|e| e.screenshot).unwrap_or_default(),
+            // `ReadMetaName` (0x006CC090): the `.das.met`'s character name, else the folder (AddHero 0x006CEEFF).
+            name: paragon_core::views::read_meta_name(&meta.character, &name),
+            folder: name,
+        };
+        Some((at, hero))
+    }) {
+        // Each folder's hero before the first older one (`AddHero` 0x006CEA00).
+        paragon_core::panels::saves::add_hero(&mut heroes, at, hero);
+    }
     heroes.into_iter().map(|(_, h)| h).collect()
 }
 
