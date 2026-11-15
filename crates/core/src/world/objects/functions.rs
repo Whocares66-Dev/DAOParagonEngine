@@ -1128,8 +1128,16 @@ impl Functions<'_> {
             GET_CONVERSATION_ENTRY_PARAMETER => m.push(Value::Int(self.world.conversation_globals.parameter)),
             // GetPCSpeaker (0x00661870, DAOLib dev/script_commands/dialog.md): the creature the
             // player controls, whatever conversation runs or none; no conversation state is read,
-            // so a controlled follower is answered rather than the hero.
-            GET_PC_SPEAKER => m.push(Value::Object(crate::party::controlled(self.world))),
+            // so a controlled follower is answered rather than the hero. Only in a script run on a
+            // valid object (the command object's +0x4, `CMP [ECX + 0x4], 1` at 0x00661873, RunScript
+            // 0x00A31E70's fourth argument): one run with none, as Deprecated_ExecuteScript of a target
+            // not found (0x00653E99) and a cutscene's end script (0x006925DC) are, OBJECT_SELF invalid
+            // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
+            GET_PC_SPEAKER => m.push(Value::Object(if m.caller == OBJECT_INVALID {
+                OBJECT_INVALID
+            } else {
+                crate::party::controlled(self.world)
+            })),
             // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
             BEGIN_CONVERSATION => {
                 // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the

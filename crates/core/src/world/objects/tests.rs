@@ -2871,20 +2871,87 @@ fn melee_ring_centres() {
     assert_eq!(ring(&mut world, p, 0), v(0.0, 0.0, 0.0));
 }
 
-/// GetPCSpeaker: the controlled creature, a conversation or none.
+/// GetPCSpeaker run by `caller` over the int `under`: what the stack holds after.
+fn get_pc_speaker(world: &mut World, caller: u32, under: i32) -> Vec<Value> {
+    run(
+        world,
+        caller,
+        vec![
+            int(under),
+            Op::Action {
+                command: GET_PC_SPEAKER,
+                args: 0,
+            },
+        ],
+    )
+}
+
+/// GetPCSpeaker (0x00661870): in a script run on a valid object, the controlled creature (GetControlledCreatureId
+/// 0x005D5CA0 at 0x0066187F), a conversation or none.
 #[test]
-fn the_pc_speaker_is_the_controlled_creature() {
+fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
     let mut world = World::default();
     let hero = world.hero();
+    crate::party::set_selection(&mut world, hero, false);
+    assert_eq!(
+        get_pc_speaker(&mut world, hero, 4),
+        [Value::Int(4), Value::Object(hero)]
+    );
+}
+
+/// No conversation state is read: a follower the player controls is answered rather than the hero, whoever runs the script
+/// (a placeable, the module).
+#[test]
+fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
+    let mut world = World::default();
+    let hero = world.hero();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    crate::party::set_selection(&mut world, follower, false);
+    let module = world.module();
+    for caller in [hero, follower, p, module] {
+        assert_eq!(
+            get_pc_speaker(&mut world, caller, 4),
+            [Value::Int(4), Value::Object(follower)],
+            "caller {caller}"
+        );
+    }
+}
+
+/// A script run with no valid object (RunScript's flag clear, as Deprecated_ExecuteScript of a target not found runs it at
+/// 0x00653E99, OBJECT_SELF invalid): OBJECT_INVALID (the -1 at 0x00661870, the `JNZ` at 0x00661877 skipping the call), though
+/// a creature is controlled.
+#[test]
+fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
+    let mut world = World::default();
+    let hero = world.hero();
+    crate::party::set_selection(&mut world, hero, false);
+    assert_eq!(
+        get_pc_speaker(&mut world, OBJECT_INVALID, 4),
+        [Value::Int(4), Value::Object(OBJECT_INVALID)]
+    );
+}
+
+/// StackPushObject (0x00A2D980, called at 0x0066188B) and no pop: the values beneath stay, in their order, the object above.
+#[test]
+fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
+    let mut world = World::default();
+    let hero = world.hero();
+    crate::party::set_selection(&mut world, hero, false);
     let got = run(
         &mut world,
         hero,
-        vec![Op::Action {
-            command: GET_PC_SPEAKER,
-            args: 0,
-        }],
+        vec![
+            int(7),
+            float(1.5),
+            Op::Action {
+                command: GET_PC_SPEAKER,
+                args: 0,
+            },
+        ],
     );
-    assert_eq!(got, [Value::Object(hero)]);
+    assert_eq!(got, [Value::Int(7), Value::Float(1.5), Value::Object(hero)]);
 }
 
 /// Templates for CreateObject: a demon's.
