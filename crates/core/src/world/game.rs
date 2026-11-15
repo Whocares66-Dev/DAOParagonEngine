@@ -1011,6 +1011,76 @@ mod tests {
         assert!(!stack.contains(&Value::String(Arc::from("Ostagar"))), "{stack:?}");
     }
 
+    /// A script that pushes the int 7, then `cell`, then calls IsStringEmpty on it: whether the run ended without an
+    /// error, and the stack it leaves.
+    fn is_string_empty(cell: Value) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(cell),
+                Op::Action {
+                    command: IS_STRING_EMPTY,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(&mut world)).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// IsStringEmpty 0x00657D80 pops one string (0x00657DCA) and pushes one int (0x00657DFB): the cell beneath stays.
+    #[test]
+    fn is_string_empty_0x00657d80_pops_one_string_and_pushes_one_int() {
+        assert_eq!(arity(IS_STRING_EMPTY), Some(1));
+        let (run, stack) = is_string_empty(Value::String(Arc::from("Redcliffe")));
+        assert!(run);
+        assert_eq!(stack.len(), 2, "{stack:?}");
+        assert_eq!(stack[0], Value::Int(7));
+        assert!(matches!(stack[1], Value::Int(_)), "{stack:?}");
+    }
+
+    /// 0x00657DF3-0x00657DF7: a string of length 0 pushes 1.
+    #[test]
+    fn is_string_empty_0x00657d80_pushes_true_for_a_string_of_length_zero() {
+        let (run, stack) = is_string_empty(Value::String(Arc::from("")));
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), Value::Int(1)]);
+    }
+
+    /// 0x00657DF3: only the length is tested, so any string with a character, whitespace alone too, pushes 0.
+    #[test]
+    fn is_string_empty_0x00657d80_pushes_false_for_any_string_with_a_character() {
+        for s in ["a", " ", "\t", "\n", "Redcliffe"] {
+            let (run, stack) = is_string_empty(Value::String(Arc::from(s)));
+            assert!(run, "{s:?}");
+            assert_eq!(stack, [Value::Int(7), Value::Int(0)], "{s:?}");
+        }
+    }
+
+    /// 0x00657DD1: StackPopString takes only a string's cell (tag 5, 0x00A2F4E7), so an int, an object or a resource on top
+    /// fails the command (0xFFFFFD81) with no int pushed; the run fails.
+    #[test]
+    fn is_string_empty_0x00657d80_fails_without_a_push_where_the_cell_is_no_string() {
+        for cell in [
+            Value::Int(0),
+            Value::Object(OBJECT_INVALID),
+            Value::Resource(Arc::from("")),
+        ] {
+            let (run, stack) = is_string_empty(cell.clone());
+            assert!(!run, "{cell:?}");
+            assert!(!stack.contains(&Value::Int(1)), "{cell:?}: {stack:?}");
+            assert!(
+                !stack.iter().skip(1).any(|v| matches!(v, Value::Int(_))),
+                "{cell:?}: {stack:?}"
+            );
+        }
+    }
+
     /// A script that pushes the int 7, then calls GetGameDifficulty with no arguments, run on a world whose client options
     /// hold `difficulty`: whether the run ended without an error, and the stack it leaves.
     fn game_difficulty(difficulty: i32) -> (bool, Vec<Value>) {
