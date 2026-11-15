@@ -105,8 +105,13 @@ pub enum Kind {
 }
 
 /// An array's element type by the array's tag (DAOLib dev/NCS.md: 0x40 to 0x44 int, float,
-/// string, object, resource; 0x50 + n engine structure n, the exe's map at 0x00A2D010); none for
-/// a tag of no known group.
+/// string, object, resource; 0x50 + n engine structure n, the exe's map `ScriptArray::ElementType`
+/// 0x00A2D010); none for a tag of no known group.
+///
+/// Left: the exe answers any other byte as it stands (`MOV EAX, ECX` at 0x00A2D048). Its two callers, the array
+/// store 0x00A2EC20 and the array read 0x00A2F840, pass only the type of a cell that holds an array, and no shipped
+/// script reserves an array tagged 0x45 to 0x4F; there both switch on the answer and have no case for it, so nothing
+/// is stored or read, as with the None here.
 pub(crate) fn element_kind(tag: u8) -> Option<Kind> {
     Some(match tag {
         0x40 => Kind::Int,
