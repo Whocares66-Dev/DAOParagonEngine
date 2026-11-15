@@ -730,6 +730,54 @@ mod tests {
         assert_eq!(s.points.len(), 2);
     }
 
+    /// `NeedsSmoothing` (0x00A4C520) as the driver reads it (`Smoother::step`, 0x00A4E1B0): false is a leg (`step` answers
+    /// true at once); true goes on to the passes, which on these paths (the window's start W.30 at 0, not past the follower
+    /// by [`WINDOW_LEAD`] nor at the last point) slide the window and answer false.
+    fn needs_smoothing(points: usize, follower: usize, done: bool) -> bool {
+        let g = open(30);
+        let mut s = small_mover();
+        s.points = (0..points).map(|i| Vec3::new(2.0 + i as f32, 2.0, 0.0)).collect();
+        s.follow(follower);
+        !s.step(&g, 1, done, false)
+    }
+
+    /// 0x00A4C525-0x00A4C52E: a done path (the byte at +1) needs smoothing whatever its points and W.44: one point at
+    /// the follower, which a path not done would take as a leg, is taken for a pass.
+    #[test]
+    fn needs_smoothing_0x00a4c520_a_done_path_always_does() {
+        assert!(!needs_smoothing(1, 0, false));
+        assert!(needs_smoothing(1, 0, true));
+    }
+
+    /// 0x00A4C565-0x00A4C56C (`SETGE` against 2): a path not done needs smoothing with two points or more past W.44.
+    #[test]
+    fn needs_smoothing_0x00a4c520_two_points_past_the_follower_do() {
+        assert!(needs_smoothing(2, 0, false));
+        assert!(needs_smoothing(5, 3, false));
+        assert!(needs_smoothing(8, 2, false));
+    }
+
+    /// 0x00A4C565-0x00A4C56C: one point past W.44, or none, is not enough: the driver runs a leg.
+    #[test]
+    fn needs_smoothing_0x00a4c520_one_point_past_the_follower_does_not() {
+        assert!(!needs_smoothing(1, 0, false));
+        assert!(!needs_smoothing(4, 3, false));
+        assert!(!needs_smoothing(4, 4, false));
+    }
+
+    /// 0x00A4C53D-0x00A4C543: an empty point vector counts 0, so a path not done with no points needs no smoothing.
+    #[test]
+    fn needs_smoothing_0x00a4c520_an_empty_path_counts_no_points() {
+        assert!(!needs_smoothing(0, 0, false));
+    }
+
+    /// 0x00A4C547 and 0x00A4C569: the compare is signed: W.44 past the last point leaves a negative difference, no smoothing.
+    #[test]
+    fn needs_smoothing_0x00a4c520_a_follower_past_the_end_makes_it_negative() {
+        assert!(!needs_smoothing(3, 10, false));
+        assert!(!needs_smoothing(0, 5, false));
+    }
+
     fn small_mover() -> Smoother {
         Smoother::new(
             Mover {
