@@ -1306,15 +1306,17 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 // 0x0066696F: a creature found gives its roam position (+0xCD0, zero until set: the creature's
                 // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the
-                // constructor's default (the CALL to 0x007ABD00 at 0x00666916, area -1), pushed as it is.
-                let l =
-                    self.world
-                        .get(o)
-                        .map_or_else(crate::commands::Location::empty, |c| crate::commands::Location {
-                            area: c.area,
-                            position: c.roam.map_or(Vec3::ZERO, |r| r.position),
-                            ..crate::commands::Location::empty() // the constructor's CALL at 0x00666916
-                        });
+                // constructor's default (the CALL to 0x007ABD00 at 0x00666916, area -1), pushed as it is. The object is found
+                // by `GetCreatureById` (CALL 0x005D58C0 at 0x00666960): anything not a creature is none (`JZ` at 0x00666967).
+                let l = self
+                    .world
+                    .get(o)
+                    .filter(|c| c.kind == ObjectType::Creature)
+                    .map_or_else(crate::commands::Location::empty, |c| crate::commands::Location {
+                        area: c.area,
+                        position: c.roam.map_or(Vec3::ZERO, |r| r.position),
+                        ..crate::commands::Location::empty() // the constructor's CALL at 0x00666916
+                    });
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -5376,6 +5378,141 @@ mod tests {
         assert!(crate::items::can_use::quickbar_locked_out(&w, c));
         call(&mut w, c, SET_CAN_CHANGE_EQUIPMENT, &[O(c), I(7)]);
         assert!(!crate::items::can_use::quickbar_locked_out(&w, c));
+    }
+
+    /// The location a GetRoamLocation (0x006668D0) of `o` pushes, the stack holding that one value.
+    fn get_roam_location(w: &mut World, o: u32) -> crate::commands::Location {
+        let hero = w.hero();
+        let got = call(w, hero, crate::vm::commands::GET_ROAM_LOCATION, &[O(o)]);
+        let [Value::Engine(crate::vm::value::Engine { kind, id })] = &got[..] else {
+            panic!("{got:?}")
+        };
+        assert_eq!(*kind, crate::commands::LOCATION);
+        let Some(crate::world::EngineData::Location(l)) = w.engine(*id) else {
+            panic!("no location")
+        };
+        *l
+    }
+
+    /// A world with an area and a creature in it whose roam location names another area, at (3, 4, 5) facing up the y axis.
+    fn roaming_world() -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(10.0, 0.0, 0.0));
+        w.get_mut(c).unwrap().roam = Some(
+            crate::commands::Location {
+                area: elsewhere,
+                position: Vec3::new(3.0, 4.0, 5.0),
+                ..crate::commands::Location::default()
+            }
+            .with_vector(Vec3::new(0.0, 1.0, 0.0)),
+        );
+        (w, area, elsewhere, c)
+    }
+
+    /// GetRoamLocation (0x006668D0): a creature's roam position (+0xCD0..+0xCD8, read at 0x00666972-0x00666986).
+    #[test]
+    fn getroamlocation_0x006668d0_gives_the_roam_position() {
+        let (mut w, _, _, c) = roaming_world();
+        assert_eq!(get_roam_location(&mut w, c).position, Vec3::new(3.0, 4.0, 5.0));
+    }
+
+    /// GetRoamLocation (0x006668D0): the area is the creature's own (+0x254, 0x00666969), not the one the roam location named.
+    #[test]
+    fn getroamlocation_0x006668d0_the_area_is_the_creatures_own() {
+        let (mut w, area, elsewhere, c) = roaming_world();
+        let l = get_roam_location(&mut w, c);
+        assert_eq!(l.area, area);
+        assert_ne!(l.area, elsewhere);
+    }
+
+    /// GetRoamLocation (0x006668D0): the orientation is the zero vector (`FLDZ` stored to +0x10..+0x18, 0x00666995-0x006669AB),
+    /// whatever the roam location's was.
+    #[test]
+    fn getroamlocation_0x006668d0_the_orientation_is_zero() {
+        let (mut w, _, _, c) = roaming_world();
+        assert_eq!(get_roam_location(&mut w, c).orientation, Some(Vec3::ZERO));
+    }
+
+    /// GetRoamLocation (0x006668D0): a creature never given a roam location answers position zero (its +0xCD0 zeroed when it
+    /// is made) in its own area, not its own position.
+    #[test]
+    fn getroamlocation_0x006668d0_no_roam_set_gives_zero_in_its_own_area() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(10.0, 2.0, 0.0));
+        let l = get_roam_location(&mut w, c);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, Vec3::ZERO, Some(Vec3::ZERO))
+        );
+    }
+
+    /// GetRoamLocation (0x006668D0): `GetCreatureById` (0x005D58C0) answers null for anything not a creature, and an id naming
+    /// nothing; the `JZ` at 0x00666967 pushes the default `CScriptLocation` (0x007ABD00): area -1, both vectors zero.
+    #[test]
+    fn getroamlocation_0x006668d0_a_non_creature_gives_the_default_location() {
+        let (mut w, area, _, _) = roaming_world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 1.0, 0.0));
+        w.get_mut(p).unwrap().roam = Some(crate::commands::Location {
+            area,
+            position: Vec3::new(7.0, 8.0, 0.0),
+            ..crate::commands::Location::default()
+        });
+        let gone = w.add(ObjectType::Creature, "g", "g", area, Vec3::ZERO);
+        w.destroy(gone);
+        for o in [p, area, gone, crate::OBJECT_INVALID] {
+            assert_eq!(get_roam_location(&mut w, o), crate::commands::Location::empty(), "{o}");
+        }
+    }
+
+    /// GetRoamLocation (0x006668D0) pops one object (0x00666934) and pushes one location (`StackPushEngineStructure` type 1,
+    /// 0x006669B8), leaving the stack under it.
+    #[test]
+    fn getroamlocation_0x006668d0_pops_one_object_and_pushes_one_location() {
+        let (mut w, _, _, c) = roaming_world();
+        let hero = w.hero();
+        let stack =
+            crate::test_support::call_counted(&mut w, hero, crate::vm::commands::GET_ROAM_LOCATION, &[O(c), I(77)], 1);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], I(77));
+        assert!(matches!(
+            stack[1],
+            Value::Engine(crate::vm::value::Engine {
+                kind: crate::commands::LOCATION,
+                ..
+            })
+        ));
+    }
+
+    /// GetRoamLocation (0x006668D0) after SetRoamLocation (0x00666A10): the position a script set comes back, in the
+    /// creature's own area and with no orientation.
+    #[test]
+    fn getroamlocation_0x006668d0_reads_what_setroamlocation_wrote() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let id = w.keep(crate::world::EngineData::Location(
+            crate::commands::Location {
+                area: elsewhere,
+                position: Vec3::new(6.0, 2.0, 1.0),
+                ..crate::commands::Location::default()
+            }
+            .with_vector(Vec3::new(1.0, 0.0, 0.0)),
+        ));
+        let place = Value::Engine(crate::vm::value::Engine {
+            kind: crate::commands::LOCATION,
+            id,
+        });
+        let hero = w.hero();
+        call(&mut w, hero, crate::vm::commands::SET_ROAM_LOCATION, &[O(c), place]);
+        let l = get_roam_location(&mut w, c);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, Vec3::new(6.0, 2.0, 1.0), Some(Vec3::ZERO))
+        );
     }
 
     /// ShowAsAllyOnMap (0x006665C0) on `o` with `v`, run by the hero.
