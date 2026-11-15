@@ -7265,6 +7265,145 @@ pub(crate) mod tests {
     /// Fixture: the fan search's reach.
     const FAN_REACH: f32 = SHORT_REACH;
 
+    /// Every point GetSafeLocation (0x0073E370) asks IsLocationSafe's ray about, in its order, with the answer `ray` gives.
+    fn safe_asks(
+        g: &WalkGrid,
+        at: Vec2,
+        min_radius: f32,
+        max_radius: f32,
+        ray: &dyn Fn(Vec2) -> bool,
+    ) -> (Option<Vec2>, Vec<Vec2>) {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let found = g.get_safe_location_with(
+            at,
+            min_radius,
+            max_radius,
+            Mover::default().stamp_radius(),
+            None,
+            &|p| {
+                asked.borrow_mut().push(p);
+                ray(p)
+            },
+        );
+        (found, asked.into_inner())
+    }
+
+    /// The Chebyshev distance of a point from another, the ring it is on.
+    fn ring_of(p: Vec2, at: Vec2) -> f32 {
+        let off = p - at;
+        off.x.abs().max(off.y.abs())
+    }
+
+    /// GetSafeLocation (0x0073E370) tries the point itself first only with a minimum radius of exactly 0 (0x0073E3C6..0x0073E3D0),
+    /// and a safe point is the answer at once (0x0073E3E5); with a minimum radius it is never asked about.
+    #[test]
+    fn get_safe_location_0x0073e370_tries_the_point_only_at_a_minimum_radius_of_0() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let (found, asked) = safe_asks(&g, at, 0.0, SEARCH_REACH, &|_| true);
+        assert_eq!(found, Some(at));
+        assert_eq!(asked, [at]);
+        let (found, asked) = safe_asks(&g, at, 0.5, SEARCH_REACH, &|_| true);
+        assert!(!asked.contains(&at));
+        assert_eq!(ring_of(found.expect("open ground"), at), 0.5);
+    }
+
+    /// With a step (half a cell, 0x0073E4A8) of 0 GetSafeLocation searches no ring (0x0073E4BC..0x0073E4D9): only the point
+    /// itself is asked about.
+    #[test]
+    fn get_safe_location_0x0073e370_with_no_step_searches_no_ring() {
+        let mut g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        g.cell = 0.0;
+        let (found, asked) = safe_asks(&g, at, 0.0, SEARCH_REACH, &|_| false);
+        assert_eq!(found, None);
+        assert_eq!(asked, [at]);
+    }
+
+    /// The rings start at the minimum radius where it is over 0, else at a step (0x0073E4DC..0x0073E4F4), and grow by a step
+    /// while the radius is at most the maximum (0x0073E503, 0x0073E73D): at a 0.25 m step to 1 m, 0.25, 0.5, 0.75 and 1 (the
+    /// last, equal, taken); from 0.6 m, 0.6 and 0.85 alone.
+    #[test]
+    fn get_safe_location_0x0073e370_rings_grow_by_a_step_up_to_the_max_radius() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let rings = |min: f32| {
+            let mut out: Vec<f32> = Vec::new();
+            for p in safe_asks(&g, at, min, 1.0, &|_| false)
+                .1
+                .into_iter()
+                .filter(|&p| p != at)
+            {
+                let r = ring_of(p, at);
+                if out.last().is_none_or(|&l| (l - r).abs() > 1e-4) {
+                    out.push(r);
+                }
+            }
+            out
+        };
+        let close = |a: Vec<f32>, b: &[f32]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-4);
+        assert!(close(rings(0.0), &[0.25, 0.5, 0.75, 1.0]), "{:?}", rings(0.0));
+        assert!(close(rings(0.6), &[0.6, 0.85]), "{:?}", rings(0.6));
+    }
+
+    /// A ring at r is walked along x from x - r to x + r, both ends taken (`JNP` at 0x0073E62B loops on equal), bottom then
+    /// top at each x; then up the sides from one step above the bottom to one below the top, both taken (0x0073E723), left
+    /// then right (0x0073E512..0x0073E723).
+    #[test]
+    fn get_safe_location_0x0073e370_walks_each_ring_bottom_and_top_then_the_sides() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let (_, asked) = safe_asks(&g, at, 0.5, 0.5, &|_| false);
+        let mut want = Vec::new();
+        for dx in [-0.5, -0.25, 0.0, 0.25, 0.5] {
+            want.push(at + Vec2::new(dx, -0.5));
+            want.push(at + Vec2::new(dx, 0.5));
+        }
+        for dy in [-0.25, 0.0, 0.25] {
+            want.push(at + Vec2::new(-0.5, dy));
+            want.push(at + Vec2::new(0.5, dy));
+        }
+        assert_eq!(asked, want);
+    }
+
+    /// A ring point is taken when IsLocationSafe passes and then, under the reachable flag, the segment from the point is
+    /// clear (0x0073E58A then 0x0073E5A8): the segment is asked only of a safe candidate, one it refuses is passed over, and
+    /// the first that passes both ends the search.
+    #[test]
+    fn get_safe_location_0x0073e370_takes_the_first_candidate_safe_and_reachable() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let (_, ring) = safe_asks(&g, at, 0.5, 0.5, &|_| false);
+        let (asked, reached) = (std::cell::Cell::new(0), std::cell::RefCell::new(Vec::new()));
+        let reach = |p: Vec2| {
+            reached.borrow_mut().push(p);
+            reached.borrow().len() >= 2
+        };
+        let found = g.get_safe_location_with(at, 0.5, 0.5, Mover::default().stamp_radius(), Some(&reach), &|_| {
+            asked.set(asked.get() + 1);
+            asked.get() >= 3
+        });
+        assert_eq!(found, Some(ring[3]));
+        assert_eq!(asked.get(), 4, "nothing is asked after the winner");
+        assert_eq!(
+            *reached.borrow(),
+            [ring[2], ring[3]],
+            "the segment only of the safe ones"
+        );
+    }
+
+    /// A ring point taken is the answer (0x0073E75B); where no ring within the maximum holds one, nothing (0x0073E750).
+    #[test]
+    fn get_safe_location_0x0073e370_answers_the_ring_point_or_nothing() {
+        let g = make(vec![0u8; GRID_CELLS], GRID_SIDE);
+        let at = g.centre(CENTRE_CELL, CENTRE_CELL).xy();
+        let wanted = at + Vec2::new(0.75, 0.0);
+        let only = |p: Vec2| p.distance(wanted) < 1e-4;
+        let (found, _) = safe_asks(&g, at, 0.0, 1.0, &only);
+        assert_near(found.expect("the one safe point"), wanted);
+        assert_eq!(safe_asks(&g, at, 0.0, 0.5, &only).0, None);
+    }
+
     /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with its creatures-excluded flag, from GetSafeLocation's reachable flag
     /// (0x0073E59D) and the fan search (0x0073E1CD): a candidate whose ray from the point is blocked is passed over, the first
     /// one reachable wins; the fan search's candidates are asked the same.

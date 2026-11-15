@@ -2313,6 +2313,72 @@ mod safe_location_tests {
         assert_ne!((spot.x, spot.y), (at.x, at.y));
         assert_eq!(search(&g, 1.0), SafeSearch::Nothing);
     }
+
+    /// Fixture: a z no level's ground is at.
+    const GIVEN_Z: f32 = 7.0;
+
+    /// With snap clear GetSafeLocation takes no `GetGroundHeight` (the `JZ` at 0x0073E3B6): a safe point is the answer with
+    /// the z it was given (0x0073E7CB).
+    #[test]
+    fn get_safe_location_0x0073e370_without_snap_keeps_the_given_z() {
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        let g = crate::movement::walkgrid::tests::test_grid(vec![0u8; 400], 20);
+        let at = g.centre(10, 10);
+        let given = [at.x, at.y, GIVEN_Z];
+        if crate::movement::ground::current().is_some() {
+            // Another test's level is loaded: its shapes would be in IsLocationSafe's ray.
+            return;
+        }
+        assert_eq!(
+            get_safe_location_from(&g, given, 0.0, 20.0, 0.5, false, false, &probe),
+            SafeSearch::Found(paragon_core::math::Vec3::from_array(given))
+        );
+    }
+
+    /// A step (half a cell) of 0 stops GetSafeLocation before the rings with answer 0 and the point as out (0x0073E4BC..0x0073E4D9):
+    /// `Stopped`, not `Nothing`.
+    #[test]
+    fn get_safe_location_0x0073e370_with_no_step_stops_at_the_point() {
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        let mut g = crate::movement::walkgrid::tests::test_grid(vec![0u8; 400], 20);
+        let at = g.centre(10, 10);
+        g.cell = 0.0;
+        let given = [at.x, at.y, GIVEN_Z];
+        // A minimum radius skips the point's own test, so the search reaches the step's.
+        assert_eq!(
+            get_safe_location_from(&g, given, 0.5, 20.0, 0.5, false, false, &probe),
+            SafeSearch::Stopped(paragon_core::math::Vec3::from_array(given))
+        );
+    }
+
+    /// The reachable flag's sphere is tested only where the physics world exists (0x0073E3F5..0x0073E407): with none, a
+    /// blocked point under the flag goes on to the rings and is given a ring point.
+    #[test]
+    fn get_safe_location_0x0073e370_with_no_physics_world_searches_the_rings_under_the_reachable_flag() {
+        let probe = paragon_core::SafeProbe {
+            half: 0.5,
+            ..Default::default()
+        };
+        let mut g = crate::movement::walkgrid::tests::test_grid(vec![0u8; 400], 20);
+        let at = g.centre(10, 10);
+        g.set_kind(10, 10, 8);
+        if crate::movement::ground::current().is_some() {
+            // Another test's level is loaded: its world would be the one the sphere is tested in.
+            return;
+        }
+        let SafeSearch::Found(spot) = get_safe_location_from(&g, at.to_array(), 0.0, 20.0, 0.5, true, false, &probe)
+        else {
+            panic!("no world, no sphere: the rings are searched");
+        };
+        assert_ne!((spot.x, spot.y), (at.x, at.y));
+        assert!(g.is_free(spot.xy(), 0.5));
+    }
 }
 
 #[cfg(test)]
