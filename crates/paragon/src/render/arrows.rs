@@ -11,9 +11,8 @@
 //! place, turned along its flight, and its crust effect (+0x4AC) placed on it (0x007E6F70).
 
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{DrawModel, Install, LevelRoot, ShownArea};
-use bevy::math::Affine3A;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
@@ -278,31 +277,30 @@ fn draw_arrows(
                     if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
                         d.stuck_in = target;
                     }
+                    // Its place and turn in the hook (`paragon_core::stick_in_target`, 0x007E79D0). The model's spawnhook and
+                    // impacthook as world places where the arrow stands this frame: their places in the arrow's model, turned
+                    // and moved by its place (its transform is written this frame, its GlobalTransform not yet). `kept` is the
+                    // attack's result 5 or 3: a stop blocks the shot (`block_arrow`), a miss keeps its 3.
                     let rotation = along(heading);
-                    // Where the arrow's origin goes, relative to the hook, in the level's space (0x007E7B2E..0x007E7C3B):
-                    // one kept where it stopped stays there (its place less the aim point, the hook); one that hit is put
-                    // with its impacthook on the hook (its spawnhook's place less its impacthook's). Its turn is kept. A
-                    // model without both nodes is put at the hook, turned as the hook (the identity the code starts from).
                     let arrow_at = globals.get(entity).ok().map(|g| g.affine().inverse());
                     let model_place = |name: &str| {
                         let node = node_named(entity, name, &children, &names)?;
-                        Some(arrow_at?.transform_point3(globals.get(node).ok()?.translation()))
+                        let local = arrow_at?.transform_point3(globals.get(node).ok()?.translation());
+                        Some((at + rotation * local).core())
                     };
-                    let world = if kept {
-                        Some(Affine3A::from_rotation_translation(rotation, at))
-                    } else {
-                        match (model_place("spawnhook"), model_place("impacthook")) {
-                            (Some(spawn), Some(impact)) => Some(Affine3A::from_rotation_translation(
-                                rotation,
-                                hook_at.translation.into(),
-                            ))
-                            .map(|a| a * Affine3A::from_translation(spawn - impact)),
-                            _ => None,
-                        }
-                    };
-                    let local = world.map_or(Transform::IDENTITY, |w| {
-                        Transform::from_matrix(Mat4::from(hook_at.inverse() * w))
-                    });
+                    let hooks = model_place("spawnhook")
+                        .zip(model_place("impacthook"))
+                        .map(|(spawn, impact)| paragon_core::StickHooks { spawn, impact });
+                    let (_, hook_turn, hook_place) = hook_at.to_scale_rotation_translation();
+                    let (offset, turn) = paragon_core::stick_in_target(
+                        hook_turn.core(),
+                        rotation.core(),
+                        hooks,
+                        kept,
+                        at.core(),
+                        Vec3::from(hook_place).core(),
+                    );
+                    let local = Transform::from_translation(offset.glam()).with_rotation(turn.glam());
                     commands.entity(entity).insert((ChildOf(hook), local));
                 }
             }

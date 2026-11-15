@@ -180,6 +180,45 @@ pub fn drawn_projectile(o: &crate::world::Object, shown: Option<u32>) -> Option<
         .filter(|p| p.in_flight() && (o.area == OBJECT_INVALID || o.area == shown))
 }
 
+/// The two nodes of a projectile's model that `StickInTarget` measures, as world places (each node's transform of the origin,
+/// the slot +8 calls at 0x007E7B61 and 0x007E7B71): `spawnhook` and `impacthook` (the names at 0x00C11830 and 0x00C11834).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StickHooks {
+    pub spawn: Vec3,
+    pub impact: Vec3,
+}
+
+/// `CProjectile::StickInTarget` (0x007E79D0, from `CProjectile::Arrive` 0x007E90B0): the place and turn a projectile is given
+/// in its target's hook node (`GetTargetHookNode` 0x007E6F00) as it is made that node's child (the model's slot +0xF0 at
+/// 0x007E7CC4, whose answer is the stuck byte +0x441). `hook_turn` is the hook node's world turn (its slot +0x14, 0x007E7B97)
+/// and `turn` the projectile's own (`AnimBase::GetOrientation` 0x00A5CD00).
+///
+/// A model lacking either node is put at the hook's origin unturned, the (0, 0, 0) and identity the code starts from
+/// (0x007E7A54..0x007E7A82, the branch at 0x007E7B1D). With both, the offset is the spawnhook's place less the impacthook's
+/// (`SubHomogeneous` 0x004D4750), or, for an attack result of 5 (blocked) or 3 (miss) (`GetAttackRecord` 0x007E68A0, the
+/// tests at 0x007E7BF8..0x007E7C00: `blocked_or_missed`), the projectile's position (+0x120) less its destination
+/// (`GetDestination` 0x007E7120, `destination`); the offset is turned by the hook's inverse turn (the conjugate, 0x007E7BAA..
+/// 0x007E7BD6, `RotateVector` 0x004CB6D0) and the turn is that inverse times its own (`Quaternion::Multiply` 0x004CB640).
+pub fn stick_in_target(
+    hook_turn: crate::math::Quat,
+    turn: crate::math::Quat,
+    hooks: Option<StickHooks>,
+    blocked_or_missed: bool,
+    position: Vec3,
+    destination: Vec3,
+) -> (Vec3, crate::math::Quat) {
+    let Some(hooks) = hooks else {
+        return (Vec3::ZERO, crate::math::Quat::IDENTITY);
+    };
+    let inverse = hook_turn.conjugate();
+    let offset = if blocked_or_missed {
+        position - destination
+    } else {
+        hooks.spawn - hooks.impact
+    };
+    (inverse.rotate(offset), inverse * turn)
+}
+
 /// Every projectile a script fired flown to the game time now (`CProjectile::UpdateFlying`, 0x007E9170): its destination
 /// re-read, its step swept by the host's `ray(from, to, mask)` (the level's, 0x007E8C10; a script projectile has no caster,
 /// so no space of one to skip: `CProjectile::New` 0x00679670 takes none, the constructor stores -1 at +0x4BC, 0x007E8574, and
@@ -427,3 +466,129 @@ pub(crate) fn land_projectiles(world: &mut World) {
 
 /// script.ldf's `EVENT_TYPE_ATTACK_IMPACT`.
 const ATTACK_IMPACT: i32 = 29;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Quat;
+    use std::f32::consts::FRAC_PI_2;
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    fn near_turn(a: Quat, b: Quat) -> bool {
+        a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
+    }
+
+    /// A quarter turn about z.
+    fn quarter() -> Quat {
+        Quat::from_rotation_z(FRAC_PI_2)
+    }
+
+    /// A model's two nodes, spawnhook a metre along +x of impacthook.
+    const HOOKS: StickHooks = StickHooks {
+        spawn: Vec3::new(5.0, 2.0, 1.0),
+        impact: Vec3::new(4.0, 2.0, 1.0),
+    };
+
+    /// 0x007E7B1D/0x007E7B28: without both nodes the arrow is put at the hook's origin, unturned, whatever the result.
+    #[test]
+    fn a_model_without_both_hooks_sticks_at_the_hooks_origin_unturned() {
+        for blocked_or_missed in [false, true] {
+            let (at, turn) = stick_in_target(
+                quarter(),
+                quarter(),
+                None,
+                blocked_or_missed,
+                Vec3::new(3.0, 4.0, 5.0),
+                Vec3::new(1.0, 1.0, 1.0),
+            );
+            assert_eq!(at, Vec3::ZERO);
+            assert_eq!(turn, Quat::IDENTITY);
+        }
+    }
+
+    /// 0x007E7B61..0x007E7C3B: a hit's offset is spawnhook less impacthook, turned back by the hook's turn; the position
+    /// and destination are not read.
+    #[test]
+    fn a_hits_offset_is_spawnhook_less_impacthook_in_the_hooks_frame() {
+        let (at, _) = stick_in_target(
+            quarter(),
+            Quat::IDENTITY,
+            Some(HOOKS),
+            false,
+            Vec3::new(30.0, 0.0, 0.0),
+            Vec3::ZERO,
+        );
+        // (1, 0, 0) undone by a quarter turn about z is (0, -1, 0).
+        assert!(near(at, Vec3::new(0.0, -1.0, 0.0)), "{at:?}");
+    }
+
+    /// 0x007E7BF8..0x007E7C1E: result 5 or 3 takes the position less the destination instead of the nodes' difference,
+    /// turned back by the hook's turn as well.
+    #[test]
+    fn a_blocked_or_missed_arrows_offset_is_its_position_less_its_destination() {
+        let (at, _) = stick_in_target(
+            Quat::IDENTITY,
+            Quat::IDENTITY,
+            Some(HOOKS),
+            true,
+            Vec3::new(3.0, 4.0, 5.0),
+            Vec3::new(1.0, 1.0, 1.0),
+        );
+        assert!(near(at, Vec3::new(2.0, 3.0, 4.0)), "{at:?}");
+        let (turned, _) = stick_in_target(
+            quarter(),
+            Quat::IDENTITY,
+            Some(HOOKS),
+            true,
+            Vec3::new(2.0, 0.0, 0.0),
+            Vec3::ZERO,
+        );
+        assert!(near(turned, Vec3::new(0.0, -2.0, 0.0)), "{turned:?}");
+    }
+
+    /// 0x007E7C6F: the turn is the hook's conjugate times the arrow's own, in that order.
+    #[test]
+    fn the_turn_in_the_hook_is_the_hooks_inverse_times_the_arrows_own() {
+        let hook = quarter();
+        let own = Quat::from_rotation_x(FRAC_PI_2);
+        let (_, turn) = stick_in_target(hook, own, Some(HOOKS), false, Vec3::ZERO, Vec3::ZERO);
+        assert!(near_turn(turn, hook.conjugate() * own), "{turn:?}");
+        assert!(
+            !near_turn(turn, own * hook.conjugate()),
+            "the order matters for these two turns"
+        );
+        // Put back in the hook, the arrow keeps its own world turn.
+        assert!(near_turn(hook * turn, own));
+    }
+
+    /// An unturned hook leaves the offset as the difference and the turn as the arrow's own.
+    #[test]
+    fn an_unturned_hook_keeps_the_offset_and_the_arrows_turn() {
+        let own = Quat::from_rotation_y(FRAC_PI_2);
+        let (at, turn) = stick_in_target(Quat::IDENTITY, own, Some(HOOKS), false, Vec3::ZERO, Vec3::ZERO);
+        assert!(near(at, HOOKS.spawn - HOOKS.impact));
+        assert!(near_turn(turn, own));
+    }
+
+    /// Only the hook's turn is undone (RotateVector by the conjugate, 0x007E7C3B): a +x offset under a quarter-turned hook
+    /// is -y, of the same length.
+    #[test]
+    fn only_the_hooks_turn_is_undone() {
+        let (at, _) = stick_in_target(
+            quarter(),
+            Quat::IDENTITY,
+            Some(StickHooks {
+                spawn: Vec3::new(2.0, 0.0, 0.0),
+                impact: Vec3::ZERO,
+            }),
+            false,
+            Vec3::ZERO,
+            Vec3::ZERO,
+        );
+        assert!(near(at, Vec3::new(0.0, -2.0, 0.0)), "{at:?}");
+        assert!((at.length() - 2.0).abs() < 1e-5);
+    }
+}

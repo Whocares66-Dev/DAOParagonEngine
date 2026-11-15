@@ -215,7 +215,7 @@ pub use effects::holder::{
     SUMMON_LINK, has_effect_of_type, is_summoned_creature, saved_effects, summon_effect_object, summon_redirect,
 };
 pub use effects::paperdoll::{FIRE_CRUST_APPEARANCE, FIRE_CRUST_ROW, paperdoll_effect_rows};
-pub use effects::projectiles::{Projectile, drawn_projectile, fly_projectiles};
+pub use effects::projectiles::{Projectile, StickHooks, drawn_projectile, fly_projectiles, stick_in_target};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_TEMPORARY, EFFECT as ENGINE_EFFECT,
     EffectData, EngineArguments, FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT, FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS,
