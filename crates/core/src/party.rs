@@ -2533,11 +2533,13 @@ impl Functions<'_> {
                 // (0x006368F0): the selection made it, so it is controlled (#34, party.rs's
                 // `set_selection`: a party member only, AI levels given, queues kept, no
                 // ON_SELECT). The leader is left (the switch only compares it, 0x00636B25: the
-                // party-rules reading of #34). The exe crashes on an invalid or non-creature object
-                // (SetControllable's null `this`, 0x00661092); here nothing is done.
-                let o = m.pop_object()?;
-                if is_creature(self.world, o) {
-                    self.set_state(o, "controllable", 1);
+                // party-rules reading of #34). All of it only where the client has a party (`GetParty` 0x005D57C0 at
+                // 0x00661074, the JZ at 0x0066107D: `get_party`); with none, nothing. The exe crashes on an invalid or
+                // non-creature object (SetControllable's null `this`, 0x00661092); here nothing is done.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066105B
+                if get_party(self.world).is_some() && is_creature(self.world, o) {
+                    for_script_set_controllable(self.world, o, true); // CALL 0x006A5F40 at 0x00661096
+                    // The controllable byte (+0x7F9, 0x0066109F) was just set; the dead test is slot 0x1D0 (0x006610B2).
                     if !self.world.creature_dead(o) {
                         set_selection(self.world, o, false); // SetPrimaryControlled's call, 0x006610C2
                     }
@@ -9686,7 +9688,7 @@ mod party_tests {
 
     use crate::script_commands::{
         ADD_NON_PARTY_FOLLOWER, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_LOCAL_INT,
-        SET_PARTY_LEADER,
+        SET_PARTY_LEADER, SET_PRIMARY_CONTROLLED,
     };
 
     use crate::{
@@ -10987,6 +10989,104 @@ mod party_tests {
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
         let (r, stack) = set_controllable_on(&mut w, &[I(1), O(door)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+    }
+
+    /// Runs SetPrimaryControlled on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn set_primary_controlled_on(
+        w: &mut crate::World,
+        stack: &[crate::Value],
+    ) -> (Result<(), String>, Vec<crate::Value>) {
+        let mut m = crate::vm::machine::Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut Functions::new(w), &mut m, SET_PRIMARY_CONTROLLED, 1);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x0066105B-0x00661064: the object's pop failing (an empty stack, or an int where the object is) is 0xFFFFFD81, an
+    /// error, and nothing is selected.
+    #[test]
+    fn setprimarycontrolled_0x00661050_a_failed_pop_is_an_error_and_changes_nothing() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        let (r, _) = set_primary_controlled_on(&mut w, &[]);
+        assert!(r.is_err());
+        let (r, _) = set_primary_controlled_on(&mut w, &[I(members[0] as i32)]);
+        assert!(r.is_err());
+        assert_eq!(super::controlled(&w), hero);
+    }
+
+    /// 0x00661074-0x0066107D: with no party (GetParty answers 0) nothing is done: the flag is left and nobody is selected;
+    /// the command still answers 0.
+    #[test]
+    fn setprimarycontrolled_0x00661050_does_nothing_with_no_party() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let m0 = members[0];
+        let hero = w.hero();
+        call(&mut w, hero, SET_CONTROLLABLE, &[O(m0), I(0)]);
+        let before = selection(&w);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(super::get_party(&w), None);
+        let (r, _) = set_primary_controlled_on(&mut w, &[O(m0)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(w.get(m0).unwrap().state["controllable"], 0);
+        assert_eq!(selection(&w), before);
+    }
+
+    /// 0x00661096 `ForScript_SetControllable(1)`: an uncontrollable creature is made controllable, a dead one too.
+    #[test]
+    fn setprimarycontrolled_0x00661050_makes_it_controllable_dead_or_alive() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        for &m0 in &members {
+            call(&mut w, hero, SET_CONTROLLABLE, &[O(m0), I(0)]);
+        }
+        crate::test_support::set_health(&mut w, members[1], 0.0);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(members[0])]);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(members[1])]);
+        assert_eq!(w.get(members[0]).unwrap().state["controllable"], 1);
+        assert_eq!(w.get(members[1]).unwrap().state["controllable"], 1);
+    }
+
+    /// 0x006610B8-0x006610C2 `SetSelection(id, 0, 1)`: a living creature becomes the selection alone and is controlled; its
+    /// click argument is 0, so no Click is played.
+    #[test]
+    fn setprimarycontrolled_0x00661050_selects_a_living_creature_without_a_click() {
+        let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        super::set_selection(&mut w, hero, true);
+        w.interface.sounds.clear();
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(members[1])]);
+        assert_eq!(selection(&w), vec![members[1]]);
+        assert_eq!(super::controlled(&w), members[1]);
+        assert!(w.interface.sounds.is_empty(), "SetSelection's click argument is 0");
+    }
+
+    /// 0x006610B2-0x006610B6: a dead creature (slot 0x1D0 not 0) is not selected; whoever was controlled stays.
+    #[test]
+    fn setprimarycontrolled_0x00661050_a_dead_creature_is_not_selected() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let hero = w.hero();
+        super::set_selection(&mut w, hero, false);
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(members[0])]);
+        assert_eq!(selection(&w), vec![hero]);
+        assert_eq!(super::controlled(&w), hero);
+    }
+
+    /// 0x006610C8 `XOR EAX,EAX`: once the object is popped the command answers 0 and pushes nothing, selected or not.
+    #[test]
+    fn setprimarycontrolled_0x00661050_returns_success_and_pushes_nothing() {
+        let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
+        let (r, stack) = set_primary_controlled_on(&mut w, &[O(members[0])]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        crate::test_support::set_health(&mut w, members[0], 0.0);
+        let (r, stack) = set_primary_controlled_on(&mut w, &[O(members[0])]);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
     }
