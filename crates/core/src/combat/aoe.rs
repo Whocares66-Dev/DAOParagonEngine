@@ -1166,6 +1166,37 @@ mod tests {
         );
     }
 
+    /// The area of effect's stub (0x007E4A30) puts its own creator (+0x4AC) and ability (+0x4D4) in the event, not the
+    /// creature passed: its ENTER and EXIT carry them.
+    #[test]
+    fn raise_enter_or_exit_event_0x007e4a30_carries_the_area_of_effects_creator_and_ability() {
+        let (mut w, c, _, aoe) = regions_world();
+        let caster = w.add(ObjectType::Creature, "k", "k", w.get(c).unwrap().area, Vec3::ZERO);
+        let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+        a.creator = caster;
+        a.ability = 7;
+        enter_regions(&mut w, c, vec![aoe]);
+        enter_regions(&mut w, c, Vec::new());
+        let due = queued(&mut w);
+        let got: Vec<_> = due.iter().map(|(_, e)| (e.kind, e.creator, e.ints.clone())).collect();
+        assert_eq!(got, [(ENTER, caster, vec![7]), (EXIT, caster, vec![7])]);
+    }
+
+    /// The stub passes the creature through as the target (0x007E4A44 to 0x00698850): the event goes to the area of
+    /// effect's own script, its target the creature, its object 0 the area of effect; a creator of none stays none.
+    #[test]
+    fn raise_enter_or_exit_event_0x007e4a30_targets_the_creature_with_itself_as_object_0() {
+        let (mut w, c, _, aoe) = regions_world();
+        enter_regions(&mut w, c, vec![aoe]);
+        let due = queued(&mut w);
+        assert_eq!(due.len(), 1);
+        let (to, e) = &due[0];
+        assert_eq!(
+            (*to, e.kind, e.creator, e.target, e.ints.clone(), e.objects.clone()),
+            (aoe, ENTER, OBJECT_INVALID, c, vec![0], vec![aoe])
+        );
+    }
+
     /// 0x00799850's CALL 0x00698850 with entering 1: ENTER to the trigger, the creature its creator and target.
     #[test]
     fn raise_enter_or_exit_event_0x00799850_raises_enter_to_the_trigger() {
