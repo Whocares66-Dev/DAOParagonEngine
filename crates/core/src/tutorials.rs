@@ -339,6 +339,16 @@ mod tests {
                     flags: vec![flag(0), flag(1), flag(2), flag(4)],
                     ..PlotData::default()
                 })),
+                // A tutorial plot (type 15) whose PlotAllowPausing (13023) is 0.
+                "calm" | "cc" => Some(Arc::new(PlotData {
+                    resref: "calm".into(),
+                    guid: "CC".into(),
+                    name: 8,
+                    entry_type: 15,
+                    allow_pausing: false,
+                    flags: vec![flag(0)],
+                    ..PlotData::default()
+                })),
                 "quest" | "bb" => Some(Arc::new(PlotData {
                     resref: "quest".into(),
                     guid: "BB".into(),
@@ -752,6 +762,41 @@ mod tests {
             }]
         );
         assert!(t.paused);
+    }
+
+    /// GetPlotAllowPausing 0x0075F350: a plot whose 13023 byte is set answers true (0x0075C5EF), and its tutorial's add pauses
+    /// in explore.
+    #[test]
+    fn a_plot_that_allows_pausing_pauses_at_its_tutorial() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, false);
+        set(&mut world, "tut", 2);
+        let t = &world.interface.tutorials;
+        assert!(t.entries.iter().all(|e| e.allow_pausing));
+        assert!(t.paused);
+    }
+
+    /// A plot whose 13023 byte is 0 answers false: its page is added, in explore, without a pause.
+    #[test]
+    fn a_plot_that_does_not_allow_pausing_adds_its_page_without_a_pause() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, false);
+        set(&mut world, "calm", 0);
+        let t = &world.interface.tutorials;
+        assert_eq!(t.entries.len(), 1);
+        assert!(!t.entries[0].allow_pausing);
+        assert_eq!(t.entries[0].codex, "calm");
+        assert!(!t.paused);
+    }
+
+    /// No plot (FindPlot null, 0x0075F389) answers false: no pause, and no page, the tail stopping at the missing plot.
+    #[test]
+    fn a_missing_plot_neither_pauses_nor_adds() {
+        let mut world = World::default();
+        world.switch_mode(GameMode::Explore, false);
+        set(&mut world, "nothing", 0);
+        assert!(world.interface.tutorials.entries.is_empty());
+        assert!(!world.interface.tutorials.paused);
     }
 
     /// The tree's view of a control, as the host's refresh fills it (crates/paragon/src/ui/tutorials.rs `refresh`).
