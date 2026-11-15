@@ -1822,7 +1822,20 @@ mod atmosphere_tests {
         assert!(w.interface.atmosphere.is_empty());
     }
 
-    /// 0x00664D60 stores the floats as popped (FLD, FSTP), with no clamp, and pushes nothing.
+    /// 0x00664D60 stores each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above
+    /// 1 are kept, for the shared floats as for the fog's.
+    #[test]
+    fn set_atmosphere_rgb_0x00664d60_stores_the_floats_unclamped() {
+        let (mut w, _area) = world();
+        rgb(&mut w, SUN_COLOUR, [-1.5, 255.0, 1.0e9]).unwrap();
+        assert_eq!(sky(&w, 0), Some([-1.5, 0.0, 0.0]));
+        assert_eq!(sky(&w, 1), Some([255.0, 0.0, 0.0]));
+        assert_eq!(sky(&w, 2), Some([1.0e9, 0.0, 0.0]));
+        rgb(&mut w, FOG_COLOUR, [-0.25, 2.0, -300.0]).unwrap();
+        assert_eq!(sky(&w, FOG_COLOUR), Some([-0.25, 2.0, -300.0]));
+    }
+
+    /// 0x00664D60 pops its four cells (0x00664D6D..0x00664DB4) and pushes nothing: the cell under the call is left.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_stores_unclamped_and_pushes_nothing() {
         let (mut w, _area) = world();
