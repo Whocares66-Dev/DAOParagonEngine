@@ -1574,4 +1574,111 @@ mod tests {
         world.interface.game_mode = GameMode::Invalid;
         assert_eq!(get_game_mode(&mut world)[1], Value::Int(-1));
     }
+
+    /// A plot manager holding one plot, GUID "0123ABCD" and resref "plt_bears", found as `PlotManager::FindPlot`
+    /// (0x0075E850) finds one.
+    struct OnePlot;
+
+    impl Data for OnePlot {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+            let mut plots = std::collections::BTreeMap::new();
+            plots.insert(
+                "0123ABCD".to_owned(),
+                Arc::new(crate::world::plots::PlotData {
+                    guid: "0123ABCD".into(),
+                    resref: "plt_bears".into(),
+                    ..Default::default()
+                }),
+            );
+            crate::world::plots::find_plot(&plots, plot).cloned()
+        }
+    }
+
+    /// A script that pushes 7, then `arg`, then calls GetPlotResRef, with [`OnePlot`] as the plots where `plots` is set:
+    /// whether the run ended without an error, and the stack it leaves.
+    fn get_plot_res_ref(arg: Value, plots: bool) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(arg),
+                Op::Action {
+                    command: GET_PLOT_RES_REF,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        if plots {
+            functions.data = Some(&OnePlot);
+        }
+        let run = machine.run(&script, &mut functions).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    fn string(s: &str) -> Value {
+        Value::String(Arc::from(s))
+    }
+
+    /// 0x0065FD7A pops the one string, 0x0065FDFC pushes one string; the cell beneath stays.
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_pops_one_string_and_pushes_one_string() {
+        assert_eq!(arity(GET_PLOT_RES_REF), Some(1));
+        let (run, stack) = get_plot_res_ref(string("plt_bears"), true);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7), string("plt_bears")]);
+    }
+
+    /// 0x0075F070: a plot named by its resref answers its resref (field 3, `GetPlotTemplateResRef` 0x0075C3E0).
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_resref() {
+        assert_eq!(get_plot_res_ref(string("plt_bears"), true).1[1], string("plt_bears"));
+    }
+
+    /// 0x0075E850 takes the GUID first: a plot named by its GUID answers its resref, not the GUID.
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_answers_the_resref_of_a_plot_named_by_guid() {
+        assert_eq!(get_plot_res_ref(string("0123ABCD"), true).1[1], string("plt_bears"));
+    }
+
+    /// 0x0065FDA2: a name no plot has (FindPlot's compares are exact, case included) leaves the empty string, pushed.
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_answers_empty_for_a_plot_not_found() {
+        assert_eq!(
+            get_plot_res_ref(string("plt_wolves"), true),
+            (true, vec![Value::Int(7), string("")])
+        );
+        assert_eq!(get_plot_res_ref(string("PLT_BEARS"), true).1[1], string(""));
+        assert_eq!(get_plot_res_ref(string("0123abcd"), true).1[1], string(""));
+    }
+
+    /// 0x0065FDB9/0x0065FDC3: with no plot manager the lookup is skipped, not the push: the empty string.
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_answers_empty_with_no_plots() {
+        assert_eq!(
+            get_plot_res_ref(string("plt_bears"), false),
+            (true, vec![Value::Int(7), string("")])
+        );
+    }
+
+    /// 0x0065FD94: an argument that is not a string fails the pop, and the command fails with nothing pushed.
+    #[test]
+    fn get_plot_res_ref_0x0065fd30_fails_without_a_string() {
+        let (run, stack) = get_plot_res_ref(Value::Int(3), true);
+        assert!(!run);
+        assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+    }
 }
