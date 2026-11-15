@@ -2,7 +2,7 @@
 
 use super::body_bag::{get_creature_body_bag, spawn_body_bag};
 use super::tactics::{LOAD_TACTICS_PRESET, Tactic};
-use super::threat::{threat_total, update_threat};
+use super::threat::{clear_enemy_threat, threat_total, update_threat};
 use super::{CONJURING, INTS, MANA_STAMINA, OBJECTS, hostile_to};
 use crate::math::Vec3;
 use crate::vm::commands::{
@@ -237,7 +237,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
                 if let Some(c) = self.creature_only_mut(o) {
-                    c.threat.retain(|e| e.0 != enemy);
+                    clear_enemy_threat(&mut c.threat, enemy);
                 }
             }
 

@@ -105,6 +105,16 @@ fn sort_threat(table: &mut [(u32, f32, f32)]) {
     table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
 }
 
+/// `ScriptBackend::ForScript_ClearEnemyThreat` (0x00741900): the enemy's entry found by `ThreatTable::FindEntryIndex`
+/// (0x00740D70, which walks the whole table and answers the last match) erased by `ThreatTable::RemoveAt` (0x00741840),
+/// the rest kept in their order, not sorted again; an enemy with no entry, nothing. Only the one entry goes: of two for
+/// one enemy, the later.
+pub(crate) fn clear_enemy_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32) {
+    if let Some(i) = table.iter().rposition(|e| e.0 == enemy) {
+        table.remove(i);
+    }
+}
+
 /// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
 /// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
 /// new enemy appended with its change (at least 0) and no proximity yet, but at 5 entries only if its change is at
@@ -131,12 +141,45 @@ pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change
 
 #[cfg(test)]
 mod tests {
-    use super::{PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, threat_update, update_threat};
+    use super::{
+        PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, clear_enemy_threat, threat_update, update_threat,
+    };
     use crate::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
     use crate::vm::functions::Functions;
     use crate::world::properties::{BASE, Kind, MODIFIER, Row, Rows};
     use crate::world::{ObjectType, World};
+
+    /// 0x00741915: `ThreatTable::RemoveAt` erases the enemy's entry and shifts the later ones down; nothing sorts the table
+    /// after, so a table out of order stays out of order.
+    #[test]
+    fn clear_enemy_threat_0x00741900_erases_the_entry_and_does_not_sort() {
+        let mut table = vec![(1, 1.0, 0.0), (2, 9.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)];
+        clear_enemy_threat(&mut table, 2);
+        assert_eq!(table, [(1, 1.0, 0.0), (3, 2.0, 0.0), (4, 8.0, 0.0)]);
+    }
+
+    /// `ThreatTable::FindEntryIndex` (0x00740D70) keeps the last match: of two entries for one enemy only the later is
+    /// erased, the earlier kept where it was.
+    #[test]
+    fn clear_enemy_threat_0x00741900_erases_only_the_last_of_two_entries() {
+        let mut table = vec![(7, 5.0, 0.0), (2, 4.0, 0.0), (7, 3.0, 1.0), (9, 1.0, 0.0)];
+        clear_enemy_threat(&mut table, 7);
+        assert_eq!(table, [(7, 5.0, 0.0), (2, 4.0, 0.0), (9, 1.0, 0.0)]);
+        clear_enemy_threat(&mut table, 7);
+        assert_eq!(table, [(2, 4.0, 0.0), (9, 1.0, 0.0)]);
+    }
+
+    /// FindEntryIndex's -1 (the `JZ` at 0x00741910): an enemy with no entry, or an empty table, is left as it was.
+    #[test]
+    fn clear_enemy_threat_0x00741900_without_an_entry_changes_nothing() {
+        let mut table = vec![(1, 1.0, 0.0), (2, 9.0, 0.0)];
+        clear_enemy_threat(&mut table, 3);
+        assert_eq!(table, [(1, 1.0, 0.0), (2, 9.0, 0.0)]);
+        let mut empty = Vec::new();
+        clear_enemy_threat(&mut empty, 3);
+        assert!(empty.is_empty());
+    }
 
     /// A world with a creature at the origin, in combat, its threat decrease rate's base `rate`, holding one enemy 90 m
     /// away (no proximity) at stored threat 20: the creature, the enemy.
