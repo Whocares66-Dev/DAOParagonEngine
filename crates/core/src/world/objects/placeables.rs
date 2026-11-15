@@ -435,6 +435,10 @@ impl Functions<'_> {
     /// out and its collision off, which the host reads from the health ([`crate::world::doors::patch_lost_dead`],
     /// [`placeable_shapes`]); then the health is
     /// stored. Anything not a placeable keeps the plain value.
+    ///
+    /// The health is stored last (0x0074E92F), so `ApplyWalkPatch` (0x0074DBA0) tests the health before the call
+    /// (0x0074DBC3): a placeable already dead has no patch to take out, one alive loses it. Either way a dead one of a
+    /// removed type has none after, which is what the host reads.
     pub(super) fn set_placeable_current_health(&mut self, o: u32, health: i32) {
         let Some(p) = self.world.get_mut(o) else { return };
         if p.kind == ObjectType::Placeable && health < 1 && is_inventory_empty(p) {
@@ -796,9 +800,11 @@ pub enum Shapes {
     /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
     /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's (the host's `CURSOR_MASK`): its leaf is still clicked.
     Door { blocks: bool },
-    /// A dead placeable of a type removed when dead, door or not: `CCPlaceable::SetCurrentHealth` (0x0074E8E0) calls
-    /// `SetCollisionBlocking(0)` (at 0x0074E92A, with no base-type test) and so writes [`DOOR_OPEN_MASK`] over every shape
+    /// A dead placeable, no door, of a type removed when dead: `CCPlaceable::SetCurrentHealth` (0x0074E8E0) calls
+    /// `SetCollisionBlocking(0)` (at 0x0074E92A) and so writes [`DOOR_OPEN_MASK`] over every shape
     /// ([`set_collision_blocking`] with `blocks` clear): out of the walkers', sight's and the arrows' masks, still clicked.
+    /// Nothing writes another mask over such a placeable's shapes after (`UpdateDoorCollision` 0x0074E850, the only other
+    /// caller of 0x0074D350, is a door's alone).
     Dead,
 }
 
@@ -828,6 +834,12 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 /// `removed_when_dead`) has `SetCollisionBlocking(0)` (0x0074E92A), so its shapes take Items alone ([`Shapes::Dead`]). As the
 /// walk patch's ([`crate::world::doors::patch_lost_dead`]), the state's health stands for the call. An inactive placeable's
 /// shapes are out of the scene all the same.
+///
+/// Left: a door (BaseType 1) keeps its state's shapes. The call makes no base-type test, but a door's mask is written again
+/// by `UpdateDoorCollision` (0x0074E850: `SetCollisionBlocking(DoorBlocks())`) at its next state change
+/// (`ForScript_SetPlaceableState` 0x0074F9D0), at `AddToScene` (0x0074F7A0) and at `ShowRoofsForScene` (0x006403F0), so
+/// which mask a dead door has is the order of those calls, which the health alone does not give; and no door type is
+/// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).
 pub fn placeable_shapes(
     o: &crate::world::Object,
     door: bool,
@@ -835,8 +847,7 @@ pub fn placeable_shapes(
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Shapes {
     match shapes_of(o.active, door, door_blocks) {
-        Shapes::Off => Shapes::Off,
-        _ if crate::world::doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
+        Shapes::Own if crate::world::doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
         shapes => shapes,
     }
 }
@@ -1036,19 +1047,39 @@ mod rules {
         assert_eq!(crate::world::doors::walk_patch_stamp(w.get(p).unwrap(), || true), None);
     }
 
-    /// `SetCurrentHealth` (0x0074E8E0): dead, a type removed when dead has its collision off with no base-type test
-    /// (`SetCollisionBlocking(0)` at 0x0074E92A): a door's shapes and any other's alike take Items alone.
+    /// `SetCurrentHealth` (0x0074E8E0): dead, a type removed when dead has its collision off (`SetCollisionBlocking(0)` at
+    /// 0x0074E92A): the mask written over every shape is Items alone, whatever the object's own was.
     #[test]
-    fn set_current_health_0x0074e8e0_turns_a_removed_types_collision_off_door_or_not() {
+    fn set_current_health_0x0074e8e0_turns_a_removed_types_collision_off() {
+        for health in [0, -2] {
+            let mut w = World::default();
+            let p = standing(&mut w);
+            let mut f = Functions::new(&mut w);
+            f.set_placeable_current_health(p, health);
+            let o = w.get(p).unwrap();
+            assert_eq!(
+                placeable_shapes(o, false, false, || true),
+                Shapes::Dead,
+                "health {health}"
+            );
+        }
+        assert_eq!(set_collision_blocking(false, 0x8100_0004), DOOR_OPEN_MASK);
+    }
+
+    /// A door's mask is `UpdateDoorCollision`'s (0x0074E850: `SetCollisionBlocking(DoorBlocks())`, written again at every
+    /// state change), so a door keeps its state's shapes dead or not.
+    #[test]
+    fn placeable_shapes_of_a_dead_door_stay_its_states() {
         let mut w = World::default();
         let p = standing(&mut w);
         let mut f = Functions::new(&mut w);
-        f.set_placeable_current_health(p, -2);
+        f.set_placeable_current_health(p, 0);
         let o = w.get(p).unwrap();
-        assert_eq!(placeable_shapes(o, false, false, || true), Shapes::Dead);
-        assert_eq!(placeable_shapes(o, true, true, || true), Shapes::Dead);
-        assert_eq!(placeable_shapes(o, true, false, || true), Shapes::Dead);
-        assert_eq!(set_collision_blocking(false, 0x8100_0004), DOOR_OPEN_MASK);
+        assert_eq!(placeable_shapes(o, true, true, || true), Shapes::Door { blocks: true });
+        assert_eq!(
+            placeable_shapes(o, true, false, || true),
+            Shapes::Door { blocks: false }
+        );
     }
 
     /// `SetCurrentHealth` (0x0074E8E0): dead, a type not removed when dead (JZ at 0x0074E913) keeps its patch and its shapes.
