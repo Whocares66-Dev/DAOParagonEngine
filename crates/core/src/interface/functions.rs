@@ -2339,6 +2339,80 @@ mod tests {
         assert_eq!(w.interface.gui_highlights[LAST_SLOT], Some(4));
     }
 
+    /// Runs `HighlightGuiElement` (848) in a script: `cells` pushed in order (the last is the top: the element), the action
+    /// called with `args` arguments, then `after` pushed; the script's result and the stack left.
+    fn highlight_gui_element(
+        w: &mut crate::World,
+        cells: &[Value],
+        args: u8,
+        after: &[Value],
+    ) -> (Result<(), ()>, Vec<Value>) {
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: HIGHLIGHT_GUI_ELEMENT,
+            args,
+        });
+        ops.extend(after.iter().cloned().map(Op::Const));
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        (result, machine.stack().to_vec())
+    }
+
+    /// `HighlightGuiElement` (0x00663D30): an element (the top cell) that is no int fails the command (-639, `JNZ` at
+    /// 0x00663D45 not taken) and highlights nothing.
+    #[test]
+    fn highlight_gui_element_0x00663d30_fails_on_an_element_that_is_no_int() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, _) = highlight_gui_element(&mut w, &[I(5), Value::Float(2.0)], 2, &[]);
+        assert!(result.is_err());
+        assert!(w.interface.gui_highlights.iter().all(Option::is_none));
+    }
+
+    /// `HighlightGuiElement` (0x00663D30): with two arguments an argument that is no int fails the command (-639, `JZ` at
+    /// 0x00663D71) before `SetGuiHighlight` is called: the element's slot stays off.
+    #[test]
+    fn highlight_gui_element_0x00663d30_fails_on_an_argument_that_is_no_int() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, _) = highlight_gui_element(&mut w, &[Value::Float(5.0), I(2)], 2, &[]);
+        assert!(result.is_err());
+        assert_eq!(w.interface.gui_highlights[2], None);
+    }
+
+    /// `HighlightGuiElement` (0x00663D30): with one argument the cell below the element is not popped (`JLE` at 0x00663D5E)
+    /// and the argument is 0 (0x00663D57).
+    #[test]
+    fn highlight_gui_element_0x00663d30_leaves_the_cell_below_for_one_argument() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = highlight_gui_element(&mut w, &[I(99), I(2)], 1, &[]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(99)]));
+        assert_eq!(w.interface.gui_highlights[2], Some(0));
+    }
+
+    /// `HighlightGuiElement` (0x00663D30) always passes the flag on (`PUSH 0x1` at 0x00663D8B): an argument of 0 leaves the
+    /// slot on with 0, never off.
+    #[test]
+    fn highlight_gui_element_0x00663d30_never_turns_a_slot_off() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(3), I(5)]);
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(3), I(0)]);
+        assert_eq!(w.interface.gui_highlights[3], Some(0));
+    }
+
+    /// `HighlightGuiElement` (0x00663D30) answers 0 (`XOR EAX,EAX` at 0x00663D93) and pushes nothing: the script goes on.
+    #[test]
+    fn highlight_gui_element_0x00663d30_answers_0_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = highlight_gui_element(&mut w, &[I(3), I(2)], 2, &[I(8)]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
+    }
+
     /// `SetGuiHighlight` (0x0060EA60): an index below the array's count (`JNC` at 0x0060EA87) has its `Highlight` set to the
     /// flag, which `HighlightGuiElement` passes as true (`PUSH 0x1` at 0x00663D8B), and its `HighlightArg` to the argument.
     #[test]
