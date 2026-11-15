@@ -694,6 +694,13 @@ impl Functions<'_> {
             let creature = m.pop_object()?;
             let mode = m.pop_int()?;
             let import_enabled = m.pop_int()? != 0;
+            // Creation (mode 0) is skipped in a run started with the command line's runcutscene (EclipseGame +0x251, `CMP` at
+            // 0x0066B19D), which also sets the DebugOptions byte tested before it (ClientOptions +0x5F4, 0x0066B18B; set to 1
+            // by the options' load at 0x005E66C5 under +0x251). The first test, EclipseGame +0x250 (0x0066B173), is the
+            // `capturemovie` start's, which Paragon has not.
+            if mode == 0 && self.data.is_some_and(|d| d.run_cutscene_launch()) {
+                return Ok(());
+            }
             // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
             // alone), so no screen is asked for and no import flag stored.
             if self
@@ -703,14 +710,12 @@ impl Functions<'_> {
             {
                 return Ok(());
             }
-            // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
-            if mode == 0 {
-                self.world.interface.chargen_import_enabled = import_enabled;
-            }
-            self.world.interface.start_chargen = Some((creature, mode));
-            self.log.push(format!("gui: character creation, mode {mode}"));
-            // A level-up of a creature whose auto level-up is on is sent AutoLevelUpMessage and ends there (the jump to 0x0066B394
-            // after the send): no screen and no mode, the host's send as it takes the request.
+            // A level-up of a creature whose auto level-up is on (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0 at 0x0066B1E3,
+            // 0 without party data) is sent AutoLevelUpMessage (0x0064DC30) to the "GUILevelUp" token's object, the level-up
+            // screen, whose handler (`GUICharGenBase::HandleMessage_AutoLevelUpMessage` 0x007FCF60) delivers CHARGEN_AUTOLEVEL
+            // to the module at once, inside this command (`Messages::Send` 0x004D20C0 at 0x0066B22C). Then it ends (the jump at
+            // 0x0066B2C2): no screen and no mode. For the party's hero (0x0066B253) the exe also sends the online telemetry
+            // ('GAME' 'LAUT', 0x0047D4D0) and records the story so far (0x00646740), neither of which Paragon keeps.
             let auto = mode == 1
                 && self
                     .world
@@ -718,13 +723,23 @@ impl Functions<'_> {
                     .auto_level_up
                     .get(&creature)
                     .is_some_and(|a| *a != 0);
-            if !auto {
-                // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
-                // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
-                // goes on the controller's stack and is taken where the mode allows (`Interface::takes_request_now`).
-                self.world.interface.chargen.level_up = mode == 1;
-                self.world.interface.set_game_mode(GameMode::CharGen, false);
+            if auto {
+                let module = self.world.module();
+                let event = crate::chargen::handle_message_auto_level_up_message(module, creature);
+                self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
+                return Ok(());
             }
+            // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).
+            if mode == 0 {
+                self.world.interface.chargen_import_enabled = import_enabled;
+            }
+            self.world.interface.start_chargen = Some((creature, mode));
+            self.log.push(format!("gui: character creation, mode {mode}"));
+            // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
+            // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
+            // goes on the controller's stack and is taken where the mode allows (`Interface::takes_request_now`).
+            self.world.interface.chargen.level_up = mode == 1;
+            self.world.interface.set_game_mode(GameMode::CharGen, false);
             return Ok(());
         }
         if command == SHOW_START_MENU {

@@ -5153,26 +5153,17 @@ fn front_end(
                 state.gender = 1;
                 info!("front end: character creation");
             }
-            // The level-up (0x0066B0E0, mode 1, no gate): a creature with auto level-up on is sent AutoLevelUpMessage (event
-            // 56 on the module, 0x007FCF60); else scene 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at
-            // 0x0066B32B), is given the creature (its +0xC0, 0x0066B335), and the mode asked for shows the scene as it is
-            // entered (`chargen_mode`). (`auto` below, the lock let go first.)
-            Some((creature, 1)) if !world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0) => {
+            // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing): scene
+            // 0x2E's object, which the GUI system's slot 0x60 answers (the CALL at 0x0066B32B), is given the creature (its
+            // +0xC0, 0x0066B335), and the mode asked for shows the scene as it is entered (`chargen_mode`).
+            Some((creature, 1)) => {
                 t.levelup = creature;
             }
-            Some((_, 1)) => {}
             Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
             None => {}
         }
         t.front_end
     };
-    if let Some((creature, 1)) = request
-        && world.0.interface.auto_level_up.get(&creature).is_some_and(|a| *a != 0)
-    {
-        let module = world.0.module();
-        let event = paragon_core::chargen::handle_message_auto_level_up_message(module, creature);
-        run_event(&mut world, &install.0, &mut cache, &talks, event);
-    }
     // The hero list, and its first character chosen, as the start menu comes up (GameModePregame's start, 0x0064CB50 →
     // 0x006D0720).
     if front == 0 && !*listed {
@@ -5943,18 +5934,6 @@ mod tests {
         let paused = app.world().resource::<Time<Virtual>>().is_paused();
         let t = tree.0.lock().unwrap();
         Some((t.screen, t.levelup, paused))
-    }
-
-    /// `General::Token::GetValue` 0x00650F70, as STARTCHARGEN (0x0066B0E0) uses it: a level-up of a creature with auto
-    /// level-up on resolves the name "GUILevelUp" to the level-up screen's object and sends it AutoLevelUpMessage, whose
-    /// handler (0x007FCF60) raises the chargen event on the module; the level-up screen is not shown for it.
-    #[test]
-    fn get_value_0x00650f70_sends_the_auto_level_up_to_the_level_up_screens_handler() {
-        let Some((screen, levelup, _)) = level_up_request(7, Some(1), false) else {
-            return;
-        };
-        assert_ne!(screen, Screen::LevelUp);
-        assert_ne!(levelup, 7);
     }
 
     /// STARTCHARGEN (0x0066B0E0) takes the GetValue path only with auto level-up on (`GetAutoLevelUp` not 0): with it off,

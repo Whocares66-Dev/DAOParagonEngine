@@ -2312,6 +2312,213 @@ fn start_chargen_import_flag_belongs_to_creation() {
     assert!(!w.interface.chargen_import_enabled);
 }
 
+/// Scripts by name, for a run whose events are delivered at once.
+struct Named(Vec<(String, Arc<Script>)>);
+
+impl crate::vm::events::Scripts for Named {
+    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+        self.0.iter().find(|(n, _)| n == name).map(|(_, s)| s.clone())
+    }
+}
+
+/// A script printing its event's type, then its object 0.
+fn event_printer(name: &str) -> Arc<Script> {
+    Arc::new(Script::assemble(
+        name,
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: crate::vm::commands::GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: crate::vm::commands::GET_EVENT_TYPE,
+                args: 1,
+            },
+            Op::Action {
+                command: crate::vm::commands::INT_TO_STRING,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_STRING,
+                args: 2,
+            },
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: crate::vm::commands::GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Action {
+                command: crate::vm::commands::GET_EVENT_OBJECT,
+                args: 2,
+            },
+            Op::Action {
+                command: crate::vm::commands::PRINT_OBJECT,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    ))
+}
+
+/// StartCharGen run with `args` (pushed as given, the first popped first) then a print of "after", with the module's
+/// script printing each event it is given and `data` as the host: the run's answer and what was printed, in order.
+fn start_char_gen_run(
+    w: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    args: &[Value],
+) -> (Result<(), crate::vm::machine::Error>, Vec<String>) {
+    let module = w.module();
+    w.get_mut(module).unwrap().script = "m_core".into();
+    let mut scripts = Named(vec![("m_core".into(), event_printer("m_core"))]);
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: START_CHAR_GEN,
+        args: args.len() as u8,
+    });
+    ops.extend([
+        Op::Const(Value::Int(0)),
+        s("after"),
+        Op::Action {
+            command: PRINT_STRING,
+            args: 2,
+        },
+        Op::Retn,
+    ]);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut functions = Functions::new(w);
+    functions.scripts = Some(&mut scripts);
+    functions.data = data;
+    let result = Machine::default().run(&script, &mut functions);
+    let log = functions.log.into_iter().filter(|l| !l.starts_with("gui:")).collect();
+    (result, log)
+}
+
+/// STARTCHARGEN (0x0066B0E0) pops the object, the mode, then bImportEnabled; a cell that is not of its type fails the
+/// command (-639, 0x0066B136) before anything is done.
+#[test]
+fn start_char_gen_0x0066b0e0_fails_on_an_argument_of_the_wrong_type() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let (result, log) = start_char_gen_run(&mut w, None, &[O(hero), s_value("one"), I(1)]);
+    assert!(result.is_err(), "a mode that is not an int fails the script");
+    assert!(log.is_empty(), "the script ends at the command");
+    assert_eq!(w.interface.start_chargen, None);
+    assert!(!w.interface.chargen_import_enabled);
+    assert!(w.interface.mode_requests.is_empty());
+    let (result, _) = start_char_gen_run(&mut w, None, &[I(5), I(0), I(1)]);
+    assert!(result.is_err(), "an object that is an int fails the script");
+    assert!(w.interface.mode_requests.is_empty());
+}
+
+fn s_value(text: &str) -> Value {
+    Value::String(Arc::from(text))
+}
+
+/// STARTCHARGEN (0x0066B0E0): creation (mode 0) in a run started with runcutscene (EclipseGame +0x251, 0x0066B19D) does
+/// nothing at all; a level-up is not gated by it (the JNZ at 0x0066B16C).
+#[test]
+fn start_char_gen_0x0066b0e0_skips_creation_in_a_runcutscene_launch() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let (result, _) = start_char_gen_run(&mut w, Some(&RunCutscene), &[O(hero), I(0), I(1)]);
+    assert!(result.is_ok());
+    assert_eq!(w.interface.start_chargen, None);
+    assert!(!w.interface.chargen_import_enabled);
+    assert!(w.interface.mode_requests.is_empty());
+    let (_, _) = start_char_gen_run(&mut w, Some(&RunCutscene), &[O(hero), I(1), I(0)]);
+    assert_eq!(w.interface.start_chargen, Some((hero, 1)));
+    assert!(w.interface.chargen.level_up);
+    assert!(!w.interface.mode_requests.is_empty());
+    // Without the launch option creation goes ahead.
+    let mut w = World::default();
+    let hero = w.hero();
+    start_char_gen_run(&mut w, Some(&AddIns), &[O(hero), I(0), I(1)]);
+    assert_eq!(w.interface.start_chargen, Some((hero, 0)));
+}
+
+/// STARTCHARGEN (0x0066B0E0): an object that is no creature (GetCreatureById 0x005D58C0 null, 0x0066B1BD) gets nothing,
+/// in any mode: no screen, no import flag, no level-up byte, no mode; the command succeeds.
+#[test]
+fn start_char_gen_0x0066b0e0_does_nothing_for_an_object_that_is_no_creature() {
+    let mut w = World::default();
+    let placeable = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    for mode in [0, 1] {
+        let (result, log) = start_char_gen_run(&mut w, None, &[O(placeable), I(mode), I(1)]);
+        assert!(result.is_ok());
+        assert_eq!(log, ["after"]);
+        assert_eq!(w.interface.start_chargen, None);
+        assert!(!w.interface.chargen_import_enabled);
+        assert!(!w.interface.chargen.level_up);
+        assert!(w.interface.mode_requests.is_empty());
+    }
+}
+
+/// STARTCHARGEN (0x0066B0E0): a level-up of a creature whose auto level-up is on sends AutoLevelUpMessage (Messages::Send
+/// at 0x0066B22C), whose handler (0x007FCF60) delivers CHARGEN_AUTOLEVEL to the module at once, the creature its object 0:
+/// the module's script has run before the command returns. Then it ends (0x0066B2C2): no screen, no level-up byte, no
+/// mode, the import flag untouched, nothing queued.
+#[test]
+fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
+    let mut w = World::default();
+    let hero = w.hero();
+    w.interface.auto_level_up.insert(hero, 1);
+    w.interface.chargen_import_enabled = true;
+    let queued = w.waiting();
+    let (result, log) = start_char_gen_run(&mut w, None, &[O(hero), I(1), I(0)]);
+    assert!(result.is_ok());
+    assert_eq!(
+        log,
+        [
+            crate::CHARGEN_AUTOLEVEL.to_string(),
+            format!("{hero:x}"),
+            "after".to_owned()
+        ]
+    );
+    assert_eq!(w.waiting(), queued, "delivered, not queued");
+    assert_eq!(w.interface.start_chargen, None, "no level-up screen");
+    assert!(w.interface.chargen_import_enabled, "the import flag untouched");
+    assert!(!w.interface.chargen.level_up, "the level-up byte not written");
+    assert!(w.interface.mode_requests.is_empty(), "no mode asked for");
+}
+
+/// STARTCHARGEN (0x0066B0E0) takes the auto level-up path in mode 1 alone (`CMP [ESP+0xC],1` at 0x0066B1D6) and only for a
+/// non-zero GetAutoLevelUp (0x0066B1EA): creation of a creature with it on, or a level-up with it 0 or never set, sends no
+/// event and gives the creature its screen and the mode.
+#[test]
+fn start_char_gen_0x0066b0e0_takes_the_auto_path_only_for_a_level_up_with_it_on() {
+    for (mode, auto) in [(0, Some(1)), (1, Some(0)), (1, None)] {
+        let mut w = World::default();
+        let hero = w.hero();
+        if let Some(a) = auto {
+            w.interface.auto_level_up.insert(hero, a);
+        }
+        let (_, log) = start_char_gen_run(&mut w, None, &[O(hero), I(mode), I(1)]);
+        assert_eq!(log, ["after"], "mode {mode}, auto {auto:?}: no event");
+        assert_eq!(w.interface.start_chargen, Some((hero, mode)));
+        assert_eq!(w.interface.chargen.level_up, mode == 1);
+        assert!(!w.interface.mode_requests.is_empty());
+    }
+}
+
+/// STARTCHARGEN (0x0066B0E0) with a mode neither 0 nor 1: no screen is given the creature (the JNZ at 0x0066B322) and no
+/// import flag is stored, but the level-up byte is still written (false, 0x0066B374) and character creation's mode is
+/// still asked for (0x0066B38D).
+#[test]
+fn start_char_gen_0x0066b0e0_asks_for_the_mode_for_any_other_mode() {
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    let hero = w.hero();
+    w.interface.chargen.level_up = true;
+    let (result, _) = start_char_gen_run(&mut w, None, &[O(hero), I(2), I(1)]);
+    assert!(result.is_ok());
+    assert!(!w.interface.chargen_import_enabled);
+    assert!(!w.interface.chargen.level_up);
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+}
+
 /// StartCharGen (0x0066B0E0) asks for character creation's mode unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D) after
 /// setting the mode's level-up byte to whether it is a level-up (0x0066B377); the controller's next update takes the request off
 /// its stack, and the mode's enter clears the finished byte (0x0071956A). A level-up of a creature whose auto level-up is on
