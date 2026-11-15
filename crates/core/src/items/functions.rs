@@ -239,10 +239,16 @@ impl Functions<'_> {
             }
             c if crate::store::is_store_command(c) => return self.store_function(m, command),
             GET_MAX_INVENTORY_SIZE => {
-                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's for a
-                // pool member, for OBJECT_INVALID (the player) or a creature; -1 for anything else.
+                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size (the Inventory +0xBF0's Backpack +0x8,
+                // its +0x28), the party's for a pool member, for a creature; -1 for anything else. OBJECT_INVALID is the
+                // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
+                // controlled the -1 it answers is no creature, and the command -1.
                 let o = m.pop_object()?;
-                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                let o = if o == OBJECT_INVALID {
+                    crate::party::controlled(self.world)
+                } else {
+                    o
+                };
                 let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
                 m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
             }
