@@ -1634,6 +1634,20 @@ mod tests {
         assert!(!g.views(&w, b, a), "a perceiver in no room");
     }
 
+    /// `CRoom::SeesRoom` 0x00A285D0 answers false for no other room before any mask is read (0x00A285D6, 0x00A285EC): a
+    /// creature in no room is viewed by no one, not even from the layout chunk, whose seen half is every bit.
+    #[test]
+    fn sees_room_answers_false_for_no_other_room() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[1103]), (1103, &[])]);
+        put(&g, &w, &[(a, Some(paragon_core::room_rules::LAYOUT_CHUNK)), (b, None)]);
+        assert!(!g.views(&w, a, b));
+        put(&g, &w, &[(a, Some(1101))]);
+        assert!(!g.views(&w, a, b));
+        put(&g, &w, &[(b, Some(1103))]);
+        assert!(g.views(&w, a, b), "the same pair with the other in a listed room");
+    }
+
     /// Indoors the masks are the layout's: a room views its own and those its `.rml` lists (0x005C87F0).
     #[test]
     fn a_room_views_its_own_and_those_it_lists() {

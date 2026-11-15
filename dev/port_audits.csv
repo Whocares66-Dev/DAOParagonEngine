@@ -965,6 +965,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A6400,CCCreature::FindAbilityItem,changed,False,,b10-1114-145524-32464,0.37,1.2
 0x006A64B0,HandleEquipAnimationEvent,changed,False,,b3-1114-163130-32464,1.06,2.7
 0x006A6640,CCCreature::RefreshWieldedWeapons,changed,False,True,b1-1114-102520-26000,0.93,2.1
+0x006A6690,ApplyGhostVfxToItem,changed,False,,b9-1114-224900-44076,0.33,1.1
 0x006A6740,CCCreature::ConsumeAmmunition,changed,True,,b1-1114-210552-44076,3.09,6.6
 0x006A6940,EquipWeaponModel,cannot,False,,b5-1114-220510-44076,2.56,4.2
 0x006A6D90,CCCreature::SetBodyOverlayWeightSlot0,changed,False,True,b5-1114-101342-26000,1.35,3.0
@@ -1048,6 +1049,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B1560,CCCreature::ForScript_GetClassRank,changed,False,,b3-1114-172233-32464,0.39,1.0
 0x006B1600,CCCreature::ControllerOverlaps,changed,True,,b6-1114-141130-32464,1.83,3.7
 0x006B1790,CCCreature::SnapToGround,changed,True,,b6-1114-141130-32464,2.69,4.0
+0x006B19B0,CCCreature::ReapplyGoreThreshold,changed,False,,b9-1114-224900-44076,0.66,2.1
 0x006B1BC0,SetModelGoreThreshold,changed,False,,b7-1114-211148-44076,0.36,1.2
 0x006B1ED0,CCCreature::CreatePhysicsController,changed,True,,b6-1114-141130-32464,5.12,9.0
 0x006B2220,CCCreature::SyncPositionFromController,changed,True,True,b3-1113-025814-28440,4.85,12.2
@@ -1062,6 +1064,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B5B30,CCCreature::ApplyAnimationTree,changed,True,False,b1-1114-102520-26000,4.73,7.5
 0x006B5EF0,CCCreature::OnPositionChanged,changed,False,,b6-1114-214048-44076,0.98,2.1
 0x006B6120,CCCreature::ForScript_SetClassRank,changed,False,,b3-1114-172233-32464,0.4,0.9
+0x006B6880,CCCreature::UpdateController,changed,True,,b9-1114-224900-44076,4.49,9.7
 0x006B6E60,CCCreature::RemoveFromArea,changed,False,,b9-1114-144654-32464,1.73,4.5
 0x006B6F60,CCCreature::OnAnimEventProjectileLoad,changed,True,True,b6-1114-110320-26000,3.16,6.3
 0x006B73C0,CCCreature::ApplyGoreLevel,same,False,,by-hand-1114,0.0,0.0
@@ -1080,6 +1083,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006B90E0,CCCreature::HasPoisonEffect,changed,False,,b3-1114-172233-32464,0.25,0.8
 0x006B9170,CCCreature::SEffectsHolder_OnSyncEffectApplied,changed,True,False,b5-1114-091713-38240,6.65,9.0
 0x006B9330,CCCreature::SEffectsHolder_OnSyncEffectRemoved,changed,True,,b2-1114-162804-32464,7.73,15.4
+0x006B98E0,CCCreature::DecayCorpse,changed,True,,b8-1114-225203-44076,3.43,6.8
 0x006B9970,CCCreature::SwitchModalAbilityOff,changed,False,,b7-1114-174338-32464,0.94,2.5
 0x006B9ED0,CCCreature::CCCreature,changed,True,True,b3-1114-100225-26000,2.17,2.9
 0x006BA840,CCCreature::ShouldShowInteractiveEffect,changed,False,,b3-1114-173512-32464,0.44,1.2
@@ -1089,6 +1093,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006BBCB0,CCCreature::RefreshPoolMemberState,changed,False,,b2-1114-144807-32464,0.9,2.4
 0x006BC050,CCCreature::HandleMessage_UnequipItemMessage,changed,True,True,b2-1112-221055-10424,6.25,6.6
 0x006BC4B0,CCCreature::OnHealthChanged,changed,True,,b1-1114-221230-44076,5.76,10.6
+0x006BC670,CCCreature::UpdateCorpseDecay,changed,False,,b8-1114-225203-44076,0.59,2.0
 0x006BC7F0,CCCreature::Equip,changed,False,,b3-1114-215400-44076,2.38,2.4
 0x006BCC30,CCCreature::LoadEquipItemList,changed,True,False,b6-1114-091713-38240,7.35,9.3
 0x006BCF50,CCCreature::UpdateAbilityEffectStatus,same,False,,b6-1114-174222-32464,3.36,6.5
@@ -1436,6 +1441,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007515B0,CCPlaceable::`scalar deleting destructor',same,False,,b12-1114-180517-32464,0.28,1.2
 0x00751EA0,CCPlaceable::CollectNodePoints,changed,True,,b6-1114-222446-44076,6.51,9.7
 0x00751FB0,CCPlaceable::OnModelReady,changed,True,,b7-1114-164754-32464,4.98,10.4
+0x00752600,CCPlaceable::LoadModel,changed,False,,b8-1114-225203-44076,0.42,1.2
+0x007526F0,CCPlaceable::InitBodyBagFromCreature,changed,True,,b8-1114-225203-44076,2.65,5.1
 0x00752BF0,ScriptBackend::ForScript_SetItemIrremovable,changed,False,,b3-1114-215400-44076,0.35,0.7
 0x00752C30,ScriptBackend::ForScript_SetItemIndestructible,changed,False,,b9-1114-222334-44076,0.52,1.5
 0x00752C80,CCItem::GetShowMaterial,changed,False,,b5-1114-170700-32464,3.92,3.1
@@ -1787,7 +1794,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007CE6F0,EC::Cutscene::Actor::ActionSetFog::Update,changed,False,,b4-1114-224007-44076,0.45,2.0
 0x007CE9A0,EC::Cutscene::Actor::ActionAnimateFace::Update,changed,False,,b4-1114-224007-44076,1.16,4.1
 0x007CF2E0,CutscenePlayer::SeekToNextSkipMarker,changed,False,,b4-1114-224007-44076,0.34,1.4
+0x007E4720,CCAreaOfEffectObject::SetCreatorId,same,False,,b7-1114-230532-44076,0.11,0.5
+0x007E4730,CCAreaOfEffectObject::CornerFromLocal,changed,False,,b7-1114-230532-44076,0.23,1.3
+0x007E4810,CCAreaOfEffectObject::ContainsPoint,changed,False,,b7-1114-230532-44076,0.37,1.6
 0x007E4920,CCAreaOfEffectObject::SetShape,same,False,,by-hand-1114,0.0,0.0
+0x007E4A30,CCAreaOfEffectObject::RaiseEnterOrExitEvent,changed,False,,b7-1114-230532-44076,0.31,1.1
+0x007E4A50,CCAreaOfEffectObject::EventHandler,changed,False,,b7-1114-230532-44076,0.59,1.8
 0x007E5560,CCAreaOfEffectObject::ExitListedCreatures,same,False,,by-hand-1114,0.0,0.0
 0x007E5E60,CCAreaOfEffectObject::GetCreaturesInside,same,False,,by-hand-1114,0.0,0.0
 0x007E67F0,CProjectile::PlaySurfaceHitSound,changed,False,,b8-1114-163553-32464,0.72,1.8
@@ -1890,6 +1902,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0081E6C0,Physics::PhysicsActor::GetGroupsMask,changed,True,True,b2-1112-172229-48472,2.34,8.4
 0x00820120,Physics::PhysicsActor::CreateTriggerShapes,changed,False,False,b3-1112-233836-10424,4.61,9.6
 0x00821A40,Physics::PhysicsActorPairFiltering::onActorPairs,changed,True,False,b1-1112-215330-10424,19.64,7.9
+0x00821B40,Physics::PhysicsScene::CreateController,changed,True,,b9-1114-224900-44076,2.05,4.1
 0x008220D0,Geometry::AngleToSphereEdgeDegrees,changed,True,True,b2-1112-172229-48472,3.5,13.7
 0x008276B0,Physics::PhysicsScene::PhysicsEntityReport<NxShape*>::onEvent,changed,False,True,b4-1112-233757-10424,0.78,3.2
 0x00828400,Physics::RaycastReportAll::onHit,cannot,False,False,b4-1113-003721-46964,2.43,3.7
@@ -1923,6 +1936,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00A25A10,Renderer::PerspectiveCamera::SetViewport,changed,True,False,b1-1113-033001-28440,3.12,10.6
 0x00A25AD0,Renderer::PerspectiveCamera::BuildProjection,changed,False,True,b4-1113-024945-28440,0.71,2.8
 0x00A262D0,Renderer::PerspectiveCamera::UnprojectScreenPoint,changed,False,False,b4-1113-021828-40724,1.05,3.8
+0x00A285D0,CRoom::SeesRoom,changed,False,,b11-1114-230958-44076,0.63,2.0
 0x00A2CC40,CRules::GetString,same,False,,by-hand-1114,0.0,0.0
 0x00A2CD70,CRules::GetGlobalFloat,changed,False,True,b3-1114-100225-26000,0.8,1.7
 0x00A2F4C0,CVirtualMachine::StackPopString,changed,False,True,b2-1112-143457-41864,0.7,2.6
