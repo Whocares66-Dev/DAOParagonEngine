@@ -323,6 +323,143 @@ mod tests {
         assert_eq!(names, ["mem000_additem", "only_two"]);
     }
 
+    /// Makes `list` the new current list, brings it to its run (+0xDC clear, the area step at 0x006FA700) and runs
+    /// `run_due` once: who ran what, with which caller and log type.
+    fn run_list(world: &mut World, scripts: &mut Scripted, table: &Table, list: &str) -> Vec<(String, u32, i32)> {
+        world.list_scripts.entered(Some(list.to_owned()));
+        world.list_scripts.preload_ran();
+        run_again(world, scripts, table)
+    }
+
+    /// `run_due` once more, the list as it stands.
+    fn run_again(world: &mut World, scripts: &mut Scripted, table: &Table) -> Vec<(String, u32, i32)> {
+        let mut done = Dispatched::default();
+        run_due(world, scripts, Some(table), &mut done);
+        done.ran
+            .into_iter()
+            .map(|(name, by, kind, r)| {
+                assert!(r.is_ok());
+                (name, by, kind)
+            })
+            .collect()
+    }
+
+    fn recording(names: &[&str]) -> Scripted {
+        let rec = Arc::new(Script::assemble("rec", vec![Op::Retn]));
+        Scripted(names.iter().map(|n| ((*n).to_owned(), rec.clone())).collect())
+    }
+
+    fn table(rows: &[(i32, &str, &str)]) -> Table {
+        Table(rows.iter().map(|&(i, a, s)| (i, a.to_owned(), s.to_owned())).collect())
+    }
+
+    /// 0x006FA4D3-0x006FA528: the vector walked from 0 to count-1, each script run once, in the table's order.
+    #[test]
+    fn run_prc_scripts_0x006fa480_runs_every_script_of_the_list_once_in_order() {
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let mut scripts = recording(&["s1", "s2", "s3", "x"]);
+        let table = table(&[(1, "any", "s1"), (2, "other", "x"), (3, "l", "s2"), (4, "any", "s3")]);
+        let ran = run_list(&mut world, &mut scripts, &table, "l");
+        let names: Vec<&str> = ran.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["s1", "s2", "s3"]);
+    }
+
+    /// 0x006FA4C1: the controlled creature is read once, before the first script; a script that hands control to
+    /// another creature does not change the caller of those after it.
+    #[test]
+    fn run_prc_scripts_0x006fa480_reads_the_controlled_creature_once_before_the_first() {
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let hero = world.hero();
+        let module = world.module();
+        let f = world.add(ObjectType::Creature, "f", "f", module, Vec3::ZERO);
+        let switch = Arc::new(Script::assemble(
+            "switch",
+            vec![
+                Op::Const(crate::vm::value::Value::Object(f)),
+                Op::Action {
+                    command: crate::vm::commands::SET_PRIMARY_CONTROLLED,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut scripts = recording(&["after"]);
+        scripts.0.insert("switch".to_owned(), switch);
+        let table = table(&[(1, "any", "switch"), (2, "any", "after")]);
+        let ran = run_list(&mut world, &mut scripts, &table, "l");
+        assert_eq!(crate::party::controlled(&world), f);
+        assert_eq!(
+            ran,
+            [
+                ("switch".to_owned(), hero, LOG_TYPE),
+                ("after".to_owned(), hero, LOG_TYPE)
+            ]
+        );
+    }
+
+    /// 0x006FA4B7, 0x005D5CAE: with no controlled creature the scripts still run, on OBJECT_INVALID.
+    #[test]
+    fn run_prc_scripts_0x006fa480_with_no_controlled_creature_runs_on_object_invalid() {
+        let mut world = World::default();
+        let invalid = crate::vm::value::OBJECT_INVALID;
+        assert_eq!(crate::party::controlled(&world), invalid);
+        let mut scripts = recording(&["s"]);
+        let ran = run_list(&mut world, &mut scripts, &table(&[(1, "any", "s")]), "l");
+        assert_eq!(ran, [("s".to_owned(), invalid, LOG_TYPE)]);
+    }
+
+    /// 0x006FA50F: each run is RunScript's plain run, logged with the type 0x50.
+    #[test]
+    fn run_prc_scripts_0x006fa480_runs_each_with_log_type_0x50() {
+        assert_eq!(LOG_TYPE, 0x50);
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let mut scripts = recording(&["a", "b"]);
+        let ran = run_list(&mut world, &mut scripts, &table(&[(1, "any", "a"), (2, "l", "b")]), "l");
+        assert_eq!(ran.len(), 2);
+        assert!(ran.iter().all(|r| r.2 == LOG_TYPE));
+    }
+
+    /// 0x006FA520-0x006FA528: the loop goes on whatever RunScript answered; a script not there is passed over.
+    #[test]
+    fn run_prc_scripts_0x006fa480_a_missing_script_does_not_stop_those_after_it() {
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let mut scripts = recording(&["b"]);
+        let table = table(&[(1, "any", "missing"), (2, "any", "b")]);
+        world.list_scripts.entered(Some("l".to_owned()));
+        world.list_scripts.preload_ran();
+        let mut done = Dispatched::default();
+        run_due(&mut world, &mut scripts, Some(&table), &mut done);
+        let names: Vec<&str> = done.ran.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["b"]);
+        assert!(done.log.iter().any(|l| l.contains("missing")));
+    }
+
+    /// 0x006FA4CE: a list of no scripts runs nothing.
+    #[test]
+    fn run_prc_scripts_0x006fa480_a_list_of_no_scripts_runs_nothing() {
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let mut scripts = recording(&["x"]);
+        let ran = run_list(&mut world, &mut scripts, &table(&[(1, "other", "x")]), "l");
+        assert!(ran.is_empty());
+    }
+
+    /// The caller's flag (`UpdateStep` 0x006FA700, +0xDC set after the run): the list's scripts run on its first step
+    /// only, not again on the next.
+    #[test]
+    fn run_prc_scripts_0x006fa480_runs_once_for_a_list_not_on_its_next_step() {
+        let mut world = World::default();
+        crate::party::join_new_game(&mut world);
+        let mut scripts = recording(&["s"]);
+        let table = table(&[(1, "any", "s")]);
+        assert_eq!(run_list(&mut world, &mut scripts, &table, "l").len(), 1);
+        assert!(run_again(&mut world, &mut scripts, &table).is_empty());
+    }
+
     /// A world of one list ("list_one", area `a`) and the shared stage (in a list of its own name), every area scripted
     /// with "area_script", the table's "any" row running `rec`; and a loader delivering an area's load events (40, 38,
     /// 39) and answering what ran.
