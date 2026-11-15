@@ -2050,6 +2050,80 @@ mod tests {
         assert!(Wind::load_wnd(winds, Some(&wnd_file()), |_| wnd));
     }
 
+    /// `SetNumWindMatricesAndLeafAngles` 0x00A571F0 (0x00A571F4 to 0x00A5720A): the matrix count, signed, is 1 below 1
+    /// (a byte of 128 is -128), [`MAX_WIND_MATRICES`] above it, kept between.
+    #[test]
+    fn set_num_wind_matrices_and_leaf_angles_holds_the_matrices_to_1_to_7() {
+        for (byte, kept) in [
+            (128_u8, 1),
+            (0, 1),
+            (1, 1),
+            (6, 6),
+            (7, MAX_WIND_MATRICES),
+            (8, MAX_WIND_MATRICES),
+            (127, 7),
+        ] {
+            let mut winds = Wind::create(1);
+            counted(&mut winds, byte, 1);
+            assert_eq!(winds[0].parameters().matrices, kept, "{byte}");
+            assert_eq!(wind_matrix_count(&winds[0]), kept, "{byte}");
+        }
+    }
+
+    /// 0x00A5720F to 0x00A57218: the leaf angle count is 1 below 1 and kept above, with no upper limit.
+    #[test]
+    fn set_num_wind_matrices_and_leaf_angles_gives_at_least_one_leaf_angle() {
+        for (byte, kept) in [(255_u8, 1_usize), (0, 1), (1, 1), (8, 8), (127, 127)] {
+            let mut winds = Wind::create(1);
+            counted(&mut winds, 1, byte);
+            assert_eq!(winds[0].parameters().leaf_angles, kept, "{byte}");
+            assert!(winds[0].get_rock_angles(&mut vec![0.0; kept]), "{byte}");
+        }
+    }
+
+    /// 0x00A57227 and 0x00A5722A: the held counts become the owner's (+0x2C, +0x30), the ones each advance then runs
+    /// by: an advance after makes that many wind matrices and fills that many leaf angles.
+    #[test]
+    fn set_num_wind_matrices_and_leaf_angles_makes_the_counts_the_owners() {
+        let mut winds = Wind::create(1);
+        counted(&mut winds, 9, 0);
+        let p = winds[0].parameters();
+        assert_eq!((p.matrices, p.leaf_angles), (MAX_WIND_MATRICES, 1));
+        winds[0].advance(1.0, &mut no_rand, Some(Vec3::new(1.0, 0.0, 0.0)));
+        assert_eq!(wind_matrix_count(&winds[0]), MAX_WIND_MATRICES);
+        let mut one = [0.0];
+        assert!(winds[0].get_rock_angles(&mut one) && winds[0].get_rustle_angles(&mut one));
+        assert_ne!(one, [0.0], "the one leaf angle advanced");
+    }
+
+    /// 0x00A5722F to 0x00A57260: every instance is resized (`SetMatrixAndLeafAngleCounts` 0x00A56B10), so all five of
+    /// a world's wind end with the owner's counts and default matrices, an advanced one too.
+    #[test]
+    fn set_num_wind_matrices_and_leaf_angles_resizes_every_instance() {
+        let mut winds = Wind::create(LOAD_WIND_INSTANCES);
+        counted(&mut winds, 2, 2);
+        winds[3].advance(1.0, &mut no_rand, None);
+        counted(&mut winds, 4, 3);
+        for (n, wind) in winds.iter().enumerate() {
+            assert_eq!(
+                (wind.parameters().matrices, wind.parameters().leaf_angles),
+                (4, 3),
+                "instance {n}"
+            );
+            assert_eq!(wind_matrix_count(wind), 4, "instance {n}");
+            for i in 0..4 {
+                assert_eq!(
+                    wind.get_wind_matrix(i),
+                    Some(&DEFAULT_MATRIX),
+                    "instance {n} matrix {i}"
+                );
+            }
+            let mut rock = [9.0; 3];
+            assert!(wind.get_rock_angles(&mut rock), "instance {n}");
+            assert_eq!(rock, [0.0; 3], "instance {n}");
+        }
+    }
+
     /// The wind matrices a wind has.
     fn wind_matrix_count(wind: &Wind) -> usize {
         (0..).take_while(|&i| wind.get_wind_matrix(i).is_some()).count()
