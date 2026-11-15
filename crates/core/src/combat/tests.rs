@@ -5637,3 +5637,240 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     );
     assert!(w.look_at_switches.is_empty(), "no revive hook");
 }
+
+/// Fixture for `ForScript_CanUseConditionedAbility` (0x0071C310): abi_base (table 1) rows whose id is their Conditions,
+/// Condition_AppGroup 0b10 and Condition_Mode [`COND_MODE`] each; bitm_base (table 6) base items by their Type, the base
+/// [`COND_GREATSWORD`] a melee weapon (Type 2) with EquippableSlots 1; apr_base (table 2) appearance 5 in group 0b10, any
+/// other in 0b01.
+struct CondRows;
+
+/// Fixture: the modal ability every [`CondRows`] row names as its Condition_Mode.
+const COND_MODE: i32 = 200;
+/// Fixture: bitm_base rows by Type: a melee weapon, a shield, a staff (no melee), a bow.
+const COND_SWORD: i32 = 2;
+const COND_SHIELD: i32 = 3;
+const COND_STAFF: i32 = 5;
+const COND_BOW: i32 = 6;
+/// Fixture: a two-handed melee weapon (Type 2, EquippableSlots 1).
+const COND_GREATSWORD: i32 = 7;
+
+impl crate::world::game::Data for CondRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        match (table, column) {
+            (1, "Conditions") => Some(row),
+            (1, "Condition_AppGroup") => Some(0b10),
+            (1, "Condition_Mode") => Some(COND_MODE),
+            (2, "AppearanceRestrictionGroup") => Some(if row == 5 { 0b10 } else { 0b01 }),
+            (6, "Type") => Some(if row == COND_GREATSWORD { 2 } else { row }),
+            (6, "EquippableSlots") => Some(if row == COND_GREATSWORD { 1 } else { 2 }),
+            _ => None,
+        }
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// A creature holding `main` and `off` (bitm_base rows of [`CondRows`], `None` an empty hand) in its active set, of
+/// appearance 5 (the group 0b10), class `class` (property 27), with [`COND_MODE`] switched on.
+fn cond_creature(main: Option<i32>, off: Option<i32>, class: i32) -> (World, u32) {
+    use crate::items::{ItemData, ItemTemplate, SLOT_MAIN, SLOT_OFFHAND};
+    let mut w = World::default();
+    let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    for (slot, base) in [(SLOT_MAIN, main), (SLOT_OFFHAND, off)] {
+        let Some(base) = base else { continue };
+        let i = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..Default::default()
+        });
+        data.owner = c;
+        w.get_mut(i).unwrap().item = Some(data);
+        w.get_mut(c).unwrap().equipped.insert(slot, i);
+    }
+    let o = w.get_mut(c).unwrap();
+    o.appearance = 5;
+    o.properties.insert((27, crate::world::properties::BASE), class as f32);
+    o.creature.modal.push(COND_MODE);
+    (w, c)
+}
+
+/// `use_conditions` of the [`CondRows`] ability whose Conditions are `conditions`, all asked.
+fn cond(w: &World, c: u32, conditions: i32) -> (bool, Option<i32>) {
+    use_conditions(w, Some(&CondRows), &Default::default(), c, conditions, -1)
+}
+
+/// Only Conditions & the asked mask are tested (`AND` at 0x0071C34A); none in both passes with nothing written
+/// (0x0071C35A). Ranged with no bow, not asked, passes; asked, it refuses.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_tests_only_the_asked_conditions() {
+    let (w, c) = cond_creature(None, None, 1);
+    let asked = |mask: i32| use_conditions(&w, Some(&CondRows), &Default::default(), c, 0x4, mask);
+    assert_eq!(asked(0x1), (true, None));
+    assert_eq!(asked(0), (true, None));
+    assert_eq!(asked(0x4), (false, Some(REASON_RANGED)));
+    assert_eq!(cond(&w, c, 0), (true, None), "no Conditions");
+}
+
+/// Ranged (0x4) decides the weapons alone (0x0071C3D0..0x0071C3E6): a bow in the main hand passes, though melee, shield,
+/// dual and two-handed are asked with it and would fail; a sword, or a bow in the off hand, is refused 222425.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_ranged_decides_the_weapons_alone() {
+    let (w, c) = cond_creature(Some(COND_BOW), None, 1);
+    assert_eq!(cond(&w, c, 0x4 | 0x1 | 0x2 | 0x40 | 0x80), (true, None));
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
+    assert_eq!(cond(&w, c, 0x4), (false, Some(REASON_RANGED)));
+    let (w, c) = cond_creature(None, Some(COND_BOW), 1);
+    assert_eq!(cond(&w, c, 0x4), (false, Some(REASON_RANGED)), "the off hand's bow");
+}
+
+/// Melee (0x1) passes with a melee weapon in either hand or an empty main hand (0x0071C3FD..0x0071C40F), else 222426.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_melee_needs_a_melee_weapon_or_an_empty_main_hand() {
+    for (main, off, passes) in [
+        (Some(COND_SWORD), None, true),
+        (Some(COND_STAFF), Some(COND_SWORD), true),
+        (None, Some(COND_SHIELD), true),
+        (None, None, true),
+        (Some(COND_STAFF), None, false),
+        (Some(COND_BOW), Some(COND_SHIELD), false),
+    ] {
+        let (w, c) = cond_creature(main, off, 1);
+        let want = if passes {
+            (true, None)
+        } else {
+            (false, Some(REASON_MELEE))
+        };
+        assert_eq!(cond(&w, c, 0x1), want, "{main:?} {off:?}");
+    }
+}
+
+/// Shield (0x2) needs a shield in the off hand (0x0071C42E), else 222427; one in the main hand does not count.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_shield_needs_one_in_the_off_hand() {
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
+    assert_eq!(cond(&w, c, 0x2), (true, None));
+    let (w, c) = cond_creature(Some(COND_SHIELD), None, 1);
+    assert_eq!(cond(&w, c, 0x2), (false, Some(REASON_SHIELD)));
+}
+
+/// Dual weapons (0x40) need a melee weapon in each hand (0x0071C447..0x0071C44E), else 315522.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_dual_needs_a_melee_weapon_in_each_hand() {
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SWORD), 1);
+    assert_eq!(cond(&w, c, 0x40), (true, None));
+    for (main, off) in [
+        (Some(COND_SWORD), None),
+        (None, Some(COND_SWORD)),
+        (Some(COND_SWORD), Some(COND_SHIELD)),
+    ] {
+        let (w, c) = cond_creature(main, off, 1);
+        assert_eq!(cond(&w, c, 0x40), (false, Some(REASON_DUAL)), "{main:?} {off:?}");
+    }
+}
+
+/// Two-handed (0x80) needs a two-handed melee main hand (`IsTwoHanded` 0x00A664C0): then the weapons pass whatever failed
+/// before (0x0071C47A), its reason left written; else it fails at once with 378484, over an earlier test's reason.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_two_handed_passes_or_fails_the_weapons_at_once() {
+    let (w, c) = cond_creature(Some(COND_GREATSWORD), None, 1);
+    assert_eq!(cond(&w, c, 0x80), (true, None));
+    assert_eq!(
+        cond(&w, c, 0x2 | 0x80),
+        (true, Some(REASON_SHIELD)),
+        "shield failed before"
+    );
+    let (w, c) = cond_creature(Some(COND_SWORD), None, 1);
+    assert_eq!(cond(&w, c, 0x80), (false, Some(REASON_TWO_HANDED)), "one-handed");
+    let (w, c) = cond_creature(Some(COND_STAFF), None, 1);
+    assert_eq!(cond(&w, c, 0x1 | 0x80), (false, Some(REASON_TWO_HANDED)));
+}
+
+/// Without ranged or two-handed, the last of melee, shield and dual tested decides (0x0071C4A4): melee and shield give
+/// shield's answer, and a fail answers the reason last written.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_the_last_weapon_test_decides() {
+    // A sword, no shield: melee passes, shield fails.
+    let (w, c) = cond_creature(Some(COND_SWORD), None, 1);
+    assert_eq!(cond(&w, c, 0x1 | 0x2), (false, Some(REASON_SHIELD)));
+    // Two swords: shield fails, dual passes.
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SWORD), 1);
+    assert_eq!(cond(&w, c, 0x2 | 0x40), (true, Some(REASON_SHIELD)));
+    // A sword and a shield: shield passes, dual fails.
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
+    assert_eq!(cond(&w, c, 0x2 | 0x40), (false, Some(REASON_DUAL)));
+}
+
+/// A failed weapon test's reason stays written when a later one passes (0x0071C41D, never cleared): a staff and a shield
+/// fail melee and pass shield, answering TRUE with 222426.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_a_passed_later_test_keeps_the_written_reason() {
+    let (w, c) = cond_creature(Some(COND_STAFF), Some(COND_SHIELD), 1);
+    assert_eq!(cond(&w, c, 0x1 | 0x2), (true, Some(REASON_MELEE)));
+}
+
+/// Appearance group (0x100): Condition_AppGroup & the appearance row's restriction group (0x0071A210) not 0, else 383166.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_needs_the_appearance_group() {
+    let (mut w, c) = cond_creature(None, None, 1);
+    assert_eq!(cond(&w, c, 0x100), (true, None));
+    w.get_mut(c).unwrap().appearance = 4;
+    assert_eq!(cond(&w, c, 0x100), (false, Some(REASON_APPEARANCE_GROUP)));
+}
+
+/// Class (0xE00): a warrior (1) needs 0x800, a mage (2) 0x200, a rogue (3) 0x400, each refused with its own string
+/// (0x5D8BF, 0x5D8C0, 0x5D8C1); another class passes any class bit.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_needs_the_class_bit() {
+    for (class, own, reason) in [(1, 0x800, 0x5D8BF), (2, 0x200, 0x5D8C0), (3, 0x400, 0x5D8C1)] {
+        let (w, c) = cond_creature(None, None, class);
+        assert_eq!(cond(&w, c, own), (true, None), "class {class}");
+        assert_eq!(cond(&w, c, 0xE00 & !own), (false, Some(reason)), "class {class}");
+    }
+    let (w, c) = cond_creature(None, None, 4);
+    assert_eq!(cond(&w, c, 0x200), (true, None));
+}
+
+/// Mode (0x10): Condition_Mode must be among the active modal abilities (0x0066DD60 at 0x0071C5F2), else 311941.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_needs_the_mode_on() {
+    let (mut w, c) = cond_creature(None, None, 1);
+    assert_eq!(cond(&w, c, 0x10), (true, None));
+    w.get_mut(c).unwrap().creature.modal.clear();
+    assert_eq!(cond(&w, c, 0x10), (false, Some(REASON_MODE)));
+}
+
+/// The tests run weapons, group, class, mode, the first to fail answering (0x0071C4B0, 0x0071C51E, 0x0071C5BC): a mage
+/// failing all four is refused for its weapon; armed, for its group; then for its class; then for its mode.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_the_first_failed_test_answers() {
+    let all = 0x4 | 0x100 | 0x800 | 0x10;
+    let (mut w, c) = cond_creature(None, None, 2);
+    w.get_mut(c).unwrap().appearance = 4;
+    w.get_mut(c).unwrap().creature.modal.clear();
+    assert_eq!(cond(&w, c, all), (false, Some(REASON_RANGED)));
+    let (mut w, c) = cond_creature(Some(COND_BOW), None, 2);
+    w.get_mut(c).unwrap().appearance = 4;
+    w.get_mut(c).unwrap().creature.modal.clear();
+    assert_eq!(cond(&w, c, all), (false, Some(REASON_APPEARANCE_GROUP)));
+    w.get_mut(c).unwrap().appearance = 5;
+    assert_eq!(cond(&w, c, all), (false, Some(0x5D8C0)));
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((27, crate::world::properties::BASE), 1.0);
+    assert_eq!(cond(&w, c, all), (false, Some(REASON_MODE)));
+    w.get_mut(c).unwrap().creature.modal.push(COND_MODE);
+    assert_eq!(cond(&w, c, all), (true, None));
+}
+
+/// Every asked test passing answers TRUE (0x0071C34E, 0x0071C609), nothing written.
+#[test]
+fn can_use_conditioned_ability_0x0071c310_passes_when_every_test_does() {
+    let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
+    assert_eq!(cond(&w, c, 0x1 | 0x2 | 0x100 | 0x800 | 0x10), (true, None));
+}
