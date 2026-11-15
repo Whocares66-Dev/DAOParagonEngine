@@ -1166,12 +1166,10 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
             o.position = position;
         }
         // Then for an object taken out its area and `CCArea::AddObject` (0x0068BF90, CALL at 0x00697001; its flag
-        // `mode != 1`, the controlled creature's ENTER).
+        // `mode != 1`, the controlled creature's ENTER; the area made current for it either way).
         if removed {
             crate::world::add_to_object_lists(f.world, object, area);
-            if mode != SET_LOCATION_MODE_READD {
-                crate::vm::events::queue_enter_of_added(f.world, object, area);
-            }
+            crate::vm::events::area_add_object(f.world, object, area, mode != SET_LOCATION_MODE_READD);
             // An object active (slot 0x6C) and visible (+0x1AC) is put in the area's scene at once (slot 0x104 with the
             // area's scene, +0x62C, CALL at 0x0069702F): a creature joins the scene's creatures now, not at the frame's
             // rebuild.

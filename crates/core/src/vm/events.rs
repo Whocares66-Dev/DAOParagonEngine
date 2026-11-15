@@ -387,32 +387,38 @@ pub(crate) fn queue_exit_of_removed(world: &mut World, object: u32, area: u32) -
 }
 
 /// The other half of `CCArea::AddObject` (0x0068BF90), reached from `CCObject::SetLocation` (0x00696F90 at 0x00697001) as the
-/// object is added to `area`: for the controlled creature (its id against `[[app+0xD0]+0x5C]`'s, 0x0068C05A, as the exit's,
-/// `party::controlled`) with the flag argument 1 (0x0068C061; the flag is `param_3 != 1` of SetLocation, and the script's
-/// command and the LOCATION event pass 0, 0x0065B448 and 0x006A26AF, so it is 1 for every add here) and ENTER enabled in the
-/// area (`IsEventTypeEnabled` 0x006800F0 with 8, called at 0x0068C067, tested when queued, 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the
-/// creature, due now through `AIMaster::AddEventDeltaTime` (delta 10, the call at 0x0068C0C5). Whether one was queued. NOT ported: the
-/// `SetCurrent(true)` that follows it (the area's current flag, the objects told, the reverb and the map refreshed).
-pub(crate) fn queue_enter_of_added(world: &mut World, object: u32, area: u32) -> bool {
+/// object is added to `area`, after its lists (`add_to_object_lists`). It goes on only for a creature (slot 0x10, 0x0068C01C)
+/// that is the controlled one (its id against `[[app+0xD0]+0x5C]`'s, 0x0068C05A, as the exit's, `party::controlled`).
+/// With `enter` (the flag argument 1, 0x0068C061: SetLocation's `param_3 != 1`, so false for a re-add,
+/// `SET_LOCATION_MODE_READD`, and true for the script's command and the LOCATION event, which pass 0 at 0x0065B448 and
+/// 0x006A26AF) and ENTER enabled in the area (`IsEventTypeEnabled` 0x006800F0 with 8, called at 0x0068C067, tested at
+/// 0x0068C06F), `EVENT_TYPE_ENTER` is queued to the area from the creature, due now (`AIMaster::AddEventDeltaTime(0, 0, ..)`,
+/// the call at 0x0068C0C5). Then, ENTER queued or not, the area is made current (`CCArea::SetCurrent(true)`, CALL 0x006880E0
+/// at 0x0068C0CE): its objects asked their AI level ([`crate::party::set_current`]). Whether ENTER was queued.
+pub(crate) fn area_add_object(world: &mut World, object: u32, area: u32, enter: bool) -> bool {
     if object != crate::party::controlled(world)
         || !world
             .get(object)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         || !world
             .get(area)
-            .is_some_and(|a| a.kind == crate::world::ObjectType::Area && !a.disabled_events.contains(&ENTER))
+            .is_some_and(|a| a.kind == crate::world::ObjectType::Area)
     {
         return false;
     }
-    let mut event = EventData::new(ENTER);
-    (event.creator, event.target) = (object, area);
-    let at = world.now;
-    world.queue_delayed(Queued {
-        at,
-        event,
-        script: None,
-    });
-    true
+    let queued = enter && !gated(world, area, ENTER);
+    if queued {
+        let mut event = EventData::new(ENTER);
+        (event.creator, event.target) = (object, area);
+        let at = world.now;
+        world.queue_delayed(Queued {
+            at,
+            event,
+            script: None,
+        }); // CALL 0x0064ACE0 at 0x0068C0C5
+    }
+    crate::party::set_current(world, area); // CALL 0x006880E0 at 0x0068C0CE
+    queued
 }
 
 /// The EXIT queued to `area`, from `controlled`, due now. False where `area` is no area, or the creature is dead.
@@ -965,6 +971,114 @@ mod tests {
         assert_eq!((enter.0, enter.1.creator, enter.1.target), (a, hero, a));
     }
 
+    /// Fixture of the AddObject tests: an area holding the controlled creature (the hero) and another creature whose AI level
+    /// is stale, so that `SetCurrent(true)` (0x006880E0), which asks each of the area's objects its level, is seen. Answers
+    /// the area, the hero, the other creature and the level the update gives it.
+    fn area_with_a_stale_level(world: &mut World) -> (u32, u32, u32, i32) {
+        /// Fixture: a level the update would not leave on the creature.
+        const STALE_LEVEL: i32 = 4;
+        let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        crate::party::update_ai_level(world, other);
+        let fresh = crate::party::ai_level(world, other);
+        assert_ne!(fresh, STALE_LEVEL);
+        world.get_mut(other).unwrap().state.insert("ai_level", STALE_LEVEL);
+        (area, hero, other, fresh)
+    }
+
+    /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER due now,
+    /// from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made current after it
+    /// (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level.
+    #[test]
+    fn area_add_object_0x0068bf90_queues_enter_then_makes_the_area_current() {
+        let mut world = World::default();
+        let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
+        assert!(area_add_object(&mut world, hero, area, true));
+        let queued = world.take_due_for_test();
+        let enter = queued.iter().find(|(_, e)| e.kind == ENTER).expect("ENTER queued");
+        assert_eq!((enter.0, enter.1.creator, enter.1.target), (area, hero, area));
+        assert_eq!(crate::party::ai_level(&world, other), fresh, "SetCurrent(true) reached");
+    }
+
+    /// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made current.
+    #[test]
+    fn area_add_object_0x0068bf90_enter_disabled_still_makes_the_area_current() {
+        let mut world = World::default();
+        let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
+        world.set_event_enabled(area, ENTER, false);
+        assert!(!area_add_object(&mut world, hero, area, true));
+        assert!(!world.has_queued(ENTER));
+        assert_eq!(crate::party::ai_level(&world, other), fresh, "SetCurrent(true) reached");
+    }
+
+    /// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area enabling it,
+    /// but the area is made current.
+    #[test]
+    fn area_add_object_0x0068bf90_without_the_flag_makes_the_area_current_and_queues_no_enter() {
+        let mut world = World::default();
+        let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
+        assert!(!area_add_object(&mut world, hero, area, false));
+        assert!(!world.has_queued(ENTER));
+        assert_eq!(crate::party::ai_level(&world, other), fresh, "SetCurrent(true) reached");
+    }
+
+    /// AddObject: another object's add, a creature not controlled or a placeable (slot 0x10 at 0x0068C020, the id at
+    /// 0x0068C05A, both to 0x0068C0D3), queues no ENTER and leaves the area's objects' levels alone.
+    #[test]
+    fn area_add_object_0x0068bf90_another_object_tells_the_area_nothing() {
+        let mut world = World::default();
+        let (area, _, other, fresh) = area_with_a_stale_level(&mut world);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        assert!(!area_add_object(&mut world, other, area, true));
+        assert!(!area_add_object(&mut world, placeable, area, true));
+        assert!(!world.has_queued(ENTER));
+        assert_ne!(
+            crate::party::ai_level(&world, other),
+            fresh,
+            "SetCurrent(true) not reached"
+        );
+    }
+
+    /// SetLocation with mode 1 (`SET_LOCATION_MODE_READD`) reaches AddObject with the flag 0 (`param_3 != 1`): the controlled
+    /// creature, in no area before (so no RemoveObject and its SetCurrent(false) run first), is added with no ENTER and the
+    /// area made current, its objects asked their level.
+    #[test]
+    fn area_add_object_0x0068bf90_set_location_mode_readd_makes_the_area_current_without_enter() {
+        let mut world = World::default();
+        let (area, hero, other, fresh) = area_with_a_stale_level(&mut world);
+        world.get_mut(hero).unwrap().area = crate::vm::value::OBJECT_INVALID;
+        crate::commands::functions::set_location(
+            &mut crate::vm::functions::Functions::new(&mut world),
+            hero,
+            area,
+            Vec3::ZERO,
+            crate::commands::functions::SET_LOCATION_MODE_READD,
+        );
+        assert!(!world.has_queued(ENTER));
+        assert_eq!(crate::party::ai_level(&world, other), fresh, "SetCurrent(true) reached");
+    }
+
+    /// AddObject puts any object in the area's lists, before any test (AddToObjectLists at 0x0068C00E): a creature not
+    /// controlled moved by SetLocation is listed in the area it is added to.
+    #[test]
+    fn area_add_object_0x0068bf90_lists_any_object_in_the_area() {
+        let mut world = World::default();
+        let (a, b) = (
+            world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
+            world.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
+        );
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = a;
+        let other = world.add(ObjectType::Creature, "o", "o", a, Vec3::ZERO);
+        crate::vm::functions::Functions::new(&mut world).set_location(other, b, Vec3::ZERO, None);
+        assert_eq!(world.get(other).unwrap().area, b);
+        assert!(crate::world::creature::area_by_x(&world, b).contains(&other));
+        assert!(!crate::world::creature::area_by_x(&world, a).contains(&other));
+        assert!(!world.has_queued(ENTER));
+    }
+
     /// `CCArea::IsEventTypeEnabled` (0x006800F0): a type not in the area's disabled set counts 0 and answers enabled
     /// (SETZ at 0x00680139), so AddObject queues ENTER to the area from the controlled creature.
     #[test]
@@ -972,7 +1086,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
-        assert!(queue_enter_of_added(&mut world, hero, area));
+        assert!(area_add_object(&mut world, hero, area, true));
         let queued = world.take_due_for_test();
         assert_eq!(
             queued
@@ -991,7 +1105,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = world.hero();
         world.set_event_enabled(area, ENTER, false);
-        assert!(!queue_enter_of_added(&mut world, hero, area));
+        assert!(!area_add_object(&mut world, hero, area, true));
         assert!(!world.has_queued(ENTER));
     }
 
@@ -1022,7 +1136,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
         world.set_event_enabled(area, EXIT, false);
-        assert!(queue_enter_of_added(&mut world, hero, area));
+        assert!(area_add_object(&mut world, hero, area, true));
         assert!(world.has_queued(ENTER));
         world.take_due_for_test();
         world.set_event_enabled(area, EXIT, true);
