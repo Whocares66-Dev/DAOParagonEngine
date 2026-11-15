@@ -223,6 +223,28 @@ pub fn interior_room_file(name: &str) -> String {
     format!("{}.rml", name.to_ascii_lowercase())
 }
 
+/// Each room's place in the layout's room list, by room number, as `IAreaLayout::Load` (0x005D1290) reads a level of
+/// rooms: it walks the `.arl`'s room list (field 0xBC8) in order and maps each element's place to its room number
+/// (0xBD7) in the map at +0x448 (0x005D1BEC; a chunked area's at 0x005D1899), from which `LoadInteriorRooms`
+/// (0x005C8F90) makes room `place` with that number. `numbers` are the list's room numbers in file order.
+pub fn area_layout_load_room_places(numbers: impl IntoIterator<Item = i32>) -> HashMap<i32, i32> {
+    numbers.into_iter().zip(0..).collect()
+}
+
+/// Whether the area's cutoff system is on as `IAreaLayout::Load` (0x005D1290) leaves it at +0x74: on for a level of
+/// rooms and off for a chunked area (the `.arl`'s EnvAreaChunkIsChunk 0xC32, stored inverted at 0x005D162D), unless the
+/// file has EnvAreaCutoffSystemEnabled (0xC3E, `stored`), which then decides (0x005D163C-0x005D1673).
+pub fn area_layout_load_cutoff_enabled(chunked: bool, stored: Option<bool>) -> bool {
+    stored.unwrap_or(!chunked)
+}
+
+/// The sun's colour on figures as `IAreaLayout::Load` (0x005D1290) leaves it at +0xC4: the `.arl`'s
+/// EnvAreaSunlightColorChar (0xC4D, `stored`) where the file has the field (0x005D14F7-0x005D1542), else a copy of the
+/// sun's colour (EnvAreaSunlightColor 0xC50 at +0xB4, copied at 0x005D154A-0x005D1574).
+pub fn area_layout_load_sunlight_color_char(sunlight: [f32; 4], stored: Option<[f32; 4]>) -> [f32; 4] {
+    stored.unwrap_or(sunlight)
+}
+
 /// The room a point's hits give (`IAreaLayout::RoomAt` 0x005D1E00): the first hit the room list holds (`GetRoomById`
 /// 0x005CFAF0), else the layout chunk (`GetLayoutChunk` 0x005CA100); a level with no room list (`known` none) takes its
 /// first hit.
@@ -462,6 +484,46 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its room
+    /// number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number.
+    #[test]
+    fn area_layout_load_gives_a_room_its_place_in_the_list() {
+        let places = area_layout_load_room_places([7, 2, 40]);
+        assert_eq!(places.len(), 3);
+        assert_eq!(places[&7], 0);
+        assert_eq!(places[&2], 1);
+        assert_eq!(places[&40], 2);
+    }
+
+    /// A layout with no room list, or an empty one, maps no rooms (0x005D1A8B-0x005D1ABC).
+    #[test]
+    fn area_layout_load_maps_no_rooms_for_an_empty_list() {
+        assert!(area_layout_load_room_places([]).is_empty());
+    }
+
+    /// The cutoff system is on for a level of rooms and off for a chunked area (0x005D162D), unless the file has
+    /// EnvAreaCutoffSystemEnabled, which decides either way (0x005D163C-0x005D1673).
+    #[test]
+    fn area_layout_load_cutoff_is_on_for_rooms_unless_the_file_says() {
+        assert!(area_layout_load_cutoff_enabled(false, None));
+        assert!(!area_layout_load_cutoff_enabled(true, None));
+        assert!(!area_layout_load_cutoff_enabled(false, Some(false)));
+        assert!(area_layout_load_cutoff_enabled(true, Some(true)));
+        assert!(area_layout_load_cutoff_enabled(false, Some(true)));
+        assert!(!area_layout_load_cutoff_enabled(true, Some(false)));
+    }
+
+    /// The sun's colour on figures is the file's EnvAreaSunlightColorChar where it has the field, even a black one
+    /// (0x005D14F7-0x005D1542), else a copy of the sun's colour (0x005D154A-0x005D1574).
+    #[test]
+    fn area_layout_load_figures_take_the_suns_colour_where_the_file_gives_none() {
+        let sun = [0.9, 0.8, 0.7, 1.0];
+        assert_eq!(area_layout_load_sunlight_color_char(sun, None), sun);
+        let figures = [0.1, 0.2, 0.3, 0.5];
+        assert_eq!(area_layout_load_sunlight_color_char(sun, Some(figures)), figures);
+        assert_eq!(area_layout_load_sunlight_color_char(sun, Some([0.0; 4])), [0.0; 4]);
+    }
 
     /// `LoadInteriorRooms` 0x005C8F90 reads each room from its name lowercased with `.rml` after it (0x005C9089).
     #[test]

@@ -298,12 +298,11 @@ impl Ground {
                 collision: RwLock::new(collision),
                 static_physics,
                 sees: sees_connects.0,
-                index: layout
-                    .iter()
-                    .flat_map(|l| l.rooms.iter())
-                    .zip(0..)
-                    .map(|((id, _), i)| (*id, i))
-                    .collect(),
+                index: paragon_core::room_rules::area_layout_load_room_places(
+                    layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id),
+                )
+                .into_iter()
+                .collect(),
                 connects: sees_connects.1,
                 rooms: Mutex::default(),
                 install: Some(install.clone()),

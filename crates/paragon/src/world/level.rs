@@ -2978,7 +2978,9 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
     let direction = Vec3::from_array(layout.sun_direction);
     let sun = (layout.chunked && colour.max_element() > 0.0).then_some((direction, colour));
     // Where the file has no SunlightColorChar (3149, layout +0xC4) it is a copy of SunlightColor (DAOLib dev/EFFECTS.md:1194).
-    let colour_char = layout.sun_colour_char.map_or(colour, |c| Vec3::new(c[0], c[1], c[2]));
+    let [r, g, b, _] =
+        paragon_core::room_rules::area_layout_load_sunlight_color_char(layout.sun_colour, layout.sun_colour_char);
+    let colour_char = Vec3::new(r, g, b);
     let sun_char = (layout.chunked && colour_char.max_element() > 0.0).then_some((direction, colour_char));
     let fog = match (
         layout.atmosphere("AtmoFogColor"),

@@ -103,7 +103,7 @@ impl Cutoff {
             .copied()
             .unwrap_or(CUTOFF_DEFAULT);
         Self {
-            enabled: layout.cutoff_enabled.unwrap_or(rooms),
+            enabled: paragon_core::room_rules::area_layout_load_cutoff_enabled(layout.chunked, layout.cutoff_enabled),
             height,
             rooms,
         }
