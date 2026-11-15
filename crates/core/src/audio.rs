@@ -4090,6 +4090,23 @@ mod tests {
         assert!(!s.playing && !s.active);
     }
 
+    // `ForScript_StopSoundObject` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1: without one
+    // the playing flag stays and there is no event to stop; Active is never written.
+    #[test]
+    fn stop_sound_object_0x007c1ff0_without_an_instance_keeps_the_playing_flag() {
+        let mut s = SoundObjectState {
+            active: true,
+            playing: true,
+            in_world: true,
+            has_instance: false,
+        };
+        assert!(!s.stop_sound_object());
+        assert!(s.playing && s.active);
+        s.has_instance = true;
+        assert!(s.stop_sound_object());
+        assert!(!s.playing && s.active);
+    }
+
     #[test]
     fn the_smallest_holding_reverb_region_gives_the_preset_else_the_areas() {
         let regions = [

@@ -424,6 +424,120 @@ mod tests {
         assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
     }
 
+    fn stop_sound_object() -> Op {
+        Op::Action {
+            command: STOP_SOUND_OBJECT,
+            args: 1,
+        }
+    }
+
+    /// SOUNDOBJECTSTOP (0x0065BD90): a top cell that is not an object fails the pop (0x0065BDA4, -0x27F): the script
+    /// fails and nothing is stopped.
+    #[test]
+    fn soundobjectstop_0x0065bd90_fails_the_script_without_an_object() {
+        let (mut world, _, sound) = sound_world();
+        world.get_mut(sound).unwrap().set_sound_flags(true, true);
+        assert!(run_script(&mut world, vec![Op::Const(Value::Int(5)), stop_sound_object()]).is_err());
+        assert!(run_script(&mut world, vec![text("fire"), stop_sound_object()]).is_err());
+        assert!(world.interface.sounds.is_empty());
+        assert!(world.get(sound).unwrap().sound_playing());
+    }
+
+    /// An id with no object (`GetObjectById` null, 0x0065BDBE) stops nothing, and the script goes on.
+    #[test]
+    fn soundobjectstop_0x0065bd90_no_object_stops_nothing() {
+        let (mut world, _, sound) = sound_world();
+        let stack = run_script(
+            &mut world,
+            vec![
+                Op::Const(Value::Object(crate::vm::value::OBJECT_INVALID)),
+                stop_sound_object(),
+                Op::Const(Value::Object(sound + 1000)),
+                stop_sound_object(),
+                Op::Const(Value::Int(1)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(stack, [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// An object that is not a sound object is not stopped: its cast (slot +0x40) answers null (0x0065BDCB).
+    #[test]
+    fn soundobjectstop_0x0065bd90_other_kinds_stop_nothing() {
+        let (mut world, area, _) = sound_world();
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let trigger = world.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+        let module = world.module();
+        let mut ops = Vec::new();
+        for o in [creature, placeable, trigger, area, module] {
+            world.get_mut(o).unwrap().state.insert(SOUND_PLAYING, 1);
+            ops.push(Op::Const(Value::Object(o)));
+            ops.push(stop_sound_object());
+        }
+        run_script(&mut world, ops).unwrap();
+        assert!(world.interface.sounds.is_empty());
+        for o in [creature, placeable, trigger, area, module] {
+            assert_eq!(world.get(o).unwrap().state.get(SOUND_PLAYING), Some(&1));
+        }
+    }
+
+    /// A sound object is handed to `ForScript_StopSoundObject` (0x0065BDCF): its playing flag cleared and the host asked
+    /// to stop its event, once per call.
+    #[test]
+    fn soundobjectstop_0x0065bd90_stops_a_sound_object() {
+        let (mut world, _, sound) = sound_world();
+        world.get_mut(sound).unwrap().set_sound_flags(false, true);
+        run_script(
+            &mut world,
+            vec![
+                Op::Const(Value::Object(sound)),
+                stop_sound_object(),
+                Op::Const(Value::Object(sound)),
+                stop_sound_object(),
+            ],
+        )
+        .unwrap();
+        assert!(!world.get(sound).unwrap().sound_playing());
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::StopObject(sound), SoundRequest::StopObject(sound)]
+        );
+    }
+
+    /// The stop leaves Active (+0x4A0) as it was: 0x007C1FF0 writes the playing flag (+0x4A1) alone.
+    #[test]
+    fn soundobjectstop_0x0065bd90_leaves_active_as_it_was() {
+        let (mut world, _, sound) = sound_world();
+        world.get_mut(sound).unwrap().set_sound_flags(true, true);
+        run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+        let x = world.get(sound).unwrap();
+        assert!(x.sound_active() && !x.sound_playing());
+        let (mut world, _, sound) = sound_world();
+        run_script(&mut world, vec![Op::Const(Value::Object(sound)), stop_sound_object()]).unwrap();
+        assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
+    }
+
+    /// The command answers 0 and pushes nothing, whether or not something stopped (0x0065BDD4).
+    #[test]
+    fn soundobjectstop_0x0065bd90_pushes_nothing() {
+        let (mut world, area, sound) = sound_world();
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for o in [sound, creature, crate::vm::value::OBJECT_INVALID] {
+            let stack = run_script(
+                &mut world,
+                vec![
+                    Op::Const(Value::Int(9)),
+                    Op::Const(Value::Object(o)),
+                    stop_sound_object(),
+                ],
+            )
+            .unwrap();
+            assert_eq!(stack, [Value::Int(9)], "{o}");
+        }
+    }
+
     /// STOPSOUND (0x00651190) pops its one string (0x006511DA) and asks the backend to stop that event (0x00651203).
     #[test]
     fn stopsound_0x00651190_pops_the_event_and_asks_its_stop() {
