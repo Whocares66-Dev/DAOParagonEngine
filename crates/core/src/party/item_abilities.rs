@@ -465,6 +465,144 @@ mod tests {
         assert!(instance_of(&world, idle, POULTICE, "pot").is_some());
     }
 
+    /// Queues a use of `ability` on `who` (`USE_ABILITY`, the ability its int 0).
+    fn queue_use(world: &mut World, who: u32, ability: i32) {
+        let queued = world.add_command(
+            who,
+            crate::commands::CommandData {
+                kind: crate::commands::USE_ABILITY,
+                ints: vec![ability],
+                ..crate::commands::CommandData::default()
+            },
+        );
+        assert!(queued);
+    }
+
+    /// The ABILITY_ACQUIRED events queued for `who` with `LOST` as int 0: (objects, ints).
+    fn lost(world: &World, who: u32) -> Vec<(Vec<u32>, Vec<i32>)> {
+        world
+            .pending_events()
+            .into_iter()
+            .filter(|(to, q)| *to == who && q.event.kind == ABILITY_ACQUIRED && q.event.ints.first() == Some(&LOST))
+            .map(|(_, q)| (q.event.objects.clone(), q.event.ints.clone()))
+            .collect()
+    }
+
+    fn uses_queued(world: &World, who: u32, ability: i32) -> usize {
+        world
+            .get(who)
+            .unwrap()
+            .commands
+            .iter()
+            .filter(|c| c.kind == crate::commands::USE_ABILITY && c.ints.first() == Some(&ability))
+            .count()
+    }
+
+    /// `CCCreature::RemoveAbility` 0x006A8A40 with its flag set passes kind 2 (`3 - (flag != 0)`, 0x006A8A48): the
+    /// ability stays in the creature's type-4 vector and no loss is announced (0x0071EF66), but the instance goes and
+    /// the queued uses of the ability with it.
+    #[test]
+    fn remove_ability_0x006a8a40_with_the_flag_set_keeps_the_ability_and_drops_the_instance() {
+        let (mut world, _, active, _) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        queue_use(&mut world, active, POULTICE);
+        remove_ability(&mut world, active, POULTICE, "pot", Removal::Instance);
+        assert!(world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert!(lost(&world, active).is_empty());
+        assert!(instance_of(&world, active, POULTICE, "pot").is_none());
+        assert_eq!(uses_queued(&world, active, POULTICE), 0);
+    }
+
+    /// `CCCreature::RemoveAbility` 0x006A8A40 with its flag clear passes kind 3: the ability leaves the type-4 vector
+    /// and ABILITY_ACQUIRED is queued with -1 for the given and for the item, besides the instance going.
+    #[test]
+    fn remove_ability_0x006a8a40_with_the_flag_clear_takes_the_whole_ability() {
+        let (mut world, _, active, _) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        on_item_added(&mut world, it);
+        queue_use(&mut world, active, POULTICE);
+        remove_ability(&mut world, active, POULTICE, "pot", Removal::Whole);
+        assert!(!world.get(active).unwrap().abilities.contains(&POULTICE));
+        assert_eq!(
+            lost(&world, active),
+            [(vec![active, crate::vm::value::OBJECT_INVALID], vec![LOST, POULTICE])]
+        );
+        assert!(instance_of(&world, active, POULTICE, "pot").is_none());
+        assert_eq!(uses_queued(&world, active, POULTICE), 0);
+    }
+
+    /// The removal is of type 4 (PUSH 0x4 at 0x006A8A55), and `CCCreatureStats::RemoveAbility` does nothing for an
+    /// ability not in that vector (`HasAbility` at its head): its instance and its queued uses stay, whatever the kind.
+    #[test]
+    fn remove_ability_0x006a8a40_leaves_a_creature_without_the_ability_unchanged() {
+        for how in [Removal::Instance, Removal::Whole] {
+            let (mut world, _, active, _) = party();
+            world.party_state.item_abilities.insert(
+                active,
+                vec![ItemInstance {
+                    ability: POULTICE,
+                    tag: "pot".into(),
+                    item: ITEM_A,
+                }],
+            );
+            queue_use(&mut world, active, POULTICE);
+            remove_ability(&mut world, active, POULTICE, "pot", how);
+            assert_eq!(
+                instance_of(&world, active, POULTICE, "pot").map(|i| i.item),
+                Some(ITEM_A)
+            );
+            assert_eq!(uses_queued(&world, active, POULTICE), 1);
+            assert!(lost(&world, active).is_empty());
+        }
+    }
+
+    /// The ability id and the source tag reach the stats unchanged (0x006A8A50..0x006A8A57): only the instance of that
+    /// ability and tag goes; another tag's instance of the ability and another ability's stay. An empty tag takes the
+    /// first instance of the ability.
+    #[test]
+    fn remove_ability_0x006a8a40_takes_only_the_instance_of_the_ability_and_tag() {
+        let (mut world, _, active, _) = party();
+        let (pot, elixir, other) = (
+            item(&mut world, "pot", POULTICE),
+            item(&mut world, "elixir", POULTICE),
+            item(&mut world, "pot", OTHER),
+        );
+        for it in [pot, elixir, other] {
+            on_item_added(&mut world, it);
+        }
+        remove_ability(&mut world, active, POULTICE, "ELIXIR", Removal::Instance);
+        assert!(instance_of(&world, active, POULTICE, "elixir").is_none());
+        assert_eq!(instance_of(&world, active, POULTICE, "pot").map(|i| i.item), Some(pot));
+        assert_eq!(instance_of(&world, active, OTHER, "pot").map(|i| i.item), Some(other));
+        remove_ability(&mut world, active, POULTICE, "", Removal::Instance);
+        assert!(instance_of(&world, active, POULTICE, "pot").is_none());
+        assert_eq!(instance_of(&world, active, OTHER, "pot").map(|i| i.item), Some(other));
+    }
+
+    /// `RemoveItemAbilityFromMembers` 0x0062FB40 sets the flag (SETNZ at 0x0062FC66) where an item of the ability with
+    /// another tag is still held, so the members keep the ability; with none left it is cleared and the ability goes.
+    #[test]
+    fn remove_ability_0x006a8a40_flag_follows_another_tag_still_held() {
+        let (mut world, hero, active, _) = party();
+        let (pot, elixir) = (item(&mut world, "pot", POULTICE), item(&mut world, "elixir", POULTICE));
+        on_item_added(&mut world, pot);
+        on_item_added(&mut world, elixir);
+        world.get_mut(world.party()).unwrap().inventory.push(elixir);
+        remove_item_ability_from_members(&mut world, pot, POULTICE, "pot");
+        for who in [hero, active] {
+            assert!(world.get(who).unwrap().abilities.contains(&POULTICE));
+            assert!(instance_of(&world, who, POULTICE, "pot").is_none());
+            assert!(lost(&world, who).is_empty());
+        }
+        world.get_mut(world.party()).unwrap().inventory.clear();
+        remove_item_ability_from_members(&mut world, elixir, POULTICE, "elixir");
+        for who in [hero, active] {
+            assert!(!world.get(who).unwrap().abilities.contains(&POULTICE));
+            assert_eq!(lost(&world, who).len(), 1);
+        }
+    }
+
     /// Fixture: the creature holding the instances.
     const WHO: u32 = 7;
     /// Fixture: another ability.
