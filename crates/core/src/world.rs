@@ -6432,6 +6432,95 @@ mod tests {
         assert!((at[2] - (50.0 + (2 * DAY_MS + 250) as f64 / 1000.0)).abs() < 1e-6);
     }
 
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) reads the day (0x40F7) and milliseconds (0x40F8) raw: a record due before
+    /// the load's timer keeps its own moment, and the next save writes both back as read.
+    #[test]
+    fn read_base_from_save_0x0079bf60_keeps_the_day_and_milliseconds_raw() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.now = 100.0;
+        w.set_clocks(4, 3000, 0.0);
+        let id = SAVED_PLAIN_EVENTS[1];
+        assert_eq!(
+            w.load([
+                read_event(1, 7, to, to, id, None),
+                read_event(4, 2500, to, to, id, None)
+            ]),
+            2
+        );
+        let times: Vec<(i32, i32)> = w.write_event_queue().iter().map(|e| (e.day, e.time)).collect();
+        assert_eq!(times, [(1, 7), (4, 2500)]);
+        let at: Vec<f64> = w.pending_events().iter().map(|(_, q)| q.at).collect();
+        assert_eq!(at[1], 99.5);
+        assert!((at[0] - (100.0 - (3 * DAY_MS + 2993) as f64 / 1000.0)).abs() < 1e-6);
+    }
+
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) keeps the caller (0x40F9, +0xC) as read: the next save writes it back.
+    #[test]
+    fn read_base_from_save_0x0079bf60_keeps_the_caller() {
+        for id in SAVED_PLAIN_EVENTS {
+            let mut w = World::default();
+            w.set_clocks(3, 1000, 0.0);
+            assert_eq!(w.load([read_event(3, 2000, 41, 42, id, None)]), 1);
+            assert_eq!(w.write_event_queue()[0].caller, 41, "id {id}");
+            assert_eq!(w.pending_events()[0].1.event.creator, 41);
+        }
+    }
+
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) keeps the target (0x40FA, +0x10) as read: the event is queued for that
+    /// object, whether a plain record or one with its script event, and the next save writes it back.
+    #[test]
+    fn read_base_from_save_0x0079bf60_keeps_the_target() {
+        let mut w = World::default();
+        w.set_clocks(3, 1000, 0.0);
+        let kept = w.load([
+            read_event(3, 2000, 41, 42, SAVED_PLAIN_EVENTS[0], None),
+            read_event(3, 3000, 41, 43, SCRIPT_EVENT, Some(script_struct())),
+        ]);
+        assert_eq!(kept, 2);
+        let to: Vec<u32> = w.pending_events().iter().map(|(to, _)| *to).collect();
+        assert_eq!(to, [42, 43]);
+        let written: Vec<u32> = w.write_event_queue().iter().map(|e| e.target).collect();
+        assert_eq!(written, [42, 43]);
+    }
+
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) keeps the id (0x40FB, +0x14) as read: the next save writes each kept id
+    /// back unchanged.
+    #[test]
+    fn read_base_from_save_0x0079bf60_keeps_the_id() {
+        let mut w = World::default();
+        w.set_clocks(3, 1000, 0.0);
+        let ids: Vec<i32> = SAVED_PLAIN_EVENTS
+            .iter()
+            .chain(SAVED_DATA_EVENTS.iter())
+            .copied()
+            .collect();
+        let records: Vec<ReadEvent> = ids.iter().map(|&id| read_event(3, 2000, 1, 2, id, None)).collect();
+        assert_eq!(w.load(records), ids.len());
+        let written: Vec<i32> = w.write_event_queue().iter().map(|e| e.id).collect();
+        assert_eq!(written, ids);
+    }
+
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) always answers true (`MOV EAX, 0x1` at 0x0079BFE8): every record
+    /// `ReadFromSave` sends to it is kept, whatever its day, time, caller or target, an invalid object included.
+    #[test]
+    fn read_base_from_save_0x0079bf60_always_keeps_the_record() {
+        let invalid = crate::vm::value::OBJECT_INVALID;
+        for id in SAVED_PLAIN_EVENTS.iter().chain(SAVED_DATA_EVENTS.iter()).copied() {
+            let mut w = World::default();
+            w.set_clocks(3, 1000, 0.0);
+            assert_eq!(
+                w.load([
+                    read_event(0, 0, invalid, invalid, id, None),
+                    read_event(-1, -5, 0, 0, id, None)
+                ]),
+                2,
+                "id {id}"
+            );
+            assert_eq!(w.queue_len(), 2);
+        }
+    }
+
     /// The load reads an empty list without failing (0x0064AB35 skips the loop, and it returns true at 0x0064ABEB): nothing
     /// is queued and what the queue held stays.
     #[test]
