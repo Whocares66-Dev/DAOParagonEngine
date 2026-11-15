@@ -8233,6 +8233,70 @@ fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the
     assert!(w.get(a).is_none() && w.get(b).is_none(), "no count removes all");
 }
 
+/// A sword tagged `tag` made in `c`'s pack by CreateItemsOnObject.
+fn sword_tagged(w: &mut World, data: &Tables, c: u32, tag: &str) -> u32 {
+    let v = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(tag), I(0), I(1)],
+    );
+    let [O(item)] = v[..] else { panic!() };
+    item
+}
+
+/// `ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0: a third argument is popped as the count (StackPopInteger at 0x0066616E)
+/// and handed to the take (0x00666194): two of three matching items go, the third stays held.
+#[test]
+fn script_command_removeitemsbytag_0x006660c0_takes_no_more_than_the_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let items = [0; 3].map(|_| sword_tagged(&mut w, &data, c, "x"));
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
+    let left: Vec<u32> = items.into_iter().filter(|&i| w.get(i).is_some()).collect();
+    assert_eq!(left.len(), 1, "two taken, one left");
+    assert!(
+        w.get(c).unwrap().inventory.contains(&left[0]),
+        "the one left still held"
+    );
+}
+
+/// `ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0: only the take's matches are destroyed (0x006661AF); an item of another
+/// tag stays held.
+#[test]
+fn script_command_removeitemsbytag_0x006660c0_leaves_items_of_another_tag() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let hit = sword_tagged(&mut w, &data, c, "x");
+    let other = sword_tagged(&mut w, &data, c, "y");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x")]);
+    assert!(w.get(hit).is_none());
+    assert!(w.get(c).unwrap().inventory.contains(&other), "another tag stays held");
+}
+
+/// `ScriptCommand::REMOVEITEMSBYTAG` 0x006660C0: an object that is no item possessor (`GetItemPossessorById` 0x005D5C20
+/// null, the JZ at 0x00666189) removes nothing, here an area, an item and OBJECT_INVALID; nothing is pushed either way
+/// (the handler returns 0 at 0x006661D9 with no push).
+#[test]
+fn script_command_removeitemsbytag_0x006660c0_removes_nothing_for_a_non_possessor_and_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = sword_tagged(&mut w, &data, c, "x");
+    let area = w.get(c).unwrap().area;
+    for o in [area, item, OBJECT_INVALID] {
+        let pushed = call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(o), s("x"), I(-1)]);
+        assert!(pushed.is_empty(), "nothing pushed");
+        assert!(w.get(item).is_some(), "the creature's item stays");
+    }
+    let pushed = call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x")]);
+    assert!(pushed.is_empty(), "nothing pushed for a possessor");
+    assert!(w.get(item).is_none());
+}
+
 /// `ItemLocation::RemoveByTag` 0x00761B30: only a count of -1 is all (0x00761B9D); any other negative count takes nothing, the loop ending
 /// at once (0x00761BFD). `Inventory::RemoveByTag` 0x00740430 takes the Backpack's matches before the PlotItems' (0x007404BE).
 #[test]
