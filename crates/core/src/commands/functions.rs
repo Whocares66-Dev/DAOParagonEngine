@@ -692,9 +692,15 @@ impl Functions<'_> {
             REMOVE_COMMAND_BY_INDEX => {
                 // RemoveCommandByIndex (0x0065C040, commands.md): the queue alone (index 0 the next
                 // waiting), its low 16 bits unsigned; taken out silently, with no end.
+                // `CCObject::ForScript_RemoveCommandByIndex` (0x0073CA90, at 0x0065C0A2): the queue (+0x2CC) walked from its
+                // front, the index its low 16 bits (`MOVZX` at 0x0073CABF, `queue_index`); the entry erased (0x0073CAF6) and
+                // released (`CommandPool::Release` 0x0066DE30, the drop here), nothing past the end. Both pops come first
+                // (0x0065C056, 0x0065C074), then the object, `GetObjectById`'s (0x005D5BE0 at 0x0065C093, `World::object`):
+                // an id not found, or the module's, an area's or the party's, is changed in nothing (`JZ` at 0x0065C09A).
+                // Nothing is pushed (0x0065C0A7 returns 0).
                 let object = m.pop_object()?;
                 let index = queue_index(m.pop_int()?);
-                if let Some(o) = self.world.get_mut(object)
+                if let Some(o) = self.world.object_mut(object)
                     && index < o.commands.len()
                 {
                     o.commands.remove(index);

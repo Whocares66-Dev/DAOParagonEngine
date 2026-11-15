@@ -677,9 +677,47 @@ fn for_script_remove_command_by_index_0x0073ca90_ends_the_command_silently() {
     let mut w = World::default();
     let c = queued_waits(&mut w, &[1.0, 2.0]);
     completions(&mut w);
+    let before = w.get(c).unwrap().previous.clone();
     call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(0)]);
     assert_eq!(queue_seconds(&w, c), [2.0]);
     assert!(completions(&mut w).is_empty());
+    // Not `SetCurrentCommand` (0x0073CB20): the previous command is not the one taken out.
+    assert_eq!(w.get(c).unwrap().previous, before);
+}
+
+/// REMOVECOMMANDBYINDEX (0x0065C040): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065C093). An id it does not answer
+/// (an area's, the module's, OBJECT_INVALID, one not there) has nothing removed (`JZ` at 0x0065C09A), even from a queue.
+#[test]
+fn removecommandbyindex_0x0065c040_an_id_getobjectbyid_does_not_find_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let queued = command(&w, &wait);
+    for o in [area, module] {
+        w.get_mut(o).unwrap().commands.push_back(queued.clone());
+    }
+    for o in [area, module, OBJECT_INVALID, 0x7FFF_0000] {
+        assert!(
+            call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(o), I(0)]).is_empty(),
+            "object {o:#x}"
+        );
+    }
+    for o in [area, module] {
+        assert_eq!(w.get(o).unwrap().commands.len(), 1, "object {o:#x}");
+    }
+}
+
+/// REMOVECOMMANDBYINDEX (0x0065C040): the object is popped first (0x0065C056), then the int (0x0065C074), and nothing is
+/// pushed (0x0065C0A7 returns 0): the stack is left empty.
+#[test]
+fn removecommandbyindex_0x0065c040_pops_the_object_then_the_index_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = queued_waits(&mut w, &[1.0, 2.0]);
+    let stack = call(&mut w, c, REMOVE_COMMAND_BY_INDEX, &[O(c), I(1)]);
+    assert!(stack.is_empty(), "{stack:?}");
+    assert_eq!(queue_seconds(&w, c), [1.0]);
 }
 
 #[test]
