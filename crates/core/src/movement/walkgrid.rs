@@ -2606,6 +2606,8 @@ impl Driver {
         if let Some(next) = follower {
             self.smoother.follow(next);
         }
+        // `IsSmoothingDone` (0x00A4C4A0): a done path whose passes have settled answers 1. One not yet settled goes on
+        // through the calls below like any other, with the active byte still set (only a 6 or a 5 clears it).
         if let Some(complete) = self.done {
             let settled = match follower {
                 Some(_) => self.smoother.is_smoothing_done(far),
@@ -2614,10 +2616,11 @@ impl Driver {
             if settled {
                 return Slice::Done { complete };
             }
-            self.smoother.step(grid, self.calls, true, far);
-            return Slice::Partial;
         }
         if !self.active {
+            // The straight walk of the ends (0x00A4E21A, `CanWalkStraight` with flags 0, 0) is the one RequestPath has
+            // already failed on this call ([`WalkGrid::request`]). W.44 is zeroed before Setup (0x00A4E287).
+            self.smoother.forget_follower();
             if grid.index(self.start.0, self.start.1).is_none() || grid.index(self.goal.0, self.goal.1).is_none() {
                 return Slice::NoPath;
             }
@@ -2657,8 +2660,10 @@ impl Driver {
                 Slice::NoPath
             };
         }
-        // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
-        if !self.smoother.points.is_empty() && !self.smoother.step(grid, self.calls, false, far) {
+        // The driver's choice between a leg and a pass over the points so far (0x00A4E2D6 on): `NeedsSmoothing`
+        // (0x00A4C520) false is a leg; else the window, the corner and tail passes, and for a done path with no pass to
+        // make the 3 (0x00A4E390), which `Smoother::step` answers false for, as it does for each pass.
+        if !self.smoother.step(grid, self.calls, self.done.is_some(), far) {
             return Slice::Partial;
         }
         self.leg(grid, m, far)
@@ -9062,6 +9067,55 @@ pub(crate) mod tests {
         assert_eq!(points.first().map(|p| p.xy()), Some(a));
         let last = open.cell_of(points.last().expect("points").xy());
         assert!(last.1 < 6, "the leg to (1, 6): {points:?}");
+    }
+
+    /// Step (0x00A4E2A3 to 0x00A4E2D3): with a super route of more than [`SUPER_MIDPOINT_OVER`] nodes, the driver's
+    /// [`REPLAN_CALL`]th call is ReplanLongRoute's, and RequestPath answers its 4 in the middle of the slices that make
+    /// the path. On a route of exactly [`SUPER_MIDPOINT_OVER`] super nodes that call is a slice like the others.
+    #[test]
+    fn step_0x00a4e1b0_the_tenth_call_of_a_long_route_is_the_replans_4() {
+        let answers = |n: i32| {
+            let g = strip(n);
+            let (a, b) = (g.centre(1, 1).xy(), g.centre(1, 8 * n - 3).xy());
+            let mut search = None;
+            let mut rng = Randoms::default();
+            (0..REPLAN_CALL)
+                .map(|_| {
+                    g.request(
+                        &mut search,
+                        a,
+                        b,
+                        Mover::default(),
+                        Some(0),
+                        &|_| false,
+                        None,
+                        None,
+                        &mut rng,
+                    )
+                    .answer
+                })
+                .collect::<Vec<_>>()
+        };
+        let long = answers(30);
+        assert_eq!(
+            (&long[0], &long[1]),
+            (&Answer::Searching, &Answer::Searching),
+            "the setup's calls"
+        );
+        for (k, answer) in long.iter().enumerate().take(REPLAN_CALL - 1).skip(2) {
+            assert!(
+                matches!(answer, Answer::Path { done: false, .. }),
+                "call {}: {answer:?}",
+                k + 1
+            );
+        }
+        assert_eq!(long[REPLAN_CALL - 1], Answer::Searching, "the replan");
+        let whole = answers(SUPER_MIDPOINT_OVER as i32);
+        assert!(
+            matches!(whole[REPLAN_CALL - 1], Answer::Path { done: false, .. }),
+            "{:?}",
+            whole[REPLAN_CALL - 1]
+        );
     }
 
     /// The strip's upper first-level blocks `from..=to` (block c of the upper row is block c), each at entrance 0.

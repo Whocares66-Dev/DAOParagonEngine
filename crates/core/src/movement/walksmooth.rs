@@ -373,6 +373,12 @@ impl Smoother {
         self.base = self.base.max(next as i64);
     }
 
+    /// The driver's setup calls (0x00A4E1B0 at 0x00A4E287): W.44 is set to 0 before `Setup` (0x00A4D8E0) runs, so the
+    /// follower's index is taken afresh from the next call's [`Smoother::follow`].
+    pub fn forget_follower(&mut self) {
+        self.base = 0;
+    }
+
     /// `IsSmoothingDone` (0x00A4C4A0) of a done path: the far-goal byte `far` set, or the window's start W.30 and the corner
     /// pass's W.3C both at the last point. The corner pass moves W.3C on only within 5 points of the follower (0x00A4BA70),
     /// so a walker's path is settled once it has walked near its end.
@@ -2432,5 +2438,82 @@ mod tests {
         let mut s = corner(9, CORNER_LEAD, 0);
         s.points = pts(&ten);
         assert!(!s.is_settled_unfollowed());
+    }
+
+    /// Step (0x00A4E1D3 to 0x00A4E1E6): W.44 takes the follower's next waypoint only where that is further on, so it
+    /// never moves back.
+    #[test]
+    fn step_0x00a4e1b0_w44_takes_the_larger_of_itself_and_the_follower() {
+        let mut s = small_mover();
+        s.follow(5);
+        assert_eq!(s.base, 5);
+        s.follow(2);
+        assert_eq!(s.base, 5);
+        s.follow(7);
+        assert_eq!(s.base, 7);
+    }
+
+    /// Step (0x00A4E287) sets W.44 to 0 before Setup, so the next call's follower is taken afresh, a smaller one too.
+    #[test]
+    fn step_0x00a4e1b0_w44_is_zeroed_before_the_setup() {
+        let mut s = small_mover();
+        s.follow(9);
+        s.forget_follower();
+        assert_eq!(s.base, 0);
+        s.follow(3);
+        assert_eq!(s.base, 3);
+    }
+
+    /// Past NeedsSmoothing and CanCornerPass, an even call on a path not done is a leg (0x00A4E31D to 0x00A4E330,
+    /// 0x00A4E37B). An odd call goes on to the passes, here the corner pass, which is not settled.
+    #[test]
+    fn step_0x00a4e1b0_an_even_call_on_a_path_not_done_is_a_leg() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&spaced(8));
+        s.tail = 7;
+        assert!(s.can_corner_pass() && !s.corner_settled());
+        let before = s.clone();
+        assert!(s.step(&g, 2, false, false), "a leg");
+        assert_eq!(
+            (s.points.clone(), s.iterations, s.settled),
+            (before.points.clone(), 0, 0)
+        );
+        let mut s = before;
+        assert!(!s.step(&g, 3, false, false), "a pass");
+        assert!(s.iterations == 1 || s.settled > 0);
+    }
+
+    /// With the far-goal byte set the corner and tail passes are skipped (0x00A4E332 to 0x00A4E337). On an odd call with
+    /// no pass made, a path not done runs a leg and a done path answers 3 (0x00A4E375 to 0x00A4E390).
+    #[test]
+    fn step_0x00a4e1b0_the_far_goal_byte_skips_the_passes_a_done_path_answers_3() {
+        let g = open(40);
+        let mut s = small_mover();
+        s.points = on_line(&spaced(8));
+        s.tail = 7;
+        assert!(s.can_corner_pass() && !s.corner_settled());
+        let before = s.clone();
+        assert!(s.step(&g, 1, false, true), "not done: a leg");
+        assert_eq!((s.iterations, s.settled), (0, 0), "no corner pass");
+        let mut s = before;
+        assert!(!s.step(&g, 1, true, true), "done: the 3");
+        assert_eq!((s.iterations, s.settled), (0, 0), "no corner pass");
+        assert_eq!(s.points, on_line(&spaced(8)));
+    }
+
+    /// A done path that has not settled never runs a leg: each call makes a pass or answers 3, on even calls and odd,
+    /// with the far-goal byte clear or set (0x00A4E1F0 onward with +1 set).
+    #[test]
+    fn step_0x00a4e1b0_a_done_path_never_runs_a_leg() {
+        let g = open(40);
+        for far in [false, true] {
+            let mut s = small_mover();
+            s.points = on_line(&spaced(8));
+            s.tail = 2;
+            for slice in 1..30 {
+                assert!(!s.step(&g, slice, true, far), "slice {slice}, far {far}");
+            }
+        }
     }
 }
