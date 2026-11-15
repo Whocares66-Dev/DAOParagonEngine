@@ -743,6 +743,135 @@ mod tests {
         }
     }
 
+    /// Animation rows for `ReplayEffectAnimation` (0x006964D0): `Type` bit 0 marks a loop, `TransitionTo` links one row to the
+    /// next. `tree` is what the creature's own tree says of every clip (`AnimBase::IsAnimationLooping`), none where it has none.
+    struct ChainRows {
+        tree: Option<bool>,
+    }
+
+    /// Fixture: a row that loops.
+    const LOOPS: i32 = 700;
+    /// Fixture: a one-shot two steps from its loop (710 → 711 → 712).
+    const TWO_STEPS: i32 = 710;
+    /// Fixture: a one-shot five steps from its loop (720 → … → 725).
+    const FIVE_STEPS: i32 = 720;
+    /// Fixture: a one-shot six steps from its loop (730 → … → 736).
+    const SIX_STEPS: i32 = 730;
+    /// Fixture: a one-shot whose TransitionTo leads to row 0, which the table marks looping.
+    const TO_ZERO: i32 = 740;
+    /// Fixture: a one-shot with no TransitionTo and no loop.
+    const DEAD_END: i32 = 750;
+
+    impl crate::world::game::Data for ChainRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            use crate::commands::animation::TABLE_ANIMATIONS;
+            if table != TABLE_ANIMATIONS {
+                return None;
+            }
+            match (column, row) {
+                ("Type", LOOPS | 712 | 725 | 736 | 0) => Some(1),
+                ("Type", _) => Some(0),
+                ("TransitionTo", 710 | 711) => Some(row + 1),
+                ("TransitionTo", 720..=724) => Some(row + 1),
+                ("TransitionTo", 730..=735) => Some(row + 1),
+                ("TransitionTo", TO_ZERO) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn clip_loops(&self, _: i32, _: i32, _: i32) -> Option<bool> {
+            self.tree
+        }
+    }
+
+    /// An effect at `priority` whose animation is `animation`.
+    fn shown(id: i32, animation: i32, priority: i32) -> EffectData {
+        EffectData {
+            id,
+            kind: 1041,
+            animation,
+            priority,
+            duration_type: DURATION_TEMPORARY,
+            ..EffectData::default()
+        }
+    }
+
+    /// What `ReplayEffectAnimation` (0x006964D0) plays on a creature showing the effects given, over [`ChainRows`].
+    fn replay(effects: Vec<EffectData>, tree: Option<bool>, play_pause: bool) -> Option<i32> {
+        let mut world = World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().effects = effects;
+        let rows = ChainRows { tree };
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&rows);
+        f.replay_effect_animation(c, play_pause)
+    }
+
+    /// 0x00696551 `JZ 0x00696583`: no top effect animation and playPause unset plays nothing.
+    #[test]
+    fn replay_effect_animation_0x006964d0_plays_nothing_without_an_animation_or_the_pause() {
+        assert_eq!(replay(vec![], None, false), None);
+    }
+
+    /// 0x00696558..0x0069657E: no top effect animation and playPause set plays the pause row (1), `PUSH 0x1`.
+    #[test]
+    fn replay_effect_animation_0x006964d0_plays_the_pause_when_asked_without_an_animation() {
+        assert_eq!(replay(vec![], None, true), Some(crate::performing::PAUSE_ROW));
+    }
+
+    /// 0x006964F2 `JNZ 0x00696512`: a top animation that loops is played as it is.
+    #[test]
+    fn replay_effect_animation_0x006964d0_plays_a_looping_top_animation_as_it_is() {
+        assert_eq!(replay(vec![shown(1, LOOPS, 5)], None, false), Some(LOOPS));
+    }
+
+    /// 0x006964F4..0x00696510: a one-shot is followed along TransitionTo (0x005CA6B0) to the first row that loops.
+    #[test]
+    fn replay_effect_animation_0x006964d0_follows_transition_to_to_the_loop() {
+        assert_eq!(replay(vec![shown(1, TWO_STEPS, 5)], None, false), Some(712));
+    }
+
+    /// `MOV EBX, 0x5` and `JLE` at 0x006964F6: five steps reach a loop, six do not and nothing is played.
+    #[test]
+    fn replay_effect_animation_0x006964d0_follows_at_most_five_steps() {
+        assert_eq!(replay(vec![shown(1, FIVE_STEPS, 5)], None, false), Some(725));
+        assert_eq!(replay(vec![shown(1, SIX_STEPS, 5)], None, false), None);
+    }
+
+    /// 0x00696512 `TEST ESI, ESI; JZ`: a chain that reaches row 0 plays nothing even where row 0 counts as looping, and
+    /// playPause does not bring in the pause.
+    #[test]
+    fn replay_effect_animation_0x006964d0_plays_nothing_on_a_chain_to_row_zero() {
+        assert_eq!(replay(vec![shown(1, TO_ZERO, 5)], None, false), None);
+        assert_eq!(replay(vec![shown(1, TO_ZERO, 5)], None, true), None);
+    }
+
+    /// playPause is read only where there is no top animation (0x00696551): a chain that ends on no loop plays nothing.
+    #[test]
+    fn replay_effect_animation_0x006964d0_ignores_the_pause_with_a_top_animation() {
+        assert_eq!(replay(vec![shown(1, DEAD_END, 5)], None, true), None);
+    }
+
+    /// `GetTopEffectAnimation` (0x0079F240): the row followed is the top effect's (highest priority), not the latest's.
+    #[test]
+    fn replay_effect_animation_0x006964d0_replays_the_top_effects_animation() {
+        let effects = vec![shown(1, LOOPS, 9), shown(2, TWO_STEPS, 1)];
+        assert_eq!(replay(effects, None, false), Some(LOOPS));
+    }
+
+    /// `IsAnimationLooping` (0x00695390): the creature's own tree decides over the table's Type bit, for the first row and
+    /// each step.
+    #[test]
+    fn replay_effect_animation_0x006964d0_asks_the_creatures_tree_whether_a_row_loops() {
+        assert_eq!(replay(vec![shown(1, TWO_STEPS, 5)], Some(true), false), Some(TWO_STEPS));
+        assert_eq!(replay(vec![shown(1, LOOPS, 5)], Some(false), false), None);
+    }
+
     /// `EffectList::AddEffect` (0x00A64900, `JNZ` at 0x00A6492B): an effect invalid as it is listed is not made the top, and the
     /// top removed (`RemoveEffect` 0x00A64840) is found again over every effect, the skipped one included.
     #[test]
