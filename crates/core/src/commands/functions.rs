@@ -852,13 +852,14 @@ impl Functions<'_> {
 
     /// `CCCreature::ForScript_InteractWithObject` (0x006A9390, commands.md): the id, pose, loops and exit are stored whatever
     /// it is doing (0x006A939F-0x006A93B7), so a creature already interacting (its current command type 37: 0x006A93C2) takes
-    /// them with no new command; else an interaction is queued at its front: object 0 the other party, ints 0
+    /// them with no new command; else an interaction is queued at its front (`QueueInteractCommand` 0x006A3920:
+    /// `QueueCommand(command, front 1, override -1)`, so commands.gda's add behaviour of row 37 applies first, a hard
+    /// clear in the shipped table, ending what the creature was doing): object 0 the other party, ints 0
     /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
     /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
     fn interact_with_object(&mut self, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
         let mut flags = vec![false; 5];
         (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
-        let id = self.world.next_command_id();
         let Some(o) = self.world.get_mut(creature) else { return };
         if let Some(c) = o.current.as_mut().filter(|c| c.kind == INTERACT) {
             c.ints = ints[..3].to_vec();
@@ -868,14 +869,14 @@ impl Functions<'_> {
             c.flags[4] = ints[3] != 0;
             return;
         }
-        o.commands.push_front(CommandData {
-            id,
+        let command = CommandData {
             kind: INTERACT,
             ints: ints[..3].to_vec(),
             objects: vec![other],
             flags,
             ..CommandData::default()
-        });
+        };
+        crate::commands::queue::queue_new_command(self, creature, command, -1, true); // QueueCommand 0x0073CD10
     }
 }
 

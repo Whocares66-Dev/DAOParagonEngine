@@ -586,6 +586,29 @@ fn interaction_on_both_creatures_or_none() {
     assert_eq!(o.current.as_ref().unwrap().ints, [9, 2, 4]);
 }
 
+/// `QueueInteractCommand` (0x006A3920) queues through `QueueCommand` with the override -1, so commands.gda's row 37 (Interact,
+/// AddBehavior 2) hard-clears what the creature was doing before the interaction goes in front: a queued command is gone
+/// and the command under way ended.
+#[test]
+fn queue_interact_command_0x006a3920_clears_by_the_interacts_add_behaviour() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(5.0)]).remove(0);
+    wr_add(&mut w, c, &wait, 0);
+    wr_add(&mut w, c, &wait, 0);
+    w.start_next(c);
+    call_with(
+        &mut w,
+        c,
+        INTERACT_WITH_OBJECT,
+        &[O(c), O(chair), I(3), I(1), I(-1), I(1), I(0)],
+    );
+    let o = w.get(c).unwrap();
+    assert!(o.current.is_none(), "the wait under way ended by the clear");
+    assert_eq!(o.commands.iter().map(|q| q.kind).collect::<Vec<_>>(), [INTERACT]);
+}
+
 fn location(w: &World, v: &Value) -> Location {
     match v {
         Value::Engine(Engine { kind: LOCATION, id }) => match w.engine(*id) {
@@ -1617,7 +1640,7 @@ fn is_valid_resource_name_counts_the_last_dot_alone() {
 }
 
 /// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
-/// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Use Ability 2/1), and the
+/// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Interact 2/2, Use Ability 2/1), and the
 /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
 /// TransitionTo 652), 652 its loop (Type 1, its exit 654), 654; 640 a one-shot with no
 /// TransitionTo, 660 a loop with none; 999 none.
@@ -1627,7 +1650,7 @@ impl crate::world::game::Data for Tables {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
         match (table, column, row) {
             (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", WAIT | PLAY_ANIMATION) => Some(1),
-            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION) => Some(2),
+            (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION | INTERACT) => Some(2),
             (TABLE_COMMANDS, "RespectHoldPosition", MOVE_TO_LOCATION | ATTACK) => Some(1),
             (TABLE_COMMANDS, "AddBehavior", USE_ABILITY) => Some(2),
             (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY) => Some(1),
