@@ -899,6 +899,85 @@ mod tests {
         assert_eq!(f.item(item).unwrap().props.property_effects, [id]);
     }
 
+    /// `ScriptBackend::ForScript_GetItemPropertyPower` 0x007556D0: every entry with the id adds its power (the loop goes on
+    /// after a match, 0x0075575F); the other ids' are not counted.
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_sums_every_entry_with_the_id() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2), (12, 7), (13, 5)]);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.item_property_power(item, 13, false), 7);
+        assert_eq!(f.item_property_power(item, 12, false), 7);
+    }
+
+    /// An id the item lacks adds nothing to the caller's 0.
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_of_an_id_the_item_lacks_is_zero() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2)]);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.item_property_power(item, 14, false), 0);
+    }
+
+    /// Without sub-items the runes are not walked (the CMP with 1 at 0x00755767).
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_without_sub_items_leaves_the_runes_out() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2)]);
+        rune(&mut w, item, &[(13, 4)]);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.item_property_power(item, 13, false), 2);
+    }
+
+    /// With sub-items each rune's power for the id is added, a rune's own runes' too (the recursion passes 1, 0x007557C9).
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_with_sub_items_adds_the_runes_recursively() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 2)]);
+        let first = rune(&mut w, item, &[(13, 4), (12, 100)]);
+        rune(&mut w, first, &[(13, 8)]);
+        rune(&mut w, item, &[(13, 16)]);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.item_property_power(item, 13, true), 30);
+        assert_eq!(f.item_property_power(first, 13, true), 12);
+    }
+
+    /// A rune slot whose id is no item adds nothing (`GetItemById` null, the JZ at 0x007557BF); the runes after it count.
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_passes_over_a_rune_that_is_no_item() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(13, 2)]);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
+        rune(&mut w, item, &[(13, 4)]);
+        let f = Functions::new(&mut w);
+        assert_eq!(f.item_property_power(item, 13, true), 6);
+    }
+
+    /// The script's `GetItemPropertyPower(oItem, nProperty, bIncludeSubItems)` (`GETITEMPROPERTYPOWER` 0x00665570 pops the
+    /// object, the id, then the flag): the int pushed.
+    fn power_of(f: &mut Functions<'_>, item: u32, id: i32, sub_items: i32) -> i32 {
+        let mut m = Machine::default();
+        m.push(Value::Int(sub_items));
+        m.push(Value::Int(id));
+        m.push(Value::Object(item));
+        f.item_property_function(&mut m, GET_ITEM_PROPERTY_POWER).unwrap();
+        m.pop_int().unwrap()
+    }
+
+    /// Through the command: any non-zero flag includes the runes (`local_10 != 0`), and an object that is no item gets the
+    /// command's 0 pushed (the call skipped).
+    #[test]
+    fn for_script_get_item_property_power_0x007556d0_through_the_command() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(13, 2)]);
+        rune(&mut w, item, &[(13, 4)]);
+        let mut f = Functions::new(&mut w);
+        assert_eq!(power_of(&mut f, item, 13, 0), 2);
+        assert_eq!(power_of(&mut f, item, 13, 1), 6);
+        assert_eq!(power_of(&mut f, item, 13, 3), 6);
+        assert_eq!(power_of(&mut f, hero, 13, 1), 0);
+    }
+
     /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
     /// 0x006742C3), and pushes an int array of the ids.
     fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
