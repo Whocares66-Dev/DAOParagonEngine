@@ -446,6 +446,15 @@ impl<F: EffectFiles> FrameEffects<F> {
     /// from the count less one, 0x00457989, to 0, 0x00457A48), so the last `requires` an effect's file writes is loaded
     /// and sorted in first; each one's own requirements are loaded before it (LoadFrameBufferEffects 0x004558F0 processes
     /// the requests its file queued before MergeLoadedFBEffects 0x00457430 adds it at 0x004579FD).
+    ///
+    /// Left: the list of requested file names (0x00C1EB08, written at 0x004579E3 before the load and asked by
+    /// IsFBEffectFileLoaded 0x00456280). For a file that gave its effect it says what the first list says, and for one
+    /// that gave none `program` keeps the miss, so neither is read twice; it differs only on a circular `requires`, which
+    /// the exe ends there and this would follow without end. The one chain recorded for the shipped files is da_distortion
+    /// requiring da_copybackbuffer (the module's doc), which is not circular. The other effects of a file holding several
+    /// (0x00457430 adds each): the reader gives one effect a file, named after it. The default element read for an index
+    /// past the queue (0x004579AC), which the count read at 0x00457989 and 0x00457A12 rules out, and the null queue of a
+    /// failed allocation (0x0045795D).
     pub fn load_requirements(&mut self, program: &Program) {
         for name in program.requires.iter().rev().cloned() {
             if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(&name)) {
@@ -1922,10 +1931,21 @@ mod tests {
         put_requiring(&mut effects, "y", 2, &[]);
         effects.load_named_by_material("e");
         assert_eq!(first_ids(&effects), ["x", "y", "e"]);
-        assert_eq!(
-            effects.requirements((List::First, 2)),
-            [(List::First, 0), (List::First, 1)]
-        );
+        let mut linked = effects.requirements((List::First, 2));
+        linked.sort_by_key(|&(_, at)| at);
+        assert_eq!(linked, [(List::First, 0), (List::First, 1)]);
+    }
+
+    /// A request whose file gives no effect merges nothing (the empty result skips the add and the sort, 0x00457463 and
+    /// 0x0045756F) and the loop takes the next request (0x00457A48): E requiring X then a missing one, the missing one
+    /// taken first, still adds X and then E.
+    #[test]
+    fn process_fb_effect_requests_0x004578d0_goes_on_past_a_file_that_gives_nothing() {
+        let mut effects = Effects::default();
+        put_requiring(&mut effects, "e", 5, &["x", "missing"]);
+        put_requiring(&mut effects, "x", 5, &[]);
+        effects.load_named_by_material("e");
+        assert_eq!(first_ids(&effects), ["e", "x"]);
     }
 
     /// QueueFBEffectRequest 0x00457AA0 appends each request at the queue's back (0x00457B0C), and the queue is taken from
