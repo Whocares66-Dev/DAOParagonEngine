@@ -672,6 +672,7 @@ mod tests {
             bags.push(bag);
         }
         crate::world::destroy::queue(&mut w, bags[1], 1.0);
+        let dying_facing = w.get(bags[1]).unwrap().facing();
         w.get_mut(c).unwrap().set_facing(1.25);
         let data = Behaviours;
         let mut f = Functions::new(&mut w);
@@ -683,8 +684,12 @@ mod tests {
         assert_eq!(live.position, Vec3::new(4.0, 0.0, 0.0));
         assert!((live.facing() - 1.25).abs() < 1e-3, "{}", live.facing());
         assert!(live.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
+        // The dying bag skips the dressing (0x0075273E): it stays a body bag (no `SetIsBodyBag(0)`), keeps its own facing and
+        // is not snapped. (Its appearance may still be cached: the emptied check before it, 0x0074E710, names the linked corpse's
+        // model at 0x0074E7A5 for a bag not to be added to, as every new placeable is, `InitFields` 0x0074EC94.)
         assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
-        assert!(!dying.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
+        assert_eq!(dying.state.get(crate::IS_BODY_BAG), Some(&1));
+        assert_eq!(dying.facing(), dying_facing);
     }
 
     /// The creature's destructor (0x006BAFE0) destroys its bag only while the bag is a body bag (+0x600, 0x006BB17F).
