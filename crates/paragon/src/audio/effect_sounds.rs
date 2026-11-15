@@ -11,9 +11,10 @@ use paragon_core::visual_effect::{CESSATION, DONE, DURATION, IMPACT};
 /// The sounds of the effects playing (#30; DAOLib dev/AUDIO.md Q9, lib-agent-2's reading of
 /// `CCVisualEffect` 0x007EA220): each phase an effect enters plays its row's sound if it has one,
 /// the impact's and the cessation's as one-shots at the effect, the duration's as one instance
-/// that follows the effect and stops at the next phase or when the effect is gone. The impact's and
-/// the cessation's take their row's volume and pitch (`ForScript_PlaySound` 0x005BC7F0's block);
-/// the duration's are not read here.
+/// that follows the effect and stops at the next phase or when the effect is gone. Each takes its
+/// row's volume and pitch: the impact's and the cessation's through `ForScript_PlaySound`'s block
+/// (0x005BC7F0, flags 3 at 0x007EA36C and 0x007EA4D1), the duration's by `SetVolume` and
+/// `SetPitchOffset` on its own instance (0x007EA406, 0x007EA41C).
 #[derive(Resource, Default)]
 pub(crate) struct EffectSounds {
     /// By effect: the phase last sounded and the duration's voice.
@@ -58,17 +59,23 @@ pub(crate) fn effect_sounds(
         let row = &effect.asset.row;
         // The impact's and the cessation's are `ForScript_PlaySound(name, &position, 0, &params)` with the flags 3 and the
         // row's volume and pitch (0x007EA36C, 0x007EA4D1): an instance of no one's, at the place of the call, played out.
-        let (path, what, params) = match effect.phase {
+        // The duration's is the effect's own instance (+0x458), given its row's volume and pitch by `SetVolume` and
+        // `SetPitchOffset` after its Resolve (0x007EA406, 0x007EA41C), kept and stopped at the next phase.
+        let (path, what, (volume, pitch)) = match effect.phase {
             IMPACT => (
                 row.sound_impact.trim(),
                 "spell impact",
-                Some((row.sound_impact_volume, row.sound_impact_pitch)),
+                (row.sound_impact_volume, row.sound_impact_pitch),
             ),
-            DURATION => (row.sound_duration.trim(), "spell duration", None),
+            DURATION => (
+                row.sound_duration.trim(),
+                "spell duration",
+                (row.sound_duration_volume, row.sound_duration_pitch),
+            ),
             CESSATION => (
                 row.sound_cessation.trim(),
                 "spell cessation",
-                Some((row.sound_cessation_volume, row.sound_cessation_pitch)),
+                (row.sound_cessation_volume, row.sound_cessation_pitch),
             ),
             _ => continue,
         };
@@ -86,17 +93,15 @@ pub(crate) fn effect_sounds(
             &[],
             what,
         );
-        match params {
-            Some((volume, pitch)) => {
-                // The block's volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0); a cell the row loader did not
-                // read is 0 here, where the exe's reused entry would keep an earlier row's (daolib-sys's `load_row`).
-                let params = paragon_core::audio::SoundPlayParams {
-                    volume: Some(volume.unwrap_or(0.0)),
-                    pitch_offset: Some(pitch.unwrap_or(0.0)),
-                };
-                mixer.apply_play_params(&started, &params);
-            }
-            None => *voice = started,
+        // The volume and pitch are the entry's floats (0x007E9D00..0x007E9DE0); a cell the row loader did not read is 0
+        // here, where the exe's reused entry would keep an earlier row's (daolib-sys's `load_row`).
+        let params = paragon_core::audio::SoundPlayParams {
+            volume: Some(volume.unwrap_or(0.0)),
+            pitch_offset: Some(pitch.unwrap_or(0.0)),
+        };
+        mixer.apply_play_params(&started, &params);
+        if effect.phase == DURATION {
+            *voice = started;
         }
     }
     // An effect gone stops its duration.
