@@ -416,7 +416,11 @@ mod tests {
     use crate::world::World;
     use crate::world::game::Data;
 
-    /// Properties 10 and 11 are on-hit with a visual each, 12 passive with a visual, 13 on-hit with none.
+    /// Fixture: the effect type of property 14's row (`itemprps.Effect`, modify property).
+    const MODIFY_PROPERTY: i32 = 1012;
+
+    /// Properties 10 and 11 are on-hit with a visual each, 12 passive with a visual, 13 on-hit with none, 14 passive
+    /// with an effect and no visual.
     struct Tables;
 
     impl Data for Tables {
@@ -427,6 +431,9 @@ mod tests {
                 (ITEM_PROPERTIES, "VFX", 10) => Some(5000),
                 (ITEM_PROPERTIES, "VFX", 11) => Some(5001),
                 (ITEM_PROPERTIES, "VFX", 12) => Some(5002),
+                (ITEM_PROPERTIES, "IPType", 14) => Some(IP_PASSIVE),
+                (ITEM_PROPERTIES, "Effect", 14) => Some(MODIFY_PROPERTY),
+                (ITEM_PROPERTIES, "Int0", 14) => Some(3),
                 _ => None,
             }
         }
@@ -617,5 +624,148 @@ mod tests {
         f.apply_passive_property_vfx(item, item, 0, 12);
         f.unapply_item_properties(hero, item);
         assert_eq!(f.item_properties(item), [(12, 1), (13, 2), (10, 3)]);
+    }
+
+    /// An item the hero holds but does not wear, with the properties (ids with powers).
+    fn unworn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
+        let (hero, item) = worn(w, props);
+        let o = w.get_mut(hero).unwrap();
+        o.equipped.clear();
+        o.effects.clear();
+        (hero, item)
+    }
+
+    /// The script's `AddItemProperty(oItem, nProperty, nPower)`: the command pops the object, then the id, then the power
+    /// (0x006652B6, 0x006652D5, 0x006652E8), so they are pushed the other way round.
+    fn add(f: &mut Functions<'_>, item: u32, id: i32, power: i32) {
+        let mut m = Machine::default();
+        m.push(Value::Int(power));
+        m.push(Value::Int(id));
+        m.push(Value::Object(item));
+        f.item_property_function(&mut m, ADD_ITEM_PROPERTY).unwrap();
+    }
+
+    /// The effects on the hero made by the item and kept while it is worn (duration type 4).
+    fn made_by(w: &World, hero: u32, item: u32) -> Vec<i32> {
+        w.get(hero)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.creator == item && e.duration_type == DURATION_EQUIPPED)
+            .map(|e| e.id)
+            .collect()
+    }
+
+    /// `ADDITEMPROPERTY` 0x00665290 on an item with no wearer: `CCItem::AddProperty` (0x00665357) appends the id and its
+    /// power to the item's lists.
+    #[test]
+    fn add_item_property_0x00665290_stores_the_id_and_power_on_an_unworn_item() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 14, 5);
+        assert_eq!(f.item_properties(item), [(12, 1), (14, 5)]);
+        assert_eq!(f.item_property_power(item, 14, false), 5);
+    }
+
+    /// With no wearer (`GetCreatureById` of +0x4A8 null, the JZ at 0x0066532A) only AddProperty runs: nothing is applied,
+    /// no effect is made and the new entry keeps no effect id.
+    #[test]
+    fn add_item_property_0x00665290_applies_nothing_for_an_unworn_item() {
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 14, 5);
+        assert!(f.world.get(hero).unwrap().effects.is_empty());
+        assert_eq!(f.item(item).unwrap().props.property_effects, [-1]);
+    }
+
+    /// A worn item: `ForScript_AddItemProperty` (0x006AC9A0) adds and applies the new last entry to the wearer, created by
+    /// the item (`ApplyProperty` 0x00759190), its effect id kept at the entry; the older entries are not applied again.
+    #[test]
+    fn add_item_property_0x00665290_applies_the_new_property_to_the_wearer_at_once() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1), (13, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 14, 5);
+        assert_eq!(f.item_properties(item), [(12, 1), (13, 2), (14, 5)]);
+        let made = made_by(f.world, hero, item);
+        assert_eq!(made.len(), 3, "{made:?}");
+        assert_eq!(made[..2], [100, 101]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100, 101, made[2]]);
+        let e = f
+            .world
+            .get(hero)
+            .unwrap()
+            .effects
+            .iter()
+            .find(|e| e.id == made[2])
+            .unwrap();
+        assert_eq!(e.kind, MODIFY_PROPERTY);
+        assert_eq!(e.ints, [3, 0]);
+    }
+
+    /// An id not above 0 adds nothing (the JLE at 0x0066530D), on a worn item or not.
+    #[test]
+    fn add_item_property_0x00665290_of_an_id_not_above_zero_adds_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 0, 5);
+        add(&mut f, item, -14, 5);
+        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(on_hero(f.world, hero), [100]);
+    }
+
+    /// A power not above 0 adds nothing (the JLE at 0x00665314), on a worn item or not.
+    #[test]
+    fn add_item_property_0x00665290_of_a_power_not_above_zero_adds_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 14, 0);
+        add(&mut f, item, 14, -1);
+        assert_eq!(f.item_properties(item), [(12, 1)]);
+        assert_eq!(on_hero(f.world, hero), [100]);
+    }
+
+    /// An id the item has: AddProperty's Contains on +0x680 refuses it, so the old power stays, and on a worn item
+    /// ForScript_AddItemProperty applies nothing (it applies only when AddProperty returned true, 0x006AC9BD).
+    #[test]
+    fn add_item_property_0x00665290_of_an_id_the_item_has_keeps_the_old_power_and_applies_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(14, 2)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, item, 14, 9);
+        assert_eq!(f.item_properties(item), [(14, 2)]);
+        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [100]);
+    }
+
+    /// An object that is not an item (`GetItemById` null, the JZ at 0x00665306) changes nothing: the hero given in its place
+    /// keeps its effects, and the item it wears its properties.
+    #[test]
+    fn add_item_property_0x00665290_on_an_object_that_is_not_an_item_changes_nothing() {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, &[(12, 1)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        add(&mut f, hero, 14, 5);
+        assert!(f.item(hero).is_none());
+        assert_eq!(on_hero(f.world, hero), [100]);
+        assert_eq!(f.item_properties(item), [(12, 1)]);
     }
 }
