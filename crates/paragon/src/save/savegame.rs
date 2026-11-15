@@ -963,12 +963,9 @@ pub fn world_from_save(
     world.plot_actions.enabled = set.is_none() || save.campaign.plot_actions_enabled;
     // The plot actions' load (0x006FDCF0, each action 0x006FD0B0): state, count and Updated, then Enabled, then
     // SetPlotActionSet with the saved set, which makes the shown list (built once the action table is read, gui_army.rs).
-    for [id, state, count, updated] in &save.campaign.plot_actions {
-        world.plot_actions.states.insert(*id, *state);
-        world.plot_actions.counts.insert(*id, *count);
-        if *updated != 0 {
-            world.plot_actions.updated.insert(*id);
-        }
+    // DAOLib's record carries Updated as a byte with no word of its presence: it is read as present.
+    for &[id, state, count, updated] in &save.campaign.plot_actions {
+        world.plot_actions.read_from_save(id, state, count, Some(updated != 0)); // 0x006FD0B0
     }
     world.plot_actions.set = set.unwrap_or(0);
     world.plot_actions.stale = world.plot_actions.set != 0;

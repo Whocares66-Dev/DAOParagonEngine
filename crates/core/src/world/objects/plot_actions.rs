@@ -144,6 +144,24 @@ impl PlotActions {
         }
     }
 
+    /// `ArmyInfo::ReadFromSave` (0x006FD0B0): one action as its saved struct gives it. The state (0x41CD, 0 where absent) and
+    /// the count (0x41CE, 0 where absent) are stored as they are (0x006FD0F0, 0x006FD10C), none of [`Self::set_state`]'s work
+    /// done: no Updated flag from the state, no slot of the shown list touched. The Updated flag is set to the saved byte
+    /// only where the struct has the field (0x41CF, HasField at 0x006FD10E, the setter at 0x006FD144); `None` leaves it.
+    pub fn read_from_save(&mut self, id: i32, state: i32, count: i32, updated: Option<bool>) {
+        self.states.insert(id, state);
+        self.counts.insert(id, count);
+        match updated {
+            Some(true) => {
+                self.updated.insert(id);
+            }
+            Some(false) => {
+                self.updated.remove(&id);
+            }
+            None => {}
+        }
+    }
+
     /// SetPlotActionState (ForScript_SetPlotActionState 0x006FD150): the state is stored; from 0 or 2 to 1 the action is
     /// flagged Updated; to 0 it leaves its slot (the slot empties, the rest do not close up); from 0 to anything else it
     /// takes the first empty slot, whatever its set (no test of the set is read there), where the list has any.
@@ -292,5 +310,70 @@ mod tests {
         assert!((w.plot_actions.cooldowns[&1].percent - 0.6).abs() < 1e-6);
         Functions::new(&mut w).update_army_cooldowns(2.0);
         assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
+    }
+
+    /// An action shown in slot 0 with state 1, count 2 and flagged Updated: what a load reads over.
+    fn shown_action() -> PlotActions {
+        let mut a = actions();
+        a.set_set(1);
+        a.set_state(1, 1);
+        a.set_plot_action_count(1, 2);
+        a
+    }
+
+    /// `ArmyInfo::ReadFromSave` (0x006FD0B0) with no struct reads nothing (0x006FD0B8 `JZ 0x006fd146`): an action the save has
+    /// no struct for keeps its state, count and Updated flag while another is read.
+    #[test]
+    fn read_from_save_0x006fd0b0_an_action_without_a_struct_is_left() {
+        let mut a = shown_action();
+        a.read_from_save(2, 3, 4, Some(false));
+        assert_eq!((a.get_plot_action_state(1), a.get_plot_action_count(1)), (1, 2));
+        assert!(a.updated.contains(&1));
+    }
+
+    /// 0x006FD0F0: the saved state is stored as it is, 0 included.
+    #[test]
+    fn read_from_save_0x006fd0b0_stores_the_saved_state() {
+        let mut a = shown_action();
+        a.read_from_save(1, 2, 2, None);
+        assert_eq!(a.get_plot_action_state(1), 2);
+        a.read_from_save(1, 0, 2, None);
+        assert_eq!(a.get_plot_action_state(1), 0);
+    }
+
+    /// 0x006FD0F0 stores the state with none of SetPlotActionState's work (0x006FD150): a state 1 read over 0 flags nothing
+    /// Updated, and 0 read over a shown action leaves its slot as it was.
+    #[test]
+    fn read_from_save_0x006fd0b0_does_none_of_set_plot_action_states_work() {
+        let mut a = actions();
+        a.set_set(1);
+        a.read_from_save(1, 1, 0, None);
+        assert!(!a.updated.contains(&1), "no Updated from the state");
+        assert_eq!(a.shown, [0; PLOT_ACTION_SLOTS], "no slot taken");
+        let mut b = shown_action();
+        b.read_from_save(1, 0, 2, None);
+        assert_eq!(b.shown[0], 1, "the slot is not emptied");
+    }
+
+    /// 0x006FD10C: the saved count is stored as it is.
+    #[test]
+    fn read_from_save_0x006fd0b0_stores_the_saved_count() {
+        let mut a = shown_action();
+        a.read_from_save(1, 1, 7, None);
+        assert_eq!(a.get_plot_action_count(1), 7);
+        a.read_from_save(1, 1, 0, None);
+        assert_eq!(a.get_plot_action_count(1), 0);
+    }
+
+    /// 0x006FD10E to 0x006FD144: a saved Updated byte sets the flag to it, 0 clearing it; with no field the flag stays.
+    #[test]
+    fn read_from_save_0x006fd0b0_updated_is_set_only_where_saved() {
+        let mut a = shown_action();
+        a.read_from_save(1, 1, 2, None);
+        assert!(a.updated.contains(&1), "no field: the flag stays");
+        a.read_from_save(1, 1, 2, Some(false));
+        assert!(!a.updated.contains(&1), "a saved 0 clears it");
+        a.read_from_save(1, 1, 2, Some(true));
+        assert!(a.updated.contains(&1), "a saved non-zero sets it");
     }
 }
