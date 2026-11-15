@@ -175,6 +175,13 @@ const MOVER_MARGIN: f64 = 0.01;
 /// ([`Contact`]) lets a met creature through. Answers the first blocker's id, as the exe's out argument has it. The list is
 /// the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
 /// [`Functions::safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
+///
+/// Left: the exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
+/// move update wrote before its last RequestPath (0x007A92BB-0x007A92DA) and `MovementPath::Reset` zeroes (0x00A628CB).
+/// Paragon keeps no such field: [`crate::move_update::request_path`] reads the target from the current command, which
+/// for this test's callers (a jump, the script SetPosition, party follow) is not what the path last walked to. The push
+/// aside filter (0x0073DA90) and the id written for a clear segment (0x0073DDA2) are off in the only caller,
+/// IsLocationSafe (0x0073DE70), which pushes 0 for both (0x0073DF19-0x0073DF21).
 pub fn segment_clear_of_creatures(
     from: Vec2,
     to: Vec2,
@@ -200,9 +207,12 @@ pub fn segment_clear_of_creatures(
 /// comes within `reach` of `centre`.
 ///
 /// - A centre farther from `from` than `reach` plus the segment's length is not met (0x0073DB17-0x0073DB37).
-/// - A vertical segment (the ends' x equal, 0x0073DB3D): below its lower end the distance to that end, above its upper
-///   end (or level with it) the distance to that end, and between them the x within `reach` of the segment's
-///   (0x0073DC46-0x0073DC6E); each bound included.
+/// - A vertical segment (the ends' x equal, 0x0073DB3D): level with its lower end or below it the distance to that end,
+///   level with its upper end or above it the distance to that end, and between them the x within `reach` of the
+///   segment's (0x0073DC46-0x0073DC6E); each bound included.
+///
+/// The first test is implied by the others (a point within `reach` of the segment is within `reach` plus its length of
+/// its start); it is kept in the exe's order.
 /// - Any other: the line's distance from the centre, strictly under `reach` (0x0073DCF4), and the chord the circle cuts
 ///   from the line overlapping the segment's x range (0x0073DD57-0x0073DDCD). A line only touching the circle is not met.
 fn segment_meets_disc(from: Vec2, to: Vec2, centre: Vec2, reach: f32) -> bool {
@@ -1022,6 +1032,10 @@ mod tests {
         assert!(!clear_of(ORIGIN, level, at(1, -0.5, 0.0)));
         assert!(clear_of(ORIGIN, level, at(1, -0.7, 0.0)));
         assert!(!clear_of(level, ORIGIN, at(1, 4.5, 0.0)));
+        // A diagonal: 0.3 sqrt 2 past its end is met, 0.6 sqrt 2 past it is not.
+        let diagonal = Vec2::new(4.0, 4.0);
+        assert!(!clear_of(ORIGIN, diagonal, at(1, 4.3, 4.3)));
+        assert!(clear_of(ORIGIN, diagonal, at(1, 4.6, 4.6)));
     }
 
     /// 0x0073D780: a creature farther than its reach from the segment leaves it clear.
