@@ -7520,12 +7520,6 @@ mod script_command_tests {
     use crate::vm::events::EventData;
     use crate::vm::value::Engine;
     use crate::world::EngineData;
-    // The event commands' tests (Event 0x006580D0 to SetEventCreator 0x00658310).
-    use crate::ObjectType;
-    use crate::Value::Object as O;
-    use crate::script_commands::{
-        EVENT as EVENT_COMMAND, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TARGET, GET_EVENT_TYPE,
-    };
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
     struct Ini;
@@ -8643,7 +8637,8 @@ mod script_command_tests {
     /// creator the script's object, pushed as an engine structure.
     mod event_0x006580d0 {
         use super::*;
-        use crate::script_commands::SET_EVENT_INTEGER;
+        use crate::Value::Object as O;
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, GET_EVENT_TARGET, SET_EVENT_INTEGER};
         use crate::test_support::call;
 
         /// The event a pushed handle stands for.
@@ -8749,7 +8744,8 @@ mod script_command_tests {
     /// FALSE for one of type 0 and for the null event.
     mod is_event_valid_0x006581b0 {
         use super::*;
-        use crate::script_commands::{IS_EVENT_VALID, SET_EVENT_INTEGER};
+        use crate::Value::Object as O;
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, IS_EVENT_VALID, SET_EVENT_INTEGER};
         use crate::test_support::call;
 
         fn valid(w: &mut World, event: Value) -> Vec<Value> {
@@ -8822,7 +8818,9 @@ mod script_command_tests {
     /// (+0x2A8; an area's +0x3C4, the module's +0x390), else the null pointer pushed as it is.
     mod get_current_event_0x00658210 {
         use super::*;
-        use crate::script_commands::SET_EVENT_INTEGER;
+        use crate::ObjectType;
+        use crate::Value::Object as O;
+        use crate::script_commands::{GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_EVENT_INTEGER};
         use crate::test_support::call;
 
         fn current(w: &mut World, caller: u32) -> Value {
@@ -8930,7 +8928,9 @@ mod script_command_tests {
     /// null event.
     mod get_event_creator_0x006582a0 {
         use super::*;
-        use crate::script_commands::SET_EVENT_CREATOR;
+        use crate::ObjectType;
+        use crate::Value::Object as O;
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, SET_EVENT_CREATOR};
         use crate::test_support::call;
 
         /// The creator field (+0x24, 0x006582D5): Event() made by the hero answers the hero.
@@ -8990,7 +8990,8 @@ mod script_command_tests {
     /// object on a copy, pushed back; the null event pushed back null, unwritten.
     mod set_event_creator_0x00658310 {
         use super::*;
-        use crate::script_commands::{SET_EVENT_CREATOR, SET_EVENT_INTEGER};
+        use crate::Value::Object as O;
+        use crate::script_commands::{EVENT as EVENT_COMMAND, GET_EVENT_CREATOR, SET_EVENT_CREATOR, SET_EVENT_INTEGER};
         use crate::test_support::call;
 
         fn held(w: &World, v: &Value) -> EventData {
