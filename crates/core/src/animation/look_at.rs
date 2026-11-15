@@ -1723,6 +1723,31 @@ mod tests {
         assert!((forward - expected).length() < 1e-6, "{forward:?}");
     }
 
+    /// `CCCreature::GetLookAt` (0x0069E9D0) makes the look-at only while +0x768 is null (the JNZ at 0x0069E9FB) and returns
+    /// the one held after (0x0069EA2C): what a caller set on it is still there for the next, not put back to the starting state.
+    #[test]
+    fn get_look_at_0x0069e9d0_keeps_the_look_at_it_made() {
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.set_neutral_offset(30.0, 0.0);
+        aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
+        let rotation = aim.recompute_target_rotation();
+        // The next use finds the same look-at: its mode, target and aim kept, nothing to rebuild.
+        assert_ne!(aim, Aim::default());
+        assert_eq!(aim.mode, Mode::Automatic);
+        assert!(aim.is_aimed());
+        assert!(!aim.is_dirty());
+        assert_eq!(aim.recompute_target_rotation(), rotation);
+        // With the target gone, the neutral it was given is still the one aimed at.
+        aim.set_target_position(None);
+        assert_eq!(
+            aim.recompute_target_rotation(),
+            Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0)
+        );
+    }
+
     /// `SetLookAtEnabled` (0x0069EA50): the byte ends as given on every path (0x0069EA7C, 0x0069EA8B), whatever it was.
     #[test]
     fn set_look_at_enabled_0x0069ea50_stores_the_value_given() {
