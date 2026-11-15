@@ -8119,3 +8119,115 @@ fn command_fly_0x0066f5c0_makes_a_new_command_each_call() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// CommandUseObject run for `c` with the cells `cells` (the top first): the script's result and the stack
+/// `ScriptCommand::COMMANDUSEOBJECT` (0x0066F770) leaves.
+fn use_object_run(w: &mut World, c: u32, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: crate::vm::commands::COMMAND_USE_OBJECT,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// The command CommandUseObject(target, action) (0x0066F770) pushes.
+fn use_object(w: &mut World, c: u32, target: u32, action: i32) -> CommandData {
+    let (result, mut stack) = use_object_run(w, c, &[O(target), I(action)]);
+    result.unwrap();
+    command(w, &stack.remove(0))
+}
+
+/// CommandUseObject (0x0066F770): the object (0x0066F7A3), then the int (0x0066F7D1); either missing ends the handler
+/// with -0x27F (0x0066F7AC) and pushes nothing: the script fails.
+#[test]
+fn command_use_object_0x0066f770_fails_the_script_on_a_short_stack() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(use_object_run(&mut w, c, &[]).0.is_err());
+    assert!(use_object_run(&mut w, c, &[O(c)]).0.is_err());
+    let (result, stack) = use_object_run(&mut w, c, &[O(c), I(3)]);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 1, "{stack:?}");
+}
+
+/// CommandUseObject (0x0066F770): the type is 0x1F, UseObject (`Command::SetType(0x1f)` at 0x0066F84D).
+#[test]
+fn command_use_object_0x0066f770_makes_a_use_object_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(USE_OBJECT, 0x1F);
+    assert_eq!(use_object(&mut w, c, c, 0).kind, USE_OBJECT);
+}
+
+/// CommandUseObject (0x0066F770): object 0 is the id as popped (`SetObject(0, ..)` at 0x0066F836), looked up nowhere,
+/// so an id of no object, OBJECT_INVALID too, is stored; GetCommandObject (0x0066EF20) reads it back.
+#[test]
+fn command_use_object_0x0066f770_stores_the_target_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Placeable, "t", "t", w.module(), Vec3::ZERO);
+    for target in [t, 0xdead, OBJECT_INVALID] {
+        let (_, mut stack) = use_object_run(&mut w, c, &[O(target), I(0)]);
+        let v = stack.remove(0);
+        assert_eq!(command(&w, &v).objects, [target], "{target}");
+        let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        assert_eq!(read, [O(target)], "{target}");
+    }
+}
+
+/// CommandUseObject (0x0066F770): int 0 is the action as popped (`SetInteger(0, ..)` at 0x0066F844), unchanged;
+/// GetCommandInt (0x0066EC70) reads it back.
+#[test]
+fn command_use_object_0x0066f770_keeps_the_action_as_int_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for action in [0, 1, 7, -1, i32::MAX] {
+        let (_, mut stack) = use_object_run(&mut w, c, &[O(c), I(action)]);
+        let v = stack.remove(0);
+        assert_eq!(command(&w, &v).ints, [action], "{action}");
+        let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v, I(0)]);
+        assert_eq!(read, [I(action)], "{action}");
+    }
+}
+
+/// CommandUseObject (0x0066F770): the handler sets object 0 and int 0 alone (0x0066F836, 0x0066F844): no floats,
+/// flags, strings or vectors, and not static.
+#[test]
+fn command_use_object_0x0066f770_carries_nothing_but_its_object_and_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let got = use_object(&mut w, c, c, 2);
+    let saved = got.to_saved().data;
+    assert_eq!((saved.ints, saved.objects.clone()), (vec![2], vec![c]));
+    assert!(saved.floats.is_empty() && saved.flags.is_empty(), "{:?}", got);
+    assert!(saved.strings.is_empty() && saved.vectors.is_empty(), "{:?}", got);
+    assert!(got.location.is_none() && got.locations.is_empty());
+    assert!(!got.is_static && !got.player_issued);
+}
+
+/// CommandUseObject (0x0066F770): each call a new command (`CommandPool::New` at 0x0066F7F3) with its own sequence
+/// number, pushed as a command (`StackPushEngineStructure(2, ..)` at 0x0066F85E) and queued on nothing.
+#[test]
+fn command_use_object_0x0066f770_makes_a_new_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let (_, stack) = use_object_run(&mut w, c, &[O(c), I(1)]);
+    assert!(
+        matches!(stack[..], [Value::Engine(Engine { kind: COMMAND, .. })]),
+        "{stack:?}"
+    );
+    let a = command(&w, &stack[0]);
+    let b = use_object(&mut w, c, c, 2);
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    assert_eq!((a.ints, b.ints), (vec![1], vec![2]));
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
