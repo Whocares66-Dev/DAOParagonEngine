@@ -1395,6 +1395,129 @@ mod tests {
         assert_eq!(find("|PlayHit", "Left", 0), -1);
     }
 
+    /// A location cell in `world` at `area` and `position`, as StackPopEngineStructure of type 1 pops it.
+    fn location_cell(world: &mut World, area: u32, position: crate::math::Vec3) -> Value {
+        let l = crate::commands::Location {
+            area,
+            position,
+            ..Default::default()
+        };
+        Value::Engine(crate::vm::value::Engine {
+            kind: crate::commands::LOCATION,
+            id: world.keep(crate::world::EngineData::Location(l)),
+        })
+    }
+
+    /// GetDistanceBetweenLocations 0x00655B70 of two locations (the first popped on top) under a marker int: the
+    /// whole stack after it.
+    fn distance_stack(a: (u32, Vec3), b: (u32, Vec3)) -> Vec<Value> {
+        let mut world = World::default();
+        let (first, second) = (location_cell(&mut world, a.0, a.1), location_cell(&mut world, b.0, b.1));
+        let ops = vec![
+            Op::Const(Value::Int(9)),
+            Op::Const(second),
+            Op::Const(first),
+            Op::Action {
+                command: GET_DISTANCE_BETWEEN_LOCATIONS,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    fn distance(a: (u32, Vec3), b: (u32, Vec3)) -> f32 {
+        match distance_stack(a, b)[..] {
+            [Value::Int(9), Value::Float(f)] => f,
+            ref other => panic!("{other:?}"),
+        }
+    }
+
+    /// The same area id at +0x20 of both (0x00655BC7): the 3D distance between the positions.
+    #[test]
+    fn get_distance_between_locations_0x00655b70_in_one_area_is_the_3d_distance() {
+        assert_eq!(
+            distance((5, Vec3::new(1.0, 2.0, 3.0)), (5, Vec3::new(4.0, 6.0, 15.0))),
+            13.0
+        );
+        assert_eq!(
+            distance((5, Vec3::new(1.0, 2.0, 3.0)), (5, Vec3::new(1.0, 2.0, 3.0))),
+            0.0
+        );
+        assert_eq!(
+            distance((0, Vec3::new(0.0, 0.0, 0.0)), (0, Vec3::new(0.0, 0.0, -2.0))),
+            2.0
+        );
+    }
+
+    /// Different areas answer -1.0 (the float at 0x00AE2E00), even for the same position.
+    #[test]
+    fn get_distance_between_locations_0x00655b70_across_areas_is_minus_one() {
+        assert_eq!(
+            distance((5, Vec3::new(1.0, 2.0, 3.0)), (6, Vec3::new(1.0, 2.0, 3.0))),
+            -1.0
+        );
+        assert_eq!(
+            distance((5, Vec3::new(1.0, 2.0, 3.0)), (6, Vec3::new(4.0, 6.0, 15.0))),
+            -1.0
+        );
+    }
+
+    /// The difference is a float (`SUBPS` 0x00655BFE), the squares are summed unrounded and stored once as a float
+    /// (0x00655C22), and the square root is rounded to a float (0x00655C2F).
+    #[test]
+    fn get_distance_between_locations_0x00655b70_rounds_the_sum_once_then_the_root() {
+        for (a, b) in [
+            (Vec3::new(0.1, 0.2, 0.3), Vec3::new(1.7, -2.9, 3.3)),
+            (Vec3::new(1234.567, -89.01, 2.5), Vec3::new(-0.333, 4567.89, 10.125)),
+            (Vec3::new(16_777_215.0, 3.0, 0.0), Vec3::new(0.0, 0.0, 7.0)),
+        ] {
+            let d = [b.x - a.x, b.y - a.y, b.z - a.z].map(f64::from);
+            let sum = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) as f32;
+            assert_eq!(distance((1, a), (1, b)), f64::from(sum).sqrt() as f32, "{a:?} {b:?}");
+        }
+    }
+
+    /// Two locations are popped and one float pushed; which is popped first does not change it.
+    #[test]
+    fn get_distance_between_locations_0x00655b70_pushes_one_float_either_way_round() {
+        let (a, b) = ((3, Vec3::new(0.5, -1.25, 8.0)), (3, Vec3::new(-7.0, 2.0, 0.125)));
+        assert_eq!(distance_stack(a, b).len(), 2);
+        assert_eq!(distance(a, b), distance(b, a));
+    }
+
+    /// A cell that is not a location, first or second, fails StackPopEngineStructure (0x00655B8E, 0x00655BB0): the
+    /// command fails and pushes no float.
+    #[test]
+    fn get_distance_between_locations_0x00655b70_without_two_locations_fails_and_pushes_nothing() {
+        for which in 0..3 {
+            let mut world = World::default();
+            let l = location_cell(&mut world, 1, Vec3::new(1.0, 2.0, 3.0));
+            let cells = match which {
+                0 => vec![Op::Const(l), Op::Const(Value::Int(4))],
+                1 => vec![Op::Const(Value::Int(4)), Op::Const(l)],
+                _ => vec![Op::Const(l)],
+            };
+            let mut ops = cells;
+            ops.push(Op::Action {
+                command: GET_DISTANCE_BETWEEN_LOCATIONS,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(
+                !machine.stack().iter().any(|v| matches!(v, Value::Float(_))),
+                "{:?}",
+                machine.stack()
+            );
+        }
+    }
+
     /// FindSubString 0x00650550 under a marker int: the whole stack after it.
     fn find_stack(s_: &str, sub: &str, start: i32) -> Vec<Value> {
         run(vec![
