@@ -254,18 +254,29 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
         };
     }
     let magnitude = f64::from(f.abs());
-    // The doubles either side of a value that is exactly halfway between two numbers of six places round apart; elsewhere
-    // they round alike (the float is far from any halfway point that it is not). At a tie the one above is the answer: away
-    // from zero, where Rust rounds the tie itself to even.
-    let fixed = |x: f64| format!("{x:.6}");
-    let below = f64::from_bits(magnitude.to_bits().saturating_sub(1));
-    let above = f64::from_bits(magnitude.to_bits() + 1);
-    let shown = if fixed(below) == fixed(above) {
-        fixed(magnitude)
+    // Rust's `{:.6}` is the exact expansion rounded, so only an exact tie can come out apart from the CRT's. At a tie the
+    // double just above is shown instead: away from zero, where Rust rounds the tie itself to even.
+    let shown = if is_tie_at_six_places(f) {
+        f64::from_bits(magnitude.to_bits() + 1)
     } else {
-        fixed(above)
+        magnitude
     };
-    format!("{sign}{shown}")
+    format!("{sign}{shown:.6}")
+}
+
+/// Whether a float lies exactly halfway between two numbers of six decimal places. Its magnitude is `m * 2^e` with `m`
+/// odd; 10^6 times it is an integer and a half when `2 * 10^6 * m * 2^e` (that is `5^6 * m * 2^(e + 7)`) is an odd
+/// integer, which is when `e` is exactly -7.
+fn is_tie_at_six_places(f: f32) -> bool {
+    let bits = f.abs().to_bits();
+    let (biased, fraction) = (bits >> 23, bits & 0x7F_FFFF);
+    // A subnormal's exponent is the least normal's, -126, less the 23 bits of its fraction; a normal's has the hidden bit.
+    let (m, e) = if biased == 0 {
+        (fraction, -149)
+    } else {
+        (fraction | 0x80_0000, biased as i32 - 150)
+    };
+    m != 0 && e + m.trailing_zeros() as i32 == -7
 }
 
 /// The type byte of a string array.
@@ -810,11 +821,7 @@ mod tests {
             let mut machine = Machine::default();
             assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
             assert!(machine.stack().len() <= 1, "{:?}", machine.stack());
-            assert!(
-                !machine.stack().iter().any(|v| *v == Value::Float(0.0)),
-                "{:?}",
-                machine.stack()
-            );
+            assert!(!machine.stack().contains(&Value::Float(0.0)), "{:?}", machine.stack());
         }
     }
 
