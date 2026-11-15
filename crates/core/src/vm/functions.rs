@@ -7474,7 +7474,11 @@ mod tests {
                 crate::Value::Array(0x59, vec![crate::Value::Engine(crate::Engine { kind: 0x19, id: 1 }); 2]),
             ];
             for a in cases {
-                assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[a.clone()]), [I(2)], "{a:?}");
+                assert_eq!(
+                    call(&mut w, hero, GET_ARRAY_SIZE, std::slice::from_ref(&a)),
+                    [I(2)],
+                    "{a:?}"
+                );
             }
         }
 

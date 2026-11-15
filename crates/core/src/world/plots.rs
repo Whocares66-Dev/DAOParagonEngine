@@ -2460,8 +2460,8 @@ mod tests {
     }
 
     /// 0x00660200: with no client party (`CClientExoApp::GetParty` 0x005D57C0 and `CCCreature::GetParty` 0x006A2CC0 both
-    /// answering 0, the `JZ`s at 0x00660300 and 0x0066030B) FALSE is pushed and the plot is not read: a stored flag the file
-    /// sets answers 0, and no script runs.
+    /// answering 0, the `JZ`s at 0x00660300 and 0x0066030B) the jumps pass over the plot manager's flag call (0x00660337) and
+    /// push ESI, zeroed at 0x00660233: FALSE, so a stored flag the file sets answers 0, and no script runs.
     #[test]
     fn get_party_plot_flag_0x00660200_answers_false_with_no_party() {
         let (mut world, mut scripts) = setup();
