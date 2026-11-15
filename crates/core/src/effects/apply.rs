@@ -99,8 +99,8 @@ pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
 }
 
 /// Whether an effect taken off its holder had a picture made (its visual handle +0x74 not -1, [`visual_started`], for a valid
-/// or invalid one): `EffectsManager::RemoveEffect` (0x007A08E0) then stops it (0x007A0150 for types 2 and 4, the holder's
-/// release of the handle for the others).
+/// or invalid one): `EffectsManager::RemoveEffect` (0x007A08E0) then stops it (0x007A0150 from the remove handler of types 2, 4, 5
+/// and 8, [`VISUAL_REMOVE_HANDLER_TYPES`], and from `RaiseRemoveEffect` 0x007A0840 for the death and the types with no handler).
 pub(crate) fn had_picture(e: &EffectData) -> bool {
     visual_started(e)
 }
@@ -725,8 +725,8 @@ impl Functions<'_> {
             }
         }
         // RemoveEffect (0x007A08E0, at 0x007A0950-0x007A096C): a type with a handler in the manager's table (1, 2, 4 to 11) is
-        // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4 and 8 stop the visual,
-        // 0x007A0150; 5 asks its area of effect to end, below; 9 to 11 recompute the movement rate or the alpha without
+        // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4, 5 and 8 stop the visual,
+        // 0x007A0150; 5 also asks its area of effect to end, below; 9 to 11 recompute the movement rate or the alpha without
         // the effect, 0x007A0690, 0x0079FA30, whose holder slots are the host's here). The death effect's handler
         // (0x007A1410) raises REMOVE_EFFECT itself, first. Any other type, type 3 included, has the event raised
         // (RaiseRemoveEffect 0x007A0840, at 0x007A0975).

@@ -3689,6 +3689,26 @@ fn init_handler_tables_0x007a1820_shake_movement_and_alpha_stop_no_visual() {
     }
 }
 
+/// Type 7's entries are the death's own handlers (`ApplyDeathEffectHandler` 0x007A12E0 stored at 0x007A18BC,
+/// `RemoveDeathEffectHandler` 0x007A1410 at 0x007A18C6), the one handled type whose events are raised: its apply raises
+/// APPLY_EFFECT and its removal REMOVE_EFFECT, from the handler.
+#[test]
+fn init_handler_tables_0x007a1820_the_deaths_handlers_raise_both_events() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let log = hold_logged(&mut world, c, held(TYPE_DEATH, DURATION_PERMANENT, 0, c, 1), None);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "{log:?}");
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world
+        .get_mut(c)
+        .unwrap()
+        .effects
+        .push(held(TYPE_DEATH, DURATION_DEATH, 0, c, 1));
+    let log = remove_logged(&mut world, c, 1);
+    assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "{log:?}");
+}
+
 /// Types 9 and 11 share `ApplyMovementRate` (0x007A0610, stored at 0x007A18E7 and 0x007A18F7) and `RemoveMovementRate`
 /// (0x007A0690, at 0x007A18F2 and 0x007A18FD): the rate is the product of the engine floats 1 over both types, and the removal
 /// of either recomputes it without that one.
