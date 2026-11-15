@@ -4998,6 +4998,92 @@ mod tests {
         assert!(!s.playing && !s.active);
     }
 
+    // 0x007C20F3: with no event instance (+0x440 null) the play jumps to the return: the playing flag is not written,
+    // whether it was clear or set, and there is no event to start.
+    #[test]
+    fn play_sound_object_0x007c20f0_without_an_instance_does_nothing() {
+        for playing in [false, true] {
+            let mut s = SoundObjectState {
+                active: true,
+                playing,
+                in_world: true,
+                has_instance: false,
+            };
+            let before = s;
+            assert!(!s.play_sound_object(), "nothing to start");
+            assert_eq!(s, before);
+        }
+    }
+
+    // 0x007C2104 and 0x007C213E: with an instance the playing flag is set and the event started, with no test of the flag
+    // first, so a second play starts the event again.
+    #[test]
+    fn play_sound_object_0x007c20f0_with_an_instance_sets_playing_and_starts_every_time() {
+        let mut s = SoundObjectState {
+            has_instance: true,
+            in_world: true,
+            ..SoundObjectState::default()
+        };
+        assert!(s.play_sound_object());
+        assert!(s.playing);
+        assert!(s.play_sound_object(), "already playing: started again");
+        assert!(s.playing);
+    }
+
+    // 0x007C20F0 writes +0x4A1 alone, never Active (+0x4A0): an inactive object stays inactive, an active one active.
+    #[test]
+    fn play_sound_object_0x007c20f0_never_writes_active() {
+        for active in [false, true] {
+            let mut s = SoundObjectState {
+                active,
+                playing: false,
+                in_world: true,
+                has_instance: true,
+            };
+            assert!(s.play_sound_object());
+            assert!(s.playing);
+            assert_eq!(s.active, active);
+        }
+    }
+
+    fn square_at(x: f32, y: f32, half: f32) -> Vec<Vec2> {
+        vec![
+            Vec2::new(x - half, y - half),
+            Vec2::new(x + half, y - half),
+            Vec2::new(x + half, y + half),
+            Vec2::new(x - half, y + half),
+        ]
+    }
+
+    // 0x007C2122 then 0x007C212E: the instance takes the preset GetReverbPresetAtPoint (0x0067DCB0) gives for the object's
+    // own place (+0x120): a reverb region's where one holds it, else the area's own.
+    #[test]
+    fn play_sound_object_0x007c20f0_takes_the_preset_of_the_objects_place() {
+        let cave = square_at(0.0, 0.0, 5.0);
+        let triggers = || [(TRIGGER_AUDIO_REVERB, cave.as_slice(), "cave")];
+        assert_eq!(reverb_preset_at_point("area", triggers(), Vec2::new(1.0, 1.0)), "cave");
+        assert_eq!(reverb_preset_at_point("area", triggers(), Vec2::new(20.0, 0.0)), "area");
+    }
+
+    // The preset is looked up at each object's own place and written to its own instance (+0x460, +0x440): two objects of
+    // one area in different regions play under different presets, and one outside both under the area's.
+    #[test]
+    fn play_sound_object_0x007c20f0_each_object_takes_its_own_places_preset() {
+        let (hall, closet) = (square_at(0.0, 0.0, 5.0), square_at(30.0, 0.0, 2.0));
+        let triggers = || {
+            [
+                (TRIGGER_AUDIO_REVERB, hall.as_slice(), "hall"),
+                (TRIGGER_AUDIO_VOLUME, closet.as_slice(), "closet"),
+            ]
+        };
+        let places = [Vec2::new(0.0, 0.0), Vec2::new(30.0, 0.0), Vec2::new(-30.0, 0.0)];
+        let presets: Vec<&str> = places
+            .iter()
+            .map(|&p| reverb_preset_at_point("area", triggers(), p))
+            .collect();
+        assert_eq!(presets, ["hall", "closet", "area"]);
+    }
+
     // `ForScript_StopSoundObject` (0x007C1FF0) tests the instance (+0x440, 0x007C1FFA) before it clears +0x4A1: without one
     // the playing flag stays and there is no event to stop; Active is never written.
     #[test]
