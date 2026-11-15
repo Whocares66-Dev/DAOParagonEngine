@@ -7592,6 +7592,37 @@ mod sight_tests {
         assert!(line_of_sight_passes(true, Some((7, true)), 7), "the door ignored");
     }
 
+    /// `CCArea::LineOfSight` (0x0067C3F0): a hit whose group bits lack 4 (0x0067C4B2 falls to the block at 0x0067C4D8) blocks
+    /// whatever it is, the placeable lookup and the ignored object never asked.
+    #[test]
+    fn line_of_sight_0x0067c3f0_a_shape_without_bit_4_blocks() {
+        assert!(!line_of_sight_passes(false, None, OBJECT_INVALID));
+        assert!(
+            !line_of_sight_passes(false, Some((7, false)), OBJECT_INVALID),
+            "a see-through owner"
+        );
+        assert!(!line_of_sight_passes(false, Some((7, false)), 7), "the owner ignored");
+        assert!(!line_of_sight_passes(false, Some((7, true)), 7));
+    }
+
+    /// `CCArea::LineOfSight` (0x0067C3F0): a placeable's hit whose id is the one ignored (the compare at 0x0067C4B8) lets the
+    /// sight through even where that placeable blocks sight; another id does not.
+    #[test]
+    fn line_of_sight_0x0067c3f0_the_ignored_placeable_lets_sight_through() {
+        assert!(line_of_sight_passes(true, Some((7, true)), 7));
+        assert!(line_of_sight_passes(true, Some((7, false)), 7));
+        assert!(!line_of_sight_passes(true, Some((7, true)), 8));
+        assert!(!line_of_sight_passes(true, Some((7, true)), OBJECT_INVALID));
+    }
+
+    /// `CCArea::LineOfSight` (0x0067C3F0): a placeable's hit with no placeable found for its id (`GetPlaceableById` null,
+    /// the `JZ` at 0x0067C4CB to the block) blocks, whatever object is ignored.
+    #[test]
+    fn line_of_sight_0x0067c3f0_a_placeable_shape_with_no_placeable_blocks() {
+        assert!(!line_of_sight_passes(true, None, OBJECT_INVALID));
+        assert!(!line_of_sight_passes(true, None, 7));
+    }
+
     /// `Combat::LineOfSightToPoint` (0x0067C700): a creature in no area (slot 0xA0 null, 0x0067C713), or gone, casts no ray
     /// and does not see the point.
     #[test]
