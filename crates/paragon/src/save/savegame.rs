@@ -201,6 +201,18 @@ fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::KeptArrays>> {
     (kept != paragon_core::KeptArrays::default()).then(|| Box::new(kept))
 }
 
+/// An effect as a save holds it, `CGameEffect::ReadFromSave` (0x00A656F0), its GFF4 branch (the block reference's first
+/// word not 0, 0x00A65705; the other branch reads a GFF3 struct by label, which no save DAOLib hands over is): id 0x40E5
+/// (+0x20), type 0x40E6 (+0x24), duration type 0x40E7 (+0x28), duration 0x40E8 (+0x2C), time index 0x40EA (+0x30),
+/// animation 0x40EB (+0x34), priority 0x40EC (+0x38), creator 0x40ED (+0x40, `SetCreator` 0x00A65250 only stores it),
+/// ability 0x40EE (+0x44), flags 0x40F3 (+0x3C), the script data 0x4100 (the effect's own `CDataArrays`, 0x00A659A4) and
+/// the engine data 0x40F0 (the second at +0x54, 0x00A658E6). The effect is only filled, not applied.
+///
+/// Left: 0x40F1 into +0x78 (0x00A65821-0x00A6584C) is not read. +0x78 is the id of the area of effect the effect made:
+/// `ApplyAreaOfEffect` (0x007A0230) writes it at 0x007A04A6 right after storing the same id as the script data's object
+/// 0 (0x007A049A), and `RemoveAreaOfEffect` (0x007A0520) puts both back to -1 (0x007A0588, 0x007A058F). Paragon keeps
+/// no second copy of it: `apply_area_of_effect` (core combat/aoe.rs) reads object 0 where the exe reads +0x78, and
+/// object 0 comes back here with the script data.
 fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
     let vectors = |v: &[[f32; 3]]| {
         v.iter()
@@ -3239,5 +3251,128 @@ mod tests {
                 "{plot} filed"
             );
         }
+    }
+
+    /// A saved effect with every field its own value, so that a field put in another's place shows.
+    fn saved_effect() -> SavedEffect {
+        SavedEffect {
+            id: 41,
+            kind: 1014,
+            duration_type: paragon_core::DURATION_TEMPORARY,
+            duration: 12.0,
+            time_index: 5.0,
+            animation: 148,
+            priority: 981,
+            creator: 77,
+            ability: 10_001,
+            flags: 0x30,
+            engine: daolib_sys::save::DataArrays {
+                ints: vec![1, 2, 3],
+                floats: vec![0.5],
+                bools: vec![1],
+                objects: vec![9],
+                strings: vec!["engine".into()],
+                vectors: vec![[1.0, 2.0, 3.0]],
+                quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+            },
+            data: daolib_sys::save::DataArrays {
+                ints: vec![7, 8],
+                floats: vec![1.5, 2.5],
+                bools: vec![0, 1],
+                objects: vec![21, 22],
+                strings: vec!["script".into()],
+                vectors: vec![[4.0, 5.0, 6.0], [0.25, 0.0, 0.0]],
+                quaternions: vec![[1.0, 0.0, 0.0, 0.0]],
+            },
+        }
+    }
+
+    /// `CGameEffect::ReadFromSave` (0x00A656F0): the id is the save's (0x40E5 into +0x20, 0x00A6574F), not one drawn
+    /// anew, and the type the save's (0x40E6 into +0x24, 0x00A6575C).
+    #[test]
+    fn read_from_save_the_id_and_type_are_the_saves() {
+        let e = effect_of(&saved_effect(), 100.0);
+        assert_eq!((e.id, e.kind), (41, 1014));
+        let again = effect_of(&saved_effect(), 100.0);
+        assert_eq!(again.id, 41, "a second read draws no new id");
+    }
+
+    /// The duration type (0x40E7 into +0x28, 0x00A65775) and the duration (0x40E8 into +0x2C, 0x00A657A0) are the save's:
+    /// +0x2C is stored as read, so the duration is not fitted to a visual again.
+    #[test]
+    fn read_from_save_the_duration_type_and_duration_are_the_saves() {
+        let e = effect_of(&saved_effect(), 100.0);
+        assert_eq!(e.duration_type, paragon_core::DURATION_TEMPORARY);
+        assert_eq!(e.duration, 12.0);
+        assert!(e.visual_fitted, "the saved duration is kept as it is");
+    }
+
+    /// The time index (0x40EA into +0x30, 0x00A657AA) is how far into its duration the effect is: 5 into 12 leaves 7
+    /// from the load; one that is not temporary has no end.
+    #[test]
+    fn read_from_save_the_time_index_is_how_far_into_the_duration_the_effect_is() {
+        assert_eq!(effect_of(&saved_effect(), 100.0).ends, Some(107.0));
+        let lasting = SavedEffect {
+            duration_type: paragon_core::DURATION_INNATE,
+            ..saved_effect()
+        };
+        assert_eq!(effect_of(&lasting, 100.0).ends, None);
+    }
+
+    /// The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the save's,
+    /// each in its own field.
+    #[test]
+    fn read_from_save_the_animation_and_priority_are_the_saves() {
+        let e = effect_of(&saved_effect(), 100.0);
+        assert_eq!((e.animation, e.priority), (148, 981));
+    }
+
+    /// The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into +0x44,
+    /// 0x00A65828) are the save's.
+    #[test]
+    fn read_from_save_the_creator_and_ability_are_the_saves() {
+        let e = effect_of(&saved_effect(), 100.0);
+        assert_eq!((e.creator, e.ability), (77, 10_001));
+    }
+
+    /// The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
+    #[test]
+    fn read_from_save_the_flags_are_the_saves() {
+        assert_eq!(effect_of(&saved_effect(), 100.0).flags, 0x30);
+    }
+
+    /// The script data comes from struct 0x4100 into the effect's own arrays (0x00A659A4) and the engine data from struct
+    /// 0x40F0 into the second arrays at +0x54 (0x00A658E6): the two are kept apart, each array as saved.
+    #[test]
+    fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
+        use paragon_core::math::Vec3;
+        let e = effect_of(&saved_effect(), 100.0);
+        assert_eq!(e.ints, [7, 8]);
+        assert_eq!(e.floats, [1.5, 2.5]);
+        assert_eq!(e.objects, [21, 22]);
+        assert_eq!(e.strings, ["script"]);
+        assert_eq!(
+            e.vectors,
+            [Vec3::from_array([4.0, 5.0, 6.0]), Vec3::from_array([0.25, 0.0, 0.0])]
+        );
+        assert_eq!(e.engine.ints, [1, 2, 3]);
+        assert_eq!(e.engine.floats, [0.5]);
+        assert_eq!(e.engine.objects, [9]);
+        assert_eq!(e.engine.vectors, [Vec3::from_array([1.0, 2.0, 3.0])]);
+        let kept = e.kept.expect("the arrays no command reads are kept");
+        assert_eq!(kept.bools, [0, 1]);
+        assert_eq!(kept.quaternions, [[1.0, 0.0, 0.0, 0.0]]);
+        assert_eq!(kept.engine_bools, [1]);
+        assert_eq!(kept.engine_strings, ["engine"]);
+        assert_eq!(kept.engine_quaternions, [[0.0, 0.0, 0.0, 1.0]]);
+    }
+
+    /// The read only fills the effect (the function calls field readers, `SetCreator` and `CDataArrays::ReadFromSave`
+    /// alone): it comes back valid, with no mark set and nothing stopped or skipped.
+    #[test]
+    fn read_from_save_the_effect_is_only_filled() {
+        let e = effect_of(&saved_effect(), 100.0);
+        assert!(!e.invalid && !e.top_skipped && !e.visual_stopped);
+        assert!(e.marks.is_empty());
     }
 }

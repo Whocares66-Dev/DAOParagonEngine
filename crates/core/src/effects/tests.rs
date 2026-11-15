@@ -5095,3 +5095,57 @@ fn on_anim_event_deathblow_damage_bleeds_on_an_appearance_with_no_row() {
     let (world, c, _) = deathblow_damage(9, "");
     assert_eq!(instant_rows(&world), [(c, DEATHBLOW_BLOOD_EFFECT)]);
 }
+
+/// `CGameEffect::ReadFromSave` (0x00A656F0) takes the time index as saved (0x40EA into +0x30, 0x00A657AA): how far into
+/// its duration the effect is, so a temporary one has the duration less that left from the load.
+#[test]
+fn read_from_save_a_temporary_effect_has_its_duration_less_its_time_index_left() {
+    assert_eq!(
+        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 4.0, 100.0),
+        Some(106.0)
+    );
+    assert_eq!(
+        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 0.0, 100.0),
+        Some(110.0)
+    );
+}
+
+/// A time index at or past the duration (+0x30 against +0x2C) leaves nothing: the effect is due at the load, never
+/// before it.
+#[test]
+fn read_from_save_a_temporary_effect_past_its_duration_is_due_at_the_load() {
+    assert_eq!(
+        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 10.0, 100.0),
+        Some(100.0)
+    );
+    assert_eq!(
+        EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 25.0, 100.0),
+        Some(100.0)
+    );
+}
+
+/// Only a temporary effect runs out: any other duration type read back (0x40E7 into +0x28) has no end, whatever its
+/// duration and time index.
+#[test]
+fn read_from_save_an_effect_not_temporary_has_no_end() {
+    for kind in [DURATION_INSTANT, DURATION_PERMANENT, DURATION_INNATE, DURATION_DEATH] {
+        assert_eq!(
+            EffectData::loaded_ends(kind, 10.0, 4.0, 100.0),
+            None,
+            "duration type {kind}"
+        );
+    }
+}
+
+/// The time index read back is the one the save was written with: an effect loaded and saved again at the same
+/// moment gives the same time index (`CGameEffect::WriteToSave` 0x00A65490 writes +0x30 as 0x40EA).
+#[test]
+fn read_from_save_the_time_index_read_is_the_one_written_back() {
+    let e = EffectData {
+        duration_type: DURATION_TEMPORARY,
+        duration: 10.0,
+        ends: EffectData::loaded_ends(DURATION_TEMPORARY, 10.0, 4.0, 100.0),
+        ..Default::default()
+    };
+    assert_eq!(e.saved_time_index(100.0), 4.0);
+}
