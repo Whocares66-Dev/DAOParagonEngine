@@ -3957,6 +3957,144 @@ fn a_cost_is_counted_again_when_the_material_or_a_rune_changes() {
     assert!(f.world.get(rune).is_none());
 }
 
+/// A longsword with two empty rune slots and a rune item beside it, neither held by anyone.
+fn sword_with_two_slots(w: &mut World) -> (u32, u32) {
+    let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, Vec3::ZERO);
+    let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, Vec3::ZERO);
+    for (id, base) in [(sword, 2), (rune, 102)] {
+        w.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate {
+            base_item: base,
+            ..ItemTemplate::default()
+        }));
+    }
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![OBJECT_INVALID; 2];
+    (sword, rune)
+}
+
+/// 0x00759B7C `CMP EBX,ECX / JNC`: a slot at or past the vector's end takes nothing; the rune stays where it was.
+#[test]
+fn attach_rune_0x00759b00_refuses_a_slot_past_the_end() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, party) = (w.hero(), w.party());
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.put_in(hero, rune);
+    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
+    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 7));
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+    assert!(f.world.backpack(party).contains(&rune));
+}
+
+/// 0x00759B84 `CMP [EAX+EBX*4],-1 / JNZ`: a filled slot keeps its rune, and the second rune stays in the backpack.
+#[test]
+fn attach_rune_0x00759b00_refuses_a_filled_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, party) = (w.hero(), w.party());
+    let (sword, first) = sword_with_two_slots(&mut w);
+    let second = w.add(ObjectType::Item, "rune2", "rune2", OBJECT_INVALID, Vec3::ZERO);
+    w.get_mut(second).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: 102,
+        ..ItemTemplate::default()
+    }));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, first, 0));
+    f.put_in(hero, second);
+    assert!(!crate::runes::attach_rune(&mut f, sword, second, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [first, OBJECT_INVALID]);
+    assert!(f.world.backpack(party).contains(&second));
+}
+
+/// 0x00759B6E `TEST EAX,EAX / JZ`: an item with no rune slots at all takes no rune.
+#[test]
+fn attach_rune_0x00759b00_refuses_an_item_with_no_slots() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, party) = (w.hero(), w.party());
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().runes.clear();
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.put_in(hero, rune);
+    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(f.item(sword).unwrap().runes.is_empty());
+    assert!(f.world.backpack(party).contains(&rune));
+}
+
+/// `GetItemById` (0x00759B9B) null for an id that is no item: `ForScript_RemoveItem` 0x00762100 leaves its byte 0, and the
+/// slot stays empty (0x00759BB0).
+#[test]
+fn attach_rune_0x00759b00_refuses_an_id_that_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (sword, _) = sword_with_two_slots(&mut w);
+    let c = creature(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!crate::runes::attach_rune(&mut f, sword, c, 0));
+    assert!(!crate::runes::attach_rune(&mut f, sword, 0x7FFF_0000, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+}
+
+/// `ForScript_RemoveItem(rune, -1)` (0x00759BA8) takes a backpack rune out of its holder; its id goes into the slot
+/// (0x00759BE4) and the message answers 1 (0x00759BF8).
+#[test]
+fn attach_rune_0x00759b00_takes_the_rune_out_of_the_backpack_into_the_slot() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (hero, party) = (w.hero(), w.party());
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.put_in(hero, rune);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
+    assert!(!f.world.backpack(party).contains(&rune));
+}
+
+/// A rune no one holds attaches too: `ForScript_RemoveItem` answers success for an item with no location (0x007621B6).
+#[test]
+fn attach_rune_0x00759b00_attaches_a_rune_no_one_holds() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (sword, rune) = sword_with_two_slots(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
+}
+
+/// An item nobody wears (in a backpack) changes no creature's effects when a rune goes in: the effects steps are skipped
+/// for a null wearer (0x00759BC8, 0x00759BE6), though the rune has a passive property.
+#[test]
+fn attach_rune_0x00759b00_puts_no_effects_on_for_an_unworn_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let make = |w: &mut World| {
+        let item = call(
+            w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+        );
+        let [O(item)] = item[..] else { panic!("{item:?}") };
+        item
+    };
+    let robe = make(&mut w);
+    let rune = make(&mut w);
+    w.get_mut(robe).unwrap().item.as_mut().unwrap().runes = vec![OBJECT_INVALID];
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    assert_eq!(f.item(robe).unwrap().runes, [rune]);
+    assert!(willpower_effects(f.world, c).is_empty());
+}
+
 /// What a creature holds in a slot of its active set.
 fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
     in_slot(w, o, slot, active_set(w, o))
