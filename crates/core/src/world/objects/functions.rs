@@ -7337,6 +7337,23 @@ mod get_m2da_rows_tests {
         assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, seen), [Value::Int(0)]);
     }
 
+    /// IsInAOE (the `JNZ` at 0x0066E09A into `IsInsideTriggerOrAOE` 0x006AE2B0): the creature's +0xBA8 list as it stands,
+    /// 0 before the id is in it, 1 while it is, 0 once it is out; the id is not looked up, so one naming nothing is in too.
+    #[test]
+    fn is_perceiving_or_in_aoe_0x0066e040_is_in_aoe_reads_the_trigger_and_aoe_list() {
+        use crate::script_commands::IS_IN_AOE;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
+        let nothing = 0x7FFF_0000;
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [Value::Int(0)]);
+        w.get_mut(c).unwrap().creature.regions.extend([aoe, nothing]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [Value::Int(1)]);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, nothing), [Value::Int(1)]);
+        w.get_mut(c).unwrap().creature.regions.retain(|&x| x != aoe);
+        assert_eq!(perceiving_or_in_aoe(&mut w, IS_IN_AOE, c, aoe), [Value::Int(0)]);
+    }
+
     /// `GetCreatureById` (0x005D58C0) null, the `JZ` at 0x0066E08C: for either command a placeable, an area, the module,
     /// the party and an id of nothing answer 0, whatever their lists hold.
     #[test]
