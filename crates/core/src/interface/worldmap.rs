@@ -870,7 +870,13 @@ impl Functions<'_> {
                 }
             }
             // ClosePrimaryWorldMap 0x00664FF0 (ForScript_ClosePrimaryWorldMap 0x006FFFF0): HideGUIScreenMessage("WorldMap").
-            CLOSE_PRIMARY_WORLD_MAP => self.world.interface.world_map.open = false,
+            // With no module there is no world map (`GetWorldMap` 0x005D57E0 null, `JZ` at 0x00664FFD): nothing is sent and the
+            // command succeeds.
+            CLOSE_PRIMARY_WORLD_MAP => {
+                if self.world.get(self.world.module()).is_some() {
+                    self.world.interface.world_map.open = false;
+                }
+            }
             // SetWorldMapLocationLocName 0x006651C0: the pin's name attribute set to the string id, unchecked against the talk table.
             SET_WORLD_MAP_LOCATION_LOC_NAME => {
                 let pin = m.pop_object()?;
@@ -1984,6 +1990,65 @@ mod tests {
         let (mut w, map, ..) = world();
         let cells = vec![Value::Int(9), Value::Object(map)];
         assert_eq!(open_primary(&mut w, cells.clone()).unwrap(), cells);
+    }
+
+    /// Runs `ClosePrimaryWorldMap` over `cells` (left under it, bottom first) and gives the stack the script leaves, or its error.
+    fn close_primary(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: CLOSE_PRIMARY_WORLD_MAP,
+            args: 0,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x00664FF0 → 0x006FFFF0: with a module the WorldMap screen is hidden, with no primary map set; an open by
+    /// OpenPrimaryWorldMap is undone.
+    #[test]
+    fn close_primary_world_map_0x00664ff0_hides_the_world_map() {
+        let (mut w, ..) = world();
+        w.interface.world_map.primary = OBJECT_INVALID;
+        assert!(open_primary(&mut w, Vec::new()).is_ok());
+        assert!(w.interface.world_map.open);
+        assert!(close_primary(&mut w, Vec::new()).is_ok());
+        assert!(!w.interface.world_map.open);
+    }
+
+    /// 0x00664FF0: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x00664FFD): nothing is hidden, and the command
+    /// succeeds.
+    #[test]
+    fn close_primary_world_map_0x00664ff0_does_nothing_without_a_module() {
+        let (mut w, ..) = world();
+        w.interface.world_map.open = true;
+        let module = w.module();
+        w.destroy(module);
+        assert!(close_primary(&mut w, Vec::new()).is_ok(), "no module is no error");
+        assert!(w.interface.world_map.open);
+    }
+
+    /// 0x00664FF0: the command returns 0 (0x00665006) with and without a module, and when the map is not open.
+    #[test]
+    fn close_primary_world_map_0x00664ff0_never_fails_the_script() {
+        let (mut w, ..) = world();
+        assert!(!w.interface.world_map.open);
+        assert!(close_primary(&mut w, Vec::new()).is_ok());
+        assert!(close_primary(&mut w, Vec::new()).is_ok());
+        let module = w.module();
+        w.destroy(module);
+        assert!(close_primary(&mut w, Vec::new()).is_ok());
+    }
+
+    /// 0x00664FF0: no argument is popped and nothing is pushed: what lay under the call is all that is left.
+    #[test]
+    fn close_primary_world_map_0x00664ff0_pops_and_pushes_nothing() {
+        let (mut w, map, ..) = world();
+        let cells = vec![Value::Int(9), Value::Object(map)];
+        assert_eq!(close_primary(&mut w, cells.clone()).unwrap(), cells);
     }
 
     /// 0x00700DB0: the -1 path refreshes too (0x00700DF4): with the secondary cleared, the primary's player pin is still
