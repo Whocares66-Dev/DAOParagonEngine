@@ -15,13 +15,13 @@ use crate::vm::commands::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
     CREATE_OBJECT, DESTROY_OBJECT, FILTER_OBJECTS_IN_SHAPE, GET_ANGLE_BETWEEN_OBJECTS, GET_LOCAL_ITEM_PROPERTY,
     GET_LOCAL_LOCATION, GET_LOCAL_PLAYER, GET_LOCAL_RESOURCE, GET_LOCATION, GET_MELEE_RING_POSITION, GET_NAME,
-    GET_OBJECTS_IN_AREA, GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_BASE_TYPE,
-    GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION,
-    IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID, LOCATION as LOCATION_COMMAND,
-    SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION, SET_LOCAL_PLAYER,
-    SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME, SET_OBJECT_ACTIVE,
-    SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE, SET_POSITION, SET_TAG,
-    SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
+    GET_OBJECTS_IN_AREA, GET_OBJECTS_IN_SHAPE, GET_ORIENTATION, GET_PC_SPEAKER, GET_PLACEABLE_ACTION,
+    GET_PLACEABLE_BASE_TYPE, GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY,
+    GET_VISUAL_EFFECT_LOCATION, IS_IN_TRIGGER, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, IS_OBJECT_VALID,
+    LOCATION as LOCATION_COMMAND, SET_FACING_OBJECT, SET_FACING_POSITION, SET_LOCAL_ITEM_PROPERTY, SET_LOCAL_LOCATION,
+    SET_LOCAL_PLAYER, SET_LOCAL_RESOURCE, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION, SET_NAME,
+    SET_OBJECT_ACTIVE, SET_ORIENTATION, SET_PLACEABLE_ACTION_RESULT, SET_PLACEABLE_STATE, SET_PLOT_ACTION_STATE,
+    SET_POSITION, SET_TAG, SET_TEAM_ID, SET_TRAP_DETECTED, UT_GET_NEAREST_OBJECT_BY_TAG,
 };
 use crate::vm::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::vm::machine::Machine;
@@ -5944,4 +5944,70 @@ fn set_placeable_action_result_0x0074fc10_no_controller_only_clears_the_action()
     set_placeable_action_result(&mut world, p, 1, 1, 0);
     assert_eq!(placeable_state_of(&world, p), 0);
     assert_eq!(action_under_way(&world, p), 0);
+}
+
+/// GetPlaceableAction(oPlaceable) run: what it left on the stack.
+fn get_placeable_action(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: GET_PLACEABLE_ACTION,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableAction (0x0065EF60) pops one object and pushes one int (0x0065EF6F, 0x0065EFA4), the placeable's word at
+/// +0x68C (0x0065EF96).
+#[test]
+fn get_placeable_action_0x0065ef60_pops_an_object_and_pushes_the_action() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    world.get_mut(p).unwrap().state.insert(PLACEABLE_ACTION, 5);
+    assert_eq!(get_placeable_action(&mut world, p), [Value::Int(5)]);
+}
+
+/// The action `use_object` stores as it sends the placeable's USE (+0x68C) is what GetPlaceableAction answers.
+#[test]
+fn get_placeable_action_0x0065ef60_answers_the_action_use_object_stored() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+    world.get_mut(door).unwrap().appearance = 1;
+    let user = world.add(ObjectType::Creature, "u", "u", area, Vec3::new(1.0, 0.0, 0.0));
+    crate::carry_out::use_object(&mut world, Some(&Door), door, user, 1);
+    assert_eq!(get_placeable_action(&mut world, door), [Value::Int(1)]);
+}
+
+/// A placeable with no action set answers 0, and so does one whose action SetPlaceableActionResult cleared (0x0074FC4F).
+#[test]
+fn get_placeable_action_0x0065ef60_none_set_or_cleared_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let fresh = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_action(&mut world, fresh), [Value::Int(0)]);
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    assert_eq!(get_placeable_action(&mut world, p), [Value::Int(1)]);
+    set_placeable_action_result(&mut world, p, 1, 0, 0);
+    assert_eq!(get_placeable_action(&mut world, p), [Value::Int(0)]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF94): anything not a placeable answers 0, a creature carrying the
+/// state too, as do an area, the module and no object.
+#[test]
+fn get_placeable_action_0x0065ef60_anything_not_a_placeable_answers_0() {
+    let mut world = World::default();
+    let c = action_result_placeable(&mut world, ObjectType::Creature, 1, 0);
+    world.get_mut(c).unwrap().state.insert(PLACEABLE_ACTION, 5);
+    assert_eq!(get_placeable_action(&mut world, c), [Value::Int(0)]);
+    let area = world.get(c).unwrap().area;
+    world.get_mut(area).unwrap().state.insert(PLACEABLE_ACTION, 5);
+    assert_eq!(get_placeable_action(&mut world, area), [Value::Int(0)]);
+    let module = world.module();
+    assert_eq!(get_placeable_action(&mut world, module), [Value::Int(0)]);
+    assert_eq!(get_placeable_action(&mut world, OBJECT_INVALID), [Value::Int(0)]);
 }

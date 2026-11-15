@@ -117,9 +117,10 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
 /// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
 /// TreasureCategory and LocPopupText. SetPlaceableState (0x0065EE60) finds its object with `GetPlaceableById`
 /// (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else alone, as SetPlaceableActionResult (0x0065EEC0, the `JZ`
-/// at 0x0065EF2E) does.
+/// at 0x0065EF2E) does; GetPlaceableAction (0x0065EF60, the `JZ` at 0x0065EF94) answers 0 for anything else.
 const PLACEABLE_ONLY: &[u16] = &[
     SET_PLACEABLE_ACTION_RESULT,
+    GET_PLACEABLE_ACTION,
     GET_TRAP_DETECTION_DIFFICULTY,
     GET_TRAP_DISARM_DIFFICULTY,
     SET_TRAP_DETECTED,
