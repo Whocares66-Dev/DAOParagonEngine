@@ -4352,6 +4352,63 @@ mod tests {
         assert!(!in_pool(&w, outside));
     }
 
+    /// IsFollowerLocked's handler (0x0065EAD0) with no client party (the JZs at 0x0065EB08 and 0x0065EB0F skip
+    /// 0x006329B0): the 0 set up front (`XOR ESI,ESI` at 0x0065EAE5) is pushed, though the pool member is locked.
+    #[test]
+    fn is_follower_locked_0x0065ead0_answers_0_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(hero)]), [I(0)]);
+    }
+
+    /// 0x0065EAD0 pops one object (StackPopObject at 0x0065EAE7); with none on top, or a cell that is no object, the
+    /// command fails the script (-0x27F, `MOV EAX,0xFFFFFD81` at 0x0065EAF0) and pushes nothing.
+    #[test]
+    fn is_follower_locked_0x0065ead0_fails_the_script_without_an_object() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        for cells in [vec![], vec![I(f as i32)], vec![Value::Float(1.0)]] {
+            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+            ops.push(crate::Op::Action {
+                command: IS_FOLLOWER_LOCKED,
+                args: 1,
+            });
+            ops.push(crate::Op::Retn);
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+        }
+        // The lock is still there, untouched by the failed calls.
+        assert_eq!(call(&mut w, hero, IS_FOLLOWER_LOCKED, &[O(f)]), [I(1)]);
+    }
+
+    /// 0x0065EAD0 pops its object alone and pushes the one int over the cell beneath it (StackPushInteger at 0x0065EB25).
+    #[test]
+    fn is_follower_locked_0x0065ead0_pops_the_object_alone() {
+        let (mut w, hero, f) = hero_and_follower();
+        call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
+        let ops = vec![
+            crate::Op::Const(I(5)),
+            crate::Op::Const(O(f)),
+            crate::Op::Action {
+                command: IS_FOLLOWER_LOCKED,
+                args: 1,
+            },
+            crate::Op::Retn,
+        ];
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(5), I(1)]);
+    }
+
     /// GetFollowPartyLeader (0x00632A80) on a pool member, the hero among them: its entry's follow byte (+9), the last
     /// written (`MOV AL,[EAX+9]` at 0x00632AD4), through the function and the script command alike.
     #[test]
