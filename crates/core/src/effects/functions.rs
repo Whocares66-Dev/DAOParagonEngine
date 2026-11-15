@@ -1662,7 +1662,7 @@ mod tests {
                     .unwrap()
                     .locals
                     .effects
-                    .declare("E".into(), EffectData::default());
+                    .insert("E".into(), EffectData::default());
                 set(&mut w, o, "E", &e, Some(&Declared));
                 set(&mut w, o, "OTHER", &e, None);
                 let locals = &w.get(o).unwrap().locals.effects;
@@ -1678,8 +1678,9 @@ mod tests {
         }
 
         /// Create 0 (`PUSH 0x0` at 0x0065792D) to `FindOrCreateVariable` (0x00703BF0): with the locals declared first, an
-        /// undeclared name is left alone and a declared one written, its changed byte set (0x00704142); set again, the
-        /// new value replaces the old (`operator=` 0x007023D0).
+        /// undeclared name is left alone and a declared one written; set again, the new value replaces the old
+        /// (`operator=` 0x007023D0). The changed byte (0x00704142) is not kept: a save writes no effect variable
+        /// (`Locals`, `GetSaveLabelForType` 0x007024A0).
         #[test]
         fn set_local_effect_0x00657800_writes_only_a_declared_name() {
             let (mut w, area) = world();
@@ -1688,14 +1689,13 @@ mod tests {
                 .unwrap()
                 .locals
                 .effects
-                .declare("KNOWN".into(), EffectData::default());
+                .insert("KNOWN".into(), EffectData::default());
             let e = handle(&mut w, effect());
             set(&mut w, c, "NEW", &e, Some(&Declared));
             set(&mut w, c, "KNOWN", &e, Some(&Declared));
             let locals = &w.get(c).unwrap().locals.effects;
             assert!(!locals.contains_key("NEW"));
             assert_eq!(locals["KNOWN"], effect());
-            assert!(locals.is_changed("KNOWN"));
             let second = EffectData { id: 8, ..effect() };
             let e2 = handle(&mut w, second.clone());
             set(&mut w, c, "KNOWN", &e2, Some(&Declared));
