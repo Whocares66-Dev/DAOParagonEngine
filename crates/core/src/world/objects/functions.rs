@@ -6573,7 +6573,8 @@ mod get_m2da_rows_tests {
         assert_eq!(plot_summary_of("x<summary></summary>y"), "");
     }
 
-    /// 0x0066422A and 0x0066423C: both finds start at 0, so the first pair is cut and a later one is not read.
+    /// 0x0066422A and 0x0066423C: `std::wstring::find` from position 0 gives each tag's first place, and the substr at
+    /// 0x0066425F cuts between those two, so the answer is the text inside the first pair.
     #[test]
     fn get_plot_summary_0x006640b0_the_first_tags_are_the_ones_cut() {
         assert_eq!(plot_summary_of("<summary>one</summary><summary>two</summary>"), "one");
