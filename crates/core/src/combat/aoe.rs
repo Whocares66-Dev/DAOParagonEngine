@@ -3671,6 +3671,34 @@ mod tests {
         assert_eq!(AoeData::default().corners, [Vec2::ZERO; 4]);
     }
 
+    /// `RestoreState` (0x007E6410, `JZ` at 0x007E641D): a loaded area of effect with no owner (+0x118 -1, which a load
+    /// in the current format leaves) is attached to nothing. A creature standing in it does not own it and is not
+    /// listed in it, the placing (+0x4C4) is not set pending, and its update leaves it ownerless where no effect names it.
+    #[test]
+    fn restore_state_0x007e6410_leaves_an_ownerless_area_of_effect_alone() {
+        let (mut w, area) = scan_world();
+        let c = creature_at(&mut w, area, 0.0);
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "", area, Vec3::ZERO);
+        {
+            let mut f = Functions::new(&mut w);
+            read_fields(
+                &mut f,
+                aoe,
+                AoeData {
+                    shape: b'S',
+                    radius: 1.0,
+                    ..AoeData::default()
+                },
+            );
+        }
+        place(&mut w, aoe);
+        let a = w.get(aoe).unwrap().aoe.clone().unwrap();
+        assert_eq!((a.owner, a.linked), (OBJECT_INVALID, false));
+        assert!(owned_areas_of_effect(&w, c).is_empty());
+        assert!(!listed(&w, c, aoe));
+        assert_eq!(w.get(aoe).unwrap().position, Vec3::ZERO);
+    }
+
     /// An owner creature at (4, 0, 0) in one area and a sphere of radius 1 at the origin it owns, its placing at the owner
     /// pending, in the same area or another: (world, owner's area, the area of effect's area, owner, area of effect).
     fn placing(same_area: bool) -> (World, u32, u32, u32, u32) {
