@@ -501,20 +501,22 @@ pub(in crate::scripting) fn effect_poses(
                     if !repeat {
                         paragon_core::sync::sync_effect_record(&mut world.0, &data, object.0, kind);
                     }
-                    let placed = if repeat {
+                    // `PlayEffectOneShotPlaced` (0x007A7290), the play of a one-shot whose int 3 is clear.
+                    let placed_play = if repeat {
                         None
                     } else {
                         world
                             .0
                             .get(object.0)
                             .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
-                            .and_then(|e| paragon_core::sync::placement(&world.0, &data, object.0, e))
+                            .and_then(|e| paragon_core::sync::play_effect_one_shot_placed(&world.0, &data, object.0, e))
                     };
-                    // A placed clip (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when its placement's share is
-                    // 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the share decides, not the effect's kind.
-                    let blend = match placed {
-                        // `PlayClipTimed` (0x007A4D50) compares the share with 0.01 (at 0x007A4D83).
-                        Some(p) if paragon_core::sync::placed_clip_fades(&p) => TRANSITION_BLEND,
+                    let placed = placed_play.and_then(|p| p.placement);
+                    // A clip played placed (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when its record's share
+                    // is 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the share decides, not the effect's kind,
+                    // nor whether the record placed its holder.
+                    let blend = match placed_play {
+                        Some(p) if p.fades => TRANSITION_BLEND,
                         Some(_) => Duration::ZERO,
                         None => start_blend(kind),
                     };

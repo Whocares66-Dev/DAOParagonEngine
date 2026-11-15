@@ -131,14 +131,56 @@ pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
 
-/// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, compared at 0x007A4D75.
-pub const PLACED_FADE_SHARE: f32 = 0.01;
+/// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, which the record's
+/// float share is compared with as a double (`FCOMP double ptr` at 0x007A4D75), so the float nearest 0.01, just under it, does not
+/// reach it.
+pub const PLACED_FADE_SHARE: f64 = 0.01;
 
 /// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at blend 3.0
 /// (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0 (0x00AE2E00), at once (a
 /// grab's 0.001). The share decides, not the effect's kind (0x007A4D72..0x007A4D8D).
 pub fn placed_clip_fades(p: &Placement) -> bool {
-    p.percentage >= PLACED_FADE_SHARE
+    share_fades(p.percentage)
+}
+
+/// The compare of [`placed_clip_fades`] on a record's share (+0x24 of the record, 0x007A4D72..0x007A4D83).
+fn share_fades(share: f32) -> bool {
+    f64::from(share) >= PLACED_FADE_SHARE
+}
+
+/// How `PlayEffectOneShotPlaced` plays an effect's clip: [`play_effect_one_shot_placed`]'s answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlacedPlay {
+    /// Where the holder is put and turned as the clip begins; none where the record asks neither (its bytes 0 and 1 clear:
+    /// `ApplyAnimationPlacement` 0x007A3370 then sets no target).
+    pub placement: Option<Placement>,
+    /// Whether the clip fades in at blend 3.0 (else it comes at once, -1.0): the record's share against [`PLACED_FADE_SHARE`].
+    pub fades: bool,
+}
+
+/// `CSSubActionHandler::PlayEffectOneShotPlaced` (0x007A7290): an effect's one-shot clip (its animation, +0x34 at 0x007A72DD)
+/// played placed. It fills the placement's record through `SyncEffectPlacement` (0x007A6DA0 at 0x007A72CE: [`placement`]; the
+/// record's side that writes the creature, the maker's dwarf offset, is [`sync_effect_record`]) and plays the clip with it through
+/// `PlayClipTimed` (0x007A4D50 at 0x007A72E8), which fades it in by the record's share whether or not the record places the
+/// holder: `ComputeClipPlacement` (0x007A5A30) stores the share before it looks for a partner, so a holder with no partner and
+/// nothing else to face is played at the default share's blend, 3.0, not at its callers' own. `None` where the effect's int 3 is
+/// set: neither caller plays such an effect through here (`ExecuteEffect` 0x007AAC10 at 0x007AB1BE, `OnSyncEffectApplied`
+/// 0x006B9170 at 0x006B924A).
+///
+/// Not ported, as nothing can tell them apart: the record's starting values (zeros at +0x10..+0x20, 1.0 at +0x24:
+/// 0x007A729E..0x007A72BF) are all overwritten by `ComputeClipPlacement` before the play reads them, and its byte +0x28
+/// (0x007A72C3), slot 0xB0's last argument in `PlayClipTimed` (0x007A4D93), is written by nothing else, so it is always 0.
+pub fn play_effect_one_shot_placed(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<PlacedPlay> {
+    if dont_interpolate(e) {
+        return None;
+    }
+    let placement = placement(world, data, holder, e);
+    // The effect's record asks no share of its own (0 at 0x007A6DA0), so one that places nothing holds the default.
+    let share = placement.map_or(DEFAULT_PERCENTAGE, |p| p.percentage);
+    Some(PlacedPlay {
+        placement,
+        fades: share_fades(share),
+    })
 }
 
 /// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
@@ -954,7 +996,8 @@ mod tests {
     }
 
     /// `PlayClipTimed` (0x007A4D72..0x007A4D8D) fades the placed clip in at 3.0 from the share 0.01, at -1.0 below it: the grab's
-    /// 0.001 comes in at once, the overwhelm's 0.1 and the default 0.25 fade.
+    /// 0.001 comes in at once, the overwhelm's 0.1 and the default 0.25 fade. The share is compared as a double with the double
+    /// 0.01 (`FCOMP double ptr [0x00B1B7D8]` at 0x007A4D75): the float nearest 0.01 lies under it and does not fade, the next does.
     #[test]
     fn play_effect_one_shot_placed_0x007a4d83_fades_in_by_the_placements_share() {
         let share = |percentage| Placement {
@@ -962,8 +1005,10 @@ mod tests {
             facing: None,
             percentage,
         };
-        assert!(placed_clip_fades(&share(PLACED_FADE_SHARE)));
-        assert!(!placed_clip_fades(&share(PLACED_FADE_SHARE * 0.5)));
+        let nearest = PLACED_FADE_SHARE as f32;
+        assert!(!placed_clip_fades(&share(nearest)));
+        assert!(placed_clip_fades(&share(f32::from_bits(nearest.to_bits() + 1))));
+        assert!(!placed_clip_fades(&share(nearest * 0.5)));
         let mut w = World::default();
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
@@ -973,6 +1018,39 @@ mod tests {
         assert!(placed_clip_fades(&overwhelm), "the overwhelm's 0.1");
         let plain = placement(&w, &Rows, hero, &effect(TYPE_GRABBED, ogre, 1, hero)).unwrap();
         assert!(placed_clip_fades(&plain), "the default share");
+    }
+
+    /// `PlayClipTimed` (0x007A72E8) reads the record's share whether or not the record places the holder: `ComputeClipPlacement`
+    /// (0x007A5A30) stores the default share before it looks for a partner, so an effect with no partner and nothing to face
+    /// places nothing and still fades in at 3.0. One placed fades by its row's share. An effect whose int 3 is set is not played
+    /// through 0x007A7290 (0x007AB1BE, 0x006B924A).
+    #[test]
+    fn play_effect_one_shot_placed_0x007a72e8_fades_by_the_share_placed_or_not() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::ZERO, 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 2.0, 0.0), 0.0);
+        // No partner: its creator is no object.
+        let alone = effect(TYPE_GRABBED, OBJECT_INVALID, 90036, hero);
+        assert_eq!(
+            play_effect_one_shot_placed(&w, &Rows, hero, &alone),
+            Some(PlacedPlay {
+                placement: None,
+                fades: true
+            })
+        );
+        // Placed by the grab's row: its 0.001 comes at once.
+        let grabbed = effect(TYPE_GRABBED, ogre, 90036, hero);
+        let play = play_effect_one_shot_placed(&w, &Rows, hero, &grabbed).unwrap();
+        assert_eq!(play.placement, placement(&w, &Rows, hero, &grabbed));
+        assert!(play.placement.is_some() && !play.fades);
+        // By the overwhelm's: its 0.1 fades.
+        let overwhelmed = effect(TYPE_OVERWHELMED, ogre, 90133, hero);
+        let play = play_effect_one_shot_placed(&w, &Rows, hero, &overwhelmed).unwrap();
+        assert!(play.placement.is_some() && play.fades);
+        // Int 3 set: not this function's play.
+        let mut own = effect(TYPE_GRABBING, ogre, 90036, hero);
+        own.engine.ints = vec![0, 0, 0, 1];
+        assert_eq!(play_effect_one_shot_placed(&w, &Rows, ogre, &own), None);
     }
 
     /// `ApplyAnimationPlacement` (0x007A3370, from 0x007A4D6D): the root motion lerps to the placement over its share of the clip,
