@@ -1169,6 +1169,57 @@ mod tests {
         assert_eq!(world.get(templar).unwrap().locals.ints["AMBIENT_SYSTEM_STATE"], 3);
     }
 
+    /// Runs `GetLocalInt(object, name)` and answers the stack it leaves.
+    fn get_local_int(world: &mut World, object: u32, name: &str) -> Vec<Value> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                s(name),
+                Op::Const(Value::Object(object)),
+                Op::Action {
+                    command: GET_LOCAL_INT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// ForScript_GetLocalInt 0x00702E90: a name in the int table answers its value (+0xC of the variable, 0x00702EA3).
+    #[test]
+    fn for_script_get_local_int_0x00702e90_answers_the_stored_int() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+        world.get_mut(c).unwrap().locals.ints.insert("COUNTER".into(), -7);
+        assert_eq!(get_local_int(&mut world, c, "COUNTER"), [I(-7)]);
+        // The area's table too, as UpdatePortraitsForArea reads AREA_PARTY_CAMP.
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        world
+            .get_mut(area)
+            .unwrap()
+            .locals
+            .ints
+            .insert("AREA_PARTY_CAMP".into(), 1);
+        assert_eq!(get_local_int(&mut world, area, "AREA_PARTY_CAMP"), [I(1)]);
+    }
+
+    /// A name not in the int table answers 0 (ESI zeroed at 0x00702E98), even where the name is held under another type:
+    /// FindVariable searches the type-1 bucket alone (`PUSH 0x1` at 0x00702E95).
+    #[test]
+    fn for_script_get_local_int_0x00702e90_a_miss_answers_zero_whatever_other_tables_hold() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
+        assert_eq!(get_local_int(&mut world, c, "NOT_THERE"), [I(0)]);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.floats.insert("SHARED".into(), 2.5);
+        l.strings.insert("SHARED".into(), "5".into());
+        l.objects.insert("SHARED".into(), 9);
+        assert_eq!(get_local_int(&mut world, c, "SHARED"), [I(0)]);
+    }
+
     /// Runs `GetTag(object)` and answers the stack it leaves.
     fn get_tag(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
         let script = Arc::new(Script::assemble(
