@@ -6466,17 +6466,19 @@ impl Store {
             .collect()
     }
 
-    /// The BaseItem of each WillNotBuy entry that has one.
+    /// The BaseItem of each WillNotBuy entry, 0 for an entry without one (`Store::ReadFields` 0x007EBED2 reads it with
+    /// the default 0 and pushes every entry).
     pub fn will_not_buy(&self) -> Vec<i64> {
         (0..template_count(self.0, UTM_WILL_NOT_BUY))
-            .filter_map(|i| entry_int(self.0, UTM_WILL_NOT_BUY, i, ENTRY_BASE_ITEM))
+            .map(|i| entry_int(self.0, UTM_WILL_NOT_BUY, i, ENTRY_BASE_ITEM).unwrap_or(0))
             .collect()
     }
 
-    /// The BaseItem of each WillOnlyBuy entry that has one.
+    /// The BaseItem of each WillOnlyBuy entry, 0 for an entry without one (`Store::ReadFields` 0x007EBF66, as
+    /// WillNotBuy's).
     pub fn will_only_buy(&self) -> Vec<i64> {
         (0..template_count(self.0, UTM_WILL_ONLY_BUY))
-            .filter_map(|i| entry_int(self.0, UTM_WILL_ONLY_BUY, i, ENTRY_BASE_ITEM))
+            .map(|i| entry_int(self.0, UTM_WILL_ONLY_BUY, i, ENTRY_BASE_ITEM).unwrap_or(0))
             .collect()
     }
 

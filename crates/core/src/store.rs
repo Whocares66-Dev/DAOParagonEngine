@@ -1117,6 +1117,93 @@ mod tests {
         assert_eq!(trade_of(&s.world, sword), 0);
     }
 
+    /// `Store::ReadFields` (0x007EBE1B, 0x007EBE46): the template's MarkUp and MarkDown are the store's percentages.
+    #[test]
+    fn a_store_takes_its_templates_mark_up_and_mark_down() {
+        let s = scene(stock_of(&[], |d| {
+            d.markup = 130;
+            d.markdown = 40;
+        }));
+        assert_eq!(marks(&s.world, s.store), (130, 40));
+    }
+
+    /// 0x007EBE08, 0x007EBE33, 0x007EBE56, 0x007EBE75: each value is read over the store's own, so a template without one
+    /// leaves the store's 100 per cent, unlimited money and no buy limit.
+    #[test]
+    fn a_template_without_values_leaves_one_hundred_per_cent_and_no_limits() {
+        let d = StoreData::default();
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (100, 100, -1, -1));
+        let mut s = scene(StoreTemplate::default());
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(marks(&s.world, store), (100, 100));
+        let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
+        assert!(will_buy(&s.world, store, potion, 1_000_000));
+    }
+
+    /// 0x007EBEC0-0x007EBF0F: each WillNotBuy entry's row, in the file's order.
+    #[test]
+    fn a_store_takes_its_will_not_buy_rows_in_order() {
+        let s = scene(stock_of(&[], |d| d.will_not_buy = vec![5, 2, 9]));
+        assert_eq!(data(&s.world, s.store).unwrap().will_not_buy, [5, 2, 9]);
+    }
+
+    /// 0x007EBF50-0x007EBFF2: each WillOnlyBuy entry's row, in the file's order.
+    #[test]
+    fn a_store_takes_its_will_only_buy_rows_in_order() {
+        let s = scene(stock_of(&[], |d| d.will_only_buy = vec![30, 27]));
+        assert_eq!(data(&s.world, s.store).unwrap().will_only_buy, [30, 27]);
+    }
+
+    /// 0x007EBED2: an entry without a BaseItem is row 0, and it makes its list non-empty: WillNotBuy then decides alone, so a
+    /// sword passes though WillOnlyBuy does not list it, and only an item of base item 0 is refused.
+    #[test]
+    fn a_list_entry_without_a_base_item_is_row_zero() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.will_not_buy = vec![0];
+            d.will_only_buy = vec![27];
+        }));
+        let store = s.store;
+        let hero = s.hero;
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        assert!(will_buy(&s.world, store, sword, 1));
+        s.world.get_mut(sword).unwrap().item.as_mut().unwrap().base_item = 0;
+        assert!(!will_buy(&s.world, store, sword, 1));
+    }
+
+    /// 0x007EC040-0x007EC071: every StoreList entry is made in the store, with its StackSize and Infinite, in order.
+    #[test]
+    fn a_stores_list_entries_are_made_with_their_stack_and_infinite() {
+        let s = scene(stock_of(
+            &[("arrows", 40, false), ("potion", 1, true), ("sword", 1, false)],
+            |_| {},
+        ));
+        assert_eq!(
+            s.held(s.store),
+            [
+                ("arrows".to_owned(), 40),
+                ("potion".to_owned(), 1),
+                ("sword".to_owned(), 1)
+            ]
+        );
+        let inv = s.world.get(s.store).unwrap().inventory.clone();
+        assert_eq!(
+            inv.iter().map(|i| s.item_infinite(*i)).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+    }
+
+    /// 0x007EC073-0x007EC082: `SetMaxInventorySize(-1)`, no limit: the store takes items past the backpack's most.
+    #[test]
+    fn a_store_from_its_template_has_no_inventory_limit() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let store = s.store;
+        assert_eq!(s.world.max_slots(store), -1);
+        for _ in 0..=crate::items::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", store, 1, "", true));
+        }
+        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 1);
+    }
+
     #[test]
     fn a_store_given_a_template_holds_its_stock_and_values() {
         let s = scene(stock_of(&[("sword", 1, false), ("arrows", 30, true)], |d| {

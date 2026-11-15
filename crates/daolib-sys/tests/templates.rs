@@ -532,7 +532,7 @@ fn store_templates_read_the_same_both_ways() {
         diff.check("StoreList", name, generic, typed);
         for (list, typed) in [("WillNotBuy", t.will_not_buy()), ("WillOnlyBuy", t.will_only_buy())] {
             let generic: Vec<i64> = (0..g.count(list))
-                .filter_map(|i| g.int(&format!("{list}[{i}]/BaseItem")))
+                .map(|i| g.int(&format!("{list}[{i}]/BaseItem")).unwrap_or(0))
                 .collect();
             diff.check(list, name, generic, typed);
         }
