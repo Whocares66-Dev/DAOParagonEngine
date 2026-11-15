@@ -1129,6 +1129,33 @@ mod tests {
         }
         assert_eq!(back.cursors(), cursors);
     }
+
+    /// `IdPool::Save` (0x004D5A20), 0x004D5A26-0x004D5A34: the entry's pool number (0x4075) is the group its caller passes,
+    /// here each of [`SAVE_POOL_ORDER`], so the entry's number names the pool whose cursor sits beside it.
+    #[test]
+    fn id_pool_save_0x004d5a20_writes_the_callers_group_as_the_pool_number() {
+        let ids = ids_with_cursors([5, 0x4000_0007, 0x8000_0003]);
+        for (entry, (pool, cursor)) in ids.write_to_save().into_iter().enumerate() {
+            assert_eq!(pool, SAVE_POOL_ORDER[entry], "entry {entry}");
+            assert_eq!(cursor, ids.cursors()[pool as usize], "entry {entry}");
+        }
+    }
+
+    /// `IdPool::Save` (0x004D5A20), 0x004D5A39-0x004D5A44: the entry's cursor (0x4076) is the pool's +8 as it stands, the
+    /// last id the pool handed out or was moved up to, and saving moves no cursor.
+    #[test]
+    fn id_pool_save_0x004d5a20_writes_the_pools_current_cursor() {
+        let mut ids = WorldIds::default();
+        assert_eq!(ids.take(None, |_| false), Some(1));
+        assert_eq!(ids.take(None, |_| false), Some(2));
+        assert_eq!(ids.take(Some(0x4000_0020), |_| false), Some(0x4000_0020));
+        let written = ids.write_to_save();
+        assert_eq!(written, [(1, 0x4000_0020), (0, 2), (2, 0x7FFF_FFFF)]);
+        assert_eq!(ids.cursors(), [2, 0x4000_0020, 0x7FFF_FFFF], "saving moves no cursor");
+        // The next id after the save follows on from the cursor written.
+        assert_eq!(ids.take(None, |_| false), Some(3));
+        assert_eq!(ids.write_to_save()[1], (0, 3));
+    }
 }
 
 /// Contracts of an area's creatures as a saved game brings them back (`CCArea::ReadFromSave` 0x006882C0), through core's
