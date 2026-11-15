@@ -748,6 +748,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064EAB0,ScriptCommand::RANDOM,changed,False,,b9-1115-033715-33612,0.44,1.2
 0x0064EB80,ScriptCommand::ABS,changed,False,,b10-1115-084254-49640,0.28,0.9
 0x0064EBD0,ScriptCommand::FABS,changed,False,,b10-1115-084254-49640,0.21,0.8
+0x0064EC30,ScriptCommand::COS,changed,True,,b2-1115-093430-49640,0.8,2.8
+0x0064EC90,ScriptCommand::SIN,changed,True,,b2-1115-093430-49640,0.53,1.6
+0x0064ECF0,ScriptCommand::TAN,changed,True,,b2-1115-093430-49640,0.55,1.3
+0x0064ED50,ScriptCommand::ACOS,changed,True,,b2-1115-093430-49640,0.73,1.7
+0x0064EDB0,ScriptCommand::ASIN,changed,False,,b2-1115-093430-49640,0.31,0.9
 0x0064EF00,ScriptCommand::POW,changed,True,,b9-1115-033715-33612,1.33,3.7
 0x0064F0A0,ScriptCommand::VECTOR,changed,False,,b10-1115-004305-44076,0.56,1.6
 0x0064F3A0,ScriptCommand::INTTOFLOAT,changed,False,,b9-1115-033715-33612,0.46,1.6
@@ -833,11 +838,16 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00656D60,ScriptCommand::SETLOCALLOCATION,changed,True,,b7-1115-030712-33612,2.65,4.0
 0x00656EF0,ScriptCommand::GETLOCALPLAYER,changed,True,,b6-1115-043308-49640,2.31,4.9
 0x00657070,ScriptCommand::SETLOCALPLAYER,changed,True,,b12-1115-082444-49640,2.04,3.6
+0x006571F0,ScriptCommand::GETLOCALEVENT,changed,True,,b5-1115-091640-49640,1.91,4.2
+0x00657380,ScriptCommand::SETLOCALEVENT,changed,True,,b5-1115-091640-49640,2.48,4.4
 0x00657500,ScriptCommand::GETLOCALCOMMAND,changed,False,,b11-1115-012137-44076,0.84,1.7
 0x00657670,ScriptCommand::GETLOCALEFFECT,changed,True,,b3-1115-081011-49640,2.39,4.2
 0x00657980,ScriptCommand::GETLOCALRESOURCE,changed,True,,b6-1115-043308-49640,1.58,2.9
 0x00657B40,ScriptCommand::SETLOCALRESOURCE,changed,True,,b6-1115-043308-49640,1.68,2.8
+0x00657CC0,ScriptCommand::GETSTRINGLENGTH,changed,False,,b5-1115-091640-49640,2.45,1.6
 0x00657D80,ScriptCommand::ISSTRINGEMPTY,changed,False,,b3-1115-030815-33612,1.63,1.6
+0x00657E40,ScriptCommand::SIGNALEVENT,changed,True,,b5-1115-091640-49640,2.89,5.7
+0x00657F30,ScriptCommand::DELAYEVENT,changed,True,,b5-1115-091640-49640,2.37,4.2
 0x00658470,ScriptCommand::GETEVENTLOCATION,changed,True,,b4-1115-030320-33612,1.73,3.8
 0x006585F0,ScriptCommand::SETEVENTLOCATION,changed,False,,b4-1115-030320-33612,2.85,1.8
 0x00658AA0,ScriptCommand::SETEVENTSCRIPT,changed,True,,b4-1115-030320-33612,1.69,3.4
@@ -874,6 +884,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065A740,ScriptCommand::SETTRAPDETECTED,changed,False,,b5-1115-013124-44076,0.7,2.2
 0x0065A7B0,ScriptCommand::TRIGGERPERCEPTION,changed,False,,b8-1115-074321-49640,1.07,2.9
 0x0065A870,ScriptCommand::CLEARPERCEPTIONLIST,same,False,,b8-1115-074321-49640,1.73,4.5
+0x0065A8B0,ScriptCommand::OPENSTORE,changed,False,,b3-1115-092409-49640,0.86,2.4
 0x0065A980,ScriptCommand::GetStoreMoney,changed,False,,b3-1115-015748-44076,0.37,1.2
 0x0065A9F0,ScriptCommand::STOREGETMAXBUYPRICE,changed,False,,b3-1115-015748-44076,0.14,0.6
 0x0065AA60,ScriptCommand::STORESETMAXBUYPRICE,changed,False,,b3-1115-015748-44076,0.16,0.7
@@ -1212,6 +1223,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0068F7A0,GameModeDialog::ReactivateHostiles,changed,True,,b1-1115-083101-49640,1.47,2.9
 0x006910D0,GameModeDialog::Leave,changed,False,,b1-1115-083101-49640,1.7,5.1
 0x00691F40,GameModeCutscene::MarkFinished,changed,False,,b1-1115-083101-49640,0.89,2.5
+0x006922D0,GameModeCutscene::IsFinished,changed,False,,b4-1115-092328-49640,0.32,1.6
+0x00692450,GameModeCutscene::Leave,changed,False,,b4-1115-092328-49640,1.53,5.3
+0x00692980,GameModeCutscene::Enter,changed,True,,b4-1115-092328-49640,2.7,5.8
 0x00692E60,TutorialControl::SetEnabled,same,False,,by-hand-1114,0.0,0.0
 0x00692E90,ScriptBackend::ForScript_SetTrainingMode,changed,True,,b12-1115-071718-49640,4.58,8.9
 0x00693190,ScriptBackend::ForScript_BeginTrainingStep,changed,False,,b12-1115-071718-49640,0.76,1.7
@@ -1220,6 +1234,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00693630,TutorialControl::HandleMessage_ConsumeTutorialMessage,changed,False,,b8-1114-234115-44076,2.43,2.1
 0x006939E0,TutorialControl::TutorialControl,changed,True,,b8-1114-234115-44076,2.55,5.0
 0x00693F10,TutorialControl::AddTutorial,changed,False,,b8-1114-234115-44076,1.24,1.9
+0x006946E0,GameMode::OnPausedChanged,same,False,,b4-1115-092328-49640,0.28,0.7
 0x00694C40,AnimationEvent::GetAnimationId,changed,True,,b7-1115-072743-49640,4.0,7.3
 0x00694CE0,CCObject::SetOrientation,changed,True,,by-hand-1114,0.0,0.0
 0x00694DB0,CCObject::CreateAnimBase,same,False,,b5-1114-133302-29620,0.56,0.8
@@ -1340,6 +1355,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0069D2B0,CCPlayer::ResetPlayTime,changed,False,,b7-1114-150831-32464,0.29,1.2
 0x0069D2E0,CCPlayer::GetControlledCreature,changed,False,,b9-1114-142257-32464,0.56,1.3
 0x0069D320,CCPlayer::GetControlledCreatureAreaId,same,False,,by-hand-1114,0.0,0.0
+0x0069D340,ScriptBackend::ForScript_GetPlayTime,changed,False,,b4-1115-092328-49640,0.73,1.2
 0x0069D540,CCPlayer::SetControlled,same,False,,by-hand-1114,0.0,0.0
 0x0069D910,CCPlayer::CreateHero,changed,True,,b7-1114-150831-32464,3.96,6.8
 0x0069DA70,CCPlayer::RaiseEntryEvents,changed,True,False,b2-1114-113941-26000,3.53,5.0
@@ -2502,6 +2518,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007AD170,PartyTactics::HandleMessage_RefreshTacticsDataMessage,failed,False,True,b3-1112-152709-22880,7.27,6.1
 0x007AD310,PartyTacticEntry::PartyTacticEntry,changed,False,True,b3-1112-151136-22880,2.12,3.1
 0x007ADA40,PartyTactics::GetEntryAt,failed,True,True,b3-1112-152709-22880,6.51,5.3
+0x007ADB40,ScriptBackend::ForScript_SetTacticPresetID,changed,False,,b12-1115-092730-49640,0.65,1.7
 0x007ADCF0,PartyTactics::EntryOf,failed,True,True,b3-1112-152709-22880,5.76,4.3
 0x007ADD20,PartyTacticEntry::ReadFromSave,changed,False,,b11-1114-145940-32464,1.17,2.1
 0x007AE160,PartyTactics::CopyEntryValues,failed,False,True,b3-1112-152709-22880,5.49,6.1
@@ -2549,6 +2566,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C3600,CCCombatData::SetWeaponSetRecord,changed,True,,b5-1114-175528-32464,1.27,2.5
 0x007C3680,CCCombatData::RangedSightOffset,changed,False,,b8-1114-163553-32464,0.53,1.5
 0x007C36E0,CCCombatData::FindImpactEffect,changed,False,,b8-1114-163553-32464,0.41,1.3
+0x007C3770,ScriptBackend::ForScript_GetAttackImpactDamageEffect,changed,False,,b12-1115-092730-49640,0.34,1.1
 0x007C37A0,CCCombatData::CCCombatData,changed,False,,b3-1115-073751-49640,0.85,2.8
 0x007C3840,CCCombatData::StoreImpactEffect,changed,False,,b8-1114-163553-32464,0.29,1.5
 0x007C4370,CCWayPoint::UpdateMapNoteList,changed,True,,b11-1114-213817-44076,1.57,4.0
@@ -2692,6 +2710,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007E7CF0,CProjectile::ComputeLaunchAngle,changed,True,,b8-1114-165403-32464,2.53,6.1
 0x007E7F20,CProjectile::GetLaunchRotation,changed,False,,b8-1114-165403-32464,0.44,1.2
 0x007E7FC0,CProjectile::SetWeaponTrailsActive,same,False,,by-hand-1114,0.0,0.0
+0x007E80E0,CProjectile::Launch,changed,True,,b12-1115-092730-49640,6.16,12.7
 0x007E8410,CProjectile::CProjectile,changed,False,,b6-1115-050031-49640,0.43,1.6
 0x007E8700,CProjectile::Start,changed,True,,b6-1114-222446-44076,4.57,8.4
 0x007E87C0,CProjectile::RaiseAttackImpact,changed,True,,b6-1115-050031-49640,4.59,8.7
@@ -2713,8 +2732,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007EB770,Store::GetBuyPrice,same,False,,by-hand-1114,0.0,0.0
 0x007EBD00,Store::WillBuy,changed,False,,b12-1115-032421-33612,0.56,1.9
 0x007EBDD0,Store::ReadFields,changed,True,,b12-1115-032421-33612,1.54,3.4
+0x007EC0B0,Store::LoadFromStruct,changed,True,,b3-1115-092409-49640,2.63,5.6
 0x007EC2C0,Store::SellItem,changed,True,,b12-1115-032421-33612,2.04,4.0
 0x007EC740,Store::HandleMessage_SellItemMessage,changed,False,,b12-1115-032421-33612,0.91,2.9
+0x007EC8B0,Store::HandleMessage_CloseStoreMessage,changed,False,,b3-1115-092409-49640,1.23,4.8
 0x007ECF00,Store::BuyItem,changed,True,,b2-1115-055948-49640,3.66,7.0
 0x007ED340,Store::HandleMessage_BuyItemMessage,changed,True,,b2-1115-055948-49640,2.13,4.9
 0x007EDC60,CameraControllerBase::ReadInput,changed,True,False,b1-1112-204903-10424,15.01,28.5

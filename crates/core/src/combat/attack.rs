@@ -286,8 +286,8 @@ impl Flying {
     /// Left: an owner whose model has no hold node (`GetCasterHoldNode` 0x007E6DA0 answers 0, which the branch at
     /// 0x007E818F does not test: it tests the projectile's own model). The exe takes that model's place and turn all the
     /// same, where `AttachToHoldNode` left it unattached: at its source (+0x4D0, 0x007E705D) with the turn it was made
-    /// with, neither of which this function writes or Paragon keeps. The hosts fly such a one from their stand-in place by
-    /// `GetLaunchRotation` (`crate::swing::ARROW_LAUNCH_HEIGHT`, a cast's start); a straight flight is turned to its aim by
+    /// with, neither of which this function writes or Paragon keeps. The hosts fly such a one from a place above its
+    /// owner's feet by `GetLaunchRotation` (`crate::swing::ARROW_LAUNCH_HEIGHT`, a cast's start); a straight flight is turned to its aim by
     /// its next update either way.
     pub fn held_in(mut self, turn: Quat) -> Self {
         self.held = Some(turn);
