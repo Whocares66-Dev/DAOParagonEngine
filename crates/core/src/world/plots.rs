@@ -847,8 +847,9 @@ pub fn sorted(plots: &BTreeMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
     out
 }
 
-/// What `PlotManager::LoadPlotResources` (0x0075DB80) appends to a resource's name before comparing it with a plot's resref
-/// (`PUSH 0xb1ce50`, `std::wstring::append` at 0x0075DE9A).
+/// The plot resources' extension: the type `PlotManager::LoadPlotResources` (0x0075DB80) lists (L"PLO", `PUSH 0xb1ce5c` at
+/// 0x0075DBF1, for `ListNames` at 0x0075DC4F) and what it appends to a plot's resref before comparing it with the resource's
+/// name (L".plo", `PUSH 0xb1ce50`, `std::wstring::append` at 0x0075DE9A).
 pub const PLOT_RESOURCE_EXTENSION: &str = ".plo";
 
 /// `PlotManager::LoadPlotResources` (0x0075DB80), the map's part for one plot of a resource: a GUID (field 0x32CF) the map does
@@ -864,7 +865,9 @@ pub fn load_plot_resources_takes(
     !plots.contains_key(guid) || resource.eq_ignore_ascii_case(&format!("{resref}{PLOT_RESOURCE_EXTENSION}"))
 }
 
-/// `PlotManager::LoadPlotResources` (0x0075DB80), the journal's part: each plot taken, in turn, of a codex type
+/// `PlotManager::LoadPlotResources` (0x0075DB80), the journal's part. `plots`: every plot taken
+/// ([`load_plot_resources_takes`]), in the order the resources are listed (`ListNames` 0x004C56B0 at 0x0075DC4F), one taken
+/// twice given twice (its entry is added again, `AddCodexEntry` looking for none). Each, in turn, of a codex type
 /// (`Plots::IsCodexType` 0x0075BCB0, `codex_types` plottypes' IsCodex rows) gets an entry in its entry type's group
 /// (`Journal::AddCodexEntry` 0x006F4150, CALL 0x0075E0FB: resref the plot's field 3, name its PlotName, `Plots::GetPlotName`
 /// 0x0075C430); each of the group type ([`PLOT_GROUP_TYPE`], `Plots::IsPlotGroupType` 0x0075BCA0) is a plot group
@@ -1116,6 +1119,46 @@ mod tests {
             assert_eq!(index, [1, 2, 3]);
         }
 
+        /// The plots reach the journal as the resources are listed (`ListNames` at 0x0075DC4F): the groups stand in the order
+        /// their plots came in, by no resref or name.
+        #[test]
+        fn the_plot_groups_stand_in_the_order_the_plots_came_in() {
+            let mut j = journal(false);
+            let plots = [
+                plot("zz_group", PLOT_GROUP_TYPE, 1),
+                plot("aa_group", PLOT_GROUP_TYPE, 9),
+                plot("mm_group", PLOT_GROUP_TYPE, 5),
+            ];
+            load_plot_resources(&mut j, &[CODEX], &plots);
+            assert_eq!(
+                groups(&j),
+                [
+                    ("zz_group", 1),
+                    ("aa_group", 9),
+                    ("mm_group", 5),
+                    ("", UNSORTED_QUESTS_NAME)
+                ]
+            );
+        }
+
+        /// A plot taken twice (0x0075DEC7 falling to 0x0075DECC) reaches the journal twice: `AddCodexEntry` looks for no entry
+        /// of the resref and adds another, the second with the second copy's name; `AddPlotGroup` finds the group and renames it.
+        #[test]
+        fn a_plot_taken_twice_gets_two_entries_and_one_group() {
+            let mut j = journal(false);
+            let plots = [
+                plot("cod_a", CODEX, 1),
+                plot("grp", PLOT_GROUP_TYPE, 2),
+                plot("cod_a", CODEX, 3),
+                plot("grp", PLOT_GROUP_TYPE, 4),
+            ];
+            load_plot_resources(&mut j, &[CODEX], &plots);
+            let mut got = entries(&j, CODEX);
+            got.sort();
+            assert_eq!(got, [("cod_a", 1), ("cod_a", 3)]);
+            assert_eq!(groups(&j), [("grp", 4), ("", UNSORTED_QUESTS_NAME)]);
+        }
+
         /// The map's `find` misses a new GUID (`JZ 0x0075decc` at 0x0075DE36): it is taken, from any resource.
         #[test]
         fn a_new_guid_is_taken() {
@@ -1134,6 +1177,19 @@ mod tests {
             assert!(!load_plot_resources_takes(&held, "plt_b.plo", GUID, "plt_a"));
             assert!(!load_plot_resources_takes(&held, "plt_a", GUID, "plt_a"));
             assert!(!load_plot_resources_takes(&held, "plt_a.plo.bak", GUID, "plt_a"));
+        }
+
+        /// The compared suffix is the source's (`PUSH 0xb1ce50` at 0x0075DE86), and the map's find is of the GUID alone
+        /// (0x0075DE18): another GUID held, or the same resref under another GUID, does not make a plot a copy.
+        #[test]
+        fn only_the_same_guid_makes_a_plot_a_copy() {
+            let mut held = BTreeMap::new();
+            held.insert("OTHER".to_string(), plot("plt_a", QUEST, 0));
+            assert!(load_plot_resources_takes(&held, "elsewhere.plo", GUID, "plt_a"));
+            held.insert(GUID.to_string(), plot("plt_a", QUEST, 0));
+            assert!(!load_plot_resources_takes(&held, "elsewhere.plo", GUID, "plt_a"));
+            let own = format!("plt_a{PLOT_RESOURCE_EXTENSION}");
+            assert!(load_plot_resources_takes(&held, &own, GUID, "plt_a"));
         }
 
         /// The map entry's words are the file's 0x32D3 to 0x32D6 (0x0075E005 to 0x0075E015): a plot no flag was set on

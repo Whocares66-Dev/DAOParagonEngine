@@ -12,23 +12,36 @@ use bevy::log::{info, warn};
 use paragon_core::sorted;
 use paragon_core::{PlotData, PlotFlagData};
 
-static PLOTS: OnceLock<BTreeMap<String, Arc<PlotData>>> = OnceLock::new();
+/// The plot manager's plots as its load took them (`PlotManager::LoadPlotResources` 0x0075DB80).
+struct Plots {
+    /// The map: each GUID's plot, the copy taken last.
+    held: BTreeMap<String, Arc<PlotData>>,
+    /// Every plot taken, in the order the resources are listed (`ListNames` 0x004C56B0, the call at 0x0075DC4F): the order
+    /// the journal gets its codex entries and plot groups in.
+    taken: Vec<Arc<PlotData>>,
+}
+
+static PLOTS: OnceLock<Plots> = OnceLock::new();
 
 /// A plot by its GUID or resref, as `PlotManager::FindPlot` (0x0075E850) finds it; none for a plot the install doesn't have
 /// (or has only in an add-in it can't read).
 pub fn plot(install: &daolib_sys::Index, name: &str) -> Option<Arc<PlotData>> {
     let plots = PLOTS.get_or_init(|| read(install));
-    paragon_core::find_plot(plots, name).cloned()
+    paragon_core::find_plot(&plots.held, name).cloned()
 }
 
-fn read(install: &daolib_sys::Index) -> BTreeMap<String, Arc<PlotData>> {
-    let mut names: Vec<String> = install
-        .names()
-        .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
-        .collect();
-    names.sort();
-    names.dedup();
+/// `PlotManager::LoadPlotResources` (0x0075DB80), the resources' part: every resource of type PLO in the order the resource
+/// manager lists them (`ListNames` 0x004C56B0 at 0x0075DC4F, `Index::listed_files`), one that cannot be had skipped
+/// (`Resources::Find` answering none, 0x0075DCE1), each plot taken or not as [`paragon_core::load_plot_resources_takes`] rules.
+fn read(install: &daolib_sys::Index) -> Plots {
+    let names = install
+        .listed_files(paragon_core::PLOT_RESOURCE_EXTENSION)
+        .unwrap_or_else(|e| {
+            warn!("plots: the resources are not listed: {e}");
+            Vec::new()
+        });
     let mut plots = BTreeMap::new();
+    let mut taken = Vec::new();
     let mut unread = 0;
     for name in &names {
         let plot = match install.read(name).and_then(|b| daolib_sys::Plot::parse(&b)) {
@@ -69,16 +82,17 @@ fn read(install: &daolib_sys::Index) -> BTreeMap<String, Arc<PlotData>> {
                 })
                 .collect(),
         });
-        plots.insert(plot.guid.clone(), data);
+        plots.insert(plot.guid.clone(), Arc::clone(&data));
+        taken.push(data);
     }
     info!("plots: {} read, {unread} not readable", names.len() - unread);
-    plots
+    Plots { held: plots, taken }
 }
 
 /// Every plot the install has once each (the GUID's entry), in the order of the codex: entry type, priority, resref.
 pub fn all(install: &daolib_sys::Index) -> &'static [Arc<PlotData>] {
     static ALL: OnceLock<Vec<Arc<PlotData>>> = OnceLock::new();
-    ALL.get_or_init(|| sorted(PLOTS.get_or_init(|| read(install))))
+    ALL.get_or_init(|| sorted(&PLOTS.get_or_init(|| read(install)).held))
 }
 
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's
@@ -119,8 +133,8 @@ pub fn set_plot_flag(
 /// plottypes' rows in index order (a row's index is its place in `worksheet_rows`), each row's two cells read as ints; an
 /// entry for each plot of a codex type (`Plots::IsCodexType`, IsCodex) in its entry type's group, its resref the plot's and its
 /// name the PlotName; each plot of the group type (14) a plot group; then the codex sorted (`SortCodexEntries` 0x006F5750).
-/// The entries' order of arrival is [`all`]'s; the sort (`CodexEntryNameLess`, 0x006EE640) orders them by resref, which is
-/// unique to a plot's file, so the codex's order is the same whatever the plot map's.
+/// The entries and groups arrive in the order the plots were taken from the listed resources ([`read`]), a plot taken twice
+/// arriving twice; the sort (`CodexEntryNameLess`, 0x006EE640) then orders the entries by resref.
 pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys::Index) {
     let table = paragon_core::CODEX_GROUP_TABLE;
     let rows = install.worksheet_rows(table).unwrap_or_default();
@@ -138,7 +152,8 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
         )
     }));
     let types = codex_rows(install);
-    paragon_core::load_plot_resources(&mut world.journal, &types, all(install));
+    let plots = PLOTS.get_or_init(|| read(install));
+    paragon_core::load_plot_resources(&mut world.journal, &types, &plots.taken);
 }
 
 /// A load's codex (`PlotManager::Load` 0x0075E300): each codex plot's stored flags 0 to 127 replayed with their journal texts,
