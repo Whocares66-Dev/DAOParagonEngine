@@ -852,8 +852,9 @@ impl Camera {
     /// `FromSphericalVector` (0x004D4A10) of the rig's far offset (`OrbitFarOffset` 0x006C29D0): the far radius (+0x4C,
     /// [`FAR_RADIUS`]), the yaw (+0x18) and the far pitch (+0x50, [`Camera::far_pitch`], not the mouse's tilt).
     /// Not ported: the centre's zero vector while the rig has no orbit record (`GetOrbitCentre`'s `JZ` at 0x006C31C5), which
-    /// only a zoom out in the one explore update between a switch of mode and `ApplyOrbit`'s (0x0076EFA0) new orbit would
-    /// meet, which Paragon's [`Camera::apply_orbit`] runs before; the sum's fourth lane (`ADDPS` 0x006C32AD), which
+    /// only a zoom out in the first explore update after a switch of mode would meet, the base update's zoom (0x007EEB70)
+    /// running there before `ApplyOrbit` (0x0076EFA0) starts the new orbit: the pivot here is handed in whole, and the app
+    /// runs [`Camera::apply_orbit`] ahead of the frame's zoom; the sum's fourth lane (`ADDPS` 0x006C32AD), which
     /// neither `IsSphereClear` (0x006C28B0) nor `IsRayClear` (0x00648DA0) reads; and +0x18 as a yaw apart from the trail's
     /// +0x1C ([`Camera::update_orbit`] keeps the one).
     pub fn get_orbit_place(&self, pivot: Vec3) -> Vec3 {
@@ -867,6 +868,16 @@ impl Camera {
     /// (0x006C30D0) and `SetLookAt` (0x006C3130) hand the rig the pivot, the focus plus [`Camera::get_pivot_offset`], which
     /// the app's placing takes as it stands, and the rig's +0x3C is the focus's ease not running (0x0076F096), which the
     /// release reads as [`Camera::easing`] ([`Camera::pull_in`]).
+    /// One flag stands for both records: outside this function they are displaced only in other modes (the dialogue's, the
+    /// cutscene's, the party picker's, the fly camera's and the paperdoll's `SetPosition` 0x006C45F0, `SetOrientation`
+    /// 0x006C4EC0, `StartLookAt` 0x006C4A00 and `SetCutscenePlayer` 0x006C4AF0), and the switch back clears both.
+    /// Not ported: the record's wanted zoom (+0x88) started at the rig's zoom (+0x24, 0x006C4934). In the exe that zoom is
+    /// the setting's by then, without an ease: the switch zeroed it (`ClearBehaviours` 0x006C4410) and the same update's
+    /// base step wrote it straight (`SetZoom` 0x006C2BF0 with no orbit, 0x006C2C0E). Those two are not ported, so here the
+    /// zoom after a switch still eases from where it stood, but for a conversation's end ([`Camera::snap_zoom`]). The
+    /// record's pivot and radii (+0x10, +0x30, +0x40, +0x48, +0x50) and the rig's far radius (+0x4C) are the placing's own
+    /// each frame ([`Camera::get_orbit_radius`]); the trail's yaw (+0x1C, 0x006C49EE) is the one [`Camera::yaw`]; the
+    /// removal with no focus (0x006C47B2) is never asked, the focus (+0x70) always being passed.
     pub fn apply_orbit(&mut self, rig_orbit: &mut bool) {
         if *rig_orbit {
             return;
