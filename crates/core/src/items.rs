@@ -2571,6 +2571,36 @@ mod items_tests {
         assert!(!r.w.backpack(c).contains(&worn));
     }
 
+    /// SETITEMINDESTRUCTIBLE (0x00665510) pops the item (0x0066551D) and the int (0x0066553C) and pushes nothing (0x00665568);
+    /// a negative value is nonzero to the SETNZ at 0x0066555D, so it sets the flag.
+    #[test]
+    fn set_item_indestructible_0x00665510_pops_both_pushes_nothing_and_takes_a_negative_as_set() {
+        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(sword), I(-1)]).is_empty());
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(1)]);
+    }
+
+    /// 0x00665556: an object that is no item (GetItemById 0x005D5870 null: a creature, OBJECT_INVALID) skips the setter, so no
+    /// item's flag changes and no event is raised.
+    #[test]
+    fn set_item_indestructible_0x00665510_does_nothing_for_an_object_that_is_no_item() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        events(&mut r.w);
+        assert!(r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(c), I(1)]).is_empty());
+        assert!(
+            r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(OBJECT_INVALID), I(1)])
+                .is_empty()
+        );
+        assert!(r.w.get(c).unwrap().item.is_none());
+        assert!(!r.w.get(sword).unwrap().item.as_ref().unwrap().indestructible);
+        assert!(events(&mut r.w).is_empty());
+    }
+
     /// The hash a table's column is found by: the CRC-32 (`Crc32Wide` 0x004CA9A0) of its name with A to Z lowered
     /// (`String::ToLowerAscii` 0x004C3970), as `CCItem::GetStatColumnHash` (0x007530A0) makes it of a label.
     fn column_hash(name: &str) -> u32 {
