@@ -2087,12 +2087,14 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00702FE0,ScriptBackend::ForScript_GetLocalLocation,changed,False,,b12-1115-130655-39804,0.71,1.1
 0x007030A0,ScriptBackend::ForScript_GetLocalPlayer,changed,False,,b12-1115-130655-39804,0.52,0.5
 0x00703170,ScriptBackend::ForScript_GetLocalCommand,changed,False,,b4-1115-143156-7880,0.56,1.1
+0x00703210,ScriptBackend::ForScript_GetLocalEffect,changed,False,,b10-1115-154933-7880,0.53,1.0
 0x00703370,ScriptBackend::ForScript_GetLocalResource,changed,False,,b12-1115-130655-39804,0.6,0.7
 0x00703DB0,ScriptBackend::ForScript_SetLocalInt,changed,False,,b9-1115-131404-39804,0.91,1.4
 0x00703E70,ScriptBackend::ForScript_SetLocalObject,changed,False,,b7-1115-004551-44076,0.65,2.3
 0x00703EB0,ScriptBackend::ForScript_SetLocalLocation,changed,False,,b12-1115-130655-39804,0.84,1.1
 0x00703F50,ScriptBackend::ForScript_SetLocalPlayer,same,False,,b1-1115-135339-7880,0.49,0.7
 0x00704020,ScriptBackend::ForScript_SetLocalCommand,changed,False,,b4-1115-112739-49640,0.72,2.2
+0x007040C0,ScriptBackend::ForScript_SetLocalEffect,changed,False,,b10-1115-154933-7880,0.53,1.4
 0x00704200,ScriptBackend::ForScript_SetLocalResource,changed,False,,b1-1115-135339-7880,0.84,1.0
 0x00704240,ScriptVariableTable::ReadFromGff3,changed,True,,b10-1115-080655-49640,7.66,9.7
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
@@ -2640,12 +2642,17 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00765950,PartyPickerEntry::RefreshTint,same,False,,b9-1115-141813-7880,0.29,0.9
 0x00765960,GameModePartyPicker::HandleMessage_ExitPartyPickerMessage,changed,True,,b1-1115-140639-7880,0.98,2.2
 0x00765990,GameModePartyPicker::HandleMessage_PanCameraLeftMessage,changed,True,,b9-1115-141813-7880,2.68,5.1
+0x007659E0,GameModePartyPicker::HandleMessage_PanCameraRightMessage,changed,False,,b2-1115-150758-7880,0.3,1.0
 0x00766040,GameModePartyPicker::SelectEntry,changed,True,,b8-1115-114251-49640,3.4,6.2
 0x007661B0,GameModePartyPicker::DeselectEntry,changed,False,,b8-1115-114251-49640,4.02,1.7
+0x007662A0,GameModePartyPicker::CreateStageClone,changed,True,,b2-1115-150758-7880,10.33,15.9
 0x00766C10,GameModePartyPicker::ApplyPartyChanges,changed,False,,b8-1115-114251-49640,3.79,3.1
 0x00767060,GameModePartyPicker::HandleMessage_SubmitPartyChangesMessage,changed,False,,b1-1115-140639-7880,0.35,0.9
+0x007672C0,GameModePartyPicker::SetStageCamera,changed,True,,b2-1115-150758-7880,2.95,5.6
+0x00767830,GameModePartyPicker::ReadEntryRows,changed,True,,b2-1115-150758-7880,3.23,6.9
 0x00768B80,"ECBase::ECDynArray<SmartData::Attribute<unsigned int,SmartData::NoMemberLookup,SmartData::InternalStorage,SmartData::ObserverNotification>>::IndexOf",changed,False,True,b3-1112-215101-10424,0.83,2.3
 0x0076AAB0,GameModePartyPicker::IsFinished,changed,False,,b5-1115-090003-49640,0.33,1.3
+0x0076AE90,GameModePartyPicker::SortAndPlaceEntries,changed,True,,b2-1115-150758-7880,2.49,4.4
 0x0076B540,ECBase::ECDynArray<?>::FindOrAppend,changed,False,True,b4-1112-183212-48028,0.84,3.0
 0x0076BEC0,GameModePartyPicker::Leave,changed,False,,b2-1115-135546-7880,0.81,1.7
 0x0076EA20,Vector3::ProjectOnto,changed,True,False,b1-1112-204903-10424,12.22,7.8

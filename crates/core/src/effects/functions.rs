@@ -4121,6 +4121,92 @@ mod tests {
             call(&mut w, hero, SET_EFFECT_INTEGER, &[e, I(0), I(99)]);
             assert_eq!(get(&mut w, c, "E").ints, [3]);
         }
+
+        /// ForScript_SetLocalEffect (0x007040C0): the copy (`CGameEffect_copy` 0x00A65130 at 0x00704120) keeps every
+        /// field, read back whole by GetLocalEffect.
+        #[test]
+        fn set_local_effect_0x007040c0_stores_every_field() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let mut full = EffectData {
+                id: 11,
+                kind: 1002,
+                creator: c,
+                ability: 300,
+                duration_type: 2,
+                duration: 4.5,
+                flags: 6,
+                animation: 12,
+                ints: vec![1, 2],
+                floats: vec![0.5],
+                objects: vec![area],
+                strings: vec!["s".into()],
+                ..EffectData::default()
+            };
+            full.engine.ints = vec![0, 0, 8];
+            let e = handle(&mut w, full.clone());
+            set(&mut w, c, "E", &e, None);
+            assert_eq!(w.get(c).unwrap().locals.effects["E"], full);
+            assert_eq!(get(&mut w, c, "E"), full);
+        }
+
+        /// ForScript_SetLocalEffect (0x007040C0): over an effect already held, `operator=` (0x007023D0 at 0x00704136)
+        /// copies every field, so nothing of the old effect is left, its lists neither.
+        #[test]
+        fn set_local_effect_0x007040c0_replaces_a_held_effect_whole() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let old = EffectData {
+                ability: 9,
+                floats: vec![1.0, 2.0],
+                strings: vec!["old".into()],
+                ..effect()
+            };
+            let first = handle(&mut w, old);
+            set(&mut w, c, "E", &first, None);
+            let new = EffectData {
+                id: 20,
+                kind: 1001,
+                ..EffectData::default()
+            };
+            let second = handle(&mut w, new.clone());
+            set(&mut w, c, "E", &second, None);
+            assert_eq!(get(&mut w, c, "E"), new);
+        }
+
+        /// ForScript_SetLocalEffect (0x007040C0): without the locals declared first, FindOrCreateVariable (0x00703BF0)
+        /// makes a new name, and the effect is stored under it.
+        #[test]
+        fn set_local_effect_0x007040c0_makes_a_new_name_when_not_declared_first() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            assert!(w.get(c).unwrap().locals.effects.is_empty());
+            let e = handle(&mut w, effect());
+            set(&mut w, c, "NEW", &e, None);
+            assert_eq!(w.get(c).unwrap().locals.effects["NEW"], effect());
+        }
+
+        /// ForScript_SetLocalEffect (0x007040C0): the effect table alone (type 10, `PUSH 0xa` at 0x007040EA). An int of
+        /// the same name is no declared effect, so with the locals declared first nothing is stored, and the int stays.
+        #[test]
+        fn set_local_effect_0x007040c0_writes_the_effect_table_alone() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(c).unwrap().locals.ints.declare("E".into(), 9);
+            let e = handle(&mut w, effect());
+            set(&mut w, c, "E", &e, Some(&Declared));
+            let hero = w.hero();
+            assert!(!w.get(c).unwrap().locals.effects.contains_key("E"));
+            assert_eq!(
+                call(
+                    &mut w,
+                    hero,
+                    crate::script_commands::GET_LOCAL_INT,
+                    &[O(c), Value::String("E".into())]
+                ),
+                [I(9)]
+            );
+        }
     }
 
     /// `ScriptCommand::GetEffectProperty` (0x0065C270), the handler of the seven effect getters.
