@@ -5577,6 +5577,68 @@ mod tests {
         assert_eq!(w.listeners_of(module, 7), vec![99]);
     }
 
+    /// `CCModule::RegisterEventListener` (0x00601D00): with no record for the type (0x00601D39) one is made for it
+    /// (0x00601D6E) holding the listener alone.
+    #[test]
+    fn register_event_listener_0x00601d00_makes_the_types_record_with_the_listener() {
+        let mut w = World::default();
+        let module = w.module();
+        assert!(w.listeners_of(module, 5).is_empty());
+        w.listen(module, 10, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![10]);
+    }
+
+    /// `CCModule::RegisterEventListener` (0x00601D00): to a record already there the listener is appended at its end
+    /// (0x00601E00, or the vector's insert at its end 0x00601E24).
+    #[test]
+    fn register_event_listener_0x00601d00_appends_to_the_types_record() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 30, 5);
+        w.listen(module, 10, 5);
+        w.listen(module, 20, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![30, 10, 20]);
+    }
+
+    /// `CCModule::RegisterEventListener` (0x00601D00): the listener is not looked for among those there, so twice
+    /// registered it is listed twice.
+    #[test]
+    fn register_event_listener_0x00601d00_keeps_a_listener_registered_twice_twice() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 10, 5);
+        w.listen(module, 10, 5);
+        assert_eq!(w.listeners_of(module, 5), vec![10, 10]);
+    }
+
+    /// `CCModule::RegisterEventListener` (0x00601D00): the record is the type's own (`FindEventListener` 0x005FE8A0), and a
+    /// new type's record goes in among the others by type (0x00601DAB) without touching theirs.
+    #[test]
+    fn register_event_listener_0x00601d00_adds_to_the_given_type_alone() {
+        let mut w = World::default();
+        let module = w.module();
+        w.listen(module, 10, 9);
+        w.listen(module, 20, 2);
+        w.listen(module, 30, 5);
+        w.listen(module, 40, 9);
+        assert_eq!(w.listeners_of(module, 9), vec![10, 40]);
+        assert_eq!(w.listeners_of(module, 2), vec![20]);
+        assert_eq!(w.listeners_of(module, 5), vec![30]);
+        assert!(w.listeners_of(module, 7).is_empty());
+    }
+
+    /// `CCModule::RegisterEventListener` (0x00601D00): the records are the module's own (+0x184); another object's
+    /// listeners of the type are not added to.
+    #[test]
+    fn register_event_listener_0x00601d00_changes_the_modules_records_alone() {
+        let mut w = World::default();
+        let module = w.module();
+        let other = module + 1;
+        w.listen(module, 10, 5);
+        assert!(w.listeners_of(other, 5).is_empty());
+        assert_eq!(w.listeners_of(module, 5), vec![10]);
+    }
+
     /// `CCModule::UnregisterEventListener` (0x005FFD50) removes from the record `FindEventListener` (0x005FE8A0) finds for
     /// the type: that type's listener goes, the same listener on another type of the module stays.
     #[test]
