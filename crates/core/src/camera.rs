@@ -29,6 +29,8 @@ pub const CLOSE_VIEW_ZOOM: f32 = 0.5;
 pub const TACTICAL_PITCH: f32 = 45.0;
 /// `CameraControllerExplore::s_closeViewPitchDegrees` (0x00C0E018): the pitch the close view resumes at, degrees.
 pub const RESET_PITCH: f32 = 85.0;
+/// `CameraControllerExplore::s_tacticalPivotHeight` (0x00C0E028): the pivot's height over the focus at the tactical view,
+/// which `GetPivotOffset` (0x0076F6C6) blends the creature's toward in the band.
 pub const TACTICAL_HEIGHT: f32 = 1.8;
 pub const FOV_CLOSE: f32 = 60.0;
 pub const FOV_TACTICAL: f32 = 42.5;
@@ -958,13 +960,23 @@ impl Camera {
 
     /// `GetPivotOffset` (explore 0x0076F640 over the base's 0x007EDC40): the pivot's height over the focus, the switch's ramp
     /// while it runs else the camera's, blended toward [`TACTICAL_HEIGHT`] in the band.
+    ///
+    /// The ramp's running byte (+0x1AC, 0x0076F657) picks its value (+0x19C) over the base's height (+0x2C, 0x007EDC4B).
+    /// Under [`CLOSE_VIEW_ZOOM`] of the eased zoom (0x0076F6A3) the height is `(1 - t) x height + TACTICAL_HEIGHT x t`,
+    /// `t` being `GetViewBlend(true)`, worked wide and rounded to a float once as it is stored (0x0076F6BD..0x0076F6D0);
+    /// at and above it, or for a NaN zoom, the height is left as it was.
     pub fn get_pivot_offset(&self) -> f32 {
         let base = if self.height_ramp.is_some() {
             self.ramped
         } else {
             self.height
         };
-        base + (TACTICAL_HEIGHT - base) * self.toward_tactical()
+        if self.zoom < CLOSE_VIEW_ZOOM {
+            let t = f64::from(self.toward_tactical());
+            ((1.0 - t) * f64::from(base) + f64::from(TACTICAL_HEIGHT) * t) as f32
+        } else {
+            base
+        }
     }
 
     /// `CameraRig::GetOrbitRadius` (0x006C2360, the orbit's mode 0 at 0x006C2F3D): the far and close radii blended by the
@@ -5743,6 +5755,79 @@ mod tests {
         cam.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
         let kept = cam.pitch_kept.expect("the pitch is kept as the view goes out");
         assert!((kept - RIG_PITCH).abs() < 1e-3, "{kept}");
+    }
+
+    /// Fixture: a camera at the eased zoom `zoom` with the setting `setting`, its own height 1, and, when `ramp` is given,
+    /// a running height ramp whose last value is that.
+    fn pivot_camera(zoom: f32, setting: f32, ramp: Option<f32>) -> Camera {
+        Camera {
+            zoom,
+            setting,
+            height: 1.0,
+            height_ramp: ramp.map(|_| (0.5, 0.2, 1.0)),
+            ramped: ramp.unwrap_or(7.0),
+            ..Camera::default()
+        }
+    }
+
+    /// `GetPivotOffset` (0x0076F657..0x0076F671): while the height ramp runs (+0x1AC) the height is the ramp's last value
+    /// (+0x19C), not the camera's.
+    #[test]
+    fn get_pivot_offset_0x0076f640_takes_the_running_ramps_value() {
+        assert_eq!(pivot_camera(1.0, 1.0, Some(3.0)).get_pivot_offset(), 3.0);
+    }
+
+    /// `GetPivotOffset` over the base's (0x007EDC40, 0x007EDC4B): with no ramp running the height is the camera's own
+    /// (+0x2C), whatever the ramp last held.
+    #[test]
+    fn get_pivot_offset_0x0076f640_without_a_ramp_is_the_cameras_height() {
+        assert_eq!(pivot_camera(1.0, 1.0, None).get_pivot_offset(), 1.0);
+    }
+
+    /// `GetPivotOffset` (0x0076F69D..0x0076F6AA): at or above `CLOSE_VIEW_ZOOM` of the eased zoom the height is not
+    /// blended at all.
+    #[test]
+    fn get_pivot_offset_0x0076f640_is_unblended_at_and_above_the_close_view() {
+        for zoom in [CLOSE_VIEW_ZOOM, 0.8, 1.0] {
+            assert_eq!(pivot_camera(zoom, zoom, None).get_pivot_offset(), 1.0, "zoom {zoom}");
+            assert_eq!(
+                pivot_camera(zoom, zoom, Some(3.0)).get_pivot_offset(),
+                3.0,
+                "zoom {zoom}"
+            );
+        }
+    }
+
+    /// `GetPivotOffset` (0x0076F6A7): a NaN eased zoom compares unordered and skips the blend.
+    #[test]
+    fn get_pivot_offset_0x0076f640_skips_the_blend_for_a_nan_zoom() {
+        assert_eq!(pivot_camera(f32::NAN, 0.0, None).get_pivot_offset(), 1.0);
+    }
+
+    /// `GetPivotOffset` (0x0076F6AC..0x0076F6D0): under `CLOSE_VIEW_ZOOM` the height is (1 - t) x height +
+    /// `TACTICAL_HEIGHT` x t, t = `GetViewBlend(true)`: exactly `TACTICAL_HEIGHT` at the tactical end, the mean halfway.
+    #[test]
+    fn get_pivot_offset_0x0076f640_blends_toward_the_tactical_height_in_the_band() {
+        assert_eq!(pivot_camera(-1.0, -1.0, None).get_pivot_offset(), TACTICAL_HEIGHT);
+        let mid = pivot_camera(-0.25, -0.25, None).get_pivot_offset();
+        assert!((mid - (1.0 + TACTICAL_HEIGHT) / 2.0).abs() < 1e-6, "{mid}");
+        let near = pivot_camera(0.2, 0.2, None).get_pivot_offset();
+        assert!((near - (0.8 + TACTICAL_HEIGHT * 0.2)).abs() < 1e-6, "{near}");
+    }
+
+    /// `GetPivotOffset` (0x0076F690, `Zoom` 0x007EE7E0): the blend is the eased zoom's, not the setting's.
+    #[test]
+    fn get_pivot_offset_0x0076f640_reads_the_eased_zoom_not_the_setting() {
+        assert_eq!(pivot_camera(0.9, -1.0, None).get_pivot_offset(), 1.0);
+        assert_eq!(pivot_camera(-1.0, 0.9, None).get_pivot_offset(), TACTICAL_HEIGHT);
+    }
+
+    /// `GetPivotOffset` (0x0076F68D, then 0x0076F6C3 reading out +8): a running ramp's value is what is blended.
+    #[test]
+    fn get_pivot_offset_0x0076f640_blends_the_ramps_value() {
+        assert_eq!(pivot_camera(-1.0, -1.0, Some(3.0)).get_pivot_offset(), TACTICAL_HEIGHT);
+        let mid = pivot_camera(-0.25, -0.25, Some(3.0)).get_pivot_offset();
+        assert!((mid - (3.0 + TACTICAL_HEIGHT) / 2.0).abs() < 1e-6, "{mid}");
     }
 
     /// Fixture: the rig's pitch and far pitch after a reset behind a new creature (`ResetBehind` 0x00770FF0 calling
