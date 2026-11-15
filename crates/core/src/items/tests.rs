@@ -3648,6 +3648,83 @@ fn can_equip_item_in_slot_0x006af630_only_the_talent_vector_is_searched_for_3036
     }
 }
 
+/// Tables for `CItem::IsHeavyOneHanded` (0x00A664E0): `slot_tables`' base items, with 210 both hands and IsHeavy 0, 211
+/// both hands and no IsHeavy cell, 212 both hands and RANGEDAMMO (7) and heavy, 213 heavy with no EquippableSlots cell.
+fn heavy_tables() -> Tables {
+    let mut data = slot_tables(None);
+    for (base, slots, heavy) in [
+        (210, Some(3), Some(0)),
+        (211, Some(3), None),
+        (212, Some(7), Some(1)),
+        (213, None, Some(1)),
+    ] {
+        if let Some(s) = slots {
+            data.ints.insert((BITM_BASE, "equippableslots".into(), base), s);
+        }
+        if let Some(h) = heavy {
+            data.ints.insert((BITM_BASE, "isheavy".into(), base), h);
+        }
+    }
+    data
+}
+
+/// A party-pool member without ability 3036, the one creature `CanEquipItemInSlot` (0x006AF630) asks about heavy
+/// one-handers for.
+fn pool_member(data: &Tables) -> (World, u32) {
+    let (mut w, c) = rigged(data);
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    (w, c)
+}
+
+/// `CItem::IsHeavyOneHanded` (0x00A664E0): EquippableSlots exactly `SlotToMask(1) | SlotToMask(0)` and IsHeavy non-zero
+/// (0x00A66534) is heavy one-handed, so a pool member without the talent cannot hold it in the off hand; the main hand
+/// takes it.
+#[test]
+fn is_heavy_one_handed_0x00a664e0_both_hands_and_heavy_is_heavy() {
+    use crate::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
+    let data = heavy_tables();
+    let (mut w, c) = pool_member(&data);
+    let heavy = made(&mut w, HEAVY_BASE);
+    assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_UNUSABLE);
+    assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_MAIN), EQUIP_OK);
+}
+
+/// `CItem::IsHeavyOneHanded` (0x00A664E0): IsHeavy read as 0, or not there at all (the read into 0 fails, `JZ` at
+/// 0x00A6652C), is not heavy: the pool member's off hand takes the item.
+#[test]
+fn is_heavy_one_handed_0x00a664e0_isheavy_0_or_missing_is_not_heavy() {
+    use crate::items::equipment::EQUIP_OK;
+    let data = heavy_tables();
+    let (mut w, c) = pool_member(&data);
+    let zero = made(&mut w, 210);
+    let missing = made(&mut w, 211);
+    assert_eq!(slot_reason(&mut w, &data, c, zero, SLOT_OFFHAND), EQUIP_OK);
+    assert_eq!(slot_reason(&mut w, &data, c, missing, SLOT_OFFHAND), EQUIP_OK);
+}
+
+/// `CItem::IsHeavyOneHanded` (0x00A664E0): the mask must be exactly the two hands (`CMP EAX, EDI; JNZ` at 0x00A66503): a
+/// heavy item that also fits RANGEDAMMO (7) is not heavy one-handed, and the pool member's off hand takes it.
+#[test]
+fn is_heavy_one_handed_0x00a664e0_another_mask_is_not_heavy_one_handed() {
+    use crate::items::equipment::EQUIP_OK;
+    let data = heavy_tables();
+    let (mut w, c) = pool_member(&data);
+    let wide = made(&mut w, 212);
+    assert_eq!(slot_reason(&mut w, &data, c, wide, SLOT_OFFHAND), EQUIP_OK);
+}
+
+/// `CItem::IsHeavyOneHanded` (0x00A664E0): a heavy item with no EquippableSlots cell is not heavy one-handed
+/// (`GetEquippableSlots` 0x00A66440 gives no 3). `CanEquipItemInSlot` has already refused it for the off hand by its mask
+/// (reason 0, 0x006AF664), never reaching the heavy test's reason 2.
+#[test]
+fn is_heavy_one_handed_0x00a664e0_no_equippable_slots_is_not_heavy_one_handed() {
+    use crate::items::equipment::EQUIP_NO;
+    let data = heavy_tables();
+    let (mut w, c) = pool_member(&data);
+    let bare = made(&mut w, 213);
+    assert_eq!(slot_reason(&mut w, &data, c, bare, SLOT_OFFHAND), EQUIP_NO);
+}
+
 /// 0x006AF75E: the answer is true only for reason 1. An equip (`CanAdd` 0x007970D0) goes through on reason 1 and is
 /// refused on reason 2 and on reason 0, the slot left as it was.
 #[test]
