@@ -1600,7 +1600,7 @@ mod tests {
         assert_eq!(log(1.0), 0.0);
         assert!((log(std::f32::consts::E) - 1.0).abs() < 1e-6);
         assert!((log(100.0) - 4.605_17).abs() < 1e-5);
-        assert!((log(0.5) + 0.693_147).abs() < 1e-6);
+        assert!((log(0.5) + std::f32::consts::LN_2).abs() < 1e-6);
     }
 
     /// `_CIlog` takes the log of the float in double and the result is rounded once to a float (`FSTP float` at
@@ -1690,7 +1690,7 @@ mod tests {
         assert_eq!(sqrt(4.0), 2.0);
         assert_eq!(sqrt(0.25), 0.5);
         assert_eq!(sqrt(1.0), 1.0);
-        assert!((sqrt(2.0) - 1.414_213_5).abs() < 1e-6);
+        assert!((sqrt(2.0) - std::f32::consts::SQRT_2).abs() < 1e-6);
     }
 
     /// `_CIsqrt` takes the root of the float in double and the result is rounded once to a float (`FSTP float` at

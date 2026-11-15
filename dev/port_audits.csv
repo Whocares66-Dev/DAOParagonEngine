@@ -760,8 +760,13 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0064ECF0,ScriptCommand::TAN,changed,True,,b2-1115-093430-49640,0.55,1.3
 0x0064ED50,ScriptCommand::ACOS,changed,True,,b2-1115-093430-49640,0.73,1.7
 0x0064EDB0,ScriptCommand::ASIN,changed,False,,b2-1115-093430-49640,0.31,0.9
+0x0064EE20,ScriptCommand::ATAN,changed,False,,b11-1115-101813-49640,0.32,1.3
+0x0064EE90,ScriptCommand::LOG,changed,True,,b11-1115-101813-49640,0.73,1.9
 0x0064EF00,ScriptCommand::POW,changed,True,,b9-1115-033715-33612,1.33,3.7
+0x0064EFA0,ScriptCommand::SQRT,changed,False,,b11-1115-101813-49640,1.06,1.4
+0x0064F010,ScriptCommand::ISVECTOREMPTY,changed,False,,b11-1115-101813-49640,0.37,1.5
 0x0064F0A0,ScriptCommand::VECTOR,changed,False,,b10-1115-004305-44076,0.56,1.6
+0x0064F120,ScriptCommand::GETVECTORMAGNITUDE,changed,False,,b11-1115-101813-49640,0.32,1.2
 0x0064F3A0,ScriptCommand::INTTOFLOAT,changed,False,,b9-1115-033715-33612,0.46,1.6
 0x0064F3F0,ScriptCommand::FLOATTOINT,changed,False,,b9-1115-033715-33612,0.43,1.2
 0x0064F440,ScriptCommand::INTTOSTRING,changed,False,,b9-1115-033715-33612,0.49,1.1
@@ -2345,6 +2350,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0076EAB0,CameraControllerExplore::GetViewBlend,changed,False,,b1-1115-092735-49640,0.51,2.6
 0x0076EBB0,CameraControllerExplore::GetFocusOffset,changed,False,,b1-1115-092735-49640,0.45,1.7
 0x0076EBE0,ObjectScreenPosition,changed,False,,b1-1115-092735-49640,0.62,2.4
+0x0076EC00,CameraControllerExplore::ClearPan,changed,False,,b4-1115-100714-49640,0.2,1.1
+0x0076EC30,CameraControllerExplore::GetFocus,changed,False,,b4-1115-100714-49640,1.13,2.7
+0x0076EF10,CameraControllerExplore::IsTacticalView,changed,False,,b4-1115-100714-49640,0.13,0.7
+0x0076EF50,CameraControllerExplore::IsTacticalCamera,changed,False,,b4-1115-100714-49640,0.33,1.5
+0x0076EFA0,CameraControllerExplore::ApplyOrbit,changed,True,,b4-1115-100714-49640,5.14,10.7
 0x00771060,CameraControllerExplore::TacticalStep,changed,True,True,b1-1112-204903-10424,16.37,9.0
 0x00795940,CreatureProperty::GetCurrent,changed,False,,b1-1115-013646-44076,0.2,0.7
 0x00795A10,CreaturePropertySimple::GetBase,changed,True,,b1-1115-013646-44076,1.26,3.2
