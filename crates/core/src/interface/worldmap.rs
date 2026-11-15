@@ -729,6 +729,17 @@ impl World {
         self.interface.world_map.load_screen = up;
     }
 
+    /// Whether the loading mode's scene (`GameModeLoading` +0x14C) is the world map's, 0x10, the test of the area load's step 2
+    /// (`CMP dword ptr [EDI + 0x14c], 0x10` at 0x006C8FBA). Only `UseWorldMapAsScreen` (0x006C6060) makes it so, called by
+    /// `SetLoadKind` (0x006C63F0) for the kinds 4, 5 and 7 ([`crate::Interface::loading_world_map_asked`]; the kinds 2, 3 and 8
+    /// set a scene of their own, and the steps' kind 6 leaves it), and only with the travel state (+0xA8) not 0
+    /// (0x006C6092). Its other test, the world map's scene up (`GUIWorldMap` +0xBC, 0x006C6077), is the host's screen's:
+    /// step 2 goes on only under `WorldMap` +0x100, which that scene's movie sets and every close of the scene clears
+    /// ([`Self::world_map_closed`]), so the scene is up wherever this answer is acted on.
+    pub fn loading_screen_is_world_map(&self) -> bool {
+        self.interface.loading_world_map_asked && self.interface.world_map.travel.state != 0
+    }
+
     /// Whether the area load holds this event: the area's POSTLOADEXIT (39, or 43 from a save) waits in step 7 (0x006C91F2..
     /// 0x006C9233) only while the load's screen is the world map (+0x14C == 0x10), its scene is up (`GUIWorldMap` +0xBC) and its
     /// movie answers that it is travelling (0x0072EDC0; no movie found answers done). The movie's answer is asked at every poll,
