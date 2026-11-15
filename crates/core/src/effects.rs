@@ -730,7 +730,10 @@ pub fn s_effects_holder_create_visual(world: &crate::World, object: u32, graphic
 /// The scripts' EFFECT_TYPE_AOE: an area of effect.
 pub const EFFECT_TYPE_AOE: i32 = 5;
 
-/// The visual effects' row an effect draws: a visual effect's own (its int 0), or an area of effect's (its int 2, where
+/// The visual effects' row an effect draws: a visual effect's own (its int 0), a type 2's (the interactive shimmer's: the
+/// row its made visual has in engine int 2, which its apply and each age of its holder make, `AgeEffect` 0x007A0B10 at
+/// 0x007A0BE6; the exe's age asks again while the handle +0x74 is -1, so a holder whose graphics were not placed or that
+/// was inactive when it was asked gets it at a later age, which here is the held pictures' doing), or an area of effect's (its int 2, where
 /// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
 /// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
 /// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
@@ -758,6 +761,14 @@ pub fn visual_of(e: &crate::EffectData) -> Option<i64> {
     match e.kind {
         crate::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
+        // The shimmer's, where its visual is made (engine int 2 the row `ApplyVisualEffect` 0x007A00A0 copied there): with the
+        // LootShimmer option off none is, though its int 0 holds the row all the same (`ApplyEffectType2` 0x007A01A0).
+        apply::TYPE_2 => e
+            .engine
+            .ints
+            .get(START_VISUAL_INT)
+            .filter(|&&r| r > 0)
+            .map(|&r| i64::from(r)),
         _ => None,
     }
     .or_else(|| e.visual_row().map(i64::from))

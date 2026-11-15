@@ -789,6 +789,31 @@ fn age_effect_0x007a0b10_makes_a_stopped_type_2_visual_again_and_only_type_2() {
     assert!(w.pictures.stops.is_empty());
 }
 
+/// `AgeEffect` (0x007A0B10) asks for a type 2 effect's visual at every age while its handle is -1 (`ApplyVisualEffect`, CALL at
+/// 0x007A0BE6, `CMP [ESI+0x74],-1` at 0x007A00B0), so a holder whose graphics are placed or that is made active after the
+/// visual was asked for still gets it: the made visual is one of the pictures its holder holds, by its row. With the
+/// LootShimmer option off none is made (0x007A0BD4), though the effect's int 0 holds the row, and a stopped one holds none.
+#[test]
+fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures() {
+    use super::apply::{TYPE_2, TYPE_2_ROW};
+    let mut w = World::default();
+    let c = creature(&mut w, "");
+    w.interface.game_mode = crate::GameMode::Explore;
+    // Applied with the option off: the row in its int 0, no visual made.
+    let mut unmade = held(TYPE_2, DURATION_INNATE, 0, c, 1);
+    unmade.ints = vec![TYPE_2_ROW];
+    w.get_mut(c).unwrap().effects = vec![unmade];
+    w.interface.loot_shimmer = false;
+    expire(&mut w);
+    assert!(crate::held_pictures(&w, c).is_empty(), "the option off: none made");
+    w.interface.loot_shimmer = true;
+    expire(&mut w);
+    assert_eq!(crate::held_pictures(&w, c), [(1, i64::from(TYPE_2_ROW))]);
+    w.interface.game_mode = crate::GameMode::Dialog;
+    expire(&mut w);
+    assert!(crate::held_pictures(&w, c).is_empty(), "stopped in a conversation");
+}
+
 /// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
 #[test]
 fn collect_matching_effects_keeps_the_list_order() {
