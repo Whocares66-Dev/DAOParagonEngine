@@ -3575,6 +3575,95 @@ mod tests {
         }
     }
 
+    /// A scene whose rays are clear and whose spheres answer `meets` (met: not clear), recording each sphere asked.
+    struct Spheres {
+        meets: bool,
+        asked: std::cell::RefCell<Vec<(Vec3, f32, u32)>>,
+    }
+    impl Spheres {
+        fn new(meets: bool) -> Self {
+            Spheres {
+                meets,
+                asked: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+    }
+    impl Sweeps for Spheres {
+        fn camera_sweep(&self, _: Vec3, _: Vec3, _: f32, _: u32) -> Option<Vec3> {
+            None
+        }
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+            true
+        }
+        fn sphere_clear(&self, at: Vec3, radius: f32, mask: u32) -> bool {
+            self.asked.borrow_mut().push((at, radius, mask));
+            !self.meets
+        }
+    }
+
+    /// The tactical camera's place at the far radius (`IsTacticalViewClear` 0x0076F380's `GetOrbitPlace` 0x006C3270).
+    fn far_place(cam: &Camera) -> Vec3 {
+        cam.focus.unwrap()
+            + Vec3::new(0.0, 0.0, cam.get_pivot_offset())
+            + from_spherical(FAR_RADIUS, cam.yaw, cam.pitch)
+    }
+
+    /// `CameraRig::IsSphereClear` (0x006C28B0) not wide: one sphere of 0.25 m (0x00AFF3E8) at the place it is given, under
+    /// 0x1024 (0x006C28FB).
+    #[test]
+    fn is_sphere_clear_0x006c28b0_asks_a_quarter_metre_sphere_under_0x1024() {
+        let scene = Spheres::new(false);
+        let cam = Camera {
+            yaw: 0.5,
+            pitch: 0.8,
+            ..tactical_zoom()
+        };
+        assert!(cam.tactical_view_clear(Some(&scene), false));
+        assert_eq!(*scene.asked.borrow(), vec![(far_place(&cam), PULL_RADIUS, PULL_MASK)]);
+        assert_eq!((PULL_RADIUS, PULL_MASK), (0.25, 0x1024));
+    }
+
+    /// `CameraRig::IsSphereClear` (0x006C28B0) wide: the radius is the wide scale (10.0 at 0x00C038F0) times 0.25, 2.5 m, under
+    /// the same mask.
+    #[test]
+    fn is_sphere_clear_0x006c28b0_wide_is_ten_times_the_radius() {
+        let scene = Spheres::new(false);
+        let cam = Camera {
+            yaw: 0.5,
+            pitch: 0.8,
+            ..tactical_zoom()
+        };
+        assert!(cam.tactical_view_clear(Some(&scene), true));
+        assert_eq!(
+            *scene.asked.borrow(),
+            vec![(far_place(&cam), WIDE_SCALE * PULL_RADIUS, PULL_MASK)]
+        );
+        assert_eq!(WIDE_SCALE * PULL_RADIUS, 2.5);
+    }
+
+    /// `CameraRig::IsSphereClear` (0x006C28B0, SETZ at 0x006C2915): a sphere that meets something is not clear, wide or not,
+    /// and the pan's test (`PanClearsLevel` 0x0076F420) asks the same 0.25 m sphere.
+    #[test]
+    fn is_sphere_clear_0x006c28b0_a_sphere_that_meets_something_is_not_clear() {
+        let cam = tactical_zoom();
+        assert!(!cam.tactical_view_clear(Some(&Spheres::new(true)), false));
+        assert!(!cam.tactical_view_clear(Some(&Spheres::new(true)), true));
+        assert!(cam.tactical_view_clear(Some(&Spheres::new(false)), true));
+        assert_eq!(CLEAR_RADIUS, PULL_RADIUS);
+    }
+
+    /// `CameraRig::IsSphereClear` (0x006C28B0, the JZ at 0x006C28CA): with no world nothing is asked and the place is clear,
+    /// so neither the tactical view's test fails nor the orbit's place is flagged in the level.
+    #[test]
+    fn is_sphere_clear_0x006c28b0_with_no_world_is_clear() {
+        let cam = tactical_zoom();
+        assert!(cam.tactical_view_clear(None, false));
+        assert!(cam.tactical_view_clear(None, true));
+        let mut pulled = tactical_zoom();
+        pulled.pull_in(None, Vec3::new(1.0, 2.0, 20.0), Vec3::ZERO, 1.0 / 60.0);
+        assert!(!pulled.zoom_blocked);
+    }
+
     const NO_INPUT: ZoomInput = ZoomInput {
         notches: 0.0,
         sensitivity: 2.0,
