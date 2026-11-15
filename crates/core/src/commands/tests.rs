@@ -1738,6 +1738,51 @@ fn set_vector_replaces_inside_the_array() {
     );
 }
 
+/// SetEventLocation (0x006585F0): only x, y and z of the location are copied (0x0065864E-0x0065866B); its area and
+/// orientation are not kept, so GetEventLocation answers the creator's area and the empty orientation.
+#[test]
+fn set_event_location_0x006585f0_drops_the_area_and_orientation() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let l = Functions::new(&mut w).keep_location(Location {
+        area: elsewhere,
+        position: Vec3::new(1.0, 2.0, 3.0),
+        facing: 0.0,
+        orientation: Some(Vec3::new(1.0, 0.0, 0.0)),
+    });
+    let ev = vectorless_event(&mut w, c);
+    let ev = call(&mut w, c, SET_EVENT_LOCATION, &[ev, I(0), l]).remove(0);
+    let got = location(&w, &call(&mut w, c, GET_EVENT_LOCATION, &[ev, I(0)]).remove(0));
+    assert_eq!(
+        (got.position, got.area, got.orientation),
+        (Vec3::new(1.0, 2.0, 3.0), area, Some(Vec3::ZERO))
+    );
+}
+
+/// SetEventLocation (0x006585F0): the event pushed back (0x00658686) is the one given with its vector set, nothing else
+/// changed.
+#[test]
+fn set_event_location_0x006585f0_changes_only_the_vector() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let mut e = EventData::new(1001);
+    e.creator = c;
+    e.target = c;
+    e.ints = vec![4, 5];
+    e.objects = vec![c];
+    let ev = Functions::new(&mut w).event_value(e.clone());
+    let ev = set_event_vector(&mut w, c, ev, 0, Vec3::new(1.0, 2.0, 3.0));
+    let mut got = event(&w, &ev);
+    assert_eq!(
+        got.locations.iter().map(|l| l.position).collect::<Vec<_>>(),
+        [Vec3::new(1.0, 2.0, 3.0)]
+    );
+    got.locations.clear();
+    assert_eq!(got, e);
+}
+
 /// An index at or past the end grows the array to index + 1, the vectors before it kept (SetSize(index + 1) at
 /// 0x00A5AA28), and stores at the index.
 #[test]
