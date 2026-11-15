@@ -545,7 +545,9 @@ pub fn levelup_target(
 /// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5 and 7 at
 /// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
 /// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
-/// pops nothing. Any other load's pops every screen.
+/// pops nothing. Any other load's pops every screen. The same answer is `UseWorldMapAsScreen`'s own (1 at 0x006C60DA, else 0
+/// at 0x006C60DE). When it is true, the world map is the load's screen (`SetScreen(0x10)` 0x006C60B3; the host's load
+/// screen asks this function) and the book backing's ShowBlack is set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`]).
 pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u8) -> bool {
     world_map_kind && map_shown && travel_state != 0
 }
@@ -829,6 +831,111 @@ mod tests {
                     "{scene} {kind}"
                 );
             }
+        }
+    }
+
+    /// `UseWorldMapAsScreen` 0x006C6060 answers 1 (0x006C60DA) only with the world map's scene shown (+0xBC, 0x006C6077)
+    /// and a travel state that is not 0 (`TEST EAX,EAX` at 0x006C6092): any non-zero state counts. A scene that is not
+    /// shown, or a state of 0, answers 0 (0x006C60DE).
+    #[test]
+    fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
+        for state in [1, crate::TRAVEL_STATE_EVENT, 3, u8::MAX] {
+            assert!(keeps_world_map_up(true, true, state), "state {state}");
+            assert!(
+                !keeps_world_map_up(true, false, state),
+                "scene not shown, state {state}"
+            );
+        }
+        assert!(!keeps_world_map_up(true, true, 0));
+        assert!(!keeps_world_map_up(true, false, 0));
+    }
+
+    /// `UseWorldMapAsScreen` 0x006C6060 clears GameModeGUI's +0x95 (0x006C60A8) only when it answers 1: then the GUI
+    /// mode's leave (0x007188C0) pops no screen and the travel's map stays up. When it answers 0, +0x95 stays set and
+    /// the leave pops every screen, the world map included ([`crate::interface::tree::Tree::pop_full_screens`]).
+    #[test]
+    fn use_world_map_as_screen_keeps_the_map_up_through_the_leave_only_when_it_answers_1() {
+        use crate::interface::tree::{Screen, Tree};
+        for (shown, state, kept) in [
+            (true, crate::TRAVEL_STATE_EVENT, true),
+            (true, 0, false),
+            (false, crate::TRAVEL_STATE_EVENT, false),
+        ] {
+            let mut t = Tree {
+                screen: Screen::WorldMap,
+                ..Tree::default()
+            };
+            // The leave, behind +0x95.
+            if !keeps_world_map_up(true, shown, state) {
+                t.pop_full_screens();
+            }
+            assert_eq!(t.up(Screen::WorldMap), kept, "shown {shown}, state {state}");
+        }
+    }
+
+    /// `UseWorldMapAsScreen` 0x006C6060 makes the world map the load's screen (`SetScreen(0x10)` at 0x006C60B3) only
+    /// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own screen.
+    #[test]
+    fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
+        let mut w = crate::World::default();
+        w.set_load_kind(7);
+        w.interface.world_map.travel.state = 0;
+        assert!(!w.loading_screen_is_world_map(), "no travel: the load's own screen");
+        w.interface.world_map.travel.state = crate::TRAVEL_STATE_EVENT;
+        assert!(w.loading_screen_is_world_map());
+        w.interface.world_map.travel.state = 1;
+        assert!(w.loading_screen_is_world_map(), "any state but 0");
+    }
+
+    /// `UseWorldMapAsScreen` 0x006C6060 sets the book backing's ShowBlack (`SetShowBlack(true)` 0x00716A00 at 0x006C60D5)
+    /// when the map is the load's screen and its scene is up. A load whose screen is not the map leaves ShowBlack as it
+    /// was, on or off.
+    #[test]
+    fn use_world_map_as_screen_turns_the_black_backing_on_only_for_the_maps_load() {
+        use crate::interface::tree::{Screen, Tree};
+        let mut t = Tree {
+            screen: Screen::WorldMap,
+            loading_map: true,
+            loading_up: true,
+            ..Tree::default()
+        };
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(t.bookback.show_black, "the map as the load's screen");
+
+        for before in [false, true] {
+            let mut t = Tree {
+                screen: Screen::WorldMap,
+                loading_map: false,
+                loading_up: true,
+                ..Tree::default()
+            };
+            t.bookback.show_black = before;
+            let (mut was_up, mut was_map) = (false, false);
+            t.book_scene(&mut was_up, &mut was_map);
+            assert_eq!(t.bookback.show_black, before, "another screen: untouched");
+        }
+    }
+
+    /// `SetLoadKind` 0x006C63F0, the one caller, calls `UseWorldMapAsScreen` 0x006C6060 only for the kinds 4, 5 and 7
+    /// (CALLs 0x006C647A, 0x006C64AC, 0x006C64CF). Any other kind keeps no map up, even with the scene shown and a travel.
+    #[test]
+    fn use_world_map_as_screen_is_asked_only_for_the_kinds_4_5_and_7() {
+        use crate::interface::mode_effects::LoadKind;
+        for kind in -1..=10 {
+            let asked = matches!(kind, 4 | 5 | 7);
+            assert_eq!(LoadKind::uses_world_map_as_screen(kind), asked, "kind {kind}");
+            assert_eq!(
+                keeps_world_map_up(asked, true, crate::TRAVEL_STATE_EVENT),
+                asked,
+                "kind {kind}"
+            );
+        }
+        let mut w = crate::World::default();
+        w.interface.world_map.travel.state = crate::TRAVEL_STATE_EVENT;
+        for kind in [2, 3, 8] {
+            w.set_load_kind(kind);
+            assert!(!w.loading_screen_is_world_map(), "kind {kind}");
         }
     }
 
