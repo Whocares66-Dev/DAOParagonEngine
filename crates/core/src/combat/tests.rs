@@ -6368,32 +6368,110 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
     assert!(w.get(c).unwrap().creature.party_ai_off);
 }
 
-/// GetAbilitiesDueToAOEs (389, 0x006734B0): the areas of effect among the creature's regions, in order, each with a
-/// non-zero ability; a trigger is skipped.
+/// An object of `kind` carrying area-of-effect data with `ability`, in the creature's area.
+fn aoe_holder(w: &mut World, c: u32, kind: ObjectType, ability: i32) -> u32 {
+    let area = w.get(c).unwrap().area;
+    let id = w.add(kind, "a", "a", area, Vec3::ZERO);
+    w.get_mut(id).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+        ability,
+        ..Default::default()
+    });
+    id
+}
+
+/// GetAbilitiesDueToAOEs' answer for `o`: the ints of the array it pushed.
+fn abilities_due_to_aoes(w: &mut World, o: u32) -> Vec<Value> {
+    match &call(w, o, GET_ABILITIES_DUE_TO_AOES, &[O(o)])[..] {
+        [Value::Array(INTS, v)] => v.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// GetAbilitiesDueToAOEs (389, 0x006734B0): the areas of effect among the creature's regions (+0xBA8), walked in list
+/// order (0x00673540-0x00673599), each one's ability (+0x4D4) pushed in that order (0x00673588), not sorted.
 #[test]
-fn abilities_due_to_the_areas_of_effect_the_creature_stands_in() {
+fn get_abilities_due_to_aoes_0x006734b0_pushes_in_region_order() {
     let mut w = World::default();
     let c = creature(&mut w);
+    let a = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 30);
+    let b = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
+    let d = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 22);
+    w.get_mut(c).unwrap().creature.regions = vec![a, b, d];
+    assert_eq!(abilities_due_to_aoes(&mut w, c), [I(30), I(11), I(22)]);
+    w.get_mut(c).unwrap().creature.regions = vec![d, a, b];
+    assert_eq!(abilities_due_to_aoes(&mut w, c), [I(22), I(30), I(11)]);
+}
+
+/// GetAbilitiesDueToAOEs (0x006734B0) pops one object (0x006734E0) and pushes one int array (0x006735D0) over the cell
+/// beneath, a creature's call and no object's alike.
+#[test]
+fn get_abilities_due_to_aoes_0x006734b0_pops_one_object_and_pushes_one_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
+    w.get_mut(c).unwrap().creature.regions = vec![a];
+    for (o, found) in [(c, vec![I(11)]), (OBJECT_INVALID, vec![])] {
+        let ops = vec![
+            Op::Const(I(7)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: GET_ABILITIES_DUE_TO_AOES,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        assert_eq!(machine.stack(), [I(7), Value::Array(INTS, found)]);
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers the empty array (the `JZ` at 0x00673529): a
+/// placeable or a trigger whose data lists an area of effect, no object, an id the world does not have.
+#[test]
+fn get_abilities_due_to_aoes_0x006734b0_is_empty_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
     let area = w.get(c).unwrap().area;
-    let aoe = |w: &mut World, ability: i32| {
-        let id = w.add(ObjectType::Placeable, "a", "a", area, Vec3::ZERO);
-        w.get_mut(id).unwrap().aoe = Some(crate::combat::aoe::AoeData {
-            ability,
-            ..Default::default()
-        });
-        id
-    };
-    let (first, none, last) = (aoe(&mut w, 11), aoe(&mut w, 0), aoe(&mut w, 22));
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let t = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    for o in [p, t] {
+        w.get_mut(o).unwrap().creature.regions = vec![a];
+    }
+    for o in [p, t, OBJECT_INVALID, 0x7777] {
+        assert_eq!(abilities_due_to_aoes(&mut w, o), [], "object {o}");
+    }
+}
+
+/// An id `GetAreaOfEffectObjectById` (0x005D5B90, its type byte compared at 0x005D5BBF) finds no area of effect for is
+/// skipped (the `JZ` at 0x0067356F): a trigger, a placeable carrying area-of-effect data, an id the world no longer has.
+#[test]
+fn get_abilities_due_to_aoes_0x006734b0_skips_ids_that_name_no_area_of_effect() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
+    let placeable = aoe_holder(&mut w, c, ObjectType::Placeable, 33);
+    let last = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 22);
+    let area = w.get(c).unwrap().area;
     let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
-    w.get_mut(c).unwrap().creature.regions = vec![first, trigger, none, last];
-    assert_eq!(
-        call(&mut w, c, GET_ABILITIES_DUE_TO_AOES, &[O(c)]),
-        [Value::Array(INTS, vec![I(11), I(22)])]
-    );
-    assert_eq!(
-        call(&mut w, c, GET_ABILITIES_DUE_TO_AOES, &[O(trigger)]),
-        [Value::Array(INTS, vec![])]
-    );
+    w.get_mut(c).unwrap().creature.regions = vec![first, trigger, placeable, 0x7777, last];
+    assert_eq!(abilities_due_to_aoes(&mut w, c), [I(11), I(22)]);
+}
+
+/// An area of effect whose ability is 0 is skipped (the `JZ` at 0x0067357D); two with the same ability each push it (no
+/// test of what is already there before the push_back at 0x00673588).
+#[test]
+fn get_abilities_due_to_aoes_0x006734b0_skips_ability_0_and_keeps_repeats() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
+    let none = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 0);
+    let b = aoe_holder(&mut w, c, ObjectType::AreaOfEffect, 11);
+    w.get_mut(c).unwrap().creature.regions = vec![a, none, b];
+    assert_eq!(abilities_due_to_aoes(&mut w, c), [I(11), I(11)]);
 }
 
 /// IsConjuring (731, 0x00659CC0): a creature whose command is in its conjure sub-action (type 7, the compare at

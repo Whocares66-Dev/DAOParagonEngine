@@ -458,14 +458,23 @@ impl Functions<'_> {
             GET_ABILITIES_DUE_TO_AOES => {
                 // GetAbilitiesDueToAOEs (0x006734B0, DAOLib dev/script_commands.csv): the creature's +0xBA8 list walked in
                 // order, the triggers skipped, each area of effect's ability (+0x4D4) pushed when it is not 0; an
-                // array. Empty for anything not a creature.
+                // array. Empty for anything not a creature (`GetCreatureById` 0x005D58C0, the `JZ` at 0x00673529). Each id
+                // is looked up with `GetAreaOfEffectObjectById` (0x005D5B90, called at 0x00673568): an id that names no
+                // area of effect, a trigger or one gone, is skipped (0x0067356F).
                 let o = m.pop_object()?;
                 let abilities: Vec<Value> = self
                     .creature_data(o)
+                    .filter(|_| self.is_creature(o))
                     .map(|c| c.regions.clone())
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|r| self.world.get(r).and_then(|r| r.aoe.as_ref()).map(|a| a.ability))
+                    .filter_map(|r| {
+                        self.world
+                            .get(r)
+                            .filter(|r| r.kind == ObjectType::AreaOfEffect)
+                            .and_then(|r| r.aoe.as_ref())
+                            .map(|a| a.ability)
+                    })
                     .filter(|&a| a != 0)
                     .map(Value::Int)
                     .collect();
