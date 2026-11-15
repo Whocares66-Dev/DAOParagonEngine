@@ -3518,6 +3518,137 @@ mod tests {
         assert_eq!(w.get(chest).unwrap().inventory, [i]);
         assert!(removed(&mut w).is_empty());
     }
+
+    /// `ListItemLocation::FindLocationFor` (0x007CA5E0) of `item` among `to`'s list, with `Stacks` for bitm_base.
+    fn place_for(w: &World, to: u32, item: u32) -> ListPlace {
+        let records = ItemRecords {
+            world: w,
+            data: Some(&Stacks),
+        };
+        ListItemLocation::of(records, to, item).find_location_for(item)
+    }
+
+    /// A non-stacking item tagged `tag` in `holder`'s list, last, in stacking group `group`.
+    fn held_item(w: &mut World, holder: u32, tag: &str, group: f32) -> u32 {
+        let i = item(w, NO_ITEM_ABILITY, tag);
+        let data = w.get_mut(i).unwrap().item.as_mut().unwrap();
+        data.owner = holder;
+        data.props.stacking_group = group;
+        w.get_mut(holder).unwrap().inventory.push(i);
+        i
+    }
+
+    fn set_group(w: &mut World, i: u32, group: f32) {
+        w.get_mut(i).unwrap().item.as_mut().unwrap().props.stacking_group = group;
+    }
+
+    /// A stackable item (0x007CA60E) takes the location of the first entry in list order that `CanStack` (0x007CA61A)
+    /// answers for: that entry's own (0x007CA623-0x007CA639), not a later one that would take it as well.
+    #[test]
+    fn find_location_for_0x007ca5e0_a_stackable_item_goes_onto_the_first_stack_that_takes_it() {
+        let (mut w, chest) = chest();
+        let unlike = held_stack(&mut w, chest, 3);
+        w.get_mut(unlike).unwrap().tag = "q".into();
+        let first = held_stack(&mut w, chest, 3);
+        let _second = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 2);
+        assert_eq!(place_for(&w, chest, arriving), ListPlace::Stack(first));
+    }
+
+    /// A stack `CanStack` refuses because it is full (its size not below StackSize) is passed over (`JZ` 0x007CA621 to the
+    /// next index): the walk goes on to the stack after it.
+    #[test]
+    fn find_location_for_0x007ca5e0_passes_over_a_full_stack() {
+        let (mut w, chest) = chest();
+        let _full = held_stack(&mut w, chest, STACK_SIZE);
+        let room = held_stack(&mut w, chest, 5);
+        let arriving = loose_stack(&mut w, 2);
+        assert_eq!(place_for(&w, chest, arriving), ListPlace::Stack(room));
+    }
+
+    /// A stackable item is never put beside an alike entry: its branch asks `CanStack` alone (`JZ` 0x007CA618 picks the
+    /// branch, `CanMergeWith` 0x007CA63C is the other's), so with only a full alike stack it goes to the end, in that
+    /// last entry's group plus 1.
+    #[test]
+    fn find_location_for_0x007ca5e0_a_stackable_item_no_stack_takes_goes_to_the_end() {
+        let (mut w, chest) = chest();
+        let full = held_stack(&mut w, chest, STACK_SIZE);
+        set_group(&mut w, full, 4.0);
+        let arriving = loose_stack(&mut w, 2);
+        assert_eq!(place_for(&w, chest, arriving), ListPlace::End { group: 5.0 });
+    }
+
+    /// An item that does not stack takes the first entry it `CanMergeWith` (0x007CA63C), at that entry's index and in
+    /// its stacking group (location word 1, 0x007CA67D-0x007CA683), not a later alike one's.
+    #[test]
+    fn find_location_for_0x007ca5e0_a_non_stacking_item_goes_before_the_first_alike_entry() {
+        let (mut w, chest) = chest();
+        let _other = held_item(&mut w, chest, "b", 1.0);
+        let first = held_item(&mut w, chest, "a", 3.0);
+        let _later = held_item(&mut w, chest, "a", 7.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert_eq!(
+            place_for(&w, chest, arriving),
+            ListPlace::Before {
+                entry: first,
+                group: 3.0
+            }
+        );
+    }
+
+    /// With no entry alike, the place is at the end (index `GetItemCount`, 0x007CA68F) in the last entry's group plus 1
+    /// (0x007CA657-0x007CA667): the last's, not the highest.
+    #[test]
+    fn find_location_for_0x007ca5e0_with_no_match_goes_to_the_end_in_the_last_group_plus_1() {
+        let (mut w, chest) = chest();
+        held_item(&mut w, chest, "b", 8.0);
+        held_item(&mut w, chest, "c", 5.0);
+        let arriving = item(&mut w, NO_ITEM_ABILITY, "a");
+        assert_eq!(place_for(&w, chest, arriving), ListPlace::End { group: 6.0 });
+    }
+
+    /// In an empty list (`JLE` 0x007CA5F6 to 0x007CA688) the place is the end, group 1, stackable or not.
+    #[test]
+    fn find_location_for_0x007ca5e0_in_an_empty_list_takes_group_1() {
+        let (mut w, chest) = chest();
+        let plain = item(&mut w, NO_ITEM_ABILITY, "a");
+        let stack = loose_stack(&mut w, 2);
+        assert_eq!(place_for(&w, chest, plain), ListPlace::End { group: 1.0 });
+        assert_eq!(place_for(&w, chest, stack), ListPlace::End { group: 1.0 });
+    }
+
+    /// The walk (0x007CA600) has no test of the entry against the item: an item already in the list answers its own entry,
+    /// beside itself if it does not stack, onto itself if it is a stack with room.
+    #[test]
+    fn find_location_for_0x007ca5e0_an_item_in_the_list_answers_its_own_entry() {
+        let (mut w, chest) = chest();
+        let plain = held_item(&mut w, chest, "a", 2.0);
+        let stack = held_stack(&mut w, chest, 3);
+        assert_eq!(
+            place_for(&w, chest, plain),
+            ListPlace::Before {
+                entry: plain,
+                group: 2.0
+            }
+        );
+        assert_eq!(place_for(&w, chest, stack), ListPlace::Stack(stack));
+    }
+
+    /// Through `ItemLocation::Add` (0x00762240): a stackable item whose only alike stack is full merges nowhere and is placed
+    /// at the end, after the other entries, not beside the full stack, in the last entry's group plus 1.
+    #[test]
+    fn find_location_for_0x007ca5e0_add_places_a_stack_no_stack_takes_at_the_end() {
+        let (mut w, chest) = chest();
+        let full = held_stack(&mut w, chest, STACK_SIZE);
+        set_group(&mut w, full, 1.0);
+        let other = held_item(&mut w, chest, "x", 4.0);
+        let arriving = loose_stack(&mut w, 2);
+        add_to(&mut w, chest, arriving, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
+        assert_eq!(w.get(chest).unwrap().inventory, [full, other, arriving]);
+        assert_eq!(size(&w, arriving), 2);
+        let group = w.get(arriving).unwrap().item.as_ref().unwrap().props.stacking_group;
+        assert_eq!(group, 5.0);
+    }
 }
 
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
