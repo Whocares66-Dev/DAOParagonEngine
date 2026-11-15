@@ -10506,38 +10506,109 @@ mod tests {
         )
     }
 
-    /// GetFollowerWouldBeLocation (0x00666650): the location holds the controlled creature's area and orientation vector
-    /// (+0x254, +0x130, `MOVAPS` at 0x00666725) at the slot's spot; for the controlled creature itself, whom 0x00632640 answers
-    /// false, the default location (0x007ABD00).
-    #[test]
-    fn get_follower_would_be_location_0x00666650_copies_the_controlled_creatures_orientation() {
+    /// A hero in an area with one ACTIVE follower `a` in it, for the tests of 0x00666650.
+    fn hero_and_follower_in_area() -> (World, u32, u32, u32) {
         let mut w = World::default();
         let hero = w.hero();
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
-        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
+        (w, hero, area, a)
+    }
+
+    /// GetFollowerWouldBeLocation (0x00666650): the position is the spot 0x00632640 -> 0x00760810 gives the follower's
+    /// slot behind the controlled creature (MOVAPS at 0x0066671D): slot 0 behind the hero at the origin is to its left.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_positions_at_the_slots_spot() {
+        let (mut w, hero, _, a) = hero_and_follower_in_area();
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
-        let at = would_be_of(&mut w, a, hero, None).unwrap();
-        let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
-            panic!("{got:?}")
-        };
-        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
-            panic!("no location")
-        };
+        let l = kept_location(&w, &got);
+        assert_eq!(Some(l.position), would_be_of(&mut w, a, hero, None));
+        let near = |p: Vec3, q: Vec3| (p - q).to_array().iter().all(|d| d.abs() < 1e-4);
+        assert!(near(l.position, Vec3::new(-1.5, -1.0, 0.0)), "{:?}", l.position);
+    }
+
+    /// 0x00666650: the location holds the controlled creature's area (+0x254 at 0x00666714) and orientation vector
+    /// (+0x130, MOVAPS at 0x00666725), not the follower's: a follower in another area and facing elsewhere is answered
+    /// with the hero's.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_takes_the_controlled_creatures_area_and_orientation() {
+        let (mut w, hero, area, a) = hero_and_follower_in_area();
+        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "", w.module(), Vec3::ZERO);
+        {
+            let f = w.get_mut(a).unwrap();
+            f.area = elsewhere;
+            f.orientation = Vec3::new(1.0, 0.0, 0.0);
+        }
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        let l = kept_location(&w, &got);
+        assert_eq!((l.area, l.orientation), (area, Some(LEADER_ORIENTATION)));
+    }
+
+    /// 0x00666650 for the controlled creature itself: 0x00632640 answers false (its `param_1 != param_2`, 0x00632652) and
+    /// the default CScriptLocation (0x007ABD00) is pushed.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_of_the_controlled_creature_is_the_default_location() {
+        let (mut w, hero, _, _) = hero_and_follower_in_area();
+        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
+        assert_eq!(kept_location(&w, &got), Location::empty());
+    }
+
+    /// 0x00666650 for a creature in neither list: its slot is past the table (0x00760819) and, with no host to search,
+    /// the answer is the controlled creature's own place, in its area and with its orientation.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_past_the_table_is_the_controlled_creatures_place() {
+        let (mut w, hero, area, _) = hero_and_follower_in_area();
+        w.get_mut(hero).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
+        w.get_mut(hero).unwrap().orientation = LEADER_ORIENTATION;
+        let stranger = w.add(ObjectType::Creature, "s", "", area, Vec3::new(9.0, 9.0, 0.0));
+        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(stranger)]);
+        let l = kept_location(&w, &got);
         assert_eq!(
             (l.area, l.position, l.orientation),
-            (area, at, Some(LEADER_ORIENTATION))
+            (area, Vec3::new(3.0, 4.0, 0.0), Some(LEADER_ORIENTATION))
         );
-        let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(hero)]);
-        let Value::Engine(crate::vm::value::Engine { id, .. }) = got[0] else {
-            panic!("{got:?}")
-        };
-        let Some(crate::world::EngineData::Location(l)) = w.engine(id) else {
-            panic!("no location")
-        };
-        assert_eq!(*l, Location::empty());
+    }
+
+    /// 0x00666650 pops one object (0x0066668E) and pushes one location (StackPushEngineStructure type 1, 0x00666739): a
+    /// value beneath its argument stays, under the answer.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_pops_one_object_and_pushes_one_location() {
+        let (mut w, hero, _, a) = hero_and_follower_in_area();
+        let mut ops: Vec<crate::Op> = [O(a), I(5)].iter().rev().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: GET_FOLLOWER_WOULD_BE_LOCATION,
+            args: 1,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        let result = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(result.is_ok());
+        let stack = machine.stack().to_vec();
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], I(5));
+        assert!(matches!(stack[1], Value::Engine(_)), "{:?}", stack[1]);
+    }
+
+    /// 0x00666650 only reads: the follower stays where it is, the party and the controlled creature are as they were, and
+    /// a second call answers the same location.
+    #[test]
+    fn get_follower_would_be_location_0x00666650_changes_nothing() {
+        let (mut w, hero, _, a) = hero_and_follower_in_area();
+        w.get_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
+        let before = (members(&w), pool(&w), controlled(&w));
+        let first = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        let first = kept_location(&w, &first);
+        let second = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
+        assert_eq!(kept_location(&w, &second), first);
+        assert_eq!(w.get(a).unwrap().position, Vec3::new(7.0, 2.0, 0.0));
+        assert_eq!((members(&w), pool(&w), controlled(&w)), before);
     }
 
     /// The location a GetFollowerWouldBeLocation call keeps, from the value it pushed.
