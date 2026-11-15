@@ -1141,6 +1141,11 @@ impl Host for Functions<'_> {
                 // 0x006985F0, the gate, the target set to self where it is none, the script, then the
                 // listeners), not through engineevents.gda. A script not in the install runs nothing
                 // and the caller goes on (handle_event).
+                // Left: the null event, which the handler hands on unchecked: 0x006985F0 runs nothing for it (`JZ` at
+                // 0x00698621) and the area's 0x0067BFB0 and the module's 0x005FE840 read its type through the null
+                // pointer (0x0067BFC5, 0x005FE855), a fault. The null handle here is also the one an undefined event
+                // variable holds, read as the empty event (`pop_event`), as SignalEvent takes it; the shipped scripts
+                // hand on the event GetCurrentEvent gave them inside an event's own script, never null.
                 let e = self.pop_event(m)?;
                 let name = m.stack_pop_resource()?; // StackPopResource, 0x0065874C
                 let caller = m.caller;
@@ -5623,6 +5628,28 @@ mod tests {
         let mut world = World::default();
         let mut scripts = table(&["x_core"]);
         assert_eq!(handle_then_print(&mut world, &mut scripts, 0x7777, "x_core"), ["after"]);
+    }
+
+    /// A creature's event goes through DeliverEventScript (0x006985F0, called at 0x0065880E), whose gate (IsEventEnabled
+    /// at 0x00698633, `JNZ` at 0x0069863C) frees an event of a type the creature switched off: no script and no listener
+    /// told. An area's goes to 0x0067BFB0 (at 0x0065884C), which asks no gate: its script runs.
+    #[test]
+    fn handle_event_is_gated_for_an_object_alone() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.listen(creature, listener, 1001);
+        world.set_event_enabled(creature, 1001, false);
+        world.set_event_enabled(area, 1001, false);
+        let mut scripts = table(&["x_core", "l_core"]);
+        assert_eq!(
+            handle_then_print(&mut world, &mut scripts, creature, "x_core"),
+            ["after"]
+        );
+        let log = handle_then_print(&mut world, &mut scripts, area, "x_core");
+        assert_eq!(log, ["1001x_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
     }
 
     /// A creature's event goes through DeliverEventScript (0x006985F0, called at 0x0065880E), which fills a target of -1
