@@ -384,6 +384,8 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
     for id in ids {
         // The callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F).
         super::apply::remove_visual_effect(world, holder, id);
+        // Its answer 1 (0x007A018C) has the callback run the holder's slot 0x34 (CALL EDX at 0x007A0C70).
+        crate::creature_update::mark_effects_dirty(world, holder);
     }
 }
 

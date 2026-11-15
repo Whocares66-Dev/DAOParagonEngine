@@ -3551,6 +3551,55 @@ fn made_visual(kind: i32, duration_type: i32, c: u32, id: i32) -> EffectData {
     e
 }
 
+/// `RemoveEffectKeep` (0x007A0C50) on a visual effect (type 4): `RemoveEffect` (CALL 0x007A08E0) hands it to its handler,
+/// `RemoveVisualEffect` (0x007A0150), whose visual is stopped while the effect stays listed and valid (the answer 3).
+#[test]
+fn remove_effect_keep_stops_a_visual_effects_visual_and_keeps_it_listed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    world.get_mut(c).unwrap().effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1)];
+    Functions::new(&mut world).remove_all_effects_keep(c);
+    let kept: Vec<_> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.id, e.invalid, e.visual_stopped))
+        .collect();
+    assert_eq!(kept, [(1, false, true)]);
+}
+
+/// The death effect's apply (0x007A12E0) walks its innate visual effects with the callback `RemoveEffectKeep` (0x007A0C50),
+/// whose answer 1 from `RemoveVisualEffect` (0x007A018C) has the holder's slot 0x34 run (CALL EDX at 0x007A0C70): the
+/// creature's effects are dirty, the innate visual stopped and still listed and valid. With no innate visual, no callback
+/// runs and the creature stays clean.
+#[test]
+fn the_deaths_stop_of_an_innate_visual_marks_the_creatures_effects_dirty() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let o = world.get_mut(c).unwrap();
+    o.effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1)];
+    o.creature.timers.effects_dirty = false;
+    super::death::stop_innate_visuals(&mut world, c);
+    let o = world.get(c).unwrap();
+    assert!(o.creature.timers.effects_dirty);
+    assert_eq!(
+        o.effects
+            .iter()
+            .map(|e| (e.id, e.invalid, e.visual_stopped))
+            .collect::<Vec<_>>(),
+        [(1, false, true)]
+    );
+
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let o = world.get_mut(c).unwrap();
+    o.effects = vec![made_visual(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, c, 1)];
+    o.creature.timers.effects_dirty = false;
+    super::death::stop_innate_visuals(&mut world, c);
+    assert!(!world.get(c).unwrap().creature.timers.effects_dirty);
+}
+
 /// `ApplyDeathEffectHandler` (0x007A12E0): the effect is made duration type 6 (0x007A131F) and priority 999 (0x007A1326),
 /// whatever it was given.
 #[test]

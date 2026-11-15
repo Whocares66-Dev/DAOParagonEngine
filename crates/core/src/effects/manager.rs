@@ -186,6 +186,10 @@ impl Functions<'_> {
             Callback::RemoveKeep => {
                 // 0x007A0C50: the handler alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
                 self.run_remove_handlers(holder, id, events);
+                // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
+                // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
+                // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
+                crate::creature_update::mark_effects_dirty(self.world, holder);
                 Walked::Keep
             }
         }
@@ -735,15 +739,25 @@ mod tests {
         assert_eq!(listed(&w, c), [(1, true), (2, true), (3, true), (4, true), (5, true)]);
     }
 
-    /// `RemoveAllEffects` (0x007A1710): `RemoveEffectKeep` answers 3 for every effect, so the walk drops none and the holder's
-    /// slot 0x34 (`MarkEffectsDirty`, only after an answer of 1 at 0x0079F688) is not called: its effects stay clean.
+    /// `RemoveAllEffects` (0x007A1710): `RemoveEffectKeep` answers 3 for every effect, so the walk drops none, but its own
+    /// call of the holder's slot 0x34 after `RemoveEffect`'s answer 1 (CMP at 0x007A0C64, CALL EDX at 0x007A0C70,
+    /// `MarkEffectsDirty` 0x0069EB30) marks the creature's effects dirty.
     #[test]
-    fn remove_all_effects_0x007a1710_leaves_the_holder_clean() {
+    fn remove_effect_keep_0x007a0c50_marks_the_holders_effects_dirty() {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
         w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
         Functions::new(&mut w).remove_all_effects_keep(c);
-        assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
+        assert!(w.get(c).unwrap().creature.timers.effects_dirty);
         assert_eq!(listed(&w, c), [(1, true), (2, true)]);
+    }
+
+    /// With no effect to give the callback, `RemoveEffectKeep` never runs, and nothing marks the holder dirty.
+    #[test]
+    fn remove_all_effects_keep_with_no_effect_leaves_the_holder_clean() {
+        let (mut w, c) = holder_with(&[]);
+        w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        Functions::new(&mut w).remove_all_effects_keep(c);
+        assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
     }
 
     /// The holder's slot 0x34 (CALL EDX at 0x007A0C3B, `MarkEffectsDirty` 0x0069EB30) runs, for an ended effect and for one
