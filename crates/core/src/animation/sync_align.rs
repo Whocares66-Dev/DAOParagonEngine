@@ -1153,4 +1153,39 @@ mod tests {
         after_play(&mut w, owner, other_row, true);
         assert!(!w.sync_rate_runs(owner));
     }
+
+    /// A sync-align with a record made and its rate (+0xC) set to `rate`.
+    fn with_rate(rate: f32) -> SyncAlign {
+        let mut s = SyncAlign::new(1);
+        s.record_mut().rate = rate;
+        s
+    }
+
+    /// `IsRatePositive` (0x0069F810): with no record (the null test, JZ at 0x0069F815) the answer is false.
+    #[test]
+    fn is_rate_positive_without_a_record_is_false() {
+        let s = SyncAlign::new(1);
+        assert!(s.record().is_none());
+        assert!(!s.is_rate_positive());
+    }
+
+    /// `IsRatePositive` (0x0069F810): the record's rate (+0xC) is compared with 1e-6 (0x00B0F2A4, FCOMP at 0x0069F81D): only a
+    /// rate strictly above it is positive; 1e-6 itself, zero and a negative rate are not.
+    #[test]
+    fn is_rate_positive_only_strictly_above_the_epsilon() {
+        assert!(with_rate(1.0).is_rate_positive());
+        assert!(with_rate(REVERSE_RATE.abs()).is_rate_positive());
+        assert!(with_rate(EPS * 2.0).is_rate_positive());
+        assert!(!with_rate(EPS).is_rate_positive());
+        assert!(!with_rate(EPS / 2.0).is_rate_positive());
+        assert!(!with_rate(0.0).is_rate_positive());
+        assert!(!with_rate(REVERSE_RATE).is_rate_positive());
+        assert!(!with_rate(-1.0).is_rate_positive());
+    }
+
+    /// `IsRatePositive` (0x0069F810): a NaN rate compares unordered, and the JP at 0x0069F825 takes the false path.
+    #[test]
+    fn is_rate_positive_is_false_for_a_nan_rate() {
+        assert!(!with_rate(f32::NAN).is_rate_positive());
+    }
 }
