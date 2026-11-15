@@ -158,6 +158,11 @@ fn above_ten(rows: &Rows, o: &Object, attribute: i32) -> f32 {
 /// `Formula_Defense` 0x0079CC90, 4 `Formula_ApBonus` 0x0079CD40, 5 `Formula_SpellPower` 0x0079CDF0, 6 `Formula_Health`
 /// 0x0079CEA0, 7 `Formula_ManaStamina` 0x0079CF50, 8 `Formula_ResistanceMind` 0x0079D000, 9 `Formula_ResistancePhysical`
 /// 0x0079D0F0; the others share 0 (0x0083A430). Each reads a missing attribute as 0, which `get` does for one never set.
+///
+/// Not ported, as play does not reach them: Evaluate's null-container test (0x0079C5B9), since only the definitions'
+/// templates have no container (EBX zeroed at 0x00796553 in LoadDefinitions) and totals are read of a creature's
+/// properties alone; and its re-entry guard (0x0079C5CD), since the formulas read the attributes 1-6, whose rows have no
+/// link, so none reads its own property.
 fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
     let a = |id| above_ten(rows, o, id);
     let less_ten = |id| get(rows, o, id, TOTAL) - 10.0;
