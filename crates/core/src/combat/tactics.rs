@@ -666,6 +666,98 @@ mod tests {
         }
     }
 
+    /// GetNumTactics (0x0066D580) pops one object (0x0066D58F) and pushes one int (0x0066D5E6) over the cell beneath, a
+    /// creature with tactics or anything else.
+    #[test]
+    fn get_num_tactics_0x0066d580_pops_one_object_and_pushes_one_int() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        for (o, n) in [(c, TACTICS_AT_FIRST), (OBJECT_INVALID, 0)] {
+            let ops = vec![
+                Op::Const(I(7)),
+                Op::Const(O(o)),
+                Op::Action {
+                    command: GET_NUM_TACTICS,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+            assert_eq!(machine.stack(), [I(7), I(n)]);
+        }
+    }
+
+    /// The count of the tactics list's rows ((end - begin) >> 2 of +0x6C, 0x0066D5D5): a new member's 4 (the constructor
+    /// 0x007B1120), then whatever SetNumTactics set.
+    #[test]
+    fn get_num_tactics_0x0066d580_answers_the_number_of_rows() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(TACTICS_AT_FIRST)]);
+        resize(&mut w, c, 7);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(7)]);
+        let c = with_rows(&mut w, &[row(5), row(6)]);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(2)]);
+    }
+
+    /// The party AI switched off (Enabled, +0x5C, clear: the JZ at 0x0066D5C0): 0, whatever the rows; on again, the count.
+    #[test]
+    fn get_num_tactics_0x0066d580_is_0_while_the_party_ai_is_off() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let rows = vec![row(5), row(6), row(7)];
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: false,
+                entries: rows.clone(),
+                ..TacticsData::default()
+            }
+        ));
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
+        assert_eq!(tactics_of(&w, c).unwrap().entries.len(), 3);
+        assert!(restore_tactics(
+            &mut w,
+            c,
+            TacticsData {
+                enabled: true,
+                entries: rows,
+                ..TacticsData::default()
+            }
+        ));
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(3)]);
+    }
+
+    /// No tactics object (PartyTactics::Of 0x007AD0D0 null, the JZ at 0x0066D5B4): a creature outside the pool, a placeable,
+    /// an invalid id answer the 0 EDI starts at (0x0066D58D).
+    #[test]
+    fn get_num_tactics_0x0066d580_is_0_without_a_tactics_object() {
+        let mut w = World::default();
+        let c = follower(&mut w);
+        let area = w.get(c).unwrap().area;
+        let outsider = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        w.get_mut(outsider).unwrap().creature.num_tactics = 5;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [outsider, p, OBJECT_INVALID] {
+            assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// A list resized to no rows (the null begin at 0x0066D5CD, or a size of 0) answers 0.
+    #[test]
+    fn get_num_tactics_0x0066d580_is_0_for_an_empty_list() {
+        let mut w = World::default();
+        let c = with_rows(&mut w, &[row(5)]);
+        resize(&mut w, c, 0);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
+        let c = with_rows(&mut w, &[]);
+        assert_eq!(call(&mut w, c, GET_NUM_TACTICS, &[O(c)]), [I(0)]);
+    }
+
     /// SetNumTactics (0x007AFB70) resizes each custom preset as the live rows (0x007AFBC4): each keeps its rows below n
     /// and gets new rows past its old length.
     #[test]
