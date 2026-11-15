@@ -2464,6 +2464,43 @@ mod items_tests {
         assert!(events(&mut r.w).is_empty());
     }
 
+    /// SetItemIrremovable's handler (0x006654B0) passes `value != 0` (`CMP / SETNZ` at 0x006654F8): any nonzero value, negative
+    /// ones too, sets the flag.
+    #[test]
+    fn set_item_irremovable_0x006654b0_takes_any_nonzero_value_as_true() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        for v in [5, -1] {
+            r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(0)]);
+            assert!(!irremovable(&r, sword));
+            r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(v)]);
+            assert!(irremovable(&r, sword), "value {v}");
+        }
+    }
+
+    /// 0x006654F6: an object that is no item (`GetItemById` 0x005D5870 gives null) is passed over, and the handler returns 0
+    /// (0x00665508) with nothing pushed: a creature given keeps its state, OBJECT_INVALID is no error.
+    #[test]
+    fn set_item_irremovable_0x006654b0_passes_over_an_object_that_is_no_item() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.call(c, SET_ITEM_IRREMOVABLE, &[O(c), I(1)]).is_empty());
+        assert!(r.w.get(c).unwrap().item.is_none());
+        assert!(r.call(c, SET_ITEM_IRREMOVABLE, &[O(OBJECT_INVALID), I(1)]).is_empty());
+        assert!(!irremovable(&r, sword));
+    }
+
+    /// The handler pushes nothing for an item either (0x00665508 returns 0, no push).
+    #[test]
+    fn set_item_irremovable_0x006654b0_pushes_no_value() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.call(c, SET_ITEM_IRREMOVABLE, &[O(sword), I(1)]).is_empty());
+    }
+
     /// SetItemIrremovable (`ForScript_SetItemIrremovable` 0x00752BF0), SetItemIndestructible (0x00752C30) and SetItemAbilityId
     /// (0x00752D80) each end by calling the item's holder's slot 0x28 with it (the `CALL EAX` at 0x00752C1E, 0x00752C5E and 0x00752DAE):
     /// `ListItemLocation::ReAddItem` (0x007CA770) for a list location, which takes the item out and adds it again, so one whose
