@@ -466,9 +466,16 @@ impl Functions<'_> {
                 // 0x006A8AC0 after `CreateHero` 0x0069D910's template load; an import's `CreateHeroFromChargen` 0x0069DF10 at
                 // 0x0069E015, its one caller 0x006D19E4; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
                 // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
-                // the hero gets its XP in the game.
-                let o = m.pop_object()?;
-                m.push(Value::Int(crate::party::follower_state(self.world, o)));
+                // the hero gets its XP in the game. The handler asks only where the client has a party
+                // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E6A8 and 0x0065E6AF: `get_party`); with none,
+                // 0 is pushed (`XOR ESI,ESI` at 0x0065E685).
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E687
+                let v = if crate::party::get_party(self.world).is_some() {
+                    crate::party::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
+                } else {
+                    0
+                };
+                m.push(Value::Int(v)); // CALL 0x00A2D650 at 0x0065E6C4
             }
             GET_PARTY => {
                 // GetParty (0x00651610) is a stub: it pops its argument and pushes OBJECT_INVALID, whatever it is given

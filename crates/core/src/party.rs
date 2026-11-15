@@ -4400,16 +4400,81 @@ mod tests {
         assert_eq!(pool(&w), in_pool_before);
     }
 
-    /// GetFollowerState (0x0065E670) pushes what 0x00632810 answers: the stored state, the hero's ACTIVE, and 0 for
-    /// OBJECT_INVALID and an id with no object.
+    /// GetFollowerState (0x0065E670) with a party pushes the state 0x00632810 answers (CALL at 0x0065E6B6, pushed at
+    /// 0x0065E6C4): a follower's state as stored, whichever it is.
     #[test]
-    fn get_follower_state_0x0065e670_pushes_the_lookups_answer() {
+    fn get_follower_state_0x0065e670_pushes_a_followers_stored_state() {
         let (mut w, hero, f) = hero_and_follower();
-        set_follower_state(&mut w, f, UNAVAILABLE);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(UNAVAILABLE)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(ACTIVE)]);
+        for state in [AVAILABLE, UNAVAILABLE, SUSPENDED] {
+            set_follower_state(&mut w, f, state);
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(state)]);
+        }
+    }
+
+    /// 0x0065E670 with a party: the hero never given a state pushes ACTIVE (its making's entry); a state a script
+    /// sets on the hero is what is pushed after.
+    #[test]
+    fn get_follower_state_0x0065e670_pushes_the_heros_active_then_what_is_set() {
+        let (mut w, hero, _) = hero_and_follower();
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(hero)]), [I(ACTIVE)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(OBJECT_INVALID)]), [I(0)]);
-        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(9999)]), [I(0)]);
+        set_follower_state(&mut w, hero, UNAVAILABLE);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(hero)]), [I(UNAVAILABLE)]);
+    }
+
+    /// 0x0065E670 with a party: OBJECT_INVALID, an id that is no object, a creature never given a state and a
+    /// follower whose entry INVALID erased each push 0 (FOLLOWER_STATE_INVALID).
+    #[test]
+    fn get_follower_state_0x0065e670_pushes_0_for_an_id_with_no_entry() {
+        let (mut w, hero, f) = hero_and_follower();
+        let stranger = w.add(ObjectType::Creature, "stranger", "", w.module(), Vec3::ZERO);
+        set_follower_state(&mut w, f, 0);
+        for o in [OBJECT_INVALID, 9999, stranger, f] {
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// 0x0065E670 with no party (`g_clientExoApp`+0xD0's +0x58 null, the JZ at 0x0065E6AF): 0x00632810 is not asked and
+    /// the 0 in ESI (0x0065E685) is pushed, for the hero and a follower with a stored state alike.
+    #[test]
+    fn get_follower_state_0x0065e670_pushes_0_with_no_party() {
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        for o in [hero, f, OBJECT_INVALID] {
+            assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(o)]), [I(0)]);
+        }
+    }
+
+    /// 0x0065E670 pops one object (0x0065E687) and pushes one int (0x0065E6C4): a value beneath its argument is left
+    /// where it was, under the answer, with a party and without.
+    #[test]
+    fn get_follower_state_0x0065e670_pops_one_object_and_pushes_one_int() {
+        let run = |w: &mut World, hero: u32, cells: &[Value]| {
+            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
+            ops.push(crate::Op::Action {
+                command: GET_FOLLOWER_STATE,
+                args: 1,
+            });
+            ops.push(crate::Op::Retn);
+            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+            let mut machine = crate::Machine::default();
+            machine.caller = hero;
+            let result = machine.run(&script, &mut Functions::new(w));
+            (result, machine.stack().to_vec())
+        };
+        let (mut w, hero, f) = hero_and_follower();
+        set_follower_state(&mut w, f, AVAILABLE);
+        let (result, stack) = run(&mut w, hero, &[O(f), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(AVAILABLE)]);
+        let party = w.party();
+        w.destroy(party);
+        let (result, stack) = run(&mut w, hero, &[O(f), I(5)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(0)]);
     }
 
     /// SetFollowerSubState (0x00632880) on a pool member: its entry's sub-state (+4) is the value, which GetFollowerSubState
