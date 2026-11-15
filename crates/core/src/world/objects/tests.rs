@@ -142,8 +142,9 @@ fn deactivating_ends_a_death_under_way() {
 }
 
 /// SetObjectActive (140, 0x006618B0) activating a creature with an animation: the clip is handed to the host, a STATIC
-/// Wait of 80 % of its length is queued at the front (the demon's 3.33 s, the wisps' 2.64 s), and the visual effect for
-/// nVFX runs for the clip's length; a hard ClearAllCommands leaves the Wait; no animation, no Wait.
+/// Wait of its whole ms less a truncated fifth of them (`Animation::BlendLength` 0x00694FE0, the `SUB` at 0x00661A28) is
+/// queued at the front (the demon's 3.333 s, the wisps' 2.64 s), and the visual effect for nVFX runs for the clip's
+/// length; no animation, no Wait.
 #[test]
 fn activating_with_an_animation_queues_a_static_wait() {
     let mut world = World::default();

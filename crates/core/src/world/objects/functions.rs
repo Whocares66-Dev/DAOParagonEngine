@@ -380,6 +380,10 @@ impl Functions<'_> {
                     // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
                     // "Activating with an animation queues a Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.333 s,
                     // which holds the creature's AI.
+                    // Left: the exe plays the clip and queues the Wait on any CCObject; Paragon on a creature only, as
+                    // `Data::animation_length` reads creature appearance rows and has no placeable's clip length. Left too:
+                    // with no length from the host no Wait is queued, where the exe's `AnimationLength` answers 0 for an
+                    // object with no animation object (0x00694E58) and queues a Wait of 0 ms, which holds nothing.
                     if animated && kind == ObjectType::Creature {
                         self.world.appear_clips.push((o, animation));
                         if let Some(ms) = length_ms {
@@ -418,7 +422,7 @@ impl Functions<'_> {
                         // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only
                         // clears its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib
                         // dev/PARTY.md), so it stays active with its commands.
-                        self.set_active(o, false); // slot 0x140(0), called at 0x006619BB
+                        self.set_active(o, false); // slot 0x140(0), called at 0x00661B40
                     }
                 }
                 // The visual effect, for either path where an animation was given and no effect animation outranks it
