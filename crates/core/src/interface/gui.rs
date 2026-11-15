@@ -544,7 +544,7 @@ pub fn levelup_target(
 
 /// Whether a load leaves GameModeGUI's `+0x95` cleared: `GameModeLoading::SetLoadKind` (0x006C63F0, for the kinds 4, 5 and 7 at
 /// 0x006C647A, 0x006C64AC and 0x006C64CF) calls `UseWorldMapAsScreen` (0x006C6060), which clears it only with the world map's
-/// scene shown (+0xBC, 0x006C607C) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C608E): then the leave
+/// scene shown (+0xBC, 0x006C6077) and a travel state (`WorldMap::GetTravelState`) that is not 0 (0x006C6092): then the leave
 /// pops nothing. Any other load's pops every screen. The same answer is `UseWorldMapAsScreen`'s own (1 at 0x006C60DA, else 0
 /// at 0x006C60DE). When it is true, the world map is the load's screen (`SetScreen(0x10)` 0x006C60B3; the host's load
 /// screen asks this function) and the book backing's ShowBlack is set (0x006C60D5, [`crate::interface::tree::Tree::book_scene`]).
