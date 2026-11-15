@@ -2088,11 +2088,11 @@ mod mixer_tests {
     #[test]
     fn an_order_prefix_is_found_anywhere_and_the_rest_drops_as_many_leading_characters() {
         assert_eq!(order_rest("#pause:music", PAUSE_PREFIX), Some("music"));
-        assert_eq!(order_rest("ab#pause:music", PAUSE_PREFIX), Some("use:music"));
+        assert_eq!(order_rest("ab#pause:music", PAUSE_PREFIX), Some("e:music"));
         assert_eq!(order_rest("#pause:", PAUSE_PREFIX), Some(""));
         assert_eq!(order_rest("pause:music", PAUSE_PREFIX), None);
         assert_eq!(order_rest("x#duck:a,1", DUCK_PREFIX), Some(":a,1"));
-        assert_eq!(pause_names(["ab#pause:music"].into_iter()), ["use:music"]);
+        assert_eq!(pause_names(["ab#pause:music"].into_iter()), ["e:music"]);
     }
 
     // 0x005B9BD7 and 0x005B9D20: each name is tried for a duck, a pause and a music order in turn, so one name may hold all.
