@@ -810,13 +810,19 @@ mod tests {
         }
     }
 
-    /// TakeNextId's none (-1) is what AddObject returns: a wrapped first pool whose every id is held has none to give.
+    /// TakeNextId's none (-1) is what AddObject returns (MOV EDI, EAX at 0x004D666E, MOV EAX, EDI at 0x004D6694): a pool
+    /// whose every id is held has none to give, and no other pool is asked. The third pool, whose circle is the shortest.
     #[test]
     fn world_database_add_object_0x004d6760_a_full_pool_gives_none() {
         let mut ids = WorldIds::default();
-        ids.load(0, 0x3FFF_FFFE);
-        assert_eq!(ids.take(None, |_| true), None);
-        assert_eq!(ids.take(Some(crate::vm::value::OBJECT_INVALID), |_| true), None);
+        ids.load(2, 0xFFFF_FFFD);
+        assert_eq!(ids.take(Some(0x8000_0000), |_| true), None);
+        let cursors = ids.cursors();
+        assert_eq!(
+            (cursors[0], cursors[1]),
+            (0, 0x3FFF_FFFF),
+            "the other pools hand out nothing"
+        );
     }
 
     /// PUSH 0 at 0x004D6667: ids with none asked for come from the first pool one after another.
