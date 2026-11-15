@@ -920,7 +920,9 @@ pub fn read_int(rest: &mut &str) -> Option<i32> {
 }
 
 /// `IsAbilityAvailable`'s tests (0x0071BEF0, [`Functions::ability_available`]) over a creature's level, what it has and its
-/// attributes' bases.
+/// attributes' bases. No GUI record (`GuiAbilityRecords::Find` 0x0062C730 null, `JZ` at 0x0071BF09,
+/// [`gui_ability_record_exists`]: no abi_base row, or its GUIType without a guitypes row) is FALSE. The type is
+/// `ScriptBackend::GetAbilityType(ability, 0)` (0x00719990 at 0x0071BFB1): the row's AbilityType, 0 when it reads none.
 pub fn ability_open(
     d: &dyn crate::world::game::Data,
     level: f32,
@@ -929,9 +931,10 @@ pub fn ability_open(
     ability: i32,
 ) -> bool {
     let column = |c: &str| d.m2da_int(1, c, ability, "");
-    let Some(kind) = column("AbilityType") else {
+    if !gui_ability_record_exists(d, ability) {
         return false;
-    };
+    }
+    let kind = column("AbilityType").unwrap_or(0);
     if level < column("PrereqLevel").unwrap_or(0) as f32 {
         return false;
     }

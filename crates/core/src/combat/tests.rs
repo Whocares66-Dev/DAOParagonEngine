@@ -622,6 +622,161 @@ fn add_node_recursive_depth_is_what_the_rank_test_reads() {
     );
 }
 
+/// Fixture: abi_base (table 1) and guitypes (table 111) for `IsAbilityAvailable` (0x0071BEF0). Each row is (id,
+/// AbilityType, GUIType, PrereqLevel, PrereqAbility, PrereqAttribute, PrereqAttValue), UseType 1 for each. guitypes:
+/// GUIType 20 has CombatTraining, 5 a row without it, 7 no row (so no GUI record).
+struct AvailableRows;
+
+const AVAILABLE_ROWS: &[(i32, i32, i32, i32, i32, i32, i32)] = &[
+    // A trained talent line: 1 the root (depth 1), 5 under it (2), 6 under 5 (3).
+    (1, 1, 20, 0, 0, 0, 0),
+    (5, 1, 20, 0, 1, 0, 0),
+    (6, 1, 20, 0, 5, 0, 0),
+    // A spell of the trained GUIType, its own tree's root (depth 1).
+    (2, 2, 20, 0, 0, 0, 0),
+    // A talent whose GUIType has no guitypes row, asking nothing else.
+    (3, 1, 7, 0, 0, 0, 0),
+    // A talent without combat training: level 3, ability 9 and attribute 1 at 12.
+    (4, 1, 5, 3, 9, 1, 12),
+    (9, 1, 5, 0, 0, 0, 0),
+];
+
+impl crate::world::game::Data for AvailableRows {
+    fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+        if table == 111 {
+            return match (column, row) {
+                ("CombatTraining", 20) => Some(1),
+                ("CombatTraining", 5) => Some(0),
+                _ => None,
+            };
+        }
+        if table != 1 {
+            return None;
+        }
+        let r = AVAILABLE_ROWS.iter().find(|r| r.0 == row)?;
+        Some(match column {
+            "AbilityType" => r.1,
+            "GUIType" => r.2,
+            "PrereqLevel" => r.3,
+            "PrereqAbility" => r.4,
+            "PrereqAttribute" => r.5,
+            "PrereqAttValue" => r.6,
+            "UseType" => 1,
+            _ => 0,
+        })
+    }
+    fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+        (table == 1).then_some(AVAILABLE_ROWS.len() as i32)
+    }
+    fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+        (table == 1)
+            .then(|| AVAILABLE_ROWS.get(usize::try_from(index).ok()?).map(|r| r.0))
+            .flatten()
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+}
+
+/// [`AvailableRows`]' ability 4 for a creature at `level` holding `held`, attribute 1's base `base` (every other 0).
+fn available_4(level: f32, held: &[i32], base: f32) -> bool {
+    ability_open(
+        &AvailableRows,
+        level,
+        |id| held.contains(&id),
+        |a| if a == 1 { base } else { 0.0 },
+        4,
+    )
+}
+
+/// `GuiAbilityRecords::Find` (0x0062C730) null (`JZ` at 0x0071BF09) is FALSE: a row whose GUIType has no guitypes row, though
+/// it asks nothing else and the creature holds every rank, and an ability with no row at all.
+#[test]
+fn is_ability_available_0x0071bef0_without_a_gui_record_is_false() {
+    let all = |_: i32| true;
+    assert!(!ability_open(&AvailableRows, 100.0, all, |_| 100.0, 3));
+    assert!(!ability_open(&AvailableRows, 100.0, all, |_| 100.0, 99));
+    assert!(
+        ability_open(&AvailableRows, 100.0, all, |_| 100.0, 9),
+        "a row with a record"
+    );
+}
+
+/// The level (property 15) must be at least PrereqLevel (`SETGE` at 0x0071BF2F): 3 for ability 4 passes at 3, not below.
+#[test]
+fn is_ability_available_0x0071bef0_needs_the_prerequisite_level() {
+    assert!(available_4(3.0, &[9], 12.0));
+    assert!(available_4(10.0, &[9], 12.0));
+    assert!(!available_4(2.0, &[9], 12.0));
+}
+
+/// A PrereqAbility other than 0 must be held (`HasAbility(id, 0)` 0x0071BEC0 at 0x0071BF49): ability 4 without 9 fails; a
+/// PrereqAbility of 0 (ability 9) asks nothing.
+#[test]
+fn is_ability_available_0x0071bef0_needs_the_prerequisite_ability() {
+    assert!(!available_4(3.0, &[], 12.0));
+    assert!(!available_4(3.0, &[1, 5], 12.0), "other abilities do not stand in");
+    assert!(ability_open(&AvailableRows, 0.0, |_| false, |_| 0.0, 9));
+}
+
+/// A PrereqAttribute other than 0 needs its base at least PrereqAttValue (FCOMP, `TEST AH, 0x41` at 0x0071BF99..0x0071BFA2):
+/// 12 passes, just under it fails; another attribute's base does not count; a PrereqAttribute of 0 asks nothing.
+#[test]
+fn is_ability_available_0x0071bef0_needs_the_prerequisite_attributes_base() {
+    assert!(available_4(3.0, &[9], 12.0));
+    assert!(available_4(3.0, &[9], 13.0));
+    assert!(!available_4(3.0, &[9], 11.5));
+    assert!(!ability_open(
+        &AvailableRows,
+        3.0,
+        |id| id == 9,
+        |a| if a == 2 { 50.0 } else { 0.0 },
+        4
+    ));
+    assert!(ability_open(&AvailableRows, 0.0, |_| false, |_| 0.0, 9));
+}
+
+/// A talent whose GUIType has CombatTraining needs its tree depth at most the rank (0x0071C024..0x0071C057): the highest of
+/// 100103 (4), 100102 (3), 100101 (2), 100100 (1) held, else 0. Ability 6 is depth 3.
+#[test]
+fn is_ability_available_0x0071bef0_holds_a_trained_talents_depth_against_the_rank() {
+    let with = |ranks: &'static [i32]| {
+        ability_open(
+            &AvailableRows,
+            0.0,
+            move |id| id == 5 || ranks.contains(&id),
+            |_| 0.0,
+            6,
+        )
+    };
+    assert!(!with(&[]), "rank 0");
+    assert!(!with(&[100_100, 100_101]), "rank 2");
+    assert!(with(&[100_102]), "rank 3");
+    assert!(with(&[100_100, 100_103]), "the highest held counts: rank 4");
+    let root = |ranks: &'static [i32]| ability_open(&AvailableRows, 0.0, move |id| ranks.contains(&id), |_| 0.0, 1);
+    assert!(!root(&[]), "a root is depth 1");
+    assert!(root(&[100_100]));
+}
+
+/// The rank test is for a talent (`GetAbilityType` 1, 0x0071BFB9) of a GUIType with CombatTraining (0x0071C019) alone: the
+/// spell 2 of the trained GUIType, a root of its tree, and the talent 9 whose GUIType has none pass with no rank.
+#[test]
+fn is_ability_available_0x0071bef0_skips_the_rank_for_another_type_or_gui_type() {
+    let none = |_: i32| false;
+    assert!(ability_open(&AvailableRows, 0.0, none, |_| 0.0, 2));
+    assert!(ability_open(&AvailableRows, 0.0, none, |_| 0.0, 9));
+}
+
+/// Whether the creature already has the ability is not asked: one it holds answers by the same tests, passing and failing.
+#[test]
+fn is_ability_available_0x0071bef0_does_not_ask_whether_the_ability_is_held() {
+    assert!(available_4(3.0, &[9, 4], 12.0));
+    assert!(!available_4(2.0, &[9, 4], 12.0));
+}
+
 /// An ability `Find` (0x0062C730) has no record for is answered itself, whatever the steps (0x0062CD30).
 #[test]
 fn prereq_root_of_an_ability_without_a_record_is_itself() {
