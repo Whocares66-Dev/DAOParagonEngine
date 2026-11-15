@@ -10320,4 +10320,77 @@ pub(crate) mod tests {
         );
         assert_eq!(found.cells.last(), Some(&(2, 23)));
     }
+
+    /// `AbstractSearch::Search` (0x00A534FA, 0x00A53610): the start popped first is the goal, and the route is that node
+    /// alone. No neighbour is asked for.
+    #[test]
+    fn abstract_search_0x00a53440_a_start_that_is_the_goal_is_its_own_route() {
+        let s = (4, 1);
+        let asked = std::cell::Cell::new(0);
+        let route = coarse_astar(
+            s,
+            s,
+            |_| {
+                asked.set(asked.get() + 1);
+                vec![(5, 0)]
+            },
+            |_, _| 1.0,
+            |_| 0.0,
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, Some(vec![s]));
+        assert_eq!(asked.get(), 0);
+    }
+
+    /// `AbstractSearch::Search` (0x00A535E9 to 0x00A535F2, 0x00A53621): an open list that runs empty before the goal is
+    /// popped is no route.
+    #[test]
+    fn abstract_search_0x00a53440_an_open_list_run_empty_is_no_route() {
+        let (s, a, g) = ((0, 0), (1, 0), (2, 0));
+        let route = coarse_astar(
+            s,
+            g,
+            |n| if n == s { vec![a] } else { vec![s] },
+            |_, _| 1.0,
+            |_| 0.0,
+            None,
+            &Clock::default(),
+        );
+        assert_eq!(route, None);
+    }
+
+    /// `AbstractSearch::Search` restarts the stopwatch at the call (0x00A53451). After each neighbour, a closed one too,
+    /// it stops with no route when the limit is under the time elapsed (`FCOMPP`, `TEST AH, 5; JNP` at 0x00A535C5 to
+    /// 0x00A535D0: ordered `limit < elapsed`), with nodes still open. Here the clock reads one second later at each look,
+    /// the start at 0. S's neighbour A is checked at 1 s; A's neighbours S (closed) at 2 s and G at 3 s.
+    #[test]
+    fn abstract_search_0x00a53440_stops_when_the_limit_is_under_the_time_elapsed() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let (s, a, g) = ((0, 0), (1, 0), (2, 0));
+        let run = |budget: Option<f32>| {
+            let ticks = Arc::new(AtomicU64::new(0));
+            let clock = Clock::new(move || ticks.fetch_add(1, Ordering::SeqCst) as f64);
+            coarse_astar(
+                s,
+                g,
+                |n| if n == s { vec![a] } else { vec![s, g] },
+                |_, _| 1.0,
+                |_| 0.0,
+                budget,
+                &clock,
+            )
+        };
+        let whole = Some(vec![s, a, g]);
+        assert_eq!(run(None), whole, "no limit");
+        assert_eq!(run(Some(3.0)), whole, "3 s is not under 3 s elapsed");
+        assert_eq!(run(Some(2.0)), None, "out at G's look, 3 s");
+        assert_eq!(
+            run(Some(1.0)),
+            None,
+            "out at the closed S's look, 2 s, with G not yet seen"
+        );
+        assert_eq!(run(Some(0.5)), None, "out at the first look");
+        assert_eq!(run(Some(f32::NAN)), whole, "a NaN limit never stops it");
+    }
 }
