@@ -2460,6 +2460,29 @@ mod end_shared_tests {
         assert!(w.get(c).unwrap().previous.as_ref().is_some_and(|q| q.silent));
     }
 
+    /// `SetCurrentCommand` (0x0073CB20): a previous command already held is released (`CommandPool::Release` 0x0066DE30 at
+    /// 0x0073CB42) and the new one written over it (0x0073CB4B): only the latest ended command is the previous one.
+    #[test]
+    fn set_current_command_0x0073cb20_replaces_the_previous_command() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for (n, status) in [(1, SUCCESSFUL), (2, FAILURE)] {
+            end(
+                &mut w,
+                c,
+                CommandData {
+                    ints: vec![n],
+                    ..wait(false)
+                },
+                status,
+            );
+        }
+        assert_eq!(
+            w.get(c).unwrap().previous.as_ref().map(|q| q.ints.clone()),
+            Some(vec![2])
+        );
+    }
+
     /// 0x007469EA (`CMP dword ptr [EBX + 0x8], 0x0`): a command with +8 set (the constructor's 1, 0x00741F1D: a script's)
     /// sends COMMAND_COMPLETE at its end; one with it clear sends none, a failure's or a clear's alike.
     #[test]
