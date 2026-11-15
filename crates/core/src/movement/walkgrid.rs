@@ -6064,6 +6064,22 @@ pub(crate) mod tests {
         assert!(!g.direct_flagged(a, beyond, narrow0(), true, true));
     }
 
+    /// `CanWalkStraight` (0x00A4BD28-0x00A4BD39): `CellCounter` is asked of each sample's own cell alone, not of the 3 by 3
+    /// about it: placeables' counters all along the rows beside the line do not refuse it, one on the line does.
+    #[test]
+    fn can_walk_straight_0x00a4bb80_the_counter_is_asked_of_the_samples_own_cell_only() {
+        let mut g = make(vec![0u8; 100], 10);
+        let (a, b) = (g.centre(5, 1), g.centre(5, 8));
+        for c in 0..10 {
+            g.add_counter(4, c);
+            g.add_counter(6, c);
+        }
+        assert!(g.direct_flagged(a, b, narrow0(), false, false));
+        g.add_counter(5, 4);
+        assert!(!g.direct_flagged(a, b, narrow0(), false, false), "a sample's own cell");
+        assert!(g.direct_flagged(a, b, narrow0(), false, true));
+    }
+
     /// Fixture: the counter of a cell two traps counted.
     const BOTH_COUNTED: u8 = 2;
     /// Fixture: a trap placeable's id.
