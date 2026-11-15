@@ -2610,6 +2610,87 @@ mod tests {
         assert!(f0.contains(at(1.0, 0.0), at(1.5, 0.0)));
     }
 
+    /// `ContainsPoint` (0x007E4810): the radius is measured in 3D from the centre, and a point exactly on it is not out
+    /// (out only when r² < d², 0x007E486D).
+    #[test]
+    fn contains_point_0x007e4810_gates_on_the_3d_radius_inclusive() {
+        let a = AoeData {
+            shape: b'S',
+            radius: 5.0,
+            ..AoeData::default()
+        };
+        let c = Vec3::new(1.0, 1.0, 1.0);
+        assert!(a.contains(c, Vec3::new(4.0, 5.0, 1.0)), "on the radius");
+        assert!(!a.contains(c, Vec3::new(4.0, 5.0, 1.5)), "the height counts");
+        assert!(!a.contains(c, Vec3::new(6.5, 1.0, 1.0)), "beyond it");
+        // A rectangle is gated the same way: a point above its centre, inside its edges, is out past the half diagonal.
+        let mut r = AoeData {
+            shape: b'R',
+            width: 2.0,
+            length: 4.0,
+            ..AoeData::default()
+        };
+        r.set_shape();
+        r.place_corners(Vec3::ZERO, 0.0);
+        assert!(r.contains(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)));
+        assert!(!r.contains(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.5)));
+    }
+
+    /// `ContainsPoint` (0x007E4810): a sphere holds every point within its radius.
+    #[test]
+    fn contains_point_0x007e4810_a_sphere_holds_all_within_its_radius() {
+        let a = AoeData {
+            shape: b'S',
+            radius: 2.0,
+            ..AoeData::default()
+        };
+        for at in [
+            Vec3::ZERO,
+            Vec3::new(1.9, 0.0, 0.0),
+            Vec3::new(-1.0, 1.0, -1.0),
+            Vec3::new(0.0, -2.0, 0.0),
+        ] {
+            assert!(a.contains(Vec3::ZERO, at), "{at:?}");
+        }
+    }
+
+    /// `ContainsPoint` (0x007E4810): a rectangle holds a point within its radius only on the inner side of all four
+    /// laid edges, the cross product of each corner to the next with the point not above 0; one on an edge is in.
+    #[test]
+    fn contains_point_0x007e4810_a_rectangle_holds_points_inside_its_edges_and_on_them() {
+        let mut a = AoeData {
+            shape: b'R',
+            width: 2.0,
+            length: 4.0,
+            ..AoeData::default()
+        };
+        a.set_shape();
+        // Facing 0: corners (2, 1), (2, -1), (-2, -1), (-2, 1).
+        a.place_corners(Vec3::ZERO, 0.0);
+        let at = |x, y| Vec3::new(x, y, 0.0);
+        assert!(a.contains(Vec3::ZERO, at(0.0, 0.0)));
+        // On each edge: in.
+        for p in [at(2.0, 0.0), at(-2.0, 0.0), at(0.0, 1.0), at(0.0, -1.0)] {
+            assert!(a.contains(Vec3::ZERO, p), "on an edge {p:?}");
+        }
+        // Just past each edge though within the radius (its half diagonal, 5^0.5): out.
+        for p in [at(2.1, 0.0), at(-2.1, 0.0), at(0.0, 1.1), at(0.0, -1.1)] {
+            assert!(!a.contains(Vec3::ZERO, p), "past an edge {p:?}");
+        }
+    }
+
+    /// `ContainsPoint` (0x007E4810): an area of effect with no shape holds nothing, even at its centre.
+    #[test]
+    fn contains_point_0x007e4810_no_shape_holds_nothing() {
+        let a = AoeData {
+            shape: 0,
+            radius: 5.0,
+            ..AoeData::default()
+        };
+        assert!(!a.contains(Vec3::ZERO, Vec3::ZERO));
+        assert!(!a.contains(Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)));
+    }
+
     /// `CornerFromLocal` (0x007E4730): each corner is the centre plus the local (x, y, 0) turned by the facing, the
     /// rotation taking +y to (-sin a, cos a); SetLocation (0x007E60D0) lays (l/2, w/2), (l/2, -w/2), (-l/2, -w/2) and
     /// (-l/2, w/2) in that order.
