@@ -814,6 +814,58 @@ mod tests {
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }
 
+    /// Fixture: a creature holding the effects given, with a fade scale of 0.1 that only a handler's store changes.
+    fn holding(effects: Vec<EffectData>) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.effects = effects;
+        o.fade_scale = 0.1;
+        (w, c)
+    }
+
+    /// `RemoveAlpha` (0x0079FA30): `GetEffectFloatProduct(holder, 10, 1.0, effect +0x20)` (0x0079FA3B..0x0079FA4D) stored
+    /// through slot 0x5C (CALL 0x0079FA65). The fade scale is the product of the other alpha effects' float 1, from 1.0,
+    /// and the removed one, still listed, is left out by its id.
+    #[test]
+    fn remove_alpha_stores_the_product_of_the_other_alpha_effects() {
+        let removed = effect(2, TYPE_ALPHA, false, 0.25);
+        let (mut w, c) = holding(vec![
+            effect(1, TYPE_ALPHA, false, 0.5),
+            removed.clone(),
+            effect(3, TYPE_ALPHA, false, 0.75),
+        ]);
+        w.remove_native_numbers(c, &removed);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5 * 0.75);
+    }
+
+    /// The product starts from 1.0 (FLD1 at 0x0079FA3E): with no other valid alpha effect left, the fade scale goes back to
+    /// 1.0. An invalid alpha effect and an effect of another type add no factor.
+    #[test]
+    fn remove_alpha_of_the_last_valid_alpha_effect_stores_1() {
+        let removed = effect(1, TYPE_ALPHA, false, 0.5);
+        let (mut w, c) = holding(vec![
+            removed.clone(),
+            effect(2, TYPE_ALPHA, true, 0.25),
+            effect(3, TYPE_MOVEMENT_RATE, false, 0.75),
+        ]);
+        w.remove_native_numbers(c, &removed);
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// Only slot 0x5C is called (0x0079FA65): the listed effects are left as they were, the removed one still valid, and
+    /// the movement rate (slot 0x58) is not written.
+    #[test]
+    fn remove_alpha_stores_the_fade_scale_and_nothing_else() {
+        let removed = effect(1, TYPE_ALPHA, false, 0.5);
+        let (mut w, c) = holding(vec![removed.clone(), effect(2, TYPE_MOVEMENT_RATE, false, 0.75)]);
+        w.remove_native_numbers(c, &removed);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.effects.len(), 2);
+        assert!(o.effects.iter().all(|e| !e.invalid));
+        assert_eq!(o.creature.animation_speed, None);
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
