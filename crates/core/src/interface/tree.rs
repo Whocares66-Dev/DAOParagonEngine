@@ -2757,20 +2757,51 @@ mod tests {
         }
     }
 
-    /// GetKeyText (0x00894710), as ExpandDesignerTag's key cases use it: the primary key's text, else the secondary's,
-    /// else talk string 399143 ("No key mapped", pushed at 0x00894784).
+    /// Talk string 399143 (0x61727, pushed at 0x00894784), "No key mapped", as a test's talk table gives it.
+    fn no_key_text(id: u32) -> Option<String> {
+        (id == 399_143).then(|| "No key mapped".to_owned())
+    }
+
+    /// GetKeyText (0x00894710): a primary key's text is the answer, a secondary bound beside it unread (the JNZ at
+    /// 0x00894761 leaves with the primary's string).
     #[test]
-    fn expand_designer_tag_0x0051d620_key_text_falls_back_to_the_secondary_then_no_key() {
+    fn get_key_text_0x00894710_gives_the_primary_over_the_secondary() {
         let mut t = named_tree();
-        let no_key = |id: u32| (id == 399_143).then(|| "No key mapped".to_owned());
         t.keys
             .insert("TogglePause".to_owned(), ["Space".to_owned(), "P".to_owned()]);
+        assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key_text), "Space");
+    }
+
+    /// GetKeyText (0x00894710): an empty primary gives the secondary's text (the JNZ at 0x00894772).
+    #[test]
+    fn get_key_text_0x00894710_gives_the_secondary_when_the_primary_is_empty() {
+        let mut t = named_tree();
         t.keys.insert("ToggleMap".to_owned(), [String::new(), "M".to_owned()]);
+        assert_eq!(t.replace_designer_tags("<AreaMapKey/>", &[], no_key_text), "M");
+    }
+
+    /// GetKeyText (0x00894710): both slots empty give talk string 399143, "No key mapped" (0x00894784).
+    #[test]
+    fn get_key_text_0x00894710_gives_no_key_mapped_when_both_slots_are_empty() {
+        let mut t = named_tree();
         t.keys
             .insert("ToggleJournal".to_owned(), [String::new(), String::new()]);
-        assert_eq!(t.replace_designer_tags("<PauseKey/>", &[], no_key), "Space");
-        assert_eq!(t.replace_designer_tags("<AreaMapKey/>", &[], no_key), "M");
-        assert_eq!(t.replace_designer_tags("<JournalKey/>", &[], no_key), "No key mapped");
+        assert_eq!(
+            t.replace_designer_tags("<JournalKey/>", &[], no_key_text),
+            "No key mapped"
+        );
+    }
+
+    /// GetKeyText (0x00894710): an action with no mapping yet is added with no keys by GetAction (AddAction 0x00894530 at
+    /// 0x0089469D), so it reads "No key mapped" too.
+    #[test]
+    fn get_key_text_0x00894710_gives_no_key_mapped_for_an_action_never_mapped() {
+        let t = named_tree();
+        assert!(!t.keys.contains_key("ToggleTactics"));
+        assert_eq!(
+            t.replace_designer_tags("<TacticsKey/>", &[], no_key_text),
+            "No key mapped"
+        );
     }
 
     /// ExpandDesignerTag (0x0051D620): each mouse tag is one of a pair of talk strings, the first with the buttons as they
