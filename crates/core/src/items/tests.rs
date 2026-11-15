@@ -5281,3 +5281,19 @@ fn find_item_by_tag_0x006a2e60_answers_nothing_without_a_match() {
     tagged(&mut w, &data, c, "shield", "z");
     assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(OBJECT_INVALID)]);
 }
+
+/// The Inventory's iterator is made of the Backpack and the PlotItems alone (`Inventory::CreateIterator` 0x00740566, 0x00740582):
+/// a copper item, the Money's (`Inventory::FindLocationFor` 0x0073F739), is never found; with the plot flag it is a PlotItems'
+/// item (0x0073F714 tests the flag first) and is.
+#[test]
+fn find_item_by_tag_0x006a2e60_never_finds_the_moneys_copper() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let copper = tagged(&mut w, &data, c, "sword", "x");
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = loot::COPPER;
+    assert!(w.get(c).unwrap().inventory.contains(&copper));
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(OBJECT_INVALID)]);
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().plot = true;
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(copper)]);
+}

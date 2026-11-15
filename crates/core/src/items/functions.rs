@@ -1,5 +1,6 @@
 //! The script functions of items, by their numbers in script.ldf.
 
+use super::inventory::InventoryList;
 use super::{
     BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, active_set,
 };
@@ -427,9 +428,16 @@ impl Functions<'_> {
                 // (`CCCreature::FindItemByTag` 0x006A2E60) walks its Inventory (+0x7B0) by the Inventory's iterator
                 // (`ItemIteratorHandle` 0x007641D0, slot +0x5C, `Inventory::CreateIterator` 0x00740530): the Backpack's items,
                 // then the PlotItems', so a plot item is found after every other; only then its equipment (+0x7A0, 0x006A2E7F).
+                // The iterator is made of those two lists alone (0x00740566, 0x00740582): the Money's copper (+0x28) is never
+                // walked, so a copper item the pack holds is not found (a plot one is a PlotItems' item, and is).
                 let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
                 let backpack = if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
-                    self.backpack_then_plot(backpack)
+                    let mut listed = self.backpack_then_plot(backpack);
+                    listed.retain(|&i| {
+                        self.item(i)
+                            .is_none_or(|i| InventoryList::of(i) != InventoryList::Money)
+                    });
+                    listed
                 } else {
                     backpack
                 };
