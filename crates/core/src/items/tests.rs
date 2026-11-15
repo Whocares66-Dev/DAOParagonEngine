@@ -1140,6 +1140,80 @@ fn loaded_from_a_template() {
     assert!(held.iter().all(|i| w.get(*i).is_none()));
 }
 
+/// `LOADITEMSFROMTEMPLATE` (0x0065D8A0) pops the creature, then the template, then the replace int (0x0065D8EA, 0x0065D912,
+/// 0x0065D93E), loads the template's items onto that creature (CALL 0x006C1E30) and leaves nothing on the stack.
+#[test]
+fn load_items_from_template_0x0065d8a0_loads_onto_the_creature_popped_first_and_pushes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let caller = creature(&mut w);
+    assert!(
+        call(
+            &mut w,
+            &data,
+            caller,
+            LOAD_ITEMS_FROM_TEMPLATE,
+            &[O(c), s("mage"), I(0)]
+        )
+        .is_empty()
+    );
+    assert_eq!(w.get(c).unwrap().equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
+    assert!(w.get(caller).unwrap().equipped.is_empty());
+    assert!(
+        w.get(c).unwrap().inventory.is_empty(),
+        "replace 0: the equipped list alone"
+    );
+}
+
+/// Any replace int but 0 is true (`SETNZ` at 0x0065D964): the template's backpack list is loaded too.
+#[test]
+fn load_items_from_template_0x0065d8a0_any_nonzero_replace_loads_the_backpack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    call(&mut w, &data, c, LOAD_ITEMS_FROM_TEMPLATE, &[O(c), s("mage"), I(2)]);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
+    assert_eq!(o.inventory.len(), 1);
+    assert_eq!(w.get(o.inventory[0]).unwrap().resref, "sword");
+}
+
+/// An object that is not a creature (`GetCreatureById` null, `JZ` at 0x0065D959), or none, is given nothing and keeps what
+/// it holds.
+#[test]
+fn load_items_from_template_0x0065d8a0_does_nothing_for_an_object_not_a_creature() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    let kept = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots"), O(chest), I(1), s(""), I(0), I(1)],
+    );
+    let [O(kept)] = kept[..] else { panic!("{kept:?}") };
+    for target in [chest, OBJECT_INVALID] {
+        assert!(
+            call(
+                &mut w,
+                &data,
+                c,
+                LOAD_ITEMS_FROM_TEMPLATE,
+                &[O(target), s("mage"), I(1)]
+            )
+            .is_empty()
+        );
+    }
+    let o = w.get(chest).unwrap();
+    assert_eq!(o.inventory, [kept]);
+    assert!(o.equipped.is_empty());
+    assert!(w.get(c).unwrap().equipped.is_empty() && w.get(c).unwrap().inventory.is_empty());
+}
+
 /// A creature's template item it cannot use is not worn but carried, a pool member's (the hero's, whose stats are set
 /// before its items) as a native's (`LoadEquipItemList` 0x006BCC30: `CanEquipItemInSlot` 0x006AF630 includes
 /// `CanUseItem` 0x006AE8B0, a damaged item failing it; a refusal of reason 2 goes to the backpack).
