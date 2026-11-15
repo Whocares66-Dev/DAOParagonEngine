@@ -1140,10 +1140,13 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
     let object = cx.object;
     let target = command.objects.first().copied().unwrap_or(crate::OBJECT_INVALID);
     let file = command.strings.first().cloned().unwrap_or_default();
-    let Some((there, radius, facing)) = cx.f.world.get(target).map(|o| {
-        let way = crate::doors::facing_direction(o.facing());
-        (o.position, o.interaction_radius, way.extend(0.0))
-    }) else {
+    // The target's orientation as it stands, +0x130..+0x138 (0x007453EC..0x0074540A), tilted or zero as it may be:
+    // `talk_approach` normalises it in 3-D (`Vector3::Normalized` 0x00451A30, CALL at 0x00745414).
+    let Some((there, radius, facing)) =
+        cx.f.world
+            .get(target)
+            .map(|o| (o.position, o.interaction_radius, o.orientation))
+    else {
         // The exe faults on a missing target (no check at 0x00745355).
         cx.f.world.complete(object, crate::FAILED);
         return;

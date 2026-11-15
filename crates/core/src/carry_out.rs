@@ -1048,6 +1048,186 @@ mod tests {
         );
     }
 
+    /// A conversation with `target`, its dialog "d".
+    fn talk_to(target: u32) -> CommandData {
+        CommandData {
+            kind: crate::START_CONVERSATION,
+            objects: vec![target],
+            strings: vec!["d".to_string()],
+            ..CommandData::default()
+        }
+    }
+
+    /// A live creature at the origin (the [`Bare`] body's place) with a conversation queued with a new placeable at `at`
+    /// of interaction radius `radius` and orientation `orientation`.
+    fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let t = w.add(ObjectType::Placeable, "t", "t", area, at);
+        // Alive: the talk's first step fails on a target with no health (`talk_waits`, 0x007A3700).
+        set_health(&mut w, t, 10.0);
+        let o = w.get_mut(t).unwrap();
+        o.interaction_radius = radius;
+        o.orientation = orientation;
+        w.add_command(c, talk_to(t));
+        events(&mut w);
+        (w, c, t)
+    }
+
+    /// Where the talk's walk is going after its first step: the band's goal once a path is walked, else the search's.
+    fn talk_goal(host: &Bare) -> Option<Vec2> {
+        let c = &host.carrying;
+        c.band
+            .as_ref()
+            .map(|b| b.goal)
+            .or_else(|| c.searching.as_ref().map(|s| s.goal.xy()))
+    }
+
+    /// `Commands::StartConversationStart` (0x007452A0): a speaker whose creature cast (slot 0x10, 0x007452E6) is null
+    /// adds no sub-action (JZ 0x00745606 at 0x00745309): no walk, no talk, and the command ends in success at the next
+    /// step, not in its own.
+    #[test]
+    fn start_conversation_start_0x007452a0_adds_nothing_for_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let t = creature(&mut w, area, 0, Vec3::new(6.0, 0.0, 0.0));
+        set_health(&mut w, t, 10.0);
+        w.add_command(p, talk_to(t));
+        events(&mut w);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, p, 0.0);
+        assert!(w.finished(p));
+        let c = &host.carrying;
+        assert!(c.talk_due.is_none() && c.talking.is_none() && c.follow.is_none() && c.searching.is_none());
+        assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(crate::START_CONVERSATION, SUCCESSFUL)]);
+    }
+
+    /// 0x00745368..0x007453E7: a target of no interaction radius is followed (sub-action 15) within max(3.0, PerSpace + 1.0)
+    /// (the double at 0x00AF0C38, the float at 0x00B0F268): the default PerSpace, 0.6 (1.6 with the 1.0), gives 3.0; 2.5 gives
+    /// 3.5. A speaker already within that reach is done with the follow at once and goes on to the talk.
+    #[test]
+    fn start_conversation_start_0x007452a0_follows_a_target_of_no_radius_within_its_reach() {
+        assert!(crate::APPEARANCE_RADIUS + 1.0 < TALK_REACH);
+        assert_eq!(
+            talk_approach(0.0, 2.5, Vec3::ZERO, Vec3::Y, Vec3::new(9.0, 0.0, 0.0)),
+            TalkApproach::Follow { reach: 3.5 }
+        );
+        let (mut w, c, t) = talker(Vec3::new(4.0, 0.0, 0.0), 0.0, Vec3::Y);
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        let follow = host.carrying.follow.as_ref().expect("a follow of the target");
+        assert_eq!((follow.target, follow.range), (t, (TALK_REACH, 0.0)));
+        assert!(host.carrying.talk_face.is_none(), "no turn after a follow");
+        assert!(host.carrying.talk_due.is_none(), "not yet within reach");
+
+        let (mut w, c, t) = talker(Vec3::new(2.0, 0.0, 0.0), 0.0, Vec3::Y);
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(host.carrying.follow.is_none());
+        assert_eq!(host.carrying.talk_due, Some((t, "d".to_string())));
+    }
+
+    /// 0x007453EC..0x007454A5: the spot is the target's place plus its orientation (+0x130..+0x138, the whole 3-D vector)
+    /// normalised (`Vector3::Normalized` 0x00451A30), times radius + the speaker's PersonalSpace (slot 0x9C). A tilted
+    /// orientation tilts the spot, and one too short to have a direction points along +x.
+    #[test]
+    fn start_conversation_start_0x007452a0_puts_the_spot_along_the_targets_orientation() {
+        let far = Vec3::new(30.0, 30.0, 0.0);
+        let spot = |facing: Vec3| match talk_approach(1.0, 0.5, Vec3::ZERO, facing, far) {
+            TalkApproach::ToSpot { spot, .. } => spot,
+            other => panic!("{other:?}"),
+        };
+        let near = |a: Vec3, b: Vec3| (a - b).length() < 1e-5;
+        assert!(near(spot(Vec3::new(0.0, 2.0, 0.0)), Vec3::new(0.0, 1.5, 0.0)));
+        assert!(near(spot(Vec3::new(0.0, 3.0, 4.0)), Vec3::new(0.0, 0.9, 1.2)));
+        assert!(near(spot(Vec3::ZERO), Vec3::new(1.5, 0.0, 0.0)));
+
+        // Through the start: the speaker's PerSpace 0.6 and a radius of 1.0 put the spot 1.6 out.
+        let out = 1.0 + crate::APPEARANCE_RADIUS;
+        for (orientation, expected) in [
+            (Vec3::new(0.0, -3.0, 0.0), Vec2::new(0.0, 3.0 - out)),
+            (Vec3::new(0.0, -3.0, 4.0), Vec2::new(0.0, 3.0 - 0.6 * out)),
+            (Vec3::ZERO, Vec2::new(out, 3.0)),
+        ] {
+            let (mut w, c, _) = talker(Vec3::new(0.0, 3.0, 0.0), 1.0, orientation);
+            let mut host = Bare::default();
+            step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+            let goal = talk_goal(&host).expect("a walk to the spot");
+            assert!(goal.distance(expected) < 1e-5, "{orientation:?}: {goal:?}");
+        }
+    }
+
+    /// 0x00745512..0x007455A9: with a radius the speaker walks only from strictly farther from the target than the spot
+    /// (squared, in 3-D): sub-action 14 to the spot with float 0 the speaker's PerSpace, then sub-action 40 turned to the
+    /// target's place.
+    #[test]
+    fn start_conversation_start_0x007452a0_walks_to_the_spot_from_farther_and_turns_to_the_target() {
+        match talk_approach(1.0, 0.5, Vec3::ZERO, Vec3::Y, Vec3::new(0.0, 0.0, 1.6)) {
+            TalkApproach::ToSpot { range, face, .. } => assert_eq!((range, face), (0.5, Vec3::ZERO)),
+            other => panic!("{other:?}"),
+        }
+        let at = Vec3::new(0.0, 3.0, 0.0);
+        let (mut w, c, _) = talker(at, 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert_eq!(host.carrying.talk_face, Some(at));
+        assert!(host.carrying.follow.is_none(), "a walk to a place, not a follow");
+        assert!(
+            host.carrying.talk_due.is_none(),
+            "the talk waits for the walk and the turn"
+        );
+        let range = host.carrying.searching.as_ref().map(|s| s.range);
+        assert!(range.is_none_or(|r| r == (crate::APPEARANCE_RADIUS, 0.0)), "{range:?}");
+    }
+
+    /// 0x00745516 (`test ah, 5; jp 0x007455ae`): a speaker no farther from the target than the spot, the same distance
+    /// included, neither walks nor turns: the talk (sub-action 12 on a copy of the command's data, 0x007455AE..0x00745601)
+    /// is begun where it stands, toward the target with the command's dialog.
+    #[test]
+    fn start_conversation_start_0x007452a0_talks_in_place_from_no_farther_than_the_spot() {
+        assert_eq!(
+            talk_approach(
+                1.0,
+                0.5,
+                Vec3::new(0.0, 1.5, 0.0),
+                Vec3::new(0.0, -1.0, 0.0),
+                Vec3::ZERO
+            ),
+            TalkApproach::Here
+        );
+        let (mut w, c, t) = talker(Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        let carrying = &host.carrying;
+        assert!(carrying.talk_face.is_none() && carrying.follow.is_none() && carrying.searching.is_none());
+        assert_eq!(carrying.talk_due, Some((t, "d".to_string())));
+        assert!(!w.finished(c), "the talk is under way");
+    }
+
+    /// 0x0074534A `SetFlag(1, 1)` on the data both approach walks take (sub-actions 15 and 14): a conversation's walk runs.
+    #[test]
+    fn start_conversation_start_0x007452a0_sets_the_run_flag_of_its_walks() {
+        assert!(crate::performing::run_flag(&talk_to(1)));
+    }
+
+    /// 0x00745606 `MOV EAX, 1`: the start answers 1 on each of its paths, the command going on as its sub-actions say.
+    #[test]
+    fn start_conversation_start_0x007452a0_answers_one_on_every_path() {
+        for (at, radius, orientation) in [
+            (Vec3::new(4.0, 0.0, 0.0), 0.0, Vec3::Y),
+            (Vec3::new(0.0, 3.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0)),
+            (Vec3::new(0.0, 1.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0)),
+        ] {
+            let (mut w, c, _) = talker(at, radius, orientation);
+            let outcome = step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+            assert_eq!(outcome, Outcome::Done, "{at:?}");
+            assert!(ends(&mut w, c).is_empty(), "{at:?}: not ended by its start");
+        }
+    }
+
     /// `GetInteractionRadius` (0x006953D0) returns +0x3CC as it is: the constructor's 0 for a new object, so
     /// StartConversationStart's radius test (0x00745368) follows the target to max(3, PerSpace + 1).
     #[test]

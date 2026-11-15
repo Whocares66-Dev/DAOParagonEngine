@@ -3,7 +3,7 @@
 use super::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLAG_DEACTIVATE, FLY,
     MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PLAYER_COMMAND_ADDED,
-    SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
+    SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
 };
 use crate::vm::events::{EventData, Queued};
 use crate::vm::functions::Functions;
@@ -18,7 +18,8 @@ pub(crate) const TABLE_COMMANDS: i32 = 94;
 /// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
 /// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
 /// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
-/// move through places, a fly, a sheathing, a weapon switch or an ExecuteEffect by anything not a creature; a move to a
+/// move through places, a fly, a sheathing, a weapon switch, an ExecuteEffect or a conversation (0x007452A0) by anything
+/// not a creature; a move to a
 /// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
 /// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
 /// Whether a command's end drops the creature's walk (`CCCreature::DropWalk` 0x006A2A20, the path cleared and state 0): the move
@@ -41,7 +42,10 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
         MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
         // ExecuteEffect's start (0x00742B70) adds sub-action 51 only through the object's creature cast (its slot 0x10).
         // The drive's start (`Commands::DriveStart` 0x00745870) adds sub-action 16 only through the object's creature cast.
+        // A conversation's start (`Commands::StartConversationStart` 0x007452A0) casts the speaker (slot 0x10, 0x007452E6)
+        // and, given none, jumps past every sub-action (0x00745309 `JZ 0x00745606`).
         MOVE_TO_LOCATION
+        | START_CONVERSATION
         | MOVE_TO_POINTS
         | FLY
         | SHEATHING
