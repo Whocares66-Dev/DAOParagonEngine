@@ -6437,6 +6437,28 @@ fn get_conditioned_abilities_0x006743a0_answers_the_failing_modes_in_order() {
     assert_eq!(conditioned_abilities(&mut w, c, -1), [I(115)]);
 }
 
+/// No mode switched on answers the empty array (the loop's tests at 0x0071DD28 and 0x0071DD3B), whatever the mask.
+#[test]
+fn get_conditioned_abilities_0x0071dd10_no_mode_answers_an_empty_array() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(w.get(c).unwrap().creature.modal.is_empty(), "fixture");
+    for asked in [-1, 0xC7, 0] {
+        assert_eq!(conditioned_abilities(&mut w, c, asked), [], "asked {asked:#x}");
+    }
+}
+
+/// The mask is handed through as the conditions asked (PUSH EBX at 0x0071DD60): with none asked every mode passes
+/// (0x0071C310 answers 1), so modes whose conditions fail under -1 are all left out.
+#[test]
+fn get_conditioned_abilities_0x0071dd10_an_empty_mask_fails_no_mode() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().creature.modal.extend([102, 115]);
+    assert_eq!(conditioned_abilities(&mut w, c, -1), [I(102), I(115)], "fixture");
+    assert_eq!(conditioned_abilities(&mut w, c, 0), []);
+}
+
 /// The stats are read straight from +0x7C4 (`Attribute::Get` 0x0053CC40 at 0x00674433), not through GetStats: a creature
 /// without the party's data (stats+0x1B4) answers its failing modes as one with it does.
 #[test]
