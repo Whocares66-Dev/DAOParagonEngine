@@ -260,7 +260,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660): a living creature returns at once
     // (0x006BC67F), its clock, fade, step and the pending list as they are. A revived one keeps its id on the list (the
     // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock was
-    // reset by the health handler (`revive`), the step byte and the fade are not.
+    // reset by the health handler (`creature_revived`), the step byte and the fade are not.
     if !f.world.creature_dead(id) {
         return;
     }

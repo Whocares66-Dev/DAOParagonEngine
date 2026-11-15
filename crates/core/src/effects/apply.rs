@@ -278,7 +278,7 @@ pub(super) fn remove_effect_tail(world: &mut World, holder: u32, e: &EffectData)
     }
     // A SIMULATE_DEATH effect removed with no top death effect and no other simulated death left calls the holder's slot 0x7C
     // (0x007A09B0, the holder's OnRevive 0x006B3690): the look-at enabled and the AI level chosen again, as the revive of a
-    // health change has it (combat.rs `revive`).
+    // health change has it (combat.rs `creature_revived`).
     if e.kind == TYPE_SIMULATE_DEATH && world.get(holder).is_some_and(|o| !holds_death_state(o)) {
         super::death::on_revive(world, holder);
     }

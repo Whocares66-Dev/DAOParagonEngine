@@ -4858,3 +4858,305 @@ fn set_current_health_0x006a7dd0_without_stats_does_nothing() {
     assert_eq!(w.health_of(c), 50);
     assert_eq!(death_effects(&w, c), 0);
 }
+
+/// The health handler's world: [`set_modifier_world`]'s creature (health 50 of 50) with another creature in its perception
+/// list, the queue left empty.
+fn health_handler_world() -> (World, u32) {
+    let (mut w, c) = set_modifier_world();
+    let area = w.get(c).unwrap().area;
+    let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
+    w.get_mut(c).unwrap().creature.perceived.push(seen);
+    (w, c)
+}
+
+/// A write of the creature's health current to `value` by a writer with `flag`, notified with the current from before the
+/// write (`CCCreatureStats::SetCurrent` 0x0071B320 into `NotifyPropertyChanged` 0x00719A00, then `OnHealthChanged`).
+fn write_health(w: &mut World, c: u32, value: f32, flag: bool) {
+    let old = current(w, c, HEALTH);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), value);
+    Functions::new(w).notify_property_changed(c, HEALTH, old, flag);
+}
+
+/// The creature dead as a stored health of 0 leaves it, with no handler run.
+fn lay_dead(w: &mut World, c: u32) {
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), 0.0);
+    assert!(w.creature_dead(c));
+}
+
+/// A SimulateDeath effect held by `c`.
+fn simulating_death(w: &mut World, c: u32) {
+    w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+        id: 900,
+        kind: crate::effects::death::TYPE_SIMULATE_DEATH,
+        duration_type: crate::effects::DURATION_PERMANENT,
+        ..Default::default()
+    });
+}
+
+/// `OnHealthChanged` (0x006BC4B0) takes a branch only across 0: the death needs the old float above 0 (0x006BC4DD) and the new
+/// health at or below (0x006BC4EA), the revive the old at or below (0x006BC573) and the new above (0x006BC580). Alive to alive,
+/// dead to dead and a NaN old health do nothing (0x006BC662): no death effect, the perception list kept.
+#[test]
+fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
+    let (mut w, c) = health_handler_world();
+    write_health(&mut w, c, 20.0, true);
+    assert_eq!(death_effects(&w, c), 0, "alive to alive");
+    assert_eq!(w.get(c).unwrap().creature.perceived.len(), 1, "alive to alive");
+    write_health(&mut w, c, 0.0, true);
+    assert_eq!(death_effects(&w, c), 1, "alive to dead");
+    w.get_mut(c).unwrap().creature.perceived.push(c);
+    write_health(&mut w, c, 0.0, true);
+    assert_eq!(death_effects(&w, c), 1, "dead to dead: no second death");
+    assert_eq!(w.get(c).unwrap().creature.perceived, [c], "dead to dead");
+    write_health(&mut w, c, 20.0, true);
+    assert_eq!(death_effects(&w, c), 0, "dead to alive");
+
+    let (mut w, c) = health_handler_world();
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((HEALTH, crate::world::properties::CURRENT), f32::NAN);
+    write_health(&mut w, c, 0.0, true);
+    assert_eq!(death_effects(&w, c), 0, "a NaN old health goes down neither branch");
+    assert_eq!(w.get(c).unwrap().creature.perceived.len(), 1);
+}
+
+/// The death applies a death effect (slot 0x50 at 0x006BC512) only with the writer's flag (0x006BC4F7) and on a creature that
+/// is not immortal (slot 0x168 at 0x006BC503: a deathblow at the head of its commands counts as immortal).
+#[test]
+fn on_health_changed_0x006bc4b0_applies_a_death_effect_with_the_flag_unless_immortal() {
+    let (mut w, c) = health_handler_world();
+    write_health(&mut w, c, 0.0, true);
+    assert_eq!(death_effects(&w, c), 1, "flag, mortal");
+    let (mut w, c) = health_handler_world();
+    write_health(&mut w, c, 0.0, false);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0, "no flag");
+    let (mut w, c) = health_handler_world();
+    w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+        kind: crate::commands::DEATHBLOW,
+        ..crate::commands::CommandData::default()
+    });
+    write_health(&mut w, c, 0.0, true);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 0, "immortal");
+}
+
+/// The death clears the creature's perception list (`ClearPerceptionList` 0x006B8D20 at 0x006BC516), flag or not.
+#[test]
+fn on_health_changed_0x006bc4b0_clears_the_perception_list_at_a_death() {
+    for flag in [true, false] {
+        let (mut w, c) = health_handler_world();
+        write_health(&mut w, c, 0.0, flag);
+        assert!(w.get(c).unwrap().creature.perceived.is_empty(), "flag {flag}");
+    }
+}
+
+/// A party member in the active party with Survival rank 3 and health 50, in `c`'s area; the tracking worked out with it.
+fn tracking_member(w: &mut World, c: u32) -> u32 {
+    let area = w.get(c).unwrap().area;
+    let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
+    let o = w.get_mut(m).unwrap();
+    o.state.insert("follower_state", crate::party::ACTIVE);
+    o.abilities.extend([crate::combat::perception::SURVIVAL_ABILITY + 3]);
+    o.properties.insert((HEALTH, crate::world::properties::BASE), 50.0);
+    o.properties.insert((HEALTH, crate::world::properties::CURRENT), 50.0);
+    w.party_state.joined.push(m);
+    Functions::new(w).refresh_survival();
+    assert_eq!(w.survival.rank, 3);
+    m
+}
+
+/// A party member's death works the party's tracking out again (`UpdateSurvival` 0x00631F30 at 0x006BC533), without the dead
+/// member: its rank no longer counts. Its revive works it out again (0x006BC5C5), the member counted again.
+#[test]
+fn on_health_changed_0x006bc4b0_works_a_members_tracking_out_again_at_death_and_revive() {
+    let (mut w, c) = health_handler_world();
+    let m = tracking_member(&mut w, c);
+    write_health(&mut w, m, 0.0, false);
+    assert_eq!(w.survival.rank, 0, "the dead member's rank no longer counts");
+    write_health(&mut w, m, 20.0, false);
+    assert_eq!(w.survival.rank, 3, "the revived member counts again");
+}
+
+/// The tracking is worked out again for a party member alone (+0x4F8, 0x006BC521 and 0x006BC5B3): a creature outside the
+/// party dies and revives with the stored tracking as it was, a rank gained since by a member not counted.
+#[test]
+fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_party() {
+    let (mut w, c) = health_handler_world();
+    let m = tracking_member(&mut w, c);
+    w.get_mut(m)
+        .unwrap()
+        .abilities
+        .extend([crate::combat::perception::SURVIVAL_ABILITY + 4]);
+    write_health(&mut w, c, 0.0, false);
+    assert_eq!(w.survival.rank, 3, "death");
+    write_health(&mut w, c, 20.0, false);
+    assert_eq!(w.survival.rank, 3, "revive");
+}
+
+/// The death runs slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620 at 0x006BC561: its notice to the host) unless a SimulateDeath
+/// effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC54D).
+#[test]
+fn on_health_changed_0x006bc4b0_runs_the_death_hook_unless_a_simulate_death_is_held() {
+    let (mut w, c) = health_handler_world();
+    write_health(&mut w, c, 0.0, false);
+    assert_eq!(w.death_notices, [c]);
+    let (mut w, c) = health_handler_world();
+    simulating_death(&mut w, c);
+    write_health(&mut w, c, 0.0, false);
+    assert!(w.creature_dead(c));
+    assert!(w.death_notices.is_empty(), "a SimulateDeath held: no death hook");
+}
+
+/// The revive first clears the commands the hard way (`ClearAllCommands(1, 0)` 0x0073C930 at 0x006BC58C): the queued ones go,
+/// a static current one (the death's ExecuteEffect) stays.
+#[test]
+fn on_health_changed_0x006bc4b0_clears_the_queued_commands_at_a_revive() {
+    use crate::commands::{CommandData, EXECUTE_EFFECT};
+    let (mut w, c) = health_handler_world();
+    lay_dead(&mut w, c);
+    let o = w.get_mut(c).unwrap();
+    o.current = Some(CommandData {
+        kind: EXECUTE_EFFECT,
+        is_static: true,
+        ..CommandData::default()
+    });
+    o.commands.push_back(CommandData::default());
+    write_health(&mut w, c, 20.0, false);
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty(), "the queue cleared");
+    assert!(
+        o.current.as_ref().is_some_and(|x| x.kind == EXECUTE_EFFECT),
+        "the static current kept"
+    );
+}
+
+/// The revive removes the death effects (slot 0x54 at 0x006BC5A1, `RemoveDeathEffects` 0x007A0D30) only with the writer's
+/// flag (0x006BC596).
+#[test]
+fn on_health_changed_0x006bc4b0_removes_the_death_effects_at_a_revive_with_the_flag() {
+    for (flag, left) in [(true, 0), (false, 1)] {
+        let (mut w, c) = health_handler_world();
+        write_health(&mut w, c, 0.0, true);
+        assert_eq!(death_effects(&w, c), 1);
+        write_health(&mut w, c, 20.0, flag);
+        assert!(!w.creature_dead(c));
+        assert_eq!(death_effects(&w, c), left, "flag {flag}");
+    }
+}
+
+/// The revive puts the dead time (+0xC88) back to 0 (0x006BC5A9); a death leaves it as it is.
+#[test]
+fn on_health_changed_0x006bc4b0_resets_the_dead_time_at_a_revive() {
+    let (mut w, c) = health_handler_world();
+    w.get_mut(c).unwrap().creature.decay.dead_ms = 5000.0;
+    write_health(&mut w, c, 0.0, false);
+    assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 5000.0, "the death keeps it");
+    write_health(&mut w, c, 20.0, false);
+    assert_eq!(w.get(c).unwrap().creature.decay.dead_ms, 0.0, "the revive resets it");
+}
+
+/// The revive refreshes the creature's trigger membership (`RefreshTriggerMembership` 0x006B2F70 at 0x006BC5E4): the region
+/// it stands in, which its death took it out of, holds it again, its ENTER queued in the call.
+#[test]
+fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
+    use crate::combat::aoe::{ENTER, refresh_trigger_membership};
+    use crate::math::Vec2;
+    let (mut w, c) = health_handler_world();
+    let area = w.get(c).unwrap().area;
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    w.get_mut(trigger).unwrap().script = "plate".into();
+    w.triggers = vec![(
+        trigger,
+        vec![
+            Vec2::new(-1.0, -1.0),
+            Vec2::new(1.0, -1.0),
+            Vec2::new(1.0, 1.0),
+            Vec2::new(-1.0, 1.0),
+        ],
+    )];
+    refresh_trigger_membership(&mut w, c);
+    assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+    write_health(&mut w, c, 0.0, false);
+    assert!(w.get(c).unwrap().creature.regions.is_empty());
+    w.take_due_for_test();
+    write_health(&mut w, c, 20.0, false);
+    assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
+    let kinds: Vec<i32> = w
+        .take_due_for_test()
+        .into_iter()
+        .filter(|(to, _)| *to == trigger)
+        .map(|(_, e)| e.kind)
+        .collect();
+    assert_eq!(kinds, [ENTER]);
+}
+
+/// The revive makes CREATURE_SPAWN_DEAD 0 where it is 1 (`ForScript_GetLocalInt` 0x00702E90 at 0x006BC60B, `== 1` at
+/// 0x006BC610, `ForScript_SetLocalInt` 0x00703DB0 at 0x006BC631); any other value is left. A death does not touch it.
+#[test]
+fn on_health_changed_0x006bc4b0_clears_spawn_dead_1_at_a_revive() {
+    use crate::effects::death::SPAWN_DEAD;
+    for (value, after) in [(1, 0), (2, 2), (-1, -1), (0, 0)] {
+        let (mut w, c) = health_handler_world();
+        w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
+        write_health(&mut w, c, 0.0, false);
+        assert_eq!(
+            w.get(c).unwrap().locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0),
+            value,
+            "death, {value}"
+        );
+        write_health(&mut w, c, 20.0, false);
+        assert_eq!(
+            w.get(c).unwrap().locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0),
+            after,
+            "revive, {value}"
+        );
+    }
+}
+
+/// The revive removes the valid innate effects of type 2 (`RemoveInnateType2Effects` 0x0069B830 at 0x006BC638): an innate
+/// effect of another type and a type-2 effect of another duration stay.
+#[test]
+fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() {
+    use crate::effects::{DURATION_INNATE, DURATION_TEMPORARY, EffectData};
+    let (mut w, c) = health_handler_world();
+    lay_dead(&mut w, c);
+    let effect = |id, kind, duration_type| EffectData {
+        id,
+        kind,
+        duration_type,
+        creator: c,
+        ..EffectData::default()
+    };
+    w.get_mut(c).unwrap().effects = vec![
+        effect(1, 2, DURATION_INNATE),
+        effect(2, 2, DURATION_TEMPORARY),
+        effect(3, 4, DURATION_INNATE),
+    ];
+    write_health(&mut w, c, 20.0, false);
+    let ids: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(ids, [2, 3]);
+}
+
+/// The revive ends in slot 0x7C (`OnRevive` 0x006B3690 at 0x006BC655: the look-at enabled) unless a SimulateDeath effect is
+/// held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC644).
+#[test]
+fn on_health_changed_0x006bc4b0_runs_the_revive_hook_unless_a_simulate_death_is_held() {
+    let (mut w, c) = health_handler_world();
+    lay_dead(&mut w, c);
+    write_health(&mut w, c, 20.0, false);
+    assert_eq!(w.look_at_switches, [(c, true)]);
+    let (mut w, c) = health_handler_world();
+    lay_dead(&mut w, c);
+    simulating_death(&mut w, c);
+    write_health(&mut w, c, 20.0, false);
+    assert!(!w.creature_dead(c));
+    assert!(w.look_at_switches.is_empty(), "a SimulateDeath held: no revive hook");
+}

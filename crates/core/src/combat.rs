@@ -664,75 +664,75 @@ impl Functions<'_> {
     }
 
     /// `CCCreature::OnHealthChanged` (0x006BC4B0), run by every write of a health's current (`NotifyPropertyChanged`
-    /// 0x00719A00, from `SetCurrent` at 0x00719A25): `flag` is the writer's.
-    /// - Old health above 0 and new at or below (0x006BC4EC): with the flag and not immortal, `ApplyDeathEffect`
-    ///   (slot 0x50, 0x007A1A40: a death effect of duration type 6, the creature its own creator, int 0 = 1);
-    ///   `ClearPerceptionList` (0x006B8D20); the party's tracking again for a member (0x006BC533); slot 0x1B8(0) and, unless a
-    ///   SimulateDeath effect is held, slot 0x78 (the death shown: the host's).
-    /// - Old at or below 0 and new above (0x006BC586): the hard `ClearAllCommands` of 0x0073C930 ([`Self::revive`]); with the flag the death effects
-    ///   removed (slot 0x54: each effect of duration type 6, with its REMOVE_EFFECT); the dead timer (+0xC88) back to 0
-    ///   (decay.rs); the party's tracking for a member (0x006BC5C5); `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC603-0x006BC631);
-    ///   and, unless a SimulateDeath effect is held, slot 0x7C (0x006B3690: the host's, from state).
+    /// 0x00719A00, from `SetCurrent` at 0x00719A25): `flag` is the writer's, `was_dead` the old float's side of 0 as the
+    /// caller compared it. The new health is `GetHealth` (slot 0x120, 0x006BC4BE), the current truncated: `creature_dead`.
+    /// - Old health above 0 and new at or below (0x006BC4EC): [`Self::creature_died`].
+    /// - Old at or below 0 and new above (0x006BC586): [`Self::creature_revived`].
+    /// - Neither (both alive, both dead): nothing (0x006BC662).
     ///
-    /// `SetMaxHealth` (0x0065A330) is not a writer that arrives here: its slot's own `SetCurrent` does not notify
-    /// ([`Self::set_health`]). The revive's three calls, 0x0073C930, 0x006B2F70 and 0x0069B830, are in [`Self::revive`].
+    /// A CCCreature method: anything else is not handled. `SetMaxHealth` (0x0065A330) is not a writer that arrives here: its
+    /// slot's own `SetCurrent` does not notify ([`Self::set_health`]).
     pub(crate) fn health_changed(&mut self, o: u32, was_dead: bool, flag: bool) {
-        let dead = self.world.creature_dead(o);
-        if dead == was_dead {
+        if !self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
             return;
         }
-        let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        if dead {
-            if creature && flag && crate::world::creature::is_immortal(self.world, o) == 0 {
-                self.apply_death_effect(o);
-            }
-            self.clear_perception_list(o);
-            // Unless a SimulateDeath effect is held, slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620): the look-at neutral and
-            // the movement stopped (the host's), then `RefreshTriggerMembership` (0x006B367D): the dead creature is in no
-            // region, its EXIT queued in the call.
-            if creature && !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
-                crate::effects::death::on_death(self.world, o);
-            }
-        } else {
-            self.revive(o, creature, flag);
-            if let Some(x) = self.world.get_mut(o)
-                && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
-            {
-                x.locals.set_int(crate::effects::death::SPAWN_DEAD, 0);
-            }
-        }
-        if creature && crate::party::in_party(self.world, o) {
-            self.refresh_survival();
+        match (was_dead, self.world.creature_dead(o)) {
+            (false, true) => self.creature_died(o, flag),
+            (true, false) => self.creature_revived(o, flag),
+            _ => {}
         }
     }
 
-    /// The revive branch of `OnHealthChanged` (0x006BC586), in the exe's order, up to and including the steps the script
-    /// world holds: the hard `ClearAllCommands(1, 0)` (0x0073C930: static commands survive, so the death's ExecuteEffect stays
-    /// current); with the flag the death effects removed (slot 0x54); the dead time (+0xC88) back to 0; then, after the
-    /// caller's party recompute and SPAWN_DEAD clear, `CCObject::RemoveInnateType2Effects` (0x0069B830, ID 14237: the valid innate effects of
-    /// type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a SimulateDeath effect is held
-    /// (`HasSimulateDeath` 0x0079FD80), `OnRevive` (0x006B3690, [`crate::effects::death::on_revive`]): the look-at enabled
-    /// and the AI level chosen again (the dead level was one lower, 0x007C49B0).
-    /// `RefreshTriggerMembership` (0x006B2F70) is called at 0x006BC5E4, after the dead time and the party's tracking and before
-    /// the innate effects: the revived creature's regions found in the call.
-    fn revive(&mut self, o: u32, creature: bool, flag: bool) {
-        if !creature {
-            if flag {
-                self.remove_death_effects(o);
-            }
-            return;
+    /// The death branch of `OnHealthChanged` (0x006BC4EC to 0x006BC567), in the exe's order: with the flag and not immortal
+    /// (slot 0x168, `IsImmortal` 0x006A3750, at 0x006BC503), `ApplyDeathEffect` (slot 0x50, 0x007A1A40, at 0x006BC512: a
+    /// death effect of duration type 6, the creature its own creator, int 0 = 1); `ClearPerceptionList` (0x006B8D20, at
+    /// 0x006BC516); for a party member (+0x4F8, 0x006BC521) the party's tracking again (`UpdateSurvival` 0x00631F30, at
+    /// 0x006BC533); slot 0x1B8 with 0 (`SetGlow` 0x006A1B80 at 0x006BC544, black: the host's glow, drawn from state); and,
+    /// unless a SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC54D), slot 0x78
+    /// (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::effects::death::on_death`]).
+    fn creature_died(&mut self, o: u32, flag: bool) {
+        if flag && crate::world::creature::is_immortal(self.world, o) == 0 {
+            self.apply_death_effect(o); // slot 0x50 at 0x006BC512
         }
-        self.world.clear_all_commands_hard(o);
+        self.clear_perception_list(o); // CALL 0x006B8D20 at 0x006BC516
+        if crate::party::in_party(self.world, o) {
+            self.refresh_survival(); // CALL 0x00631F30 at 0x006BC533
+        }
+        if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
+            crate::effects::death::on_death(self.world, o); // slot 0x78 at 0x006BC561
+        }
+    }
+
+    /// The revive branch of `OnHealthChanged` (0x006BC586 to 0x006BC65B), in the exe's order: the hard `ClearAllCommands(1, 0)`
+    /// (0x0073C930 at 0x006BC58C: static commands survive, so the death's ExecuteEffect stays current); with the flag the death
+    /// effects removed (slot 0x54, `RemoveDeathEffects` 0x007A0D30, at 0x006BC5A1: each effect of duration type 6, with its
+    /// REMOVE_EFFECT); the dead time (+0xC88, decay.rs) back to 0 (0x006BC5A9); for a party member the party's tracking again
+    /// (0x006BC5C5); with an area (slot 0xA0 at 0x006BC5D4) `RefreshTriggerMembership` (0x006B2F70 at 0x006BC5E4: the revived
+    /// creature's regions found in the call; [`crate::combat::aoe::refresh_trigger_membership`] returns itself for no area);
+    /// `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC60B, 0x006BC631); `CCObject::RemoveInnateType2Effects` (0x0069B830 at 0x006BC638,
+    /// ID 14237: the valid innate effects of type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a
+    /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC644), slot 0x7C (`OnRevive` 0x006B3690,
+    /// [`crate::effects::death::on_revive`]: the look-at enabled and the AI level chosen again).
+    fn creature_revived(&mut self, o: u32, flag: bool) {
+        self.world.clear_all_commands_hard(o); // CALL 0x0073C930 at 0x006BC58C
         if flag {
-            self.remove_death_effects(o);
+            self.remove_death_effects(o); // slot 0x54 at 0x006BC5A1
         }
         if let Some(x) = self.world.get_mut(o) {
-            x.creature.decay.dead_ms = 0.0;
+            x.creature.decay.dead_ms = 0.0; // +0xC88 at 0x006BC5A9
         }
-        crate::combat::aoe::refresh_trigger_membership(self.world, o);
-        remove_innate_type_2_effects(self, o);
+        if crate::party::in_party(self.world, o) {
+            self.refresh_survival(); // CALL 0x00631F30 at 0x006BC5C5
+        }
+        crate::combat::aoe::refresh_trigger_membership(self.world, o); // CALL 0x006B2F70 at 0x006BC5E4
+        if let Some(x) = self.world.get_mut(o)
+            && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
+        {
+            x.locals.set_int(crate::effects::death::SPAWN_DEAD, 0); // CALL 0x00703DB0 at 0x006BC631
+        }
+        remove_innate_type_2_effects(self, o); // CALL 0x0069B830 at 0x006BC638
         if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
-            crate::effects::death::on_revive(self.world, o); // slot 0x7C, 0x006B3690
+            crate::effects::death::on_revive(self.world, o); // slot 0x7C at 0x006BC655
         }
     }
 

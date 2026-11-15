@@ -350,7 +350,7 @@ const TABLE_SURVIVAL: i32 = 112;
 const TABLE_RANGES: i32 = 134;
 const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
 /// Abilities 100051 to 100054, the Survival ranks 1 to 4, and Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
-const SURVIVAL_ABILITY: i32 = 100_050;
+pub(crate) const SURVIVAL_ABILITY: i32 = 100_050;
 const SENSE_DARKSPAWN: i32 = 4050;
 /// `RACE_DARKSPAWN`.
 const RACE_DARKSPAWN: i32 = 7;
