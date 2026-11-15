@@ -1127,6 +1127,17 @@ impl Host for Functions<'_> {
                 // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
                 // event's own script (+0x2C), as given, the one command that gives an event one; its delivery
                 // takes engineevents.gda's first, then that one, then the object's (events::event_script).
+                // Left: an empty name leaves the event's +0x2C as it was (`JZ` at 0x00658011), and there is never a
+                // name there to keep: every event a script holds is a copy, and CScriptEvent_copy (0x0069CB10)
+                // constructs +0x2C empty (0x0069CB66) rather than copying it; the name rides the queued entry here
+                // (`Queued::script`). The game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x0065800A): a script
+                // runs inside a loaded module alone, and the world always holds one. The queue entry's caller, the
+                // running script's object (`[EBP+8]` at 0x00658064): the queue keeps none apart from the event's
+                // creator (`World::write_event_queue`). The null event, given no name (`JZ` at 0x00658019) and
+                // queued unchecked (0x00658063) for nothing to run (`CCObject::RunEventScript` 0x00698960 tests its
+                // data): the null handle here is also the one an undefined event variable holds, read as the empty
+                // event (`pop_event`), as SignalEvent takes it. The wide string's and the freed event's destructors
+                // (0x004C0DB0, the virtual call at 0x00658084, the event's deleting destructor): their drops here.
                 let seconds = m.pop_float()?;
                 let object = m.pop_object()?;
                 let e = self.pop_event(m)?;
