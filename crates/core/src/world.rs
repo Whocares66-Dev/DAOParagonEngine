@@ -8439,6 +8439,49 @@ mod tests {
         assert!(w.next_due().is_none(), "a plain event is handed to no script");
     }
 
+    /// `CCPlaceable::EventHandler` (0x0074D030) hands every type but 0x19 to `CCObject::EventHandler` (0x00698A50, the call at
+    /// 0x0074D08B): a script event queued for a placeable is delivered to it for its script, as to any object.
+    #[test]
+    fn placeable_event_handler_0x0074d030_delivers_a_script_event_as_the_base() {
+        let mut w = crate::World::default();
+        let placeable = w.add(
+            ObjectType::Placeable,
+            "p",
+            "p",
+            crate::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        let mut event = crate::vm::events::EventData::new(SCRIPT_EVENT);
+        event.target = placeable;
+        w.queue(crate::vm::events::Queued {
+            at: w.now,
+            event,
+            script: None,
+        });
+        let (to, q) = w.next_due_to().expect("the script event is due");
+        assert_eq!((to, q.event.kind), (placeable, SCRIPT_EVENT));
+    }
+
+    /// `CCPlaceable::EventHandler` (0x0074D030): a plain event the base handler has no case for comes to nothing on a placeable.
+    /// The item's 0x10 (`CCItem::EventHandler` 0x00753B10) uses up a stack, but the placeable is neither consumed nor destroyed,
+    /// and no script is run for it.
+    #[test]
+    fn placeable_event_handler_0x0074d030_passes_a_plain_event_by() {
+        let mut w = crate::World::default();
+        let placeable = w.add(
+            ObjectType::Placeable,
+            "p",
+            "p",
+            crate::OBJECT_INVALID,
+            crate::math::Vec3::ZERO,
+        );
+        assert!(w.restore_plain_event(0x10, placeable, placeable, 1.0));
+        w.now = 2.0;
+        assert!(w.next_due().is_none(), "no script for a plain event");
+        assert!(w.get(placeable).is_some(), "the placeable is kept");
+        assert!(w.pending_events().is_empty(), "the event is delivered and freed");
+    }
+
     /// `PlotManager::WriteToSave` (0x0075CE00): every plot of the manager's list is written, a plot whose words are all zero like
     /// the rest, and a plot set again is the same entry. The list's own order (a hash map's list, walked from its head) is the
     /// exe's and no rule of a save, so the keys are compared in sorted order.
