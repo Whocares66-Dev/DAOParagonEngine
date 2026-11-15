@@ -3277,6 +3277,12 @@ mod tests {
                 _ => None,
             }
         }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
     }
 
     /// An item of base item `base`.
