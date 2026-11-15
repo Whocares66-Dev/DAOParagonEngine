@@ -760,6 +760,91 @@ mod tests {
         assert_eq!(a.set, before.set);
     }
 
+    /// `GETPLOTACTIONCOUNT` (0x00665AB0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
+    /// host's tables: whether the call succeeded and the stack after.
+    fn run_get_plot_action_count(
+        w: &mut crate::world::World,
+        pushed: &[crate::Value],
+        data: Option<&Defines>,
+    ) -> (bool, Vec<crate::Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: crate::script_commands::GET_PLOT_ACTION_COUNT,
+            args: 1,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("get_count", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(w);
+        if let Some(d) = data {
+            f.data = Some(d);
+        }
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// One int popped (0x00665ABF), the action's count pushed (0x00665AFA) over the value below: what SetPlotActionCount
+    /// stored, 0 and negatives too.
+    #[test]
+    fn get_plot_action_count_0x00665ab0_pushes_the_stored_count() {
+        use crate::Value::Int as I;
+        for count in [5, 0, -3] {
+            let (mut w, _, _) = army();
+            w.plot_actions.set_plot_action_count(2, count);
+            let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), I(2)], None);
+            assert!(ok);
+            assert_eq!(stack, [I(9), I(count)], "{count}");
+        }
+    }
+
+    /// An action of the list no script gave a count answers the constructor's (0x006FCBD0), -1.
+    #[test]
+    fn get_plot_action_count_0x00665ab0_an_unset_action_answers_the_default() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(2)], None);
+        assert!(ok);
+        assert_eq!(stack, [I(ARMY_INFO_DEFAULT_COUNT)]);
+    }
+
+    /// An id the list lacks answers 0 (`FindArmyInfoById` 0x006FCA50 null in 0x006FD080), a count stored for it or not.
+    #[test]
+    fn get_plot_action_count_0x00665ab0_an_unknown_action_answers_0() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        w.plot_actions.counts.insert(9, 4);
+        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9)], None);
+        assert!(ok);
+        assert_eq!(stack, [I(0)]);
+    }
+
+    /// A non-int fails the call (0xFFFFFD81 at 0x00665AC8) and no count is pushed.
+    #[test]
+    fn get_plot_action_count_0x00665ab0_a_non_int_fails_and_pushes_nothing() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        w.plot_actions.set_plot_action_count(1, 6);
+        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), crate::Value::Float(1.0)], None);
+        assert!(!ok);
+        assert!(!stack.contains(&I(6)));
+        assert!(!stack.contains(&I(ARMY_INFO_DEFAULT_COUNT)));
+    }
+
+    /// The action list is plotactiondefines' ([`PLOT_ACTION_DEFINES`]): as the first plot-action command a script runs,
+    /// an action that table defines is found and its count answered.
+    #[test]
+    fn get_plot_action_count_0x00665ab0_reads_the_loaded_table() {
+        use crate::Value::Int as I;
+        let (mut w, _, _) = army();
+        w.plot_actions = PlotActions::default();
+        w.plot_actions.read_from_save(4, 1, 8, None);
+        let defines = Defines(vec![(Some(4), Some(2))]);
+        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(4)], Some(&defines));
+        assert!(ok);
+        assert_eq!(stack, [I(8)]);
+    }
+
     /// `GETPLOTACTIONSTATE` (0x006659E0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
     /// host's tables: whether the call succeeded and the stack after.
     fn run_get_plot_action_state(
