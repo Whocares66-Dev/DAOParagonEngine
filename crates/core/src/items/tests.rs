@@ -4283,6 +4283,92 @@ fn script_command_getitemmaterialprogression_0x0066a060_answers_0_for_what_is_no
     }
 }
 
+/// A creature holding a sword (StackSize 1) and a stack of `count` arrows (StackSize 99).
+fn sword_and_arrows(data: &Tables, count: i32) -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let [O(sword)] = call(
+        &mut w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    )[..] else {
+        panic!()
+    };
+    let [O(arrows)] = call(
+        &mut w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("arrows"), O(c), I(count), s(""), I(0), I(1)],
+    )[..] else {
+        panic!()
+    };
+    (w, c, sword, arrows)
+}
+
+/// `ScriptCommand::GetItemStackSizes` 0x0066A810: what `GetItemById` 0x005D5870 does not answer (a creature, an area,
+/// OBJECT_INVALID) gives the 0 EDI was set to at 0x0066A81D (JZ at 0x0066A847), for both commands.
+#[test]
+fn get_item_stack_sizes_0x0066a810_answers_0_for_what_is_no_item() {
+    let data = Tables::new();
+    let (mut w, c, _, _) = sword_and_arrows(&data, 40);
+    let area = w.get(c).unwrap().area;
+    for command in [GET_MAX_ITEM_STACK_SIZE, GET_ITEM_STACK_SIZE] {
+        for o in [c, area, OBJECT_INVALID] {
+            assert_eq!(call(&mut w, &data, c, command, &[O(o)]), [I(0)]);
+        }
+    }
+}
+
+/// `ScriptCommand::GetItemStackSizes` 0x0066A810: an item `IsStackable` 0x00753C60 refuses gives 1 (0x0066A878) for both
+/// commands, whatever stack it carries: one whose StackSize is 1, and made ammunition though its StackSize is 99.
+#[test]
+fn get_item_stack_sizes_0x0066a810_answers_1_for_an_item_that_does_not_stack() {
+    let data = Tables::new();
+    let (mut w, c, sword, arrows) = sword_and_arrows(&data, 40);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().stack = 5;
+    w.get_mut(arrows).unwrap().item.as_mut().unwrap().made = true;
+    for command in [GET_MAX_ITEM_STACK_SIZE, GET_ITEM_STACK_SIZE] {
+        for item in [sword, arrows] {
+            assert_eq!(call(&mut w, &data, c, command, &[O(item)]), [I(1)]);
+        }
+    }
+}
+
+/// `ScriptCommand::GetItemStackSizes` 0x0066A810: GetMaxItemStackSize (299, `CMP 0x12B` at 0x0066A854) on an item that
+/// stacks gives its StackSize (`CCItem::GetMaxStackSize` 0x00753070), not the stack it carries.
+#[test]
+fn get_item_stack_sizes_0x0066a810_max_is_the_stack_size() {
+    let data = Tables::new();
+    let (mut w, c, _, arrows) = sword_and_arrows(&data, 40);
+    assert_eq!(call(&mut w, &data, c, GET_MAX_ITEM_STACK_SIZE, &[O(arrows)]), [I(99)]);
+}
+
+/// `ScriptCommand::GetItemStackSizes` 0x0066A810: GetItemStackSize (300) on an item that stacks gives the stack it carries
+/// (the attribute at +0x5F0, 0x0066A86F), not its maximum.
+#[test]
+fn get_item_stack_sizes_0x0066a810_size_is_the_stack_carried() {
+    let data = Tables::new();
+    let (mut w, c, _, arrows) = sword_and_arrows(&data, 40);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(40)]);
+    w.get_mut(arrows).unwrap().item.as_mut().unwrap().stack = 7;
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_STACK_SIZE, &[O(arrows)]), [I(7)]);
+}
+
+/// `ScriptCommand::GetItemStackSizes` 0x0066A810: one object popped (0x0066A81F), one int pushed (0x0066A884): a value below
+/// it is left as it was, and the item is unchanged.
+#[test]
+fn get_item_stack_sizes_0x0066a810_pops_one_object_and_pushes_one_int() {
+    let data = Tables::new();
+    let (mut w, c, _, arrows) = sword_and_arrows(&data, 40);
+    for (command, answer) in [(GET_MAX_ITEM_STACK_SIZE, 99), (GET_ITEM_STACK_SIZE, 40)] {
+        assert_eq!(call(&mut w, &data, c, command, &[O(arrows), I(77)]), [I(77), I(answer)]);
+    }
+    assert_eq!(w.get(arrows).unwrap().item.as_ref().unwrap().stack, 40);
+}
+
 /// Scaling boots (made of 60) in `c`'s pack, with the rune slots given.
 fn boots_with_runes(w: &mut World, data: &Tables, c: u32, runes: Vec<u32>) -> u32 {
     let made = call(
