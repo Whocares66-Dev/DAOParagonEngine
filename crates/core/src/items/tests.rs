@@ -3457,11 +3457,9 @@ fn for_script_move_all_items_0x00763570_moves_the_backpacks_items_before_the_plo
     let plot = packed_item(&mut w, &data, c, 2, "b");
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
     let plain = packed_item(&mut w, &data, c, 2, "a");
-    assert_eq!(
-        w.backpack(c).to_vec(),
-        [plot, plain],
-        "fixture: the plot item is held first"
-    );
+    // The one list Paragon keeps for the pack, set with the plot item ahead of the plain one.
+    let pack = w.pack_of(c);
+    w.get_mut(pack).unwrap().inventory = vec![plot, plain];
     call(&mut w, &data, c, MOVE_ALL_ITEMS, &[O(c), O(chest)]);
     assert_eq!(w.backpack(chest).to_vec(), [plain]);
     assert_eq!(w.backpack(c).to_vec(), [plot]);
