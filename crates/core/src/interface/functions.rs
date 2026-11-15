@@ -4634,6 +4634,33 @@ mod tests {
         assert!(!w.interface.movie.active);
     }
 
+    /// `ForScript_PlayMovie` (0x006DC680): past the name's queueing (0x006DC6BA) the mode is asked for (0x006DC6D0), then
+    /// the event played (0x006DC6FD), then the byte set (0x006DC713), one after the other in the one call: the request
+    /// made for a caller with no name of its own (`PlayStartupMovies`, the CALL at 0x006DC835) does all three, queues no
+    /// name, and its event goes behind the sounds already asked for.
+    #[test]
+    fn play_movie_0x006dc680_files_the_mode_then_plays_the_event_then_sets_the_byte() {
+        use super::GameMode;
+        use crate::interface::sound::SoundRequest;
+        let mut w = crate::World::default();
+        let earlier = SoundRequest::Stop {
+            event: "earlier".into(),
+        };
+        w.interface.sounds = vec![earlier.clone()];
+        let before = w.interface.game_mode;
+        w.interface.play_movie();
+        assert!(w.interface.movies.is_empty());
+        assert!(w.interface.mode_request_waiting());
+        assert_eq!(w.interface.game_mode, before, "filed, not switched");
+        assert_eq!(
+            w.interface.sounds,
+            [earlier, SoundRequest::Engine(crate::audio::ON_MOVIE)]
+        );
+        assert!(w.interface.movie.active);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+    }
+
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.
     #[test]
     fn play_movie_0x0065ecb0_pops_the_name_alone() {

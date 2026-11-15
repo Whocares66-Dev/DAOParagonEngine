@@ -637,6 +637,10 @@ impl Interface {
     /// `ForScript_PlayMovie`'s request (0x006DC680): mode 10 filed unforced (the CALL at 0x006DC6D0), the movie's ducking event
     /// played (`ForScript_PlaySound("audio_categories/ducking/OnMovie", 0, 0, 0)`, the CALL at 0x006DC6FD), then the
     /// not-finished byte set (0x006DC713). The name's queueing (`QueueMovie` 0x006DC660, before all of it) is the caller's.
+    /// Left: the no-movies byte (+0x99, the `JNZ` at 0x006DC6AD past all of it), which only the mode's constructor writes, from
+    /// ClientOptions+0x6C4 (0x006DC62D), an offset no other code of the exe names: no ini key is known to set it. The
+    /// path's wstring (0x004C2480, 0x004C0DB0) and `SoundManager::Get` (0x005B9020) are the exe's plumbing: the host's
+    /// mixer takes the request from `sounds`.
     pub fn play_movie(&mut self) {
         self.set_game_mode(GameMode::Movie, false); // CALL 0x006DC6D0
         self.sounds.push(SoundRequest::Engine(crate::audio::ON_MOVIE)); // CALL 0x005BC7F0 at 0x006DC6FD
