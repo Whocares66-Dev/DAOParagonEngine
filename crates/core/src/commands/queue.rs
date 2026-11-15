@@ -1034,6 +1034,45 @@ mod commands_tests {
         }
     }
 
+    /// `Commands::ExecuteEffectStart` (0x00742B70): a creature's 32 adds sub-action 51 (`AddSubAction(0x33)` at
+    /// 0x00742BF4) and answers 1, so the begun command is under way, not finished at its start.
+    #[test]
+    fn execute_effect_start_0x00742b70_a_creature_has_its_32_under_way() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        assert!(!w.finished(c));
+        assert_eq!(w.under_way(c).map(|q| q.kind), Some(EXECUTE_EFFECT));
+        assert!(crate::executing_effect(&w, c));
+    }
+
+    /// `Commands::ExecuteEffectStart` (0x00742B70): an object whose creature cast (slot 0x10) is null adds nothing
+    /// (0x00742BA1 `JZ` to 0x00742C12, answering 0), so its 32 is finished at its start and nothing carries it out.
+    #[test]
+    fn execute_effect_start_0x00742b70_a_non_creature_starts_empty() {
+        let (mut w, area) = world();
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        w.add_command(
+            p,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(p);
+        assert_eq!(w.get(p).unwrap().current.as_ref().map(|q| q.kind), Some(EXECUTE_EFFECT));
+        assert!(w.finished(p));
+        assert!(w.under_way(p).is_none());
+        assert!(!crate::executing_effect(&w, p));
+    }
+
     /// A creature with a flight under way, its end not yet run.
     fn flying() -> (World, u32) {
         let (mut w, area) = world();

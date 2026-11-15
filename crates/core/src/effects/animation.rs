@@ -1759,6 +1759,30 @@ mod tests {
         assert_eq!(sub.objects[3], c);
     }
 
+    /// `Commands::ExecuteEffectStart` (0x00742B70): the sub-action 51 is a copy of the command's arrays with int 0 set to
+    /// 0 (`SetInteger(0, 0)` at 0x00742BE4), so its first tick takes the top effect: the record holds the shown effect's
+    /// type in int 0, whatever the command's own int 0 was.
+    #[test]
+    fn execute_effect_start_0x00742b70_the_record_takes_the_shown_effect() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
+        world.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                ints: vec![5],
+                ..CommandData::default()
+            },
+        );
+        world.start_next(c);
+        let subs = executing_effect_subactions(&world, c).expect("a 32 under way");
+        assert_eq!(subs.len(), 1);
+        assert_eq!(subs[0].kind, crate::commands::SUBACTION_EXECUTE_EFFECT);
+        assert_eq!(subs[0].ints.first(), Some(&1041));
+    }
+
     /// A death whose DEATH was raised (the effect's flag 3, [`super::super::death::DEATH_RAISED_MARK`]) is saved with the sub-action's flags 1 and 3
     /// set (0x007AB3D4, 0x007AB3F8): [0, 1, 0, 1].
     #[test]
