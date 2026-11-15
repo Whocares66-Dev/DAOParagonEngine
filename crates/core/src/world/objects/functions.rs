@@ -1152,10 +1152,22 @@ impl Functions<'_> {
             GET_LOCAL_LOCATION => {
                 let o = m.pop_object()?;
                 let name = m.pop_string()?;
-                let l = self.world.get(o).and_then(|o| o.locals.locations.get(&*name)).copied();
-                let v = self.keep_location(l.unwrap_or_else(Location::empty)); // 0x0070301B
-                // A local never set reads back the default CScriptLocation (ForScript_GetLocalLocation 0x00702FE0 calls
-                // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
+                // The table is the module's (+0x260, type byte 4), an area's (+0x394, type 3) or a CCObject's (+0x2E0, its slot
+                // 0x18 non-null); the party, a world map and a pin have none (slot 0x18 null, the `JZ` at 0x00656CA5), nor
+                // has an id `GetGameObjectById` (0x00656C68) does not find: the null location is pushed then
+                // (StackPushEngineStructure(1, 0) at 0x00656CED, `CopyGameDefinedStructure` 0x00674AF0 copying none).
+                let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
+                    None => Value::Engine(Engine {
+                        kind: crate::commands::LOCATION,
+                        id: 0,
+                    }),
+                    // A local never set reads back the default CScriptLocation (ForScript_GetLocalLocation 0x00702FE0 calls
+                    // 0x007ABD00 when FindVariable finds nothing): zero vectors, facing -90.
+                    Some(x) => {
+                        let l = x.locals.locations.get(&*name).copied();
+                        self.keep_location(l.unwrap_or_else(Location::empty)) // 0x0070301B
+                    }
+                };
                 m.push(v);
             }
             // SetLocalLocation 0x00656D60: handler (DAOLib dev/script_commands)
@@ -2885,5 +2897,157 @@ mod set_location_area_tests {
         let mut machine = Machine::default();
         machine.caller = w.hero();
         assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+    }
+}
+
+/// `ScriptCommand::GETLOCALLOCATION` (0x00656BC0): the object's own variable table (the module's +0x260, an area's +0x394, a
+/// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
+#[cfg(test)]
+mod get_local_location_tests {
+    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::math::Vec3;
+    use crate::script_commands::{GET_FACING_FROM_LOCATION, GET_LOCAL_LOCATION};
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Engine;
+    use crate::world::EngineData;
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    /// What GetLocalLocation(o, name) pushes.
+    fn get_local_location(w: &mut World, o: u32, name: &str) -> Value {
+        let hero = w.hero();
+        let out = call(
+            w,
+            hero,
+            GET_LOCAL_LOCATION,
+            &[Value::Object(o), Value::String(Arc::from(name))],
+        );
+        match &out[..] {
+            [v] => v.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The location a pushed handle holds; None for the null location (id 0).
+    fn held(w: &World, v: &Value) -> Option<Location> {
+        match *v {
+            Value::Engine(Engine {
+                kind: LOCATION_KIND,
+                id: 0,
+            }) => None,
+            Value::Engine(Engine {
+                kind: LOCATION_KIND,
+                id,
+            }) => match w.engine(id) {
+                Some(EngineData::Location(l)) => Some(*l),
+                _ => panic!("handle {id} holds no location"),
+            },
+            ref other => panic!("not a location: {other:?}"),
+        }
+    }
+
+    fn stored(area: u32) -> Location {
+        Location {
+            area,
+            position: Vec3::new(1.0, 2.0, 3.0),
+            facing: 30.0,
+            orientation: Some(Vec3::new(0.0, 1.0, 0.0)),
+        }
+    }
+
+    fn put(w: &mut World, o: u32, name: &str, l: Location) {
+        w.get_mut(o).unwrap().locals.locations.insert(name.to_owned(), l);
+    }
+
+    /// 0x00656C9E..0x00656CB0, then 0x00702FE0's copy: a creature's location local comes back with its position,
+    /// orientation and area.
+    #[test]
+    fn get_local_location_reads_back_a_creatures_location() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "SPOT", stored(area));
+        let v = get_local_location(&mut w, c, "SPOT");
+        assert_eq!(held(&w, &v), Some(stored(area)));
+    }
+
+    /// 0x00656C76..0x00656C96: the module (type byte 4) and an area (type byte 3) have tables of their own, read as a
+    /// CCObject's is.
+    #[test]
+    fn get_local_location_reads_the_module_and_an_areas_own_tables() {
+        let (mut w, area) = world();
+        let module = w.module();
+        put(&mut w, module, "SPOT", stored(area));
+        put(&mut w, area, "SPOT", stored(module));
+        let v = get_local_location(&mut w, module, "SPOT");
+        assert_eq!(held(&w, &v), Some(stored(area)));
+        let v = get_local_location(&mut w, area, "SPOT");
+        assert_eq!(held(&w, &v), Some(stored(module)));
+    }
+
+    /// `ForScript_GetLocalLocation` 0x00702FE0: FindVariable finding nothing gives the default `CScriptLocation` (0x007ABD00):
+    /// no area, both vectors zero, facing -90.
+    #[test]
+    fn get_local_location_gives_the_default_location_for_a_name_not_set() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        put(&mut w, c, "SPOT", stored(area));
+        let v = get_local_location(&mut w, c, "OTHER");
+        let l = held(&w, &v).expect("a location, not the null one");
+        assert_eq!(l, Location::empty());
+        assert_eq!(l.area, OBJECT_INVALID);
+    }
+
+    /// `FindVariable(key, 5)` (0x00703005): only location variables count; an int of the same name is not one.
+    #[test]
+    fn get_local_location_looks_up_location_variables_only() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().locals.ints.insert("SPOT".to_owned(), 7);
+        let v = get_local_location(&mut w, c, "SPOT");
+        assert_eq!(held(&w, &v), Some(Location::empty()));
+    }
+
+    /// 0x00656CA5: the party, a world map and a pin answer slot 0x18 with null and have no table: the null location
+    /// (StackPushEngineStructure(1, 0) at 0x00656CED), whatever Paragon holds under the name.
+    #[test]
+    fn get_local_location_is_the_null_location_for_the_party_a_map_or_a_pin() {
+        let (mut w, area) = world();
+        for kind in [ObjectType::Party, ObjectType::Map, ObjectType::MapPatch] {
+            let o = w.add(kind, "x", "x", OBJECT_INVALID, Vec3::ZERO);
+            put(&mut w, o, "SPOT", stored(area));
+            let v = get_local_location(&mut w, o, "SPOT");
+            assert_eq!(held(&w, &v), None, "{kind:?}");
+        }
+    }
+
+    /// 0x00656C71: an id `GetGameObjectById` (0x005D5840) does not find pushes the null location, which a reader takes as
+    /// the empty location: GetFacingFromLocation reads -90.
+    #[test]
+    fn get_local_location_is_the_null_location_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let gone = creature(&mut w, area, 0, Vec3::ZERO) + 1000;
+        let v = get_local_location(&mut w, gone, "SPOT");
+        assert_eq!(held(&w, &v), None);
+        let ops = vec![
+            Op::Const(Value::String(Arc::from("SPOT"))),
+            Op::Const(Value::Object(gone)),
+            Op::Action {
+                command: GET_LOCAL_LOCATION,
+                args: 2,
+            },
+            Op::Action {
+                command: GET_FACING_FROM_LOCATION,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        match machine.stack() {
+            [Value::Float(f)] => assert!((f + 90.0).abs() < 1e-3, "{f}"),
+            s => panic!("{s:?}"),
+        }
     }
 }
