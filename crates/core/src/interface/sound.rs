@@ -424,6 +424,236 @@ mod tests {
         assert!(!world.get(sound).unwrap().state.contains_key(SOUND_ACTIVE));
     }
 
+    /// ACTIVATE_SOUND_BY_TAG (0x0065D0C0) with `active` and `tag`: the int pushed first, the tag last (popped first).
+    fn activate(active: i32, tag: &str) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(active)),
+            text(tag),
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
+        ]
+    }
+
+    /// A world whose controlled creature (the hero, selected) stands in an area: the world and the area.
+    fn controlled_world() -> (World, u32) {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
+        world.get_mut(hero).unwrap().area = area;
+        world.party_state.selection = vec![hero];
+        (world, area)
+    }
+
+    /// A sound object of `tag` in `area` with its Active and playing flags.
+    fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
+        let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
+        world.get_mut(o).unwrap().set_sound_flags(active, active);
+        o
+    }
+
+    fn flags(world: &World, o: u32) -> (bool, bool) {
+        let x = world.get(o).unwrap();
+        (x.sound_active(), x.sound_playing())
+    }
+
+    /// The tag is popped first: a top cell that is not a string fails the script (0x0065D111, -0x27F), nothing touched.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_fails_the_script_without_a_tag() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", true);
+        let ops = vec![
+            text("fire"),
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
+        ];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(flags(&world, fire), (true, true));
+    }
+
+    /// The int is popped second: a cell under the tag that is not an int fails the script (0x0065D13D), nothing touched.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_fails_the_script_without_an_int() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", true);
+        let ops = vec![
+            Op::Const(Value::Float(0.0)),
+            text("fire"),
+            Op::Action {
+                command: ACTIVATE_SOUND_BY_TAG,
+                args: 2,
+            },
+        ];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(flags(&world, fire), (true, true));
+    }
+
+    /// Any non-zero int is active (`SETNZ` at 0x0065D167), 0 inactive.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_any_non_zero_is_active() {
+        for n in [1, 2, -1, i32::MIN] {
+            let (mut world, area) = controlled_world();
+            let fire = sound_in(&mut world, area, "fire", false);
+            run_script(&mut world, activate(n, "fire")).unwrap();
+            assert_eq!(flags(&world, fire), (true, true), "{n}");
+            assert_eq!(
+                world.interface.sounds,
+                [SoundRequest::ActivateObject {
+                    object: fire,
+                    active: true
+                }]
+            );
+        }
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", true);
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (false, false));
+    }
+
+    /// No controlled creature (0x0065D14C): nothing is touched, and the script goes on.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_without_a_controlled_creature_touches_nothing() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", true);
+        world.party_state.selection.clear();
+        let mut ops = activate(0, "fire");
+        ops.push(Op::Const(Value::Int(1)));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(flags(&world, fire), (true, true));
+    }
+
+    /// Only the controlled creature's area's sound objects (its slot +0xA0's list, +0x694): one of the tag elsewhere stays.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_reaches_only_the_controlled_creatures_area() {
+        let (mut world, area) = controlled_world();
+        let there = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
+        let here = sound_in(&mut world, area, "fire", true);
+        let away = sound_in(&mut world, there, "fire", true);
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!(flags(&world, here), (false, false));
+        assert_eq!(flags(&world, away), (true, true));
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::ActivateObject {
+                object: here,
+                active: false
+            }]
+        );
+    }
+
+    /// The tag is compared exactly (0x004C0DE0 at 0x0067C2A4): case and the whole string count; every match is set.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_sets_every_exact_tag_match() {
+        let (mut world, area) = controlled_world();
+        let a = sound_in(&mut world, area, "fire", true);
+        let b = sound_in(&mut world, area, "fire", true);
+        let upper = sound_in(&mut world, area, "Fire", true);
+        let longer = sound_in(&mut world, area, "fire2", true);
+        let shorter = sound_in(&mut world, area, "fir", true);
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!((flags(&world, a), flags(&world, b)), ((false, false), (false, false)));
+        for o in [upper, longer, shorter] {
+            assert_eq!(flags(&world, o), (true, true), "{o}");
+        }
+        let mut asked: Vec<u32> = world
+            .interface
+            .sounds
+            .iter()
+            .map(|r| match r {
+                SoundRequest::ActivateObject { object, active: false } => *object,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        asked.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(asked, want);
+    }
+
+    /// The area's list holds sound objects alone (`GetSoundObjectById` 0x005D59B0): other kinds of the tag are not set.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_other_kinds_are_not_touched() {
+        let (mut world, area) = controlled_world();
+        let mut others = Vec::new();
+        for k in [ObjectType::Creature, ObjectType::Placeable, ObjectType::Trigger] {
+            let o = world.add(k, "fire", "fire", area, Vec3::ZERO);
+            world.get_mut(o).unwrap().set_sound_flags(true, true);
+            others.push(o);
+        }
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert!(world.interface.sounds.is_empty());
+        for o in others {
+            assert_eq!(flags(&world, o), (true, true), "{o}");
+        }
+    }
+
+    /// A changed value (`CMP` at 0x007C2194) is stored, and the object played (0x007C20F0) or stopped (0x007C1FF0) with
+    /// it: its playing flag follows and the host is asked.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_a_change_stores_and_plays_or_stops() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", false);
+        run_script(&mut world, activate(1, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (true, true));
+        run_script(&mut world, activate(0, "fire")).unwrap();
+        assert_eq!(flags(&world, fire), (false, false));
+        assert_eq!(
+            world.interface.sounds,
+            [
+                SoundRequest::ActivateObject {
+                    object: fire,
+                    active: true
+                },
+                SoundRequest::ActivateObject {
+                    object: fire,
+                    active: false
+                },
+            ]
+        );
+    }
+
+    /// The same value is nothing (`JZ` 0x007C21B3): no restart, no request, the playing flag as it was. An object given no
+    /// Active is active, as the constructor leaves it.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_the_same_value_does_nothing() {
+        let (mut world, area) = controlled_world();
+        let fire = sound_in(&mut world, area, "fire", true);
+        world.get_mut(fire).unwrap().state.insert(SOUND_PLAYING, 0);
+        run_script(&mut world, activate(1, "fire")).unwrap();
+        assert_eq!(
+            flags(&world, fire),
+            (true, false),
+            "a stopped active object is not restarted"
+        );
+        let off = sound_in(&mut world, area, "off", false);
+        run_script(&mut world, activate(0, "off")).unwrap();
+        assert_eq!(flags(&world, off), (false, false));
+        let bare = world.add(ObjectType::Sound, "bare", "bare", area, Vec3::ZERO);
+        run_script(&mut world, activate(1, "bare")).unwrap();
+        assert!(world.interface.sounds.is_empty());
+        assert!(!world.get(bare).unwrap().state.contains_key(SOUND_ACTIVE));
+    }
+
+    /// The command answers 0 and pushes nothing (0x0065D184), a match or none: `CCArea::ActivateSoundByTag`'s answer is
+    /// dropped.
+    #[test]
+    fn activate_sound_by_tag_0x0065d0c0_pushes_nothing() {
+        let (mut world, area) = controlled_world();
+        sound_in(&mut world, area, "fire", true);
+        for tag in ["fire", "none"] {
+            let mut ops = vec![Op::Const(Value::Int(9))];
+            ops.extend(activate(0, tag));
+            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{tag}");
+        }
+    }
+
     fn set_music_intensity() -> Op {
         Op::Action {
             command: SET_MUSIC_INTENSITY,
