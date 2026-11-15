@@ -1062,6 +1062,159 @@ mod tests {
         }
     }
 
+    /// PLAYSOUNDSET (0x006624C0) with its three arguments: the probability pushed first, then the entry, the object
+    /// last (popped first).
+    fn sound_set_on(o: u32, entry: i32, probability: f32) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Float(probability)),
+            Op::Const(Value::Int(entry)),
+            Op::Const(Value::Object(o)),
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
+        ]
+    }
+
+    /// A world with one area and a creature in it: the world, the area, the creature.
+    fn creature_world() -> (World, u32, u32) {
+        let (mut world, area, _) = sound_world();
+        let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        (world, area, creature)
+    }
+
+    fn sound_set(creature: u32, entry: i32, probability: f32) -> SoundRequest {
+        SoundRequest::SoundSet {
+            creature,
+            entry,
+            probability,
+            force: false,
+        }
+    }
+
+    /// The object is popped first (0x0066251A), the entry second (0x00662549), the probability third (0x00662564):
+    /// each lands in its own field, and the cell under the three is left.
+    #[test]
+    fn playsoundset_0x006624c0_pops_object_then_entry_then_probability() {
+        let (mut world, _, c) = creature_world();
+        let mut ops = vec![Op::Const(Value::Int(9))];
+        ops.extend(sound_set_on(c, 4, 0.25));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)]);
+        assert_eq!(world.interface.sounds, [sound_set(c, 4, 0.25)]);
+    }
+
+    /// With 2 arguments the float is not popped (`00662552 CMP argc,2 / JLE`) and stays 0.0 (FLDZ at 0x00662501): the
+    /// cell under the two is left, not taken as the probability.
+    #[test]
+    fn playsoundset_0x006624c0_two_arguments_play_with_probability_0() {
+        let (mut world, _, c) = creature_world();
+        let ops = vec![
+            Op::Const(Value::Float(0.75)),
+            Op::Const(Value::Int(4)),
+            Op::Const(Value::Object(c)),
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 2,
+            },
+        ];
+        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Float(0.75)]);
+        assert_eq!(world.interface.sounds, [sound_set(c, 4, 0.0)]);
+    }
+
+    /// A cell of the wrong type at any of the three pops fails the script (-0x27F, 0x00662534) and plays nothing.
+    #[test]
+    fn playsoundset_0x006624c0_fails_the_script_on_a_wrong_cell() {
+        let (mut world, _, c) = creature_world();
+        let wrong_object = vec![
+            Op::Const(Value::Float(0.5)),
+            Op::Const(Value::Int(4)),
+            Op::Const(Value::Int(5)),
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
+        ];
+        let wrong_entry = vec![
+            Op::Const(Value::Float(0.5)),
+            Op::Const(Value::Float(4.0)),
+            Op::Const(Value::Object(c)),
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
+        ];
+        let wrong_probability = vec![
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(4)),
+            Op::Const(Value::Object(c)),
+            Op::Action {
+                command: PLAY_SOUND_SET,
+                args: 3,
+            },
+        ];
+        for ops in [wrong_object, wrong_entry, wrong_probability] {
+            assert!(run_script(&mut world, ops).is_err());
+        }
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// `GetCreatureById` (0x005D58C0) answers only a creature: any other kind, an unknown or invalid id, an area or the
+    /// module requests nothing (`JZ` at 0x00662581), and the script goes on.
+    #[test]
+    fn playsoundset_0x006624c0_only_a_creature_plays() {
+        let (mut world, area, c) = creature_world();
+        let module = world.module();
+        let mut others = vec![crate::vm::value::OBJECT_INVALID, c + 1000, area, module];
+        for k in [
+            ObjectType::Placeable,
+            ObjectType::Sound,
+            ObjectType::Trigger,
+            ObjectType::Waypoint,
+        ] {
+            others.push(world.add(k, "o", "o", area, Vec3::ZERO));
+        }
+        let mut ops: Vec<Op> = others.iter().flat_map(|&o| sound_set_on(o, 4, 0.5)).collect();
+        ops.push(Op::Const(Value::Int(1)));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+    }
+
+    /// A creature asks the backend (0x006B5740) once per call with force 0 (`PUSH 0x0` at 0x006625C6) and the
+    /// probability as popped, unclamped.
+    #[test]
+    fn playsoundset_0x006624c0_asks_the_backend_once_per_call_unforced_unclamped() {
+        let (mut world, _, c) = creature_world();
+        let mut ops = sound_set_on(c, 1, 2.5);
+        ops.extend(sound_set_on(c, 1, -1.0));
+        ops.extend(sound_set_on(c, 1, 2.5));
+        run_script(&mut world, ops).unwrap();
+        assert_eq!(
+            world.interface.sounds,
+            [sound_set(c, 1, 2.5), sound_set(c, 1, -1.0), sound_set(c, 1, 2.5)]
+        );
+    }
+
+    /// The entry goes on unchecked (0x006625C9): a negative or large one is requested as it is.
+    #[test]
+    fn playsoundset_0x006624c0_hands_the_entry_on_unchecked() {
+        let (mut world, _, c) = creature_world();
+        let mut ops = sound_set_on(c, -3, 0.0);
+        ops.extend(sound_set_on(c, 1000, 0.0));
+        run_script(&mut world, ops).unwrap();
+        assert_eq!(world.interface.sounds, [sound_set(c, -3, 0.0), sound_set(c, 1000, 0.0)]);
+    }
+
+    /// The command answers 0 and pushes nothing (0x006625E9), whether a line was asked or not.
+    #[test]
+    fn playsoundset_0x006624c0_pushes_nothing() {
+        let (mut world, area, c) = creature_world();
+        for o in [c, area, crate::vm::value::OBJECT_INVALID] {
+            let mut ops = vec![Op::Const(Value::Int(9))];
+            ops.extend(sound_set_on(o, 4, 0.5));
+            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{o}");
+        }
+    }
+
     fn stop_sound_object() -> Op {
         Op::Action {
             command: STOP_SOUND_OBJECT,
