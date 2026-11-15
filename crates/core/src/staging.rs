@@ -901,6 +901,34 @@ mod tests {
         assert_eq!(from, (at + off) + swung);
     }
 
+    /// 0x0068D726, 0x0068D802: the camera is set at once (`SetPosition`, 0 seconds) and the rig told to look at the speaker
+    /// plus the offset (`StartLookAt`); the rig's look-at (`UpdateLookAt` 0x006C3010) then aims from the camera at the
+    /// speaker's place plus that offset, which is the look answered.
+    #[test]
+    fn the_rig_placed_and_told_to_look_aims_along_the_look_answered() {
+        let at = Vec3::new(12.0, -7.0, 2.0);
+        let (from, look) = dialogue_shot(
+            at,
+            Vec3::new(0.6, 0.8, 0.0),
+            Some(Vec3::new(0.0, 0.1, 1.7)),
+            Some(Vec3::new(15.0, -9.0, 2.5)),
+        );
+        let offset = (look + from) - at;
+        let mut rig = crate::camera_rig::Rig::default();
+        rig.set_position([from.x, from.y, from.z, 0.0], 0.0, 0);
+        rig.start_look_at(7, [offset.x, offset.y, offset.z, 0.0], None);
+        rig.update(0.016, &|id| (id == 7).then_some([at.x, at.y, at.z, 0.0]));
+        let aim = rig.orientation.rotate(Vec3::Y);
+        let unit = look.normalized();
+        let d = aim - unit;
+        assert!(
+            d.x.abs() < 1e-4 && d.y.abs() < 1e-4 && d.z.abs() < 1e-4,
+            "{aim:?} {unit:?}"
+        );
+        // The look is down at the eyes' height less the drop, from a camera level with the eyes.
+        assert!((look.z + SHOT_DROP as f32).abs() < 1e-5, "{look:?}");
+    }
+
     /// 0x0068D750: the field of view is the double 40 over the renderer's aspect, rounded to a float.
     #[test]
     fn the_field_of_view_is_40_degrees_over_the_aspect() {
