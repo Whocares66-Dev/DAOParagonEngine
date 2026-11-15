@@ -660,6 +660,31 @@ fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData
     e
 }
 
+/// `EffectMatcher::AbilityIs` (0x006517F0): an effect matches when its ability word (+0x44) equals the ability asked
+/// (0x006517F4 load, 0x006517F9 CMP, 0x006517FD SETZ). A use's end (0x00746BA0) takes off only the visual of its own
+/// ability: another ability's visual of the same row stays, and so does the asked ability's visual of another row.
+#[test]
+fn effect_matcher_ability_is_0x006517f0_matches_only_the_asked_ability() {
+    let (mut w, c) = holding(vec![visual(1, 7, 12, 0), visual(2, 8, 12, 0), visual(3, 7, 13, 0)]);
+    let ids = |w: &World| effect_on(w, c).iter().map(|e| e.id).collect::<Vec<_>>();
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, 7);
+    assert_eq!(ids(&w), [2, 3]);
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, 9);
+    assert_eq!(ids(&w), [2, 3], "an ability no effect has matches none");
+}
+
+/// `EffectMatcher::AbilityIs` (0x006517F0) compares plain 32-bit integers with no case of its own (no branch before the
+/// SETZ at 0x006517FD): ability 0 is no wildcard, matching only an effect of ability 0, and a negative one only its own.
+#[test]
+fn effect_matcher_ability_is_0x006517f0_compares_zero_and_negative_abilities_plainly() {
+    let (mut w, c) = holding(vec![visual(1, 0, 12, 0), visual(2, 7, 12, 0), visual(3, -1, 12, 0)]);
+    let ids = |w: &World| effect_on(w, c).iter().map(|e| e.id).collect::<Vec<_>>();
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, 0);
+    assert_eq!(ids(&w), [2, 3]);
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, -1);
+    assert_eq!(ids(&w), [2]);
+}
+
 /// `EffectMatcher::VfxIs` (0x00742D10): an effect matches when `CDataArrays::GetInteger(2)` on its engine arguments
 /// (+0x54, 0x00742D16) equals the row (`CMP` at 0x00742D20, `SETZ` at 0x00742D24); one of another engine int 2 stays.
 #[test]
