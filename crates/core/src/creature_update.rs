@@ -756,6 +756,33 @@ mod tests {
         assert_eq!(attribute(&w, hero, SUMMONED_CREATURE_ID), Some(other as i32));
     }
 
+    /// `CCCreature::MarkEffectsDirty` (0x0069EB30, `MOV byte ptr [ECX+0xBCD], 1` on the holder at +0x70): the creature's
+    /// effects-dirty byte (+0xC3D) is set and nothing else is written. A second mark leaves it set, and the pool member's next
+    /// refresh (`RefreshPoolMemberState` 0x006BBCB0) takes it.
+    #[test]
+    fn mark_effects_dirty_0x0069eb30_sets_the_dirty_byte_alone() {
+        let mut w = World::default();
+        let hero = w.hero();
+        refresh_pool_member_state(&mut w, None, hero);
+        let timers = |w: &World| w.get(hero).unwrap().creature.timers;
+        let clean = timers(&w);
+        assert!(!clean.effects_dirty, "the refresh cleared the byte");
+        let state = w.get(hero).unwrap().state.clone();
+        mark_effects_dirty(&mut w, hero);
+        assert_eq!(
+            timers(&w),
+            UpdateTimers {
+                effects_dirty: true,
+                ..clean
+            }
+        );
+        assert_eq!(w.get(hero).unwrap().state, state, "the mark writes no attribute");
+        mark_effects_dirty(&mut w, hero);
+        assert!(timers(&w).effects_dirty);
+        refresh_pool_member_state(&mut w, None, hero);
+        assert!(!timers(&w).effects_dirty, "the refresh took it");
+    }
+
     /// `GetEffectsFlags` (0x00A64740) starts from the base word of slot 0xC (0x00A64749), the appearance's DefaultEffectFlags,
     /// whatever its caller: `RefreshPoolMemberState` (0x006BBCB0) given the data takes the equipment lock from that word too.
     #[test]
