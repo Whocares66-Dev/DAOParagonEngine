@@ -467,7 +467,7 @@ impl Functions<'_> {
     }
 
     /// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
-    /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x006A2EB7: case-sensitive).
+    /// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x00761657: case-sensitive).
     ///
     /// A creature's are its Inventory's (+0x7B0, CALL 0x007615F0 at 0x006A2EB7) and its Equipment's (+0x7A0, at 0x006A2ECC),
     /// each walked by the location's own iterator (`ItemIteratorHandle` 0x007641D0, slot +0x5C). The Inventory's
