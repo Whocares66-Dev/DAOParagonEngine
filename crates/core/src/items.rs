@@ -2480,6 +2480,66 @@ mod items_tests {
         assert!(!r.w.backpack(c).contains(&worn));
     }
 
+    fn damaged(r: &Rig, item: u32) -> bool {
+        r.w.get(item).unwrap().item.as_ref().unwrap().damaged
+    }
+
+    /// `CCItem::HandleMessage_RepairItemMessage` (0x00752CD0) sets the Damaged attribute (+0x5E0) to 0 through its setter,
+    /// slot 0x54 with 0 (0x00752D3F-0x00752D41): a damaged item is mended, and an undamaged one stays undamaged.
+    #[test]
+    fn handle_message_repair_item_message_0x00752cd0_clears_damaged() {
+        let mut r = Rig::new();
+        let sword = r.item(SWORD);
+        r.w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = true;
+        r.with(|f| super::repair_item_gui(f, sword));
+        assert!(!damaged(&r, sword));
+        r.with(|f| super::repair_item_gui(f, sword));
+        assert!(!damaged(&r, sword));
+    }
+
+    /// 0x00752D41 calls the attribute's own setter, not `CCItem::SetDamaged` (0x00753250, which tells the holder): the item's
+    /// list location is not told, so a mended item stays where it is in the chest though it now merges with the first entry.
+    #[test]
+    fn handle_message_repair_item_message_0x00752cd0_leaves_the_item_in_place() {
+        let mut r = Rig::new();
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
+        let [a, b, c] = [SWORD; 3].map(|base| {
+            let item = r.item(base);
+            r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
+            r.w.get_mut(chest).unwrap().inventory.push(item);
+            item
+        });
+        r.w.get_mut(b).unwrap().item.as_mut().unwrap().damaged = true;
+        events(&mut r.w);
+        r.with(|f| super::repair_item_gui(f, b));
+        assert!(!damaged(&r, b));
+        assert_eq!(r.w.get(chest).unwrap().inventory, [a, b, c]);
+        assert!(events(&mut r.w).is_empty());
+    }
+
+    /// 0x00752D1A: `PlayGUISound(0x4D, "Click")`, the row `REPAIR_SOUND_ROW`, played whether or not the item was damaged.
+    #[test]
+    fn handle_message_repair_item_message_0x00752cd0_plays_the_repair_row() {
+        let mut r = Rig::new();
+        let sword = r.item(SWORD);
+        let moved = r.with(|f| super::repair_item_gui(f, sword));
+        assert_eq!(moved.sound_row, Some(super::REPAIR_SOUND_ROW));
+        r.w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = true;
+        let moved = r.with(|f| super::repair_item_gui(f, sword));
+        assert_eq!(moved.sound_row, Some(super::REPAIR_SOUND_ROW));
+    }
+
+    /// 0x00752D43: `MOV AL,1`, the message handled; nothing about it is a full backpack.
+    #[test]
+    fn handle_message_repair_item_message_0x00752cd0_answers_handled() {
+        let mut r = Rig::new();
+        let sword = r.item(SWORD);
+        r.w.get_mut(sword).unwrap().item.as_mut().unwrap().damaged = true;
+        let moved = r.with(|f| super::repair_item_gui(f, sword));
+        assert!(moved.done);
+        assert!(!moved.flash_full);
+    }
+
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), the one search `ItemLocation::Add` (0x00762240) places an arriving item
     /// by: one that does not stack goes just before the first entry it `CanMergeWith` (0x00755A70), not at the end.
     #[test]
