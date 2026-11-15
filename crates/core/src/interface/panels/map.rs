@@ -21,6 +21,91 @@ pub struct AreaMap {
     pub pixels: (f32, f32),
 }
 
+/// The `_mmi.gff` field of the part of the texture the map's picture fills (`CCArea::Load` 0x0068B1B0 reads it at
+/// 0x0068B757, its default (1, 1, 1) from 0x0068B733).
+pub const MMI_TEXTURE_COORDS: u32 = 0xC41;
+/// The `_mmi.gff` field of the map's lower left corner, x then y (`CCArea::Load` reads it at 0x0068B6B0, its default 0).
+pub const MMI_LOWER_LEFT: u32 = 0xC42;
+/// The `_mmi.gff` field of the map's upper right corner, x then y (`CCArea::Load` reads it at 0x0068B702, its default 0).
+pub const MMI_UPPER_RIGHT: u32 = 0xC43;
+
+/// The fields of a level's `<layout>_mmi.gff` as they were read: the floats of each, empty where the field is absent.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MiniMapInfo<'a> {
+    /// [`MMI_TEXTURE_COORDS`].
+    pub texture_coords: &'a [f32],
+    /// [`MMI_LOWER_LEFT`].
+    pub lower_left: &'a [f32],
+    /// [`MMI_UPPER_RIGHT`].
+    pub upper_right: &'a [f32],
+}
+
+/// An area's map as `CCArea::Load` (0x0068B1B0, 0x0068B588 to 0x0068BAC2) sets it, `pixels` left for the caller to fill
+/// from the picture.
+///
+/// `mmi` is the level's `<layout>_mmi.gff` (0x0068B616, its name made at 0x0068B629), none where it is not found. With the
+/// file:
+/// - The corners come from [`MMI_LOWER_LEFT`] and [`MMI_UPPER_RIGHT`], each defaulting to 0 where its field is absent. The
+///   part of the picture filled comes from [`MMI_TEXTURE_COORDS`], defaulting to 1 (0x0068B788 to 0x0068B818).
+/// - The texture is the layout lowered with `_mmap_ph` after it (0x0068B822 to 0x0068B861) where `has_texture` finds
+///   `<texture>.dds` (`HasResource` 0x0068B8BA). Otherwise it is the lowered layout with `_mmap` after it (0x0068B8E5 to
+///   0x0068B92C).
+///
+/// Without the file:
+/// - The corners are the layout's own bounds, `layout_bounds` (left, bottom, right, top: the level's +0x64, its +0x50,
+///   +0x54, +0x60, +0x64, 0x0068B94E to 0x0068B9DB), and the whole picture is filled (the 1s set at 0x0068B5EE).
+/// - The texture is `minimap_` and the first six characters of the area's resref (0x0068B9DD to 0x0068BA91).
+///
+/// None where there is no file and no bounds.
+pub fn area_load_minimap(
+    layout: &str,
+    resref: &str,
+    mmi: Option<MiniMapInfo>,
+    has_texture: impl Fn(&str) -> bool,
+    layout_bounds: impl FnOnce() -> Option<(f32, f32, f32, f32)>,
+) -> Option<AreaMap> {
+    let pair = |v: &[f32], default: f32| {
+        (
+            v.first().copied().unwrap_or(default),
+            v.get(1).copied().unwrap_or(default),
+        )
+    };
+    let Some(mmi) = mmi else {
+        let (left, bottom, right, top) = layout_bounds()?;
+        let six: String = resref.chars().take(6).collect();
+        return Some(AreaMap {
+            texture: format!("minimap_{six}"),
+            left,
+            right,
+            top,
+            bottom,
+            width: 1.0,
+            height: 1.0,
+            pixels: (0.0, 0.0),
+        });
+    };
+    let (left, bottom) = pair(mmi.lower_left, 0.0);
+    let (right, top) = pair(mmi.upper_right, 0.0);
+    let (width, height) = pair(mmi.texture_coords, 1.0);
+    let lowered = layout.to_ascii_lowercase();
+    let placeholder = format!("{lowered}_mmap_ph");
+    let texture = if has_texture(&format!("{placeholder}.dds")) {
+        placeholder
+    } else {
+        format!("{lowered}_mmap")
+    };
+    Some(AreaMap {
+        texture,
+        left,
+        right,
+        top,
+        bottom,
+        width,
+        height,
+        pixels: (0.0, 0.0),
+    })
+}
+
 /// `CCWayPoint::UpdateMapNoteList` (0x007C4370): whether a waypoint stands in the map note list
 /// (`MapNoteList::GetMapNotes` 0x007C4300). The waypoint is put in it (once: `Core::VectorIndexOf` 0x0063C4B0, pushed only on
 /// -1) when it has a map note (+0x440), the note is enabled (+0x444), its area (+0x254) is not -1 and is the controlled
@@ -1522,5 +1607,113 @@ mod travel_tests {
         let (held, notified) = poll(Some((true, false)));
         assert!(notified);
         assert!(held);
+    }
+}
+
+#[cfg(test)]
+mod area_load_minimap_tests {
+    use super::{AreaMap, MiniMapInfo, area_load_minimap};
+    use std::cell::Cell;
+
+    const COORDS: [f32; 3] = [0.75, 0.5, 1.0];
+    const LOWER_LEFT: [f32; 3] = [-8.0, 32.0, 0.0];
+    const UPPER_RIGHT: [f32; 3] = [256.0, 249.0, 0.0];
+
+    fn info<'a>(c: &'a [f32], lo: &'a [f32], hi: &'a [f32]) -> MiniMapInfo<'a> {
+        MiniMapInfo {
+            texture_coords: c,
+            lower_left: lo,
+            upper_right: hi,
+        }
+    }
+
+    fn with_file(layout: &str, mmi: MiniMapInfo, has: bool) -> AreaMap {
+        area_load_minimap(layout, "area01", Some(mmi), |_| has, || Some((1.0, 2.0, 3.0, 4.0))).unwrap()
+    }
+
+    /// 0x0068B6B0 / 0x0068B702, set at 0x0068B788 to 0x0068B7E0: the corners are 0xC42 (left, bottom) and 0xC43
+    /// (right, top).
+    #[test]
+    fn load_0x0068b1b0_takes_the_corners_from_the_mmi() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.left, m.bottom, m.right, m.top), (-8.0, 32.0, 256.0, 249.0));
+    }
+
+    /// The FLDZ defaults (0x0068B680, 0x0068B6DE): an absent corner field reads 0, and the file is still taken: the
+    /// layout's bounds are not asked for.
+    #[test]
+    fn load_0x0068b1b0_an_absent_corner_reads_zero() {
+        let asked = Cell::new(false);
+        let m = area_load_minimap(
+            "lvl",
+            "area01",
+            Some(info(&COORDS, &[], &UPPER_RIGHT)),
+            |_| true,
+            || {
+                asked.set(true);
+                Some((1.0, 2.0, 3.0, 4.0))
+            },
+        )
+        .unwrap();
+        assert_eq!((m.left, m.bottom), (0.0, 0.0));
+        assert_eq!((m.right, m.top), (256.0, 249.0));
+        assert!(!asked.get(), "the layout's bounds are not read with the file");
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &[]), true);
+        assert_eq!((m.right, m.top), (0.0, 0.0));
+    }
+
+    /// 0x0068B7E8 / 0x0068B804: the part of the picture filled is 0xC41; FLD1 (0x0068B733) where it is absent.
+    #[test]
+    fn load_0x0068b1b0_takes_the_texture_coords_or_one() {
+        let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.width, m.height), (0.75, 0.5));
+        let m = with_file("lvl", info(&[], &LOWER_LEFT, &UPPER_RIGHT), true);
+        assert_eq!((m.width, m.height), (1.0, 1.0));
+    }
+
+    /// 0x0068B822 to 0x0068B8BA: the lowered layout with `_mmap_ph`, asked as `<that>.dds` of the resources.
+    #[test]
+    fn load_0x0068b1b0_takes_the_placeholder_picture_where_it_is() {
+        let asked = Cell::new(String::new());
+        let m = area_load_minimap(
+            "Lvl_A",
+            "area01",
+            Some(info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT)),
+            |name| {
+                asked.set(name.to_owned());
+                name == "lvl_a_mmap_ph.dds"
+            },
+            || None,
+        )
+        .unwrap();
+        assert_eq!(m.texture, "lvl_a_mmap_ph");
+        assert_eq!(asked.take(), "lvl_a_mmap_ph.dds");
+    }
+
+    /// 0x0068B8DF to 0x0068B92C: with no `_mmap_ph.dds`, the lowered layout with `_mmap`, not tested for itself.
+    #[test]
+    fn load_0x0068b1b0_falls_back_to_the_mmap_picture() {
+        let m = with_file("Lvl_A", info(&COORDS, &LOWER_LEFT, &UPPER_RIGHT), false);
+        assert_eq!(m.texture, "lvl_a_mmap");
+    }
+
+    /// 0x0068B94E to 0x0068B9DB: with no `_mmi.gff` the corners are the layout's bounds, the whole picture filled (the 1s
+    /// of 0x0068B5EE / 0x0068B605).
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_takes_the_layouts_bounds() {
+        let m = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();
+        assert_eq!((m.left, m.bottom, m.right, m.top), (1.0, 2.0, 3.0, 4.0));
+        assert_eq!((m.width, m.height), (1.0, 1.0));
+    }
+
+    /// 0x0068BA42 to 0x0068BA91: with no `_mmi.gff` the picture is `minimap_` and the resref's first six characters
+    /// (`Left(6)`), its case kept; a shorter resref whole.
+    #[test]
+    fn load_0x0068b1b0_without_the_mmi_names_minimap_and_six_of_the_resref() {
+        let bounds = || Some((1.0, 2.0, 3.0, 4.0));
+        let m = area_load_minimap("lvl", "Den02ar_market", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_Den02a");
+        let m = area_load_minimap("lvl", "ab", None, |_| true, bounds).unwrap();
+        assert_eq!(m.texture, "minimap_ab");
     }
 }

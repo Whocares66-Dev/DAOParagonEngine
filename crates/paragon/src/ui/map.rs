@@ -1,6 +1,6 @@
 //! The area map and the world map (issue #19): the game's own `map`, `minimap` and `worldmap` movies over what the world holds.
 //!
-//! **The area map.** The movie loads the picture `Area.Minimap` names (`<layout>_mmap_ph`, a texture of the level's own archive)
+//! **The area map.** The movie loads the picture `Area.Minimap` names (`<layout>_mmap_ph`, else `<layout>_mmap`, a texture of the level's own archive; core's `area_load_minimap`)
 //! and places everything in the picture's own pixels: the engine converts each creature's place to them (DAOLib dev/GUI.md,
 //! "Minimap and world map": `SharedLibrary.SharedMap.BatchCreatureIDs`, `...BatchCreaturePositionsOrientations` (the first
 //! three the camera's, then three a creature), `...BatchCreatureFlags`, then the movie's update call), from the world rectangle
@@ -35,72 +35,61 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::panels::map::{
-    AreaMap, Built, DestinationView, Leg, MINIMAP_PERIOD, MapObject, MapView, NoteView, WorldMapView,
-    camera_orientation, update_shared_map_creatures,
+    AreaMap, Built, DestinationView, Leg, MINIMAP_PERIOD, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT,
+    MapObject, MapView, MiniMapInfo, NoteView, WorldMapView, area_load_minimap, camera_orientation,
+    update_shared_map_creatures,
 };
 use paragon_core::worldmap_rules::map_image_name;
 
-/// A level's map: its layout's rectangle and texture coordinates, its picture's size.
-fn area_map(install: &daolib_sys::Index, layout: &str) -> Option<AreaMap> {
-    let texture = format!("{layout}_mmap_ph");
-    let size = install.read(&format!("{texture}.dds")).ok().and_then(|d| {
+/// A level's map as the area's load sets it (core's `area_load_minimap`, `CCArea::Load` 0x0068B1B0): the level's
+/// `<layout>_mmi.gff` read, or the layout's bounds where it has none, and the picture's size read from the texture chosen.
+fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<AreaMap> {
+    let mmi = install
+        .read(&format!("{layout}_mmi.gff"))
+        .ok()
+        .and_then(|b| Gff4::parse(&b).ok());
+    let root = mmi.as_ref().and_then(|f| f.root());
+    let fields = root.as_ref().map(|r| {
+        (
+            r.floats(MMI_TEXTURE_COORDS),
+            r.floats(MMI_LOWER_LEFT),
+            r.floats(MMI_UPPER_RIGHT),
+        )
+    });
+    let info = fields.as_ref().map(|(c, lo, hi)| MiniMapInfo {
+        texture_coords: c,
+        lower_left: lo,
+        upper_right: hi,
+    });
+    // The layout's bounds: the union of its rooms' boxes in the .arl (3016 the rooms, 3140 and 3141 a room's corners).
+    let bounds = || {
+        let bytes = install.read(&format!("{layout}.arl")).ok()?;
+        let file = Gff4::parse(&bytes).ok()?;
+        let root = file.root()?;
+        let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for room in root.list(3016) {
+            let (lo, hi) = (room.floats(3140), room.floats(3141));
+            if let (Some(a), Some(b), Some(c), Some(d)) = (lo.first(), lo.get(1), hi.first(), hi.get(1)) {
+                left = left.min(*a);
+                bottom = bottom.min(*b);
+                right = right.max(*c);
+                top = top.max(*d);
+            }
+        }
+        (left <= right).then_some((left, bottom, right, top))
+    };
+    let mut map = area_load_minimap(layout, resref, info, |name| install.has(name), bounds)?;
+    let size = install.read(&format!("{}.dds", map.texture)).ok().and_then(|d| {
         let h = u32::from_le_bytes(d.get(12..16)?.try_into().ok()?);
         let w = u32::from_le_bytes(d.get(16..20)?.try_into().ok()?);
         Some((w as f32, h as f32))
     })?;
-    // The rectangle is not computed: the area's load copies it from the level's own `<layout>_mmi.gff` (DAOLib dev/GUI.md,
-    // lib-agent-2, 2026-10-19: CCArea, 0x0068B3C0 to 0x0068BB48): the lower left (3138) and upper right (3139) corners and the
-    // fraction of the texture the picture covers (3137). West Brecilian Forest: (-8.2475, 32.0926) to (255.8165, 249.1079), 0.7736 by 0.6358.
-    // With no such file, the layout's bounds and the whole picture.
-    let (left, bottom, right, top, width, height) = match install
-        .read(&format!("{layout}_mmi.gff"))
-        .ok()
-        .and_then(|b| Gff4::parse(&b).ok())
-        .and_then(|f| {
-            let root = f.root()?;
-            let (c, lo, hi) = (root.floats(3137), root.floats(3138), root.floats(3139));
-            Some((
-                *lo.first()?,
-                *lo.get(1)?,
-                *hi.first()?,
-                *hi.get(1)?,
-                *c.first()?,
-                *c.get(1)?,
-            ))
-        }) {
-        Some(m) => m,
-        None => {
-            let bytes = install.read(&format!("{layout}.arl")).ok()?;
-            let file = Gff4::parse(&bytes).ok()?;
-            let root = file.root()?;
-            let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-            for room in root.list(3016) {
-                let (lo, hi) = (room.floats(3140), room.floats(3141));
-                if let (Some(a), Some(b), Some(c), Some(d)) = (lo.first(), lo.get(1), hi.first(), hi.get(1)) {
-                    left = left.min(*a);
-                    bottom = bottom.min(*b);
-                    right = right.max(*c);
-                    top = top.max(*d);
-                }
-            }
-            if left > right {
-                return None;
-            }
-            (left, bottom, right, top, 1.0, 1.0)
-        }
-    };
-    let coords: Vec<f32> = Vec::new();
-    debug!("map: {layout}: [{left}, {bottom}] to [{right}, {top}], coords {coords:?}, picture {size:?}");
-    Some(AreaMap {
-        texture,
-        left,
-        right,
-        top,
-        bottom,
-        width,
-        height,
-        pixels: (size.0 * width, size.1 * height),
-    })
+    debug!(
+        "map: {layout}: [{}, {}] to [{}, {}], picture {size:?}",
+        map.left, map.bottom, map.right, map.top
+    );
+    map.pixels = (size.0 * map.width, size.1 * map.height);
+    Some(map)
 }
 
 /// The explored grid of the player's area, which the map's fog is made of (fog.rs), and what is made of it.
@@ -176,7 +165,7 @@ pub fn map_view(
     level: Option<Res<LevelName>>,
     saves: Option<Res<SaveTree>>,
     registered: Res<crate::ui::portrait::Registered>,
-    mut cache: Local<Option<(String, Option<AreaMap>)>>,
+    mut cache: Local<Option<(String, String, Option<AreaMap>)>>,
     mut fog: Local<Fog>,
     (camera, time, mut batch): (Option<Res<crate::camera::GameCamera>>, Res<Time<Real>>, Local<Batch>),
 ) {
@@ -200,11 +189,28 @@ pub fn map_view(
     if layout.is_empty() {
         return;
     }
-    if cache.as_ref().is_none_or(|(l, m)| *l != layout || m.is_none()) {
-        let map = area_map(&install.0, &layout);
-        *cache = Some((layout.clone(), map));
+    // The area's resref (+0x80), which names the map's picture where the level has no `_mmi.gff`.
+    let resref = {
+        let w = &world.0;
+        w.get(w.hero())
+            .and_then(|h| w.get(h.area))
+            .map(|a| {
+                if a.resref.is_empty() {
+                    a.tag.clone()
+                } else {
+                    a.resref.clone()
+                }
+            })
+            .unwrap_or_default()
+    };
+    if cache
+        .as_ref()
+        .is_none_or(|(l, r, m)| *l != layout || *r != resref || m.is_none())
+    {
+        let map = area_map(&install.0, &layout, &resref);
+        *cache = Some((layout.clone(), resref.clone(), map));
     }
-    let map = cache.as_ref().and_then(|(_, m)| m.clone()).unwrap_or_default();
+    let map = cache.as_ref().and_then(|(_, _, m)| m.clone()).unwrap_or_default();
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = {
         let w = &world.0;
