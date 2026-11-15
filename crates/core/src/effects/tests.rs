@@ -3090,6 +3090,19 @@ fn get_effects_flags_0x00a64740_skips_an_invalid_effect() {
     );
 }
 
+/// `EffectList::GetEffectFlags` (0x00A646E0, 0 at 0x00A646E3): no effects, or only invalid ones, add nothing.
+#[test]
+fn get_effect_flags_0x00a646e0_empty_or_all_invalid_is_0() {
+    let mut world = World::default();
+    let c = flagged_creature(&mut world, vec![]);
+    assert_eq!(effects_flags(&world, None, c), 0);
+    world.get_mut(c).unwrap().effects = vec![
+        flagged(1, FLAG_DISABLE_COMBAT, true),
+        flagged(2, FLAG_DISABLE_SKILLS, true),
+    ];
+    assert_eq!(effects_flags(&world, None, c), 0);
+}
+
 /// A holder that is no creature has a base of 0, whatever its appearance row holds: its valid effects' flags alone.
 #[test]
 fn get_effects_flags_0x00a64740_a_placeable_has_no_base() {
