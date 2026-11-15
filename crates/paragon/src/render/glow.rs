@@ -158,12 +158,12 @@ pub(crate) fn interactive(o: &paragon_core::Object) -> bool {
     o.active && o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
-/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): interactive, and a corpse with a lootable
-/// body bag, else hostile, or the mode not combat, or its combat word set. The floaty layer's name plates ask it too
-/// (floaty.rs, 0x006A52C0).
+/// A creature's slot 0x19C (`CCCreature::CanGlow` 0x006AD200, read as above): `CCObject::CanGlow` (0x00695640) of its own
+/// shown-in-room flag, and a corpse with a lootable body bag, else hostile, or the mode not combat, or its combat word set.
+/// The floaty layer's name plates ask it too (floaty.rs, 0x006A52C0).
 pub(crate) fn creature_can_glow(w: &paragon_core::World, install: &daolib_sys::Index, id: u32) -> bool {
     let Some(o) = w.get(id) else { return false };
-    interactive(o)
+    paragon_core::use_rules::can_glow(o, o.shown_in_room)
         && if w.creature_dead(id) {
             crate::scripting::install_data::lootable_body_bag(w, install, id).is_some()
         } else {
@@ -196,7 +196,10 @@ fn colour_of(
     let lit = glow.key || hovered || inside.contains(&id);
     match o.kind {
         paragon_core::ObjectType::Placeable => {
-            if !interactive(o) || !crate::input::controls::placeable_in_view(w, ground, rooms, id) {
+            // Slot 0x19C, `CCObject::CanGlow` (0x00695640) with +0x23C its rooms seen, and slot 0x1A4 (0x0074CA70) the
+            // same rooms' state in view (0x0074D8C0 makes both).
+            let in_view = crate::input::controls::placeable_in_view(w, ground, rooms, id);
+            if !paragon_core::use_rules::can_glow(o, in_view) || !in_view {
                 Vec3::ZERO
             } else if o.state.get("trap_detected").copied().unwrap_or(0) != 0 {
                 TRAPPED

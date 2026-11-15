@@ -88,6 +88,15 @@ pub fn interactive(o: &Object) -> bool {
     o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
+/// `CCObject::CanGlow` (0x00695640, the slot 0x19C of a placeable through `CCPlaceable::CanGlow` 0x0074BCF0 and the first
+/// test of `CCCreature::CanGlow` 0x006AD200): the shown-in-room byte (+0x23C) set, then the +0x70 holder's slot 0x6C
+/// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) true, then the interactive byte (+0x42C, [`interactive`]) set.
+/// `shown_in_room` is +0x23C as its owner keeps it: a creature's [`Object::shown_in_room`], a placeable's its rooms seen
+/// (0x0074D8C0, the app's room state).
+pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
+    shown_in_room && o.is_active() && interactive(o)
+}
+
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
@@ -287,6 +296,63 @@ mod tests {
         assert!(interactive(world.get(id).unwrap()));
         world.get_mut(id).unwrap().state.insert("interactive", 0);
         assert!(!interactive(world.get(id).unwrap()));
+    }
+
+    /// A creature that is shown in its room, active and interactive, as `CCObject::CanGlow` (0x00695640) asks it.
+    fn glowing_creature(world: &mut World) -> u32 {
+        let id = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let o = world.get_mut(id).unwrap();
+        o.shown_in_room = true;
+        o.active = true;
+        o.deactivating = false;
+        o.state.insert("interactive", 1);
+        id
+    }
+
+    /// 0x00695643, 0x00695655, 0x0069565B: +0x23C, `IsActive` and +0x42C all hold, so `MOV AL, 1` (0x00695664).
+    #[test]
+    fn ccobject_can_glow_0x00695640_is_true_when_shown_active_and_interactive() {
+        let mut world = World::default();
+        let id = glowing_creature(&mut world);
+        let o = world.get(id).unwrap();
+        assert!(can_glow(o, o.shown_in_room));
+    }
+
+    /// `CMP [ESI+0x23C], 0 / JZ 0x00695668` (0x00695643): not shown in its room, no glow.
+    #[test]
+    fn ccobject_can_glow_0x00695640_is_false_when_not_shown_in_room() {
+        let mut world = World::default();
+        let id = glowing_creature(&mut world);
+        world.get_mut(id).unwrap().shown_in_room = false;
+        let o = world.get(id).unwrap();
+        assert!(!can_glow(o, o.shown_in_room));
+    }
+
+    /// Slot 0x6C is `IsActive` (0x00699FA0: +0x2C5 set and +0x421 clear), `TEST AL, AL / JZ` (0x00695657): an object
+    /// switched off, or one whose deactivation is pending, does not glow.
+    #[test]
+    fn ccobject_can_glow_0x00695640_is_false_when_not_active_or_deactivating() {
+        let mut world = World::default();
+        let off = glowing_creature(&mut world);
+        world.get_mut(off).unwrap().active = false;
+        let pending = glowing_creature(&mut world);
+        world.get_mut(pending).unwrap().deactivating = true;
+        for id in [off, pending] {
+            let o = world.get(id).unwrap();
+            assert!(!can_glow(o, true), "object {id}");
+        }
+    }
+
+    /// `CMP [ESI+0x42C], 0 / JZ` (0x0069565B): an object not interactive does not glow; one with no flag written reads as
+    /// interactive.
+    #[test]
+    fn ccobject_can_glow_0x00695640_needs_the_interactive_byte() {
+        let mut world = World::default();
+        let id = glowing_creature(&mut world);
+        world.get_mut(id).unwrap().state.insert("interactive", 0);
+        assert!(!can_glow(world.get(id).unwrap(), true));
+        world.get_mut(id).unwrap().state.remove("interactive");
+        assert!(can_glow(world.get(id).unwrap(), true));
     }
 
     #[test]

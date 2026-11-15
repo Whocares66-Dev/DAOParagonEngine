@@ -72,14 +72,20 @@ pub fn track_pending_target(
 }
 
 /// The pending target as `GetTargetingStartObjectId` (0x0070C7D0) takes it: an object that is there, whose slot 0x19C
-/// (`CanGlow` for a creature, 0x006AD200: [`crate::render::glow::creature_can_glow`]; a placeable's, as it is interactive) answers
-/// true, and that is not dead (`CCObject::ForScript_IsDead`).
-fn live_pending(w: &paragon_core::World, install: &daolib_sys::Index, pending: &PendingTarget) -> Option<u32> {
+/// (`CanGlow` for a creature, 0x006AD200: [`crate::render::glow::creature_can_glow`]; else `CCObject::CanGlow` 0x00695640, a
+/// placeable's +0x23C its rooms seen) answers true, and that is not dead (`CCObject::ForScript_IsDead`).
+fn live_pending(
+    w: &paragon_core::World,
+    install: &daolib_sys::Index,
+    ground: Option<&crate::movement::ground::Ground>,
+    rooms: &crate::world::rooms::RoomVisibility,
+    pending: &PendingTarget,
+) -> Option<u32> {
     let id = pending.0?;
     let o = w.get(id)?;
     let selectable = match o.kind {
         paragon_core::ObjectType::Creature => crate::render::glow::creature_can_glow(w, install, id),
-        _ => crate::render::glow::interactive(o),
+        _ => paragon_core::use_rules::can_glow(o, crate::input::controls::placeable_in_view(w, ground, rooms, id)),
     };
     (selectable && !w.is_dead(id)).then_some(id)
 }
@@ -206,6 +212,8 @@ pub fn perform_actions(
     mut selected: ResMut<SelectedTarget>,
     pending: Res<PendingTarget>,
     install: Res<crate::world::level::Install>,
+    ground: Option<Res<crate::movement::ground::Ground>>,
+    rooms: Res<crate::world::rooms::RoomVisibility>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
@@ -220,7 +228,7 @@ pub fn perform_actions(
                 let exists = |id: &u32| w.get(*id).is_some();
                 let controlled = Some(paragon_core::controlled(w)).filter(exists);
                 let start = paragon_core::get_targeting_start_object_id(
-                    live_pending(w, &install.0, &pending),
+                    live_pending(w, &install.0, ground.as_deref(), &rooms, &pending),
                     selected.0.filter(exists),
                     controlled,
                 );
