@@ -3477,7 +3477,8 @@ mod set_location_facing_tests {
             assert_eq!(v.x, e.x, "{a}");
             assert_eq!(v.y, e.y * SET_LOCATION_FACING_Y_SCALE, "{a}");
         }
-        let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-6 && (v.y - y).abs() < 1e-6;
+        // FromAngle's factor (the double at 0x00AF14C0) is a little under pi / 180: a quarter turn's cosine is 1.2e-6, not 0.
+        let near = |v: Vec3, x: f32, y: f32| (v.x - x).abs() < 1e-5 && (v.y - y).abs() < 1e-5;
         assert!(near(set_location_facing(given(7), 0.0).vector(), 0.0, -1.0));
         assert!(near(set_location_facing(given(7), 90.0).vector(), -1.0, 0.0));
         assert!(near(set_location_facing(given(7), 180.0).vector(), 0.0, 1.0));
