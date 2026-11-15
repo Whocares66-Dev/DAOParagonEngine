@@ -506,10 +506,13 @@ impl Functions<'_> {
             // `EffectsHolder::RaiseApplyEffect` (0x0079FE90, called at 0x007A110F) ends in `StartEffectVisual` (CALL at 0x007A0078)
             // for every effect it is handed, straight after the event and whether or not the script left it invalid: an
             // invalid one has its engine int 2 written 0 there (0x0079FC55). A sync refusal never reaches it (the call is gated
-            // on +0x48 at 0x007A1104). `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked of the holder's model level (-1 for
-            // no model, `GetModelLodLevel` 0x00695DE0); its refusal (an INSTANT effect above level 2) writes int 2 0 too (0x0079FC67).
-            let level = self.world.model_levels.get(&target).copied().unwrap_or(-1);
-            e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level));
+            // on +0x48 at 0x007A1104).
+            self.start_effect_visual(target, e);
+        } else if matches!(e.kind, TYPE_AOE | TYPE_PARALYZE) {
+            // The handlers that call it themselves, run through the table at 0x007A0F18 before anything below: an area of
+            // effect's (`ApplyAreaOfEffect` 0x007A0230, CALLs at 0x007A0348 and 0x007A0396) and a paralysis's (`ApplyParalyze`
+            // 0x007A05B0, CALL at 0x007A05D7), whatever the effect's duration type.
+            self.start_effect_visual(target, e);
         }
         if e.invalid {
             self.animate_effect(target, e, listed);
@@ -586,19 +589,23 @@ impl Functions<'_> {
         let row = if e.kind == TYPE_VISUAL_EFFECT {
             e.ints.first().copied().filter(|_| visual_made)
         } else {
-            // 0x0079FC10 clears engine int 2 where it makes no visual (0x0079FCD5); a held effect here is never an INSTANT one
-            // (returned above), the only kind 0x007C4A60 refuses (CALL 0x0079FC5D). A scripted type's was made right after its
-            // event (RaiseApplyEffect's CALL at 0x007A0078, above); the handlers that reach it (an area of effect's, a
-            // paralysis's) make theirs in the handler.
-            if !scripted && e.reaches_start_effect_visual() {
-                e.start_effect_visual(false);
-            }
+            // 0x0079FC10 cleared engine int 2 where it made no visual (0x0079FCD5), above: right after a scripted type's event
+            // (RaiseApplyEffect's CALL at 0x007A0078) or in the handler of an area of effect or a paralysis.
             e.visual_row()
         };
         if let Some(row) = row {
             self.world.applied_visuals.push((target, e.id, row));
         }
         true
+    }
+
+    /// `EffectsManager::StartEffectVisual` (0x0079FC10) on `holder`'s effect: `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked
+    /// of the holder's model level (`GetModelLodLevel` 0x00695DE0, the holder's slot 0x64), and its refusal (an INSTANT effect
+    /// above level 2) writes engine int 2 as 0 like a row of 0 or less or an invalid effect ([`EffectData::start_effect_visual`]).
+    /// The row answered is the one the host makes the picture of.
+    fn start_effect_visual(&mut self, holder: u32, e: &mut EffectData) -> Option<i32> {
+        let level = self.world.get_model_lod_level(holder);
+        e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level))
     }
 
     /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and

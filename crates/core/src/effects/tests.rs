@@ -4597,6 +4597,30 @@ fn a_scripted_instant_above_level_2_has_its_engine_int_2_cleared() {
     assert_eq!(listed_row(FAR_LEVEL, DURATION_TEMPORARY), START_ROW);
 }
 
+/// The paralysis handler (`ApplyParalyze` 0x007A05B0) calls `StartEffectVisual` (CALL 0x007A05D7) whatever the duration type: an
+/// INSTANT paralysis on a holder above level 2 has its engine int 2 written 0 (0x0079FC67); a temporary one there keeps its row
+/// and its picture is handed to the host.
+#[test]
+fn a_paralysis_above_level_2_has_its_engine_int_2_cleared_only_when_instant() {
+    let listed = |duration_type: i32| {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.model_levels.insert(c, FAR_LEVEL);
+        let e = EffectData {
+            id: FIRST_ID,
+            kind: TYPE_PARALYZE,
+            duration_type,
+            duration: 5.0,
+            ..with_start_row(START_ROW, false)
+        };
+        Functions::new(&mut world).hold_effect(c, e);
+        let row = world.get(c).unwrap().effects[0].engine.ints[START_VISUAL_INT];
+        (row, world.applied_visuals.iter().map(|v| v.2).collect::<Vec<_>>())
+    };
+    assert_eq!(listed(DURATION_INSTANT), (0, vec![]));
+    assert_eq!(listed(DURATION_TEMPORARY), (START_ROW, vec![START_ROW]));
+}
+
 /// A scripted effect left invalid by its APPLY_EFFECT still reaches `StartEffectVisual` (0x007A0078 follows the event whatever
 /// it left), and its engine int 2 is written 0 there (0x0079FC55).
 #[test]
