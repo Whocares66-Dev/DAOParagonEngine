@@ -1455,6 +1455,70 @@ mod commands_tests {
         );
     }
 
+    /// ClearAllCommands (0x0065BDE0) answers 1 for an object `GetObjectById` finds whatever there was to clear (`MOV ESI, 1` at
+    /// 0x0065BE50 after the call): a creature with nothing queued or under way answers 1 too.
+    #[test]
+    fn clearallcommands_0x0065bde0_answers_1_for_an_object_with_nothing_to_clear() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        for hard in [1, 0] {
+            assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(hard)]), [I(1)], "{hard}");
+        }
+    }
+
+    /// ClearAllCommands (0x0065BDE0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065BE35), which answers none for the
+    /// module, an area or the party; then nothing is cleared (`JZ` at 0x0065BE3C) and the call answers 0.
+    #[test]
+    fn clearallcommands_0x0065bde0_answers_0_for_the_module_an_area_and_the_party() {
+        let (mut w, area) = world();
+        for id in [w.module(), area, w.party()] {
+            if let Some(o) = w.get_mut(id) {
+                o.commands.push_back(CommandData {
+                    kind: WAIT,
+                    ..CommandData::default()
+                });
+            }
+            let before = w.get(id).map(|o| o.commands.len());
+            assert_eq!(call(&mut w, area, CLEAR_ALL_COMMANDS, &[O(id), I(1)]), [I(0)], "{id}");
+            assert_eq!(w.get(id).map(|o| o.commands.len()), before, "{id}");
+        }
+    }
+
+    /// ClearAllCommands (0x0065BDE0): hard is the int being exactly 1 (`CMP [ESP+8], 1; SETZ` at 0x0065BE3E), so 0 and -1 are
+    /// soft clears like 2: a command under way whose step does not give way keeps running, and nothing completes.
+    #[test]
+    fn clearallcommands_0x0065bde0_is_soft_for_0_and_a_negative_int() {
+        for soft in [0, -1] {
+            let (mut w, c) = busy(EXECUTE_EFFECT, false);
+            assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(soft)]), [I(1)]);
+            assert_eq!(
+                w.get(c).unwrap().current.as_ref().map(|c| c.kind),
+                Some(EXECUTE_EFFECT),
+                "{soft}"
+            );
+            assert!(completions(&mut w, c).is_empty(), "{soft}");
+        }
+    }
+
+    /// ClearAllCommands (0x0065BDE0) runs `ForScript_ClearAllCommands(hard, 0)` (CALL 0x0073C930 at 0x0065BE4B): the queued
+    /// commands not static go with no COMMAND_COMPLETE, a static one stays queued, and the command under way ends as cleared
+    /// unless it is static (its second argument 0, so a static one is kept even by a hard clear).
+    #[test]
+    fn clearallcommands_0x0065bde0_keeps_static_commands_and_completes_only_the_one_under_way() {
+        let (mut w, c) = busy(EXECUTE_EFFECT, false);
+        assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]), [I(1)]);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        assert!(o.commands[0].is_static && o.commands[0].kind == WAIT);
+        assert_eq!(completions(&mut w, c), [(EXECUTE_EFFECT, CLEARED)]);
+
+        let (mut w, c) = busy(EXECUTE_EFFECT, true);
+        assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]), [I(1)]);
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
+        assert!(completions(&mut w, c).is_empty(), "a static command under way stays");
+    }
+
     /// `SetCooldown` (0x0066A150, command 194) with 3 arguments pops no tag (`0066a1e6 CMP argc,4 / JL`), and
     /// `GetRemainingCooldown` (0x0066A280, command 195) with 2 pops none (`0066a2fc CMP argc,3 / JL`): the empty tag.
     #[test]

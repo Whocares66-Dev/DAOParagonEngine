@@ -298,11 +298,12 @@ impl Functions<'_> {
             }
             // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1
             // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50
-            // `MOV ESI, 0x1`), whatever the clear did, else 0.
+            // `MOV ESI, 0x1`), whatever the clear did, else 0. The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BE35,
+            // `World::object`): an id not found, or the module's, an area's or the party's, is cleared of nothing and answers 0.
             CLEAR_ALL_COMMANDS => {
                 let object = m.pop_object()?;
                 let hard = m.pop_int()? == 1;
-                let exists = self.world.get(object).is_some();
+                let exists = self.world.object(object).is_some();
                 if exists {
                     self.clear(object, hard);
                 }
