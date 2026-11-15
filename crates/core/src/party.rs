@@ -2735,16 +2735,17 @@ impl Functions<'_> {
             }
             // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
             ADD_NON_PARTY_FOLLOWER => {
-                // AddNonPartyFollower (0x006342E0, called at 0x006613B0 after the party is found, 0x006613A7; Paragon's party always
-                // exists, so the null-party answer 0 is not met), Party.md): a creature in neither the list nor
+                // AddNonPartyFollower (0x006342E0, called at 0x006613B0 only where the client has a party: `GetParty` 0x005D57C0
+                // at 0x006613A0, the JZ at 0x006613A7, `get_party`; with none, the 0 set at 0x00661385 is pushed and nothing
+                // changes), Party.md): a creature in neither the list nor
                 // the party pool is added, UpdateAILevel run on it (0x00634347), its LOD class +0x240 made 0 (the party's,
                 // read where the band pass lists its candidates: a member of the list is class 0) and it is made active
                 // if IsActive says it is not (0x0063436E); TRUE. Else FALSE. The party's slot +0x64 is a no-op.
-                let o = m.pop_object()?;
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661387
                 // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
                 // member of it as class 0 (performer.rs), so there is no field to write.
-                let added = add_non_party_follower(self.world, o); // CALL 0x006613B0 (0x00661370 -> 0x006342E0)
-                m.push(Value::Int(added.into()));
+                let added = get_party(self.world).is_some() && add_non_party_follower(self.world, o); // CALL 0x006342E0 at 0x006613B0
+                m.push(Value::Int(added.into())); // CALL 0x00A2D650 at 0x006613BE
             }
             // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
             REMOVE_NON_PARTY_FOLLOWER => {
@@ -10671,6 +10672,73 @@ mod party_tests {
         w.band_pass_due = false;
         assert!(add_non_party_follower(&mut w, dog));
         assert!(w.band_pass_due);
+    }
+
+    /// Runs AddNonPartyFollower on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn add_non_party_on(w: &mut crate::World, stack: &[crate::Value]) -> (Result<(), String>, Vec<crate::Value>) {
+        let mut m = crate::vm::machine::Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut Functions::new(w), &mut m, ADD_NON_PARTY_FOLLOWER, 1);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x00661387, 0x006613BE: one object popped, one int pushed over the cell beneath.
+    #[test]
+    fn add_non_party_follower_0x00661370_pops_one_object_and_pushes_one_int() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let (r, stack) = add_non_party_on(&mut w, &[I(7), O(dog)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(7), I(1)]);
+        assert_eq!(w.party_state.non_party, [dog]);
+    }
+
+    /// 0x00661390: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; nothing is pushed
+    /// or listed.
+    #[test]
+    fn add_non_party_follower_0x00661370_a_failed_pop_is_an_error_and_adds_nothing() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let (r, stack) = add_non_party_on(&mut w, &[]);
+        assert!(r.is_err());
+        assert!(stack.is_empty());
+        let (r, _) = add_non_party_on(&mut w, &[I(dog as i32)]);
+        assert!(r.is_err());
+        assert!(w.party_state.non_party.is_empty());
+    }
+
+    /// 0x006613A0-0x006613A7: with no party the backend is not called: the 0 set at 0x00661385 is pushed, the creature is
+    /// not listed and stays inactive.
+    #[test]
+    fn add_non_party_follower_0x00661370_answers_0_and_adds_nothing_with_no_party() {
+        let (mut w, area) = world();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        w.get_mut(dog).unwrap().active = false;
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(crate::party::get_party(&w), None);
+        let (r, stack) = add_non_party_on(&mut w, &[O(dog)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(0)]);
+        assert!(w.party_state.non_party.is_empty());
+        assert!(!w.get(dog).unwrap().is_active());
+    }
+
+    /// Through the command, a creature already listed and a pool member both answer 0 and the list keeps one entry.
+    #[test]
+    fn add_non_party_follower_0x00661370_answers_0_for_one_listed_or_pooled() {
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        let f = creature(&mut w, area, 0, Vec3::new(4.0, 0.0, 0.0));
+        set_follower_state(&mut w, f, AVAILABLE);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(hero)]), [I(0)]);
+        assert_eq!(w.party_state.non_party, [dog]);
     }
 
     /// `SetPartyLeader` (0x00636180, script command 625): the talk table's gender is set from the new leader, female when its gender
