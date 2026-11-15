@@ -2731,6 +2731,21 @@ mod tests {
         assert_eq!(w.interface.game_mode, GameMode::PartyPicker, "the update takes it");
     }
 
+    /// 0x007183A0's `SetGameMode(0xC, 0, 0)` (CALL 0x006414A0 at 0x007183B1) appends to the controller's stack, first in
+    /// first out: a request already filed stays ahead of the picker's.
+    #[test]
+    fn show_party_picker_message_0x007183a0_queues_behind_an_earlier_request() {
+        use super::GameMode;
+        let mut w = crate::World::default();
+        w.interface.set_game_mode(GameMode::Movie, false);
+        let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
+        assert!(ran, "the command does not fail");
+        assert_eq!(
+            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [GameMode::Movie, GameMode::PartyPicker]
+        );
+    }
+
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the pair, built from the two strings as given (0x00602B24), goes
     /// on the end of the module's list (0x00602B38): the script's first string first, case kept.
     #[test]
