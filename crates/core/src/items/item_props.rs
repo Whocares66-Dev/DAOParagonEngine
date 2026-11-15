@@ -930,11 +930,20 @@ mod tests {
     /// The event's creator (+0x24, 0x007580CD) is the one passed in and its target (+0x28, 0x0075813E) the struck creature.
     #[test]
     fn build_on_hit_events_0x00757fc0_sets_the_creator_and_the_struck_target() {
-        let (hero, _, events) = on_hit_events(&[(10, 3)]);
+        let mut w = World::default();
+        let (hero, item) = unworn(&mut w, &[(10, 3)]);
+        let area = w.get(hero).unwrap().area;
+        let attacker = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+        let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.world.take_due_for_test();
+        f.item_on_hit(attacker, target, item);
+        let events = f.world.take_due_for_test();
         assert_eq!(events.len(), 1);
-        assert_eq!(events[0].2, hero);
-        assert_ne!(events[0].3, hero);
-        assert_ne!(events[0].3, crate::vm::value::OBJECT_INVALID);
+        assert_eq!(events[0].1.creator, attacker);
+        assert_eq!(events[0].1.target, target);
     }
 
     /// Object 0 is the creator (0x007580D0), object 1 the item's own id (0x0075812E).
