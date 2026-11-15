@@ -5474,26 +5474,61 @@ mod sight_tests {
         assert_eq!(head_height(w.get(ogre).unwrap()), 2.9);
     }
 
-    /// `CCPlaceable::HasLosMask` (0x0074D250): only a door (0x0074D28E) whose local string 12, `PLC_AT_DEST_AREA_TAG`, is not
-    /// empty (0x0074D2C5) and not "none" in any case (0x0074D2F7, the answer at 0x0074D32A) widens the ray's mask to 0x24
-    /// (0x0067C8EC). The variable table's own test (0x0074D29C, a null placeable) and the release of the "none" string it built (0x0074D309)
-    /// change no answer.
+    /// `CCPlaceable::HasLosMask` (0x0074D250): a placeable whose BaseType is not 1 answers false whatever its local string 12
+    /// holds (0x0074D28E to 0x0074D330).
     #[test]
-    fn has_los_mask_is_an_area_transition_door() {
+    fn has_los_mask_0x0074d250_is_false_for_a_placeable_not_a_door() {
+        let (mut w, area) = world();
+        let chest = door(&mut w, area, Vec3::ZERO, Some("lak100ar"));
+        w.get_mut(chest).unwrap().state.insert("base_type", 2);
+        assert!(!has_los_mask(w.get(chest).unwrap()));
+        let untyped = door(&mut w, area, Vec3::ZERO, Some("lak100ar"));
+        w.get_mut(untyped).unwrap().state.remove("base_type");
+        assert!(!has_los_mask(w.get(untyped).unwrap()));
+    }
+
+    /// A door whose local string 12, `PLC_AT_DEST_AREA_TAG`, names an area is an area transition (0x0074D32C).
+    #[test]
+    fn has_los_mask_0x0074d250_is_true_for_a_door_naming_an_area() {
+        let (mut w, area) = world();
+        let transition = door(&mut w, area, Vec3::ZERO, Some("lak100ar"));
+        assert!(has_los_mask(w.get(transition).unwrap()));
+    }
+
+    /// A door whose local string 12 is empty, or not set (GetLocalString answers empty), answers false (0x0074D2C5).
+    #[test]
+    fn has_los_mask_0x0074d250_is_false_for_an_empty_or_unset_tag() {
+        let (mut w, area) = world();
+        let empty = door(&mut w, area, Vec3::ZERO, Some(""));
+        let unset = door(&mut w, area, Vec3::ZERO, None);
+        assert!(!has_los_mask(w.get(empty).unwrap()));
+        assert!(!has_los_mask(w.get(unset).unwrap()));
+    }
+
+    /// A door whose local string 12 is "none" in any case answers false (`EqualsNoCase` 0x0074D2EC, 0x0074D2F7); a name that
+    /// only starts with it is an area.
+    #[test]
+    fn has_los_mask_0x0074d250_is_false_for_none_in_any_case() {
+        let (mut w, area) = world();
+        for tag in ["none", "NONE", "NoNe"] {
+            let d = door(&mut w, area, Vec3::ZERO, Some(tag));
+            assert!(!has_los_mask(w.get(d).unwrap()), "{tag}");
+        }
+        let d = door(&mut w, area, Vec3::ZERO, Some("nonesuch"));
+        assert!(has_los_mask(w.get(d).unwrap()));
+    }
+
+    /// `Combat::LineOfSight` (0x0067C8EC) takes `HasLosMask`'s answer: the ray at an area-transition door has the creature sight
+    /// mask, the ray at a door whose tag is "none" does not.
+    #[test]
+    fn has_los_mask_0x0074d250_widens_the_sight_ray_at_a_transition() {
         let (mut w, area) = world();
         let me = creature(&mut w, area, 0, Vec3::ZERO);
         let transition = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("lak100ar"));
-        let none = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("NONE"));
-        let empty = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some(""));
-        let chest = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("lak100ar"));
-        w.get_mut(chest).unwrap().state.insert("base_type", 2);
-        let answers: Vec<bool> = [transition, none, empty, chest]
-            .iter()
-            .map(|&d| has_los_mask(w.get(d).unwrap()))
-            .collect();
-        assert_eq!(answers, [true, false, false, false]);
-        let ray = attack_sight_ray(&Functions::new(&mut w), me, transition).unwrap();
-        assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
+        let plain = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), Some("none"));
+        let f = Functions::new(&mut w);
+        assert_eq!(attack_sight_ray(&f, me, transition).unwrap().mask, CREATURE_SIGHT_MASK);
+        assert_ne!(attack_sight_ray(&f, me, plain).unwrap().mask, CREATURE_SIGHT_MASK);
     }
 
     /// `CCPlaceable::GetStrikePoint` (0x0074D580): a model whose crust hook 1 has a node (0x0074D5C2, 0x0074D5C6 not taken) is aimed
