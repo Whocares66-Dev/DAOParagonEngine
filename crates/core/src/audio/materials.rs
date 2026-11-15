@@ -280,9 +280,18 @@ pub fn vegetation(data: &dyn Data, m: &Materials, vegetation: i32) -> Option<Str
 }
 
 /// A placeable's own sound (clip event 27, `CCPlaceable::OnAnimationEvent` 0x0074C360): its placeable_types row under the
-/// column the event's text names (`ClosedToOpened`).
+/// column the event's text names (`ClosedToOpened`). An empty text plays nothing (0x0074C3DD). The text is cut of spaces
+/// and tabs only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x0074C43A) before it is lowercased into the column's
+/// hash (0x0074C459, 0x0074C47A; [`Data`]'s columns ignore case), and the row is the appearance's word (+0x4F0, 0x0074C47F);
+/// a row without the cell plays nothing (0x0074C491). A text of nothing but spaces and tabs makes the exe's trim throw:
+/// none, and nothing plays.
+///
+/// Left: event 13 on a door (+0x638 == 1) clears +0x6B0 (0x0074C6E6) before it goes on to `CCObject::OnAnimationEvent`
+/// (0x00694EE0), as every event but 27 does. No function stores a non-zero value there (the one other writer is the copy
+/// constructor 0x00752110, copying the field itself), so its one reader, the door's leave branch of
+/// `CPhysicsTriggerReport::OnTrigger` (0x007E97A7), always finds 0 and the clear changes nothing: no state is kept for it.
 pub fn placeable_sound(data: &dyn Data, appearance: i32, text: &str) -> Option<String> {
-    cell_text(data, "placeable_types", appearance, text.trim())
+    cell_text(data, "placeable_types", appearance, trim(text, &SPACE_AND_TAB)?)
 }
 
 /// The event of an attack's impact ([`EVENT_IMPACT`]) or a cast's hit ([`EVENT_CAST`] with `|PlayHit` in its text): the
@@ -907,6 +916,62 @@ mod tests {
         assert_eq!(vegetation(&t, &m, 2).as_deref(), Some("veg/grass"));
         assert_eq!(placeable_sound(&t, 40, " ClosedToOpened").as_deref(), Some("door/open"));
         assert_eq!(footstep(&t, &m, 6, ""), None, "a surface the table has no row for");
+    }
+
+    /// A door's row of placeable_types for the placeable's sound tests.
+    fn door_sounds() -> Cells {
+        Cells::default().text("placeable_types", 40, "ClosedToOpened", "door/open")
+    }
+
+    /// 0x0074C47F..0x0074C48D: event 27's sound is the cell of the appearance's row under the column its text names.
+    #[test]
+    fn a_placeables_sound_is_its_placeable_types_row_under_the_column_the_text_names() {
+        let t = door_sounds().text("placeable_types", 41, "ClosedToOpened", "gate/open");
+        assert_eq!(placeable_sound(&t, 40, "ClosedToOpened").as_deref(), Some("door/open"));
+        assert_eq!(placeable_sound(&t, 41, "ClosedToOpened").as_deref(), Some("gate/open"));
+    }
+
+    /// 0x0074C43A: `ECString::Trim` with the set at 0x00ADEE0C cuts spaces and tabs at the ends, and nothing else: a
+    /// newline stays in the column's name, which then names no column.
+    #[test]
+    fn a_placeables_sound_text_is_cut_of_spaces_and_tabs_only() {
+        let t = door_sounds();
+        assert_eq!(
+            placeable_sound(&t, 40, " \tClosedToOpened\t ").as_deref(),
+            Some("door/open")
+        );
+        assert_eq!(placeable_sound(&t, 40, "ClosedToOpened\n"), None);
+        assert_eq!(placeable_sound(&t, 40, "\r\nClosedToOpened"), None);
+        assert_eq!(
+            placeable_sound(&t, 40, "Closed ToOpened"),
+            None,
+            "only the ends are cut"
+        );
+    }
+
+    /// 0x0074C459, 0x0074C47A: the trimmed text is lowercased before it is hashed, so the column matches in any case.
+    #[test]
+    fn a_placeables_sound_column_matches_in_any_case() {
+        let t = door_sounds();
+        assert_eq!(placeable_sound(&t, 40, "CLOSEDTOOPENED").as_deref(), Some("door/open"));
+        assert_eq!(placeable_sound(&t, 40, "closedtoopened").as_deref(), Some("door/open"));
+    }
+
+    /// 0x0074C3DD: an empty text returns before the table is read; one of only spaces and tabs makes the trim throw.
+    #[test]
+    fn a_placeables_sound_with_an_empty_or_blank_text_plays_nothing() {
+        // A column with an empty name, which only a text not refused could read.
+        let t = door_sounds().text("placeable_types", 40, "", "door/none");
+        assert_eq!(placeable_sound(&t, 40, ""), None);
+        assert_eq!(placeable_sound(&t, 40, " \t "), None);
+    }
+
+    /// 0x0074C491: the table's read failing (no such cell in the row, or no such row) plays nothing.
+    #[test]
+    fn a_placeables_sound_without_the_cell_plays_nothing() {
+        let t = door_sounds();
+        assert_eq!(placeable_sound(&t, 40, "OpenedToClosed"), None);
+        assert_eq!(placeable_sound(&t, 39, "ClosedToOpened"), None);
     }
 
     /// 0x006B6445: the footstep type's column hash against `Spider`'s (0x9378FA6A); the label is hashed lowered, so any
