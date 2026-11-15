@@ -983,41 +983,17 @@ mod framing_tests {
         assert!((clamp_to_map_radius((0.0, 200.0), (0.0, 0.0), 1.0, 73.0).0.2 - 180.0).abs() < 1e-3);
         assert!((clamp_to_map_radius((200.0, 0.0), (0.0, 0.0), 1.0, 73.0).0.2 - 90.0).abs() < 1e-3);
     }
-
-    /// The icon follows the creature and does not jump: a step of 1 m a tenth of a second at rest moves it a part of the way
-    /// (at d/10 * 5 + 5 m/s, 0x006A9535: 5.5 m/s at 1 m), and a leap past 10 m is followed at once.
-    #[test]
-    fn an_icon_follows_the_creature_and_snaps_past_ten_metres() {
-        let mut shown = None;
-        // First sight: where it is.
-        assert_eq!(update_map_icon_position(&mut shown, (0.0, 0.0), 0.1, false), (0.0, 0.0));
-        let (x, y) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.1, false);
-        assert!((x - 0.55).abs() < 1e-4 && y == 0.0);
-        // Paused: 10 m/s.
-        let mut shown = Some((0.0, 0.0));
-        let (x, _) = update_map_icon_position(&mut shown, (1.0, 0.0), 0.05, true);
-        assert!((x - 0.5).abs() < 1e-4);
-        // Over 10 m away: snapped. A long wait arrives, not overshoots.
-        let mut shown = Some((0.0, 0.0));
-        assert_eq!(
-            update_map_icon_position(&mut shown, (10.5, 0.0), 0.01, false),
-            (10.5, 0.0)
-        );
-        let mut shown = Some((0.0, 0.0));
-        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 5.0, false), (2.0, 0.0));
-        // A negative time shows the real place.
-        let mut shown = Some((0.0, 0.0));
-        assert_eq!(
-            update_map_icon_position(&mut shown, (3.0, 0.0), -1.0, false),
-            (3.0, 0.0)
-        );
-    }
 }
 
 #[cfg(test)]
-mod map_icon_tests {
-    use super::*;
-    use crate::math::Vec3;
+mod tests {
+    use super::destination_tip;
+    use super::plot_pin_area;
+    use super::{MAP_ICON_PAUSED_SPEED, MAP_ICON_SNAP_DISTANCE, update_map_icon_position};
+    use crate::World;
+    use crate::vm::value::OBJECT_INVALID;
+    use crate::{PlotData, root_plot_of};
+    use std::sync::Arc;
 
     /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
     #[test]
@@ -1038,6 +1014,7 @@ mod map_icon_tests {
         assert_eq!(shown, Some((1.0, 0.0)));
         let mut shown = Some((2.0, 0.0));
         assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (2.0, 0.0));
+        assert_eq!(shown, Some((2.0, 0.0)));
     }
 
     /// 0x006A94F8-0x006A9510: more than 10 m away the icon snaps to the real place, and that is stored.
@@ -1086,6 +1063,12 @@ mod map_icon_tests {
             (1003.3, 2.9)
         );
         assert_eq!(shown, Some((1003.3, 2.9)));
+        // A zero distance with dt above 0: the share is infinite, taken as 1, and the icon stays on the real place.
+        assert_eq!(
+            update_map_icon_position(&mut shown, (1003.3, 2.9), 0.1, true),
+            (1003.3, 2.9)
+        );
+        assert_eq!(shown, Some((1003.3, 2.9)));
     }
 
     /// 0x006A959C: the step is `Vector3::Lerp`, a*(1-t) + b*t with the share rounded to a float, not a + (b-a)*t.
@@ -1107,17 +1090,8 @@ mod map_icon_tests {
         let mut shown = Some((0.0, 0.0));
         let (x, y) = update_map_icon_position(&mut shown, (6.0, 8.0), 0.1, true);
         assert!((x - 0.6).abs() < 1e-5 && (y - 0.8).abs() < 1e-5);
+        assert_eq!(shown, Some((x, y)));
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::destination_tip;
-    use super::plot_pin_area;
-    use crate::World;
-    use crate::vm::value::OBJECT_INVALID;
-    use crate::{PlotData, root_plot_of};
-    use std::sync::Arc;
 
     /// Fixture: the controlled creature's area id.
     const AREA: u32 = 77;
