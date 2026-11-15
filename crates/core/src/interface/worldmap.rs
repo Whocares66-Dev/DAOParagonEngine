@@ -1318,10 +1318,9 @@ mod tests {
         assert_eq!(w.interface.world_map.maps[&map].player, lothering);
     }
 
-    /// 0x0070088F, 0x00700896: event 92 (0x5C) to the module, only its target (+0x28) set; the creator stays the
-    /// constructor's invalid object (0x0069BAC0).
+    /// 0x0070088F, 0x00700896, 0x007008A5: one event 92 (0x5C), its target (+0x28) and its receiver the module.
     #[test]
-    fn raise_pre_transition_event_0x00700830_targets_the_module_with_no_creator() {
+    fn raise_pre_transition_event_0x00700830_raises_one_event_92_to_the_module() {
         let (mut w, ..) = world();
         w.take_due_events_for_test();
         w.raise_pre_transition_event();
@@ -1331,7 +1330,18 @@ mod tests {
         assert_eq!(PRE_TRANSITION, 0x5C);
         assert_eq!(e.kind, PRE_TRANSITION);
         assert_eq!((*to, e.target), (w.module(), w.module()));
-        assert_eq!(e.creator, OBJECT_INVALID);
+    }
+
+    /// +0x24 is never written: the creator stays the constructor's invalid object (0x0069BB03), not the module.
+    #[test]
+    fn raise_pre_transition_event_0x00700830_leaves_the_creator_invalid() {
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        w.raise_pre_transition_event();
+        let sent = w.take_due_events_for_test();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].creator, OBJECT_INVALID);
+        assert_ne!(sent[0].creator, w.module());
     }
 
     /// 0x00700830 sets nothing on the event but its type and target: no ints, strings or objects.
