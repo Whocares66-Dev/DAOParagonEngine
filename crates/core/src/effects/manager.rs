@@ -436,6 +436,115 @@ mod tests {
         }
     }
 
+    /// Fixture: a creature holding an alpha effect (multiplier 0.5) of each duration type given, ids from 1, its fade scale
+    /// set as the alpha handler left it.
+    fn holder_with(durations: &[i32]) -> (World, u32) {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.effects = durations
+            .iter()
+            .zip(1..)
+            .map(|(&duration_type, id)| EffectData {
+                duration_type,
+                ..effect(id, TYPE_ALPHA, false, 0.5)
+            })
+            .collect();
+        o.fade_scale = 0.5;
+        (w, c)
+    }
+
+    /// The ids of the holder's effects still listed, and whether each is still valid.
+    fn listed(w: &World, c: u32) -> Vec<(i32, bool)> {
+        w.get(c).unwrap().effects.iter().map(|e| (e.id, !e.invalid)).collect()
+    }
+
+    /// With includeProtected 0, `DurationTypeIs(4)` is pushed excluded (0x007A0CF7..0x007A0D0C): an equipped effect is
+    /// not ended. It stays listed and valid, and its remove handler (`RemoveAlpha` 0x0079FA30) does not run, so the fade
+    /// scale stays as it was.
+    #[test]
+    fn remove_matching_effects_spares_an_equipped_effect() {
+        let (mut w, c) = holder_with(&[super::super::DURATION_EQUIPPED]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
+        assert_eq!(listed(&w, c), [(1, true)]);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
+    /// `DurationTypeIs(5)` excluded (0x007A0CD6..0x007A0CEB): an innate effect stays listed and valid.
+    #[test]
+    fn remove_matching_effects_spares_an_innate_effect() {
+        let (mut w, c) = holder_with(&[super::super::DURATION_INNATE]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
+        assert_eq!(listed(&w, c), [(1, true)]);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
+    /// `DurationTypeIs(6)` excluded (0x007A0CB5..0x007A0CCA): a death effect stays listed and valid.
+    #[test]
+    fn remove_matching_effects_spares_a_death_effect() {
+        let (mut w, c) = holder_with(&[super::super::DURATION_DEATH]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
+        assert_eq!(listed(&w, c), [(1, true)]);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
+    /// With includeProtected 0, every matching effect of another duration type goes through `EndMatchingEffects`
+    /// (CALL 0x007A0AF0 at 0x007A0D15): instant, temporary and permanent effects are ended and gone. Their remove handler
+    /// runs, so the alpha is the product without them, 1.0. The protected effects beside them stay.
+    #[test]
+    fn remove_matching_effects_ends_every_unprotected_effect() {
+        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT};
+        let (mut w, c) = holder_with(&[
+            DURATION_INSTANT,
+            DURATION_TEMPORARY,
+            DURATION_PERMANENT,
+            DURATION_EQUIPPED,
+            DURATION_INNATE,
+            DURATION_DEATH,
+        ]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
+        assert_eq!(listed(&w, c), [(4, true), (5, true), (6, true)]);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5 * 0.5 * 0.5);
+    }
+
+    /// The unprotected effect ends alone: the alpha handler recomputes without it, from 1.0 (`RemoveAlpha` 0x0079FA30).
+    #[test]
+    fn remove_matching_effects_runs_the_remove_handler_of_an_ended_effect() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// With includeProtected 1, the JNZ at 0x007A0CAC skips the pushes: equipped, innate and death effects end like any
+    /// other.
+    #[test]
+    fn remove_matching_effects_including_protected_ends_them_too() {
+        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE};
+        let (mut w, c) = holder_with(&[DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY]);
+        Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), true);
+        assert!(listed(&w, c).is_empty());
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// The caller's matchers and the added ones are ANDed in the one walk (0x007A0AF0 → `ForEachMatchingEffect`
+    /// 0x0079F5D0): an effect the caller's filter refuses stays, whatever its duration type, and with includeProtected
+    /// 1 too.
+    #[test]
+    fn remove_matching_effects_leaves_what_the_callers_filter_refuses() {
+        use super::super::DURATION_EQUIPPED;
+        for include_protected in [false, true] {
+            let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY, DURATION_EQUIPPED]);
+            let filter = EffectFilter::default().require(Test::Id(2));
+            Functions::new(&mut w).remove_matching_effects(c, filter, include_protected);
+            assert_eq!(
+                listed(&w, c),
+                [(1, true), (3, true)],
+                "includeProtected {include_protected}"
+            );
+        }
+    }
+
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
     /// valid one does.
     #[test]
