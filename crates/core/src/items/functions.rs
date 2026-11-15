@@ -382,10 +382,25 @@ impl Functions<'_> {
                     items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));
                     items
                 };
-                // The Inventory's `RemoveByTag` (0x00740430) takes the Backpack's matches first and the PlotItems' after them (the call
-                // at 0x007404BE, for all or for a count the first did not fill): an item with the plot flag is kept in PlotItems
-                // (`Inventory::FindLocationFor` 0x0073F710), so the pack's plot items come last.
-                let backpack = self.backpack_then_plot(exact(self, OPTION_BACKPACK)); // the slot-8 call at 0x006661A1
+                // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) `RemoveByTag` first
+                // (0x007404A1); the PlotItems' (+0x18) only where that one fell short or for all (0x007404A3..0x007404BE), asked
+                // the whole count again (EBX at 0x007404CF), its items appended to the move (0x007404ED) but not its count: the
+                // move's +0x34 the creature compares with `n` is the Backpack's alone. The Money (+0x28, copper) is never walked.
+                // A placeable's or a store's one list is all Backpack here.
+                let inventory = self.world.is_inventory(o);
+                let list_of = |f: &Self, i: u32| {
+                    let kind = f.item(i).map(InventoryList::of);
+                    if inventory {
+                        kind
+                    } else {
+                        kind.map(|_| InventoryList::Backpack)
+                    }
+                };
+                let matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
+                let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
+                    .into_iter()
+                    .filter(|&i| list_of(self, i) != Some(InventoryList::Money))
+                    .partition(|&i| list_of(self, i) == Some(InventoryList::Backpack));
                 let equipment = exact(self, OPTION_EQUIPPED);
                 let in_backpack: i32 = backpack
                     .iter()
@@ -398,9 +413,38 @@ impl Functions<'_> {
                     for item in taken {
                         self.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
                     }
+                    // The PlotItems' pass (0x007404D8) with the count as given: its move is dropped with the Backpack's
+                    // (0x006B350F), so what it takes is out of the pack and destroyed by no one.
+                    let mut left = n;
+                    for item in plot {
+                        if left <= 0 {
+                            break; // 0x00761BFD
+                        }
+                        let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
+                            continue;
+                        };
+                        // `ItemLocation::Remove` 0x007619E0: an infinite item counts as 0x7FFFFFFF (0x00761A88); a count
+                        // below the stack splits that many off (0x00761AAE), else the whole item is taken.
+                        let have = if infinite { i32::MAX } else { stack };
+                        if left < have {
+                            if let Some(copy) = self.split_off(item, left) {
+                                self.take_item(copy);
+                            }
+                            left = 0;
+                        } else {
+                            self.take_item(item);
+                            left -= stack;
+                        }
+                    }
                     n -= in_backpack;
                 }
-                let destroyed = if short { Vec::new() } else { backpack };
+                let destroyed = match (short, all) {
+                    (true, _) => Vec::new(),
+                    // For all the PlotItems' items follow the Backpack's (0x007404ED appends them).
+                    (false, true) => backpack.into_iter().chain(plot).collect(),
+                    // The Backpack filled the count: the PlotItems are not asked (JNZ at 0x007404BE).
+                    (false, false) => backpack,
+                };
                 for (item, worn) in destroyed
                     .into_iter()
                     .map(|i| (i, false))

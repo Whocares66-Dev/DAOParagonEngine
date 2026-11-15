@@ -8039,6 +8039,73 @@ fn take_items_by_tag_0x006b3410_removes_nothing_for_zero_or_a_negative_count() {
     }
 }
 
+/// `Inventory::RemoveByTag` 0x00740430: the Backpack short of the count (JZ at 0x007404B9), the PlotItems are asked for the
+/// whole count again (EBX at 0x007404CF), not what is left: with one backpack match and a plot stack of 5, a count of 3
+/// splits 3 off the plot stack, which keeps 2 and stays held.
+#[test]
+fn inventory_remove_by_tag_0x00740430_asks_the_plot_items_for_the_whole_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let plain = packed_item(&mut w, &data, c, 2, "x");
+    let plot = packed_item(&mut w, &data, c, 2, "x");
+    {
+        let d = w.get_mut(plot).unwrap().item.as_mut().unwrap();
+        d.plot = true;
+        d.stack = 5;
+    }
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(3)]);
+    assert!(
+        !w.get(c).unwrap().inventory.contains(&plain),
+        "the backpack's match taken out"
+    );
+    assert!(w.get(plain).is_some(), "and destroyed by no one");
+    assert_eq!(
+        w.get(plot).unwrap().item.as_ref().unwrap().stack,
+        2,
+        "3 taken off the plot stack, not 2"
+    );
+    assert!(
+        w.get(c).unwrap().inventory.contains(&plot),
+        "the rest of the plot stack stays held"
+    );
+}
+
+/// `Inventory::RemoveByTag` 0x00740430 appends the PlotItems' items (0x007404ED) but not their count: the move's +0x34 the
+/// creature compares with `n` (0x006B348B) is the Backpack's alone. With one backpack match, one plot match and one worn, a
+/// count of 2 is short by 1: the worn one is destroyed, the backpack's and the plot item are taken out, destroyed by no one.
+#[test]
+fn inventory_remove_by_tag_0x00740430_leaves_the_plot_items_out_of_the_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = worn_sword(&mut w, &data, c, 0);
+    let plain = tagged_sword(&mut w, &data, c);
+    let plot = tagged_sword(&mut w, &data, c);
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
+    assert!(w.get(worn).is_none(), "the equipment asked for 2 - 1");
+    for i in [plain, plot] {
+        assert!(!w.get(c).unwrap().inventory.contains(&i), "taken out of the pack");
+        assert!(w.get(i).is_some(), "and destroyed by no one");
+    }
+}
+
+/// `Inventory::RemoveByTag` 0x00740430 asks the Backpack (+0x8, 0x00740477) and the PlotItems (+0x18, 0x007404C0) alone,
+/// never the Money (+0x28): a copper item with the tag stays held, even for all.
+#[test]
+fn inventory_remove_by_tag_0x00740430_never_takes_the_money() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let copper = packed_item(&mut w, &data, c, crate::items::loot::COPPER, "x");
+    let plain = packed_item(&mut w, &data, c, 2, "x");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(w.get(plain).is_none(), "the backpack's match destroyed");
+    assert!(w.get(copper).is_some(), "the copper is not walked");
+    assert!(w.get(c).unwrap().inventory.contains(&copper), "and stays held");
+}
+
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
 /// target with no room still takes the item.
 #[test]
