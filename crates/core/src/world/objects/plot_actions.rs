@@ -301,6 +301,147 @@ mod tests {
         a
     }
 
+    /// Actions 1 to 4 of set 1 and 5, 6 of set 2, with the states given (stored as a load stores them, no slot touched).
+    fn with_states(states: &[(i32, i32)]) -> PlotActions {
+        let mut a = PlotActions::default();
+        a.load_table([(1, 1), (5, 2), (2, 1), (3, 1), (6, 2), (4, 1)]);
+        for &(id, state) in states {
+            a.read_from_save(id, state, 0, None);
+        }
+        a
+    }
+
+    /// 0x006FDB59: the set given is the current one, 0 too.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_stores_the_set() {
+        let mut a = with_states(&[]);
+        a.set_set(7);
+        assert_eq!(a.set, 7);
+        a.set_set(0);
+        assert_eq!(a.set, 0);
+    }
+
+    /// 0x006FDB73-0x006FDB7E: set 0 empties the list and leaves NewActionSet as it was.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_set_0_empties_the_list() {
+        let mut a = with_states(&[(1, 1)]);
+        a.set_set(1);
+        assert!(!a.shown.is_empty());
+        a.set_set(0);
+        assert!(a.shown.is_empty());
+        assert!(a.new_set, "left at 1");
+        a.new_set = false;
+        a.set_set(0);
+        assert!(!a.new_set, "left at 0");
+    }
+
+    /// 0x006FDB91-0x006FDB93: any other set makes NewActionSet 1, a set with no actions too.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_another_set_is_new() {
+        let mut a = with_states(&[]);
+        a.set_set(9);
+        assert!(a.new_set);
+    }
+
+    /// 0x006FDBA9: the old list is cleared first; a slot shown before that does not qualify now is gone.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_clears_the_old_list() {
+        let mut a = with_states(&[(1, 1), (5, 1)]);
+        a.set_set(1);
+        a.set_state(5, 0);
+        a.set_state(6, 1);
+        assert_eq!(a.shown, [1, 6, 0, 0, 0], "set 2's action taken into an empty slot");
+        a.set_set(1);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
+    }
+
+    /// 0x006FDBF3 and 0x006FDC18: an action of the set whose state is not 0 is listed, any state.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_lists_the_sets_actions_with_a_state() {
+        let mut a = with_states(&[(1, 1), (2, 2), (3, -1)]);
+        a.set_set(1);
+        assert_eq!(a.shown, [1, 2, 3, 0, 0]);
+    }
+
+    /// Left out: another set's action whatever its state, and the set's own with state 0.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_leaves_out_other_sets_and_state_0() {
+        let mut a = with_states(&[(1, 0), (2, 1), (5, 1), (6, 3)]);
+        a.set_set(1);
+        assert_eq!(a.shown, [2, 0, 0, 0, 0]);
+        a.set_set(2);
+        assert_eq!(a.shown, [5, 6, 0, 0, 0]);
+    }
+
+    /// 0x006FDBB0-0x006FDC53: in the action table's order, not by id or by state.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_keeps_the_tables_order() {
+        let mut a = PlotActions::default();
+        a.load_table([(4, 1), (2, 1), (3, 1)]);
+        for id in [3, 2, 4] {
+            a.read_from_save(id, 1, 0, None);
+        }
+        a.set_set(1);
+        assert_eq!(a.shown, [4, 2, 3, 0, 0]);
+    }
+
+    /// 0x006FDC70-0x006FDCD0: a short list is padded with empty slots to five, an empty one too.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_pads_to_five() {
+        let mut a = with_states(&[(1, 1)]);
+        a.set_set(1);
+        assert_eq!(a.shown.len(), PLOT_ACTION_SLOTS);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
+        a.set_set(3);
+        assert_eq!(a.shown, [0; PLOT_ACTION_SLOTS]);
+    }
+
+    /// 0x006FDC6B-0x006FDC6E: five or more are neither padded nor cut.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_five_or_more_are_kept_whole() {
+        let mut a = PlotActions::default();
+        a.load_table((1..=7).map(|id| (id, 1)));
+        for id in 1..=7 {
+            a.read_from_save(id, 1, 0, None);
+        }
+        a.set_set(1);
+        assert_eq!(a.shown, [1, 2, 3, 4, 5, 6, 7]);
+        let mut b = PlotActions::default();
+        b.load_table((1..=5).map(|id| (id, 1)));
+        for id in 1..=5 {
+            b.read_from_save(id, 1, 0, None);
+        }
+        b.set_set(1);
+        assert_eq!(b.shown, [1, 2, 3, 4, 5]);
+    }
+
+    /// The script command (`SETPLOTACTIONSET` 0x006658E0) loads the table first, so a set chosen before any other
+    /// plot-action command lists the table's actions.
+    #[test]
+    fn set_plot_action_set_0x006fdb40_the_script_command_lists_the_loaded_table() {
+        use crate::Value::Int as I;
+        use crate::vm::machine::{Op, Script};
+        let (mut w, _, _) = army();
+        w.plot_actions = PlotActions::default();
+        w.plot_actions.read_from_save(4, 1, 0, None);
+        let defines = Defines(vec![(Some(4), Some(2)), (Some(8), Some(2))]);
+        let ops = vec![
+            Op::Const(I(2)),
+            Op::Action {
+                command: crate::script_commands::SET_PLOT_ACTION_SET,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("set", ops));
+        let mut machine = crate::Machine::default();
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&defines);
+        machine.run(&script, &mut f).unwrap();
+        assert_eq!(w.plot_actions.shown, [4, 0, 0, 0, 0]);
+        assert!(w.plot_actions.new_set);
+    }
+
     /// A plotactiondefines of its own: each row's ID and ActionSet cell, `None` for a cell that does not read.
     struct Defines(Vec<(Option<i32>, Option<i32>)>);
 
