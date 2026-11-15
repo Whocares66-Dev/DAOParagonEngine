@@ -833,6 +833,12 @@ fn location_of(world: &World, caster: u32, target: u32, point: Vec3) -> Location
 /// `UseAbilityStart` (0x00743F50) wrote there, the target's position when the command began, else the ground point. The
 /// target's place now is not asked. The answer `SetCommandResult` left is read back: anything but
 /// `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's step returns −1 whatever the scripts' failure).
+///
+/// Left: the stats' null test (0x007A857F: `check_use_why` lets only a creature begin a use, and every creature has its
+/// stats), the two null allocations (0x007A868C, 0x007A86DA: nothing is allocated here) and
+/// `FormPackage::AcquireForAbility` (0x00706E70 at 0x007A8779: it loads a form package's archive, which the app's loader
+/// does). The queueing of sub-actions 7 and 8, the progress record's clearing and the aim are the caller's
+/// (`Casting::approach`).
 pub fn ability_pending(
     f: &mut Functions<'_>,
     caster: u32,
@@ -848,10 +854,11 @@ pub fn ability_pending(
         orientation: None,
     };
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
-    let Some(o) = f.world.get_mut(caster) else {
+    if f.world.get(caster).is_none() {
         return Err(NOT_A_CREATURE);
-    };
-    o.command_result = 0;
+    }
+    // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left from
+    // an earlier command stands where the script gives none.
     let mut e = EventData::new(COMMAND_PENDING);
     e.creator = caster;
     e.target = caster;
@@ -869,7 +876,7 @@ pub fn ability_pending(
     if let Some(o) = f.world.get_mut(caster) {
         o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
-    // An item ability holds its item's place for the caster (0x007A8715..0x007A8790) before the answer is looked at: a refusal
+    // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
     let answer = f.world.get(caster).map(|o| o.command_result);
     let item_ability = f
@@ -2004,6 +2011,28 @@ mod tests {
             assert_eq!(answer, Err(FAILED), "result {result}");
         }
         assert_eq!(FAILED, -1);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0) reads the command's result (+0x3D4, 0x007A8568) after the event and writes it nowhere
+    /// before: a 1 left from an earlier command, with a script that sets none, allows the use; a 0 left refuses it.
+    #[test]
+    fn use_ability_pending_0x007a83f0_never_resets_the_command_result() {
+        for (before, expected) in [(RESULT_SUCCESS, Ok(())), (0, Err(FAILED))] {
+            let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+            world.get_mut(caster).unwrap().command_result = before;
+            let mut scripts = Table(HashMap::from([(
+                "mage_core".to_owned(),
+                recorder("mage_core", Vec::new()),
+            )]));
+            let mut f = Functions::new(&mut world);
+            f.scripts = Some(&mut scripts);
+            f.data = Some(&Rows);
+            assert_eq!(
+                ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
+                expected,
+                "result before {before}"
+            );
+        }
     }
 
     #[test]
