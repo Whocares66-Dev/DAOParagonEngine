@@ -3964,6 +3964,42 @@ mod tests {
         (w, area, (a, b), pa, pb)
     }
 
+    /// 0x00700D80 → RefreshPlayerPins 0x00700A90 (0x00700DA5): the refresh after the set moves the secondary's player pin too,
+    /// not only the new primary's.
+    #[test]
+    fn set_world_map_primary_0x00700d80_refreshes_the_secondary_too() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        assert!(set_primary(&mut w, vec![Value::Object(a)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (a, b));
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.1, pb.1));
+    }
+
+    /// 0x00700D80: the refresh (0x00700DA5) is called whatever the setter took; with the primary cleared by an id that is
+    /// no map, the secondary's player pin still moves.
+    #[test]
+    fn set_world_map_primary_0x00700d80_refreshes_after_clearing_the_primary() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("lot");
+        assert!(set_primary(&mut w, vec![Value::Object(pa.1)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (OBJECT_INVALID, b));
+        assert_eq!(wm.maps[&b].player, pb.1);
+        assert_eq!(
+            wm.maps[&a].player, pa.0,
+            "a map no longer primary nor secondary is not refreshed"
+        );
+    }
+
+    /// 0x00700D80 → 0x00700A90: a map with no pin of the current area keeps the player pin it had.
+    #[test]
+    fn set_world_map_primary_0x00700d80_keeps_the_pin_where_no_pin_is_the_area() {
+        let (mut w, _, (a, b), pa, pb) = two_maps_in("elsewhere");
+        assert!(set_primary(&mut w, vec![Value::Object(a)]).is_ok());
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.primary, a);
+        assert_eq!((wm.maps[&a].player, wm.maps[&b].player), (pa.0, pb.0));
+    }
+
     /// 0x00700A90: with no current area (`CCModule::CurrentArea` 0x005FE470 null: no stage and no controlled creature,
     /// `JZ` at 0x00700AA7) neither map's player pin moves.
     #[test]
