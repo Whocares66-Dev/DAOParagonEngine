@@ -440,25 +440,30 @@ impl Functions<'_> {
                 // The object's name: as `SetName` gave it, else its tag until names are read
                 // from the talk table.
                 let o = m.pop_object()?;
-                // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text of
-                // the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
-                // object's template name is kept apart from the object (#169).
-                let name = self.world.get(o).map(|o| {
-                    o.strings.get("name").cloned().unwrap_or_else(|| {
-                        let strref = o.state.get("name_strref").copied().filter(|&id| id >= 0);
-                        strref
-                            .and_then(|id| self.data.and_then(|d| d.string(id)))
-                            // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
-                            .unwrap_or_else(|| {
-                                if o.kind == ObjectType::Area {
-                                    String::new()
-                                } else {
-                                    o.tag.clone()
-                                }
-                            })
-                    })
-                });
-                m.push(Value::String(Arc::from(name.unwrap_or_default()))); // CALL StackPushString at 0x0066BCB7
+                let text = |x: &crate::world::Object| {
+                    let strref = x.state.get("name_strref").copied().filter(|&id| id >= 0);
+                    strref.and_then(|id| self.data.and_then(|d| d.string(id)))
+                };
+                // The id is tried as an object (`GetObjectById` 0x005D5BE0 at 0x0066BC1D), then as an area
+                // (`GetAreaById` 0x005D5960 at 0x0066BC4F), then as the module (`GetModuleById` 0x005D5910 at 0x0066BC7A);
+                // none of them (the party, an id naming nothing) leaves the empty string the handler began with
+                // (0x0066BBDA).
+                let name = match self.world.get(o) {
+                    // `LocString::GetText` of the name attribute (+0xD4): the text SetName gave, else the talk table's text
+                    // of the strref SetLocName gave (`state["name_strref"]`); the tag stands in for a name with neither: the
+                    // object's template name is kept apart from the object (#169).
+                    Some(x) if x.kind.is_object() => x
+                        .strings
+                        .get("name")
+                        .cloned()
+                        .unwrap_or_else(|| text(x).unwrap_or_else(|| x.tag.clone())),
+                    // An area answers its LocString at +0x158 alone (0x0066BC58), whose default text is empty.
+                    Some(x) if x.kind == ObjectType::Area => text(x).unwrap_or_default(),
+                    // The module answers its name (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, at 0x0066BC8A).
+                    Some(x) if x.kind == ObjectType::Module => self.world.module_name.clone(),
+                    _ => String::new(),
+                };
+                m.push(Value::String(Arc::from(name))); // CALL StackPushString at 0x0066BCB7
             }
             IS_HERO => {
                 // IsHero (0x00660A20, DAOLib dev/script_commands/players.md): the creature's CharType is 1.
@@ -3358,5 +3363,119 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Runs one command with [`TwoStrings`] as the talk table: the stack it leaves.
+    fn run_named(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+        use crate::vm::machine::{Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(world);
+        functions.data = Some(&TwoStrings);
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// GetName(object) as a script calls it.
+    fn get_name(world: &mut World, o: u32) -> Vec<Value> {
+        run_named(world, GET_NAME, &[Value::Object(o)])
+    }
+
+    /// GetName (0x0066BBA0): an object found by `GetObjectById` (0x0066BC1D) answers its name attribute's text (+0xD4,
+    /// `LocString::GetText` at 0x0066BC33): the text SetName gave it.
+    #[test]
+    fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
+        use crate::script_commands::SET_NAME;
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
+        assert_eq!(get_name(&mut w, c), [text("Rex")]);
+    }
+
+    /// GetName (0x0066BBA0): the name attribute given a strref by SetLocName answers the talk table's text of it.
+    #[test]
+    fn get_name_0x0066bba0_answers_the_strrefs_text_set_loc_name_gave() {
+        use crate::script_commands::{SET_LOC_NAME, SET_NAME};
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
+        run_named(&mut w, SET_LOC_NAME, &[Value::Object(c), Value::Int(42)]);
+        assert_eq!(get_name(&mut w, c), [text("Ostagar")]);
+    }
+
+    /// GetName (0x0066BBA0): an area (`GetAreaById` at 0x0066BC4F) answers the text of its `.are` Name LocString (+0x158,
+    /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "".
+    #[test]
+    fn get_name_0x0066bba0_an_area_answers_its_are_name() {
+        use crate::{Locals, area_rules};
+        let mut w = World::default();
+        let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
+        let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
+        assert_eq!(get_name(&mut w, named), [text("Lothering")]);
+        assert_eq!(get_name(&mut w, unnamed), [text("")]);
+    }
+
+    /// GetName (0x0066BBA0): an area answers its +0x158 alone; a name string held on the area is not read.
+    #[test]
+    fn get_name_0x0066bba0_an_area_reads_no_name_string() {
+        use crate::{Locals, area_rules};
+        let mut w = World::default();
+        let a = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(42));
+        w.get_mut(a).unwrap().strings.insert("name", "Other".into());
+        assert_eq!(get_name(&mut w, a), [text("Ostagar")]);
+        let b = area_rules::add_area_object(&mut w, None, "lot100ar", "", Locals::default(), None);
+        w.get_mut(b).unwrap().strings.insert("name", "Other".into());
+        assert_eq!(get_name(&mut w, b), [text("")]);
+    }
+
+    /// GetName (0x0066BBA0): the module (`GetModuleById` at 0x0066BC7A) answers its name (`CCModule::ForScript_GetName`
+    /// 0x0051B370, +0x230, at 0x0066BC8A), not its tag; an empty name answers "".
+    #[test]
+    fn get_name_0x0066bba0_the_module_answers_its_name() {
+        let mut w = World::default();
+        let module = w.module();
+        w.module_name = "Single Player".into();
+        assert_eq!(get_name(&mut w, module), [text("Single Player")]);
+        w.module_name = String::new();
+        assert_eq!(get_name(&mut w, module), [text("")]);
+    }
+
+    /// GetName (0x0066BBA0): the party is found by none of `GetObjectById`, `GetAreaById` and `GetModuleById`, and answers
+    /// the empty string the handler began with (0x0066BBDA), even with a name or strref of its own.
+    #[test]
+    fn get_name_0x0066bba0_the_party_answers_empty() {
+        let mut w = World::default();
+        let party = w.party();
+        w.get_mut(party).unwrap().strings.insert("name", "Wardens".into());
+        w.get_mut(party).unwrap().state.insert("name_strref", 42);
+        assert_eq!(get_name(&mut w, party), [text("")]);
+    }
+
+    /// GetName (0x0066BBA0): an id naming nothing, OBJECT_INVALID among them, answers "".
+    #[test]
+    fn get_name_0x0066bba0_an_id_naming_nothing_answers_empty() {
+        let mut w = World::default();
+        let none = w.module() + 1000;
+        assert!(w.get(none).is_none());
+        assert_eq!(get_name(&mut w, none), [text("")]);
+        assert_eq!(get_name(&mut w, OBJECT_INVALID), [text("")]);
+    }
+
+    /// GetName (0x0066BBA0): one object popped, one string pushed (0x0066BCB7); the name is left as it was.
+    #[test]
+    fn get_name_0x0066bba0_pops_one_pushes_one_and_changes_nothing() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().strings.insert("name", "Rex".into());
+        let stack = get_name(&mut w, c);
+        assert_eq!(stack, [text("Rex")]);
+        assert_eq!(get_name(&mut w, c), stack);
+        assert_eq!(w.get(c).unwrap().strings.get("name").map(String::as_str), Some("Rex"));
     }
 }
