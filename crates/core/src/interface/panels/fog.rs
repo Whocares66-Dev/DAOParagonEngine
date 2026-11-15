@@ -1585,6 +1585,45 @@ mod tests {
         }
     }
 
+    /// `MapExploredGrid::OrBits` (0x007C9640): bytes as many as the grid's own (+0x14, 0x007C9648) are OR-ed in byte by byte at
+    /// the same index (0x007C9660-0x007C9670): a cell explored in either is explored after.
+    #[test]
+    fn or_bits_0x007c9640_ors_bytes_of_the_grids_size() {
+        // 60 by 30 m: 10 by 5 cells, 7 bytes.
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.load(&[0x01, 0, 0x10, 0, 0, 0, 0]));
+        assert!(g.merge(&[0x02, 0x08, 0x10, 0, 0, 0, 0x01]));
+        assert_eq!(g.bytes(), &[0x03, 0x08, 0x10, 0, 0, 0, 0x01]);
+        // (0, 0) from the grid, (1, 0) and (1, 1) (index 11, byte 1 bit 3) from the bytes.
+        assert!(g.is_set((0, 0)) && g.is_set((1, 0)) && g.is_set((1, 1)));
+    }
+
+    /// `MapExploredGrid::OrBits` (0x007C9640) ORs (0x007C9669), never clears: a cell set in the grid and clear in the bytes
+    /// stays set, so OR-ing all zeros changes nothing.
+    #[test]
+    fn or_bits_0x007c9640_keeps_what_was_set() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        // (6, 6) is the cell (1, 1).
+        assert!(g.mark_position(6.0, 6.0));
+        let before = g.bytes().to_vec();
+        assert!(g.merge(&[0; 7]));
+        assert_eq!(g.bytes(), &before[..]);
+        assert!(g.is_set((1, 1)));
+    }
+
+    /// `MapExploredGrid::OrBits` (0x007C9640): bytes of any other count, fewer, more or none, leave the grid as it was (the JNZ
+    /// at 0x007C964B).
+    #[test]
+    fn or_bits_0x007c9640_another_size_changes_nothing() {
+        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+        assert!(g.mark_position(6.0, 6.0));
+        let before = g.bytes().to_vec();
+        for wrong in [&[][..], &[0xFF; 6][..], &[0xFF; 8][..]] {
+            assert!(!g.merge(wrong));
+            assert_eq!(g.bytes(), &before[..], "{} bytes", wrong.len());
+        }
+    }
+
     /// `MapExploredGrid::Init` (0x007C9580) sets the last cell marked to (-1, -1) (0x007C9594, 0x007C959B), no cell of the
     /// grid: the first place marked always sets its cell, even the cell (0, 0).
     #[test]
