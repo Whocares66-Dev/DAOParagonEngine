@@ -477,7 +477,8 @@ impl Functions<'_> {
     /// ([`start_unmade_visual`]), and its death's natives are the crust stopped alone (the dying is the first apply's).
     fn apply_effect(&mut self, target: u32, e: &mut EffectData, events: bool, listed: bool) -> bool {
         let now = self.world.now;
-        if e.kind == 0 {
+        // 0x007A0E6B: the invalid word first, then the type (0x007A0E74), which marks it (0x007A0E80); both answer 3.
+        if e.invalid || e.kind == 0 {
             e.invalid = true;
             return false;
         }
@@ -538,7 +539,8 @@ impl Functions<'_> {
         let scripted = !has_handler(e.kind) || e.kind == TYPE_DEATH;
         // A refused sync effect is marked invalid (0x007A0F21..0x007A10FA) and raises no APPLY_EFFECT (the raise is gated on
         // +0x48 at 0x007A1104); a script that marks it invalid in its APPLY_EFFECT leaves it so. Either way the apply goes on
-        // to the upkeep sum and the lengthening below and answers 3 at the invalid test (0x007A1260).
+        // to the lengthening below (the refused sync effect past the upkeep sum, JNZ 0x007A11DC at 0x007A1103) and answers 3 at
+        // the invalid test (0x007A1260). The death's handler runs no sync rule (`crate::sync::refusal` passes the native types).
         if scripted && self.sync_refused(target, e) {
             e.invalid = true;
         } else if scripted {
@@ -663,11 +665,7 @@ impl Functions<'_> {
         e.start_effect_visual(!super::should_start_effect_visual(e.duration_type, level))
     }
 
-    /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and
-    /// hands the sum to holder slot 0x80, `AbilityUpkeepCost` (0x007A1114-0x007A11C9 on apply, 0x007A09B2-0x007A0A63 on
-    /// removal; DAOLib CB readings, 2026-11-02). `refused` is the effect being applied (0x007A1120: its own float 0 first),
-    /// listed or not and valid or not; a listed effect with its id is passed over (0x007A119C).
-    /// The sum as the removal of effect `id` computes it (0x007A09B2: that one's id left out), the effect still listed.
+    /// The upkeep sum as the removal of effect `id` computes it (0x007A09B2: that one's id left out), the effect still listed.
     pub(super) fn upkeep_sum_without(&mut self, holder: u32, id: i32) {
         let Some(o) = self.world.get_mut(holder) else { return };
         o.creature.ability_upkeep_cost = o
@@ -678,16 +676,20 @@ impl Functions<'_> {
             .sum();
     }
 
-    fn upkeep_sum(&mut self, holder: u32, kind: i32, refused: Option<&EffectData>) {
+    /// After an apply or removal of an upkeep effect (type 0x3F8) the engine sums float 0 of the holder's upkeep effects and
+    /// hands the sum to holder slot 0x80, `AbilityUpkeepCost` (0x007A1114-0x007A11C9 on apply, 0x007A09B2-0x007A0A63 on
+    /// removal; DAOLib CB readings, 2026-11-02). `applied` is the effect being applied (0x007A1120: its own float 0 first),
+    /// listed or not and valid or not; a listed effect with its id is passed over (0x007A119C).
+    fn upkeep_sum(&mut self, holder: u32, kind: i32, applied: Option<&EffectData>) {
         if kind != TYPE_UPKEEP {
             return;
         }
         let Some(o) = self.world.get_mut(holder) else { return };
         let float0 = |e: &EffectData| e.floats.first().copied().unwrap_or(0.0);
-        let sum = refused.map_or(0.0, float0)
+        let sum = applied.map_or(0.0, float0)
             + o.effects
                 .iter()
-                .filter(|e| e.kind == TYPE_UPKEEP && refused.is_none_or(|r| r.id != e.id))
+                .filter(|e| e.kind == TYPE_UPKEEP && applied.is_none_or(|r| r.id != e.id))
                 .map(float0)
                 .sum::<f32>();
         o.creature.ability_upkeep_cost = sum;

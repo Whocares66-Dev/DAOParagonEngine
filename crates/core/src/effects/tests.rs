@@ -4030,6 +4030,35 @@ fn apply_effect_0x007a0e30_queues_a_valid_effect_and_not_one_its_script_refused(
     assert!(!execute_effect_queued(&world, rejecter));
 }
 
+/// A listed sync effect that is its holder's top effect, applied again (`ApplyAllEffects`), is compared with itself: the top's
+/// priority is not below its own (`JL` at 0x007A0F67 not taken), so it is marked invalid (0x007A0F6D), its creator's effects of
+/// the ability by that creator are removed (0x007A0FCC) and no APPLY_EFFECT is raised.
+#[test]
+fn apply_effect_0x007a0e30_a_listed_top_sync_effect_applied_again_outranks_itself() {
+    let mut world = World::default();
+    let spider = creature(&mut world, "keeper");
+    let hero = creature(&mut world, "keeper");
+    world.get_mut(spider).unwrap().effects.push(EffectData {
+        priority: 10,
+        animation: 2019,
+        ..held(1043, DURATION_PERMANENT, 90133, spider, 2)
+    });
+    world.get_mut(hero).unwrap().effects.push(EffectData {
+        priority: 10,
+        animation: 2055,
+        ..held(1042, DURATION_PERMANENT, 90133, spider, 1)
+    });
+    let mut scripts = table();
+    let mut functions = Functions::new(&mut world);
+    functions.scripts = Some(&mut scripts);
+    functions.data = Some(&SyncRows);
+    super::apply_all_effects(&mut functions, hero, true);
+    let log = functions.log;
+    assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
+    assert!(world.get(hero).unwrap().effects[0].invalid);
+    assert!(world.get(spider).unwrap().effects.iter().all(|e| e.kind != 1043));
+}
+
 /// A TEMPORARY effect's clip lengthens it unless the clip loops, which the clip node's own flag in the creature's tree says
 /// before the table's `Type` bit (`CCObject::IsAnimationLooping` 0x00695390).
 #[test]
