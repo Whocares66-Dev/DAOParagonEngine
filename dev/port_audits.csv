@@ -780,7 +780,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00651780,ScriptCommand::SHOWTUTORIAL,changed,False,,b12-1114-231232-44076,0.41,0.8
 0x006517B0,EffectMatcher::IdIs,changed,False,,b8-1115-062740-49640,0.15,0.8
 0x006517D0,EffectMatcher::CreatorIs,changed,False,,b6-1115-021529-46700,0.24,1.0
-0x006517F0,EffectMatcher::AbilityIs,changed,False,,b9-1115-075939-49640,0.33,1.6
 0x00651810,EffectMatcher::TypeIs,changed,False,,b5-1114-213845-44076,0.23,1.0
 0x00651830,EffectMatcher::IgnoreDeathIs,changed,False,,b3-1115-081011-49640,0.5,1.1
 0x00651850,EffectMatcher::AbilityIsInjury,changed,False,,b3-1115-081011-49640,0.42,0.9
@@ -902,6 +901,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065BC30,ScriptCommand::SETTEAMID,changed,False,,b7-1114-232443-44076,0.69,2.3
 0x0065BCD0,ScriptCommand::GETTEAMID,changed,False,,b7-1114-232443-44076,0.27,1.0
 0x0065BD40,ScriptCommand::SOUNDOBJECTPLAY,changed,False,,b8-1115-081337-49640,0.48,1.7
+0x0065BD90,ScriptCommand::SOUNDOBJECTSTOP,changed,False,,b6-1115-092738-49640,0.56,2.2
 0x0065BDE0,ScriptCommand::CLEARALLCOMMANDS,changed,True,,b2-1115-050101-49640,2.28,3.1
 0x0065BE80,ScriptCommand::GETPREVIOUSCOMMAND,changed,True,,b2-1115-050101-49640,1.25,2.8
 0x0065BEF0,ScriptCommand::GETCURRENTCOMMAND,changed,True,,b2-1115-050101-49640,1.16,2.2
@@ -915,7 +915,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065CCC0,ScriptCommand::SWITCHWEAPONSET,changed,True,,b8-1115-074321-49640,2.02,4.7
 0x0065CD20,ScriptCommand::GETACTIVEWEAPONSET,changed,True,,b7-1114-232443-44076,1.06,2.8
 0x0065CDA0,ScriptCommand::EquipOrUnequipItem,changed,False,,b8-1115-035422-33612,0.63,2.0
+0x0065CEB0,ScriptCommand::PLAYSOUND,changed,False,,b6-1115-092738-49640,0.58,2.3
 0x0065CFD0,ScriptCommand::PlayOrStopMusic,changed,True,,b8-1115-003055-44076,1.44,3.2
+0x0065D070,ScriptCommand::MUSIC_SETINTENSITY,changed,False,,b6-1115-092738-49640,0.58,2.1
+0x0065D0C0,ScriptCommand::ACTIVATE_SOUND_BY_TAG,changed,False,,b6-1115-092738-49640,0.64,2.0
+0x0065D1B0,ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG,changed,False,,b6-1115-092738-49640,0.54,1.7
 0x0065D4A0,ScriptCommand::ADDITEMVFX,changed,False,,b8-1115-062740-49640,0.6,2.7
 0x0065D5D0,ScriptCommand::GETCREATUREGORELEVEL,changed,False,,b11-1115-050307-49640,0.4,1.3
 0x0065D650,ScriptCommand::SETCREATUREGORELEVEL,changed,False,,b3-1115-030815-33612,1.51,2.0
@@ -2478,7 +2482,6 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A6DA0,CSSubActionHandler::SyncEffectPlacement,changed,True,,b1-1114-213501-44076,2.81,5.4
 0x007A6EA0,CSSubActionHandler::InteractWithObject,changed,True,,b7-1115-011632-44076,3.11,7.1
 0x007A7290,CSSubActionHandler::PlayEffectOneShotPlaced,changed,True,,b6-1114-171342-32464,3.44,6.9
-0x007A7440,CSSubActionHandler::UseAbility,changed,True,,b9-1115-075939-49640,7.65,15.1
 0x007A78F0,CSSubActionHandler::UseObject,changed,True,,b5-1115-072737-49640,2.69,4.8
 0x007A83C0,CCItem::AddReservationIfAbsent,changed,False,,b8-1114-220224-44076,0.6,2.4
 0x007A83F0,CSSubActionHandler::UseAbilityPending,changed,True,,b4-1115-075628-49640,5.81,11.9
@@ -2486,10 +2489,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A8C20,CSSubActionHandler::Drive,changed,False,,b7-1115-002102-44076,1.68,4.4
 0x007A8FF0,CSSubActionHandler::CreaturesInTheWayInCombat,changed,False,,b11-1114-143050-32464,0.42,1.4
 0x007A9130,CSSubActionHandler::MoveUpdate,changed,True,False,b4-1114-112142-26000,7.63,13.1
-0x007A99B0,CSSubActionHandler::MoveToLocation,changed,True,,b9-1115-075939-49640,8.59,16.4
 0x007A9BD0,CSSubActionHandler::MoveToMultiLocations,changed,True,,b5-1115-061314-49640,3.65,8.4
 0x007AA200,CSSubActionHandler::ApproachRanged,changed,True,,b3-1114-233308-44076,2.71,4.9
-0x007AA560,CSSubActionHandler::ApproachMelee,same,False,,b9-1115-075939-49640,13.4,27.9
 0x007AAC10,CSSubActionHandler::ExecuteEffect,changed,True,,b3-1115-062730-49640,8.53,13.6
 0x007ABEC0,PartyTacticEntry::Reset,changed,True,True,b3-1112-151136-22880,1.72,3.5
 0x007AC000,PartyTactics::TargetTypeToAbilityTargetBit,changed,False,True,b1-1112-152258-22880,0.62,2.3

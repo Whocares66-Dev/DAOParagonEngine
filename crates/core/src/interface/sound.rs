@@ -654,6 +654,193 @@ mod tests {
         }
     }
 
+    /// SET_MUSIC_VOLUME_STATE_BY_TAG (0x0065D1B0) with `state` and `tag`: the int pushed first, the tag last (popped first).
+    fn volume_state(state: i32, tag: &str) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(state)),
+            text(tag),
+            Op::Action {
+                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
+                args: 2,
+            },
+        ]
+    }
+
+    /// A music-volume trigger of `tag` in `area` (the flag the area's load gives it), its enter state `state`.
+    fn music_trigger(world: &mut World, area: u32, tag: &str, state: i32) -> u32 {
+        let o = world.add(ObjectType::Trigger, tag, tag, area, Vec3::ZERO);
+        let x = world.get_mut(o).unwrap();
+        x.state.insert(MUSIC_VOLUME_TRIGGER, 1);
+        x.state.insert(MUSIC_VOLUME_STATE, state);
+        o
+    }
+
+    fn enter_state(world: &World, o: u32) -> Option<i32> {
+        world.get(o).unwrap().state.get(MUSIC_VOLUME_STATE).copied()
+    }
+
+    /// The tag is popped first: a top cell that is not a string fails the script (0x0065D201, -0x27F), nothing touched.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_a_tag() {
+        let (mut world, area) = controlled_world();
+        let t = music_trigger(&mut world, area, "mus", 1);
+        let ops = vec![
+            text("mus"),
+            Op::Const(Value::Int(4)),
+            Op::Action {
+                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
+                args: 2,
+            },
+        ];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(enter_state(&world, t), Some(1));
+    }
+
+    /// The state is popped second: a cell under the tag that is not an int fails the script (0x0065D22D).
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_an_int() {
+        let (mut world, area) = controlled_world();
+        let t = music_trigger(&mut world, area, "mus", 1);
+        let ops = vec![
+            Op::Const(Value::Float(4.0)),
+            text("mus"),
+            Op::Action {
+                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
+                args: 2,
+            },
+        ];
+        assert!(run_script(&mut world, ops).is_err());
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(enter_state(&world, t), Some(1));
+    }
+
+    /// No controlled creature (0x0065D23C): nothing is touched, and the script goes on.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_without_a_controlled_creature_touches_nothing() {
+        let (mut world, area) = controlled_world();
+        let t = music_trigger(&mut world, area, "mus", 1);
+        world.party_state.selection.clear();
+        let mut ops = volume_state(4, "mus");
+        ops.push(Op::Const(Value::Int(1)));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
+        assert!(world.interface.sounds.is_empty());
+        assert_eq!(enter_state(&world, t), Some(1));
+    }
+
+    /// Only the controlled creature's area's triggers (its slot +0xA0's list, +0x694): one of the tag elsewhere keeps its
+    /// state.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_reaches_only_the_controlled_creatures_area() {
+        let (mut world, area) = controlled_world();
+        let there = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
+        let here = music_trigger(&mut world, area, "mus", 1);
+        let away = music_trigger(&mut world, there, "mus", 1);
+        run_script(&mut world, volume_state(4, "mus")).unwrap();
+        assert_eq!(
+            (enter_state(&world, here), enter_state(&world, away)),
+            (Some(4), Some(1))
+        );
+        assert_eq!(
+            world.interface.sounds,
+            [SoundRequest::MusicVolumeState {
+                trigger: here,
+                state: 4
+            }]
+        );
+    }
+
+    /// Music-volume triggers alone (slot +0x1DC's cast, 0x0067C357): a plain trigger and other kinds of the tag stay.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_sets_music_volume_triggers_alone() {
+        let (mut world, area) = controlled_world();
+        let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "mus", "mus", area, Vec3::ZERO);
+        let sound = world.add(ObjectType::Sound, "mus", "mus", area, Vec3::ZERO);
+        for o in [creature, sound] {
+            world.get_mut(o).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
+        }
+        run_script(&mut world, volume_state(4, "mus")).unwrap();
+        assert!(world.interface.sounds.is_empty());
+        for o in [plain, creature, sound] {
+            assert_eq!(enter_state(&world, o), None, "{o}");
+        }
+    }
+
+    /// The tag is compared exactly (0x004C0DE0 at 0x0067C364): case and the whole string count; every match is set.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_sets_every_exact_tag_match() {
+        let (mut world, area) = controlled_world();
+        let a = music_trigger(&mut world, area, "mus", 1);
+        let b = music_trigger(&mut world, area, "mus", 2);
+        let others = [
+            music_trigger(&mut world, area, "Mus", 1),
+            music_trigger(&mut world, area, "mus2", 1),
+            music_trigger(&mut world, area, "mu", 1),
+        ];
+        run_script(&mut world, volume_state(4, "mus")).unwrap();
+        assert_eq!((enter_state(&world, a), enter_state(&world, b)), (Some(4), Some(4)));
+        for o in others {
+            assert_eq!(enter_state(&world, o), Some(1), "{o}");
+        }
+        let mut asked: Vec<u32> = world
+            .interface
+            .sounds
+            .iter()
+            .map(|r| match r {
+                SoundRequest::MusicVolumeState { trigger, state: 4 } => *trigger,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        asked.sort();
+        let mut want = vec![a, b];
+        want.sort();
+        assert_eq!(asked, want);
+    }
+
+    /// The state is stored as popped, unchecked (0x0079935B): negatives and large values, and the same value again, each
+    /// stored and told.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_stores_the_state_unchecked_every_time() {
+        for n in [-3, 0, 1000] {
+            let (mut world, area) = controlled_world();
+            let t = music_trigger(&mut world, area, "mus", n);
+            run_script(&mut world, volume_state(n, "mus")).unwrap();
+            assert_eq!(enter_state(&world, t), Some(n));
+            assert_eq!(
+                world.interface.sounds,
+                [SoundRequest::MusicVolumeState { trigger: t, state: n }],
+                "{n}"
+            );
+        }
+    }
+
+    /// `SetEnterState` (0x00799350) on the trigger the request names: the enter state stored always; with the creature
+    /// inside (+0x520), the enter slot (0x00799380) at once with the new state and the enter delay; outside, nothing more.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_applies_at_once_only_with_the_creature_inside() {
+        let mut t = crate::audio::MusicVolumeTrigger::from_file(1, 0, 500, 0);
+        assert_eq!(t.set_state(4), None);
+        assert_eq!(t.enter_state, 4);
+        t.enter(true);
+        let order = t.set_state(6).unwrap();
+        assert_eq!((order.state, order.delay_s), (6, t.enter_delay_s));
+        assert_eq!(t.enter_state, 6);
+        assert!(t.inside);
+    }
+
+    /// The command answers 0 and pushes nothing (0x0065D270), a match or none.
+    #[test]
+    fn set_music_volume_state_by_tag_0x0065d1b0_pushes_nothing() {
+        let (mut world, area) = controlled_world();
+        music_trigger(&mut world, area, "mus", 1);
+        for tag in ["mus", "none"] {
+            let mut ops = vec![Op::Const(Value::Int(9))];
+            ops.extend(volume_state(2, tag));
+            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{tag}");
+        }
+    }
+
     fn set_music_intensity() -> Op {
         Op::Action {
             command: SET_MUSIC_INTENSITY,
