@@ -719,6 +719,162 @@ fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
     assert_eq!(f.world.applied_visuals, [(worn, worn_id, 78)]);
 }
 
+/// ADDITEMVFX (0x0065D4A0) pops the object first (StackPopObject at 0x0065D4D0), the integer second (StackPopInteger at
+/// 0x0065D4FD): the item takes the effect, the integer is its row.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_pops_the_item_then_the_vfx() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    assert!(call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]).is_empty());
+    let effects = &w.get(boots).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].ints, [77]);
+}
+
+/// ADDITEMVFX (0x0065D4A0): a failed pop (the `JZ` at 0x0065D504 to 0x0065D4D9) answers the error before any effect is
+/// made.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_fails_without_its_integer_and_makes_nothing() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    let ops = vec![
+        Op::Const(O(boots)),
+        Op::Action {
+            command: ADD_ITEM_VISUAL_EFFECT,
+            args: 2,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(machine.run(&script, &mut f).is_err());
+    assert!(w.get(boots).unwrap().effects.is_empty());
+    assert!(w.applied_visuals.is_empty());
+}
+
+/// ADDITEMVFX (0x0065D4A0): `CGameEffect(4)` (0x0065D524), duration type 3 written to +0x28 (0x0065D53B).
+#[test]
+fn add_item_visual_effect_0x0065d4a0_makes_a_permanent_visual_effect() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let item = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.add_item_visual_effect(item, 5);
+    let e = &f.world.get(item).unwrap().effects[0];
+    assert_eq!(
+        (e.kind, e.duration_type),
+        (crate::effects::TYPE_VISUAL_EFFECT, crate::effects::DURATION_PERMANENT)
+    );
+}
+
+/// ADDITEMVFX (0x0065D4A0): `SetInteger(0, vfx)` at 0x0065D54B, the row as given (not checked), into integer 0.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_puts_the_vfx_in_integer_0() {
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let item = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.add_item_visual_effect(item, 123_456);
+    f.add_item_visual_effect(item, -3);
+    let ints: Vec<_> = f
+        .world
+        .get(item)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| e.ints.clone())
+        .collect();
+    assert_eq!(ints, [vec![123_456], vec![-3]]);
+}
+
+/// ADDITEMVFX (0x0065D4A0): `SetCreatorFromObjectId(effect, item)` at 0x0065D556: the item is its effect's creator,
+/// worn or not.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_makes_the_item_its_creator() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let loose = made(&mut w, 2);
+    let worn = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, worn, SLOT_MAIN, -1));
+    f.add_item_visual_effect(loose, 1);
+    f.add_item_visual_effect(worn, 2);
+    assert_eq!(f.world.get(loose).unwrap().effects[0].creator, loose);
+    let worn_effects = &f.world.get(worn).unwrap().effects;
+    assert_eq!(worn_effects.last().unwrap().creator, worn);
+    assert!(
+        f.world
+            .get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .all(|e| e.kind != crate::effects::TYPE_VISUAL_EFFECT)
+    );
+}
+
+/// ADDITEMVFX (0x0065D4A0): no object (`JZ` at 0x0065D572) or one whose slot 0x14 answers no item (`JZ` at 0x0065D57F):
+/// the effect is deleted (0x0065D5AA), put on nothing, its visual not started.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_does_nothing_for_what_is_no_item() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.world.applied_visuals.clear();
+    f.add_item_visual_effect(c, 77);
+    f.add_item_visual_effect(0xDEAD, 77);
+    assert!(f.world.get(c).unwrap().effects.is_empty());
+    assert!(f.world.applied_visuals.is_empty());
+}
+
+/// ADDITEMVFX (0x0065D4A0): an item worn in the active set (+0x4A8 not -1, the `JZ` at 0x0065D589 not taken) gives its
+/// effect to its holder (`SEffectsHolder::AddEffect` 0x007A1A20 at 0x0065D58E): applied at once, its visual started, and
+/// listed on the item.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_applies_on_an_item_worn() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let worn = made(&mut w, 2);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, worn, SLOT_MAIN, -1));
+    f.world.applied_visuals.clear();
+    let before = f.world.get(worn).unwrap().effects.len();
+    f.add_item_visual_effect(worn, 78);
+    let effects = &f.world.get(worn).unwrap().effects;
+    assert_eq!(effects.len(), before + 1);
+    let e = effects.last().unwrap();
+    assert_eq!(e.objects, [worn]);
+    assert!(!e.invalid);
+    assert_eq!(f.world.applied_visuals, [(worn, e.id, 78)]);
+}
+
+/// ADDITEMVFX (0x0065D4A0): an item not equipped (+0x4A8 -1, the `JZ` at 0x0065D589 to 0x0065D595) has its effect only
+/// listed in its record (`EffectList::AddEffect` 0x00A64900 on +0x158 at 0x0065D59B): not applied, no visual started.
+#[test]
+fn add_item_visual_effect_0x0065d4a0_only_stores_on_an_item_not_equipped() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let boots = created(&mut w, &data, c, "boots.uti");
+    w.applied_visuals.clear();
+    call(&mut w, &data, c, ADD_ITEM_VISUAL_EFFECT, &[O(boots), I(77)]);
+    let effects = &w.get(boots).unwrap().effects;
+    assert_eq!(effects.len(), 1);
+    assert!(effects[0].objects.is_empty());
+    assert!(w.applied_visuals.is_empty());
+}
+
 /// #39: item +0x158 is the item's ordinary effect record (effect_access.md, read 2026-10-29): AddItemVisualEffect on an
 /// unequipped item stores the effect there, not started; the on-equip (0x006C16E0) replays the record through holder
 /// slot 5 for a slot other than 0 to 2, before EQUIP; the unequip keeps it, so the next equip plays it again; the
