@@ -1683,6 +1683,31 @@ mod tests {
         assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
     }
 
+    /// `Money::Money` (0x007CA240) files its four attributes by name, "Gold", "Silver", "Copper" and "Total" (the strings
+    /// at 0xB23058, 0xB23048, 0xB23038 and 0xB0F8C4, slots 0xC and 0x14): the data path `Party.Money.<name>` reads each,
+    /// the coins the split of the total; a new purse answers 0 for all four.
+    #[test]
+    fn money_0x007ca240_names_its_attributes_gold_silver_copper_and_total() {
+        let mut tree = Tree::default();
+        for name in ["Gold", "Silver", "Copper", "Total"] {
+            assert_eq!(tree.get(&format!("Party.Money.{name}")).as_deref(), Some("0"), "{name}");
+        }
+        tree.money = 10_203;
+        let read: Vec<Option<String>> = ["Gold", "Silver", "Copper", "Total"]
+            .iter()
+            .map(|name| tree.get(&format!("Party.Money.{name}")))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                Some("1".into()),
+                Some("2".into()),
+                Some("3".into()),
+                Some("10203".into())
+            ]
+        );
+    }
+
     /// `CCParty::CCParty` 0x0063A3C0 builds a new party's alert container empty (`Notifications::Notifications` 0x00629520 at
     /// 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's. The same party keeps them.
     #[test]

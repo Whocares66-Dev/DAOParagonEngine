@@ -6865,6 +6865,47 @@ mod tests {
         assert_eq!(w.money(c), -2);
     }
 
+    /// `Money::Money` (0x007CA240) builds the total (+0x90) from 0 (0x007CA303): a new creature's purse, and a new
+    /// party's, holds 0 copper.
+    #[test]
+    fn money_0x007ca240_a_new_purse_holds_nothing() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(w.money(c), 0);
+        assert_eq!(w.money(w.party()), 0);
+    }
+
+    /// `Money::Money` builds the gold, silver and copper (+0x60, +0x70, +0x80) from 0 (0x007CA2CA, 0x007CA2DB, 0x007CA2EF):
+    /// the split of the new purse's total.
+    #[test]
+    fn money_0x007ca240_a_new_purses_coins_are_zero() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(update_denominations(w.money(c)), Denominations::default());
+        assert_eq!(
+            Denominations::default(),
+            Denominations {
+                gold: 0,
+                silver: 0,
+                copper: 0
+            }
+        );
+    }
+
+    /// `Money::Money` clears the change byte (+0x5C, `MOV byte [EBP+0x4], BL` at 0x007CA28C): a new purse reads as not
+    /// written until its first write.
+    #[test]
+    fn money_0x007ca240_a_new_purses_change_byte_is_clear() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert!(!crate::take_money_changed(&mut w, c));
+        w.purse_add(c, 1);
+        assert!(crate::take_money_changed(&mut w, c));
+    }
+
     /// `Money::Subtract` (0x007CA020) writes the old total minus the amount (`SUB EAX, [ESP+0x10]` at 0x007CA038) with no
     /// clamp: taking more than the purse holds leaves it below 0, and a negative amount raises it.
     #[test]
