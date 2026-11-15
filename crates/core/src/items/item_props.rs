@@ -1084,6 +1084,190 @@ mod tests {
         assert_eq!(to, [item, later]);
     }
 
+    /// Fixture rows of itemprps for `CCItem::ApplyProperty` 0x00759190: 20 to 23 and 26 passive, 24 on hit, 25 a
+    /// restriction (IPType 3). 20 has every column (`ScalingVector` "Float1"); 21 and 22 floats only, scaled by "FLOAT0"
+    /// and by a name that is no float; 23 a visual and no `Effect`; 26 an `Effect` and nothing else.
+    struct ApplyTables;
+
+    impl Data for ApplyTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != ITEM_PROPERTIES {
+                return None;
+            }
+            match (column, row) {
+                ("IPType", 20..=23 | 26) => Some(IP_PASSIVE),
+                ("IPType", 24) => Some(IP_ON_HIT),
+                ("IPType", 25) => Some(3),
+                ("Effect", 20..=22 | 24..=26) => Some(MODIFY_PROPERTY),
+                ("Int0", 20) => Some(3),
+                ("Int1", 20) => Some(4),
+                ("VFX", 20) => Some(6000),
+                ("VFX", 23) => Some(6001),
+                ("VFX", 24) => Some(6002),
+                ("VFX", 25) => Some(6003),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table == ITEM_PROPERTIES, column, row) {
+                (true, "Float0", 20..=22) => Some(1.5),
+                (true, "Float1", 20..=22) => Some(2.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            match (table == ITEM_PROPERTIES, column, row) {
+                (true, "ScalingVector", 20) => Some("Float1".into()),
+                (true, "ScalingVector", 21) => Some("FLOAT0".into()),
+                (true, "ScalingVector", 22) => Some("power".into()),
+                (true, "ScalingVector", 26) => Some("float0".into()),
+                _ => None,
+            }
+        }
+    }
+
+    /// An item worn by the hero with the properties, its stale effect ids 100 and on kept, but nothing on the hero; a rune
+    /// with `rune_props` in its first slot where given. The item's properties (its runes' too) are then applied, as an
+    /// equip does (`ApplyProperties` 0x00759A40 calling `ApplyProperty` for each entry): (the world, the hero, the item,
+    /// the rune).
+    fn applied(props: &[(i32, i32)], rune_props: Option<&[(i32, i32)]>) -> (World, u32, u32, u32) {
+        let mut w = World::default();
+        let (hero, item) = worn(&mut w, props);
+        w.get_mut(hero).unwrap().effects.clear();
+        let r = rune_props.map_or(crate::vm::value::OBJECT_INVALID, |p| rune(&mut w, item, p));
+        let data = ApplyTables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        f.apply_item_properties(hero, item);
+        (w, hero, item, r)
+    }
+
+    /// The effect on the hero whose id the item keeps at an index.
+    fn kept_effect(w: &World, hero: u32, item: u32, at: usize) -> EffectData {
+        let id = w.get(item).unwrap().item.as_ref().unwrap().props.property_effects[at];
+        w.get(hero)
+            .unwrap()
+            .effects
+            .iter()
+            .find(|e| e.id == id)
+            .cloned()
+            .unwrap()
+    }
+
+    /// `CCItem::ApplyProperty` 0x00759190: a passive property with an `Effect` (the JZ at 0x007592C7 not taken) puts an
+    /// effect of that type on the wearer (0x0075949C), created by the outer item (0x00759314), duration type 4 (0x0075931B).
+    #[test]
+    fn apply_property_0x00759190_puts_a_passive_effect_on_the_wearer_by_the_item() {
+        let (w, hero, item, _) = applied(&[(20, 2)], None);
+        assert_eq!(made_by(&w, hero, item).len(), 1);
+        let e = kept_effect(&w, hero, item, 0);
+        assert_eq!(
+            (e.kind, e.creator, e.duration_type),
+            (MODIFY_PROPERTY, item, DURATION_EQUIPPED)
+        );
+    }
+
+    /// Its ints are the row's `Int0` and `Int1` (0x0075945F, 0x0075946D) and its floats `Float0` and `Float1`, 0 where the
+    /// row lacks one (the FLDZ at 0x00759319).
+    #[test]
+    fn apply_property_0x00759190_effect_ints_and_floats_are_the_rows() {
+        let (w, hero, item, _) = applied(&[(20, 1)], None);
+        let e = kept_effect(&w, hero, item, 0);
+        assert_eq!(e.ints, [3, 4]);
+        assert_eq!(e.floats, [1.5, 2.0]);
+        let (w, hero, item, _) = applied(&[(26, 5)], None);
+        let e = kept_effect(&w, hero, item, 0);
+        assert_eq!(e.ints, [0, 0]);
+        assert_eq!(e.floats, [0.0, 0.0]);
+    }
+
+    /// The lowercased `ScalingVector` (0x007593B3) names the float the power multiplies: "float0" float 0 (0x007593DA),
+    /// "float1" float 1 (0x00759419), whatever their case; any other name leaves both as the row has them.
+    #[test]
+    fn apply_property_0x00759190_scaling_vector_names_the_float_the_power_multiplies() {
+        let floats = |id| {
+            let (w, hero, item, _) = applied(&[(id, 2)], None);
+            kept_effect(&w, hero, item, 0).floats
+        };
+        assert_eq!(floats(20), [1.5, 4.0]);
+        assert_eq!(floats(21), [3.0, 2.0]);
+        assert_eq!(floats(22), [1.5, 2.0]);
+    }
+
+    /// The effect's id is kept at the index (`SetPropertyEffectId` at 0x007594C7); a passive row with no `Effect` keeps -1
+    /// there (0x007592B5), over the stale id the item had.
+    #[test]
+    fn apply_property_0x00759190_keeps_the_effect_id_or_minus_one_at_the_index() {
+        let (w, hero, item, _) = applied(&[(20, 2), (23, 1)], None);
+        let ids = w
+            .get(item)
+            .unwrap()
+            .item
+            .as_ref()
+            .unwrap()
+            .props
+            .property_effects
+            .clone();
+        assert_eq!(made_by(&w, hero, item), [ids[0]]);
+        assert_ne!(ids[0], 100);
+        assert_eq!(ids[1], -1);
+    }
+
+    /// A passive row with a `VFX` (0x007594F0) gets a visual effect (type 4, 0x0075950F), duration type 4, its int 0 the
+    /// row (0x00759539), its ability the property (+0x44, 0x00759545), its creator the outer item (0x0075954F).
+    #[test]
+    fn apply_property_0x00759190_puts_a_passive_visual_on_the_item() {
+        let (w, _, item, _) = applied(&[(20, 2)], None);
+        let effects = &w.get(item).unwrap().effects;
+        assert_eq!(effects.len(), 1);
+        let e = &effects[0];
+        assert_eq!(e.kind, crate::effects::TYPE_VISUAL_EFFECT);
+        assert_eq!(e.duration_type, DURATION_EQUIPPED);
+        assert_eq!(e.ints, [6000]);
+        assert_eq!((e.ability, e.creator), (20, item));
+    }
+
+    /// The visual goes in the holder of the item whose list the property is in (0x0075955B, `this`): a rune's own, created
+    /// by the outer item; its id, or -1 where the row has no `VFX`, is kept in that item's list (0x0075956E).
+    #[test]
+    fn apply_property_0x00759190_puts_a_runes_visual_on_the_rune_and_keeps_its_id() {
+        let (w, hero, item, r) = applied(&[], Some(&[(20, 2), (26, 1)]));
+        assert!(w.get(item).unwrap().effects.is_empty());
+        let on_rune = &w.get(r).unwrap().effects;
+        assert_eq!(on_rune.len(), 1);
+        assert_eq!((on_rune[0].ability, on_rune[0].creator), (20, item));
+        let kept = &w.get(r).unwrap().item.as_ref().unwrap().property_vfx.effects;
+        assert_eq!(kept[..], [on_rune[0].id, -1]);
+        assert_eq!(
+            made_by(&w, hero, item).len(),
+            2,
+            "the rune's effects are the outer item's"
+        );
+    }
+
+    /// An on-hit row (IPType 2, 0x00759252) only goes to `ApplyPropertyVfx` (0x00759299): no effect on the wearer, though
+    /// it has an `Effect`, and the stale effect id stays; its visual is the one shown.
+    #[test]
+    fn apply_property_0x00759190_on_hit_only_applies_its_visual() {
+        let (w, hero, item, _) = applied(&[(24, 3)], None);
+        assert!(w.get(hero).unwrap().effects.is_empty());
+        let i = w.get(item).unwrap().item.as_ref().unwrap();
+        assert_eq!(i.props.property_effects, [100]);
+        assert_eq!(i.property_vfx.current, 24);
+        assert_eq!(shown(&w, item), [24]);
+    }
+
+    /// Any other IPType (3 here; the JNZ at 0x00759255) does nothing: no effect, no visual, no id written.
+    #[test]
+    fn apply_property_0x00759190_of_another_ip_type_does_nothing() {
+        let (w, hero, item, _) = applied(&[(25, 1)], None);
+        assert!(w.get(hero).unwrap().effects.is_empty());
+        assert!(w.get(item).unwrap().effects.is_empty());
+        let i = w.get(item).unwrap().item.as_ref().unwrap();
+        assert_eq!(i.props.property_effects, [100]);
+        assert!(i.property_vfx.effects.iter().all(|&id| id == -1));
+    }
+
     /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
     /// visual id (-1, -1); a property whose row makes neither keeps both at -1 after the apply.
     #[test]
