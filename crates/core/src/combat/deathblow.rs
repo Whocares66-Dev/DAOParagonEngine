@@ -360,6 +360,36 @@ mod tests {
         assert_eq!(choose(None, 0, Some(99), false).row, 0);
     }
 
+    /// The class test (0x00745F11-0x00745F3D) takes the main-hand item's `GetPiercingType` (0x007532A0), 0 for a base item
+    /// with no PiercingType cell: the blow is refused (0x00746456) even with the host's stand-in weapon, which is for an empty
+    /// hand alone; an empty hand takes the stand-in's piercing.
+    #[test]
+    fn a_main_hand_of_piercing_type_zero_refuses_the_blow() {
+        let held = |item: bool| {
+            let mut w = World::default();
+            let a = attacker(&mut w);
+            if item {
+                let sword = w.add(ObjectType::Item, "sword", "sword", 0, Vec3::ZERO);
+                w.get_mut(sword).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+                    base_item: 3,
+                    ..crate::items::ItemTemplate::default()
+                }));
+                w.get_mut(a).unwrap().equipped.insert(crate::items::SLOT_MAIN, sword);
+            }
+            let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
+            w.get_mut(t).unwrap().appearance = 1;
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&Rows);
+            crate::deathblow_choice(&f, a, t, 0, true, Some((1, 1)), None, None, &mut || 0)
+        };
+        let refused = held(true);
+        assert_eq!(
+            (refused.row, refused.victim),
+            (crate::combat::attack::DEATHBLOW_REFUSED, None)
+        );
+        assert_eq!(held(false).row, 1);
+    }
+
     /// The guard reads the target's command through `GetCurrentCommand` (0x0073C5F0 at 0x00745F5B), the head of its list: a
     /// static command other than ExecuteEffect queued and not yet begun gives the plain death as one under way does; a queued
     /// head that isn't static, or ExecuteEffect, gets the looked-up row.

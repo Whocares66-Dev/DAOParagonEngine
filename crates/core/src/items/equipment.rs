@@ -315,11 +315,18 @@ impl Functions<'_> {
             .map(|((set, _), _)| *set)
     }
 
-    /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
+    /// `CCItem::GetPiercingType` (0x007532A0): bitm_base's (table 6) PiercingType of the item's base item (+0x464), 0 where
+    /// the row has no such cell or there are no rules (0x007532AE, 0x007532AB: `CRules::GetInt` 0x00A2CCC0 writes only a cell
+    /// it finds).
+    pub fn get_piercing_type(&self, item: u32) -> i32 {
+        self.base_column(item, "PiercingType").unwrap_or(0)
+    }
+
+    /// [`Self::get_piercing_type`] of the item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
     /// `0x00745F11` to `0x00745F3A`); none for an empty hand.
     pub(crate) fn main_hand_piercing(&self, creature: u32) -> Option<i32> {
         let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
-        self.base_column(main, "PiercingType")
+        Some(self.get_piercing_type(main))
     }
 
     /// `GetWeaponAttackRating` (693), `GetWeaponBaseDamage` (699) and

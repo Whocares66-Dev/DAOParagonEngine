@@ -2211,6 +2211,42 @@ fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
     assert_eq!(f.world.waiting(), 0);
 }
 
+/// `CCItem::GetPiercingType` (0x007532A0, the GetInt at 0x007532C5): bitm_base's PiercingType of the item's base item.
+#[test]
+fn get_piercing_type_0x007532a0_is_the_base_items_cell() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "piercingtype".into(), 2), 1);
+    data.ints.insert((BITM_BASE, "piercingtype".into(), 5), 2);
+    let mut w = World::default();
+    let sword = made(&mut w, 2);
+    let maul = made(&mut w, 5);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.get_piercing_type(sword), 1);
+    assert_eq!(f.get_piercing_type(maul), 2);
+}
+
+/// A base item whose row has no PiercingType answers 0: the local is 0 (0x007532AB) and GetInt writes only a cell it finds.
+#[test]
+fn get_piercing_type_0x007532a0_of_a_missing_cell_is_zero() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let shield = made(&mut w, 6);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(f.get_piercing_type(shield), 0);
+}
+
+/// With no rules object (0x007532A9-0x007532AE) the answer is 0, whatever the item.
+#[test]
+fn get_piercing_type_0x007532a0_with_no_rules_is_zero() {
+    let mut w = World::default();
+    let sword = made(&mut w, 2);
+    let f = Functions::new(&mut w);
+    assert!(f.data.is_none());
+    assert_eq!(f.get_piercing_type(sword), 0);
+}
+
 /// A creature, its script set (so an EQUIP or UNEQUIP it is sent is tried and, with no scripts here, logged:
 /// `event <kind> of <id>`), and a maker of items by base item.
 fn rigged(data: &Tables) -> (World, u32) {
