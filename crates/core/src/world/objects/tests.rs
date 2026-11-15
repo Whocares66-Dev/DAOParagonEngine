@@ -6719,6 +6719,19 @@ fn set_placeable_action_result_0x0074fc10_a_result_of_minus_one_changes_nothing(
     assert!(!world.get(p).unwrap().state.contains_key(PLACEABLE_STATE_BEFORE));
 }
 
+/// 0x0074FC2F: GetActionResult is asked of the placeable's current state (+0x658): action 5, which state 0 offers (Success1
+/// 6), is offered by neither of state 1's slots, so a placeable in state 1 stays there; in state 0 it moves.
+#[test]
+fn set_placeable_action_result_0x0074fc10_reads_the_current_states_row() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 1);
+    set_placeable_action_result(&mut world, p, 5, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 1);
+    let q = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, q, 5, 1, 0);
+    assert_eq!(placeable_state_of(&world, q), 6);
+}
+
 /// 0x0074FC1E: a placeable with no state controller (+0x654 null) has its action cleared and its state kept.
 #[test]
 fn set_placeable_action_result_0x0074fc10_no_controller_only_clears_the_action() {
