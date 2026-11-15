@@ -21,6 +21,16 @@ impl Functions<'_> {
     /// door is. A dead placeable whose type is removed when dead goes (#296) when its animation ends:
     /// [`placeable_animation_done`].
     pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
+        self.for_script_set_placeable_state(o, state, false);
+    }
+
+    /// `CCPlaceable::ForScript_SetPlaceableState` (0x0074F9D0) with its instant flag: [`Functions::set_placeable_state`] is the
+    /// flag clear, as every script command passes it. Set (`OnModelReady` 0x00751FB0 passes 1 at 0x00752071), the state is
+    /// applied even where it is the one stored (0x0074F9F2), no transition is played and the transition byte is left (the
+    /// state's own idle is played at once, 0x0074FA8D, the host's first look); a placeable dead (+0x66C at or below 0,
+    /// 0x0074FAB2) whose type is removed when dead is destroyed with no delay (slot 0x198 given 0, 0x0074FACE). Both then clamp
+    /// and store the state, make a state that offers no action not interactive and refresh the action labels.
+    pub(crate) fn for_script_set_placeable_state(&mut self, o: u32, state: i32, instant: bool) {
         let Some(appearance) = self.world.get(o).map(|p| p.appearance) else {
             return;
         };
@@ -37,20 +47,27 @@ impl Functions<'_> {
         // The same state asked again, with the instant flag no script passes clear, does nothing at all
         // (`ForScript_SetPlaceableState` 0x0074F9D0 tests the stored state against the new one first).
         let old = p.state.get(PLACEABLE_STATE).copied().unwrap_or(0);
-        if old == state {
+        if old == state && !instant {
             return;
         }
-        // The transition animation [old][new]: when it does not loop the transition byte is set (0x0074FA4D), when it loops
-        // and the byte is set it is cleared (0x0074FA5B).
-        let transition = self
-            .data
-            .and_then(|d| d.placeable_transition(appearance, old, state).map(|t| (d, t)))
-            .map(|(d, t)| t.tree_loops.unwrap_or_else(|| anim_type_has_flag(d, t.animation, 1)));
-        let Some(p) = self.world.get_mut(o) else { return };
-        match transition {
-            Some(false) => _ = p.state.insert(PLACEABLE_TRANSITION, 1),
-            Some(true) => _ = p.state.remove(PLACEABLE_TRANSITION),
-            None => {}
+        if !instant {
+            // The transition animation [old][new]: when it does not loop the transition byte is set (0x0074FA4D), when it loops
+            // and the byte is set it is cleared (0x0074FA5B).
+            let transition = self
+                .data
+                .and_then(|d| d.placeable_transition(appearance, old, state).map(|t| (d, t)))
+                .map(|(d, t)| t.tree_loops.unwrap_or_else(|| anim_type_has_flag(d, t.animation, 1)));
+            let Some(p) = self.world.get_mut(o) else { return };
+            match transition {
+                Some(false) => _ = p.state.insert(PLACEABLE_TRANSITION, 1),
+                Some(true) => _ = p.state.remove(PLACEABLE_TRANSITION),
+                None => {}
+            }
+        } else if crate::world::properties::health_of(self.world, o) <= 0 && removed_when_dead(self.data, appearance) {
+            // 0x0074FAB2 `CMP [ESI+0x66C], 0; JG`, `IsRemovedWhenDead` 0x0074D1B0, then slot 0x198 (`ForScript_DestroyObject`
+            // 0x00696A60) with a delay of 0.
+            let now = self.world.now;
+            crate::world::destroy::queue(self.world, o, now);
         }
         // The stored state is 0 where the asked one is past the table's count (0x0074FAEA `CMP [table + 0x20]`, `SBB`, `AND`).
         let state = if state >= count { 0 } else { state };
@@ -94,6 +111,34 @@ impl Functions<'_> {
         if let Some(p) = self.world.get_mut(o) {
             p.strings.insert("action_label", texts.0);
             p.strings.insert("action_label_2", texts.1);
+        }
+    }
+
+    /// `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back (`OnModelReadyCallback` 0x007520E0) with
+    /// whether it failed: a failed one does nothing. Else the model is placed at the placeable's place (+0x120, 0x00752007) and
+    /// turned by its loaded quaternion (+0x140, 0x00752015, [`crate::world::Object::rotation`]) and given its type's
+    /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
+    /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
+    /// points are collected (`CollectNodePoints` 0x00751EA0, the host's [`crate::world::game::Data::use_points`], asked when
+    /// wanted), the activity is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200,
+    /// whose walk patch is the host's) and the top height stored (+0x6C8, `GetModelTopHeight` 0x0074CC80, which
+    /// [`super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it sets is read by nothing but
+    /// the copy (0x007525A4).
+    pub fn on_model_ready(&mut self, o: u32, failed: bool) {
+        if failed {
+            return;
+        }
+        let Some(state) = self
+            .world
+            .get(o)
+            .map(|p| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0))
+        else {
+            return;
+        };
+        // 0x00752071 `PUSH 0x1`: instant.
+        self.for_script_set_placeable_state(o, state, true);
+        if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
+            crate::world::set_object_active(self.world, o, active);
         }
     }
 
@@ -1180,6 +1225,217 @@ mod rules {
     fn the_boxs_top_is_measured_above_the_placeables_z() {
         assert_eq!(model_top_height(None, Some([4.0; 8]), 1.5), 2.5);
         assert_eq!(model_top_height(None, Some([1.0; 8]), 3.0), -2.0);
+    }
+
+    /// A host for `OnModelReady` (0x00751FB0): appearances 1 and 5 have a controller of three states, states 0 and 1 offering
+    /// Action0 1 and state 2 no action; placeable_types' RemoveWhenDead is set for row 5 alone; placeable_interactions' row 1
+    /// is labelled "Use" with no StrRef; every transition of appearance 1 into state 1 does not loop.
+    struct ModelRows;
+
+    impl crate::world::game::Data for ModelRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == PLACEABLE_TYPES && column == "RemoveWhenDead").then_some(i32::from(row == 5))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 100 && column == "Label" && row == 1).then(|| "Use".to_owned())
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+            if !matches!(appearance, 1 | 5) {
+                return None;
+            }
+            match state {
+                0 | 1 => Some([1, 0, 0, 0, 0, 0, 0]),
+                2 => Some([0; 7]),
+                _ => None,
+            }
+        }
+        fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
+            matches!(appearance, 1 | 5).then_some(3)
+        }
+        fn placeable_transition(&self, appearance: i32, _: i32, to: i32) -> Option<crate::PlaceableTransition> {
+            (appearance == 1 && to == 1).then_some(crate::PlaceableTransition {
+                animation: 20,
+                tree_loops: Some(false),
+            })
+        }
+    }
+
+    /// A placeable of an appearance in its stored state, alive (health 5) and active.
+    fn ready_placeable(w: &mut World, appearance: i32, state: i32) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let o = w.get_mut(p).unwrap();
+        o.appearance = appearance;
+        o.active = true;
+        o.state.insert(PLACEABLE_STATE, state);
+        o.state.insert("health", 5);
+        p
+    }
+
+    fn model_ready(w: &mut World, p: u32, failed: bool) {
+        let mut f = Functions::new(w);
+        f.data = Some(&ModelRows);
+        f.on_model_ready(p, failed);
+    }
+
+    /// 0x00751FE2 `CMP [ESP+0x44], 0; JNZ 0x007520BB`: a failed model does nothing, not even for a dead removed-when-dead
+    /// placeable in a state with no action.
+    #[test]
+    fn on_model_ready_0x00751fb0_a_failed_model_does_nothing() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 5, 2);
+        w.get_mut(p).unwrap().state.insert("health", 0);
+        model_ready(&mut w, p, true);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get("interactive"), None);
+        assert!(!o.strings.contains_key("action_label"));
+        assert!(!o.state.contains_key(super::super::PLACEABLE_STATE_BEFORE));
+        assert!(!o.destroy_pending);
+    }
+
+    /// 0x00752071 `PUSH 0x1`: the stored state is applied again though it is the one stored (0x0074F9F2), the state left
+    /// recorded as that same state (+0x658 read before the write at 0x0074FB20).
+    #[test]
+    fn on_model_ready_0x00751fb0_applies_the_stored_state_again() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 1);
+        model_ready(&mut w, p, false);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get(PLACEABLE_STATE), Some(&1));
+        assert_eq!(o.state.get(super::super::PLACEABLE_STATE_BEFORE), Some(&1));
+    }
+
+    /// 0x0074FA2C `JNZ 0x0074FA8D`: with the instant flag no transition is played and the byte +0x6CC is neither set (a
+    /// transition into state 1 that does not loop would set it, 0x0074FA66) nor cleared.
+    #[test]
+    fn on_model_ready_0x00751fb0_leaves_the_transition_byte() {
+        let mut w = World::default();
+        let clear = ready_placeable(&mut w, 1, 1);
+        model_ready(&mut w, clear, false);
+        assert!(!w.get(clear).unwrap().state.contains_key(PLACEABLE_TRANSITION));
+        let set = ready_placeable(&mut w, 1, 0);
+        w.get_mut(set).unwrap().state.insert(PLACEABLE_TRANSITION, 1);
+        model_ready(&mut w, set, false);
+        assert_eq!(w.get(set).unwrap().state.get(PLACEABLE_TRANSITION), Some(&1));
+    }
+
+    /// 0x0074FB8E..0x0074FBA1: a stored state with Action0 and Action1 both 0 makes the placeable not interactive; one that
+    /// offers an action leaves the flag.
+    #[test]
+    fn on_model_ready_0x00751fb0_a_state_with_no_action_is_not_interactive() {
+        let mut w = World::default();
+        let none = ready_placeable(&mut w, 1, 2);
+        model_ready(&mut w, none, false);
+        assert_eq!(w.get(none).unwrap().state.get("interactive"), Some(&0));
+        let some = ready_placeable(&mut w, 1, 0);
+        model_ready(&mut w, some, false);
+        assert_eq!(w.get(some).unwrap().state.get("interactive"), None);
+    }
+
+    /// 0x0074FB10 `CMP EDX, [ECX+0x20]; SETGE; SUB; AND`: a stored state at or past the count (3) is stored as 0, and state 0's
+    /// row (an action) then decides the interactive flag.
+    #[test]
+    fn on_model_ready_0x00751fb0_clamps_a_state_past_the_count_to_0() {
+        let mut w = World::default();
+        for stored in [3, 7] {
+            let p = ready_placeable(&mut w, 1, stored);
+            model_ready(&mut w, p, false);
+            let o = w.get(p).unwrap();
+            assert_eq!(o.state.get(PLACEABLE_STATE), Some(&0), "stored {stored}");
+            assert_eq!(o.state.get("interactive"), None);
+        }
+    }
+
+    /// 0x0074FBAA `PUSH 1; CALL RefreshActionLabels`: the labels are the enabled ones of the state's actions, "?" and the
+    /// Label where the row has no StrRef, empty for an action of 0.
+    #[test]
+    fn on_model_ready_0x00751fb0_refreshes_the_action_labels() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 0);
+        model_ready(&mut w, p, false);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.strings.get("action_label").map(String::as_str), Some("?Use"));
+        assert_eq!(o.strings.get("action_label_2").map(String::as_str), Some(""));
+    }
+
+    /// 0x0074FAB2 `CMP [ESI+0x66C], 0; JG`, `IsRemovedWhenDead`, slot 0x198 given 0: a dead placeable of a type removed when
+    /// dead is destroyed with no delay; one alive, or of a type that stays, is not.
+    #[test]
+    fn on_model_ready_0x00751fb0_destroys_a_dead_removed_when_dead_placeable_at_once() {
+        let mut w = World::default();
+        w.now = 12.0;
+        let dead = ready_placeable(&mut w, 5, 0);
+        w.get_mut(dead).unwrap().state.insert("health", 0);
+        model_ready(&mut w, dead, false);
+        assert_eq!(crate::destroy::due_at(&w, dead), Some(12.0));
+        let below = ready_placeable(&mut w, 5, 0);
+        w.get_mut(below).unwrap().state.insert("health", -3);
+        model_ready(&mut w, below, false);
+        assert!(w.get(below).unwrap().destroy_pending, "below 0 is dead too");
+        let alive = ready_placeable(&mut w, 5, 0);
+        model_ready(&mut w, alive, false);
+        assert!(!w.get(alive).unwrap().destroy_pending);
+        let stays = ready_placeable(&mut w, 1, 0);
+        w.get_mut(stays).unwrap().state.insert("health", 0);
+        model_ready(&mut w, stays, false);
+        assert!(!w.get(stays).unwrap().destroy_pending);
+    }
+
+    /// 0x0074F9DB `JZ`: with no state controller the stored state is kept as it is, even past any count, and the interactive
+    /// flag and labels are left.
+    #[test]
+    fn on_model_ready_0x00751fb0_without_a_controller_keeps_the_state() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 9, 7);
+        model_ready(&mut w, p, false);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get(PLACEABLE_STATE), Some(&7));
+        assert_eq!(o.state.get("interactive"), None);
+        assert!(!o.strings.contains_key("action_label"));
+    }
+
+    /// 0x0075208B slot 0x6C (`IsActive` 0x00699FA0) handed to slot 0x140 at 0x00752096: an active placeable stays active and an
+    /// inactive one inactive, with no change handed to the host's pictures.
+    #[test]
+    fn on_model_ready_0x00751fb0_keeps_the_activity() {
+        let mut w = World::default();
+        let on = ready_placeable(&mut w, 1, 0);
+        let off = ready_placeable(&mut w, 1, 0);
+        w.get_mut(off).unwrap().active = false;
+        model_ready(&mut w, on, false);
+        model_ready(&mut w, off, false);
+        assert!(w.get(on).unwrap().active);
+        assert!(!w.get(off).unwrap().active);
+        assert!(w.pictures.activity.is_empty());
+    }
+
+    /// `IsActive` (0x00699FA0) answers false with a deactivation pending (+0x421), so the activity handed to `SetActive` is
+    /// false: such a placeable is made inactive and the change is handed to the host.
+    #[test]
+    fn on_model_ready_0x00751fb0_a_pending_deactivation_makes_it_inactive() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 0);
+        w.get_mut(p).unwrap().deactivating = true;
+        model_ready(&mut w, p, false);
+        assert!(!w.get(p).unwrap().active);
+        assert_eq!(w.pictures.activity, [(p, false)]);
+    }
+
+    /// 0x00752076 before 0x00752096: the state is applied, then the activity set, so an inactive placeable in a state with no
+    /// action ends both not interactive and still inactive.
+    #[test]
+    fn on_model_ready_0x00751fb0_applies_the_state_then_the_activity() {
+        let mut w = World::default();
+        let p = ready_placeable(&mut w, 1, 2);
+        w.get_mut(p).unwrap().active = false;
+        model_ready(&mut w, p, false);
+        let o = w.get(p).unwrap();
+        assert_eq!(o.state.get("interactive"), Some(&0));
+        assert!(!o.active);
+        assert!(w.pictures.activity.is_empty());
     }
 }
 

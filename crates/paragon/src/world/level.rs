@@ -5581,7 +5581,7 @@ pub fn draw_made(
         crate::audio::creature_sound::NamedClips,
         ResMut<Assets<AnimationGraph>>,
     ),
-    world: Res<crate::scripting::ScriptWorld>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
     shown_area: Res<ShownArea>,
     objects: Query<(
         Entity,
@@ -5724,10 +5724,13 @@ pub fn draw_made(
         root,
         made_clips: Vec::new(),
     };
+    // The placeables whose model was made here, for `CCPlaceable::OnModelReady` (0x00751FB0) once all are drawn.
+    let mut modelled: Vec<u32> = Vec::new();
     for ((id, placed, creature, model), look) in made.into_iter().zip(looks) {
         let entity = if let Some(model) = model {
             let (entity, _) = d.draw_placeable_as(&placed, &model);
             d.commands.entity(entity).insert(crate::world::interact::Usable);
+            modelled.push(id);
             entity
         } else if creature {
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
@@ -5737,6 +5740,7 @@ pub fn draw_made(
             match d.draw_placeable(&placed) {
                 Some((entity, _)) => {
                     d.commands.entity(entity).insert(crate::world::interact::Usable);
+                    modelled.push(id);
                     entity
                 }
                 // Drawn as nothing, but known, so as not to be tried again.
@@ -5752,6 +5756,9 @@ pub fn draw_made(
             if creature { "creature" } else { "placeable" },
             placed.template
         );
+    }
+    for id in modelled {
+        crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| f.on_model_ready(id, false));
     }
 }
 
@@ -7074,6 +7081,10 @@ fn make_area_contents(
         // for an entity that is not `Usable`.
         if !bare {
             d.commands.entity(entity).insert(crate::world::interact::Usable);
+            // Its model made: `CCPlaceable::OnModelReady` (0x00751FB0), which the model's load calls back.
+            crate::scripting::install_data::with_install_data(&mut world.0, &install.0, |f| {
+                f.on_model_ready(object, false)
+            });
         }
         made.placeables += 1;
     }
