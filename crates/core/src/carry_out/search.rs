@@ -146,8 +146,10 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
         search.calls = 0;
     }
     // ApproachMelee's and ApproachRanged's later runs give -10 for a countdown run out before the move update
-    // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it.
-    if search.calls > 0 && search.then.timer_mut().is_some_and(|timer| timer.timed_out()) {
+    // (ApproachTimedOut 0x007A2210, its float 5 test at 0x007A2226); the first run does not test it. A use spot asked again
+    // is a later run's fresh search (0x007AAA25 after 0x007AA9BD; the run after 0x007AA841's).
+    let later = search.calls > 0 || matches!(search.then, Then::Use { retried: true, .. });
+    if later && search.then.timer_mut().is_some_and(|timer| timer.timed_out()) {
         cx.f.world.complete(object, TIMEOUT);
         return;
     }
@@ -320,14 +322,7 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
                 cx.f.world.complete(object, SUCCESSFUL);
                 return;
             }
-            // The spot is a 3D point for slot 33 (0x0074D0A0): its floor the grid cell's height, as `MeleeRingSpot` gives a free spot
-            // (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object that is no placeable nor creature gives its own
-            // place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
-            let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
-            let floor = match base {
-                Some(base) => base.z,
-                None => cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot)),
-            };
+            let floor = use_spot_floor(cx, target, spot);
             let (c, w) = host.parts();
             w.running = runs(flag, fighting, points[0], goal, &points);
             w.path = points;
@@ -426,6 +421,17 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
             w.next = 1;
             host.begin_move();
         }
+    }
+}
+
+/// The height of a use spot at `spot`, the walk's vector 1 as a 3D point for slot 33 (0x0074D0A0): its floor the grid cell's
+/// height, as `MeleeRingSpot` gives a free spot (`CCArea::GetGridHeightAt` 0x0073DE20, 0x0074F240); an object that is no
+/// placeable nor creature gives its own place, its height its own (`CCObject::MeleeRingSpot` 0x0069A0E0).
+pub(super) fn use_spot_floor(cx: &StepCx<'_, '_>, target: u32, spot: Vec2) -> f32 {
+    let base = cx.f.world.get(target).and_then(crate::world::objects::melee_ring_spot);
+    match base {
+        Some(base) => base.z,
+        None => cx.grid.as_deref().map_or(0.0, |g| g.grid_height_at(spot)),
     }
 }
 

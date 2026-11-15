@@ -167,13 +167,14 @@ pub fn in_melee_reach(centre: Vec3, walker: Vec3, spot: Vec3) -> bool {
 }
 
 /// Slot 33's arrival of a use (0x0074D0A0, the later runs of ApproachMelee 0x007AA893): within 1.0 of the placeable's centre,
-/// or no farther from it than the spot is, or on the spot ([`in_melee_reach`]). Only a placeable that is no door asks it on a
-/// later run (the object's byte
-/// +0x638 is not 1); a door's walk ends by the band alone. The door is the object's `base_type` state, the byte +0x638 the
+/// or no farther from it than the spot is, or on the spot ([`in_melee_reach`]). Only a placeable (the target's slot 0x24 not
+/// null, 0x007AA89C) that is no door asks it on a later run (the object's byte
+/// +0x638 is not 1); a door's walk, and one to an object that is no placeable, ends by the band alone. The door is the
+/// object's `base_type` state, the byte +0x638 the
 /// host sets at the placeable's template load (`GetPlaceableBaseType` 0x0065EFC0, `placeable_types.BaseType`).
 pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
     let Some(o) = world.get(target) else { return false };
-    if o.state.get("base_type").copied() == Some(1) {
+    if o.kind != ObjectType::Placeable || o.state.get("base_type").copied() == Some(1) {
         return false;
     }
     in_melee_reach(o.position, here, spot)
@@ -1827,6 +1828,20 @@ mod approach_tests {
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
         assert!(!reach_asked(&w, true, chest));
         assert!(reach_asked(&w, false, chest), "the first run always asks");
+    }
+
+    /// `ApproachMelee` (0x007AA560) at 0x007AA89A..0x007AA89E: a later run asks slot 33 only of a target whose placeable cast
+    /// (slot 0x24) is not null. A waypoint, whose spot is its own place, is not asked however near the walker is: its walk ends
+    /// by the band alone.
+    #[test]
+    fn approach_melee_0x007aa560_a_later_run_asks_slot_33_of_a_placeable_only() {
+        use crate::ObjectType;
+        let (mut w, area) = crate::test_support::world();
+        let near = Vec3::new(0.5, 0.0, 0.0);
+        let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        assert!(!crate::approach::use_arrived(&w, waypoint, near, Vec3::ZERO));
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        assert!(crate::approach::use_arrived(&w, chest, near, Vec3::ZERO));
     }
 
     /// `CCArea::ObjectsNearCreature` (0x0073F0E0): the creatures come in the area's k-d tree's walk order (`SpatialQueryNode`

@@ -10,8 +10,8 @@
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
 //! install. The state the sub-actions keep is the creature's [`Carrying`].
 
-use super::carrying::{Carrying, Follow, StartAt};
-use super::search::{Searching, Then, grow_path, step_search};
+use super::carrying::{Carrying, Follow, StartAt, Using};
+use super::search::{Searching, Then, grow_path, step_search, use_spot_floor};
 use super::{Fly, FlyClip, Resume, TalkApproach};
 use crate::approach::{self, Approach, Band, TIMEOUT};
 use crate::in_way::{self, Blocked, Verdict};
@@ -667,12 +667,9 @@ fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f3
     // A walk with a band ends in the band and nowhere else (the move update 0x007A9130, after the controller's update each
     // frame: WithinBand(position, vector 1, float 2, 0) at 0x007A964C, then StopMovement(true) and the answer 1, 0x007A9770):
     // not on the path's end, not on the speed. Slot 33's arrival of a use (0x0074D0A0) answers 1 before the update on the
-    // later runs of ApproachMelee, for a placeable that is no door (0x007AA893). A walk with no band (a turn) ends with its
-    // path, as before.
+    // later runs of ApproachMelee ([`use_walk`]). A walk with no band (a turn) ends with its path, as before.
     let (c, w) = host.parts();
-    let in_band = c.band.is_some_and(|b| b.holds(here.xy()))
-        || c.using
-            .is_some_and(|u| approach::use_arrived(cx.f.world, u.target, here, u.spot));
+    let in_band = c.band.is_some_and(|b| b.holds(here.xy()));
     if in_band {
         w.stop_movement(true);
     }
@@ -1506,9 +1503,9 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
 /// (the run, [`run_flag`]), flag 2 (no move target, [`crate::strafe::walk_takes_no_move_target`]), floats 0 and 1 at 0 and
 /// float 3 the user's PersonalSpace (its slot 0x9C), so the command's float 5 arms no countdown. A user that is no creature
 /// (its slot 0x10 cast null, `JZ 0x00745a30`) gets sub-action 21 alone: the use from where it stands.
-/// Not kept: the walk's int 2 (`GetMovementMode` 0x00745250, stored at 0x00745A1B), which only ApproachMelee's first run
-/// reads for its `SetWeaponState` (0x007AA76E), a part of that handler [`step_search`] does not model for any walk; the
-/// null user's answer 0 (`JZ 0x00745a78`), which `CSCommandHandler::Start` (0x00742DA0) never passes; and the data's
+/// The walk's int 2 (`GetMovementMode` 0x00745250, stored at 0x00745A1B) is asked here, where ApproachMelee's first run hands
+/// it to `SetWeaponState` (0x007AA76E).
+/// Not kept: the null user's answer 0 (`JZ 0x00745a78`), which `CSCommandHandler::Start` (0x00742DA0) never passes; and the data's
 /// allocations and their nulls (`operator_new` 0x0074598F, 0x00745A32), as the data is values here.
 fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
@@ -1556,6 +1553,11 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
         cx.f.world.complete(object, SUCCESSFUL);
         return;
     }
+    // A first run that walks sets the weapon state over the legs (`SetWeaponState(creature, int 2, 1)`, 0x007AA75D..0x007AA76E)
+    // from the mode the start stored as int 2 (`GetMovementMode` 0x00745250 for the command's type, both listed: CALL at
+    // 0x00745A11 for a use, at 0x0074705C for a move to an object), asked in this same step.
+    let mode = crate::drive::creature_movement_mode(cx.f.world, object);
+    host.set_weapon_state(cx.f.world, object, mode, now);
     // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8). A use's sub-action 4 has
     // fresh data (`CDataArrays::CDataArrays` at 0x007459A5, floats 0, 1 and 3 alone set), so its float 5 is 0 and it never
     // times out; a move to a placeable's (0x00746F00) is a copy of the command's, which may carry one.
@@ -1628,20 +1630,27 @@ fn ask_use_spot<N>(
 }
 
 /// The later runs of a walk to a use spot (`ApproachMelee` 0x007AA560 with its flag 0 set, toward an object that is no
-/// creature: a search under way or a path walked), before the move update's own tests: the target tested valid, else -7
-/// ([`use_target_gone`], 0x007AA5D3); a creature whose effects stop its movement fails -8 (0x007AA870, `TEST AL, 0x1`); the
-/// spot asked again where it is due ([`approach::use_spot_due`]: each 1500 ms, or the target moved from where the spot became
-/// the goal), none found -5 (0x007AA970); a spot more than 0.1 m from the walk's own is the new goal (vector 1, SetApproachGoal
-/// 0x007A6CA0 and its flag 3: searched afresh from where the walker is, no stop asked) and the target's place now is vector 3
-/// (0x007AAA1A). Slot 33's arrival (0x007AA8D3) and the timeout (0x007AAA25) are the walk's ([`walk`]) and the search's
-/// ([`step_search`]). Some where the step ends here.
+/// creature: a search under way or a path walked), before the move update's own tests and in the exe's order: the target
+/// tested valid, else -7 ([`use_target_gone`], 0x007AA5D3); a creature whose effects stop its movement fails -8 (0x007AA870,
+/// `TEST AL, 0x1`); slot 33's arrival at the walk's spot (vector 1) answers 1 for a placeable that is no door
+/// ([`approach::use_arrived`], 0x007AA893..0x007AA8D7), the walk done ([`arrive`]); the spot asked again where it is due
+/// ([`approach::use_spot_due`]: each 1500 ms, or the target moved from where the spot became the goal), none found -5
+/// (0x007AA970); a spot more than 0.1 m from the walk's own is the new goal (vector 1, SetApproachGoal 0x007A6CA0 and its
+/// flag 3: searched afresh from where the walker is, no stop asked) and the target's place now is vector 3 (0x007AAA1A). The
+/// timeout after them (0x007AAA25) is the walk's ([`walk`]) and the search's ([`step_search`]). Some where the step ends
+/// here.
+///
+/// Left out: the -3 for a null creature, sub-action or data (0x007AA585, 0x007AA5A1) and for a creature in no area
+/// (0x007AA5F7), which no start passes (`Commands::UseObjectStart` 0x00745920 and `MoveToObjectStart` 0x00746F00 add
+/// sub-action 4 for a creature they have, with data they made) and no command's step meets (it runs for the creatures of
+/// the world's areas, and ApproachTargetValid has held the target's area to the walker's by then).
 fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option<Outcome> {
     let object = cx.object;
     let command = current_id(cx.f.world, object)?;
     let c = host.parts().0;
     // The walk's own state: its search's while one is under way (a later run: called once already, or a spot asked again),
     // else its path's.
-    let (target, personal_space, spot, seen, mut renew_ms) = match c.searching.as_ref() {
+    let (mut using, searching) = match c.searching.as_ref() {
         Some(Searching {
             command: asked,
             goal,
@@ -1651,75 +1660,86 @@ fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option
                     target,
                     personal_space,
                     retried,
+                    uses,
                     renew_ms,
                     seen,
                     ..
                 },
             ..
-        }) if *asked == command && (*calls > 0 || *retried) => (*target, *personal_space, goal.xy(), *seen, *renew_ms),
+        }) if *asked == command && (*calls > 0 || *retried) => (
+            Using {
+                target: *target,
+                spot: *goal,
+                uses: *uses,
+                personal_space: *personal_space,
+                renew_ms: *renew_ms,
+                seen: *seen,
+            },
+            true,
+        ),
         Some(_) => return None,
-        None if c.moving => {
-            let u = c.using?;
-            (u.target, u.personal_space, u.spot.xy(), u.seen, u.renew_ms)
-        }
+        None if c.moving => (c.using?, false),
         None => return None,
     };
+    if searching {
+        // The search's goal is flat: vector 1's height is the spot's own.
+        let floor = use_spot_floor(cx, using.target, using.spot.xy());
+        using.spot = using.spot.xy().extend(floor);
+    }
+    let target = using.target;
     let failure = if use_target_gone(cx.f.world, object, target) {
-        Some(crate::TARGET_DESTROYED)
+        Some((crate::TARGET_DESTROYED, "loses the target of its walk to a use spot"))
     } else if crate::movement_disabled(cx.f, object) {
-        Some(crate::TURN_DISABLED)
+        Some((crate::TURN_DISABLED, "cannot move on its walk to a use spot"))
     } else {
         None
     };
-    if let Some(status) = failure {
-        let c = host.parts().0;
-        c.approach_timer = None;
-        c.moving = false;
-        c.band = None;
-        c.using = None;
-        c.searching = None;
-        c.growing = None;
-        fail_walk(cx, host, status, "fails its walk to a use spot");
+    if let Some((status, line)) = failure {
+        fail_use_walk(cx, host, status, line);
         return Some(Outcome::Done);
     }
-    let there = cx.f.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
+    // Slot 33 at vector 1 (0x007AA8D3), before the spot is asked again and before the timeout: the answer 1 (0x007AA74F).
     let here = host.here();
+    if approach::use_arrived(cx.f.world, target, here, using.spot) {
+        let (c, w) = host.parts();
+        c.searching = None;
+        c.growing = None;
+        c.using = Some(using);
+        w.stop_movement(true);
+        let update_ms = cx.update_ms;
+        return arrive(cx, host, update_ms).then_some(Outcome::Done);
+    }
+    let there = cx.f.world.get(target).map_or(Vec2::ZERO, |t| t.position.xy());
     let stop_left = host.stop_left(cx.f.world, object);
     // ApproachGoalMoved (0x007A50F0) of vector 3 to vector 0 (the target's place), int 3 less the update's milliseconds.
-    let due = approach::use_spot_due(&mut renew_ms, cx.update_ms as i32, || {
+    let seen = using.seen;
+    let due = approach::use_spot_due(&mut using.renew_ms, cx.update_ms as i32, || {
         approach::goal_moved(Some(seen), here.xy(), there, stop_left)
     });
     let mut asked = None;
     if due {
-        let Some(new) = ask_use_spot(cx, host, target, personal_space) else {
-            let c = host.parts().0;
-            c.approach_timer = None;
-            c.moving = false;
-            c.band = None;
-            c.using = None;
-            c.searching = None;
-            c.growing = None;
-            fail_walk(cx, host, crate::swing::NO_SPACE, "finds no use spot");
+        let Some(new) = ask_use_spot(cx, host, target, using.personal_space) else {
+            fail_use_walk(cx, host, crate::swing::NO_SPACE, "finds no use spot");
             return Some(Outcome::Done);
         };
-        asked = approach::use_spot_moved(spot, new.xy()).then_some(new);
+        asked = approach::use_spot_moved(using.spot.xy(), new.xy()).then_some(new);
     }
     let c = host.parts().0;
     if let Some(search) = c.searching.as_mut() {
         if let Then::Use {
             retried,
-            renew_ms: kept,
-            seen: was,
+            renew_ms,
+            seen,
             ..
         } = &mut search.then
         {
-            *kept = renew_ms;
+            *renew_ms = using.renew_ms;
             // A search under way searched afresh to the new spot.
             if let Some(new) = asked {
                 search.goal = new.xy().extend(0.0);
                 search.calls = 0;
                 *retried = true;
-                *was = there;
+                *seen = there;
             }
         }
         return None;
@@ -1727,7 +1747,6 @@ fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option
     match asked {
         // A walk under way: its path searched afresh to the new spot, the walker going on to the waypoint it was walking to.
         Some(new) => {
-            let u = c.using?;
             c.searching = Some(Searching {
                 command,
                 goal: new.xy().extend(0.0),
@@ -1735,22 +1754,31 @@ fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option
                 calls: 0,
                 then: Then::Use {
                     target,
-                    personal_space,
+                    personal_space: using.personal_space,
                     retried: true,
-                    uses: u.uses,
+                    uses: using.uses,
                     timer: c.approach_timer.take(),
-                    renew_ms,
+                    renew_ms: using.renew_ms,
                     seen: there,
                 },
             });
         }
-        None => {
-            if let Some(u) = c.using.as_mut() {
-                u.renew_ms = renew_ms;
-            }
-        }
+        None => c.using = Some(using),
     }
     None
+}
+
+/// A walk to a use spot failed on a later run of `ApproachMelee` (0x007AA560: -7, -8 or -5): its state let go, the walk
+/// dropped and the command ended with `status`.
+fn fail_use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, status: i32, line: &str) {
+    let c = host.parts().0;
+    c.approach_timer = None;
+    c.moving = false;
+    c.band = None;
+    c.using = None;
+    c.searching = None;
+    c.growing = None;
+    fail_walk(cx, host, status, line);
 }
 
 /// A move to an object that is no placeable (0x00746F00, commands.md; a placeable's is the use spot's walk): within float 0's
