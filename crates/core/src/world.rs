@@ -297,6 +297,16 @@ impl<T> Vars<T> {
     pub fn declare(&mut self, name: String, value: T) -> Option<T> {
         self.map.insert(name, value)
     }
+    /// A table setter's store with create 1 (`ScriptBackend::ForScript_SetLocalInt` 0x00703DB0 and its siblings, as the
+    /// VarTable reader 0x00704240 calls them): the value is kept, and the changed byte is set where `changed` is true
+    /// (`MOV byte [EAX + 0x10], 1` at 0x00703DD3) and left as it is where it is false (the `JZ` at 0x00703DD1).
+    pub fn set_local(&mut self, name: String, value: T, changed: bool) -> Option<T> {
+        if changed {
+            self.insert(name, value)
+        } else {
+            self.declare(name, value)
+        }
+    }
     /// A variable edited in place: the changed byte is set.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
         let v = self.map.get_mut(name)?;

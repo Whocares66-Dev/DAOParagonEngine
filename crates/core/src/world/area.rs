@@ -12,20 +12,54 @@ use crate::world::{Locals, ObjectType, World};
 /// A VarTable text's type for a resource (`GetLocalResource`'s); any other is a string's (3).
 pub const RESOURCE_TEXT: u8 = 12;
 
-/// An area file's or instance's VarTable laid over locals: ints, floats, strings and resources, each over what the locals have.
-/// `texts` are (name, type, text).
-pub fn set_vars(locals: &mut Locals, ints: &[(String, i64)], floats: &[(String, f32)], texts: &[(String, u8, String)]) {
+/// The changed flag `ScriptVariableTable::ReadFromGff3` (0x00704240) is given for an area's own VarTable: 0, pushed by
+/// `CCArea::ReadFromSave` at 0x00688323 (the module's loader pushes the same at 0x00602451). No variable's changed byte is
+/// set, so a save writes none of them until a script sets it.
+pub const AREA_VARS_CHANGED: bool = false;
+
+/// The changed flag `ScriptVariableTable::ReadFromGff3` (0x00704240) is given for an `.are` instance's VarTable.
+/// `CCObject::ReadFields` passes `(flags & 1) != 1` (0x0069B1DC..0x0069B1E6), and every instance loader calls the field
+/// reader with flags 2: a creature's at 0x006ABFBD, a placeable's at 0x0074F0F4, a trigger's at 0x0079A362, a store's at
+/// 0x007EB948 and a waypoint's (`CCWayPoint::Load`, the call at 0x007C457E). So each variable the instance has is stored
+/// with its changed byte set, and the next save writes it. A template's load passes flags 1 or 9 (`LEA [reg*8 + 1]`:
+/// 0x0074C0BB, 0x006A286B, 0x00799DC5, 0x007EB4A3), which leaves the bytes clear: [`crate::world::Vars::declare`].
+pub const INSTANCE_VARS_CHANGED: bool = true;
+
+/// `ScriptVariableTable::ReadFromGff3` (0x00704240) for an area file's or an `.are` instance's VarTable, laid over what
+/// the locals have: each entry is stored through its type's setter with create 1 (pushed by every caller: 0x00688325,
+/// 0x0069B1E7, 0x00602453), so a name the locals lack is made and one they have takes the value; `changed` is the
+/// caller's flag ([`AREA_VARS_CHANGED`], [`INSTANCE_VARS_CHANGED`]), which sets the record's changed byte when it is 1 and
+/// leaves the byte as it is when 0 (the setters' `CMP byte [ESP + 0x10], 0`, as 0x00703DC5). `texts` are (name, type,
+/// text): type 12 a resource (0x0070473F), any other a string (type 3, 0x0070448A).
+///
+/// The entries come sorted by the kind of their `Value` field, not by `Type` (the jump table at 0x00704416): in the
+/// shipped files the two agree, every Value an Int for Type 1, a Float for 2 and a String for 3 and 12 (DAOLib's
+/// `core::area::Variables`, all 297 areas surveyed 2026-10-17).
+///
+/// Left: the other types the switch reads. An object (4, declared as -1 at 0x00704520) is declared for a template
+/// (`daolib_sys::TemplateVar::Object`), and no `.are` VarTable holds one (the same survey). A location (5), an event (8),
+/// a command (9), an effect (10) and an item property (11) read a `Value` struct: no template of the install has a
+/// struct under a VarTable entry (DAOLib's dev/gff3_schema_ut{c,i,p,m,t}.csv list `VarTable[]` with Name, Type and Value
+/// alone, where a struct's fields are listed under its own path), and no area has one. A player (6, a DWORD) is in no
+/// area either; a template kind's `Type` takes at most five values in those tables, the five read here.
+pub fn set_vars(
+    locals: &mut Locals,
+    ints: &[(String, i64)],
+    floats: &[(String, f32)],
+    texts: &[(String, u8, String)],
+    changed: bool,
+) {
     for (name, value) in ints {
-        locals.ints.declare(name.clone(), *value as i32);
+        locals.ints.set_local(name.clone(), *value as i32, changed); // CALL 0x00703DB0 at 0x00704442
     }
     for (name, value) in floats {
-        locals.floats.declare(name.clone(), *value);
+        locals.floats.set_local(name.clone(), *value, changed); // CALL 0x00703DF0 at 0x00704480
     }
     for (name, kind, value) in texts {
         if *kind == RESOURCE_TEXT {
-            locals.resources.declare(name.clone(), value.clone());
+            locals.resources.set_local(name.clone(), value.clone(), changed); // CALL 0x00704200 at 0x007047CF
         } else {
-            locals.strings.declare(name.clone(), value.clone());
+            locals.strings.set_local(name.clone(), value.clone(), changed); // CALL 0x00703E30 at 0x00704511
         }
     }
 }
@@ -40,7 +74,7 @@ pub fn declared_locals(
     area_id: Option<i32>,
 ) -> Locals {
     let mut l = Locals::default();
-    set_vars(&mut l, ints, floats, texts);
+    set_vars(&mut l, ints, floats, texts, AREA_VARS_CHANGED);
     if let Some(n) = area_id {
         l.ints.declare("AREA_ID".into(), n);
     }
@@ -1077,22 +1111,172 @@ mod tests {
         assert_eq!(w.listeners_of(c, 3), [9, 10]);
     }
 
+    /// Fixture: a VarTable text entry's `Type` for a string, case 3 of the reader's switch (0x0070448A).
+    const STRING_TEXT: u8 = 3;
+
+    /// `ScriptVariableTable::ReadFromGff3` (0x00704240) with no VarTable, or an empty one (the jumps at 0x00704314 and
+    /// 0x00704333), stores nothing: the table is as it was, its changed bytes too.
     #[test]
-    fn a_vartable_lays_over_the_locals_with_resources_apart_from_strings() {
+    fn read_from_gff3_0x00704333_an_empty_vartable_leaves_the_table_as_it_was() {
         let mut l = Locals::default();
-        l.ints.insert("A".into(), 1);
+        l.ints.insert("SET".into(), 1);
+        l.floats.declare("DECLARED".into(), 2.0);
+        set_vars(&mut l, &[], &[], &[], INSTANCE_VARS_CHANGED);
+        assert_eq!(
+            (l.ints.len(), l.floats.len(), l.strings.len(), l.resources.len()),
+            (1, 1, 0, 0)
+        );
+        assert_eq!((l.ints["SET"], l.floats["DECLARED"]), (1, 2.0));
+        assert!(l.ints.is_changed("SET") && !l.floats.is_changed("DECLARED"));
+    }
+
+    /// A type 1 entry goes through `ForScript_SetLocalInt` with create 1 (0x00704442): a name the table lacks is made,
+    /// one it has takes the entry's value.
+    #[test]
+    fn read_from_gff3_0x00704442_an_int_entry_is_made_or_takes_the_value() {
+        let mut l = Locals::default();
+        l.ints.declare("A".into(), 1);
+        set_vars(&mut l, &[("A".into(), 5), ("B".into(), 2)], &[], &[], AREA_VARS_CHANGED);
+        assert_eq!((l.ints["A"], l.ints["B"]), (5, 2));
+    }
+
+    /// A type 2 entry goes through `ForScript_SetLocalFloat` with create 1 (0x00704480).
+    #[test]
+    fn read_from_gff3_0x00704480_a_float_entry_is_made_or_takes_the_value() {
+        let mut l = Locals::default();
+        l.floats.declare("F".into(), 0.5);
         set_vars(
             &mut l,
-            &[("A".into(), 5), ("B".into(), 2)],
+            &[],
+            &[("F".into(), 1.5), ("G".into(), -2.0)],
+            &[],
+            AREA_VARS_CHANGED,
+        );
+        assert_eq!((l.floats["F"], l.floats["G"]), (1.5, -2.0));
+        assert!(!l.ints.contains_key("F"));
+    }
+
+    /// A type 3 entry goes through `ForScript_SetLocalString` (0x00704511): a string, and no resource of that name.
+    #[test]
+    fn read_from_gff3_0x00704511_a_string_entry_is_a_string_and_no_resource() {
+        let mut l = Locals::default();
+        set_vars(
+            &mut l,
+            &[],
+            &[],
+            &[("S".into(), STRING_TEXT, "text".into())],
+            AREA_VARS_CHANGED,
+        );
+        assert_eq!(l.strings["S"], "text");
+        assert!(!l.resources.contains_key("S"));
+    }
+
+    /// A type 12 entry goes through `ForScript_SetLocalResource` (0x007047CF): a resource, and no string of that name.
+    #[test]
+    fn read_from_gff3_0x007047cf_a_resource_entry_is_a_resource_and_no_string() {
+        let mut l = Locals::default();
+        set_vars(
+            &mut l,
+            &[],
+            &[],
+            &[("R".into(), RESOURCE_TEXT, "res".into())],
+            AREA_VARS_CHANGED,
+        );
+        assert_eq!(l.resources["R"], "res");
+        assert!(!l.strings.contains_key("R"));
+    }
+
+    /// The entries are stored in the list's order (the loop 0x00704340..0x00704800), each by a setter that overwrites:
+    /// of two of one name and type the later's value is kept.
+    #[test]
+    fn read_from_gff3_0x00704800_a_later_entry_of_the_same_name_wins() {
+        let mut l = Locals::default();
+        set_vars(
+            &mut l,
+            &[("A".into(), 1), ("A".into(), 9)],
+            &[("F".into(), 1.0), ("F".into(), 3.0)],
+            &[
+                ("S".into(), STRING_TEXT, "first".into()),
+                ("S".into(), STRING_TEXT, "last".into()),
+            ],
+            AREA_VARS_CHANGED,
+        );
+        assert_eq!((l.ints["A"], l.floats["F"], l.strings["S"].as_str()), (9, 3.0, "last"));
+        assert_eq!((l.ints.len(), l.floats.len(), l.strings.len()), (1, 1, 1));
+    }
+
+    /// An area's own VarTable is read with the changed flag 0 (0x00688323): the setters store the value and skip the
+    /// changed byte (the `JZ` at 0x00703DD1), so none is set, one a script set before stays set, and a save writes only
+    /// that one.
+    #[test]
+    fn read_from_gff3_0x00688323_the_areas_own_variables_are_stored_unchanged() {
+        let mut l = Locals::default();
+        l.ints.insert("SCRIPT_SET".into(), 1);
+        set_vars(
+            &mut l,
+            &[("SCRIPT_SET".into(), 4), ("I".into(), 2)],
             &[("F".into(), 1.5)],
             &[
-                ("S".into(), 3, "text".into()),
+                ("S".into(), STRING_TEXT, "text".into()),
                 ("R".into(), RESOURCE_TEXT, "res".into()),
             ],
+            AREA_VARS_CHANGED,
         );
-        assert_eq!((l.ints["A"], l.ints["B"], l.floats["F"]), (5, 2, 1.5));
-        assert_eq!((l.strings["S"].as_str(), l.resources["R"].as_str()), ("text", "res"));
-        assert!(!l.strings.contains_key("R") && !l.resources.contains_key("S"));
+        assert!(!l.ints.is_changed("I") && !l.floats.is_changed("F"));
+        assert!(!l.strings.is_changed("S") && !l.resources.is_changed("R"));
+        assert!(l.ints.is_changed("SCRIPT_SET"));
+        assert_eq!(
+            l.write_to_save(),
+            [("SCRIPT_SET".to_owned(), crate::world::SavedVar::Int(4))]
+        );
+    }
+
+    /// An `.are` instance's VarTable is read with the changed flag 1 (`CCObject::ReadFields`' `(flags & 1) != 1` at
+    /// 0x0069B1DC with the instance loaders' flags 2): every variable stored has its changed byte set (0x00703DD3), a
+    /// template's declared one it overwrites too, and `ScriptVariableTable::WriteToSave` (0x00705A70) writes them all;
+    /// a template's variable the instance does not name stays unchanged and unwritten.
+    #[test]
+    fn read_from_gff3_0x0069b1e3_an_instances_variables_are_stored_changed_and_saved() {
+        use crate::world::SavedVar;
+        let mut l = Locals::default();
+        l.ints.declare("TEMPLATE_ONLY".into(), 7);
+        l.ints.declare("I".into(), 0);
+        set_vars(
+            &mut l,
+            &[("I".into(), 2)],
+            &[("F".into(), 1.5)],
+            &[
+                ("S".into(), STRING_TEXT, "text".into()),
+                ("R".into(), RESOURCE_TEXT, "res".into()),
+            ],
+            INSTANCE_VARS_CHANGED,
+        );
+        assert!(l.ints.is_changed("I") && l.floats.is_changed("F"));
+        assert!(l.strings.is_changed("S") && l.resources.is_changed("R"));
+        assert!(!l.ints.is_changed("TEMPLATE_ONLY"));
+        assert_eq!(
+            l.write_to_save(),
+            [
+                ("F".to_owned(), SavedVar::Float(1.5)),
+                ("I".to_owned(), SavedVar::Int(2)),
+                ("R".to_owned(), SavedVar::Resource("res".into())),
+                ("S".to_owned(), SavedVar::Text("text".into())),
+            ]
+        );
+    }
+
+    /// The area object's variables are its file's, read with the changed flag 0 (0x00688323), and AREA_ID beside them:
+    /// a fresh area's save writes no variable.
+    #[test]
+    fn read_from_gff3_0x00688323_a_fresh_areas_declared_locals_write_nothing_to_a_save() {
+        let l = declared_locals(
+            &[("AREA_PARTY_CAMP".into(), 1)],
+            &[("F".into(), 0.5)],
+            &[("S".into(), STRING_TEXT, "t".into())],
+            Some(54),
+        );
+        assert_eq!(l.ints["AREA_PARTY_CAMP"], 1);
+        assert!(l.write_to_save().is_empty());
     }
 
     #[test]

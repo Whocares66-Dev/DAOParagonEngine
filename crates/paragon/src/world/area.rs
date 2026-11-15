@@ -89,9 +89,11 @@ impl Placed {
         instance_state_of(&self.fields)
     }
 
-    /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
+    /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed byte
+    /// set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
     pub fn set_vars(&self, locals: &mut paragon_core::Locals) {
-        paragon_core::area_rules::set_vars(locals, &self.vars, &self.floats, &self.texts);
+        use paragon_core::area_rules::INSTANCE_VARS_CHANGED;
+        paragon_core::area_rules::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
     }
 }
 
