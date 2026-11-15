@@ -1832,6 +1832,49 @@ mod atmosphere_tests {
         assert_eq!(stack, [I(77)]);
         assert_eq!(sky(&w, FOG_COLOUR), Some([-2.0, 300.0, 0.0]));
     }
+
+    /// RESETATMOSPHERE 0x00664E80: the live block copied back from the area's own (0x005CFB70): every float SetAtmosphere set
+    /// and every colour SetAtmosphereRGB set, the fog's included, is undone.
+    #[test]
+    fn reset_atmosphere_0x00664e80_undoes_floats_and_colours() {
+        let (mut w, _area) = world();
+        run(&mut w, SET_ATMOSPHERE, &[I(5), F(1.0)]).unwrap();
+        run(&mut w, SET_ATMOSPHERE, &[I(29), F(2.0)]).unwrap();
+        rgb(&mut w, SUN_COLOUR, [0.1, 0.2, 0.3]).unwrap();
+        rgb(&mut w, CLOUD_COLOUR, [0.4, 0.5, 0.6]).unwrap();
+        rgb(&mut w, FOG_COLOUR, [0.7, 0.8, 0.9]).unwrap();
+        assert!(run(&mut w, RESET_ATMOSPHERE, &[]).is_ok());
+        assert!(w.interface.atmosphere.is_empty(), "{:?}", w.interface.atmosphere);
+    }
+
+    /// 0x00664E80: after a reset the set commands write over the restored block again, each set taken afresh.
+    #[test]
+    fn reset_atmosphere_0x00664e80_later_sets_take_again() {
+        let (mut w, _area) = world();
+        run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).unwrap();
+        run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
+        run(&mut w, SET_ATMOSPHERE, &[I(4), F(2.0)]).unwrap();
+        rgb(&mut w, FOG_COLOUR, [0.1, 0.2, 0.3]).unwrap();
+        assert_eq!(sky(&w, 3), None, "the reset value is not brought back");
+        assert_eq!(sky(&w, 4), Some([2.0, 0.0, 0.0]));
+        assert_eq!(sky(&w, FOG_COLOUR), Some([0.1, 0.2, 0.3]));
+        assert_eq!(w.interface.atmosphere.len(), 2);
+    }
+
+    /// 0x00664E80 pops nothing and pushes nothing, and answers 0 (`XOR EAX, EAX` at 0x00664EA1) with or without an area and
+    /// with nothing set: the cells under the call are left as they were.
+    #[test]
+    fn reset_atmosphere_0x00664e80_takes_and_leaves_the_stack_alone() {
+        let (mut w, _area) = world();
+        let hero = w.hero();
+        let under = [I(5), F(1.5)];
+        let stack = crate::test_support::call_counted(&mut w, hero, RESET_ATMOSPHERE, &under, 0);
+        assert_eq!(stack.len(), 2);
+        assert!(stack.contains(&I(5)) && stack.contains(&F(1.5)));
+        assert!(w.interface.atmosphere.is_empty());
+        w.party_state.selection.clear();
+        assert!(run(&mut w, RESET_ATMOSPHERE, &[]).is_ok(), "no area: still 0");
+    }
 }
 
 #[cfg(test)]
