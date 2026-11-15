@@ -21,7 +21,7 @@
 //! primary map's pins (`0x007C5EE0`; none past the end, and then nothing is sent). No pin's status is read (the movie gates a click to an
 //! active pin on a map that is not read-only). Whether the string's case is told apart is [I] (`0x004C0DE0`: no case flag visible).
 //! 0x007006F0 raises `EVENT_TYPE_BEGIN_TRAVEL` (91) to the module at
-//! once with the strings (the source's area tag, the destination's area tag, the destination's waypoint override), the ints (the
+//! once (its target the module, its creator left invalid) with the strings (the source's area tag, the destination's area tag, the destination's waypoint override), the ints (the
 //! source's terrain, the destination's terrain, the destination's map's world map number) and object 0, the source pin. The
 //! module's script (`sp_module_travel`) takes it from there: it may ask for an encounter or a plot area transition, and ends
 //! with `WorldMapStartTravelling`.
@@ -598,8 +598,10 @@ impl World {
         // The first pin by its area string, compared exactly (`MapObject::FindPinByString` 0x007C5E30, the wide-string ==
         // at 0x007C5E8F), else an empty location.
         let source = wm.primary_pins().find(|(_, p)| p.def.area == source_area);
+        // `WorldMap::RaiseBeginTravelEvent` 0x007006F0 stores only the target (+0x28, the module's id, 0x0070076A): the
+        // creator stays the constructor's invalid object (0x0069BAC0), which the module's script reads as GetEventCreator.
         let mut event = EventData::new(BEGIN_TRAVEL);
-        event.creator = self.module();
+        event.creator = OBJECT_INVALID;
         event.target = self.module();
         event.strings = vec![
             source.map(|(_, p)| p.def.area.clone()).unwrap_or_default(),
@@ -1307,6 +1309,103 @@ mod tests {
         w.interface.world_map.primary = map;
         w.refresh_player_pins();
         assert_eq!(w.interface.world_map.maps[&map].player, lothering);
+    }
+
+    /// A click from `source` to the Lothering pin, in the GUI mode on the primary map: the one BEGIN_TRAVEL taken with the
+    /// object it goes to.
+    fn begin_travel(w: &mut World, source: &str) -> (u32, EventData) {
+        let (map, lothering) = (
+            w.by_tag("wm_wow", 0).unwrap(),
+            w.by_tag("wml_wow_lothering", 0).unwrap(),
+        );
+        w.interface.game_mode = GameMode::Gui;
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        w.take_due_events_for_test();
+        assert!(w.world_map_travel(source, index));
+        let mut sent: Vec<_> = w
+            .take_due_for_test()
+            .into_iter()
+            .filter(|(_, e)| e.kind == BEGIN_TRAVEL)
+            .collect();
+        assert_eq!(sent.len(), 1);
+        sent.remove(0)
+    }
+
+    /// 0x00700763, 0x0070076A: event 91 (0x5B) to the module, only its target (+0x28) set; the creator stays the
+    /// constructor's invalid object (0x0069BAC0).
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_targets_the_module_with_no_creator() {
+        let (mut w, ..) = world();
+        let (to, e) = begin_travel(&mut w, "camp");
+        assert_eq!(BEGIN_TRAVEL, 0x5B);
+        assert_eq!((to, e.target), (w.module(), w.module()));
+        assert_eq!(e.creator, OBJECT_INVALID);
+    }
+
+    /// 0x00700777..0x007007A5: string 0 the source's area (+0x158), 1 the destination's area, 2 the destination's waypoint
+    /// override (+0x180).
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_sends_the_areas_and_the_waypoint() {
+        let (mut w, _, _, lothering) = world();
+        w.interface.world_map.pins.get_mut(&lothering).unwrap().def.waypoint = "wp_gate".into();
+        let (_, e) = begin_travel(&mut w, "camp");
+        assert_eq!(e.strings, ["camp", "lot100ar_lothering", "wp_gate"]);
+    }
+
+    /// 0x007007B5..0x007007FC: int 0 the source's terrain (+0x84), int 1 the destination's, int 2 the destination's map's
+    /// number (the map's +0x70).
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_sends_the_terrains_and_the_map_number() {
+        let (mut w, map, camp, lothering) = world();
+        w.interface.world_map.pins.get_mut(&camp).unwrap().def.terrain = 5;
+        w.interface.world_map.pins.get_mut(&lothering).unwrap().def.terrain = 6;
+        w.interface.world_map.maps.get_mut(&map).unwrap().kind = 7;
+        let (_, e) = begin_travel(&mut w, "camp");
+        assert_eq!(e.ints, [5, 6, 7]);
+    }
+
+    /// 0x007007D7: object 0 the source pin's id, and no other object.
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_sends_the_source_pin() {
+        let (mut w, _, camp, _) = world();
+        let (_, e) = begin_travel(&mut w, "camp");
+        assert_eq!(e.objects, [camp]);
+    }
+
+    /// 0x00700812: DeliverNow, at once: due now, and out while the world is held.
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_delivers_at_once() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.game_mode = GameMode::Gui;
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        w.take_due_events_for_test();
+        w.set_held(true);
+        assert!(w.world_map_travel("camp", index));
+        let (to, q) = w.next_due_to().expect("delivered while held");
+        assert_eq!((to, q.event.kind), (w.module(), BEGIN_TRAVEL));
+        assert_eq!(q.at, w.now);
+    }
+
+    /// 0x00700CA0 → 0x007006F0: with no pin of the source's string the empty location (id -1) is sent all the same: string
+    /// 0 empty, int 0 zero, object 0 invalid.
+    #[test]
+    fn raise_begin_travel_event_0x007006f0_sends_the_empty_location() {
+        let (mut w, ..) = world();
+        let (_, e) = begin_travel(&mut w, "nowhere");
+        assert_eq!(e.strings[0], "");
+        assert_eq!(e.ints[0], 0);
+        assert_eq!(e.objects, [OBJECT_INVALID]);
+        assert_eq!(e.creator, OBJECT_INVALID);
     }
 
     #[test]
