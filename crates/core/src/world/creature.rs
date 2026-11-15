@@ -4812,6 +4812,22 @@ mod tests {
         assert_eq!(get_package_ai(&mut w, c), [I(0)]);
     }
 
+    /// `GetPackageAI` (0x00661490): one object popped (0x0066149F) and one int pushed (0x006614D3) whatever the object
+    /// is, so the cell under its argument stays where it was, under the answer.
+    #[test]
+    fn getpackageai_0x00661490_pops_one_object_and_pushes_one_int() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("package_ai", 9);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        for (o, answer) in [(c, 9), (door, 0), (crate::OBJECT_INVALID, 0)] {
+            let stack =
+                crate::test_support::call_counted(&mut w, hero, crate::vm::commands::GET_PACKAGE_AI, &[O(o), I(77)], 1);
+            assert_eq!(stack, [I(77), I(answer)], "{o}");
+        }
+    }
+
     /// `GetCombatantType` (0x00664640, command 763) of `o`, asked by the hero.
     fn get_combatant_type(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
