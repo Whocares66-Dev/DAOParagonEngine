@@ -5464,6 +5464,40 @@ fn applying_all_effects_again_raises_no_apply_effect_with_the_events_off() {
     );
 }
 
+/// `SEffectsHolder::ApplyAllEffects` (0x007A17D0) hands the holder to `EffectsManager::ApplyAllEffects` (PUSH ESI at 0x007A17E3,
+/// CALL 0x007A1650 at 0x007A17E6): every effect it lists is applied again, each one's visual started (0x0079FC10), with the
+/// events byte its argument 0 (0x007A17E0) so no APPLY_EFFECT is raised.
+#[test]
+fn apply_all_effects_0x007a17d0_applies_every_effect_of_the_holder_with_the_events_off() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    let other = creature(&mut world, "keeper");
+    hold_scripted(&mut world, c, 10);
+    hold_scripted(&mut world, c, 20);
+    hold_scripted(&mut world, other, 30);
+    world.applied_visuals.clear();
+    let log = apply_all_logged(&mut world, c, false);
+    assert!(log.is_empty(), "{log:?}");
+    let ids: Vec<i32> = world.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    assert_eq!(
+        world.applied_visuals,
+        [(c, ids[0], 10), (c, ids[1], 20)],
+        "the holder's own, in order"
+    );
+}
+
+/// After the walk the events byte is 1 again (MOV byte ptr [ESI + 0x4], 0x1 at 0x007A17EB): an effect applied to the holder
+/// later raises its APPLY_EFFECT.
+#[test]
+fn apply_all_effects_0x007a17d0_puts_the_events_back_on_after() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_scripted(&mut world, c, 0);
+    assert!(apply_all_logged(&mut world, c, false).is_empty());
+    let log = hold_scripted(&mut world, c, 0);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "{log:?}");
+}
+
 /// `ApplyEffect` (0x007A0E30 at 0x007A0E58): an effect already invalid is left alone, and a rejecting script is not asked.
 #[test]
 fn applying_all_effects_leaves_an_invalid_effect_as_it_is() {
