@@ -3154,6 +3154,124 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::RESETREACTION` (0x0065BBE0) pops one object (0x0065BBEB) and pushes nothing: the override cleared is
+    /// the named object's, not the caller's.
+    #[test]
+    fn resetreaction_0x0065bbe0_resets_the_named_object() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(me), I(1)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        let left = call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert!(left.is_empty(), "{left:?}");
+        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
+        assert_eq!(w.get(me).unwrap().state.get("reaction_override"), Some(&1));
+    }
+
+    /// The flag cleared (+0x3B8 = 0 at 0x0065BC12): a creature of a group not hostile, overridden hostile, is not hostile.
+    #[test]
+    fn resetreaction_0x0065bbe0_an_override_of_one_is_undone() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert!(!crate::combat::hostile_to(&w, me, other));
+        assert!(!crate::combat::hostile_to_group(&w, GROUP_PC, other));
+    }
+
+    /// A creature of a hostile group, overridden not hostile, is hostile again: to the creature and to the group.
+    #[test]
+    fn resetreaction_0x0065bbe0_an_override_of_zero_is_undone() {
+        let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
+        assert!(!crate::combat::hostile_to(&w, me, other), "fixture: overridden");
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert!(crate::combat::hostile_to(&w, me, other));
+        assert!(crate::combat::hostile_to_group(&w, GROUP_PC, other));
+    }
+
+    /// Both the flag and the value go (0x0065BC12, 0x0065BC18): a later override is set afresh, and a reset of an object with
+    /// none changes nothing.
+    #[test]
+    fn resetreaction_0x0065bbe0_clears_flag_and_value() {
+        let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
+        assert!(!crate::combat::hostile_to(&w, me, other));
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
+        assert!(crate::combat::hostile_to(&w, me, other));
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert_eq!(w.get(other).unwrap().state.get("reaction_override"), None);
+    }
+
+    /// Whatever `GetObjectById` finds is reset, a placeable as a creature.
+    #[test]
+    fn resetreaction_0x0065bbe0_any_object_is_reset() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(p), I(1)]);
+        call(&mut w, c, RESET_REACTION, &[O(p)]);
+        assert_eq!(w.get(p).unwrap().state.get("reaction_override"), None);
+    }
+
+    /// Nothing is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
+    #[test]
+    fn resetreaction_0x0065bbe0_tells_no_one() {
+        let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);
+        call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
+        call(&mut w, me, RESET_REACTION, &[O(other)]);
+        assert!(pending_of(&w, me).is_empty());
+        assert!(pending_of(&w, other).is_empty());
+        for id in [me, other] {
+            assert_eq!(
+                w.get(id).unwrap().state.get(crate::combat::perception::IS_HOSTILE),
+                None
+            );
+        }
+    }
+
+    /// An id naming nothing, an area, the module or the party is left be (`JZ` at 0x0065BC10) and the command succeeds;
+    /// an object's override elsewhere stays.
+    #[test]
+    fn resetreaction_0x0065bbe0_no_object_found_changes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+        for id in [area, w.module(), w.party(), 0x7777_7777] {
+            assert!(call(&mut w, c, RESET_REACTION, &[O(id)]).is_empty(), "{id}");
+        }
+        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
+    }
+
+    /// `ScriptCommand::RESETREACTION` (0x0065BBE0): a failed object pop fails the command (-0x27F, 0x0065BBF4) and clears
+    /// nothing.
+    #[test]
+    fn resetreaction_0x0065bbe0_a_failed_pop_fails_and_clears_nothing() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
+        let ops = vec![
+            Op::Const(I(1)),
+            Op::Action {
+                command: RESET_REACTION,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(
+            machine
+                .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                .is_err()
+        );
+        assert_eq!(w.get(c).unwrap().state.get("reaction_override"), Some(&1));
+    }
+
     /// `ScriptCommand::GETGROUPID` (0x0065BAA0): a failed object pop (`JNZ` 0x0065BAB2 not taken) fails the command (-0x27F,
     /// 0x0065BAB4).
     #[test]
