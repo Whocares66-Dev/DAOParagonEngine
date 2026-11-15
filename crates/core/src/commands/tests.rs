@@ -7833,3 +7833,146 @@ fn command_move_to_object_0x0066f260_carries_nothing_but_its_object_floats_and_f
     assert!(got.location.is_none() && got.locations.is_empty());
     assert!(!got.is_static && !got.player_issued);
 }
+
+/// CommandMoveAwayFromObject(target, distance, run) run for `c`, the call's three arguments as given: the script's
+/// result and the stack `ScriptCommand::COMMANDMOVEAWAYFROMOBJECT` (0x0066F430) leaves.
+fn move_away_from_object_run(w: &mut World, c: u32, args: &[Value]) -> (Result<(), String>, Vec<Value>) {
+    use crate::vm::machine::{Op, Script};
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: crate::vm::commands::COMMAND_MOVE_AWAY_FROM_OBJECT,
+        args: 3,
+    });
+    ops.push(Op::Retn);
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let result = machine.run(&script, &mut Functions::new(w)).map_err(|e| e.to_string());
+    (result, machine.stack().to_vec())
+}
+
+/// The command CommandMoveAwayFromObject (0x0066F430) pushes.
+fn move_away_from_object(w: &mut World, c: u32, target: u32, distance: f32, run: i32) -> CommandData {
+    let (result, mut stack) = move_away_from_object_run(w, c, &[O(target), F(distance), I(run)]);
+    result.unwrap();
+    command(w, &stack.remove(0))
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): the object (0x0066F463), the float (0x0066F497) and the int (0x0066F4AB)
+/// are popped and one value pushed, a command (`StackPushEngineStructure(2, ..)` at 0x0066F579): nothing else is left.
+#[test]
+fn command_move_away_from_object_0x0066f430_pops_its_three_arguments_and_pushes_one_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let (result, stack) = move_away_from_object_run(&mut w, c, &[O(c), F(4.0), I(1)]);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    assert!(
+        matches!(stack[0], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): a pop that fails, the object, the float or the int missing, ends the
+/// handler with -0x27F (0x0066F46C) and no command pushed: the script fails.
+#[test]
+fn command_move_away_from_object_0x0066f430_fails_the_script_on_a_short_stack() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for args in [vec![], vec![O(c)], vec![O(c), F(4.0)]] {
+        let (result, _) = move_away_from_object_run(&mut w, c, &args);
+        assert!(result.is_err(), "{args:?}");
+    }
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): the type is 0x15, MoveToObject (`Command::SetType(0x15)` at 0x0066F568),
+/// not commands.gda's MoveAwayFromObject row; each call a new command (`CommandPool::New` at 0x0066F4D0) with its own
+/// sequence number, queued on nothing.
+#[test]
+fn command_move_away_from_object_0x0066f430_makes_a_new_move_to_object_command_each_call() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = move_away_from_object(&mut w, c, c, 4.0, 0);
+    let b = move_away_from_object(&mut w, c, c, 6.0, 0);
+    assert_eq!(MOVE_TO_OBJECT, 0x15);
+    assert_eq!((a.kind, b.kind), (MOVE_TO_OBJECT, MOVE_TO_OBJECT));
+    assert_ne!(a.kind, MOVE_AWAY_FROM_OBJECT);
+    assert_ne!(a.id, 0);
+    assert_ne!(a.id, b.id);
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): object 0 is the id as popped (`SetObject(0, ..)` at 0x0066F513); the handler
+/// looks it up nowhere, so an id of no object, OBJECT_INVALID too, is stored and the command still made.
+#[test]
+fn command_move_away_from_object_0x0066f430_stores_the_target_unchecked() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    for target in [t, 0xdead, OBJECT_INVALID] {
+        let got = move_away_from_object(&mut w, c, target, 4.0, 0);
+        assert_eq!(got.kind, MOVE_TO_OBJECT, "{target}");
+        assert_eq!(got.objects, [target], "{target}");
+    }
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): flag 1 is the run (`SetFlag(1, ..)` at 0x0066F521), set for a nonzero int.
+#[test]
+fn command_move_away_from_object_0x0066f430_sets_flag_1_for_run() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert!(!move_away_from_object(&mut w, c, c, 4.0, 0).flags[1]);
+    assert!(move_away_from_object(&mut w, c, c, 4.0, 1).flags[1]);
+    assert!(move_away_from_object(&mut w, c, c, 4.0, 7).flags[1]);
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): float 0 is 0.5 (the float at 0x00AE7104, `SetFloat(0, ..)` at 0x0066F534)
+/// and float 1 is 0.0 (`SetFloat(1, ..)` at 0x0066F543), whatever the distance or run.
+#[test]
+fn command_move_away_from_object_0x0066f430_keeps_a_range_of_a_half_and_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (distance, run) in [(4.0, 0), (0.0, 1), (-3.0, 0), (100.0, 1)] {
+        let got = move_away_from_object(&mut w, c, c, distance, run);
+        assert_eq!((got.floats[0], got.floats[1]), (0.5, 0.0), "{distance} {run}");
+    }
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): float 4 is the distance as popped (`SetFloat(4, ..)` at 0x0066F554), and
+/// floats 2 and 3 the 0.0 `CDataArrays::SetFloat` (0x00A5B7D0) fills the gap with: five floats.
+#[test]
+fn command_move_away_from_object_0x0066f430_keeps_the_distance_in_float_4() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for distance in [4.0, 0.0, -3.0, 12.5] {
+        let got = move_away_from_object(&mut w, c, c, distance, 0);
+        assert_eq!(got.floats, [0.5, 0.0, 0.0, 0.0, distance], "{distance}");
+    }
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): GetCommandFloat (0x0066EDB0) reads the command's floats back as the exe's
+/// block holds them: 0.5, 0.0, the gap's 0.0s and the distance at 4.
+#[test]
+fn command_move_away_from_object_0x0066f430_floats_read_back_by_get_command_float() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let (_, mut stack) = move_away_from_object_run(&mut w, c, &[O(c), F(6.0), I(1)]);
+    let v = stack.remove(0);
+    let read = |w: &mut World, i: i32| call(w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[v.clone(), I(i)]);
+    for (i, want) in [(0, 0.5), (1, 0.0), (2, 0.0), (3, 0.0), (4, 6.0)] {
+        assert_eq!(read(&mut w, i), [F(want)], "float {i}");
+    }
+}
+
+/// CommandMoveAwayFromObject (0x0066F430): flag 5 is always set (`SetFlag(5, 1)` at 0x0066F55F), and flags 0, 2, 3
+/// and 4 are the clear fill of `CDataArrays::SetFlag` (0x00A5B890): six flags.
+#[test]
+fn command_move_away_from_object_0x0066f430_always_sets_flag_5() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for run in [0, 1] {
+        let flags = move_away_from_object(&mut w, c, c, 4.0, run).flags;
+        assert_eq!(flags, [false, run == 1, false, false, false, true], "run {run}");
+    }
+}
