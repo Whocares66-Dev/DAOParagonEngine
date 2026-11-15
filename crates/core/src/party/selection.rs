@@ -988,6 +988,25 @@ mod tests {
         );
     }
 
+    /// The hero is a pool member too (+0x244), and the walk at 0x00638790 leaves nobody out: a row with the hero's tag lists
+    /// the hero a second time, with its own follower state from the map (0x00638869) and not the first entry's 7, and no
+    /// empty seat.
+    #[test]
+    fn build_party_picker_list_0x00638580_lists_the_hero_again_under_its_own_row() {
+        let (mut w, hero, _, _) = tagged_party();
+        w.get_mut(hero).unwrap().tag = "player".into();
+        super::super::set_follower_state(&mut w, hero, super::super::ACTIVE);
+        let rows = party_picker_entries(&w, &tags(&["player"]));
+        let seats: Vec<(u32, &str, i32)> = rows.iter().map(|e| (e.creature, e.tag.as_str(), e.state)).collect();
+        assert_eq!(
+            seats,
+            [
+                (hero, "player", super::super::LOCKED_ACTIVE),
+                (hero, "player", super::super::ACTIVE)
+            ]
+        );
+    }
+
     /// 0x00638790-0x006388D4: after the hero, the rows in the table's order, each filled by the pooled member of that tag
     /// with its own follower state (the map at +0x2A8).
     #[test]

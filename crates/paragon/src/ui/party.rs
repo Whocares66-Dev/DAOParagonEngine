@@ -122,8 +122,13 @@ pub(crate) fn open_step(
 /// `party_picker_entries`: the table the module names (`CCModule::GetPartyPicker` 0x0062EE20, `table`, "partypicker"
 /// unless a script's `SetPartyPickerStage` changed it) found by name (`GdaStore::FindTableByName` 0x004E0590, none and so no
 /// tags where there is no such table, 0x00638705), every row by index (its row count, slot +0x14, 0x00638712; the merged
-/// rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30, 0x00638746), a row whose cell
-/// reads no string skipped (0x0063874A) and the rows after it still read.
+/// rows are by ID) and of each the string of column [`PICKER_TAG_COLUMN`] (slot +0x30, `M2DA::GetStringByIndices`
+/// 0x004EC250, at 0x00638746). That getter refuses only a column past the row's fields (0x004EC2E2), the row then skipped
+/// (0x0063874A) and the rows after it still read: a table without the column gives no tags here.
+///
+/// Left: a cell of the column that is no string. The exe reads it as whatever `ReadWStringById` (0x004EC010) answers and
+/// seats it; here the row is skipped. partypicker.gda's third column is its Tag, a string in every row, and no shipped
+/// module names another table (dev/ledger_notes.csv, 0x00767830).
 fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
     let Some(worksheet) = crate::scripting::install_data::worksheet_named(install, table) else {
         return Vec::new();
@@ -149,8 +154,9 @@ fn picker_order(install: &daolib_sys::Index, table: &str) -> Vec<String> {
         .collect()
 }
 
-/// The picker table's column of tags, by index (`PUSH 0x2` at 0x00638739, the string getter's column): the table's third
-/// column, the ID column counted (`Index::worksheet_columns` lists it first).
+/// The picker table's column of tags, by index (`PUSH 0x2` at 0x00638739, the string getter's column): the row's third
+/// field (the getter reads field 0x2715 + the index, 0x004EC2EE), the ID column counted (`Index::worksheet_columns` lists
+/// it first).
 const PICKER_TAG_COLUMN: usize = 2;
 
 /// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
