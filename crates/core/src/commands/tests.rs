@@ -4065,6 +4065,168 @@ fn getposition_0x00655400_pops_one_object_or_fails() {
     }
 }
 
+/// GetLocalCommand(o, name) run by `by`: the value it pushes.
+fn get_local_command(w: &mut World, by: u32, o: u32, name: &str) -> Value {
+    let mut stack = call(
+        w,
+        by,
+        crate::vm::commands::GET_LOCAL_COMMAND,
+        &[O(o), Value::String(name.into())],
+    );
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    stack.remove(0)
+}
+
+/// The type of the command `v` names, as GetCommandType reads it: 0 for the null command.
+fn command_type(w: &mut World, by: u32, v: Value) -> Value {
+    call(w, by, crate::vm::commands::GET_COMMAND_TYPE, &[v]).remove(0)
+}
+
+fn stored_wait() -> CommandData {
+    CommandData {
+        kind: WAIT,
+        ints: vec![4, 5],
+        floats: vec![1.5],
+        objects: vec![77],
+        ..CommandData::default()
+    }
+}
+
+/// GetLocalCommand (`ScriptCommand::GETLOCALCOMMAND` 0x00657500): a command stored under the name on a `CCObject` (its
+/// table +0x2E0) comes back as stored (ForScript_GetLocalCommand 0x00703170, Command_copy).
+#[test]
+fn getlocalcommand_0x00657500_gives_back_the_stored_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("next".into(), stored_wait());
+    let v = get_local_command(&mut w, c, c, "next");
+    let got = command(&w, &v);
+    let want = stored_wait();
+    assert_eq!(
+        (got.kind, got.ints, got.floats, got.objects),
+        (want.kind, want.ints, want.floats, want.objects)
+    );
+}
+
+/// GetLocalCommand (0x00657500): an area (type 4, +0x260) and the module (type 3, +0x394) have tables of their own.
+#[test]
+fn getlocalcommand_0x00657500_reads_an_areas_and_the_modules_table() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    w.get_mut(area)
+        .unwrap()
+        .locals
+        .commands
+        .insert("a".into(), stored_wait());
+    let mut attack = stored_wait();
+    attack.kind = ATTACK;
+    w.get_mut(module).unwrap().locals.commands.insert("m".into(), attack);
+    let v = get_local_command(&mut w, c, area, "a");
+    assert_eq!(command_type(&mut w, c, v), I(WAIT));
+    let v = get_local_command(&mut w, c, module, "m");
+    assert_eq!(command_type(&mut w, c, v), I(ATTACK));
+    // Each its own: the area's name is not the module's.
+    let v = get_local_command(&mut w, c, module, "a");
+    assert_eq!(command_type(&mut w, c, v), I(0));
+}
+
+/// GetLocalCommand (0x00657500): the command pushed is a copy (Command_copy, 0x007031C2), so a SetCommandFloat on it leaves
+/// the stored one as it was.
+#[test]
+fn getlocalcommand_0x00657500_pushes_a_copy() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("next".into(), stored_wait());
+    let v = get_local_command(&mut w, c, c, "next");
+    let changed = call(&mut w, c, SET_COMMAND_FLOAT, &[v, F(9.0), I(0)]).remove(0);
+    assert_eq!(command(&w, &changed).floats, [9.0]);
+    assert_eq!(w.get(c).unwrap().locals.commands["next"].floats, [1.5]);
+    let again = get_local_command(&mut w, c, c, "next");
+    assert_eq!(command(&w, &again).floats, [1.5]);
+}
+
+/// GetLocalCommand (0x00657500): a name never set, an id not found, and an object with no table (the party, a world map:
+/// the slot +0x18 cast fails, 0x006575E1) push the null command (0 at 0x00657626), type 0.
+#[test]
+fn getlocalcommand_0x00657500_gives_the_null_command_where_nothing_is_found() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let map = w.add(ObjectType::Map, "map", "map", area, Vec3::ZERO);
+    let party = w.party();
+    for o in [map, party] {
+        if let Some(o) = w.get_mut(o) {
+            o.locals.commands.insert("next".into(), stored_wait());
+        }
+    }
+    w.get_mut(c)
+        .unwrap()
+        .locals
+        .commands
+        .insert("next".into(), stored_wait());
+    for (o, name) in [
+        (c, "never"),
+        (9999, "next"),
+        (OBJECT_INVALID, "next"),
+        (map, "next"),
+        (party, "next"),
+    ] {
+        let v = get_local_command(&mut w, c, o, name);
+        assert_eq!(command_type(&mut w, c, v), I(0), "{o} {name}");
+    }
+}
+
+/// GetLocalCommand (0x00657500): only command variables (FindVariable type 9, 0x00703196): an int, float or string under the
+/// same name is no command.
+#[test]
+fn getlocalcommand_0x00657500_reads_command_variables_alone() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let o = w.get_mut(c).unwrap();
+    o.locals.ints.insert("x".into(), 3);
+    o.locals.floats.insert("x".into(), 2.0);
+    o.locals.strings.insert("x".into(), "s".into());
+    let v = get_local_command(&mut w, c, c, "x");
+    assert_eq!(command_type(&mut w, c, v), I(0));
+}
+
+/// GetLocalCommand (0x00657500): pops the object (0x0065754A) then the string (0x00657575); a cell of another type or an
+/// empty stack fails the command (-0x27F), nothing pushed.
+#[test]
+fn getlocalcommand_0x00657500_a_failed_pop_fails_the_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    // Cells as pushed, the last on top.
+    for cells in [
+        vec![O(c), Value::String("x".into())],
+        vec![I(1), O(c)],
+        vec![Value::Resource("x".into()), O(c)],
+        vec![],
+    ] {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: crate::vm::commands::GET_LOCAL_COMMAND,
+            args: 2,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
+        assert!(machine.stack().is_empty(), "{:?}", machine.stack());
+    }
+}
+
 /// The call GetCurrentScriptResource (308) with no arguments.
 fn get_current_script_resource() -> crate::Op {
     crate::Op::Action {
