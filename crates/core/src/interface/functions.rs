@@ -149,6 +149,11 @@ pub const STRREF_HASH: u32 = 0x4063_41BE;
 /// value is handed to `LocString::LocString` (0x004D1C70) as it was read, 0 and negative ones too, and becomes the death
 /// screen's hint text (slot +0x54 on the GUI's +0xC0, 0x00660EAE). None, and the earlier hint stays, when the install has
 /// no such table (`JZ` at 0x00660E6A) or the getter finds no such row or cell (`JZ` at 0x00660E86).
+///
+/// Left: the death GUI's lookup (scene 0x13 by the GUI manager's slot +0x60, `JZ` at 0x00660E54), a scene the client
+/// always holds; the hint is `Interface::death_hint` here, the StrRef itself, as the LocString keeps the id
+/// (`SetStringId` 0x004D1C50) for the screen to read its text. The temporary's destructor (0x004C0DB0, 0x00660EBC)
+/// frees memory alone.
 pub fn set_death_hint(data: &dyn crate::world::game::Data, table: i32, hint: i32) -> Option<u32> {
     data.m2da_int_hashed(table, STRREF_HASH as i32, hint)
         .map(|strref| strref as u32)
