@@ -327,13 +327,19 @@ impl Functions<'_> {
                 } else {
                     None
                 };
-                let c = self.world.get(object).and_then(|o| match index {
+                let c = match index {
                     // `CCObject::GetCurrentCommand` (0x0073C5F0, at 0x0065BF28): the command under way, the pointer at +0 of
                     // the record at +0x2DC that `CSCommandHandler::Start` writes (0x00742DCD) with the command
                     // `StartNextCommand` (0x0073C7D0) popped off the queue (+0x2CC); null with none begun, whatever is queued.
-                    None => o.current.clone(),
-                    Some(i) => o.commands.get(queue_index(i)).cloned(),
-                });
+                    // The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF1D, `World::object`): an id not found, or the
+                    // module's, an area's or the party's, pushes the null command (ESI cleared at 0x0065BEFD).
+                    // Left: the -0x27E of a push out of memory (0x0065BF46): `Machine::push` cannot fail.
+                    None => self.world.object(object).and_then(|o| o.current.clone()),
+                    Some(i) => self
+                        .world
+                        .get(object)
+                        .and_then(|o| o.commands.get(queue_index(i)).cloned()),
+                };
                 let v = self.keep_command(c.unwrap_or_default());
                 m.push(v);
             }

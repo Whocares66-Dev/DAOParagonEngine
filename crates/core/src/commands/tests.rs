@@ -435,6 +435,33 @@ fn get_current_command_0x0073c5f0_is_null_with_none_begun_whatever_is_queued() {
     assert_eq!((got.kind, got.id), (0, 0));
 }
 
+/// GetCurrentCommand (0x0065BEF0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065BF1D), which finds no module,
+/// area or party, so for those, as for an id not there, ESI stays 0 (0x0065BEFD) and the null command (type 0) is pushed,
+/// whatever command their record holds under way.
+#[test]
+fn get_current_command_0x0065bef0_the_module_an_area_or_the_party_give_the_null_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let under_way = CommandData {
+        kind: WAIT,
+        ..CommandData::default()
+    };
+    for id in [area, w.module(), w.party()] {
+        if let Some(o) = w.get_mut(id) {
+            o.current = Some(under_way.clone());
+        }
+    }
+    for id in [area, w.module(), w.party(), 0x0012_3456, OBJECT_INVALID] {
+        let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(id)]).remove(0);
+        assert_eq!(command(&w, &v).kind, 0, "{id}");
+    }
+    // The same command under way on a creature is handed back.
+    w.get_mut(c).unwrap().current = Some(under_way);
+    let v = call(&mut w, c, GET_CURRENT_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, WAIT);
+}
+
 #[test]
 fn removed_by_its_number_the_current_cleared_unless_static() {
     let mut w = World::default();
