@@ -690,6 +690,67 @@ mod rules {
         }
     }
 
+    /// An item of base 1, stack 1, with no ability (200000, the shipped items' none), held by no one.
+    fn loose_item(w: &mut World) -> u32 {
+        let id = w.add(ObjectType::Item, "i", "i", crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
+        let t = crate::items::ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ability: -1,
+            ..crate::items::ItemTemplate::default()
+        };
+        let mut data = crate::items::ItemData::of(&t);
+        data.ability = 200_000;
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    }
+
+    /// `OnItemAdded` (0x0074BE00, `SetObjectInteractive(1)` at 0x0074BE26): an item put in a container emptied and killed
+    /// (made not interactive by `SetCurrentHealth` 0x0074E8E0) makes it interactive again.
+    #[test]
+    fn on_item_added_0x0074be00_makes_a_quiet_container_interactive() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let item = loose_item(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.set_placeable_current_health(p, 0);
+        assert_eq!(f.world.get(p).unwrap().state["interactive"], 0);
+        assert!(f.add_item(item, p));
+        assert_eq!(f.world.get(p).unwrap().state["interactive"], 1);
+    }
+
+    /// `OnItemAdded` (0x0074BE00): `ItemPossessor::OnItemAdded` (0x00763390, at 0x0074BE08) runs first: the placeable holds the
+    /// item and INVENTORY_ADDED is raised to it for the item; the placeable is interactive after.
+    #[test]
+    fn on_item_added_0x0074be00_runs_the_possessors_add_first() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let item = loose_item(&mut w);
+        w.get_mut(p).unwrap().state.insert("interactive", 0);
+        let mut f = Functions::new(&mut w);
+        assert!(f.add_item(item, p));
+        assert!(f.world.get(p).unwrap().inventory.contains(&item));
+        let mut added = 0;
+        while let Some((to, q)) = f.world.next_due_to() {
+            if q.event.kind == crate::items::EVENT_INVENTORY_ADDED && to == p && q.event.objects.contains(&item) {
+                added += 1;
+            }
+        }
+        assert_eq!(added, 1);
+        assert!(crate::world::interact::interactive(w.get(p).unwrap()));
+    }
+
+    /// `OnItemAdded` (0x0074BE00): a placeable already interactive stays so (`SetObjectInteractive(1)` writes 1 whatever it held).
+    #[test]
+    fn on_item_added_0x0074be00_keeps_an_interactive_placeable_interactive() {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let item = loose_item(&mut w);
+        let mut f = Functions::new(&mut w);
+        assert!(f.add_item(item, p));
+        assert!(crate::world::interact::interactive(w.get(p).unwrap()));
+    }
+
     /// A container emptied and killed goes quiet, and answers to a use again once something is put in it (0x0074E8E0, 0x0074BE00).
     #[test]
     fn an_empty_dead_container_is_not_interactive_until_it_holds_something() {
