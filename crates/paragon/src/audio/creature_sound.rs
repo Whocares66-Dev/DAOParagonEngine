@@ -315,11 +315,16 @@ pub fn start_event(
 /// `at` when the event is 3-D (VOconversation and VOambient: mode 0x04080010; VOnarration, 0x00180008, is 2-D), with the
 /// event's own volume, category, fade-out and rolloff. The start passes no cutscene scale (0x00A5DCFB: 0), and nothing refuses
 /// a voice for its distance: the line is timed by its clip. None where there is no such event, or the mixer is off.
+///
+/// Before its own instance starts, every instance of the event playing, whoever started it, is stopped with its fade
+/// (`ForScript_StopSound` 0x005BA100 of the event's name, [`Mixer::stop_sound`]: CALL at 0x00A5DADD before the resolve, or
+/// at 0x00A5DB64 after it where the previous voice is kept), so a line sounds once however many speak it.
 pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3, reverb: &str) -> Option<Vec<VoiceId>> {
     if mixer.off {
         return None;
     }
     let event = mixer.bank.event(path)?;
+    mixer.stop_sound(path);
     let mode = event.event().mode;
     let custom_rolloff = mode & MODE_CUSTOM_ROLLOFF != 0;
     let spatial = mode & MODE_3D != 0;
@@ -332,7 +337,10 @@ pub fn start_voice(mixer: &mut Mixer, listener: &Listener, path: &str, at: Vec3,
         spec.pitch = part.pitch;
         spec.category = event.event().category.to_ascii_lowercase();
         spec.reverb_path = path.to_owned();
-        spec.reverb_preset = reverb.to_owned();
+        // `PlayVoice`'s reverb argument (SetReverbPresetName 0x00A5DB7A). A dialogue line passes none (the 0 pushed at
+        // 0x0068E8ED) and its `Speak` carries an empty name, which is the instance's own.
+        let own = std::mem::take(&mut spec.reverb_preset);
+        spec.reverb_preset = paragon_core::audio::play_voice_reverb(Some(reverb), &own).to_owned();
         // The fade-out property is in ms (`LoadEvent` 0x005C3390 raises it to at least 34).
         spec.fade_out = sound_event::fade_out_seconds(event.event().fade_out_ms);
         spec.spatial = spatial.then(|| Spatial {

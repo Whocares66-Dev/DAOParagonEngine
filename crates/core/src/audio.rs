@@ -3107,6 +3107,60 @@ pub fn play_voice_emitter(position: Vec3, voice_at_listener: bool, listener: Vec
     }
 }
 
+/// What `AnimBase::PlayVoice` (0x00A5DA60) does with a model's voice before its new event sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayVoice {
+    /// The model's voice is stopped (`StopVoice(false, false)` 0x00A5D360) and every instance of the new event playing,
+    /// whoever started it, with it (`ForScript_StopSound` 0x005BA100 of the event's name).
+    pub stop_previous: bool,
+    /// The new event becomes the model's voice and is started (or handed to the face).
+    pub start: bool,
+}
+
+/// `AnimBase::PlayVoice` (0x00A5DA60): `keep_previous` the caller's argument, `previous_playing` whether the model's voice
+/// event plays (`IsPlaying(1)` 0x005B6560, asked only where keeping), `resolves` whether the new event resolves
+/// (`SoundEventInstance::Resolve` 0x005BA530). Keeping, a voice that plays refuses the new one with nothing stopped
+/// (0x00A5DAC5); otherwise the old voice and the event's instances are stopped only once the new event resolved (0x00A5DB4B..
+/// 0x00A5DB64). Not keeping, they are stopped before the resolve (0x00A5DACC..0x00A5DADD), whether or not it then resolves.
+pub fn play_voice(keep_previous: bool, previous_playing: bool, resolves: bool) -> PlayVoice {
+    if keep_previous && previous_playing {
+        return PlayVoice {
+            stop_previous: false,
+            start: false,
+        };
+    }
+    PlayVoice {
+        stop_previous: !keep_previous || resolves,
+        start: resolves,
+    }
+}
+
+/// The reverb preset a voice `AnimBase::PlayVoice` (0x00A5DA60) made sends to: the one the caller gave, where it gave one
+/// (non-null, 0x00A5DB75: `SetReverbPresetName` 0x005B69A0 at 0x00A5DB7A, an empty name included), else the instance's own.
+pub fn play_voice_reverb<'a>(given: Option<&'a str>, own: &'a str) -> &'a str {
+    given.unwrap_or(own)
+}
+
+/// Who starts a voice `AnimBase::PlayVoice` (0x00A5DA60) made: its face, or the call itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VoiceStart {
+    /// The face plays and `PlayVoice` answers true without starting the voice (0x00A5DCDA). With `voice` the face was handed
+    /// the voice event and starts it as it begins; without, it was handed none (faceSync clear, 0x00A5DCC0).
+    Face { voice: bool },
+    /// No face plays: the voice is started at once (`Start(0, false)` 0x00A5DCFB), its answer `PlayVoice`'s.
+    Now,
+}
+
+/// `AnimBase::PlayVoice` (0x00A5DA60)'s end: `face_played` whether the model's face player took the line's face (its model,
+/// player, the manager's animation and `AddModelByName`, 0x00A5DC77..0x00A5DCD8), `face_sync` the caller's.
+pub fn play_voice_start(face_played: bool, face_sync: bool) -> VoiceStart {
+    if face_played {
+        VoiceStart::Face { voice: face_sync }
+    } else {
+        VoiceStart::Now
+    }
+}
+
 /// Whether a voice's emitter follows its model as it moves: `AnimBase`'s position setters store the new position plus 1.8
 /// in the emitter only where the voice-at-listener byte (+0x1A8) is clear (0x00A5CD85 in 0x00A5CD50, the same test in
 /// 0x00A5CDF0).
@@ -3117,6 +3171,113 @@ pub fn voice_follows_model(voice_at_listener: bool) -> bool {
 #[cfg(test)]
 mod voice_tests {
     use super::*;
+
+    // 0x00A5DAC5: keeping, a voice that still plays refuses the new line; nothing is stopped, whether or not it resolves.
+    #[test]
+    fn play_voice_0x00a5da60_keeping_a_playing_voice_refuses_the_line() {
+        for resolves in [false, true] {
+            assert_eq!(
+                play_voice(true, true, resolves),
+                PlayVoice {
+                    stop_previous: false,
+                    start: false
+                }
+            );
+        }
+    }
+
+    // 0x00A5DB4B..0x00A5DB6F: keeping, with the old voice silent, a resolved event stops the old voice and the event's
+    // instances, then becomes the voice.
+    #[test]
+    fn play_voice_0x00a5da60_keeping_a_silent_voice_stops_it_once_the_line_resolves() {
+        assert_eq!(
+            play_voice(true, false, true),
+            PlayVoice {
+                stop_previous: true,
+                start: true
+            }
+        );
+    }
+
+    // 0x00A5DB1E: keeping, an event that does not resolve stops nothing and starts nothing.
+    #[test]
+    fn play_voice_0x00a5da60_keeping_an_unresolved_line_stops_nothing() {
+        assert_eq!(
+            play_voice(true, false, false),
+            PlayVoice {
+                stop_previous: false,
+                start: false
+            }
+        );
+    }
+
+    // 0x00A5DACC..0x00A5DADD: not keeping, the stops come before the resolve, so they are made whether it resolves or not,
+    // and whether the old voice plays (IsPlaying is not asked).
+    #[test]
+    fn play_voice_0x00a5da60_not_keeping_stops_before_the_resolve() {
+        for playing in [false, true] {
+            assert_eq!(
+                play_voice(false, playing, false),
+                PlayVoice {
+                    stop_previous: true,
+                    start: false
+                }
+            );
+            assert_eq!(
+                play_voice(false, playing, true),
+                PlayVoice {
+                    stop_previous: true,
+                    start: true
+                }
+            );
+        }
+    }
+
+    // ForScript_StopSound 0x005BA100 of the event's name: another instance of the same event never refuses the line, it is
+    // stopped (every instance whose name is the one asked, case and all), and other events are left.
+    #[test]
+    fn play_voice_0x00a5da60_stops_the_events_other_instances_instead_of_refusing() {
+        assert!(play_voice(false, false, true).start);
+        assert!(play_voice(true, false, true).stop_previous);
+        assert!(stop_sound_matches("bank/VO/1_m", "bank/VO/1_m"));
+        assert!(!stop_sound_matches("bank/VO/2_m", "bank/VO/1_m"));
+        assert!(!stop_sound_matches("Bank/VO/1_m", "bank/VO/1_m"));
+    }
+
+    // 0x00A5DB75/0x00A5DB7A: a reverb preset given (an empty one too) is the new instance's; none leaves its own.
+    #[test]
+    fn play_voice_0x00a5da60_the_reverb_given_is_the_instances() {
+        assert_eq!(play_voice_reverb(Some("cave"), "hall"), "cave");
+        assert_eq!(play_voice_reverb(Some(""), "hall"), "");
+        assert_eq!(play_voice_reverb(None, "hall"), "hall");
+    }
+
+    // 0x00A5DBD7..0x00A5DC20: the emitter is at the listener for a model with the voice-at-listener byte, else at its own
+    // position plus (0, 0, 1.8), the double at 0x00AFEBA0.
+    #[test]
+    fn play_voice_0x00a5da60_places_the_emitter_at_the_listener_or_above_the_model() {
+        let (model, listener) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(7.0, 8.0, 9.0));
+        assert_eq!(play_voice_emitter(model, true, listener), listener);
+        assert_eq!(
+            play_voice_emitter(model, false, listener),
+            Vec3::new(1.0, 2.0, 3.0 + VOICE_EMITTER_HEIGHT)
+        );
+    }
+
+    // 0x00A5DCB2..0x00A5DCDA: a face played answers true without starting the voice; with faceSync it is handed the voice,
+    // without it none.
+    #[test]
+    fn play_voice_0x00a5da60_a_played_face_takes_the_voice_with_face_sync() {
+        assert_eq!(play_voice_start(true, true), VoiceStart::Face { voice: true });
+        assert_eq!(play_voice_start(true, false), VoiceStart::Face { voice: false });
+    }
+
+    // 0x00A5DCF1/0x00A5DCFB: no face played, the voice is started at once, whatever faceSync says.
+    #[test]
+    fn play_voice_0x00a5da60_with_no_face_the_voice_starts_at_once() {
+        assert_eq!(play_voice_start(false, true), VoiceStart::Now);
+        assert_eq!(play_voice_start(false, false), VoiceStart::Now);
+    }
 
     // PlayVO 0x00A5DA60 plays the event `<bank>/VO/<strref>_m` of a clip `<bank>/<strref>_m.wav`.
     #[test]

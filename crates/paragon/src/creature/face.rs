@@ -372,16 +372,21 @@ fn begin(
                 let anim = set.find(line)?;
                 Some((entity, set, anim))
             });
-        let Some((entity, set, anim)) = face else {
-            debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
-            starts.write(StartVoice { slot: s.slot });
-            continue;
+        // faceSync is set in play: `EclipseGame` +0x254, the frame rate only the `capturemovie` option sets, is 0 (0x0068E8D2).
+        let voice = match paragon_core::audio::play_voice_start(face.is_some(), true) {
+            paragon_core::audio::VoiceStart::Face { voice } => voice,
+            paragon_core::audio::VoiceStart::Now => {
+                debug!("face {line}: speaker {speaker} has no face or the line no animation, the voice alone");
+                starts.write(StartVoice { slot: s.slot });
+                continue;
+            }
         };
+        let Some((entity, set, anim)) = face else { continue };
         info!("face {line}: {:.1} s", set.anim_end(anim));
         let face = FacePlay {
             instance: Instance::play(set.anim_start(anim), set.anim_end(anim)),
             end: set.anim_end(anim),
-            voice_pending: true,
+            voice_pending: voice,
             set,
             anim,
             slot: Some(s.slot),
