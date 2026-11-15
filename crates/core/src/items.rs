@@ -1456,6 +1456,21 @@ mod items_tests {
         assert_eq!((int(&r, "int0"), int(&r, "int1")), (Some(0), Some(1)));
     }
 
+    /// `EquipItemMessage` (0x006BE330) sets bit 0x80 of the global flags around its `Equip` (0x006BE3DB), so the EQUIP event's int 1
+    /// is 1, the player's equip; the flags are put back as they were after it (0x006BE43A), a bit already set kept.
+    #[test]
+    fn equip_item_message_0x006be330_equips_as_the_player_and_restores_the_flags() {
+        let mut r = Rig::new();
+        let c = recording(&mut r);
+        r.w.inventory_flags = super::NO_MERGE;
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| super::equip_item_gui(f, c, sword, 0)).done);
+        let int = |r: &Rig, name: &str| r.w.get(c).unwrap().locals.ints.get(name).copied();
+        assert_eq!(int(&r, "kind"), Some(EVENT_EQUIP));
+        assert_eq!(int(&r, "int1"), Some(1), "the player's equip");
+        assert_eq!(r.w.inventory_flags, super::NO_MERGE);
+    }
+
     /// 0x006C18B1: a creature with event 11 switched off (`IsEventEnabled`) hears no EQUIP; 0x006C18C5: made ammunition
     /// (item +0x5D0) raises none.
     #[test]

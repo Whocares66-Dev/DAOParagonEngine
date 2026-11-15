@@ -5682,6 +5682,100 @@ fn worn_shield() -> (Tables, World, u32, u32) {
     (data, w, c, shield)
 }
 
+/// `EquipItemMessage` (0x006BE330) equips through `CCCreature::Equip(item, slot, -1)` (0x006BE3F0): the slot the message
+/// gives, in the active weapon set, set 1 here, not set 0's storage.
+#[test]
+fn equip_item_message_0x006be330_equips_in_the_slot_given_in_the_active_set() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "type".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 2);
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, 200);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, 1);
+    assert!(equip_item_gui(&mut f, c, shield, SLOT_OFFHAND).done);
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), Some(&shield));
+    assert!(
+        f.world.get(c).unwrap().weapon_sets.values().all(|&i| i != shield),
+        "not a stowed set's"
+    );
+}
+
+/// The click's `sound_gui` row (0x006BE378-0x006BE3CF) by the base item's `Type` (item +0x6E0) and its `SoundVariation`
+/// (`CCItem::GetSoundVariation` 0x00753170), through the jump table at 0x006BE45C (Types 1 to 8) and its default 0xE.
+#[test]
+fn equip_item_message_0x006be330_clicks_the_row_of_the_items_type_and_variation() {
+    let cases = [
+        // (Type, SoundVariation, row)
+        (2, 0, 0x13),
+        (2, 1, 0x15),
+        (3, 0, 0x17),
+        (3, 1, 0x17),
+        (4, 0, 0x19),
+        (4, 1, 0x17),
+        (5, 0, 0x15),
+        (6, 0, 0x1B),
+        (8, 0, 0x4E),
+        (1, 0, 0xE),
+        (7, 0, 0xE),
+        (9, 0, 0xE),
+        (0, 1, 0xE),
+    ];
+    for (kind, variation, row) in cases {
+        assert_eq!(
+            equip_sound_row(kind, variation),
+            row,
+            "type {kind} variation {variation}"
+        );
+        let mut data = Tables::new();
+        data.ints.insert((BITM_BASE, "type".into(), 300), kind);
+        data.ints.insert((BITM_BASE, "soundvariation".into(), 300), variation);
+        // The chest slot, which no step of the equip's ammunition or melee rules touches.
+        data.ints
+            .insert((BITM_BASE, "equippableslots".into(), 300), 1 << SLOT_CHEST);
+        let (mut w, c) = rigged(&data);
+        let item = made(&mut w, 300);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let on = equip_item_gui(&mut f, c, item, SLOT_CHEST);
+        assert!(on.done, "type {kind} variation {variation}");
+        assert_eq!(on.sound_row, Some(row), "type {kind} variation {variation}");
+    }
+}
+
+/// 0x006BE405: an equip that is refused plays no click; the item is not worn.
+#[test]
+fn equip_item_message_0x006be330_refused_plays_nothing() {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "type".into(), 200), 3);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 2);
+    let (mut w, c) = rigged(&data);
+    let shield = made(&mut w, 200);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    let refused = equip_item_gui(&mut f, c, shield, SLOT_MAIN);
+    assert!(!refused.done);
+    assert_eq!(refused.sound_row, None);
+    assert!(f.world.get(c).unwrap().equipped.values().all(|&i| i != shield));
+}
+
+/// `GetItemById` (0x005D5870) finds items alone: an id with no object, or the creature's own (an object, not an item), ends
+/// the handler (0x006BE370) with nothing equipped and no click.
+#[test]
+fn equip_item_message_0x006be330_for_no_item_does_nothing() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert_eq!(
+        equip_item_gui(&mut f, c, 0x7FFF_0000, SLOT_MAIN),
+        GuiItemMove::default()
+    );
+    assert_eq!(equip_item_gui(&mut f, c, c, SLOT_MAIN), GuiItemMove::default());
+    assert!(f.world.get(c).unwrap().equipped.is_empty());
+}
+
 /// Fills a creature's backpack to its limit, so an unequip has nowhere to put the item.
 fn fill_backpack(w: &mut World, c: u32) {
     let full = w.backpack_entries(c) as i32;
