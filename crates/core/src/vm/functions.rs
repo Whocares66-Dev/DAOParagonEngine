@@ -8906,4 +8906,64 @@ mod script_command_tests {
             assert_eq!(call(&mut w, me, GET_EVENT_INTEGER, &[again, I(0)]), [I(11)]);
         }
     }
+
+    /// `ScriptCommand::GETEVENTCREATOR` (0x006582A0, command `GET_EVENT_CREATOR`): the event's +0x24 as stored, -1 for the
+    /// null event.
+    mod get_event_creator_0x006582a0 {
+        use super::*;
+        use crate::script_commands::SET_EVENT_CREATOR;
+        use crate::test_support::call;
+
+        /// The creator field (+0x24, 0x006582D5): Event() made by the hero answers the hero.
+        #[test]
+        fn get_event_creator_answers_the_creator_field() {
+            let mut w = World::default();
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+            let maker = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let e = call(&mut w, maker, EVENT_COMMAND, &[I(1)])[0].clone();
+            assert_eq!(call(&mut w, maker, GET_EVENT_CREATOR, &[e]), [O(maker)]);
+        }
+
+        /// The id is pushed as stored, never looked up (StackPushObject at 0x006582DF): one that is no object, set by
+        /// SetEventCreator, comes back as it is.
+        #[test]
+        fn get_event_creator_answers_the_id_as_stored() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let e = call(&mut w, hero, EVENT_COMMAND, &[I(1)])[0].clone();
+            let e = call(&mut w, hero, SET_EVENT_CREATOR, &[e, O(0x12345)])[0].clone();
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[e]), [O(0x12345)]);
+        }
+
+        /// The null event answers -1 (`OR ESI,0xffffffff` at 0x006582B7, kept by the `JZ` at 0x006582D3).
+        #[test]
+        fn get_event_creator_of_the_null_event_is_invalid() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let null = Value::Engine(Engine { kind: EVENT, id: 0 });
+            assert_eq!(call(&mut w, hero, GET_EVENT_CREATOR, &[null]), [O(OBJECT_INVALID)]);
+        }
+
+        /// A value that is not an event fails the pop, -639 (0x006582C3): the script fails, no answer pushed.
+        #[test]
+        fn get_event_creator_fails_on_a_non_event() {
+            let mut w = World::default();
+            let hero = w.hero();
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(O(hero)),
+                    Op::Action {
+                        command: GET_EVENT_CREATOR,
+                        args: 1,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = hero;
+            assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+            assert!(machine.stack().len() <= 1, "no answer pushed over the argument");
+        }
+    }
 }
