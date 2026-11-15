@@ -45,19 +45,35 @@ pub fn bound_object(world: &World, tag: &str, replacements: &[(String, u32)], ta
                 None => break nearest_by_tag(world, tag, replacements),
             }
         }
-    } else if tag == crate::conversation::PLAYER_TAG {
-        // An exact compare (`operator==` against the string at 0xB24698, 0x007F2DDF): "Player" is an ordinary tag.
-        Some(crate::leader(world))
     } else {
-        match party_member_among(world, tag, replacements, 0) {
-            Some(member) => member,
-            None => nearest_by_tag(world, tag, replacements),
-        }
+        // Any other tag: `ResolveTag` with no index (`PUSH 0` at 0x007E374E).
+        resolve_tag(world, tag, replacements, 0)
     };
     // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
     let found = found.filter(|id| !taken.bound.contains(id) && world.get(*id).is_some());
     taken.bound.extend(found);
     found
+}
+
+/// `CutscenePlayer::ResolveTag` (0x007CD0A0): an actor's mapping tag through the conversation's resolver
+/// (`Conversation::ResolveObjectTag` 0x007F2D80) given the cut player's owner (+0x244), inactive objects passed over (0) and
+/// `index` (the cut's `HENCHMAN` counter, 0 for any other tag). The owner is the conversation's owner for a line's cut
+/// (`MakeLineCutscene` 0x007F0B07) and -1 for any other (the constructors 0x007E26E0 and 0x007E2A70); here it is the cut's
+/// `OWNER` replacement, none for a cut without one. The compares are exact (`operator==` against the strings at 0xB246A8 and
+/// 0xB24698): `OWNER` answers the owner itself, so none (-1) for a cut with no owner, not an object tagged `OWNER`;
+/// `PLAYER` the party's leader ("Player" is an ordinary tag); the `HENCH` forms [`party_member_among`]; anything else
+/// [`nearest_by_tag`].
+pub fn resolve_tag(world: &World, tag: &str, replacements: &[(String, u32)], index: usize) -> Option<u32> {
+    if tag == "OWNER" {
+        return replacements.iter().find(|(t, _)| t == "OWNER").map(|(_, o)| *o);
+    }
+    if tag == crate::conversation::PLAYER_TAG {
+        return Some(crate::leader(world));
+    }
+    match party_member_among(world, tag, replacements, index) {
+        Some(member) => member,
+        None => nearest_by_tag(world, tag, replacements),
+    }
 }
 
 /// The active object of a tag nearest the conversation's owner (the cut's `OWNER` replacement), else the party's leader, in
@@ -495,6 +511,107 @@ mod tests {
             "the party's first is the hero"
         );
         assert_eq!(party_member_among(&world, "HENCHMAN -1", &[], 0), Some(None));
+    }
+
+    /// A world for `CutscenePlayer::ResolveTag` (0x007CD0A0): the hero in an area at the origin, two followers after it in the
+    /// party (`first`, `second`). Answers (world, area, first, second).
+    fn resolve_world() -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        if let Some(h) = world.get_mut(hero) {
+            h.area = area;
+            h.position = Vec3::ZERO;
+        }
+        let mut follower = |tag: &str| {
+            let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(50.0, 0.0, 0.0));
+            crate::set_follower_state(&mut world, o, 1);
+            o
+        };
+        let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
+        (world, area, first, second)
+    }
+
+    /// ResolveTag 0x007CD0A0 hands the resolver the player's owner (+0x244), and its exact `OWNER` compare (0x007F2DC6) answers
+    /// that owner itself: a cut with no owner (-1 from the constructors) binds nothing, not an object tagged `OWNER`.
+    #[test]
+    fn resolve_tag_owner_is_the_cuts_owner_and_none_without_one() {
+        let (mut world, area, first, _) = resolve_world();
+        let decoy = world.add(ObjectType::Creature, "OWNER", "decoy", area, Vec3::new(1.0, 0.0, 0.0));
+        let owner = [("OWNER".to_owned(), first)];
+        assert_eq!(resolve_tag(&world, "OWNER", &owner, 0), Some(first));
+        assert_eq!(resolve_tag(&world, "OWNER", &[], 0), None);
+        // The nearness branch would have found the decoy: the OWNER compare comes first.
+        assert_eq!(nearest_by_tag(&world, "OWNER", &[]), Some(decoy));
+        assert_eq!(bound_object(&world, "OWNER", &[], &mut Henchmen::default()), None);
+    }
+
+    /// 0x007F2DDF: `PLAYER` exactly is the party's leader; "Player" is an ordinary tag, found by nearness.
+    #[test]
+    fn resolve_tag_player_is_the_leader_only_in_capitals() {
+        let (mut world, area, _, _) = resolve_world();
+        assert_eq!(
+            resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
+            Some(crate::leader(&world))
+        );
+        assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
+        let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
+        assert_eq!(
+            resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
+            Some(crate::leader(&world))
+        );
+    }
+
+    /// 0x007CD0B4 pushes the caller's index as the resolver's; a non-zero one names the member at it and the tag's digits are
+    /// not read (0x007F2F15 `TEST EDI, EDI; JNZ`). Past the party's end, none.
+    #[test]
+    fn resolve_tag_index_overrides_the_tags_digits() {
+        let (world, _, first, second) = resolve_world();
+        let owner = [("OWNER".to_owned(), 999)];
+        assert_eq!(resolve_tag(&world, "HENCHMAN_1", &owner, 2), Some(second));
+        assert_eq!(resolve_tag(&world, "HENCHMAN_2", &owner, 1), Some(first));
+        assert_eq!(resolve_tag(&world, "HENCHMAN_1", &owner, 3), None);
+    }
+
+    /// With index 0 (an ordinary actor, `PUSH 0` at 0x007E374E) the number is read from the tag's tenth unit on, and
+    /// `HENCH:<tag>` names the first member after the leader with that tag.
+    #[test]
+    fn resolve_tag_reads_the_tags_own_number_or_member_tag_with_no_index() {
+        let (world, _, first, second) = resolve_world();
+        let owner = [("OWNER".to_owned(), 999)];
+        assert_eq!(resolve_tag(&world, "HENCHMAN_1", &owner, 0), Some(first));
+        assert_eq!(resolve_tag(&world, "HENCHMAN_2", &owner, 0), Some(second));
+        assert_eq!(resolve_tag(&world, "HENCH:gen00fl_wynne", &owner, 0), Some(second));
+        assert_eq!(resolve_tag(&world, "HENCH:nobody_here", &owner, 0), None);
+    }
+
+    /// 0x007F2F66: a member at the index who is the owner the player passed (+0x244) answers none, by the tag's digits or by
+    /// the index.
+    #[test]
+    fn resolve_tag_answers_none_for_the_owner_as_a_henchman() {
+        let (world, _, first, second) = resolve_world();
+        let owned = [("OWNER".to_owned(), first)];
+        assert_eq!(resolve_tag(&world, "HENCHMAN_1", &owned, 0), None);
+        assert_eq!(resolve_tag(&world, "HENCHMAN_9", &owned, 1), None);
+        assert_eq!(resolve_tag(&world, "HENCHMAN_9", &owned, 2), Some(second));
+    }
+
+    /// Any other tag: the nearest active object of it to the owner (`PUSH 0` at 0x007CD0B5, includeInactive), or to the
+    /// leader where the owner is no creature.
+    #[test]
+    fn resolve_tag_finds_the_nearest_active_object_to_the_owner_or_the_leader() {
+        let (mut world, area, _, _) = resolve_world();
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::new(10.0, 0.0, 0.0));
+        let by_owner = world.add(ObjectType::Creature, "guard", "g1", area, Vec3::new(11.0, 0.0, 0.0));
+        let by_hero = world.add(ObjectType::Creature, "guard", "g2", area, Vec3::new(1.0, 0.0, 0.0));
+        let owned = [("OWNER".to_owned(), owner)];
+        assert_eq!(resolve_tag(&world, "guard", &owned, 0), Some(by_owner));
+        // No owner: measured from the leader, at the origin.
+        assert_eq!(resolve_tag(&world, "guard", &[], 0), Some(by_hero));
+        // The nearest one inactive is passed over.
+        world.get_mut(by_owner).unwrap().active = false;
+        assert_eq!(resolve_tag(&world, "guard", &owned, 0), Some(by_hero));
     }
 
     fn action(kind: ActionKind, start: f32, stop: f32) -> step::Action {
