@@ -1006,6 +1006,107 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::EFFECTIMPACT` (0x00662A00): EffectImpact (fDamage, oWeapon, nImpactVfx, nAbility, nDamageType).
+    mod effect_impact {
+        use super::super::super::{EffectData, TYPE_IMPACT};
+        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::EFFECT_IMPACT;
+        use crate::test_support::{call, world};
+        use crate::world::EngineData;
+        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+
+        fn made_with(w: &mut World, caller: u32, weapon: u32) -> EffectData {
+            let stack = call(w, caller, EFFECT_IMPACT, &[F(7.5), O(weapon), I(8), I(9), I(2)]);
+            assert_eq!(stack.len(), 1);
+            let Value::Engine(e) = &stack[0] else {
+                panic!("{stack:?}")
+            };
+            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+                panic!("no effect")
+            };
+            e.clone()
+        }
+
+        fn made(w: &mut World, caller: u32) -> EffectData {
+            made_with(w, caller, OBJECT_INVALID)
+        }
+
+        /// CGameEffect(0x400) at 0x00662AC5: an impact effect, a new id each call.
+        #[test]
+        fn effectimpact_0x00662a00_pushes_a_new_impact_effect() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let a = made(&mut w, hero);
+            let b = made(&mut w, hero);
+            assert_eq!((a.kind, b.kind), (TYPE_IMPACT, TYPE_IMPACT));
+            assert_ne!(a.id, 0);
+            assert_ne!(a.id, b.id);
+        }
+
+        /// SetFloat(0) at 0x00662AE4: the damage in float 0 alone.
+        #[test]
+        fn effectimpact_0x00662a00_keeps_the_damage_in_float_0() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            assert_eq!(made(&mut w, hero).floats, [7.5]);
+        }
+
+        /// SetObject(0) at 0x00662AF2: the weapon in object 0 as given, an object that exists or not.
+        #[test]
+        fn effectimpact_0x00662a00_keeps_the_weapon_unchecked_in_object_0() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let weapon = w.add(ObjectType::Item, "w", "w", area, Vec3::ZERO);
+            assert_eq!(made_with(&mut w, hero, weapon).objects, [weapon]);
+            assert_eq!(made_with(&mut w, hero, 9999).objects, [9999]);
+            assert_eq!(made_with(&mut w, hero, OBJECT_INVALID).objects, [OBJECT_INVALID]);
+        }
+
+        /// SetInteger(0), (1), (2) at 0x00662B00, 0x00662B0E, 0x00662B1C: the ints in the order popped.
+        #[test]
+        fn effectimpact_0x00662a00_keeps_the_ints_in_pop_order() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = made(&mut w, hero);
+            assert_eq!(e.ints, [8, 9, 2]);
+            assert!(e.strings.is_empty());
+        }
+
+        /// GetGameObject (0x00662B35) found: SetCreatorFromObjectId (0x00662B4E) stores the caller's id.
+        #[test]
+        fn effectimpact_0x00662a00_the_creator_is_a_found_caller() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            for caller in [hero, other, area] {
+                assert_eq!(made(&mut w, caller).creator, caller);
+            }
+        }
+
+        /// SetCreatorFromObjectId (0x0079F43E): an area of effect calling stands for its own creator (+0x4AC).
+        #[test]
+        fn effectimpact_0x00662a00_an_area_of_effect_gives_its_own_creator() {
+            let (mut w, area) = world();
+            let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+                creator: owner,
+                ..crate::AoeData::default()
+            });
+            assert_eq!(made(&mut w, aoe).creator, owner);
+        }
+
+        /// `JNZ` at 0x00662B40: no object, so the constructor's -1.
+        #[test]
+        fn effectimpact_0x00662a00_no_object_leaves_the_creator_invalid() {
+            let (mut w, _) = world();
+            for caller in [9999, OBJECT_INVALID] {
+                assert_eq!(made(&mut w, caller).creator, OBJECT_INVALID);
+            }
+        }
+    }
+
     /// `ScriptCommand::EFFECTAREAOFEFFECT` (0x00662610): EffectAreaOfEffect (nId, rScript, nVfx).
     mod effect_area_of_effect {
         use super::super::super::{EffectData, TYPE_AOE};
