@@ -2454,6 +2454,60 @@ mod tests {
         assert_eq!(icon, "ico_spec");
     }
 
+    /// ShowAreaUnlockedNotification run once in a world of the mode, its two strings pushed as a script does (the image
+    /// first, the name on top): the alert requests it leaves.
+    fn show_area_unlocked(mode: crate::GameMode, name: &str, image: &str) -> Vec<crate::AlertRequest> {
+        use crate::vm::commands::SHOW_AREA_UNLOCKED_NOTIFICATION;
+        use crate::{Functions, Machine, Op, Script, World};
+        use std::sync::Arc;
+        let mut w = World::default();
+        w.interface.game_mode = mode;
+        let ops = vec![
+            Op::Const(Value::String(image.into())),
+            Op::Const(Value::String(name.into())),
+            Op::Action {
+                command: SHOW_AREA_UNLOCKED_NOTIFICATION,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut w);
+        machine.run(&script, &mut functions).unwrap();
+        w.interface.alert_requests.clone()
+    }
+
+    /// `SHOWAREAUNLOCKEDNOTIFICATION` 0x00663BD0 pops the area name first and the image second, and
+    /// `ForScript_ShowAreaUnlockedNotification` 0x00629360 makes the first CustomText (0x006293C8) and the second
+    /// CustomIcon (0x006293DE), both as given, with no lookup.
+    #[test]
+    fn show_area_unlocked_notification_0x00629360_name_is_the_text_and_image_the_icon() {
+        let got = show_area_unlocked(crate::GameMode::Explore, "Orzammar", "img");
+        assert_eq!(
+            got,
+            [crate::AlertRequest::UberNotification {
+                kind: crate::interface::panels::approval::ALERT_AREA_UNLOCKED,
+                text: "Orzammar".to_owned(),
+                icon: "img".to_owned(),
+            }]
+        );
+    }
+
+    /// 0x00629360 tests no mode: the alert is raised in the loading mode too.
+    #[test]
+    fn show_area_unlocked_notification_0x00629360_has_no_mode_test() {
+        let got = show_area_unlocked(crate::GameMode::Loading, "", "");
+        assert_eq!(
+            got,
+            [crate::AlertRequest::UberNotification {
+                kind: crate::interface::panels::approval::ALERT_AREA_UNLOCKED,
+                text: String::new(),
+                icon: String::new(),
+            }]
+        );
+    }
+
     /// A row the table lacks: both getters fail (`JZ` at 0x00628EE6), both strings stay empty and the alert is still raised.
     #[test]
     fn show_spec_unlocked_notification_0x00628e10_row_missing_leaves_both_empty() {

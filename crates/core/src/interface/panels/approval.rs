@@ -760,6 +760,94 @@ mod tests {
         assert_eq!(alerts.uber_notified, before + 1);
     }
 
+    /// `ForScript_ShowAreaUnlockedNotification` 0x00629360: each call appends one alert at the back of UberAlerts (push_back
+    /// at 0x00629402), behind those there, nothing replaced even for the same area.
+    #[test]
+    fn area_unlocked_notification_0x00629360_appends_one_alert_last() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_SPEC_UNLOCKED, "Templar", "ico_spec");
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        let got: Vec<(i32, &str)> = alerts.uber.iter().map(|a| (a.kind, a.custom_text.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (ALERT_SPEC_UNLOCKED, "Templar"),
+                (ALERT_AREA_UNLOCKED, "Orzammar"),
+                (ALERT_AREA_UNLOCKED, "Orzammar")
+            ]
+        );
+        assert!(alerts.list.is_empty());
+    }
+
+    /// 0x006293B2: the new alert's Type is 10 (`PUSH 0xa` into the +0x58 setter).
+    #[test]
+    fn area_unlocked_notification_0x00629360_is_of_type_10() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        assert_eq!(get(&[], &alerts, &["UberAlerts", "0", "Type"]).as_deref(), Some("10"));
+    }
+
+    /// 0x006293C8: CustomText (+0x100) is the name as given, an empty one too.
+    #[test]
+    fn area_unlocked_notification_0x00629360_text_is_the_name_as_given() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "", "img");
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "0", "CustomText"]).as_deref(),
+            Some("Orzammar")
+        );
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "1", "CustomText"]).as_deref(),
+            Some("")
+        );
+    }
+
+    /// 0x006293DE: CustomIcon (+0x128) is the image as given, an empty one too.
+    #[test]
+    fn area_unlocked_notification_0x00629360_icon_is_the_image_as_given() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "");
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "0", "CustomIcon"]).as_deref(),
+            Some("img")
+        );
+        assert_eq!(
+            get(&[], &alerts, &["UberAlerts", "1", "CustomIcon"]).as_deref(),
+            Some("")
+        );
+    }
+
+    /// The rest of the record is as `Alert::Alert` (0x00627DD0) leaves it: New 1, ObjectID 0xFFFFFFFF, the rest empty or 0.
+    #[test]
+    fn area_unlocked_notification_0x00629360_is_otherwise_a_fresh_record() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        let field = |f: &'static str| get(&[], &alerts, &["UberAlerts", "0", f]);
+        assert_eq!(field("New").as_deref(), Some("1"));
+        assert_eq!(field("ObjectID").as_deref(), Some("4294967295"));
+        assert_eq!(field("IntegerArg").as_deref(), Some("0"));
+        assert_eq!(field("WasUber").as_deref(), Some("0"));
+        assert_eq!(field("QuestCompleted").as_deref(), Some("0"));
+        for f in ["Portrait", "QuestResRef", "QuestName"] {
+            assert_eq!(field(f).as_deref(), Some(""), "{f}");
+        }
+    }
+
+    /// 0x0062940E: UberAlerts is notified once a call, a repeat of the same fields too, so its digest changes each time.
+    #[test]
+    fn area_unlocked_notification_0x00629360_notifies_uber_alerts_each_call() {
+        let mut alerts = Alerts::default();
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        let digest = get(&[], &alerts, &["UberAlerts"]);
+        alerts.uber_notification(ALERT_AREA_UNLOCKED, "Orzammar", "img");
+        assert_eq!(alerts.uber_notified, 2);
+        assert_ne!(get(&[], &alerts, &["UberAlerts"]), digest);
+        assert_eq!(alerts.notified, 0);
+    }
+
     /// `HideUberAlert` 0x00629ECF: a banner of another type (an area, a specialization unlocked) only goes.
     #[test]
     fn other_banners_leave_no_small_alert() {
