@@ -231,6 +231,12 @@ impl Inputs {
         self.down.contains(&input)
     }
 
+    /// A test's input held down, as `read` keeps one whose key is down and the groups let through.
+    #[cfg(test)]
+    pub fn hold(&mut self, input: NumberedInput) {
+        self.down.insert(input);
+    }
+
     /// `Input::AxisPair` (0x00892670): the input's first binding's two keys' values as ints; (0, 0) when the groups on
     /// bar the input (`AllowsInput`), or the binding has no second key or no first. The chord flag is not read.
     pub fn axis_pair(&self, input: NumberedInput) -> (i32, i32) {

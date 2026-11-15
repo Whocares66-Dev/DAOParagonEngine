@@ -300,6 +300,45 @@ fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::input::tables::NumberedInput;
+
+    /// The key's system alone, the world in `mode`, with `ObjectGlowEnabled` (input 0x2C) held or not.
+    fn app(mode: GameMode, held: bool) -> App {
+        let mut world = paragon_core::World::default();
+        world.interface.game_mode = mode;
+        let mut inputs = crate::input::Inputs::default();
+        if held {
+            inputs.hold(NumberedInput::ObjectGlowEnabled);
+        }
+        let mut app = App::new();
+        app.insert_resource(ScriptWorld(world))
+            .insert_resource(inputs)
+            .init_resource::<ObjectGlow>()
+            .add_message::<crate::input::KeyMessage>()
+            .add_systems(Update, highlight_key);
+        app.update();
+        app
+    }
+
+    fn enter(app: &mut App, mode: GameMode) -> bool {
+        app.world_mut().resource_mut::<ScriptWorld>().0.interface.game_mode = mode;
+        app.update();
+        app.world().resource::<ObjectGlow>().key
+    }
+
+    /// `GameModeExplore::Enter` (0x0070E820): `Input::IsDown(0x2C)` true at 0x0070E9DA runs the `EnableObjectGlowMessage`
+    /// handler (0x0070EA03, the key's byte 0x00C3525C set), on the combat mode's enter too; with the key up the JZ at
+    /// 0x0070E9E1 skips it.
+    #[test]
+    fn game_mode_explore_enter_0x0070e820_lights_the_glow_with_its_key_held() {
+        let mut held = app(GameMode::Dialog, true);
+        assert!(!held.world().resource::<ObjectGlow>().key, "not in explore: no glow");
+        assert!(enter(&mut held, GameMode::Explore));
+        assert!(!enter(&mut held, GameMode::Dialog), "the leave puts it out");
+        assert!(enter(&mut held, GameMode::Combat));
+        let mut up = app(GameMode::Dialog, false);
+        assert!(!enter(&mut up, GameMode::Explore));
+    }
 
     /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
     /// held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`, the

@@ -3481,17 +3481,8 @@ impl World {
         self.interface
             .tutorials
             .mode_changed_by(old, mode, self.interface.loading_kind);
-        // `GameModeExplore::Enter` (0x0070E820) has the party's members auto levelled (0x0070E966, `AutoLevelUpParty`); the combat
-        // mode's (+0x5C 1) does not.
-        if mode == GameMode::Explore {
-            let members = crate::interface::explore_targeting::auto_level_up_party(self);
-            self.interface.auto_level_requests.extend(members);
-        }
-        // Its last work, the combat mode's too: with a training under way (the tutorial control's +0x88, 0x0070EA35) the game
-        // is paused (`SetPaused(1, 0)`, 0x0070EA46); the `TrainingTutorialMode` group it pushes then is the host's
-        // (input/contexts.rs, `training_group`).
-        if mode.is_explore_or_combat() && self.interface.training_mode != 0 {
-            self.set_paused(true);
+        if mode.is_explore_or_combat() {
+            self.game_mode_explore_enter(mode);
         }
         if self.module == OBJECT_INVALID {
             return;
@@ -3507,6 +3498,34 @@ impl World {
             event,
             script: None,
         });
+    }
+
+    /// The world's share of `GameModeExplore::Enter` (0x0070E820), which `GameModeCombat::Enter` (0x0076E5B0) runs first, once
+    /// the switch has made `mode` (explore or combat) the current one: the party's members are auto levelled
+    /// (`AutoLevelUpParty`, 0x0070E966) in explore only (the combat mode's +0x5C is 1, 0x0070E95E), and last, with a training
+    /// under way (the tutorial control's +0x88, 0x0070EA35), the game is paused (`SetPaused(1, 0)`, 0x0070EA46).
+    ///
+    /// The rest of the enter is elsewhere: `GameMode::Enter` (0x0070E849) and `SetEnabled(1)` (0x0070E89C) are the switch's
+    /// (`Self::switch_taken`, `Tutorials::mode_changed_by`); the host's are the input groups (0x0070E8C8, 0x0070E9B4,
+    /// 0x0070EA6D) and the pre-move byte (0x0070E943, `crate::input::contexts`), the pending target (+0xBC, 0x0070E92F), the
+    /// default character (0x0070E959, `Tree::select_default_character`), the glow of a key held (0x0070EA03) and the
+    /// camera's retarget (0x0070E863).
+    ///
+    /// Left: the stores to +0x90 and +0x94 (0x0070E857), which only the mode's copy constructor (0x0070C5A0) reads; the
+    /// colour fade's timer and flag (+0xC0, +0xC4, 0x0070E8DF), which stay 0 while the fade's value does and nothing raises
+    /// it ([`crate::mode_effects::ColorFade`]); `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host
+    /// works the controlled creature's room out every frame; `ClearCursorLookTarget` (0x0070E93E), which finds nothing
+    /// remembered, the leave of explore or combat having cleared it (0x00711560) and no other mode setting it; the tests
+    /// for no module and no tutorial control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.
+    fn game_mode_explore_enter(&mut self, mode: GameMode) {
+        if mode == GameMode::Explore {
+            let members = crate::interface::explore_targeting::auto_level_up_party(self);
+            self.interface.auto_level_requests.extend(members);
+        }
+        // The `TrainingTutorialMode` group pushed with the pause (0x0070EA6D) is the host's (`training_group`).
+        if self.interface.training_mode != 0 {
+            self.set_paused(true);
+        }
     }
 
     /// A full-screen screen is opened: the engine's `SetFullScreenGUIMessage` (0x0060B260) asks `SetGameMode(3,0,0)`, and the
