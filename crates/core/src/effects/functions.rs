@@ -5252,4 +5252,137 @@ mod tests {
             assert_eq!(get(&mut w, c, 0, 0), [-1, 2, 3, 4]);
         }
     }
+
+    mod remove_effect {
+        use super::super::super::{
+            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT,
+        };
+        use super::super::null_effect;
+        use crate::Value::{self, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::REMOVE_EFFECT;
+        use crate::test_support::{call, creature, world};
+        use crate::vm::value::Engine;
+        use crate::world::EngineData;
+        use crate::{EffectData, World};
+
+        fn held(id: i32, duration_type: i32) -> EffectData {
+            EffectData {
+                id,
+                kind: 1013,
+                duration_type,
+                ..EffectData::default()
+            }
+        }
+
+        /// A script's handle on a copy of `e`.
+        fn handle(w: &mut World, e: EffectData) -> Value {
+            Value::Engine(Engine {
+                kind: EFFECT,
+                id: w.keep(EngineData::Effect(e)),
+            })
+        }
+
+        fn ids(w: &World, o: u32) -> Vec<i32> {
+            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+        }
+
+        /// The object popped first (0x006745C7), the effect second (0x006745F5); nothing pushed.
+        #[test]
+        fn remove_effect_0x00674590_pops_the_object_then_the_effect() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY), held(2, DURATION_TEMPORARY)];
+            let h = handle(&mut w, held(1, DURATION_TEMPORARY));
+            assert!(call(&mut w, c, REMOVE_EFFECT, &[O(c), h]).is_empty());
+            assert_eq!(ids(&w, c), [2]);
+        }
+
+        /// `JZ` at 0x00674623: the null effect removes nothing.
+        #[test]
+        fn remove_effect_0x00674590_a_null_effect_removes_nothing() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![held(0, DURATION_TEMPORARY), held(1, DURATION_TEMPORARY)];
+            assert!(call(&mut w, c, REMOVE_EFFECT, &[O(c), null_effect()]).is_empty());
+            assert_eq!(ids(&w, c), [0, 1]);
+        }
+
+        /// 0x00674628-0x00674630: a handle whose own duration type is death (6) or innate (5) removes nothing, though the
+        /// effect held under its id is temporary.
+        #[test]
+        fn remove_effect_0x00674590_an_innate_or_death_handle_removes_nothing() {
+            for duration_type in [DURATION_DEATH, DURATION_INNATE] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
+                let h = handle(&mut w, held(1, duration_type));
+                call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
+                assert_eq!(ids(&w, c), [1], "duration type {duration_type}");
+            }
+        }
+
+        /// `IdIs` (0x006517B0 through MakeEffectFilter at 0x00674641): the id alone is compared; the held effect goes though
+        /// its type, ability and duration type differ from the handle's, and an effect of another id stays.
+        #[test]
+        fn remove_effect_0x00674590_matches_by_id_alone() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![
+                EffectData {
+                    kind: 1014,
+                    ability: 9,
+                    ..held(1, DURATION_PERMANENT)
+                },
+                held(2, DURATION_TEMPORARY),
+            ];
+            let h = handle(&mut w, held(1, DURATION_TEMPORARY));
+            call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
+            assert_eq!(ids(&w, c), [2]);
+        }
+
+        /// Flag 0 into RemoveMatchingEffects (PUSH 0 at 0x00674646): a held effect of the id whose own duration type is
+        /// equipped (4), innate (5) or death (6) stays, the handle being temporary.
+        #[test]
+        fn remove_effect_0x00674590_a_protected_held_effect_stays() {
+            for duration_type in [DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                w.get_mut(c).unwrap().effects = vec![held(1, duration_type)];
+                let h = handle(&mut w, held(1, DURATION_TEMPORARY));
+                call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
+                assert_eq!(ids(&w, c), [1], "duration type {duration_type}");
+            }
+        }
+
+        /// EndEffect (0x007A0A90): a valid effect is ended and leaves the list; one already invalid is passed over and stays.
+        #[test]
+        fn remove_effect_0x00674590_ends_a_valid_effect_and_passes_over_an_invalid_one() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let ended = EffectData {
+                invalid: true,
+                ..held(1, DURATION_TEMPORARY)
+            };
+            w.get_mut(c).unwrap().effects = vec![ended, held(2, DURATION_TEMPORARY)];
+            for id in [1, 2] {
+                let h = handle(&mut w, held(id, DURATION_TEMPORARY));
+                call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
+            }
+            assert_eq!(ids(&w, c), [1]);
+        }
+
+        /// Slot +0x3C at 0x00674615: the target's own holder alone; another object's effect of that id stays.
+        #[test]
+        fn remove_effect_0x00674590_only_the_targets_holder() {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let d = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
+            w.get_mut(d).unwrap().effects = vec![held(1, DURATION_TEMPORARY)];
+            let h = handle(&mut w, held(1, DURATION_TEMPORARY));
+            call(&mut w, c, REMOVE_EFFECT, &[O(d), h]);
+            assert_eq!((ids(&w, c), ids(&w, d)), (vec![1], vec![]));
+        }
+    }
 }
