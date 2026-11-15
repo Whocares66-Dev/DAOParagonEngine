@@ -6864,17 +6864,135 @@ fn has_ability_pre_requisites_0x00715e10_wraps_a_negative_creature() {
     assert_eq!(pre_requisites(&mut w, &AbilityRows, "-1 100"), None);
 }
 
-/// `SetAbilityResult` (0x0065E050, command 715): the projectile target is popped only for more than 2 arguments (0x0065E09D); a
-/// call of 2 runs and leaves the stack alone.
+/// A use-ability command under way, as CommandUseAbility files it: int 0 the ability, object 0 the target, object 1 the
+/// item, the location the point (the exe's vector 0).
+fn set_ability_result_use(ability: i32, target: u32, item: Option<u32>, point: Vec3) -> crate::commands::CommandData {
+    crate::commands::CommandData {
+        kind: crate::commands::USE_ABILITY,
+        ints: vec![ability],
+        objects: std::iter::once(target).chain(item).collect(),
+        location: Some(crate::commands::Location {
+            area: OBJECT_INVALID,
+            position: point,
+            facing: 0.0,
+            orientation: None,
+        }),
+        ..Default::default()
+    }
+}
+
+/// `SetAbilityResult` (0x0065E050): a call of 2 arguments pops the object and the result alone (`CMP [EBP+0xc],2 / JLE` at
+/// 0x0065E09D), so what lies under them stays on the stack, nothing is pushed, and the projectile target written is the
+/// 0 stored at 0x0065E0A1.
 #[test]
-fn set_ability_result_0x0065e050_pops_the_projectile_target_only_for_three_arguments() {
-    use crate::script_commands::SET_ABILITY_RESULT;
+fn set_ability_result_0x0065e050_two_arguments_pop_no_projectile_target_and_write_0() {
+    use crate::test_support::{call_counted, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    w.get_mut(c).unwrap().current = Some(set_ability_result_use(10500, OBJECT_INVALID, None, Vec3::ZERO));
+    w.get_mut(c).unwrap().creature.cast.projectile_target = 7;
+    let left = call_counted(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4), I(99)], 2);
+    assert_eq!(left, [I(99)]);
+    let record = w.get(c).unwrap().creature.cast;
+    assert_eq!((record.resistance, record.projectile_target), (4, 0));
+}
+
+/// 0x0065E0B6: with 3 arguments the projectile target is popped after the result and goes to +0x40 (0x0065E165); the
+/// result goes to +8 (0x0065E157). Nothing is pushed.
+#[test]
+fn set_ability_result_0x0065e050_three_arguments_write_result_and_projectile_target() {
     use crate::test_support::{call, creature, world};
     use crate::vm::value::Value::{Int as I, Object as O};
     let (mut w, area) = world();
     let hero = w.hero();
     let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4)]).is_empty());
+    w.get_mut(c).unwrap().current = Some(set_ability_result_use(10500, OBJECT_INVALID, None, Vec3::ZERO));
+    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4), I(2)]).is_empty());
+    let record = w.get(c).unwrap().creature.cast;
+    assert_eq!((record.resistance, record.projectile_target), (4, 2));
+}
+
+/// 0x0065E0F0-0x0065E15E: the record takes the command under way's int 0 as its ability (+0), its object 0 as the target
+/// (+4), its vector 0, the use's point, as +0x10, and its object 1 as the item (+0x3C).
+#[test]
+fn set_ability_result_0x0065e050_copies_the_commands_ability_target_point_and_item() {
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    let t = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let point = Vec3::new(3.0, 4.0, 5.0);
+    w.get_mut(c).unwrap().current = Some(set_ability_result_use(10500, t, Some(item), point));
+    call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(1), I(0)]);
+    let record = w.get(c).unwrap().creature.cast;
+    assert_eq!(
+        (record.ability, record.target, record.point, record.item),
+        (10500, t, point, item)
+    );
+}
+
+/// `CDataArrays::GetObject` (0x00A5A2B0) answers -1 for an index past the list: a command with no object 1 writes
+/// OBJECT_INVALID as the item, over what the record held.
+#[test]
+fn set_ability_result_0x0065e050_no_object_1_writes_no_item() {
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    w.get_mut(c).unwrap().creature.cast.item = 1234;
+    w.get_mut(c).unwrap().current = Some(set_ability_result_use(10500, c, None, Vec3::ZERO));
+    call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(1), I(0)]);
+    assert_eq!(w.get(c).unwrap().creature.cast.item, OBJECT_INVALID);
+}
+
+/// The counter (+0xC) is not among the fields written (0x0065E141-0x0065E165): the hits counted before stay.
+#[test]
+fn set_ability_result_0x0065e050_keeps_the_impact_counter() {
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    w.get_mut(c).unwrap().creature.cast.hits = 5;
+    w.get_mut(c).unwrap().current = Some(set_ability_result_use(10500, c, None, Vec3::ZERO));
+    call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(1), I(0)]);
+    assert_eq!(w.get(c).unwrap().creature.cast.hits, 5);
+}
+
+/// `GetCreatureById` (0x005D58C0, `JNZ` at 0x0065E0D3): an object that is not a creature has nothing written, even with a
+/// command under way, and the script goes on.
+#[test]
+fn set_ability_result_0x0065e050_not_a_creature_writes_nothing() {
+    use crate::test_support::{call, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().current = Some(set_ability_result_use(10500, p, None, Vec3::ONE));
+    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(p), I(4), I(2)]).is_empty());
+    assert_eq!(w.get(p).unwrap().creature.cast, CastRecord::RESET);
+}
+
+/// `GetCurrentCommand` (0x0073C5F0, `JZ` at 0x0065E0EE) reads the command under way, not the queue's front: a creature
+/// with a use only queued has nothing written.
+#[test]
+fn set_ability_result_0x0065e050_a_queued_command_is_not_under_way() {
+    use crate::test_support::{call, creature, world};
+    use crate::vm::value::Value::{Int as I, Object as O};
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+    w.get_mut(c)
+        .unwrap()
+        .commands
+        .push_back(set_ability_result_use(10500, c, None, Vec3::ONE));
+    assert!(call(&mut w, hero, SET_ABILITY_RESULT, &[O(c), I(4), I(2)]).is_empty());
+    assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET);
 }
 
 /// `PlayOverlayAnimation` (0x00659300, command 196): the object must be found (0x00659375) and the force int is passed on
