@@ -2103,6 +2103,29 @@ pub fn for_script_get_follower_approval(world: &World, follower: u32) -> i32 {
         .map_or(0, |(_, r)| r.1) // 0x00634237: no record, 0
 }
 
+/// `ScriptBackend::ForScript_SetFollowerApprovalDescription` (0x00631290): the first record in the party's approval list
+/// (+0x300) whose follower id (+0x58) is `follower` (`CMP` at 0x0063130C) has its description (+0x78) replaced by the
+/// string reference's LocString (0x0063134B..0x00631382), its approval and place kept; with no record nothing is written
+/// and none is made (0x00631319). The list holds a creature's own record and those kept unplaced for an id no creature has
+/// (`approval_unplaced`), one record an id, as [`for_script_get_follower_approval`] finds them. The list's closing call
+/// (slot +0x24 on +0x300, 0x0063138E) keeps no state Paragon has.
+pub fn for_script_set_follower_approval_description(world: &mut World, follower: u32, strref: u32) {
+    if let Some(c) = world.get_mut(follower)
+        && c.state.get("approval_enabled").copied().unwrap_or(0) != 0
+    {
+        c.state.insert("approval_description", strref as i32);
+        return;
+    }
+    if let Some((_, record)) = world
+        .party_state
+        .approval_unplaced
+        .iter_mut()
+        .find(|(_, r)| r.0 as u32 == follower)
+    {
+        record.2 = Some(strref);
+    }
+}
+
 /// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed), as `CCParty::Load` (0x00637D50)
 /// makes them: each record's follower has SetFollowerApprovalEnabled(id, 1) (0x0063835C: a record, approval 0, made
 /// where it has none), then `ModifyFollowerApproval(id, saved)` (0x00638365: the saved approval added to it, held to
@@ -2699,11 +2722,12 @@ impl Functions<'_> {
             }
             // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
             SET_FOLLOWER_APPROVAL_DESCRIPTION => {
-                // Does nothing while approval is disabled (its doc comment).
-                let o = m.pop_object()?;
-                let strref = m.pop_int()?;
-                if self.state(o, "approval_enabled", 0) != 0 {
-                    self.set_state(o, "approval_description", strref);
+                // Only where the client has a party (`GetParty` 0x005D57C0 at 0x006612BA, the JZ at 0x006612C3: `get_party`);
+                // with none, nothing. The int is the LocString's string reference (0x004D1C70 at 0x006612CE).
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066127F
+                let strref = m.pop_int()?; // CALL 0x00A2F3C0 at 0x006612AB
+                if get_party(self.world).is_some() {
+                    for_script_set_follower_approval_description(self.world, o, strref as u32); // CALL 0x00631290 at 0x006612E7
                 }
             }
             // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
@@ -8052,6 +8076,102 @@ mod tests {
         assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(9))]);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_DESCRIPTION, &[O(g), I(11)]);
         assert_eq!(approval_records(&w), [(f as i32, 0, Some(3)), (g as i32, 0, Some(11))]);
+    }
+
+    /// Runs SetFollowerApprovalDescription on a machine holding `stack` (its last cell on top), as the exe's handler is
+    /// entered.
+    fn set_description_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(
+            &mut crate::Functions::new(w),
+            &mut m,
+            SET_FOLLOWER_APPROVAL_DESCRIPTION,
+            2,
+        );
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x0066127F then 0x006612AB: the object is popped first, then the int; the handler pushes nothing.
+    #[test]
+    fn setfollowerapprovaldescription_0x00661250_pops_the_object_then_the_int() {
+        let (mut w, _, f) = approving(0);
+        let (r, stack) = set_description_on(&mut w, &[I(42), O(f)]);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        assert_eq!(approval_records(&w), [(f as i32, 0, Some(42))]);
+    }
+
+    /// 0x00661288: either pop failing is 0xFFFFFD81, an error, and no description is written.
+    #[test]
+    fn setfollowerapprovaldescription_0x00661250_a_failed_pop_is_an_error_and_writes_nothing() {
+        let (mut w, _, f) = approving(0);
+        let (r, _) = set_description_on(&mut w, &[]);
+        assert!(r.is_err());
+        let (r, _) = set_description_on(&mut w, &[O(f)]);
+        assert!(r.is_err());
+        // The int on top where the object is popped first.
+        let (r, _) = set_description_on(&mut w, &[O(f), I(42)]);
+        assert!(r.is_err());
+        assert_eq!(approval_records(&w), [(f as i32, 0, None)]);
+    }
+
+    /// 0x006612BA-0x006612C3: with no party nothing is written; the command answers 0.
+    #[test]
+    fn setfollowerapprovaldescription_0x00661250_writes_nothing_with_no_party() {
+        let (mut w, _, f) = approving(30);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, _) = set_description_on(&mut w, &[I(42), O(f)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(approval_records(&w), [(f as i32, 30, None)]);
+    }
+
+    /// The backend called directly: the record of the id gets the string reference, its approval kept; an id with no
+    /// record makes none.
+    #[test]
+    fn for_script_set_follower_approval_description_0x00631290_writes_only_a_records_description() {
+        let (mut w, _, f) = approving(-15);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        for_script_set_follower_approval_description(&mut w, f, 500);
+        for_script_set_follower_approval_description(&mut w, g, 600);
+        for_script_set_follower_approval_description(&mut w, OBJECT_INVALID, 700);
+        assert_eq!(approval_records(&w), [(f as i32, -15, Some(500))]);
+    }
+
+    /// A record kept for an id no creature has is in the exe's list (+0x300) too: the match at 0x0063130C finds it and its
+    /// description is written, its approval and place kept.
+    #[test]
+    fn set_follower_approval_description_0x00631290_reaches_an_unplaced_record() {
+        let (mut w, hero, f) = approving(10);
+        let none: i32 = 9999;
+        assert!(w.get(none as u32).is_none());
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(none as u32), I(1)]);
+        call(
+            &mut w,
+            hero,
+            SET_FOLLOWER_APPROVAL_DESCRIPTION,
+            &[O(none as u32), I(88)],
+        );
+        assert_eq!(approval_records(&w), [(f as i32, 10, None), (none, 0, Some(88))]);
+    }
+
+    /// A load's unplaced record whose creature then appears keeps the description written to it while unplaced
+    /// (SetFollowerApprovalEnabled 0x00635960 places the same record on the creature).
+    #[test]
+    fn set_follower_approval_description_0x00631290_on_an_unplaced_record_survives_its_placing() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        w.party_state.approval_unplaced.push((0, (f as i32, -20, None)));
+        for_script_set_follower_approval_description(&mut w, f, 31);
+        assert_eq!(approval_records(&w), [(f as i32, -20, Some(31))]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, -20, Some(31))]);
+        assert!(w.party_state.approval_unplaced.is_empty());
     }
 
     /// ModifyFollowerApproval (0x006311A0) adds the amount to the record's approval (`ADD EAX,EDI` at 0x0063122A).
