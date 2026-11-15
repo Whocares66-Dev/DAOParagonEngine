@@ -3285,6 +3285,188 @@ mod tests {
         }
     }
 
+    /// A scene for the release (`ReleasePullIn` 0x006C35A0): the pull-in's own sweep from the pivot finds nothing, and any
+    /// other sweep touches where `solid`; every sweep is recorded.
+    struct Release {
+        solid: bool,
+        swept: std::cell::RefCell<Vec<(Vec3, Vec3, f32, u32)>>,
+    }
+    impl Release {
+        fn new(solid: bool) -> Self {
+            Self {
+                solid,
+                swept: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+        /// The sweeps that did not start at the pivot (the release's).
+        fn releases(&self) -> Vec<(Vec3, Vec3, f32, u32)> {
+            self.swept
+                .borrow()
+                .iter()
+                .copied()
+                .filter(|s| s.0 != RELEASE_PIVOT)
+                .collect()
+        }
+    }
+    impl Sweeps for Release {
+        fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
+            self.swept.borrow_mut().push((from, to, radius, mask));
+            (self.solid && from != RELEASE_PIVOT).then_some(to)
+        }
+        fn ray_clear(&self, _: Vec3, _: Vec3, _: u32) -> bool {
+            true
+        }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
+    }
+
+    const RELEASE_PIVOT: Vec3 = Vec3::ZERO;
+    const RELEASE_RAW: Vec3 = Vec3::new(10.0, 0.0, 0.0);
+    const RELEASE_DT: f32 = 0.1;
+
+    /// A camera with `pull` and `release` and no ease, in the close view (`tactical` false) or the tactical flag's view at
+    /// `zoom`.
+    fn releasing(pull: f32, release: f32, tactical: bool, zoom: f32) -> Camera {
+        Camera {
+            zoom,
+            setting: zoom,
+            tactical_view: tactical,
+            pull,
+            release,
+            easing: None,
+            ..Camera::default()
+        }
+    }
+
+    fn release_step(cam: &mut Camera, scene: Option<&Release>) -> Vec3 {
+        cam.pull_in(scene.map(|s| s as &dyn Sweeps), RELEASE_RAW, RELEASE_PIVOT, RELEASE_DT)
+    }
+
+    fn close_to(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    /// `ReleasePullIn` (0x006C35A0, the byte +0x3C at 0x006C35AC): while a switch's ease runs the explore set-up has
+    /// cleared +0x3C, and neither the pull nor its speed moves.
+    #[test]
+    fn release_pull_in_0x006c35a0_does_nothing_while_the_ease_runs() {
+        let mut cam = pulling(2.0, 5.0, None);
+        let scene = Release::new(false);
+        cam.pull_in(Some(&scene), RELEASE_RAW, RELEASE_PIVOT, RELEASE_DT);
+        assert_eq!((cam.pull, cam.release), (2.0, 5.0));
+        assert!(scene.releases().is_empty());
+    }
+
+    /// `ReleasePullIn` (0x006C35BD, 1e-6 at 0x00B107FC): a pull at or under 1e-6 goes to `ClearPullIn` (0x006C2350), the
+    /// pull and the speed both zeroed.
+    #[test]
+    fn release_pull_in_0x006c35a0_clears_a_pull_at_or_under_the_epsilon() {
+        for pull in [PULL_EPSILON, 1e-7, 0.0] {
+            let mut cam = releasing(pull, 5.0, false, 1.0);
+            release_step(&mut cam, Some(&Release::new(false)));
+            assert_eq!((cam.pull, cam.release), (0.0, 0.0), "pull {pull}");
+        }
+    }
+
+    /// `ReleasePullIn` (0x006C35CE..0x006C360B): the pull goes out by min(speed, 15) dt (0x00C038E0), held at 0.
+    #[test]
+    fn release_pull_in_0x006c35a0_lets_out_by_the_capped_speed_never_below_zero() {
+        let mut slow = releasing(2.0, 5.0, false, 1.0);
+        release_step(&mut slow, Some(&Release::new(false)));
+        assert!(close_to(slow.pull, 2.0 - 5.0 * RELEASE_DT));
+        let mut fast = releasing(2.0, 100.0, false, 1.0);
+        release_step(&mut fast, Some(&Release::new(false)));
+        assert!(close_to(fast.pull, 2.0 - RELEASE_MAX * RELEASE_DT));
+        let mut past = releasing(1.0, 50.0, false, 1.0);
+        release_step(&mut past, Some(&Release::new(false)));
+        assert_eq!(past.pull, 0.0);
+        assert_eq!(RELEASE_MAX, 15.0);
+    }
+
+    /// `ReleasePullIn` (0x006C36CF..0x006C36F3): outside the band, in the close view and at the tactical end, the speed
+    /// grows by 10 (0x00C038D8) a second.
+    #[test]
+    fn release_pull_in_0x006c35a0_speed_grows_by_the_gain_outside_the_band() {
+        let mut close = releasing(2.0, 5.0, false, 1.0);
+        release_step(&mut close, Some(&Release::new(false)));
+        assert!(close_to(close.release, 5.0 + RELEASE_GAIN * RELEASE_DT));
+        let mut tactical = releasing(2.0, 5.0, true, -1.0);
+        release_step(&mut tactical, Some(&Release::new(false)));
+        assert!(close_to(tactical.release, 5.0 + RELEASE_GAIN * RELEASE_DT));
+        assert_eq!(RELEASE_GAIN, 10.0);
+    }
+
+    /// `ReleasePullIn` (mode 2 at 0x006C36C4, 0x00C038DC): in the band the gain is scaled by 30, 300 a second.
+    #[test]
+    fn release_pull_in_0x006c35a0_speed_grows_thirty_times_faster_in_the_band() {
+        let mut band = releasing(2.0, 5.0, true, 0.0);
+        release_step(&mut band, Some(&Release::new(false)));
+        assert!(close_to(band.release, 5.0 + RELEASE_BAND * RELEASE_GAIN * RELEASE_DT));
+        assert_eq!(RELEASE_BAND, 30.0);
+    }
+
+    /// `ReleasePullIn` (0x006C364A..0x006C36AC): in the close view the 0.25 m capsule (0x00AFF3E8) is swept under 0x1024
+    /// from the camera's place (+0x70) to the orbit's place (+0x80) plus the orbit's way toward the pivot
+    /// (`GetOrbitDirection` 0x006C31F0) times the new pull.
+    #[test]
+    fn release_pull_in_0x006c35a0_sweeps_from_the_camera_to_the_let_out_place() {
+        let mut cam = releasing(2.0, 5.0, false, 1.0);
+        let scene = Release::new(false);
+        let camera = release_step(&mut cam, Some(&scene));
+        let toward = Vec3::new(-1.0, 0.0, 0.0);
+        assert_eq!(camera, RELEASE_RAW + toward * 2.0);
+        assert_eq!(cam.placed, Some(camera));
+        let out = 2.0 - 5.0 * RELEASE_DT;
+        let swept = scene.releases();
+        assert_eq!(swept.len(), 1);
+        let (from, to, radius, mask) = swept[0];
+        assert_eq!((from, radius, mask), (camera, PULL_RADIUS, PULL_MASK));
+        assert!((to - (RELEASE_RAW + toward * out)).length() < 1e-5);
+    }
+
+    /// `ReleasePullIn` (0x006C36B1..0x006C36B7): a touch zeroes the speed and keeps the pull.
+    #[test]
+    fn release_pull_in_0x006c35a0_a_touch_holds_the_pull_and_zeroes_the_speed() {
+        let mut cam = releasing(2.0, 5.0, false, 1.0);
+        release_step(&mut cam, Some(&Release::new(true)));
+        assert_eq!((cam.pull, cam.release), (2.0, 0.0));
+    }
+
+    /// `ReleasePullIn` (mode 1 only, 0x006C360D): in the band and the tactical view nothing is swept, and the pull lets
+    /// out even where the scene is solid.
+    #[test]
+    fn release_pull_in_0x006c35a0_sweeps_only_in_the_close_view() {
+        for zoom in [0.0, -1.0] {
+            let mut cam = releasing(2.0, 5.0, true, zoom);
+            let scene = Release::new(true);
+            release_step(&mut cam, Some(&scene));
+            assert!(scene.swept.borrow().is_empty(), "zoom {zoom}");
+            assert!(close_to(cam.pull, 2.0 - 5.0 * RELEASE_DT), "zoom {zoom}");
+        }
+    }
+
+    /// `ReleasePullIn` (the world at 0x006C3646): with none, nothing is swept and the pull lets out.
+    #[test]
+    fn release_pull_in_0x006c35a0_with_no_world_lets_out() {
+        let mut cam = releasing(2.0, 5.0, false, 1.0);
+        release_step(&mut cam, None);
+        assert!(close_to(cam.pull, 2.0 - 5.0 * RELEASE_DT));
+        assert!(close_to(cam.release, 5.0 + RELEASE_GAIN * RELEASE_DT));
+    }
+
+    /// `ReleasePullIn` (0x006C3617..0x006C3635): a let-out of 1e-6 or less (no speed) sweeps nothing; the pull is stored as
+    /// it was worked out and the speed grows.
+    #[test]
+    fn release_pull_in_0x006c35a0_no_change_sweeps_nothing_and_the_speed_grows() {
+        let mut cam = releasing(2.0, 0.0, false, 1.0);
+        let scene = Release::new(true);
+        release_step(&mut cam, Some(&scene));
+        assert!(scene.releases().is_empty());
+        assert_eq!(cam.pull, 2.0);
+        assert!(close_to(cam.release, RELEASE_GAIN * RELEASE_DT));
+    }
+
     /// A close-view camera with `pull` and `release`, a switch's ease running so the release (0x006C35A0) leaves both alone.
     fn pulling(pull: f32, release: f32, placed: Option<Vec3>) -> Camera {
         Camera {
