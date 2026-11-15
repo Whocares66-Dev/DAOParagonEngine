@@ -2610,6 +2610,69 @@ fn the_apply_and_remove_events_carry_no_creator() {
     }
 }
 
+/// `CCObject::RunEventScript`adjustor{112}'` (0x0069A130, the holder's slot 0x28): an effect event raised through an object's
+/// effects holder runs on the object that owns the holder (ADD ECX, -0x70, then `RunEventScript` 0x00698960), on that object's
+/// own script and not on the effect creator's. The event goes on unchanged, its effect 0 the effect.
+#[test]
+fn run_event_script_adjustor_0x0069a130_runs_the_event_on_the_holders_own_script() {
+    let mut world = World::default();
+    let creator = creature(&mut world, "theirs");
+    let holder = creature(&mut world, "mine");
+    // PrintInteger(GetEffectID(GetCurrentEffect()), 0)
+    let mine = Script::assemble(
+        "mine",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Action {
+                command: GET_CURRENT_EFFECT,
+                args: 0,
+            },
+            Op::Action {
+                command: GET_EFFECT_ID,
+                args: 1,
+            },
+            Op::Action {
+                command: PRINT_INTEGER,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    // PrintInteger(-1, 0)
+    let theirs = Script::assemble(
+        "theirs",
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(-1)),
+            Op::Action {
+                command: PRINT_INTEGER,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    let mut scripts = ScriptTable(
+        [
+            ("mine".to_owned(), Arc::new(mine)),
+            ("theirs".to_owned(), Arc::new(theirs)),
+        ]
+        .into_iter()
+        .collect(),
+    );
+    let mut f = Functions::new(&mut world);
+    f.scripts = Some(&mut scripts);
+    let mut e = f.new_effect(TYPE_VISUAL_EFFECT, creator);
+    e.id = 9;
+    for kind in [EVENT_APPLY, EVENT_REMOVE] {
+        f.log.clear();
+        assert!(
+            f.raise_effect_event(kind, holder, &e),
+            "the script left the effect valid"
+        );
+        assert_eq!(f.log, ["9"], "event {kind}");
+    }
+}
+
 /// The death effect's apply stops the effects that are innate AND visual AND valid (0x00A64770 over the matchers of
 /// 0x007A137D-0x007A13D2; callback 0x007A0C50 returns 3): they stay listed and valid, stopped; an invalid one and a
 /// non-innate one are untouched.
