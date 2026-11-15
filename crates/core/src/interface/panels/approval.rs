@@ -574,6 +574,86 @@ mod tests {
         assert_eq!(alerts.list.len(), 1);
     }
 
+    /// `AddJournalAlert` 0x00629CA0 with no type 1 alert: `GetOrCreateByType` appends a new record (push_back at 0x00629BD5)
+    /// after the others, which are left as they were, and `Alert::Alert` leaves `New` set and `ObjectID` 0xFFFFFFFF.
+    #[test]
+    fn journal_alert_0x00629ca0_appends_a_new_quest_record_last() {
+        let mut alerts = Alerts::default();
+        alerts.add_approval_change(7, "Alistair".into(), 2);
+        let approval = alerts.list[0].clone();
+        alerts.journal_alert(GameMode::Explore, "q1", "First", false, false);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0], approval);
+        let a = &alerts.list[1];
+        assert_eq!((a.kind, a.new, a.object), (ALERT_QUEST, true, u32::MAX));
+    }
+
+    /// `AddJournalAlert` 0x00629CA0: the first type 1 alert found (`FindByType` 0x00628500) is the one rewritten. No record
+    /// is added, any later one is left alone, and its `New` stays as the movie left it.
+    #[test]
+    fn journal_alert_0x00629ca0_rewrites_the_first_quest_alert_only() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView {
+            new: false,
+            quest_resref: "old1".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.list.push(AlertView {
+            quest_resref: "old2".into(),
+            ..AlertView::of(ALERT_QUEST)
+        });
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", true, false);
+        assert_eq!(alerts.list.len(), 2);
+        assert_eq!(alerts.list[0].quest_resref, "q");
+        assert!(!alerts.list[0].new);
+        assert_eq!(alerts.list[1].quest_resref, "old2");
+    }
+
+    /// `Alert::SetQuest` 0x00627D50, called at 0x00629CD4: the plot, the text and the completed flag become `QuestResRef`
+    /// (+0xA0), `QuestName` (+0xC8) and `QuestCompleted` (+0xF0), each overwritten by the next call.
+    #[test]
+    fn journal_alert_0x00629ca0_sets_the_quest_members() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q1", "First", true, false);
+        let a = &alerts.list[0];
+        assert_eq!(
+            (a.quest_resref.as_str(), a.quest_name.as_str(), a.quest_completed),
+            ("q1", "First", true)
+        );
+        alerts.journal_alert(GameMode::Explore, "q2", "", false, false);
+        let a = &alerts.list[0];
+        assert_eq!(
+            (a.quest_resref.as_str(), a.quest_name.as_str(), a.quest_completed),
+            ("q2", "", false)
+        );
+    }
+
+    /// `AddJournalAlert` 0x00629CED: the fourth argument is written to `WasUber` (+0x170) on every call. `HideUberAlert`'s
+    /// 1 is cleared again by `SetPlotFlag`'s 0 (0x007600A0).
+    #[test]
+    fn journal_alert_0x00629ca0_writes_was_uber_each_call() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, true);
+        assert!(alerts.list[0].was_uber);
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert!(!alerts.list[0].was_uber);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "WasUber"]).as_deref(), Some("0"));
+    }
+
+    /// `AddJournalAlert` 0x00629CF8: `Alerts` is notified once per call outside the loading mode, whether the record is new
+    /// or rewritten with the same fields, and not at all in the loading mode (0x00629CB1). `UberAlerts` is not notified.
+    #[test]
+    fn journal_alert_0x00629ca0_notifies_alerts_once_per_call() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Loading, "q", "Quest", false, false);
+        assert_eq!(alerts.notified, 0);
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert_eq!(alerts.notified, 1);
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        assert_eq!(alerts.notified, 2);
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
     /// One alert of type 1, rewritten in place (GetOrCreateByType 0x00629B90, SetQuest 0x00627D50): `New` only from the
     /// record's making, the digest changed by each rewrite even when the fields are the same.
     #[test]
