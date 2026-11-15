@@ -16,7 +16,7 @@ pub(crate) const EQUIP_NO: u8 = 0;
 pub(crate) const EQUIP_OK: u8 = 1;
 pub(crate) const EQUIP_UNUSABLE: u8 = 2;
 /// The ability a party member needs to hold a heavy one-hander in the off hand (0xBDC, 0x006AF630).
-const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
+pub(crate) const HEAVY_OFF_HAND_ABILITY: i32 = 3036;
 /// The slots an `Equipment` adds (0x00798C60 loops 0 to 0x14).
 const EQUIPMENT_SLOTS: i32 = 20;
 /// The weapon sets a creature's equipment has (`Equipment::GetSetCount` 0x007977B0 of a creature's two sets): a switch to
@@ -568,7 +568,7 @@ impl Functions<'_> {
     /// the item), or what is in that slot of the live (active) set is irremovable, or the item is two-handed and the off
     /// hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item (`CanUseItem`, 0x006AE8B0, always asked,
     /// 0x006AF6D3), or a heavy one-hander is for the off hand of a member of the party pool without the ability 3036
-    /// (0xBDC); else `EQUIP_OK` (1). Where no tables are at hand (a world driven without any), any slot takes the item.
+    /// (0xBDC) among its talents (`HasAbility(3036, 1)`, 0x006AF733); else `EQUIP_OK` (1). Where no tables are at hand (a world driven without any), any slot takes the item.
     pub(crate) fn can_equip_item_in_slot(&mut self, creature: u32, item: u32, slot: i32) -> u8 {
         if slot == SLOT_INVALID {
             return EQUIP_NO;
@@ -596,14 +596,32 @@ impl Functions<'_> {
         if self.heavy_one_handed(item)
             && slot == SLOT_OFFHAND
             && crate::party::in_pool(self.world, creature)
-            && !self
-                .world
-                .get(creature)
-                .is_some_and(|o| o.abilities.contains(&HEAVY_OFF_HAND_ABILITY))
+            && !self.has_heavy_off_hand_talent(creature)
         {
             return EQUIP_UNUSABLE;
         }
         EQUIP_OK
+    }
+
+    /// `CCCreatureStats::HasAbility(3036, 1)` as `CanEquipItemInSlot` asks it (0x006AF733): the type given (1, pushed at
+    /// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the talents'
+    /// vector is searched (0x007199D0). The ability is in that vector where the creature has it and abi_base's
+    /// `AbilityType` puts it there ([`list_of`](crate::combat::abilities::list_of)).
+    fn has_heavy_off_hand_talent(&self, creature: u32) -> bool {
+        use crate::combat::abilities::{TALENT, list_of};
+        let kind = self.data.and_then(|d| {
+            d.m2da_int(
+                crate::tables::TABLE_ABILITIES,
+                "AbilityType",
+                HEAVY_OFF_HAND_ABILITY,
+                "",
+            )
+        });
+        list_of(kind) == Some(TALENT)
+            && self
+                .world
+                .get(creature)
+                .is_some_and(|o| o.abilities.contains(&HEAVY_OFF_HAND_ABILITY))
     }
 
     /// `Equipment::FindLocationFor` (0x00797EC0): the slot an item chooses for itself, the first of the equipment's

@@ -2403,6 +2403,180 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
     assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_NO);
 }
 
+/// Fixture: a base item for the main hand and the off hand (EquippableSlots 3), heavy.
+const HEAVY_BASE: i32 = 200;
+/// Fixture: a base item for the main hand and the off hand, not heavy.
+const LIGHT_BASE: i32 = 201;
+/// Fixture: a base item for the main hand alone (EquippableSlots 1): two-handed.
+const TWO_HANDED_BASE: i32 = 202;
+
+/// Tables for `CanEquipItemInSlot` (0x006AF630): the three base items above, and ability 3036 as a talent where
+/// `talent_type` names its abi_base `AbilityType`.
+fn slot_tables(talent_type: Option<i32>) -> Tables {
+    let mut data = Tables::new();
+    data.ints.insert((BITM_BASE, "equippableslots".into(), HEAVY_BASE), 3);
+    data.ints.insert((BITM_BASE, "isheavy".into(), HEAVY_BASE), 1);
+    data.ints.insert((BITM_BASE, "equippableslots".into(), LIGHT_BASE), 3);
+    data.ints
+        .insert((BITM_BASE, "equippableslots".into(), TWO_HANDED_BASE), 1);
+    if let Some(kind) = talent_type {
+        data.ints.insert(
+            (
+                crate::tables::TABLE_ABILITIES,
+                "abilitytype".into(),
+                crate::items::equipment::HEAVY_OFF_HAND_ABILITY,
+            ),
+            kind,
+        );
+    }
+    data
+}
+
+/// `CanEquipItemInSlot`'s reason for an item in a slot.
+fn slot_reason(w: &mut World, data: &Tables, c: u32, item: u32, slot: i32) -> u8 {
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    f.can_equip_item_in_slot(c, item, slot)
+}
+
+/// An irremovable item (byte +0x630) put in a slot of the creature's active set.
+fn irremovable_in(w: &mut World, c: u32, slot: i32) -> u32 {
+    let i = made(w, LIGHT_BASE);
+    w.get_mut(i).unwrap().item.as_mut().unwrap().irremovable = true;
+    w.get_mut(c).unwrap().equipped.insert(slot, i);
+    i
+}
+
+fn mark_damaged(w: &mut World, item: u32) {
+    w.get_mut(item).unwrap().item.as_mut().unwrap().damaged = true;
+}
+
+/// 0x006AF695 / 0x006AF6CA: an irremovable item in the asked slot answers 0, before the use test, so an item the creature
+/// cannot use is 0 there and not 2; an emptied slot takes the item.
+#[test]
+fn can_equip_item_in_slot_0x006af630_an_irremovable_occupant_refuses_before_the_use_test() {
+    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_OK);
+    let held = irremovable_in(&mut w, c, SLOT_MAIN);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_NO);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_OK);
+    mark_damaged(&mut w, light);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_NO);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_UNUSABLE);
+    w.get_mut(held).unwrap().item.as_mut().unwrap().irremovable = false;
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_UNUSABLE);
+}
+
+/// 0x006AF6C6: a two-handed item (EquippableSlots 1) asked for the main hand answers 0 where the off hand's item is
+/// irremovable; a removable one there is no bar, and a one-hander is not asked about the off hand at all.
+#[test]
+fn can_equip_item_in_slot_0x006af630_a_two_hander_is_barred_by_an_irremovable_off_hand() {
+    use crate::items::equipment::{EQUIP_NO, EQUIP_OK};
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let great = made(&mut w, TWO_HANDED_BASE);
+    let light = made(&mut w, LIGHT_BASE);
+    let off = irremovable_in(&mut w, c, SLOT_OFFHAND);
+    assert_eq!(slot_reason(&mut w, &data, c, great, SLOT_MAIN), EQUIP_NO);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_OK);
+    w.get_mut(off).unwrap().item.as_mut().unwrap().irremovable = false;
+    assert_eq!(slot_reason(&mut w, &data, c, great, SLOT_MAIN), EQUIP_OK);
+}
+
+/// 0x006AF6DA: an item the creature cannot use (`CanUseItem` 0x006AE8B0; a damaged one) answers 2 for each slot its mask
+/// has, but 0 for a slot outside the mask (the mask is asked first, 0x006AF664).
+#[test]
+fn can_equip_item_in_slot_0x006af630_an_unusable_item_is_2_in_any_slot_it_fits() {
+    use crate::items::equipment::{EQUIP_NO, EQUIP_UNUSABLE};
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    mark_damaged(&mut w, light);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_MAIN), EQUIP_UNUSABLE);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_UNUSABLE);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_RANGEDAMMO), EQUIP_NO);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_INVALID), EQUIP_NO);
+}
+
+/// 0x006AF6F1 to 0x006AF740: a heavy one-hander in the off hand of a party-pool member without the talent 3036 is 2;
+/// outside the pool it is 1, and the main hand takes it either way. A light one-hander is never asked.
+#[test]
+fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_talent_to_refuse() {
+    use crate::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
+    let data = slot_tables(Some(crate::combat::abilities::TALENT));
+    let (mut w, c) = rigged(&data);
+    let heavy = made(&mut w, HEAVY_BASE);
+    let light = made(&mut w, LIGHT_BASE);
+    assert_eq!(
+        slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND),
+        EQUIP_OK,
+        "not in the pool"
+    );
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_UNUSABLE);
+    assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_MAIN), EQUIP_OK);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_OK);
+}
+
+/// 0x006AF73E: a pool member with ability 3036 among its talents takes a heavy one-hander in the off hand.
+#[test]
+fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_off_hand() {
+    use crate::items::equipment::{EQUIP_OK, HEAVY_OFF_HAND_ABILITY};
+    let data = slot_tables(Some(crate::combat::abilities::TALENT));
+    let (mut w, c) = rigged(&data);
+    let heavy = made(&mut w, HEAVY_BASE);
+    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
+    assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_OK);
+}
+
+/// `HasAbility(3036, 1)` (0x006AF72C): the type given is taken as is (0x00719990), so only the talents' vector is
+/// searched (0x007199D0). Ability 3036 held but kept as an item ability, or with no abi_base row (in no vector), does
+/// not let a pool member hold a heavy one-hander in the off hand.
+#[test]
+fn can_equip_item_in_slot_0x006af630_only_the_talent_vector_is_searched_for_3036() {
+    use crate::combat::abilities::ITEM;
+    use crate::items::equipment::{EQUIP_UNUSABLE, HEAVY_OFF_HAND_ABILITY};
+    for kind in [Some(ITEM), None] {
+        let data = slot_tables(kind);
+        let (mut w, c) = rigged(&data);
+        let heavy = made(&mut w, HEAVY_BASE);
+        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
+        assert_eq!(
+            slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND),
+            EQUIP_UNUSABLE,
+            "AbilityType {kind:?}"
+        );
+    }
+}
+
+/// 0x006AF75E: the answer is true only for reason 1. An equip (`CanAdd` 0x007970D0) goes through on reason 1 and is
+/// refused on reason 2 and on reason 0, the slot left as it was.
+#[test]
+fn can_equip_item_in_slot_0x006af630_only_reason_1_lets_an_equip_through() {
+    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    let data = slot_tables(None);
+    let (mut w, c) = rigged(&data);
+    let light = made(&mut w, LIGHT_BASE);
+    let broken = made(&mut w, LIGHT_BASE);
+    mark_damaged(&mut w, broken);
+    let great = made(&mut w, TWO_HANDED_BASE);
+    assert_eq!(slot_reason(&mut w, &data, c, broken, SLOT_OFFHAND), EQUIP_UNUSABLE);
+    assert_eq!(slot_reason(&mut w, &data, c, great, SLOT_OFFHAND), EQUIP_NO);
+    assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_OK);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(!f.equip(c, broken, SLOT_OFFHAND, -1));
+    assert!(!f.equip(c, great, SLOT_OFFHAND, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), None);
+    assert!(f.equip(c, light, SLOT_OFFHAND, -1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_OFFHAND), Some(&light));
+}
+
 #[test]
 fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
     // Equipment::CanAdd 0x007970D0 asks CanEquipItemInSlot 0x006AF630 before the move; flag 0x100 skips it.
