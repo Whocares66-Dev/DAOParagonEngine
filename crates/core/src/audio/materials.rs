@@ -221,11 +221,23 @@ pub fn play_impact_sound(data: &dyn Data, target: &Object, material: i32) -> Opt
         ObjectType::Creature => {
             impact_armour_label(data, target).and_then(|l| cell_text(data, "sound_weapon_hits", material, &l))
         }
-        ObjectType::Placeable => {
-            material_label(data, material).and_then(|l| cell_text(data, "placeable_types", target.appearance, &l))
-        }
+        ObjectType::Placeable => play_impact_sound_placeable(data, target.appearance, material),
         _ => None,
     }
+}
+
+/// `CCPlaceable::PlayImpactSound` (0x0074C110): the material's Label in sound_item_materials (table 0x99, the read at
+/// 0x0074C1B0), cut of spaces and tabs at its ends (`ECString::Trim` 0x004C3310 with 0x00ADEE0C at 0x0074C1CB; a label
+/// of only those, the empty one among them, makes the trim throw, so nothing plays) and lowercased into the column's hash
+/// (0x0074C1DF, 0x0074C1EE; [`Data`]'s columns ignore case); then the placeable's appearance row (+0x4F0) of
+/// placeable_types (table 0x5D, the read at 0x0074C229) under that column, as the table holds it: the event played
+/// (0x0074C243). Either read failing skips the play (the `JZ` at 0x0074C1B7 and 0x0074C230), and an empty event plays
+/// nothing (`ForScript_PlaySound` 0x005BC7F0 returns at once on a length of 0, +0x14).
+fn play_impact_sound_placeable(data: &dyn Data, appearance: i32, material: i32) -> Option<String> {
+    let label = data.m2da_string(BY_FILE, "Label", material, "sound_item_materials")?;
+    let column = trim(&label, &SPACE_AND_TAB)?;
+    data.m2da_string(BY_FILE, column, appearance, "placeable_types")
+        .filter(|event| !event.is_empty())
 }
 
 /// The mark in a foot down's text that asks for a scuff (`BuildFootDownSoundKey` 0x006AAAA0 finds the string at
@@ -1131,5 +1143,134 @@ mod tests {
             Some(Some("hits/sword/chain".into())),
             "a cast's hit does not ask the hand's result"
         );
+    }
+
+    /// Fixture: a placeable's appearance row and a material row.
+    const CRATE: i32 = 40;
+    const WOOD: i32 = 3;
+
+    /// An object of `kind` with the appearance [`CRATE`].
+    fn struck_object(kind: ObjectType) -> Object {
+        let mut world = World::default();
+        let id = world.add(kind, "o", "", 0, Vec3::ZERO);
+        world.get_mut(id).expect("the object").appearance = CRATE;
+        world.get(id).expect("the object").clone()
+    }
+
+    /// The placeable's sound for [`WOOD`] where sound_item_materials' Label is `label` and placeable_types' row [`CRATE`]
+    /// holds `event` under the column `column`.
+    fn placeable_impact(label: Option<&str>, column: &str, event: &str) -> Option<String> {
+        let mut t = Cells::default().text("placeable_types", CRATE, column, event);
+        if let Some(label) = label {
+            t = t.text("sound_item_materials", WOOD, "Label", label);
+        }
+        play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD)
+    }
+
+    /// `CCPlaceable::PlayImpactSound` (0x0074C110): the placeable_types cell at its appearance row (+0x4F0, 0x0074C15F)
+    /// under the column sound_item_materials' Label of the material names (0x0074C1B0, 0x0074C229).
+    #[test]
+    fn play_impact_sound_0x0074c110_plays_the_appearance_rows_cell_under_the_materials_label() {
+        let t = Cells::default()
+            .text("sound_item_materials", WOOD, "Label", "Wood")
+            .text("sound_item_materials", 4, "Label", "Stone")
+            .text("placeable_types", CRATE, "Wood", "crate/wood")
+            .text("placeable_types", CRATE, "Stone", "crate/stone")
+            .text("placeable_types", 41, "Wood", "barrel/wood");
+        let o = struck_object(ObjectType::Placeable);
+        assert_eq!(play_impact_sound(&t, &o, WOOD).as_deref(), Some("crate/wood"));
+        assert_eq!(play_impact_sound(&t, &o, 4).as_deref(), Some("crate/stone"));
+    }
+
+    /// 0x0074C1CB: the label is cut of spaces and tabs (0x00ADEE0C) at its ends, its inside kept; the column is found in
+    /// any case (lowercased into the hash, 0x0074C1DF..0x0074C1EE).
+    #[test]
+    fn play_impact_sound_0x0074c110_trims_spaces_and_tabs_off_the_label_and_ignores_case() {
+        assert_eq!(
+            placeable_impact(Some(" \tWood Plank\t "), "Wood Plank", "crate/wood").as_deref(),
+            Some("crate/wood")
+        );
+        assert_eq!(
+            placeable_impact(Some("WOOD"), "wood", "crate/wood").as_deref(),
+            Some("crate/wood")
+        );
+        assert_eq!(
+            placeable_impact(Some("\nWood"), "Wood", "crate/wood"),
+            None,
+            "a newline is not in the set: the column is \"\\nWood\""
+        );
+    }
+
+    /// 0x0074C1CB: a label of only spaces and tabs, or an empty one, makes the trim's `substr` throw: nothing plays, even
+    /// where placeable_types has a column of that name.
+    #[test]
+    fn play_impact_sound_0x0074c110_an_empty_or_blank_label_plays_nothing() {
+        assert_eq!(placeable_impact(Some(""), "", "crate/empty"), None);
+        assert_eq!(placeable_impact(Some(" \t "), "", "crate/empty"), None);
+        assert_eq!(placeable_impact(Some(" \t "), " \t ", "crate/blank"), None);
+    }
+
+    /// 0x0074C1B7: a material with no Label cell plays nothing.
+    #[test]
+    fn play_impact_sound_0x0074c110_no_label_plays_nothing() {
+        assert_eq!(placeable_impact(None, "Wood", "crate/wood"), None);
+    }
+
+    /// 0x0074C230: no placeable_types cell at the appearance row under the label's column plays nothing: another column,
+    /// or the column on another row.
+    #[test]
+    fn play_impact_sound_0x0074c110_no_cell_under_the_column_plays_nothing() {
+        assert_eq!(placeable_impact(Some("Wood"), "Stone", "crate/stone"), None);
+        let t = Cells::default()
+            .text("sound_item_materials", WOOD, "Label", "Wood")
+            .text("placeable_types", CRATE + 1, "Wood", "barrel/wood");
+        assert_eq!(play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD), None);
+    }
+
+    /// 0x0074C23C: the cell is handed to `ForScript_PlaySound` as the table holds it, not trimmed; an empty one plays
+    /// nothing (0x005BC7F0 returns on a length of 0).
+    #[test]
+    fn play_impact_sound_0x0074c110_plays_the_cell_untrimmed_and_an_empty_one_not_at_all() {
+        assert_eq!(
+            placeable_impact(Some("Wood"), "Wood", " crate/wood ").as_deref(),
+            Some(" crate/wood ")
+        );
+        assert_eq!(placeable_impact(Some("Wood"), "Wood", ""), None);
+    }
+
+    /// 0x0074C1B0..0x0074C1CB: the label is used as it is, with none of the creature's (0x006A0220) "INVALID" or empty to
+    /// "Unknown": an "INVALID" label names the column "INVALID".
+    #[test]
+    fn play_impact_sound_0x0074c110_takes_no_unknown_for_an_invalid_label() {
+        assert_eq!(
+            placeable_impact(Some(INVALID_LABEL), INVALID_LABEL, "crate/invalid").as_deref(),
+            Some("crate/invalid")
+        );
+        assert_eq!(
+            placeable_impact(Some(INVALID_LABEL), UNKNOWN_LABEL, "crate/unknown"),
+            None
+        );
+        assert_eq!(placeable_impact(Some(""), UNKNOWN_LABEL, "crate/unknown"), None);
+    }
+
+    /// The slot +0xD8 `play_impact_sound` stands for: a placeable's is 0x0074C110's (placeable_types), a creature's
+    /// 0x006A0220's (sound_weapon_hits), whatever the other table holds; any other kind plays nothing.
+    #[test]
+    fn play_impact_sound_0x0074c110_is_the_placeables_alone() {
+        let t = Cells::default()
+            .text("sound_item_materials", WOOD, "Label", "Wood")
+            .text("placeable_types", CRATE, "Wood", "crate/wood")
+            .text("sound_weapon_hits", WOOD, "Wood", "hits/wood");
+        assert_eq!(
+            play_impact_sound(&t, &struck_object(ObjectType::Placeable), WOOD).as_deref(),
+            Some("crate/wood")
+        );
+        assert_ne!(
+            play_impact_sound(&t, &struck_object(ObjectType::Creature), WOOD).as_deref(),
+            Some("crate/wood")
+        );
+        for kind in [ObjectType::Waypoint, ObjectType::Item, ObjectType::Projectile] {
+            assert_eq!(play_impact_sound(&t, &struck_object(kind), WOOD), None, "{kind:?}");
+        }
     }
 }
