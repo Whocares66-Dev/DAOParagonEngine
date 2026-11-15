@@ -2151,27 +2151,98 @@ mod occlusion_tests {
         }
     }
 
-    // 0x005B6EB0 SmoothOcclusion: 0x005B6EBD nothing at the target (it returns before the reverb part); 0x005B6ED2 dt not above 0
-    // snaps; 0x005B6EE1 which way; the step 1.2 a second (0x00AFEBC0); 0x005B6F05 and 0x005B6F27 stay where it stopped short;
-    // 0x005B6F33 the reverb part, whose value is always 0.
-    #[test]
-    fn the_applied_value_glides_at_1_2_a_second_without_overshoot_and_snaps_for_no_time() {
+    /// A state applying `applied` with `target` as its target: the first test snaps, the second only sets the target.
+    fn occlusion_at(applied: f32, target: f32) -> OcclusionState {
         let mut s = OcclusionState::default();
-        s.store(0.8);
-        assert_eq!(s.applied(), 0.8, "the first test snaps");
-        s.store(0.0);
-        assert_eq!(s.applied(), 0.8, "a test after it only sets the target");
-        s.smooth_occlusion(0.25);
-        assert!((s.applied() - 0.5).abs() < 1e-6);
-        s.smooth_occlusion(1.0);
-        assert_eq!(s.applied(), 0.0, "no overshoot");
-        s.smooth_occlusion(1.0);
-        assert_eq!(s.applied(), 0.0, "at the target nothing moves");
-        s.store(1.0);
-        s.smooth_occlusion(0.25);
-        assert!((s.applied() - 0.3).abs() < 1e-6, "rising");
+        s.store(applied);
+        assert_eq!(s.applied(), applied, "the first test snaps");
+        s.store(target);
+        assert_eq!(s.applied(), applied, "a test after it only sets the target");
+        s
+    }
+
+    /// One step of the glide as the exe computes it: dt x 1.2 (the double), the sum stored as a float.
+    fn glided(applied: f32, dt: f32, up: bool) -> f32 {
+        let step = f64::from(dt) * SPEED;
+        (if up {
+            f64::from(applied) + step
+        } else {
+            f64::from(applied) - step
+        }) as f32
+    }
+
+    // SmoothOcclusion 0x005B6EBD: at the target it returns at once, whatever dt.
+    #[test]
+    fn at_its_target_the_occlusion_does_not_move() {
+        let mut s = occlusion_at(0.3, 0.3);
+        for dt in [1.0, 0.0, -1.0] {
+            s.smooth_occlusion(dt);
+            assert_eq!(s.applied(), 0.3);
+        }
+    }
+
+    // SmoothOcclusion 0x005B6ED2 → 0x005B6F2D: dt of 0 or less snaps to the target.
+    #[test]
+    fn no_time_snaps_the_occlusion_to_its_target() {
+        let mut s = occlusion_at(0.8, 0.2);
         s.smooth_occlusion(0.0);
-        assert_eq!(s.applied(), 1.0, "no time snaps");
+        assert_eq!(s.applied(), 0.2);
+        let mut s = occlusion_at(0.2, 0.8);
+        s.smooth_occlusion(-0.5);
+        assert_eq!(s.applied(), 0.8);
+    }
+
+    // SmoothOcclusion 0x005B6F09..0x005B6F27: below the target it rises by dt x 1.2 (0x00AFEBC0) and stays short of it.
+    #[test]
+    fn below_its_target_the_occlusion_rises_at_1_2_a_second() {
+        let mut s = occlusion_at(0.0, 1.0);
+        s.smooth_occlusion(0.25);
+        let first = glided(0.0, 0.25, true);
+        assert_eq!(s.applied(), first);
+        assert!((first - 0.3).abs() < 1e-6);
+        s.smooth_occlusion(0.25);
+        assert_eq!(s.applied(), glided(first, 0.25, true));
+    }
+
+    // SmoothOcclusion 0x005B6EE3..0x005B6F05: above the target it falls by dt x 1.2 and stays short of it.
+    #[test]
+    fn above_its_target_the_occlusion_falls_at_1_2_a_second() {
+        let mut s = occlusion_at(0.8, 0.0);
+        s.smooth_occlusion(0.25);
+        let first = glided(0.8, 0.25, false);
+        assert_eq!(s.applied(), first);
+        assert!((first - 0.5).abs() < 1e-6);
+        s.smooth_occlusion(0.25);
+        assert_eq!(s.applied(), glided(first, 0.25, false));
+    }
+
+    // SmoothOcclusion 0x005B6F07, 0x005B6F29 → 0x005B6F2D: a step past the target lands on it, rising or falling.
+    #[test]
+    fn a_step_past_the_target_lands_on_it() {
+        let mut s = occlusion_at(0.0, 0.5);
+        s.smooth_occlusion(1.0);
+        assert_eq!(s.applied(), 0.5);
+        let mut s = occlusion_at(1.0, 0.25);
+        s.smooth_occlusion(1.0);
+        assert_eq!(s.applied(), 0.25);
+    }
+
+    // SmoothOcclusion 0x005B6F05 (falling) and 0x005B6F27 (rising) keep a step that lands exactly on the target; then
+    // 0x005B6EBD holds it.
+    #[test]
+    fn a_step_landing_on_the_target_is_kept_and_held() {
+        let target = glided(0.0, 0.5, true);
+        let mut s = occlusion_at(0.0, target);
+        s.smooth_occlusion(0.5);
+        assert_eq!(s.applied(), target);
+        s.smooth_occlusion(0.5);
+        assert_eq!(s.applied(), target);
+        let target = glided(1.0, 0.5, false);
+        let mut s = occlusion_at(1.0, target);
+        s.smooth_occlusion(0.5);
+        assert_eq!(s.applied(), target);
+        s.smooth_occlusion(0.5);
+        assert_eq!(s.applied(), target);
     }
 
     // 0x005B7261 and 0x005B72BF: the start's reach test, 1.25 times the max distance, the double at 0x00AFEBD0.
