@@ -1780,6 +1780,86 @@ mod tests {
         }
     }
 
+    /// `CCCreature::OnPositionChanged` (0x006B5EF0) on a creature of `plate` moved to `to` by SetPosition over the flat ground
+    /// at [`GROUND_Z`]: where it is then.
+    fn moved(w: &mut crate::World, c: u32, to: Vec3) -> Vec3 {
+        let mut f = Functions::new(w);
+        f.data = Some(&Ground);
+        f.set_position(c, to, false);
+        f.world.get(c).unwrap().position
+    }
+
+    /// SnapToGround(0) at 0x006B5F80: a creature with a controller moved more than 0.05 squared outside the loading mode is put
+    /// on the ground.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_snaps_a_long_move_to_the_ground() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        assert_eq!(
+            moved(&mut w, c, Vec3::new(8.0, 1.0, 0.0)),
+            Vec3::new(8.0, 1.0, GROUND_Z)
+        );
+    }
+
+    /// 0x006B5F5C then 0x006B5F61: a move of 0.05 squared or less, the flag 0, is kept as given.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_keeps_a_short_move_as_given() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        let to = Vec3::new(5.2, 0.0, 0.0);
+        assert_eq!(moved(&mut w, c, to), to);
+    }
+
+    /// +0x770 null (0x006B5F06): a creature with no physics controller, here a ghost, is not snapped however far it moves.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_without_a_controller() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        w.get_mut(c).unwrap().state.insert("ghost", 1);
+        let to = Vec3::new(20.0, 0.0, 0.0);
+        assert_eq!(moved(&mut w, c, to), to);
+    }
+
+    /// +0x420 (0x006B5F13): a creature in manual placement is not snapped, even with the flag.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_in_manual_placement() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        w.get_mut(c).unwrap().state.insert(crate::movement::MANUAL_PLACEMENT, 1);
+        let to = Vec3::new(20.0, 0.0, 0.0);
+        assert!(!on_position_changed(&Functions::new(&mut w), c, OUTSIDE, to, true));
+        assert_eq!(moved(&mut w, c, to), to);
+    }
+
+    /// 0x006B5F61: with the flag the snap is asked for any move, none at all too.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_the_flag_snaps_any_move() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        let f = Functions::new(&mut w);
+        assert!(on_position_changed(&f, c, OUTSIDE, OUTSIDE, true));
+        assert!(!on_position_changed(&f, c, OUTSIDE, OUTSIDE, false));
+    }
+
+    /// Game mode 9 (0x006B5F76): no snap while loading; the controller goes to the place given and the creature keeps its z.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_does_not_snap_while_loading() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        w.interface.game_mode = crate::GameMode::Loading;
+        let to = Vec3::new(20.0, 0.0, 0.5);
+        assert_eq!(moved(&mut w, c, to), to);
+    }
+
+    /// The base `CCObject::OnPositionChanged` (0x006B5FC3, its MoveLinkedObjects): an area of effect attached to the creature is
+    /// at the creature's new place, the snapped one, by the call's return.
+    #[test]
+    fn cccreature_on_position_changed_0x006b5ef0_carries_its_areas_of_effect() {
+        let (mut w, _, c) = plate(OUTSIDE, false);
+        let area = w.get(c).unwrap().area;
+        let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, OUTSIDE);
+        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            owner: c,
+            ..crate::AoeData::default()
+        });
+        let at = moved(&mut w, c, Vec3::new(8.0, 0.0, 0.0));
+        assert_eq!(w.get(aoe).unwrap().position, at);
+    }
+
     /// PUSH 0x0 at 0x00695577: OnPositionChanged's flag is 0 whatever force is, and the old place it gets is the one left
     /// (read before the store, 0x0069556A-0x00695597). So a forced set at the creature's own place, or within 0.05 squared of
     /// it, is not snapped (CCCreature::OnPositionChanged 0x006B5EF0's gate), while a move past it is put on the ground.
