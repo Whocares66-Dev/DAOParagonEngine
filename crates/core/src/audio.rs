@@ -2951,39 +2951,75 @@ mod ducking_tests {
         assert_eq!(e.step(0.5, true), Some(0.75));
     }
 
-    // SoundDuck::OnStart 0x005B6240: 0x005B624A the timer is kept in the attack and zeroed otherwise; 0x005B6254 a release,
-    // 0x005B6258 an idle and 0x005B625D a finished duck go to the attack; a hold stays a hold.
+    // SoundDuck::OnStart 0x005B6246: the stopped flag is cleared in every stage.
     #[test]
-    fn a_restart_goes_back_to_the_attack_only_from_the_release_or_the_end() {
-        let mut e = DuckEnvelope::new(parse_duck_order("#duck:music,1000,500,1000,-60").unwrap());
-        // In the attack: the timer and the level go on.
+    fn a_start_clears_the_stopped_flag_in_every_stage() {
+        // Attack.
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(0.25, false);
+        assert!(e.stage == DuckStage::Attack && e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
+        // Hold.
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, false);
+        assert!(e.stage == DuckStage::Hold && e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
+        // Release.
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
+        // Finished.
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(3.0, false);
+        assert!(e.stage == DuckStage::Finished && e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
+    }
+
+    // SoundDuck::OnStart 0x005B624A: in the attack the timer is kept and the stage stays the attack.
+    #[test]
+    fn a_start_in_the_attack_keeps_its_timer_and_goes_on() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
         e.step(0.5, true);
         e.on_start();
         assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
-        assert!((e.step(0.0, true).unwrap() - 0.5).abs() < 1e-5);
-        // In the hold: held at the ducked level, the timer zeroed, not back up to 1.
-        e.step(1.0, true);
-        assert_eq!(e.stage, DuckStage::Hold);
-        e.step(0.25, true);
-        e.on_start();
-        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
-        assert_eq!(e.step(0.0, true), Some(0.0));
-        // In the hold after it stopped (the stopped flag set): the flag is cleared, so it holds while the event plays.
+        assert_eq!(e.step(0.25, true), Some(0.625));
+    }
+
+    // SoundDuck::OnStart 0x005B624C, 0x005B6251..0x005B625D: in the hold the timer is zeroed and it stays held.
+    #[test]
+    fn a_start_in_the_hold_zeroes_its_timer_and_holds() {
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, true);
         e.step(0.25, false);
-        assert!(e.stage == DuckStage::Hold && e.stopped);
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.25));
         e.on_start();
         assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
-        // In the release: the timer is zeroed and the attack begins again.
-        e.step(0.0, false);
-        e.step(0.6, false);
-        assert_eq!(e.stage, DuckStage::Release);
+        // Held at the gain while the event plays, the stopped flag cleared.
+        assert_eq!(e.step(10.0, true), Some(0.5));
+        assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+    }
+
+    // SoundDuck::OnStart 0x005B624C, 0x005B6254 → 0x005B625F: a release is zeroed and goes to the attack.
+    #[test]
+    fn a_start_in_the_release_zeroes_its_timer_and_attacks() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(1.0, false);
+        assert_eq!((e.stage, e.t), (DuckStage::Release, 1.0));
         e.on_start();
         assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
-        // Finished: the attack again (the attack, the hold and the release each take an update).
-        e.step(10.0, false);
-        e.step(10.0, false);
-        assert_eq!(e.step(10.0, false), None);
+    }
+
+    // SoundDuck::OnStart 0x005B624C, 0x005B625D → 0x005B625F: a finished duck is zeroed and goes to the attack.
+    #[test]
+    fn a_start_when_finished_zeroes_its_timer_and_attacks() {
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        e.step(3.0, false);
         assert_eq!(e.stage, DuckStage::Finished);
+        assert_ne!(e.t, 0.0);
         e.on_start();
         assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.0));
     }
