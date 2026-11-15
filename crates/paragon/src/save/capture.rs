@@ -1881,6 +1881,100 @@ mod tests {
         assert_eq!(saved_timer(&loaded), (450_280, 5_617_030));
     }
 
+    /// A world whose party is in the loaded area `tst100ar`, of the list `al_tst` with `tst200ar` (not loaded), captured over
+    /// `tree`: the areas the save holds.
+    fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
+        let mut world = World::default();
+        let area = world.add(
+            ObjectType::Area,
+            "tst100ar",
+            "tst100ar",
+            2,
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.set_area_lists([
+            ("tst100ar".to_owned(), "al_tst".to_owned()),
+            ("tst200ar".to_owned(), "al_tst".to_owned()),
+        ]);
+        paragon_core::adopt_party(&mut world, area);
+        world.enter(area);
+        capture(&world, None, tree, &Default::default(), &|_, _| None)
+            .expect("capture")
+            .areas
+    }
+
+    /// A struct the tree held for an area, told from a fresh one by its count of areas of effect (a fresh one of an empty
+    /// area has none).
+    fn stale(tag: &str) -> SavedArea {
+        SavedArea {
+            tag: tag.into(),
+            aoes: 7,
+            ..Default::default()
+        }
+    }
+
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save already holds has its old struct removed
+    /// (`RemoveListElement` on a name match, 0x006FB6FF and 0x006FB784) and one fresh struct of its name added (0x006FB985):
+    /// the save holds that name once, the struct written now.
+    #[test]
+    fn prepare_save_structs_0x006fb3a0_replaces_a_loaded_areas_old_struct() {
+        let mut tree = savegame::SaveTree::default();
+        tree.write(stale("tst100ar"));
+        let areas = captured_areas(&tree);
+        let of_name: Vec<&SavedArea> = areas
+            .iter()
+            .filter(|a| a.tag.eq_ignore_ascii_case("tst100ar"))
+            .collect();
+        assert_eq!(of_name.len(), 1);
+        assert_eq!(of_name[0].aoes, 0);
+    }
+
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save does not hold yet gets a struct of its own (the
+    /// list grown at 0x006FB817, the name set at 0x006FB985).
+    #[test]
+    fn prepare_save_structs_0x006fb3a0_adds_a_struct_for_a_loaded_area_new_to_the_save() {
+        let areas = captured_areas(&savegame::SaveTree::default());
+        assert_eq!(
+            areas.iter().filter(|a| a.tag.eq_ignore_ascii_case("tst100ar")).count(),
+            1
+        );
+    }
+
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): only the names of loaded areas are matched for removal (pushed where
+    /// `GetAreaById` answers an area, 0x006FB4D6), so an area the save holds that is not loaded keeps its struct as it was.
+    #[test]
+    fn prepare_save_structs_0x006fb3a0_keeps_an_unloaded_areas_struct() {
+        let mut tree = savegame::SaveTree::default();
+        tree.write(stale("tst100ar"));
+        tree.write(stale("tst300ar"));
+        let areas = captured_areas(&tree);
+        let kept: Vec<&SavedArea> = areas
+            .iter()
+            .filter(|a| a.tag.eq_ignore_ascii_case("tst300ar"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].aoes, 7);
+    }
+
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an entry of the list whose area is not loaded (`GetAreaById` null,
+    /// 0x006FB4D6 and 0x006FB8A1) adds no struct.
+    #[test]
+    fn prepare_save_structs_0x006fb3a0_adds_nothing_for_an_unloaded_entry() {
+        let areas = captured_areas(&savegame::SaveTree::default());
+        assert!(!areas.iter().any(|a| a.tag.eq_ignore_ascii_case("tst200ar")));
+    }
+
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an area is matched by its name as a whole (`operator==` on the struct's
+    /// field 1, 0x006FB6F1), so a struct of another area whose name only begins the same is kept.
+    #[test]
+    fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
+        let mut tree = savegame::SaveTree::default();
+        tree.write(stale("tst100ar_b"));
+        let areas = captured_areas(&tree);
+        assert_eq!(areas.iter().filter(|a| a.tag == "tst100ar").count(), 1);
+        assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
+    }
+
     /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as saved.
     fn captured_placeable(set: impl Fn(&mut paragon_core::Object)) -> SavedPlaceable {
         let mut world = World::default();
