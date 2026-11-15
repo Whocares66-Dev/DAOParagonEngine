@@ -999,9 +999,10 @@ type RoomLists = (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>);
 
 /// The room files `EC::ChunkManager::LoadInteriorRooms` (0x005C8F90) reads: for each room of the layout's list, in
 /// order, the file named by the room's name lowercased (`CResRef::FromWString` 0x00A2A2B0) with `.rml` after it
-/// (0x005C9089), read by `CRoom::LoadRml` (0x005D3750, the room's slot 0xC at 0x005C90CE). A room whose file is not
-/// found or read keeps its place in the layout (`LoadRml` answers false and the caller does not read the answer), so
-/// it has its own bit and lists no room: here it has an index and no entry. The masks are built once every room is
+/// (0x005C9089), read by `CRoom::LoadRml` (0x005D3750, the room's slot 0xC at 0x005C90CE). A room whose file is
+/// missing keeps its place in the layout: `LoadRml` answers false (0x005D3805) and the caller tests the room's load
+/// state alone after the call (0x005C90D0), then stores the room (0x005C90F3). So the room has its own bit and lists
+/// no room: here it has an index and no entry. The masks are built once every room is
 /// made (`BuildRoomMasks` 0x005C87F0 at 0x005C9127), and a layout of no rooms builds none (0x005C9018).
 ///
 /// Left: the room deleted where its load state (+0x264) is 3 (0x005C90D0-0x005C90FF). The constructor leaves 2
@@ -1796,7 +1797,8 @@ mod tests {
         assert_eq!(g.own_of(1103), RoomMask::from_index(2));
     }
 
-    /// A room whose `.rml` is not read keeps its place (`LoadRml`'s answer is not read, 0x005C90CE-0x005C90F3): it has
+    /// A room whose `.rml` is missing keeps its place (after `LoadRml` the caller tests the room's load state alone
+    /// and stores the room, 0x005C90CE-0x005C90F3): it has
     /// its own bit and sees itself alone, a room listing it sees it, and the rooms after it keep their places.
     #[test]
     fn load_interior_rooms_keeps_a_room_whose_file_is_not_read() {
