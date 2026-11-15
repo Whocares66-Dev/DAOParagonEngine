@@ -695,6 +695,18 @@ impl World {
             crate::animation::sync_align::reverse_if_positive(self, object);
             crate::animation::sync_align::stop_partner_rate(self, object);
         }
+        // Then, for any object: with a top effect (+0x158 through `SafePointer::Get` 0x004621C0, 0x007472A5..0x007472B6) that is
+        // a paralysis (`CMP [EAX + 0x24], 0x8` at 0x007472B8), the holder's slot 0x4C (0x007472C9), `SetAnimationPaused(0)`:
+        // the animation the paralysis paused resumes as the 32 ends.
+        if done.kind == crate::commands::EXECUTE_EFFECT
+            && self.get(object).is_some_and(|o| {
+                o.kind == crate::world::ObjectType::Creature
+                    && crate::effects::animation::top_animation_effect(o)
+                        .is_some_and(|top| top.kind == crate::effects::animation::TYPE_PARALYZE)
+            })
+        {
+            crate::world::creature::set_animation_paused(self, object, false);
+        }
         // FlyEnd's (0x00747330), whatever the status, for an object that is a creature (its slot 0x10 at 0x0074733F):
         // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
         // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
@@ -2849,6 +2861,169 @@ mod end_shared_tests {
             let o = w.get(c).unwrap();
             assert!(!o.active && !o.deactivating, "silent {silent}");
             assert_eq!(w.deactivated_at_end.contains_key(&c), !silent, "silent {silent}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod execute_effect_end_tests {
+    use crate::animation::sync_align::REVERSE_RATE;
+    use crate::commands::{CLEARED, EXECUTE_EFFECT, SUCCESSFUL};
+    use crate::effects::animation::{EFFECT_KNOCKDOWN, PARALYZE_PRIORITY, TYPE_PARALYZE};
+    use crate::math::Vec3;
+    use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, set_controller_interaction_count};
+    use crate::test_support::{creature, world};
+    use crate::world::{ObjectType, World};
+    use crate::{CommandData, EffectData, FAILED};
+
+    /// The statuses an end can carry: an arrival, a failure, a clear.
+    const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];
+
+    fn execute_effect() -> CommandData {
+        CommandData {
+            kind: EXECUTE_EFFECT,
+            ..CommandData::default()
+        }
+    }
+
+    /// A sync record bound to `partner` and walking at a positive rate.
+    fn running_rate(w: &mut World, owner: u32, partner: u32) {
+        let r = w.sync_align_mut(owner).record_mut();
+        r.creature = Some(partner);
+        r.a = Some(1);
+        r.b = Some(2);
+        r.rate = 1.0;
+    }
+
+    fn rate(w: &World, owner: u32) -> f32 {
+        w.sync_aligns[&owner].record().unwrap().rate
+    }
+
+    /// A paralysis as its handler leaves it (`ApplyParalyze` 0x007A05B0: priority 998 at 0x007A05D0).
+    fn paralysis(id: i32) -> EffectData {
+        EffectData {
+            id,
+            kind: TYPE_PARALYZE,
+            priority: PARALYZE_PRIORITY,
+            ..EffectData::default()
+        }
+    }
+
+    /// 0x0074727F: a creature's 32 end, whatever its status, sets its controller interaction count to exactly 1
+    /// (`SetControllerInteractionCount(1)` 0x0069EBB0), from 0 as from 2.
+    #[test]
+    fn execute_effect_end_0x00747250_sets_the_interaction_count_to_one() {
+        for status in STATUSES {
+            for before in [0, 2] {
+                let (mut w, area) = world();
+                let c = creature(&mut w, area, 0, Vec3::ZERO);
+                set_controller_interaction_count(&mut w, c, before);
+                w.command_ended(c, &execute_effect(), status, false);
+                assert_eq!(
+                    w.get(c).unwrap().state.get(INTERACTION_COUNT),
+                    Some(&1),
+                    "status {status}, before {before}"
+                );
+            }
+        }
+    }
+
+    /// 0x0074728E: the creature's slot +0x178 (`EndManualPlacement` 0x006BA870) clears the manual placement the sync effect set
+    /// and asks for the creature's snap to the ground, whatever the status.
+    #[test]
+    fn execute_effect_end_0x00747250_ends_the_manual_placement_with_a_snap() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().state.insert(MANUAL_PLACEMENT, 1);
+            w.command_ended(c, &execute_effect(), status, false);
+            assert!(
+                !w.get(c).unwrap().state.contains_key(MANUAL_PLACEMENT),
+                "status {status}"
+            );
+            assert_eq!(w.placement_snaps, [c], "status {status}");
+        }
+    }
+
+    /// 0x00747298 then 0x0074729F: a creature's running sync rate turns to the reverse (`ReverseIfPositive` 0x007C1A30), and
+    /// the partner its link names, bound back to it, has its rate stopped (`StopPartnerRate` 0x007C1EA0), whatever the status.
+    #[test]
+    fn execute_effect_end_0x00747250_reverses_the_rate_and_stops_the_partners() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let partner = creature(&mut w, area, 1, Vec3::ZERO);
+            running_rate(&mut w, c, partner);
+            running_rate(&mut w, partner, c);
+            w.sync_align_mut(c).partner = Some(partner);
+            w.command_ended(c, &execute_effect(), status, false);
+            assert_eq!(rate(&w, c), REVERSE_RATE, "status {status}");
+            assert_eq!(rate(&w, partner), 0.0, "status {status}");
+        }
+    }
+
+    /// 0x0074726B: an object that is no creature (slot 0x10 null) has none of the creature's part: its sync rate runs on.
+    #[test]
+    fn execute_effect_end_0x00747250_leaves_a_non_creatures_rate() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let partner = creature(&mut w, area, 0, Vec3::ZERO);
+        running_rate(&mut w, p, partner);
+        w.command_ended(p, &execute_effect(), SUCCESSFUL, false);
+        assert_eq!(rate(&w, p), 1.0);
+        assert!(w.placement_snaps.is_empty());
+    }
+
+    /// 0x007472A5..0x007472C9: a paralysis (type 8) on top of the creature's effects (+0x158) has the holder's slot 0x4C called
+    /// with 0, the creature's `SetAnimationPaused(false)` (0x0069F590): its look-at enabled again, whatever the status.
+    #[test]
+    fn execute_effect_end_0x00747250_resumes_the_animation_under_a_top_paralysis() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            w.get_mut(c).unwrap().effects.push(paralysis(1));
+            w.command_ended(c, &execute_effect(), status, false);
+            assert_eq!(w.look_at_switches, [(c, true)], "status {status}");
+        }
+    }
+
+    /// 0x007472B6/0x007472BC: with no top effect, or a top that is not a paralysis (a knockdown above it), nothing is resumed;
+    /// a paralysis held under another top does not count, only the top's type is compared.
+    #[test]
+    fn execute_effect_end_0x00747250_resumes_nothing_without_a_top_paralysis() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.command_ended(c, &execute_effect(), SUCCESSFUL, false);
+        assert!(w.look_at_switches.is_empty(), "no top effect");
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let o = w.get_mut(c).unwrap();
+        o.effects.push(paralysis(1));
+        o.effects.push(EffectData {
+            id: 2,
+            kind: EFFECT_KNOCKDOWN,
+            animation: 1,
+            priority: PARALYZE_PRIORITY + 1,
+            ..EffectData::default()
+        });
+        w.command_ended(c, &execute_effect(), SUCCESSFUL, false);
+        assert!(w.look_at_switches.is_empty(), "a knockdown on top");
+    }
+
+    /// 0x007472CF: EndShared runs at every 32 end, for a creature and for any other object: the command kept as the previous
+    /// one and its end handed on.
+    #[test]
+    fn execute_effect_end_0x00747250_runs_the_shared_end() {
+        for status in STATUSES {
+            let (mut w, area) = world();
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+            for o in [c, p] {
+                w.command_ended(o, &execute_effect(), status, false);
+                let previous = w.get(o).unwrap().previous.as_ref().map(|d| d.kind);
+                assert_eq!(previous, Some(EXECUTE_EFFECT), "status {status}, object {o}");
+                assert!(w.commands_ended.contains(&o), "status {status}, object {o}");
+            }
         }
     }
 }

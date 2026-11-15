@@ -10,7 +10,7 @@ use crate::world::{ObjectType, World};
 /// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
 pub(crate) const TYPE_PARALYZE: i32 = 8;
 /// The priority the paralysis handler sets (`MOV dword ptr [ESI + 0x38], 0x3e6`, 0x007A05D0).
-pub(super) const PARALYZE_PRIORITY: i32 = 998;
+pub(crate) const PARALYZE_PRIORITY: i32 = 998;
 /// The flags the paralysis handler sets (`MOV dword ptr [ESI + 0x3c], 0xff`, 0x007A05C9).
 pub(super) const PARALYZE_FLAGS: i32 = 0xFF;
 /// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6, and the death handler's own (0x007A1326).

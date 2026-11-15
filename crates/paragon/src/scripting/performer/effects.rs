@@ -324,12 +324,12 @@ pub(in crate::scripting) fn effect_poses(
         }
         // The pose is the 32's sub-action: with no 32 under way (an effect over a static command of another kind, or the
         // 32 ended under it: SetActive(FALSE)'s ClearAllCommands(1, 1)) nothing shows the effect. The 32's end
-        // (`Commands::ExecuteEffectEnd` 0x00747250) resumes a paralysed creature's animation; the update queues a new 32
-        // while the effect stands, whose first tick takes the effect as new and shows it again.
+        // (`Commands::ExecuteEffectEnd` 0x00747250, core's `command_completed`) resumes a paralysed creature's animation, the
+        // creature's part of it in core; the clips here. The update queues a new 32 while the effect stands, whose first tick
+        // takes the effect as new and shows it again.
         if !executing {
             if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
                 player.resume_all();
-                paragon_core::set_animation_paused(&mut world.0, object.0, false); // 0x0069F590
             }
             continue;
         }
