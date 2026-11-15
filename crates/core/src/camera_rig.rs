@@ -423,6 +423,67 @@ impl Rig {
 mod tests {
     use super::*;
 
+    /// `GameModeCutscene::MarkFinished` (0x00691F40)'s calls on the rig, in its order: the final place, the orientation and the
+    /// field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0 seconds, `SetOrientation`
+    /// 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds).
+    fn mark_finished(rig: &mut Rig) {
+        let (place, orientation, fov) = (rig.place, rig.orientation, rig.fov);
+        rig.set_position(place, 0.0, 0);
+        rig.set_orientation(orientation, 0.0, true);
+        rig.set_fov(fov, 0.0, 0);
+    }
+
+    /// 0x00691FA3: the place is set to itself at once, so the camera stays where the cut left it.
+    #[test]
+    fn mark_finished_0x00691f40_keeps_the_place() {
+        let mut rig = Rig::default();
+        rig.set_position([1.0, 2.0, 3.0, 0.0], 0.0, 0);
+        mark_finished(&mut rig);
+        assert_eq!(rig.place, [1.0, 2.0, 3.0, 0.0]);
+        assert!(!rig.is_position_blending());
+    }
+
+    /// 0x00691FB8: a turn under way is replaced by a rotation to the present orientation at rate 0, which runs out at once:
+    /// the orientation is where the turn had come to and no rotation record is left.
+    #[test]
+    fn mark_finished_0x00691f40_ends_a_turn_where_it_stands() {
+        let mut rig = Rig::default();
+        rig.set_orientation(Quat::from_rotation_z(1.0), 1.0, true);
+        for _ in 0..30 {
+            rig.update_blends(0.01);
+        }
+        assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        let midway = rig.orientation;
+        mark_finished(&mut rig);
+        assert_eq!(rig.orientation, midway);
+        assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
+        for _ in 0..100 {
+            rig.update_blends(0.01);
+        }
+        assert_eq!(rig.orientation, midway, "nothing turns it on");
+    }
+
+    /// 0x00691FD2: a field-of-view blend under way is dropped (its scalar record removed) and the field of view stays at the
+    /// value it had come to.
+    #[test]
+    fn mark_finished_0x00691f40_drops_a_field_of_view_blend() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, 2.0, 0);
+        for _ in 0..50 {
+            rig.update_blends(0.01);
+        }
+        let midway = rig.fov;
+        assert!(midway < 60.0 && midway > 30.0, "{midway}");
+        mark_finished(&mut rig);
+        assert_eq!(rig.fov, midway);
+        assert!(!rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        for _ in 0..300 {
+            rig.update_blends(0.01);
+        }
+        assert_eq!(rig.fov, midway);
+    }
+
     #[test]
     fn the_sine_table_is_the_cosine_ease_and_clamps() {
         assert_eq!(sine_ease_lookup(0.0), 0.0);

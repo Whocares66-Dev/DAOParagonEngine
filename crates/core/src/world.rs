@@ -10624,6 +10624,35 @@ mod tests {
             "the base mode entered after the leave"
         );
     }
+
+    /// `GameModeCutscene::MarkFinished` 0x00691F40 sets +0xCC (0x00691FD7), which `IsFinished` (0x006922D0) reads: until then
+    /// a screen asked during the cut waits on the stack; once set, the controller's take takes it before the base slot.
+    #[test]
+    fn mark_finished_0x00691f40_lets_the_take_have_the_stack_first() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Gui, false);
+        assert_eq!(
+            w.interface.game_mode,
+            GameMode::Cutscene,
+            "the cut takes no request while it plays"
+        );
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+    }
+
+    /// With the stack empty, the take at the cut's end has the standing base slot (`TakeRequest` 0x00640C60 with the mode
+    /// finished): the explore the cut was asked from.
+    #[test]
+    fn mark_finished_0x00691f40_lets_the_take_have_the_base_slot_with_the_stack_empty() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
