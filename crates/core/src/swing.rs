@@ -236,12 +236,16 @@ pub struct AttackState {
     /// sub-action 0x32's int 1 (`GetInteger(1)`: the shot, 2, or the turn attack and the swing, 13 or 1), so a weapon changed
     /// while the command runs changes neither.
     pub ranged: Option<f32>,
+    /// The approach's spaces, taken at the start as its range is: the ranged one's float 1, both personal spaces
+    /// (`CCObject::PersonalSpaces` 0x00695320 at 0x007430B7, set at 0x00743110), or the melee one's float 3, the attacker's
+    /// own (`PersonalSpace`, slot 0x9C, at 0x007431AB, set at 0x007431B5), which the ring's spot is asked at.
+    pub spaces: f32,
 }
 
 /// `Commands::AttackStart` (0x00742FD0) of `attacker`'s attack at `target`: none for an attacker that is no creature
 /// (0x00743006) or a target id naming no object (0x0074302C), where it adds no sub-action and the command ends with success
 /// at its next step; else the attack, its approach decided now ([`AttackState::ranged`]: `HasRangedWeapon` 0x006A2AD0 at
-/// 0x0074304B, the range at 0x0074305D) and its timeout the command's float 5. The sub-actions' data is a fresh
+/// 0x0074304B, the range at 0x0074305D), its spaces with it ([`AttackState::spaces`]) and its timeout the command's float 5. The sub-actions' data is a fresh
 /// `CDataArrays` each (0x007430D6, 0x00743162) or the command's copied (0x00743209), allocations that fail only out of memory.
 pub fn attack_start(
     f: &crate::vm::functions::Functions<'_>,
@@ -254,6 +258,11 @@ pub fn attack_start(
         return None;
     }
     f.world.get(target)?;
+    let ranged = f.ranged_attack_range(attacker);
+    let spaces = match ranged {
+        Some(_) => crate::ranged_spaces(f, attacker, target),
+        None => crate::combat::attack::per_space(f, attacker),
+    };
     Some(AttackState {
         command: command.id,
         target,
@@ -261,7 +270,8 @@ pub fn attack_start(
         turning: false,
         prepared: None,
         swing: None,
-        ranged: f.ranged_attack_range(attacker),
+        ranged,
+        spaces,
     })
 }
 

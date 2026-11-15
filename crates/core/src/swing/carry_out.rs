@@ -334,7 +334,8 @@ impl AttackState {
             // branch's ray (mask 4), from the attacker's eye to its place.
             let ray = crate::attack_sight_ray(f, object, target);
             let sight = host.shot_sight(ray, target);
-            let spaces = crate::ranged_spaces(f, object, target);
+            // Both spaces as the start took them ([`AttackState::spaces`]), not read again.
+            let spaces = self.spaces;
             // Floats 0 and 1 are the range and both spaces (float 2 = their difference); the band is about the goal, the
             // target's place with `spaces` toward the walker (0x007A6CA0), so a straight approach stops `range` from the
             // target.
@@ -356,7 +357,7 @@ impl AttackState {
         } else {
             // The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0 over the walk
             // grid, its own stamp lifted): none where the ring has no room.
-            let Some(place) = crate::melee_place(f, host.grid(), object, target) else {
+            let Some(place) = crate::melee_place(f, host.grid(), object, target, self.spaces) else {
                 self.end(f, host, object, NO_SPACE);
                 return None;
             };

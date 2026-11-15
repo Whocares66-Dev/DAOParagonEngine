@@ -1215,15 +1215,16 @@ pub fn with_own_stamp_lifted<T>(
 }
 
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot` 0x006A8EE0, its own stamp lifted),
-/// each place tried at the attacker's personal space: none where the ring has no room.
+/// each place tried at `space`, the melee approach's float 3 (`ApproachMelee` 0x007AA560 reads it at 0x007AA5FD and hands it
+/// the spot query): the attacker's personal space as the command's start set it. None where the ring has no room.
 pub fn melee_place(
     f: &mut Functions<'_>,
     grid: Option<&mut crate::movement::walkgrid::WalkGrid>,
     attacker: u32,
     target: u32,
+    space: f32,
 ) -> Option<Vec2> {
     with_own_stamp_lifted(grid, attacker, |grid| {
-        let space = per_space(f, attacker);
         melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
     })
 }
@@ -2006,7 +2007,8 @@ mod tests {
         let attacker = creature(&mut world, Vec3::ZERO);
         let target = creature(&mut world, Vec3::X);
         let mut f = Functions::new(&mut world);
-        assert_eq!(melee_place(&mut f, None, attacker, target), None);
+        let space = per_space(&f, attacker);
+        assert_eq!(melee_place(&mut f, None, attacker, target, space), None);
     }
 
     /// A creature in the hero's area, so at an AI level and updated (a ring's refresh is its owner's update's).
@@ -2448,13 +2450,15 @@ mod tests {
         let blocked = melee_ring_spot(&mut f, a, target, false, &|p| ring_fits(Some(&grid), p, PLAIN_SPACE));
         assert!(blocked.is_none_or(|p| apart(p, want) > 1e-3), "{blocked:?}");
         // The function's own way: lifted for the claim, the place under it fits.
-        let got = melee_place(&mut f, Some(&mut grid), a, target).unwrap();
+        let space = per_space(&f, a);
+        let got = melee_place(&mut f, Some(&mut grid), a, target, space).unwrap();
         assert!(apart(got, want) < 1e-4, "{got:?} against {want:?}");
         // Placed again: the stamp is the attacker's, and its cells block as before.
         assert_eq!(grid.creature_stamp(a), Some(&stamp));
         assert!(!grid.is_free_with(want, PLAIN_SPACE, true, false));
         // An attacker with no stamp is given a place and no stamp.
-        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target).is_some());
+        let space = per_space(&f, unstamped);
+        assert!(melee_place(&mut f, Some(&mut grid), unstamped, target, space).is_some());
         assert_eq!(grid.creature_stamp(unstamped), None);
     }
 

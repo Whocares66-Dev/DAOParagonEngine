@@ -705,7 +705,8 @@ impl Casting {
             // no approach (its caster may not move, or the target is itself) is where it is.
             (true, there.xy())
         } else if self.melee {
-            let Some(place) = crate::melee_place(f, host.grid(), object, target) else {
+            let space = crate::combat::attack::per_space(f, object);
+            let Some(place) = crate::melee_place(f, host.grid(), object, target, space) else {
                 self.end(f, host, object, NO_SPACE);
                 return (None, None);
             };

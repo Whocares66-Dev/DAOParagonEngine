@@ -6101,30 +6101,210 @@ mod combat_tests {
         assert_eq!(sight_offset(&mut w, c), 0.0);
     }
 
-    /// `Commands::AttackStart` (0x00742FD0): nothing starts for an attacker that is no creature (0x00743006) or a target naming no
-    /// object (0x0074302C); else the approach is chosen once (0x00743057), so a bow put away mid-command leaves the ranged
-    /// approach and its range (the sub-actions' data, 0x007430D6 and 0x00743162 fresh, 0x00743209 the command's copied, are made
-    /// then, and nothing after reads the hands again).
+    /// For `Commands::AttackStart`: apr_base (2) every row a humanoid, `PerSpace` 0.35 for row 1, 0.45 for row 5, 0.25 for row 6;
+    /// bitm_base (6) base item 10 a bow (Type 6) of Range `range`, 11 a bow with no Range, 13 a sword (Type 2).
+    struct Kit {
+        range: f32,
+    }
+
+    impl Data for Kit {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (6, "Type", 10 | 11) => Some(6),
+                (6, "Type", 13) => Some(2),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (6, "Range", 10) => Some(self.range),
+                (2, "PerSpace", 1) => Some(0.35),
+                (2, "PerSpace", 5) => Some(0.45),
+                (2, "PerSpace", 6) => Some(0.25),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (table == 2 && column == "CombatModelTree").then(|| "combat_humanoid".into())
+        }
+    }
+
+    const KIT: Kit = Kit { range: 45.0 };
+
+    /// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`.
+    fn start_with(
+        w: &mut World,
+        data: &dyn Data,
+        attacker: u32,
+        target: u32,
+        command: &CommandData,
+    ) -> Option<crate::swing::AttackState> {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        crate::swing::attack_start(&f, attacker, target, command, 0.0)
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): an attacker that is no creature (the vslot +0x10 cast null, `JZ` at 0x00743006)
+    /// starts nothing.
     #[test]
-    fn attack_start_chooses_the_approach_once() {
+    fn attack_start_0x00742fd0_starts_nothing_for_an_attacker_that_is_no_creature() {
+        let (mut w, area) = world();
+        let foe = armed(&mut w, area, 5, None);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
+        assert!(start_with(&mut w, &KIT, chest, foe, &CommandData::default()).is_none());
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): a target id naming no object (`GetObjectById` null, `JZ` at 0x0074302C) starts
+    /// nothing; one naming an object that is no creature starts the attack.
+    #[test]
+    fn attack_start_0x00742fd0_starts_nothing_for_a_target_naming_no_object() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, Some(13));
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
+        assert!(start_with(&mut w, &KIT, me, 9999, &CommandData::default()).is_none());
+        assert!(start_with(&mut w, &KIT, me, OBJECT_INVALID, &CommandData::default()).is_none());
+        assert!(start_with(&mut w, &KIT, me, chest, &CommandData::default()).is_some());
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0) answers 1 (0x0074326E) for a creature at an object: the attack is under way, the
+    /// command's own, none of its steps begun.
+    #[test]
+    fn attack_start_0x00742fd0_starts_the_attack_for_a_creature_at_an_object() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, Some(13));
+        let foe = armed(&mut w, area, 5, None);
+        let command = CommandData {
+            id: 7,
+            ..CommandData::default()
+        };
+        let state = start_with(&mut w, &KIT, me, foe, &command).expect("the attack starts");
+        assert_eq!((state.command, state.target), (7, foe));
+        assert!(!state.turning && state.prepared.is_none() && state.swing.is_none());
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0) writes the target at the creature's combat data +4 (0x00743038), before any
+    /// sub-action and whether it lives or not; a target naming no object, or an attacker that is no creature, writes nothing.
+    #[test]
+    fn attack_start_0x00742fd0_writes_the_attack_target_alive_or_dead() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, Some(13));
+        let foe = armed(&mut w, area, 5, None);
+        set_health(&mut w, foe, 0.0);
+        let attack = |target: u32| CommandData {
+            kind: crate::commands::ATTACK,
+            objects: vec![target],
+            ..CommandData::default()
+        };
+        w.add_command(me, attack(foe));
+        w.start_next(me);
+        assert_eq!(w.get(me).unwrap().creature.attack_target, Some(foe));
+        let other = armed(&mut w, area, 1, Some(13));
+        w.add_command(other, attack(9999));
+        w.start_next(other);
+        assert_eq!(w.get(other).unwrap().creature.attack_target, None);
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): `HasRangedWeapon` (0x006A2AD0 at 0x0074304B) chooses sub-action 15, the ranged
+    /// approach, for a bow, and 4, the melee one, for a sword or an empty hand (0x00743057).
+    #[test]
+    fn attack_start_0x00742fd0_chooses_ranged_for_a_bow_and_melee_otherwise() {
+        let (mut w, area) = world();
+        let foe = armed(&mut w, area, 5, None);
+        let bow = armed(&mut w, area, 1, Some(10));
+        let sword = armed(&mut w, area, 1, Some(13));
+        let bare = armed(&mut w, area, 1, None);
+        let ranged = |w: &mut World, c: u32| start_with(w, &KIT, c, foe, &CommandData::default()).unwrap().ranged;
+        assert_eq!(ranged(&mut w, bow), Some(45.0));
+        assert_eq!(ranged(&mut w, sword), None);
+        assert_eq!(ranged(&mut w, bare), None);
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): the approach is chosen once (0x00743057), and the choice is what sub-action 0x32
+    /// keeps in its int 1 (0x0074323B) for `AttackPrepare`: a bow put away under the command leaves the ranged approach and
+    /// its range, a bow taken up leaves the melee one.
+    #[test]
+    fn attack_start_0x00742fd0_chooses_the_approach_once() {
         let (mut w, area) = world();
         let me = armed(&mut w, area, 1, Some(10));
-        let foe = creature(&mut w, area, 1, Vec3::new(10.0, 0.0, 0.0));
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
-        let command = CommandData::default();
-        let start = |w: &mut World, attacker: u32, target: u32| {
-            let mut f = Functions::new(w);
-            f.data = Some(&PLAIN);
-            crate::swing::attack_start(&f, attacker, target, &command, 0.0).map(|s| s.ranged)
+        let foe = armed(&mut w, area, 5, None);
+        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        let bow = w.get_mut(me).unwrap().equipped.remove(&0).unwrap();
+        assert_eq!((state.ranged, range(&mut w, Some(&KIT), me)), (Some(45.0), None));
+        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        w.get_mut(me).unwrap().equipped.insert(0, bow);
+        assert_eq!((state.ranged, range(&mut w, Some(&KIT), me)), (None, Some(45.0)));
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): the ranged approach's float 0 is the bow's `Range` (`CRules::GetFloat` at
+    /// 0x0074309D), 65505 where it has none (0x0074305D), through `ClampReach60` (0x0069F330): at or over 60 it is 60.
+    #[test]
+    fn attack_start_0x00742fd0_ranged_range_is_the_bows_capped_at_60() {
+        let (mut w, area) = world();
+        let foe = armed(&mut w, area, 5, None);
+        let bow = armed(&mut w, area, 1, Some(10));
+        let no_range = armed(&mut w, area, 1, Some(11));
+        let mut ranged = |data: &Kit, c: u32| {
+            start_with(&mut w, data, c, foe, &CommandData::default())
+                .unwrap()
+                .ranged
         };
-        assert_eq!(start(&mut w, me, foe), Some(Some(45.0)));
-        assert_eq!(start(&mut w, chest, foe), None);
-        assert_eq!(start(&mut w, me, 9999), None);
-        let mut f = Functions::new(&mut w);
-        f.data = Some(&PLAIN);
-        let state = crate::swing::attack_start(&f, me, foe, &command, 0.0).unwrap();
-        w.get_mut(me).unwrap().equipped.clear();
-        assert_eq!((state.ranged, range(&mut w, Some(&PLAIN), me)), (Some(45.0), None));
+        assert_eq!(ranged(&Kit { range: 59.5 }, bow), Some(59.5));
+        assert_eq!(ranged(&Kit { range: 60.0 }, bow), Some(super::RANGED_CAP));
+        assert_eq!(ranged(&Kit { range: 75.0 }, bow), Some(super::RANGED_CAP));
+        assert_eq!(ranged(&KIT, no_range), Some(super::RANGED_CAP));
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): the ranged approach's float 1 is `CCObject::PersonalSpaces` (0x00695320 at
+    /// 0x007430B7), the attacker's and the target's together (0 for a target that is no creature), taken at the start: an
+    /// appearance changed under the command does not change it.
+    #[test]
+    fn attack_start_0x00742fd0_ranged_spaces_are_both_taken_at_the_start() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, Some(10));
+        let foe = armed(&mut w, area, 5, None);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
+        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        assert!((state.spaces - 0.8).abs() < 1e-6, "{}", state.spaces);
+        w.get_mut(me).unwrap().appearance = 6;
+        w.get_mut(foe).unwrap().appearance = 6;
+        assert!((state.spaces - 0.8).abs() < 1e-6, "{}", state.spaces);
+        let state = start_with(&mut w, &KIT, me, chest, &CommandData::default()).unwrap();
+        assert_eq!(state.spaces, 0.25);
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): the melee approach's float 3 is the attacker's own `PersonalSpace` (slot 0x9C at
+    /// 0x007431AB), not the target's, taken at the start.
+    #[test]
+    fn attack_start_0x00742fd0_melee_space_is_the_attackers_own() {
+        let (mut w, area) = world();
+        let me = armed(&mut w, area, 1, Some(13));
+        let foe = armed(&mut w, area, 5, None);
+        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        assert_eq!(state.spaces, 0.35);
+        w.get_mut(me).unwrap().appearance = 6;
+        assert_eq!(state.spaces, 0.35);
+        let state = start_with(&mut w, &KIT, me, foe, &CommandData::default()).unwrap();
+        assert_eq!(state.spaces, 0.25);
+    }
+
+    /// `Commands::AttackStart` (0x00742FD0): either approach's float 5 is the command's float 5 (0x00743137, 0x007431DC), the
+    /// approach's timeout; a command with none has none.
+    #[test]
+    fn attack_start_0x00742fd0_the_timeout_is_the_commands_float_5() {
+        let (mut w, area) = world();
+        let foe = armed(&mut w, area, 5, None);
+        let bow = armed(&mut w, area, 1, Some(10));
+        let sword = armed(&mut w, area, 1, Some(13));
+        let timed = CommandData {
+            floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.5],
+            ..CommandData::default()
+        };
+        for c in [bow, sword] {
+            let state = start_with(&mut w, &KIT, c, foe, &timed).unwrap();
+            assert_eq!((state.approach.timeout, state.approach.countdown_ms), (Some(2.5), 2500));
+            let state = start_with(&mut w, &KIT, c, foe, &CommandData::default()).unwrap();
+            assert_eq!(state.approach.timeout, None);
+        }
     }
 
     /// apr_base (2) of `PerSpace` alone: row 5 0.45, row 3 0, no other row a cell.
