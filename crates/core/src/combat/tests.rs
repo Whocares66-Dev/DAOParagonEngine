@@ -1680,6 +1680,85 @@ fn get_health_of_other_kinds_is_their_slot() {
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(trigger)]), [I(-1)]);
 }
 
+/// Runs `command` over `args` (the first on top) with the ability rows and answers whether the script aborted.
+fn aborts(world: &mut World, command: u16, args: &[Value]) -> bool {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(world);
+    f.data = Some(&AbilityRows);
+    machine.run(&script, &mut f).is_err()
+}
+
+/// IsAbilityAvailable (0x0065A690) pops the object (0x0065A6A5), then the ability (0x0065A6CC), and pushes one int: a
+/// creature meeting 100's prerequisites, given first, then 100, leaves 1 alone on the stack.
+#[test]
+fn is_ability_available_pops_the_object_then_the_ability_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 12.0);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(1)]);
+}
+
+/// IsAbilityAvailable (0x0065A690): a failed object pop returns -0x27F (0x0065A6AE): the script aborts.
+#[test]
+fn is_ability_available_with_no_object_to_pop_aborts() {
+    let mut w = World::default();
+    creature(&mut w);
+    assert!(aborts(&mut w, IS_ABILITY_AVAILABLE, &[I(5), I(100)]));
+}
+
+/// IsAbilityAvailable (0x0065A690): a failed ability pop returns -0x27F too (0x0065A6D3 to 0x0065A6AE): the script
+/// aborts.
+#[test]
+fn is_ability_available_with_no_ability_to_pop_aborts() {
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 12.0);
+    assert!(aborts(&mut w, IS_ABILITY_AVAILABLE, &[O(c), F(100.0)]));
+}
+
+/// IsAbilityAvailable (0x0065A690): anything GetCreatureById (0x005D58C0) finds no creature for answers 0 (0x0065A716):
+/// no object, an unused id, a placeable.
+#[test]
+fn is_ability_available_of_no_creature_is_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [OBJECT_INVALID, c + 1000, p] {
+        assert_eq!(
+            call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(o), I(100)]),
+            [I(0)],
+            "object {o}"
+        );
+    }
+}
+
+/// IsAbilityAvailable (0x0065A690): a creature whose GetStats (0x0069FE20) answers none, without the party's
+/// per-member data (stats+0x1B4), answers 0 though it meets 100's prerequisites (0x0065A6F1).
+#[test]
+fn is_ability_available_without_party_data_is_0() {
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 12.0);
+    w.interface.quickbars.remove(&c);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(0)]);
+}
+
+/// IsAbilityAvailable (0x0065A690): a creature with its stats answers `CCCreatureStats::IsAbilityAvailable` (0x0071BEF0)
+/// as 0 or 1 (MOVZX at 0x0065A705): STR 11 short of 100's 12 is 0, STR 12 is 1.
+#[test]
+fn is_ability_available_answers_the_stats_as_0_or_1() {
+    let mut w = World::default();
+    let c = attribute_prerequisite_creature(&mut w, 11.0);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(0)]);
+    call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(1), F(12.0), I(BASE)]);
+    assert_eq!(call_abi(&mut w, IS_ABILITY_AVAILABLE, &[O(c), I(100)]), [I(1)]);
+}
+
 /// GetHealth (0x0065A1E0): a failed object pop answers -0x27F (0x0065A1F4) before anything is pushed: the script
 /// aborts with an error.
 #[test]
