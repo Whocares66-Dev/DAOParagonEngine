@@ -1652,6 +1652,20 @@ mod tests {
         }
     }
 
+    /// A pooled creature's string at +0x1CC is its pool's resource as CreatePoolCreatures gave it, extension and all: that
+    /// is what GetResRef pushes (0x00659595).
+    #[test]
+    fn get_res_ref_0x006594e0_a_pooled_creature_answers_its_pools_resource() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "res", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().creature.pool = Some(crate::world::pool::PoolRef {
+            name: "wolf.utc".into(),
+            available: false,
+        });
+        assert_eq!(get_res_ref(&mut world, O(c)).unwrap(), string("wolf.utc"));
+    }
+
     /// An area (type byte 4) pushes its own ResRef, through slot 8 (+0x80, 0x006595B9), not its tag.
     #[test]
     fn get_res_ref_0x006594e0_an_area_answers_its_resref() {
