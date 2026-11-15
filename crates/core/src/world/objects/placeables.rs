@@ -588,17 +588,20 @@ pub fn model_top_height(table: Option<f32>, corner_z: Option<[f32; 8]>, z: f32) 
 /// is its four corner cells (`corners`, each as `Pathfinding::Grid::CellPosition` 0x00A49B70 gives it in the patch's own frame: the
 /// grid's origin (+0, +4) plus the index times the cell size (+0x30) plus the offset +0x38; the calls' (row, column) are (0, 0),
 /// (0, columns - 1), (rows - 1, columns - 1) and (rows - 1, 0), columns +0x20 and rows +0x24, so in x and y the corners run (0, 0),
-/// (max, 0), (max, max), (0, max)) grown by half a cell (+0x30 * 0.5) outward, turned by the facing (`Quaternion::FromTo`
-/// of +y to the facing) and moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`).
-/// A placeable with no patch for its state covers nothing.
-pub fn patch_covers(corners: &[Vec2; 4], cell: f32, facing: Vec2, at: Vec2, point: Vec2) -> bool {
+/// (max, 0), (max, max), (0, max)) grown by half a cell (+0x30 * 0.5) outward, turned by `Quaternion::FromTo` (0x004EDF80, at
+/// 0x0074DE48) of +y onto the placeable's orientation vector (+0x130) as it is, in 3-D (`Quaternion::RotateVector` 0x004CB6D0), and
+/// moved to the placeable's place, then tested as a polygon in x and y (`Geometry::PointInPolygon2D`). So a placeable faced along
+/// a never-set (0, 0, 0) vector is turned as one faced along +x (FromTo's [`Vec3::normalized_or_x_axis`]), and a tilted one's patch
+/// is narrowed by the tilt. The corners' height is the patch's cell height (`Grid::CellHeight` 0x00A492D0), 0 for a patch with
+/// no heights, as the placeables' `.pwk` patches are read ([`crate::movement::walkgrid::WalkPatch`] holds none).
+pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2, point: Vec2) -> bool {
     let h = cell * 0.5;
     let grow = [[-h, -h], [h, -h], [h, h], [-h, h]];
+    let turn = crate::math::Quat::from_to(Vec3::Y, orientation); // CALL 0x004EDF80 at 0x0074DE48
     let poly: Vec<Vec2> = (0..4)
         .map(|i| {
-            let (x, y) = (corners[i].x + grow[i][0], corners[i].y + grow[i][1]);
-            // The rotation taking (0, 1) to the facing.
-            Vec2::new(x * facing.y + y * facing.x + at.x, -x * facing.x + y * facing.y + at.y)
+            let corner = Vec3::new(corners[i].x + grow[i][0], corners[i].y + grow[i][1], 0.0);
+            turn.rotate(corner).xy() + at // CALL 0x004CB6D0, then ADDPS of +0x120
         })
         .collect();
     // 0x0074DF66: `Geometry::PointInPolygon2D` (0x004EB100).
@@ -629,8 +632,13 @@ pub fn covers(data: Option<&dyn crate::Data>, placeable: &crate::Object, point: 
         cell(last_row, last_column),
         cell(last_row, 0),
     ];
-    let facing = crate::doors::facing_direction(placeable.facing());
-    patch_covers(&corners, patch.cell, facing, placeable.position.xy(), point)
+    patch_covers(
+        &corners,
+        patch.cell,
+        placeable.orientation,
+        placeable.position.xy(),
+        point,
+    )
 }
 
 /// A placeable's shapes in the scene.
@@ -1189,7 +1197,7 @@ mod rules {
             Vec2::new(1.0, 0.0),
             Vec2::new(0.0, 0.0),
         ];
-        let up = Vec2::new(0.0, 1.0);
+        let up = Vec3::Y;
         assert!(patch_covers(
             &corners,
             1.0,
@@ -1214,7 +1222,7 @@ mod rules {
             Vec2::new(10.0, 13.0)
         ));
         // Turned to face +x, the long side lies along y.
-        let east = Vec2::new(1.0, 0.0);
+        let east = Vec3::X;
         assert!(patch_covers(
             &corners,
             1.0,
@@ -1229,6 +1237,140 @@ mod rules {
             Vec2::new(10.0, 10.0),
             Vec2::new(14.0, 10.0)
         ));
+    }
+
+    /// The patches of the placeables these tests make, by appearance, for state 0 alone: 1 a row of 9 one-metre cells along x,
+    /// based at (5, 0) with a padding of 0.25; 2 the same as a column (9 rows, 1 column); 3 a patch of no rows; 4 one of no
+    /// columns. Any other appearance has none.
+    struct Patches;
+    impl crate::world::game::Data for Patches {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+            if state != 0 {
+                return None;
+            }
+            let (columns, rows) = match appearance {
+                1 => (9, 1),
+                2 => (1, 9),
+                3 => (9, 0),
+                4 => (0, 9),
+                _ => return None,
+            };
+            Some(crate::movement::walkgrid::WalkPatch {
+                columns,
+                rows,
+                cell: 1.0,
+                base: Vec2::new(5.0, 0.0),
+                padding: 0.25,
+                cells: vec![0; (columns * rows).max(0) as usize],
+            })
+        }
+    }
+
+    /// A placeable of `appearance` at (10, 10, 0), faced along `orientation`.
+    fn patched(appearance: i32, orientation: Vec3) -> (World, u32) {
+        let mut w = World::default();
+        let p = placeable(&mut w);
+        let o = w.get_mut(p).unwrap();
+        o.appearance = appearance;
+        o.position = Vec3::new(10.0, 10.0, 0.0);
+        o.orientation = orientation;
+        (w, p)
+    }
+
+    /// Whether the placeable covers the point `offset` from its place.
+    fn covers_at(w: &World, p: u32, offset: Vec2) -> bool {
+        covers(Some(&Patches), w.get(p).unwrap(), Vec2::new(10.0, 10.0) + offset)
+    }
+
+    /// The far end of the row patch of appearance 1 from the placeable's place, unturned: the last cell (column 8) at
+    /// 8 x 1 + 0.25 + 5 in x and 0.25 in y.
+    const FAR_END: Vec2 = Vec2::new(13.25, 0.25);
+
+    /// `Covers` (0x0074DC40, 0x0074DC84-0x0074DCA1): a state with no patch covers nothing, even the patch's own cells.
+    #[test]
+    fn covers_0x0074dc40_a_state_with_no_patch_covers_nothing() {
+        let (mut w, p) = patched(1, Vec3::Y);
+        assert!(covers_at(&w, p, FAR_END));
+        w.get_mut(p).unwrap().state.insert(PLACEABLE_STATE, 1);
+        assert!(!covers_at(&w, p, FAR_END));
+        let (w, p) = patched(9, Vec3::Y);
+        assert!(!covers_at(&w, p, FAR_END), "an appearance with no patches");
+        assert!(!covers(None, w.get(p).unwrap(), Vec2::new(10.0, 10.0)), "no host data");
+    }
+
+    /// `Covers` (0x0074DC40, 0x0074DCAB and 0x0074DCB5): a patch of no rows, or of no columns, covers nothing.
+    #[test]
+    fn covers_0x0074dc40_a_patch_of_no_rows_or_columns_covers_nothing() {
+        for appearance in [3, 4] {
+            let (w, p) = patched(appearance, Vec3::Y);
+            assert!(!covers_at(&w, p, FAR_END), "appearance {appearance}");
+            assert!(!covers_at(&w, p, Vec2::new(5.25, 0.25)), "appearance {appearance}");
+        }
+    }
+
+    /// `Covers` (0x0074DC40): the corners are `CellPosition`'s (0x00A49B70: index x cell + padding + base), x from the column and y
+    /// from the row, grown by half a cell: a row patch reaches 8 m along x from its base and a column patch 8 m along y; neither
+    /// reaches the other's far end, nor back past its base.
+    #[test]
+    fn covers_0x0074dc40_takes_the_corner_cells_by_column_and_row() {
+        let (w, row) = patched(1, Vec3::Y);
+        assert!(covers_at(&w, row, FAR_END));
+        assert!(
+            covers_at(&w, row, FAR_END + Vec2::new(0.4, 0.0)),
+            "inside the half-cell margin"
+        );
+        assert!(!covers_at(&w, row, Vec2::new(5.25, 8.25)));
+        assert!(!covers_at(&w, row, Vec2::new(-4.0, 0.25)), "back past the base");
+        let (w, column) = patched(2, Vec3::Y);
+        assert!(covers_at(&w, column, Vec2::new(5.25, 8.25)));
+        assert!(!covers_at(&w, column, FAR_END));
+    }
+
+    /// `Covers` (0x0074DC40): `Quaternion::FromTo` (0x004EDF80) of +y onto +x turns the patch a quarter turn clockwise about the
+    /// placeable's place, (x, y) to (y, -x).
+    #[test]
+    fn covers_0x0074dc40_turns_the_patch_from_y_onto_the_orientation() {
+        let (w, p) = patched(1, Vec3::X);
+        assert!(covers_at(&w, p, Vec2::new(FAR_END.y, -FAR_END.x)));
+        assert!(!covers_at(&w, p, FAR_END));
+        // A vector not unit is made unit first: the same turn.
+        let (w, p) = patched(1, Vec3::new(3.0, 0.0, 0.0));
+        assert!(covers_at(&w, p, Vec2::new(FAR_END.y, -FAR_END.x)));
+    }
+
+    /// `Covers` (0x0074DC40): a never-set orientation (0, 0, 0) is made +x by `FromTo` (`Vec3::normalized_or_x_axis`, 0x004EE000),
+    /// so the patch is turned as for a placeable faced along +x, not left as for +y.
+    #[test]
+    fn covers_0x0074dc40_a_zero_orientation_turns_as_plus_x() {
+        let (w, p) = patched(1, Vec3::ZERO);
+        assert!(covers_at(&w, p, Vec2::new(FAR_END.y, -FAR_END.x)));
+        assert!(!covers_at(&w, p, FAR_END));
+    }
+
+    /// `Covers` (0x0074DC40): faced along -y, `FromTo` from exactly `UnitY` is a half turn about +z (0x004EE0CF), (x, y) to (-x, -y).
+    #[test]
+    fn covers_0x0074dc40_faced_along_minus_y_is_a_half_turn() {
+        let (w, p) = patched(1, Vec3::new(0.0, -1.0, 0.0));
+        assert!(covers_at(&w, p, -FAR_END));
+        assert!(!covers_at(&w, p, FAR_END));
+    }
+
+    /// `Covers` (0x0074DC40, `Geometry::PointInPolygon2D` 0x004EB100): x and y alone are tested, so a placeable high above the
+    /// point still covers it.
+    #[test]
+    fn covers_0x0074dc40_ignores_height() {
+        let (mut w, p) = patched(1, Vec3::Y);
+        w.get_mut(p).unwrap().position.z = 50.0;
+        assert!(covers_at(&w, p, FAR_END));
     }
 
     /// The `placeable_types` (table 93) `Height` of row 4 only.
