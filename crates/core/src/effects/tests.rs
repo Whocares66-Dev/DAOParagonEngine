@@ -636,6 +636,33 @@ fn holding(effects: Vec<EffectData>) -> (World, u32) {
     (w, c)
 }
 
+/// A visual effect of the ability whose engine int 2 and script int 0 are the given rows.
+fn visual(id: i32, ability: i32, engine_row: i32, script_row: i32) -> EffectData {
+    let mut e = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, ability, OBJECT_INVALID, id);
+    e.engine.ints = vec![0, 0, engine_row];
+    e.ints = vec![script_row];
+    e
+}
+
+/// `EffectMatcher::VfxIs` (0x00742D10): an effect matches when `CDataArrays::GetInteger(2)` on its engine arguments
+/// (+0x54, 0x00742D16) equals the row (`CMP` at 0x00742D20, `SETZ` at 0x00742D24); one of another engine int 2 stays.
+#[test]
+fn effect_matcher_vfx_is_0x00742d10_matches_only_the_engine_int_2_equal_to_the_row() {
+    let (mut w, c) = holding(vec![visual(1, 7, 12, 12), visual(2, 7, 13, 13), visual(3, 7, 12, 12)]);
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, 7);
+    assert_eq!(effect_on(&w, c).iter().map(|e| e.id).collect::<Vec<_>>(), [2]);
+}
+
+/// `EffectMatcher::VfxIs` (0x00742D10) reads the engine arguments' int 2 (`ADD ECX,0x54` at 0x00742D16, `PUSH 0x2` at
+/// 0x00742D14), not the script's int 0: a script int 0 equal to the row does not match, an engine int 2 equal to it
+/// does whatever the script int 0 holds.
+#[test]
+fn effect_matcher_vfx_is_0x00742d10_reads_the_engine_int_2_not_the_script_int_0() {
+    let (mut w, c) = holding(vec![visual(1, 7, 13, 12), visual(2, 7, 12, 99)]);
+    remove_visual_effects(&mut Functions::new(&mut w), c, 12, 7);
+    assert_eq!(effect_on(&w, c).iter().map(|e| e.id).collect::<Vec<_>>(), [1]);
+}
+
 /// 0x00A64950 walks the list from its first entry to its last, appending each match once, in the list's order.
 #[test]
 fn collect_matching_effects_keeps_the_list_order() {
