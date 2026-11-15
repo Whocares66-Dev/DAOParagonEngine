@@ -990,6 +990,75 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
     assert!(crate::take_autosave(&mut world));
 }
 
+/// ShowDeathScreen (`ScriptCommand::SHOWDEATHSCREEN` 0x00660D60) over the given cells: the stack left, or the run's error.
+fn show_death_screen(world: &mut World, pushed: Vec<Op>) -> Result<Vec<Value>, String> {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SHOW_DEATH_SCREEN,
+        args: 1,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    machine
+        .run(&script, &mut functions)
+        .map(|_| machine.stack().to_vec())
+        .map_err(|e| e.to_string())
+}
+
+/// CapturedOnDeath is `bCaptured == 1` (CMP / SETZ at 0x00660D85): 1 alone sets it; 2, -1 and 0 clear it, an earlier TRUE
+/// included.
+#[test]
+fn showdeathscreen_0x00660d60_captured_is_exactly_one() {
+    let mut world = World::default();
+    show_death_screen(&mut world, vec![int(1)]).unwrap();
+    assert!(world.interface.captured_on_death);
+    for v in [2, -1, 0] {
+        world.interface.captured_on_death = true;
+        show_death_screen(&mut world, vec![int(v)]).unwrap();
+        assert!(!world.interface.captured_on_death, "bCaptured {v}");
+    }
+}
+
+/// SetGameMode(2, 0, 0) at 0x00660DB1, whatever the int: GM_DEAD, a base mode, filed in the base slot unforced
+/// (0x006414A0), the mode itself not yet changed.
+#[test]
+fn showdeathscreen_0x00660d60_files_the_dead_mode_unforced() {
+    for v in [1, 0, 5] {
+        let mut world = World::default();
+        show_death_screen(&mut world, vec![int(v)]).unwrap();
+        let ui = &world.interface;
+        assert_eq!(
+            (ui.base_mode, ui.base_force, ui.base_pending),
+            (GameMode::Dead, false, true),
+            "bCaptured {v}"
+        );
+        assert_eq!(ui.game_mode, GameMode::Explore);
+    }
+}
+
+/// A pop that fails (StackPopInteger 0x00A2F3C0 on a cell that is no int, or none) returns -639 (0x00660D7C): the script
+/// fails, CapturedOnDeath is left and no mode is filed.
+#[test]
+fn showdeathscreen_0x00660d60_a_failed_pop_fails_and_changes_nothing() {
+    for pushed in [vec![s("x")], vec![]] {
+        let mut world = World::default();
+        world.interface.captured_on_death = true;
+        assert!(show_death_screen(&mut world, pushed).is_err());
+        assert!(world.interface.captured_on_death);
+        assert!(!world.interface.base_pending && world.interface.mode_requests.is_empty());
+    }
+}
+
+/// A success answers 0 (0x00660DB6) and pushes nothing: the cells under the argument stay.
+#[test]
+fn showdeathscreen_0x00660d60_pushes_nothing() {
+    let mut world = World::default();
+    let stack = show_death_screen(&mut world, vec![int(9), int(1)]).unwrap();
+    assert_eq!(stack, [Value::Int(9)]);
+}
+
 /// 0x006CB740 refuses the save with a switch to loading queued (an area transition asked for, not begun) and in the
 /// loading mode's state 2 (a saved game's load) or 3 (saving): no autosave is asked for.
 #[test]
