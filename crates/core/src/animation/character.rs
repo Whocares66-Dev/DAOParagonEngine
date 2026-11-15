@@ -346,6 +346,24 @@ pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
     }
 }
 
+/// `BuildAppearanceModel` (0x006C0DE0): whether a creature of model `kind` ([`get_model_kind`]) is given a head of parts.
+/// Its switch on the kind (0x006C1013, the table at 0x006C12EC) asks `CAppearance::HeadModels` (0x0074B010) and lists the
+/// head's eyes and lashes for the lower levels (`model_node::LOD_UNDRAWN_HEAD_SLOTS`) for [`MODEL_KIND_H`] (0x006C10E5) and
+/// [`MODEL_KIND_P`] (0x006C11BD) alone; [`MODEL_KIND_S`] and [`MODEL_KIND_W`] (0x006C101A) load the row's one model and
+/// nothing over it, and `SetupHeadParts` (0x006BFCD0) only tints that model's `mesh1` for them; any other kind loads nothing.
+pub fn build_appearance_model_takes_head(kind: u32) -> bool {
+    matches!(kind, MODEL_KIND_H | MODEL_KIND_P)
+}
+
+/// `BuildAppearanceModel` (0x006C0DE0): whether the player character without a head morph of its own takes the morph its
+/// save holds (the save's player struct's SavegamePlayerMorph, field 16950 `PUSH 0x4236` at 0x006C0EBC, loaded into the
+/// appearance's head morph at 0x006C0F96): only while its appearance (+0x58) is its original one (+0x5A), the two words
+/// compared at 0x006C0E93, so a shape the scripts gave it (the Fade's forms) has no saved head over it. `original` is none
+/// for a creature whose original row was never set apart, which is its row itself.
+pub fn build_appearance_model_takes_player_morph(appearance: i32, original: Option<i32>) -> bool {
+    original.is_none_or(|original| original as u16 == appearance as u16)
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty for another.
 pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
     let race = match race {
@@ -820,6 +838,47 @@ mod tests {
         for t in ["", "c", "x"] {
             assert!(!takes_model_scale(t), "{t}");
         }
+    }
+
+    /// `BuildAppearanceModel` (0x006C0DE0): the switch asks for head models in its h case (0x006C10E5) and its p case
+    /// (0x006C11BD) alone; s and w (0x006C101A) load one model with nothing over it, and any other kind loads nothing.
+    #[test]
+    fn build_appearance_model_0x006c0de0_only_h_and_p_take_a_head() {
+        assert!(build_appearance_model_takes_head(MODEL_KIND_H));
+        assert!(build_appearance_model_takes_head(MODEL_KIND_P));
+        for kind in [0, MODEL_KIND_S, MODEL_KIND_W, 3, 5, 16] {
+            assert!(!build_appearance_model_takes_head(kind), "kind {kind}");
+        }
+    }
+
+    /// The kind is `GetModelKind`'s of the appearance row (CALL 0x007490D0 at 0x006C1002): row 0 is s and takes no head
+    /// whatever its cell, a row of an unknown letter takes none, an h or a p row (in any case) takes one.
+    #[test]
+    fn build_appearance_model_0x006c0de0_takes_the_rows_kind() {
+        let d = ModelTypes(vec![(0, "p"), (1, "s"), (2, "w"), (3, "H"), (4, "p"), (5, "c")]);
+        let takes = |row| build_appearance_model_takes_head(get_model_kind(&d, row));
+        assert_eq!(
+            [0, 1, 2, 3, 4, 5, 6].map(takes),
+            [false, false, false, true, true, false, false]
+        );
+    }
+
+    /// 0x006C0E8B to 0x006C0E96: the saved morph only where the appearance's word is its original's; a row the scripts
+    /// changed has none, and a creature whose original was never set apart takes it.
+    #[test]
+    fn build_appearance_model_0x006c0de0_saved_morph_only_in_the_original_appearance() {
+        assert!(build_appearance_model_takes_player_morph(3, Some(3)));
+        assert!(build_appearance_model_takes_player_morph(3, None));
+        assert!(!build_appearance_model_takes_player_morph(9, Some(3)));
+        assert!(!build_appearance_model_takes_player_morph(0, Some(3)));
+    }
+
+    /// The two are compared as words (MOVZX of +0x58 and +0x5A at 0x006C0E8B): rows that differ above the low 16 bits are
+    /// one row.
+    #[test]
+    fn build_appearance_model_0x006c0de0_compares_the_rows_as_words() {
+        assert!(build_appearance_model_takes_player_morph(0x1_0003, Some(3)));
+        assert!(!build_appearance_model_takes_player_morph(0x1_0003, Some(4)));
     }
 
     /// A slot below 7 keeps the byte written to it, any byte, and a later write replaces it (0x00747D9F).

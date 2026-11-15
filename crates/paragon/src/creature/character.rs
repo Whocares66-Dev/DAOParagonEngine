@@ -7,8 +7,12 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
+use crate::scripting::install_data::InstallData;
 use daolib_sys::{CreatureInt, CreatureText, Index, Look, LookItem, Morph, Resolved};
-use paragon_core::animation::character::{hero_preset, load_slot_tints};
+use paragon_core::animation::character::{
+    build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind, hero_preset,
+    load_slot_tints,
+};
 use paragon_core::model_node::{LodUndrawn, model_file_for_level};
 
 /// What a character is drawn with.
@@ -230,8 +234,13 @@ pub fn hero_look(world: &paragon_core::World) -> Option<Look> {
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: hero.state.get("gender").copied().unwrap_or(1),
+        // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
         head_morph: made_head()
-            .or_else(embedded_morph)
+            .or_else(|| {
+                build_appearance_model_takes_player_morph(hero.appearance, hero.creature.original_appearance)
+                    .then(embedded_morph)
+                    .flatten()
+            })
             .unwrap_or_else(|| hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied())),
         hair_color: 0,
         skin_tint: 0,
@@ -333,7 +342,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         found
     };
     if !resolved.parts {
-        // One model, its head morph's parts over it where it has one (the classroom's children);
+        // One model, its head morph's parts over it where it has one and is a hybrid (h; the classroom's children);
         // not a head preset, the hero's, which is a humanoid's (the hero in a bear's shape).
         parts.skeleton = model(&resolved.model, &mut parts);
         // Its body tint (BodyTint's row of body_tints, core's Character::tints[5]): the .tnt its model's materials
@@ -402,6 +411,12 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     }
     if parts.skeleton.is_none() && resolved.parts {
         parts.notes.push("no chest part".into());
+    }
+    // A head of parts for a hybrid (h) and a humanoid of parts (p) alone; a creature of one model (s, w) is that model
+    // and nothing over it (core's `build_appearance_model_takes_head`, 0x006C0DE0).
+    let kind = get_model_kind(&InstallData::new(install, None), resolved.appearance);
+    if !build_appearance_model_takes_head(kind) {
+        return parts;
     }
     // A creature without a head morph: its head's parts from its template (core's Head, from
     // the PartList), each the helmet leaves: face, eyes, hair, beard.
