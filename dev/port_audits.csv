@@ -661,7 +661,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00640330,Stub::VectorEmpty_Shift4,changed,False,True,b3-1112-192106-21452,0.48,2.1
 0x006403F0,GameModeController::ShowRoofsForScene,changed,True,,b1-1115-061322-49640,3.94,9.7
 0x00640C60,GameModeController::TakeRequest,changed,True,,b10-1115-070616-49640,2.91,6.6
+0x00641220,GameModeController::InsertRequest,changed,False,,b11-1115-075504-49640,0.41,2.2
 0x006414A0,GameModeController::SetGameMode,changed,True,,b7-1115-023038-46700,3.69,5.5
+0x00641D30,GameModeController::SwitchMode,changed,True,,b11-1115-075504-49640,2.76,8.1
+0x00641F90,GameModeController::Update,changed,False,,b11-1115-075504-49640,0.66,2.3
 0x00642C70,SaveGame::SlotPrefix,changed,True,,b9-1114-214233-44076,0.78,2.3
 0x00642E20,CreatureProperties::GetProperty,changed,False,,b9-1114-153234-32464,0.36,0.9
 0x00643570,ScriptBackend::ForScript_SetCheatUsedFlag,changed,False,,b6-1114-205902-44076,0.72,1.8
@@ -886,6 +889,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0065D7D0,ScriptCommand::SETITEMHERALDRY,changed,True,,b1-1114-225637-44076,3.35,7.5
 0x0065D8A0,ScriptCommand::LOADITEMSFROMTEMPLATE,changed,False,,b12-1114-232930-44076,0.51,1.1
 0x0065DB60,ScriptCommand::HASCONVERSATION,changed,False,,b3-1115-071102-49640,0.66,1.5
+0x0065DBD0,ScriptCommand::GETCONVERSATIONENTRYPARAMETER,changed,False,,b11-1115-075504-49640,0.55,1.0
+0x0065DC00,ScriptCommand::DIALOGISAMBIENT,changed,False,,b11-1115-075504-49640,0.51,0.9
 0x0065DC30,ScriptCommand::BEGINSLIDESHOW,changed,False,,b11-1115-050307-49640,0.78,2.5
 0x0065DD60,ScriptCommand::SETCOMBATSTATE,changed,False,,b7-1114-232443-44076,0.43,1.2
 0x0065DDD0,ScriptCommand::GETCOMBATSTATE,changed,False,,b7-1114-232443-44076,0.25,0.7
@@ -2321,7 +2326,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A1AE0,SubAction::RemainingMs,changed,True,True,b6-1114-111951-26000,1.07,2.0
 0x007A1B00,CCObject::AddMoveToLocationSubAction,cannot,False,,b2-1114-135904-32464,1.35,2.1
 0x007A1BD0,CCObject::AddApproachRangedSubAction,cannot,False,,b2-1114-135904-32464,2.28,3.9
+0x007A1E40,CSSubActionHandler::CommandStep,same,False,,b5-1115-072737-49640,3.81,5.8
 0x007A1ED0,CSSubActionHandler::SwitchWeaponSet,changed,False,,b4-1114-230523-44076,1.4,2.6
+0x007A20C0,CSSubActionHandler::Wait,changed,True,,b5-1115-072737-49640,5.12,5.7
+0x007A2110,CSSubActionHandler::RemoveTemporaryTrees,changed,False,,b5-1115-072737-49640,0.75,2.3
 0x007A2210,CSSubActionHandler::ApproachTimedOut,changed,True,True,b5-1114-102643-26000,0.95,2.4
 0x007A2270,CSSubActionHandler::ClampRangeFloats,changed,True,True,b5-1114-104351-26000,0.97,2.9
 0x007A23A0,MovementController::HasAlternatePath,changed,False,,b3-1114-141303-32464,0.2,0.8
@@ -2336,6 +2344,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A3370,CSSubActionHandler::ApplyAnimationPlacement,same,False,,by-hand-1114,0.0,0.0
 0x007A3400,MovementController::SetMoveTarget,changed,True,,b2-1114-133310-29620,1.99,3.7
 0x007A3440,CSSubActionHandler::AttackPendingTurn,changed,True,False,b4-1112-184847-48028,8.86,11.2
+0x007A3700,CSSubActionHandler::Talk,changed,True,,b5-1115-072737-49640,4.41,8.2
 0x007A3810,CSSubActionHandler::HandleCreaturesInTheWay,changed,True,,b11-1114-143050-32464,2.55,5.3
 0x007A3A20,CSSubActionHandler::ReactToCreatureInTheWay,changed,False,,b11-1114-143050-32464,0.61,1.8
 0x007A3B90,CSSubActionHandler::KeepWalkerOutOfConversation,changed,False,,b2-1115-013810-44076,0.5,1.9
@@ -2357,6 +2366,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007A6DA0,CSSubActionHandler::SyncEffectPlacement,changed,True,,b1-1114-213501-44076,2.81,5.4
 0x007A6EA0,CSSubActionHandler::InteractWithObject,changed,True,,b7-1115-011632-44076,3.11,7.1
 0x007A7290,CSSubActionHandler::PlayEffectOneShotPlaced,changed,True,,b6-1114-171342-32464,3.44,6.9
+0x007A78F0,CSSubActionHandler::UseObject,changed,True,,b5-1115-072737-49640,2.69,4.8
 0x007A83C0,CCItem::AddReservationIfAbsent,changed,False,,b8-1114-220224-44076,0.6,2.4
 0x007A8C20,CSSubActionHandler::Drive,changed,False,,b7-1115-002102-44076,1.68,4.4
 0x007A8FF0,CSSubActionHandler::CreaturesInTheWayInCombat,changed,False,,b11-1114-143050-32464,0.42,1.4
