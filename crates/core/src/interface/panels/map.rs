@@ -148,11 +148,18 @@ const MAP_ICON_SPEED_DIVISOR: f32 = 10.0;
 /// The factor on those tenths, which is also added to the product (0x006A953F: FLD 5.0; 0x006A9545 `DC C9`, FMUL ST1,ST0,
 /// multiplies the tenths in ST1 by it; 0x006A9547 FADDP adds the 5.0 left in ST0).
 const MAP_ICON_SPEED_FACTOR: f32 = 5.0;
+/// The distance past which the icon snaps to the real place, m (the float at 0x00B0F298, compared at 0x006A94FE).
+const MAP_ICON_SNAP_DISTANCE: f32 = 10.0;
 
 /// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows its real
 /// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
 /// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s (0x006A9535 to 0x006A9547). `dt` is the time since the batch was last built
-/// (`DragonAgeGUISystem` +0x158); a negative one gives the real place.
+/// (`DragonAgeGUISystem` +0x158); a negative one gives the real place and leaves the icon's place as it was (0x006A95B3).
+///
+/// The distance is the float square root of dx*dx + dy*dy summed unrounded and rounded to a float (0x006A94C9-0x006A94F4);
+/// the speed is rounded to a float (0x006A9549) and the share `speed * dt / distance` is worked unrounded, then 1 at or
+/// above 1, 0 at or below 0 or NaN (a zero distance with dt 0, 0x006A9558-0x006A9583), and rounded to a float (0x006A9586).
+/// The step is `Vector3::Lerp` (0x005B0DB0) from the icon's place to the real one by that share.
 pub fn update_map_icon_position(
     shown: &mut Option<(f32, f32)>,
     actual: (f32, f32),
@@ -168,23 +175,29 @@ pub fn update_map_icon_position(
         *shown = Some(actual);
         return actual;
     };
-    let (dx, dy) = (actual.0 - from.0, actual.1 - from.1);
-    let distance = dx.hypot(dy);
-    let now = if distance > 10.0 {
+    // SUBPS at 0x006A94BF: the icon's place less the real one, each a float.
+    let (dx, dy) = (f64::from(from.0 - actual.0), f64::from(from.1 - actual.1));
+    let distance = ((dx * dx + dy * dy) as f32).sqrt();
+    let now = if distance > MAP_ICON_SNAP_DISTANCE {
         actual
     } else {
         // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, then `DC C9` (FMUL ST1,ST0: ST1 = d/10 * 5) and FADDP (+ the 5.0 in ST0).
         let speed = if paused {
             MAP_ICON_PAUSED_SPEED
         } else {
-            distance / MAP_ICON_SPEED_DIVISOR * MAP_ICON_SPEED_FACTOR + MAP_ICON_SPEED_FACTOR
+            (f64::from(distance) / f64::from(MAP_ICON_SPEED_DIVISOR) * f64::from(MAP_ICON_SPEED_FACTOR)
+                + f64::from(MAP_ICON_SPEED_FACTOR)) as f32
         };
-        let t = if distance > 0.0 {
-            (speed * dt / distance).clamp(0.0, 1.0)
-        } else {
+        let share = f64::from(speed) * f64::from(dt) / f64::from(distance);
+        let t = if share >= 1.0 {
             1.0
+        } else if share > 0.0 {
+            share as f32
+        } else {
+            0.0
         };
-        (from.0 + dx * t, from.1 + dy * t)
+        let v = crate::math::Vec3::new(from.0, from.1, 0.0).lerp(crate::math::Vec3::new(actual.0, actual.1, 0.0), t);
+        (v.x, v.y)
     };
     *shown = Some(now);
     now
@@ -972,6 +985,102 @@ mod framing_tests {
             update_map_icon_position(&mut shown, (3.0, 0.0), -1.0, false),
             (3.0, 0.0)
         );
+    }
+}
+
+#[cfg(test)]
+mod map_icon_tests {
+    use super::*;
+    use crate::math::Vec3;
+
+    /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
+    #[test]
+    fn a_negative_or_nan_dt_gives_the_real_place_and_keeps_the_stored_one() {
+        for dt in [-1.0, f32::NAN] {
+            let mut shown = Some((1.0, 0.0));
+            assert_eq!(update_map_icon_position(&mut shown, (3.0, 0.0), dt, false), (3.0, 0.0));
+            assert_eq!(shown, Some((1.0, 0.0)));
+        }
+    }
+
+    /// TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon already
+    /// there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
+    #[test]
+    fn a_zero_dt_keeps_the_icon_where_it_is() {
+        let mut shown = Some((1.0, 0.0));
+        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (1.0, 0.0));
+        assert_eq!(shown, Some((1.0, 0.0)));
+        let mut shown = Some((2.0, 0.0));
+        assert_eq!(update_map_icon_position(&mut shown, (2.0, 0.0), 0.0, false), (2.0, 0.0));
+    }
+
+    /// 0x006A94F8-0x006A9510: more than 10 m away the icon snaps to the real place, and that is stored.
+    #[test]
+    fn an_icon_past_ten_metres_snaps_and_stores_the_place() {
+        let mut shown = Some((0.0, 0.0));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.5), 0.01, false),
+            (MAP_ICON_SNAP_DISTANCE, 0.5)
+        );
+        assert_eq!(shown, Some((MAP_ICON_SNAP_DISTANCE, 0.5)));
+    }
+
+    /// FCOM, TEST AH,5 at 0x006A9504: only 10 < d snaps. At exactly 10 m the icon moves by the speed rule: unpaused,
+    /// 10/10*5 + 5 = 10 m/s, a tenth of the way in 0.1 s.
+    #[test]
+    fn an_icon_exactly_ten_metres_away_does_not_snap() {
+        let mut shown = Some((0.0, 0.0));
+        let (x, y) = update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.0), 0.1, false);
+        assert!((x - 1.0).abs() < 1e-5 && y == 0.0);
+        assert_eq!(shown, Some((x, y)));
+    }
+
+    /// 0x006A9533: paused, the icon moves at 10 m/s whatever the distance: 4 m in 0.1 s is a quarter of the way.
+    #[test]
+    fn a_paused_icon_moves_at_ten_metres_a_second() {
+        let mut shown = Some((0.0, 0.0));
+        let (x, _) = update_map_icon_position(&mut shown, (4.0, 0.0), 0.1, true);
+        assert!((x - 1.0).abs() < 1e-5);
+    }
+
+    /// 0x006A9535-0x006A9547: unpaused, 4 m away the speed is 4/10*5 + 5 = 7 m/s: 0.7 m in 0.1 s.
+    #[test]
+    fn an_unpaused_icon_moves_at_half_the_distance_over_ten_plus_five() {
+        let mut shown = Some((0.0, 0.0));
+        let (x, _) = update_map_icon_position(&mut shown, (4.0, 0.0), 0.1, false);
+        assert!((x - 0.7).abs() < 1e-5);
+    }
+
+    /// 0x006A9565-0x006A9581: the share is at most 1, so a long wait lands on the real place exactly, not past it.
+    #[test]
+    fn a_step_that_would_overshoot_lands_on_the_real_place() {
+        let mut shown = Some((1000.1, -3.7));
+        assert_eq!(
+            update_map_icon_position(&mut shown, (1003.3, 2.9), 5.0, false),
+            (1003.3, 2.9)
+        );
+        assert_eq!(shown, Some((1003.3, 2.9)));
+    }
+
+    /// 0x006A959C: the step is `Vector3::Lerp`, a*(1-t) + b*t with the share rounded to a float, not a + (b-a)*t.
+    #[test]
+    fn the_step_is_vector3_lerp_by_the_share() {
+        let (from, to) = ((1000.1f32, 0.0f32), (1003.3f32, 0.0f32));
+        let mut shown = Some(from);
+        let got = update_map_icon_position(&mut shown, to, 0.1, true);
+        let d = ((f64::from(from.0 - to.0)).powi(2) as f32).sqrt();
+        let t = (f64::from(MAP_ICON_PAUSED_SPEED) * f64::from(0.1f32) / f64::from(d)) as f32;
+        let want = Vec3::new(from.0, from.1, 0.0).lerp(Vec3::new(to.0, to.1, 0.0), t);
+        assert_eq!(got, (want.x, want.y));
+    }
+
+    /// The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap, and
+    /// paused it is a tenth of the way in 0.1 s.
+    #[test]
+    fn the_distance_is_taken_on_the_ground() {
+        let mut shown = Some((0.0, 0.0));
+        let (x, y) = update_map_icon_position(&mut shown, (6.0, 8.0), 0.1, true);
+        assert!((x - 0.6).abs() < 1e-5 && (y - 0.8).abs() < 1e-5);
     }
 }
 
