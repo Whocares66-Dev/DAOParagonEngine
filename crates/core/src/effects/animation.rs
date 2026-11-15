@@ -1064,7 +1064,7 @@ mod tests {
     }
 
     /// What `ReplayEffectAnimation` (0x006964D0) plays on `c` with [`Rows`], the caller of `GetTopEffectAnimation` (0x0079F240).
-    fn replay(world: &mut World, c: u32, play_pause: bool) -> Option<i32> {
+    fn replay_with_rows(world: &mut World, c: u32, play_pause: bool) -> Option<i32> {
         let mut f = Functions::new(world);
         f.data = Some(&Rows);
         f.replay_effect_animation(c, play_pause)
@@ -1084,7 +1084,7 @@ mod tests {
             top_animation_effect(world.get(c).unwrap()).map(|e| e.animation),
             Some(LOOP_ROW)
         );
-        assert_eq!(replay(&mut world, c, false), Some(LOOP_ROW));
+        assert_eq!(replay_with_rows(&mut world, c, false), Some(LOOP_ROW));
     }
 
     /// The animation `GetTopEffectAnimation` (0x0079F240) answers is the list top's (0x004621C0): the effect of the highest
@@ -1120,8 +1120,11 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().effects.push(effect(1, NO_ROW, LOOP_ROW));
         assert!(top_animation_effect(world.get(c).unwrap()).is_none());
-        assert_eq!(replay(&mut world, c, false), None);
-        assert_eq!(replay(&mut world, c, true), Some(crate::performing::PAUSE_ROW));
+        assert_eq!(replay_with_rows(&mut world, c, false), None);
+        assert_eq!(
+            replay_with_rows(&mut world, c, true),
+            Some(crate::performing::PAUSE_ROW)
+        );
     }
 
     /// A holder with no effects at all (its list empty, the same 0 as slot +0x4 giving none, `JZ` at 0x0079F24C) answers 0:
@@ -1131,23 +1134,26 @@ mod tests {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         assert!(top_animation_effect(world.get(c).unwrap()).is_none());
-        assert_eq!(replay(&mut world, c, false), None);
-        assert_eq!(replay(&mut world, c, true), Some(crate::performing::PAUSE_ROW));
+        assert_eq!(replay_with_rows(&mut world, c, false), None);
+        assert_eq!(
+            replay_with_rows(&mut world, c, true),
+            Some(crate::performing::PAUSE_ROW)
+        );
     }
 
     /// Fixture: the ability that makes an effect sync in [`TryStartRows`].
-    const SYNC_ABILITY: i32 = 90036;
+    const TRY_START_ABILITY: i32 = 90036;
     /// Fixture: the new effect's animation priority.
     const SYNC_PRIORITY: i32 = 2;
 
-    /// Rows where [`SYNC_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]) and nothing else is.
+    /// Rows where [`TRY_START_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]) and nothing else is.
     struct TryStartRows;
     impl crate::world::game::Data for TryStartRows {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
         fn m2da_float(&self, _: i32, _: &str, row: i32, _: &str) -> Option<f32> {
-            (row == SYNC_ABILITY).then_some(1.0)
+            (row == TRY_START_ABILITY).then_some(1.0)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -1155,9 +1161,9 @@ mod tests {
     }
 
     /// A sync effect of the given id and priority, with an animation.
-    fn sync_effect(id: i32, priority: i32) -> EffectData {
+    fn try_start_sync_effect(id: i32, priority: i32) -> EffectData {
         EffectData {
-            ability: SYNC_ABILITY,
+            ability: TRY_START_ABILITY,
             priority,
             ..effect(id, EFFECT_KNOCKDOWN, LOOP_ROW)
         }
@@ -1176,7 +1182,7 @@ mod tests {
     #[test]
     fn try_start_effect_animation_0x0079f180_refuses_a_holder_with_no_object() {
         let (world, holder) = try_start_world();
-        let new = sync_effect(1, SYNC_PRIORITY);
+        let new = try_start_sync_effect(1, SYNC_PRIORITY);
         assert!(try_start_effect_animation(&world, &TryStartRows, holder, &new));
         assert!(!try_start_effect_animation(&world, &TryStartRows, u32::MAX - 1, &new));
         assert!(!try_start_effect_animation(&world, &TryStartRows, OBJECT_INVALID, &new));
@@ -1187,13 +1193,13 @@ mod tests {
     /// has priority 999 (`GetAnimationPriority` 0x00A65380, [`DEATH_PRIORITY`]) whatever it stores, and refuses.
     #[test]
     fn try_start_effect_animation_0x0079f180_refuses_under_a_top_strictly_above() {
-        let new = sync_effect(1, SYNC_PRIORITY);
+        let new = try_start_sync_effect(1, SYNC_PRIORITY);
         let (mut world, holder) = try_start_world();
         world
             .get_mut(holder)
             .unwrap()
             .effects
-            .push(sync_effect(2, SYNC_PRIORITY));
+            .push(try_start_sync_effect(2, SYNC_PRIORITY));
         assert!(
             try_start_effect_animation(&world, &TryStartRows, holder, &new),
             "equal: not above"
@@ -1202,16 +1208,16 @@ mod tests {
             .get_mut(holder)
             .unwrap()
             .effects
-            .push(sync_effect(3, SYNC_PRIORITY + 1));
+            .push(try_start_sync_effect(3, SYNC_PRIORITY + 1));
         assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
         let (mut world, holder) = try_start_world();
         world.get_mut(holder).unwrap().effects.push(EffectData {
             duration_type: DURATION_DEATH,
-            ..sync_effect(2, 0)
+            ..try_start_sync_effect(2, 0)
         });
         assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
         // A new effect of the death top's own priority is not under one strictly above: it passes.
-        let higher = sync_effect(4, DEATH_PRIORITY);
+        let higher = try_start_sync_effect(4, DEATH_PRIORITY);
         assert!(try_start_effect_animation(&world, &TryStartRows, holder, &higher));
     }
 
@@ -1225,10 +1231,10 @@ mod tests {
             &world,
             &TryStartRows,
             holder,
-            &sync_effect(1, SYNC_PRIORITY)
+            &try_start_sync_effect(1, SYNC_PRIORITY)
         ));
         world.get_mut(holder).unwrap().effects.push(EffectData {
-            ability: SYNC_ABILITY,
+            ability: TRY_START_ABILITY,
             priority: SYNC_PRIORITY + 1,
             ..effect(2, EFFECT_KNOCKDOWN, 0)
         });
@@ -1237,7 +1243,7 @@ mod tests {
             &world,
             &TryStartRows,
             holder,
-            &sync_effect(3, SYNC_PRIORITY)
+            &try_start_sync_effect(3, SYNC_PRIORITY)
         ));
     }
 
@@ -1248,7 +1254,7 @@ mod tests {
         let (world, holder) = try_start_world();
         let plain = EffectData {
             ability: 0,
-            ..sync_effect(1, SYNC_PRIORITY)
+            ..try_start_sync_effect(1, SYNC_PRIORITY)
         };
         assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &plain));
     }
@@ -1259,7 +1265,7 @@ mod tests {
     #[test]
     fn try_start_effect_animation_0x0079f180_answers_is_not_deathblowing() {
         use crate::commands::{DEATHBLOW, WAIT};
-        let new = sync_effect(1, SYNC_PRIORITY);
+        let new = try_start_sync_effect(1, SYNC_PRIORITY);
         let (mut world, holder) = try_start_world();
         world.get_mut(holder).unwrap().current = Some(command(DEATHBLOW));
         assert!(!try_start_effect_animation(&world, &TryStartRows, holder, &new));
@@ -1334,7 +1340,7 @@ mod tests {
     }
 
     /// A top effect of a scripted type with an animation, a priority, a duration type and a creator.
-    fn shown(duration_type: i32) -> EffectData {
+    fn shown_of_duration(duration_type: i32) -> EffectData {
         EffectData {
             id: 1,
             kind: 1027,
@@ -1365,7 +1371,7 @@ mod tests {
             ..command(crate::commands::WAIT)
         };
         world.get_mut(c).unwrap().commands.push_back(behind);
-        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        let queued = queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         assert_eq!(queued.kind, EXECUTE_EFFECT);
         let kinds: Vec<i32> = world.get(c).unwrap().commands.iter().map(|c| c.kind).collect();
         assert_eq!(kinds, [EXECUTE_EFFECT, crate::commands::WAIT]);
@@ -1376,7 +1382,7 @@ mod tests {
     fn queue_execute_effect_0x00695f20_queues_it_static_and_not_the_players() {
         let mut world = World::default();
         let c = idle(&mut world);
-        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        let queued = queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         assert!(queued.is_static);
         assert!(!queued.player_issued);
     }
@@ -1395,7 +1401,7 @@ mod tests {
         o.current = Some(command(crate::commands::WAIT));
         o.commands.push_back(command(crate::commands::ATTACK));
         o.commands.push_back(kept);
-        queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         let o = world.get(c).unwrap();
         assert!(o.current.is_none());
         let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
@@ -1408,7 +1414,7 @@ mod tests {
     fn queue_execute_effect_0x00695f20_gives_an_instant_effects_animation_and_priority() {
         let mut world = World::default();
         let c = idle(&mut world);
-        let e = shown(DURATION_INSTANT);
+        let e = shown_of_duration(DURATION_INSTANT);
         let queued = queued_for(&mut world, c, e.clone());
         assert_eq!(queued.ints.get(1), Some(&e.animation));
         assert_eq!(queued.ints.get(2), Some(&animation_priority(&e)));
@@ -1419,7 +1425,7 @@ mod tests {
     fn queue_execute_effect_0x00695f20_gives_an_instant_effects_creator_as_object_1() {
         let mut world = World::default();
         let c = idle(&mut world);
-        let e = shown(DURATION_INSTANT);
+        let e = shown_of_duration(DURATION_INSTANT);
         let queued = queued_for(&mut world, c, e.clone());
         assert_eq!(queued.objects.get(1), Some(&e.creator));
     }
@@ -1429,7 +1435,7 @@ mod tests {
     fn queue_execute_effect_0x00695f20_gives_no_data_for_an_effect_that_is_not_instant() {
         let mut world = World::default();
         let c = idle(&mut world);
-        let queued = queued_for(&mut world, c, shown(DURATION_TEMPORARY));
+        let queued = queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         assert!(queued.ints.is_empty());
         assert!(queued.objects.is_empty());
     }
