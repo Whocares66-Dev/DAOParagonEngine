@@ -3334,6 +3334,177 @@ mod tests {
         assert!(counts_down(&mut host), "a move to a placeable keeps its float 5");
     }
 
+    // `Commands::MoveToObjectStart` (0x00746F00): for a creature whose target is there, sub-action 4 (a placeable's use spot
+    // walk) or 15 (the ranged approach) on a copy of the command's data, byte +4 0; else no sub-action at all.
+
+    /// A move to `target` within float 0 `range`, float 5 `timeout`.
+    fn move_to_object(target: u32, range: f32, timeout: f32) -> CommandData {
+        CommandData {
+            kind: MOVE_TO_OBJECT,
+            floats: vec![range, 0.0, 0.0, 0.0, 0.0, timeout],
+            objects: vec![target],
+            ..CommandData::default()
+        }
+    }
+
+    /// 0x00746F42 `JZ 0x007470b9`: a mover whose creature cast (slot 0x10) is null adds no sub-action, so the command ends
+    /// with COMMAND_RESULT_SUCCESS (`StepCommands` 0x0073D320), nothing walked.
+    #[test]
+    fn move_to_object_start_0x00746f00_a_non_creature_adds_nothing_and_succeeds() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c, _) = use_fixture(ObjectType::Placeable, at, |t| move_to_object(t, 1.0, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(
+            host.carrying.using.is_none() && host.carrying.searching.is_none(),
+            "no walk"
+        );
+        assert!(host.carrying.follow.is_none(), "no approach");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, SUCCESSFUL)]);
+    }
+
+    /// 0x00747082 `JZ 0x007470d9`: an object 0 that names no object (`GetObjectById` 0x005D5BE0 null) adds no sub-action, and
+    /// the command with none ends with COMMAND_RESULT_SUCCESS.
+    #[test]
+    fn move_to_object_start_0x00746f00_a_target_not_there_adds_nothing_and_succeeds() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(c, move_to_object(9999, 1.0, 0.0));
+        events(&mut w);
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(
+            host.carrying.searching.is_none() && host.carrying.follow.is_none(),
+            "no walk"
+        );
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, SUCCESSFUL)]);
+    }
+
+    /// 0x0074709A `PUSH 0x4`: a target whose placeable cast (slot 0x24) is not null gets sub-action 4, the walk to its use
+    /// spot, and no sub-action 21 after it: the walk uses nothing.
+    #[test]
+    fn move_to_object_start_0x00746f00_walks_to_a_placeables_use_spot_without_using_it() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c, target) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        let mut grid = open_ground();
+        let mut walking = None;
+        for i in 0..50 {
+            step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+            if let Some(u) = host.carrying.using {
+                walking = Some(u);
+                break;
+            }
+        }
+        let walk = walking.expect("a walk to the use spot");
+        assert_eq!((walk.target, walk.uses), (target, false));
+        assert!(host.carrying.follow.is_none(), "not the ranged approach");
+    }
+
+    /// 0x0074709A: a creature already in reach of the placeable ends the walk at once (ApproachMelee's answer 1), and with no
+    /// sub-action 21 no EVENT_TYPE_USE is queued: the move succeeds, nothing used.
+    #[test]
+    fn move_to_object_start_0x00746f00_in_reach_of_a_placeable_succeeds_using_nothing() {
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(0.0, 0.5, 0.0), |t| {
+            move_to_object(t, 1.0, 0.0)
+        });
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        w.advance_step();
+        let all = events(&mut w);
+        assert!(all.iter().all(|e| e.1 != 14), "no EVENT_TYPE_USE");
+        let ended: Vec<_> = all
+            .iter()
+            .filter(|e| e.0 == c && e.1 == COMMAND_COMPLETE)
+            .map(|e| (e.3[0], e.3[1]))
+            .collect();
+        assert_eq!(ended, [(MOVE_TO_OBJECT, SUCCESSFUL)]);
+    }
+
+    /// 0x0074709E `PUSH 0xF`: a target that is no placeable (slot 0x24 null) gets sub-action 15, the ranged approach that
+    /// follows it within float 0's range, not a use spot's walk.
+    #[test]
+    fn move_to_object_start_0x00746f00_approaches_a_creature_within_range() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let target = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
+        set_health(&mut w, target, 10.0);
+        w.add_command(c, move_to_object(target, 1.0, 0.0));
+        events(&mut w);
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "the approach is under way");
+        let follow = host.carrying.follow.expect("the ranged approach");
+        assert_eq!((follow.target, follow.range), (target, (1.0, 0.0)));
+        assert!(host.carrying.using.is_none(), "no use spot's walk");
+        assert!(
+            host.carrying
+                .searching
+                .as_ref()
+                .is_none_or(|s| matches!(s.then, Then::Object { .. })),
+            "a move's search"
+        );
+    }
+
+    /// 0x0074703F `CDataArrays_copy` of the command's data: a move to a placeable keeps the command's float 5, its walk timed
+    /// by it (`ApproachMelee` 0x007AA6A8), and one with float 5 at 0 has no countdown.
+    #[test]
+    fn move_to_object_start_0x00746f00_walks_on_a_copy_of_the_commands_data() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        for (timeout, timed) in [(1.0, true), (0.0, false)] {
+            let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, timeout));
+            let mut host = Bare {
+                spot: Some(Vec2::new(2.0, 0.0)),
+                ..Bare::default()
+            };
+            step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+            assert!(!w.finished(c), "the walk is under way");
+            assert_eq!(counts_down(&mut host), timed, "float 5 {timeout}");
+        }
+    }
+
+    /// 0x00747093 `PUSH 0x0`: the sub-action's byte +4 is 0, so a soft clear (`ClearCurrentCommand` without the hard flag)
+    /// ends the move under way as cleared, to a creature or to a placeable.
+    #[test]
+    fn move_to_object_start_0x00746f00_gives_way_to_a_soft_clear() {
+        let at = Vec3::new(3.0, 0.0, 0.0);
+        let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "the walk is under way");
+        assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::CLEARED)]);
+
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let target = creature(&mut w, area, 0, at);
+        set_health(&mut w, target, 10.0);
+        w.add_command(c, move_to_object(target, 1.0, 0.0));
+        events(&mut w);
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert!(!w.finished(c), "the approach is under way");
+        assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::CLEARED)]);
+    }
+
     /// 0x00745A30..0x00745A6C: sub-action 21 follows the walk on a copy of the command's data: a creature already within
     /// reach of the placeable (within 1.0 of its centre) uses it at once with the command's action, EVENT_TYPE_USE queued
     /// to it, and the command is done.
