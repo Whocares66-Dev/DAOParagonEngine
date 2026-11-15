@@ -1846,4 +1846,35 @@ mod tests {
         assert!(machine.run(&script, &mut Functions::new(&mut w)).is_ok());
         assert_eq!(machine.stack(), [I(1)]);
     }
+
+    /// The one handler (0x00651BE0) for UnlockAchievement and UnlockAchievementByID: a pop that fails (StackPopString at
+    /// 0x00651C35 for a cell that is no string, a resource's included; StackPopInteger at 0x00651C8B for one that is no int;
+    /// either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
+    #[test]
+    fn unlock_achievement_0x00651be0_fails_the_script_when_the_pop_fails() {
+        use crate::script_commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
+        let resource = Value::Resource("ACH_A".into());
+        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[]).0.is_err());
+        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[I(7)]).0.is_err());
+        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[resource]).0.is_err());
+        assert!(run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[]).0.is_err());
+        assert!(
+            run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[Value::String("7".into())])
+                .0
+                .is_err()
+        );
+    }
+
+    /// A pop that succeeds ends at `XOR EAX,EAX` (0x00651CC6): 0, nothing pushed, the cell beneath the argument untouched
+    /// and the script going on.
+    #[test]
+    fn unlock_achievement_0x00651be0_takes_its_argument_alone_and_goes_on() {
+        use crate::script_commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
+        let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+        let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[I(5), I(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5)]);
+    }
 }
