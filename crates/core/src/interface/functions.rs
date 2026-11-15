@@ -1869,6 +1869,21 @@ mod tests {
         assert_eq!(machine.stack(), [I(1)]);
     }
 
+    /// `PUSH 0x0` at 0x00653C36 into StackPushInteger (0x00653C38), no pop before it: the answer is 0 (FALSE) on top of the
+    /// cells already there, which stay as they were.
+    #[test]
+    fn get_debug_helpers_enabled_0x00653c30_pushes_zero_and_pops_nothing() {
+        use crate::script_commands::GET_DEBUG_HELPERS_ENABLED;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        assert_eq!(
+            crate::test_support::call(&mut w, hero, GET_DEBUG_HELPERS_ENABLED, &[]),
+            [I(0)]
+        );
+        let left = crate::test_support::call_counted(&mut w, hero, GET_DEBUG_HELPERS_ENABLED, &[I(5)], 0);
+        assert_eq!(left, [I(5), I(0)]);
+    }
+
     /// The one handler (0x00651BE0) for UnlockAchievement and UnlockAchievementByID: a pop that fails (StackPopString at
     /// 0x00651C35 for a cell that is no string, a resource's included; StackPopInteger at 0x00651C8B for one that is no int;
     /// either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
