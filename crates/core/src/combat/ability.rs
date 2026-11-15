@@ -829,18 +829,24 @@ fn location_of(world: &World, caster: u32, target: u32, point: Vec3) -> Location
 /// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the
 /// caster's own script, creator the caster; int 0 the command's type (25) and 1 the ability;
 /// objects the caster, the target and the item (OBJECT_INVALID for any ability but an item's);
-/// location 0 the target's position or the ground point. The answer `SetCommandResult` left is
-/// read back: anything but `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's
-/// step returns −1 whatever the scripts' failure).
+/// location 0 the step's vector 0 (`GetVector(0)` at 0x007A846E, `SetVector(0)` at 0x007A8523), `at`: the place
+/// `UseAbilityStart` (0x00743F50) wrote there, the target's position when the command began, else the ground point. The
+/// target's place now is not asked. The answer `SetCommandResult` left is read back: anything but
+/// `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's step returns −1 whatever the scripts' failure).
 pub fn ability_pending(
     f: &mut Functions<'_>,
     caster: u32,
     ability: i32,
     target: u32,
     item: u32,
-    point: Vec3,
+    at: Vec3,
 ) -> Result<(), i32> {
-    let location = location_of(f.world, caster, target, point);
+    let location = Location {
+        area: f.world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        position: at,
+        facing: 0.0,
+        orientation: None,
+    };
     // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
     let Some(o) = f.world.get_mut(caster) else {
         return Err(NOT_A_CREATURE);
@@ -1862,6 +1868,142 @@ mod tests {
             ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
             Err(FAILED)
         );
+    }
+
+    /// SetLocalEvent(OBJECT_SELF, "e", GetCurrentEvent()) (85 over 108), then SetCommandResult(OBJECT_SELF, `result`).
+    fn event_keeper(name: &str, result: i32) -> Arc<Script> {
+        let mut ops = vec![
+            Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            },
+            Op::Const(Value::String("e".into())),
+            Op::SelfObject,
+            Op::Action {
+                command: crate::vm::commands::SET_LOCAL_EVENT,
+                args: 3,
+            },
+        ];
+        ops.extend(answer(result));
+        ops.push(Op::Retn);
+        Arc::new(Script::assemble(name, ops))
+    }
+
+    /// `ability_pending` of Arcane Bolt at the scene's target, the step's vector 0 `at`, the caster's script keeping the event it
+    /// is given and answering `result`: the answer, the event kept, the world, the caster and the target.
+    fn pending_event(result: i32, at: Vec3) -> (Result<(), i32>, Option<EventData>, World, u32, u32) {
+        let (mut world, _, caster, target) = scene(result);
+        let mut scripts = Table(HashMap::from([(
+            "mage_core".to_owned(),
+            event_keeper("mage_core", result),
+        )]));
+        let answer = {
+            let mut f = Functions::new(&mut world);
+            f.scripts = Some(&mut scripts);
+            f.data = Some(&Rows);
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, at)
+        };
+        let event = world.get(caster).unwrap().locals.events.get("e").cloned();
+        (answer, event, world, caster, target)
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): COMMAND_PENDING (0x23 at 0x007A84F6) is run on the caster's own script
+    /// (`RunEventScript` 0x00698960 at 0x007A8563), its creator the caster (0x007A84EE).
+    #[test]
+    fn use_ability_pending_0x007a83f0_runs_command_pending_on_the_caster_as_its_creator() {
+        let (answer, event, _, caster, _) = pending_event(RESULT_SUCCESS, Vec3::ZERO);
+        assert_eq!(answer, Ok(()));
+        let event = event.expect("the caster's script ran");
+        assert_eq!(event.kind, COMMAND_PENDING);
+        assert_eq!(event.creator, caster);
+        assert_eq!(event.target, caster);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): the event's int 0 is the step's int 0, the command's type, and int 1 the ability
+    /// (`SetInteger` at 0x007A8503 and 0x007A8513).
+    #[test]
+    fn use_ability_pending_0x007a83f0_its_ints_are_the_command_type_and_the_ability() {
+        let (_, event, ..) = pending_event(RESULT_SUCCESS, Vec3::ZERO);
+        assert_eq!(event.unwrap().ints[..2], [USE_ABILITY, ARCANE_BOLT]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): object 0 the caster, 1 the step's target (0x007A852F, 0x007A853F), and 2 OBJECT_INVALID
+    /// for an ability that is not an item's (`SetItemObjectForAbility` 0x006A0DA0, AbilityType 2 here).
+    #[test]
+    fn use_ability_pending_0x007a83f0_its_objects_are_the_caster_the_target_and_no_item() {
+        let (_, event, _, caster, target) = pending_event(RESULT_SUCCESS, Vec3::ZERO);
+        assert_eq!(event.unwrap().objects, [caster, target, OBJECT_INVALID]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): location 0 is the step's vector 0 (`GetVector(0)` at 0x007A846E, `SetVector(0)` at
+    /// 0x007A8523), the place the command's start wrote, not the target's place now (it stands at (10, 0, 0)).
+    #[test]
+    fn use_ability_pending_0x007a83f0_its_location_is_the_steps_vector_not_the_target_now() {
+        let at = Vec3::new(3.0, 4.0, 0.5);
+        let (_, event, world, caster, target) = pending_event(RESULT_SUCCESS, at);
+        assert_ne!(world.get(target).unwrap().position, at);
+        let event = event.unwrap();
+        assert_eq!(event.locations.len(), 1);
+        assert_eq!(event.locations[0].position, at);
+        assert_eq!(event.locations[0].area, world.get(caster).unwrap().area);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): the ability's quickbar toggle is set back to 0 (`SetAbilityGuiAttribute` at 0x007A858A)
+    /// after the event, refused or allowed.
+    #[test]
+    fn use_ability_pending_0x007a83f0_resets_the_abilitys_quickbar_toggle_either_way() {
+        for result in [RESULT_SUCCESS, 0] {
+            let (mut world, _, caster, target) = scene(result);
+            world.interface.quickbars.insert(caster, Default::default());
+            assert!(
+                world
+                    .get_mut(caster)
+                    .unwrap()
+                    .set_ability_gui_attribute(true, true, ARCANE_BOLT, 1)
+            );
+            let mut scripts = Table(HashMap::from([(
+                "mage_core".to_owned(),
+                recorder("mage_core", answer(result)),
+            )]));
+            let mut f = Functions::new(&mut world);
+            f.scripts = Some(&mut scripts);
+            f.data = Some(&Rows);
+            let _ = ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO);
+            let gui = &world.get(caster).unwrap().creature.ability_gui;
+            assert_eq!(
+                gui.iter().find(|g| g.ability == ARCANE_BOLT).map(|g| g.value),
+                Some(0),
+                "result {result}"
+            );
+        }
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): an owner that is no creature (slot 0x10 null) answers -3 (`LEA EAX,[ESI-3]` at
+    /// 0x007A8432) and runs no event.
+    #[test]
+    fn use_ability_pending_0x007a83f0_no_creature_answers_minus_3() {
+        let (mut world, mut scripts, _, target) = scene(RESULT_SUCCESS);
+        let gone = target + 1000;
+        assert!(world.get(gone).is_none());
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        assert_eq!(
+            ability_pending(&mut f, gone, ARCANE_BOLT, target, OBJECT_INVALID, Vec3::ZERO),
+            Err(NOT_A_CREATURE)
+        );
+        assert_eq!(NOT_A_CREATURE, -3);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): any command result but 1 fails the step with -1 (`CMP [ESP+0x20], 0x1` / `JNZ` at
+    /// 0x007A864E, `OR EAX, -1` at 0x007A879B), whatever the scripts' value.
+    #[test]
+    fn use_ability_pending_0x007a83f0_any_answer_but_success_fails_minus_1() {
+        for result in [0, 2, -5, -1] {
+            let (answer, ..) = pending_event(result, Vec3::ZERO);
+            assert_eq!(answer, Err(FAILED), "result {result}");
+        }
+        assert_eq!(FAILED, -1);
     }
 
     #[test]
@@ -3100,6 +3242,128 @@ mod item_tests {
         let mut f = Functions::new(world);
         f.data = Some(&ItemRows);
         use_item(&mut f, caster, item, None, ability, point)
+    }
+
+    /// `ability_pending` of the poultice by `hero` from `item`, its script keeping the event as "e" and answering success where
+    /// `allow`, else 0.
+    fn item_pending(world: &mut World, hero: u32, item: u32, allow: bool) -> Result<(), i32> {
+        use crate::vm::commands::{SET_COMMAND_RESULT, SET_LOCAL_EVENT};
+        world.get_mut(hero).unwrap().script = "hero_core".into();
+        let result = if allow { RESULT_SUCCESS } else { 0 };
+        let script = Arc::new(Script::assemble(
+            "hero_core",
+            vec![
+                Op::Action {
+                    command: GET_CURRENT_EVENT,
+                    args: 0,
+                },
+                Op::Const(Value::String("e".into())),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_LOCAL_EVENT,
+                    args: 3,
+                },
+                Op::Const(Value::Int(result)),
+                Op::SelfObject,
+                Op::Action {
+                    command: SET_COMMAND_RESULT,
+                    args: 2,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut scripts = Table(HashMap::from([("hero_core".to_owned(), script)]));
+        let mut f = Functions::new(world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&ItemRows);
+        ability_pending(&mut f, hero, POULTICE, hero, item, Vec3::ZERO)
+    }
+
+    fn reservations(world: &World, item: u32) -> Vec<u32> {
+        world.get(item).unwrap().item.as_ref().unwrap().reservations.clone()
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): an item ability's event carries the item as object 2 (`SetItemObjectForAbility`
+    /// 0x006A0DA0: AbilityType 4 sets it, `SetObject(2, item)` at 0x006A0DC2).
+    #[test]
+    fn use_ability_pending_0x007a83f0_an_item_abilitys_object_2_is_its_item() {
+        let (mut world, hero, item) = scene(3);
+        assert_eq!(item_pending(&mut world, hero, item, true), Ok(()));
+        let event = world.get(hero).unwrap().locals.events.get("e").cloned().unwrap();
+        assert_eq!(event.objects, [hero, hero, item]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): the caster's own item is reserved for it (`AddReservationIfAbsent` 0x007A83C0 at
+    /// 0x007A8640), once however often it is asked.
+    #[test]
+    fn use_ability_pending_0x007a83f0_reserves_the_casters_own_item_once() {
+        let (mut world, hero, item) = scene(3);
+        assert_eq!(item_pending(&mut world, hero, item, true), Ok(()));
+        assert_eq!(item_pending(&mut world, hero, item, true), Ok(()));
+        assert_eq!(reservations(&world, item), [hero]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): an item held by another, neither the caster nor the party (+0x448 at 0x007A85BD, the
+    /// `JNZ` at 0x007A85EC), fails the step with -1 though the scripts allowed it, and nothing is reserved.
+    #[test]
+    fn use_ability_pending_0x007a83f0_an_item_not_the_casters_nor_the_partys_fails() {
+        let (mut world, hero, item) = scene(3);
+        let other = world.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(item).unwrap().item.as_mut().unwrap().owner = other;
+        assert_eq!(item_pending(&mut world, hero, item, true), Err(FAILED));
+        assert!(reservations(&world, item).is_empty());
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): the party's item is used by a caster active in the party (`IsActivePartyMember`
+    /// 0x006A2CE0 at 0x007A85F4), and refused (-1) to one that is not (the `JZ` at 0x007A85FB).
+    #[test]
+    fn use_ability_pending_0x007a83f0_a_party_item_needs_an_active_party_member() {
+        for (state, answer) in [(crate::party::ACTIVE, Ok(())), (0, Err(FAILED))] {
+            let (mut world, hero, item) = scene(3);
+            let party = world.party();
+            world.get_mut(item).unwrap().item.as_mut().unwrap().owner = party;
+            world.get_mut(hero).unwrap().state.insert("follower_state", state);
+            assert_eq!(
+                item_pending(&mut world, hero, item, true),
+                answer,
+                "follower state {state}"
+            );
+        }
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): a stack whose reservations already fill it (`GetReservationCount` 0x006A9600 not below
+    /// the stack, `JL` at 0x007A861B) fails (-1) unless the caster holds one of them (`HasReservation` 0x006AE360 at 0x007A8628).
+    #[test]
+    fn use_ability_pending_0x007a83f0_a_stack_reserved_in_full_fails_unless_the_caster_holds_one() {
+        let (mut world, hero, item) = scene(1);
+        let other = world.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(item).unwrap().item.as_mut().unwrap().reservations = vec![other];
+        assert_eq!(item_pending(&mut world, hero, item, true), Err(FAILED));
+        assert_eq!(reservations(&world, item), [other]);
+        let (mut world, hero, item) = scene(1);
+        world.get_mut(item).unwrap().item.as_mut().unwrap().reservations = vec![hero];
+        assert_eq!(item_pending(&mut world, hero, item, true), Ok(()));
+        assert_eq!(reservations(&world, item), [hero]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0) reserves the item before it reads the answer (0x007A8640, then 0x007A8649): a use the
+    /// scripts refuse fails (-1) and still holds its reservation, which the use's end lets go.
+    #[test]
+    fn use_ability_pending_0x007a83f0_a_refused_use_still_holds_the_reservation() {
+        let (mut world, hero, item) = scene(3);
+        assert_eq!(item_pending(&mut world, hero, item, false), Err(FAILED));
+        assert_eq!(reservations(&world, item), [hero]);
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): an item ability whose item is gone (`GetItemById` null, `JZ` at 0x007A85B7) reserves
+    /// nothing and goes on to the answer.
+    #[test]
+    fn use_ability_pending_0x007a83f0_an_item_gone_skips_the_reservation() {
+        let (mut world, hero, item) = scene(3);
+        let gone = item + 1000;
+        assert!(world.get(gone).is_none());
+        assert_eq!(item_pending(&mut world, hero, gone, true), Ok(()));
+        assert_eq!(item_pending(&mut world, hero, gone, false), Err(FAILED));
     }
 
     #[test]

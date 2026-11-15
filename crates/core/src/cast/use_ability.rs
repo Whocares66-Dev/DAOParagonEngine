@@ -87,6 +87,10 @@ pub struct Casting {
     pub point: Vec3,
     /// An object target's place when last seen alive, for a projectile launched after the target is gone.
     pub seen: Vec3,
+    /// The use's sub-actions' vector 0 (`UseAbilityStart` 0x00743F50, its `SetVector(0)` on sub-action 50's data): the target's position
+    /// when the command began, else the command's point. COMMAND_PENDING's location and the aim's point when the target is
+    /// gone (`UseAbilityPending` 0x007A83F0: `GetVector(0)` at 0x007A846E, pushed at 0x007A8768).
+    pub vector: Vec3,
     /// The item an item ability is used from (the command's object 1, or found by its string's tag), else OBJECT_INVALID.
     pub item: u32,
     pub row: crate::AbilityRow,
@@ -419,6 +423,8 @@ impl Casting {
             target,
             point,
             seen: point,
+            // `UseAbilityStart` (0x00743F50): the target there (its +0x120), else the command's own vector 0.
+            vector: f.world.object(target).map_or(point, |o| o.position),
             item,
             row,
             reach,
@@ -681,7 +687,7 @@ impl Casting {
         object: u32,
     ) -> (Option<Self>, Option<Launched>) {
         let now = host.now();
-        let (ability, target, point) = (self.ability, self.target, self.point);
+        let (ability, target) = (self.ability, self.target);
         let Some(there) = self.aim(f.world) else {
             self.end(f, host, object, crate::TARGET_DESTROYED);
             return (None, None);
@@ -815,7 +821,7 @@ impl Casting {
         let mana = current_of(f.world, object, PROPERTY_MANA_STAMINA);
         // Sub-action 50's first step begins its progress before the handler runs (`Execute` 0x007A7300), refused or not.
         sub_action_begin(f.world, object, SUBACTION_PENDING, 0);
-        let pending = crate::ability_pending(f, object, ability, target, self.item, point);
+        let pending = crate::ability_pending(f, object, ability, target, self.item, self.vector);
         if let Err(status) = pending {
             host.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
@@ -831,7 +837,7 @@ impl Casting {
         // Steps 7 and 8 are the conjure and the use below, copies of this step's data (the queueing at 0x007A86BD). The use's
         // step 8 carries flag 1 = !(column & 1): no instant impact for an aimed ability. With the bit set and the target seen
         // the aim steps are queued (the column test at 0x007A8752, `QueueAimFireIfSeen` at 0x007A876F).
-        self.aim_fire = self.row.flags & 1 != 0 && crate::queue_aim_fire_if_seen(f, object, self.target, self.point); // the call at 0x007A876F
+        self.aim_fire = self.row.flags & 1 != 0 && crate::queue_aim_fire_if_seen(f, object, self.target, self.vector); // the call at 0x007A876F
         // The conjure (sub-action 7), its first run (`conjure_first_run`): −8 for a disabling effect; with a
         // ConjureAnim its held visual effect started and the caster's walk dropped.
         let (ability_type, conjure_anim, effect) = (self.row.ability_type, self.row.conjure_anim, self.conjure_effect);
@@ -1216,6 +1222,7 @@ mod tests {
             target,
             point: Vec3::ZERO,
             seen: Vec3::ZERO,
+            vector: Vec3::ZERO,
             item: crate::OBJECT_INVALID,
             row: crate::AbilityRow::default(),
             reach: Some(1.0),
@@ -1929,6 +1936,104 @@ mod tests {
             state.carry_out(&mut f, &mut host, caster).0
         };
         (left, host, world, caster)
+    }
+
+    /// The caster's own script answering COMMAND_PENDING with `SetCommandResult(OBJECT_SELF, .0)`.
+    struct Answers(i32);
+
+    impl crate::vm::events::Scripts for Answers {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            use crate::vm::machine::{Op, Script};
+            use crate::vm::value::Value;
+            (name == CASTER_SCRIPT).then(|| {
+                std::sync::Arc::new(Script::assemble(
+                    name,
+                    vec![
+                        Op::Const(Value::Int(self.0)),
+                        Op::SelfObject,
+                        Op::Action {
+                            command: crate::vm::commands::SET_COMMAND_RESULT,
+                            args: 2,
+                        },
+                        Op::Retn,
+                    ],
+                ))
+            })
+        }
+    }
+
+    /// A bar a cut-off conjure left partway and held.
+    const LEFT_PARTWAY: crate::cast::SubActionProgress = crate::cast::SubActionProgress {
+        kind: SUBACTION_CONJURE,
+        value: 0.4,
+        held: true,
+    };
+
+    /// `UseAbilityPending` (0x007A83F0) allowed: the progress record is cleared (kind 0, `SetValue(0.0)`, the byte at +0x14 0:
+    /// 0x007A873E to 0x007A8749) before the conjure takes it, so the bar a cut-off conjure left partway and held is not held
+    /// on: the conjure's `SetValue(0.0)` alone would have kept the byte.
+    #[test]
+    fn use_ability_pending_0x007a83f0_allowed_clears_the_progress_record() {
+        let (_, _, world, caster) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+            w.get_mut(c).unwrap().progress = LEFT_PARTWAY;
+        });
+        let progress = world.get(caster).unwrap().progress;
+        assert_eq!(progress.value, 0.0);
+        assert!(!progress.held, "cleared before the conjure");
+    }
+
+    /// `UseAbilityPending` (0x007A83F0) refused (any result but 1, the `JNZ` at 0x007A864E): -1, nothing queued, so no conjure
+    /// plays and the use ends; the progress record is not cleared, the pending step's own begin holding the partway bar.
+    #[test]
+    fn use_ability_pending_0x007a83f0_refused_queues_nothing_and_clears_no_bar() {
+        for result in [0, 2, -5] {
+            let mut world = World::default();
+            let (caster, _, mut state) = casting(&mut world, CastPhase::Approach);
+            world.get_mut(caster).unwrap().script = CASTER_SCRIPT.into();
+            world.get_mut(caster).unwrap().progress = LEFT_PARTWAY;
+            state.row.ability_type = 2;
+            state.row.conjure_anim = CONJURE_ANIM;
+            state.conjure = 0.5;
+            let mut host = Recorded {
+                now: 3.0,
+                clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
+                ..Recorded::default()
+            };
+            let mut scripts = Answers(result);
+            let left = {
+                let mut f = Functions::new(&mut world);
+                f.scripts = Some(&mut scripts);
+                state.carry_out(&mut f, &mut host, caster).0
+            };
+            assert!(left.is_none(), "result {result}: the use ends");
+            assert!(ended_with(&host, crate::FAILED), "result {result}: {:?}", host.lines);
+            assert!(host.played.is_empty(), "result {result}: no conjure");
+            assert_eq!(world.get(caster).unwrap().progress, LEFT_PARTWAY, "result {result}");
+        }
+    }
+
+    /// `UseAbilityPending` (0x007A83F0) allowed queues the conjure (7, 0x007A86BD) and then the use (8, 0x007A871E), and answers
+    /// 1 (0x007A8781): the conjure's step runs next, the use's after its time.
+    #[test]
+    fn use_ability_pending_0x007a83f0_allowed_queues_the_conjure_then_the_use() {
+        let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, _| {});
+        let left = left.expect("the use goes on");
+        let CastPhase::Conjure { from, until, .. } = left.phase else {
+            panic!("the conjure is not the step under way");
+        };
+        assert_eq!((from, until), (3.0, 3.5));
+        assert!(!ended_with(&host, crate::FAILED));
+    }
+
+    /// `UseAbilityPending` (0x007A83F0): the ability's `Flags` (rules column 0xD97C90C5) bit 0 asks for the aim (`TEST byte ptr
+    /// [ESP+0x20], 0x1` at 0x007A874D, `QueueAimFireIfSeen` at 0x007A876F), a target seen here with no level to block it; with the
+    /// bit clear none is asked, and the use's step 8 keeps its instant impact (flag 1 = !(Flags & 1), 0x007A8700).
+    #[test]
+    fn use_ability_pending_0x007a83f0_flags_bit_0_asks_the_aim() {
+        for (flags, aims) in [(1, true), (0, false), (2, false), (3, true)] {
+            let (left, ..) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |_, _, s| s.row.flags = flags);
+            assert_eq!(left.expect("the use goes on").aim_fire, aims, "flags {flags}");
+        }
     }
 
     /// Whether the host was told the use ended with `status` (the use's `end`).
