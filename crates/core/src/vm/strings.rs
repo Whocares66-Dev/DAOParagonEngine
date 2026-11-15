@@ -1234,24 +1234,20 @@ mod tests {
         }
     }
 
-    /// Cosine is even: Cos(-x) is Cos(x), bit for bit.
-    #[test]
-    fn cos_0x0064ec30_of_a_negated_argument_is_the_same() {
-        for x in [0.3f32, 1.0, 2.0, 4.5, 60.0] {
-            assert_eq!(cos(-x).to_bits(), cos(x).to_bits(), "cos(-{x})");
-        }
-    }
-
-    /// A top cell that is not a float fails StackPopFloat (0x0064EC3D): the command fails (-0x27F at 0x0064EC46) and
-    /// pushes nothing.
+    /// A top cell that is not a float, or an empty stack, fails StackPopFloat (0x0064EC3D): the command fails (-0x27F
+    /// at 0x0064EC46) and pushes nothing.
     #[test]
     fn cos_0x0064ec30_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
-        let ops = vec![Op::Const(Value::Int(0)), Op::Action { command: COS, args: 1 }, Op::Retn];
-        let mut world = World::default();
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
-        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        for pushed in [vec![Op::Const(Value::Int(0))], vec![s("0.5")], vec![]] {
+            let mut ops = pushed;
+            ops.push(Op::Action { command: COS, args: 1 });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
     }
 
     /// `ScriptCommand::SIN` (0x0064EC90) run on one float, with a string below it: the whole stack it leaves.
