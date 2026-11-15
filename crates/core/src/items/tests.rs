@@ -2475,7 +2475,7 @@ fn apply_item_stats_0x0071b3c0_reads_itemstats_by_the_lowercased_label() {
     let mut data = Tables::new();
     stat_define(&mut data, 4, 30, "SPEED");
     data.floats.insert((ITEM_STATS, "speed".into(), 1), 4.0);
-    // Another base item's row is not read.
+    // Another base item's row holds another amount: the row is the item's base item (0x0071B534).
     data.floats.insert((ITEM_STATS, "speed".into(), 2), 9.0);
     let mut w = World::default();
     let (c, _) = boots_worn_of(&mut w, &data, 60);
@@ -2736,11 +2736,12 @@ fn scale_equipped_items_0x006a88f0_marks_scaled_even_where_nothing_changes() {
     }
 }
 
-/// 0x006A8950..0x006A8960: a level of 0 or less where the area has no AREA_ID ends the call, the table not read.
+/// 0x006A8950..0x006A8960: a level of 0 or less where the area has no AREA_ID ends the call (`JLE 0x006a8a2c`) before the
+/// areadata read at 0x006A8988.
 #[test]
 fn scale_equipped_items_0x006a88f0_no_area_id_and_no_level_does_nothing() {
     let mut data = columned_tables();
-    // Even a TargetLevel in row 0 is not read.
+    // A TargetLevel in row 0 changes nothing: the call ends at 0x006A8960.
     data.ints.insert((TABLE_AREA_DATA, "targetlevel".into(), 0), 4);
     for level in [0, -1, -5] {
         let mut w = World::default();
@@ -2750,7 +2751,8 @@ fn scale_equipped_items_0x006a88f0_no_area_id_and_no_level_does_nothing() {
     }
 }
 
-/// 0x006A895E, 0x006A898F: a positive level is used as given, with or without an AREA_ID; the area's TargetLevel is not read.
+/// 0x006A895E, 0x006A898F: a positive level is used as given, with or without an AREA_ID (`JG 0x006a898f` past the areadata
+/// read at 0x006A8988).
 #[test]
 fn scale_equipped_items_0x006a88f0_a_positive_level_is_used_as_given() {
     let data = columned_tables();
@@ -2906,7 +2908,8 @@ fn scale_equipped_items_0x006a88f0_an_item_not_showing_its_material_is_skipped()
     assert_eq!(material_of(&mut w, &data, c, boots), BOOTS_MADE_OF);
 }
 
-/// 0x006A89E6: an item whose MaterialProgress is 0 is skipped, ts_material's row 0 not read.
+/// 0x006A89E6: an item whose MaterialProgress is 0 is skipped (`JZ 0x006a8a20` before the ts_material read at
+/// 0x006A8A0B), whatever ts_material's row 0 holds.
 #[test]
 fn scale_equipped_items_0x006a88f0_an_item_with_no_progression_is_skipped() {
     let mut data = columned_tables();
