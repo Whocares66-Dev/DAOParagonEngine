@@ -736,6 +736,62 @@ mod tests {
         assert_eq!(spawn_dead_2_over(vec![1; SPAWNED_DEAD_MARK]), 2);
     }
 
+    /// `ApplyDeathEffect` (0x007A1A40) on `c`: the type-7 effects it then holds.
+    fn applied_deaths(w: &mut World, c: u32) -> Vec<EffectData> {
+        Functions::new(w).apply_death_effect(c);
+        w.get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == crate::effects::TYPE_DEATH)
+            .cloned()
+            .collect()
+    }
+
+    /// `ApplyDeathEffect` (0x007A1A40): a new effect of type 7 (`CGameEffect(7)`, 0x007A1A83), the holder its own creator
+    /// (its slot 0x20 id to `SetCreator`, 0x007A1A9D-0x007A1AA2).
+    #[test]
+    fn apply_death_effect_adds_a_death_whose_creator_is_the_holder() {
+        let (mut w, c) = spawned(0);
+        let deaths = applied_deaths(&mut w, c);
+        assert_eq!(deaths.len(), 1);
+        assert_eq!(deaths[0].creator, c);
+    }
+
+    /// `ApplyDeathEffect` (0x007A1A40): duration type 6 (+0x28 at 0x007A1AAD) and int 0 = 1 alone (`SetInteger(0, 1)` at
+    /// 0x007A1AB4): its int 1 missing reads 0, an unsync death, so the handler marks its engine int 3 (0x007A135D).
+    #[test]
+    fn apply_death_effect_is_a_duration_6_unsync_death_of_row_1() {
+        let (mut w, c) = spawned(0);
+        let e = &applied_deaths(&mut w, c)[0];
+        assert_eq!((e.duration_type, e.ints.clone()), (DURATION_DEATH, vec![1]));
+        assert_eq!(e.engine.ints.get(3), Some(&1));
+    }
+
+    /// `ApplyDeathEffect` (0x007A1A40) adds through `SEffectsHolder::AddEffect` (0x007A1A20 to 0x007A1920): the death handler
+    /// runs, the effect is listed valid, and the holder is dying with itself the killer (its creator).
+    #[test]
+    fn apply_death_effect_runs_the_death_handler_and_the_holder_dies() {
+        let (mut w, c) = spawned(0);
+        let e = &applied_deaths(&mut w, c)[0];
+        assert!(!e.invalid);
+        assert_eq!(e.priority, crate::effects::animation::DEATH_PRIORITY);
+        let dying: Vec<_> = w.dying.iter().map(|d| (d.creature, d.killer)).collect();
+        assert_eq!(dying, [(c, c)]);
+    }
+
+    /// `ApplyDeathEffect` (0x007A1A40) a second time: `AddEffect`'s duration-type-6 test (0x007A1983-0x007A19A3) refuses it,
+    /// listed invalid and not applied, so the holder is dying once.
+    #[test]
+    fn apply_death_effect_again_is_listed_invalid_and_dies_once() {
+        let (mut w, c) = spawned(0);
+        applied_deaths(&mut w, c);
+        let deaths = applied_deaths(&mut w, c);
+        let invalid: Vec<bool> = deaths.iter().map(|e| e.invalid).collect();
+        assert_eq!(invalid, [false, true]);
+        assert_eq!(w.dying.iter().filter(|d| d.creature == c).count(), 1);
+    }
+
     /// After `AddEffect` the holder's slot 0x78 is called (0x006BF816): the death hook runs twice, the apply's
     /// (0x007A0E30, no death state held) and this one.
     #[test]
