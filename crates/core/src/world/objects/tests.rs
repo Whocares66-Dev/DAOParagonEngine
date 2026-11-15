@@ -896,6 +896,33 @@ fn create_object_0x00669734_takes_the_locations_vector_raw() {
     assert_eq!(f.world.get(id).unwrap().orientation, v);
 }
 
+/// `CREATEOBJECT` (0x00669550, 0x00669739 to 0x0066974B): the made object's slot 0x140, SetActive, is called with
+/// `bSpawnActive != 0`, so a new object is active or inactive as asked.
+#[test]
+fn create_object_0x0066974b_makes_the_object_active_as_asked() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    let on = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let off = f.create_object(CREATURE_TYPE, "wolf", here(area), "", false, NO_PERM_DEATH_CLEAR);
+    assert!(f.world.get(on).unwrap().active);
+    assert!(!f.world.get(off).unwrap().active);
+}
+
+/// `CREATEOBJECT` (0x00669550, 0x0066974D to 0x00669754): an empty override script skips `SetEventScript`, so the object
+/// keeps its template's script.
+#[test]
+fn create_object_0x00669754_an_empty_script_leaves_the_templates() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&LeverTemplate);
+    let id = f.create_object(PLACEABLE_TYPE, "lever", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(id).unwrap().script, "lever_script");
+    let over = f.create_object(PLACEABLE_TYPE, "lever", here(area), "mine", true, NO_PERM_DEATH_CLEAR);
+    assert_eq!(f.world.get(over).unwrap().script, "mine");
+}
+
 /// A pool with nothing available gives nothing; a member made available again (`SetActive(false)`, 0x006B5D90 ->
 /// 0x0069E300) is the one taken next.
 #[test]
