@@ -3200,6 +3200,79 @@ mod tests {
         assert_eq!(pan(Vec2::new(0.0, 16.0)), Vec2::new(0.0, 0.0));
     }
 
+    /// A tactical step asking the pan from `held` to `wanted`, the camera last placed at (0, -10, 20) and a grab running,
+    /// in a level of rooms or not: the camera after it.
+    fn panned(scene: Option<&dyn Sweeps>, room_level: bool, held: Vec2, wanted: Vec2) -> Camera {
+        let view = tactical_view(Vec3::ZERO);
+        let watched = Watched {
+            members: vec![(Vec3::ZERO, true)],
+            spaces: vec![MEMBER_SPACE],
+            hostile_targets: vec![],
+        };
+        let mut game = Camera {
+            focus: Some(Vec3::ZERO),
+            placed: Some(Vec3::new(0.0, -10.0, 20.0)),
+            pan: held,
+            pan_wanted: Some(wanted),
+            grab: Some(([0.0, 0.0], held)),
+            room_level,
+            ..tactical_camera()
+        };
+        tactical_step(&mut game, &view, &watched, scene, 1.0 / 30.0);
+        game
+    }
+
+    /// `PanClearsLevel` (0x0076F433..0x0076F435): in a level of rooms the pan clears with no sphere asked, even where the
+    /// scene would meet it.
+    #[test]
+    fn pan_clears_level_0x0076f420_a_level_of_rooms_clears() {
+        let scene = Probe::new(false, false);
+        let game = panned(Some(&scene), true, Vec2::ZERO, Vec2::new(0.0, 3.0));
+        assert_eq!(game.pan, Vec2::new(0.0, 3.0));
+        assert!(scene.spheres.borrow().is_empty());
+    }
+
+    /// `PanClearsLevel` (0x0076F441..0x0076F457): the sphere is at the camera's last place (+0x70) moved by the asked pan
+    /// less the pan as it stands (`GetFocusOffset` 0x0076EBB0), at the camera's height.
+    #[test]
+    fn pan_clears_level_0x0076f420_asks_at_the_camera_moved_by_the_pans_change() {
+        let scene = Probe::new(true, true);
+        let game = panned(Some(&scene), false, Vec2::new(1.0, 0.0), Vec2::new(2.0, 3.0));
+        assert_eq!(game.pan, Vec2::new(2.0, 3.0));
+        assert_eq!(scene.spheres.borrow()[0].0, Vec3::new(1.0, -7.0, 20.0));
+    }
+
+    /// `PanClearsLevel` asks the narrow `IsSphereClear` (wide false, 0x0076F451): one 0.25 m sphere under 0x1024.
+    #[test]
+    fn pan_clears_level_0x0076f420_asks_the_narrow_sphere() {
+        let scene = Probe::new(true, true);
+        panned(Some(&scene), false, Vec2::ZERO, Vec2::new(0.0, 3.0));
+        let spheres = scene.spheres.borrow();
+        assert_eq!(spheres.len(), 1);
+        assert_eq!((spheres[0].1, spheres[0].2), (PULL_RADIUS, PULL_MASK));
+        assert_eq!(CLEAR_RADIUS, 0.25);
+    }
+
+    /// `PlayerPan` (0x007703F0) on `PanClearsLevel`'s answer: a moved camera that meets the level keeps the pan as it was
+    /// and drops the grab; one that clears takes the pan and keeps the grab.
+    #[test]
+    fn pan_clears_level_0x0076f420_a_met_pan_is_dropped_with_its_grab() {
+        let held = Vec2::new(1.0, 0.0);
+        let met = panned(Some(&Probe::new(false, true)), false, held, Vec2::new(1.0, 3.0));
+        assert_eq!(met.pan, held);
+        assert!(met.grab.is_none());
+        let clear = panned(Some(&Probe::new(true, true)), false, held, Vec2::new(1.0, 3.0));
+        assert_eq!(clear.pan, Vec2::new(1.0, 3.0));
+        assert!(clear.grab.is_some());
+    }
+
+    /// `IsSphereClear` (0x006C28CA) with no world answers clear: the pan is kept.
+    #[test]
+    fn pan_clears_level_0x0076f420_no_world_clears() {
+        let game = panned(None, false, Vec2::ZERO, Vec2::new(0.0, 3.0));
+        assert_eq!(game.pan, Vec2::new(0.0, 3.0));
+    }
+
     /// `KeepInView` (0x00770BB0): with no hostile target on the screen a creature on the screen is followed (the pan stays),
     /// where the old rule brought the pan back only when it left the screen.
     #[test]
