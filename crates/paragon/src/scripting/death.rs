@@ -197,18 +197,31 @@ pub(super) fn die(
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
             // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played looping at
-            // blend -2.0 where the rule asks. Dead already playing is let play on rather than started again each frame.
+            // the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the rule asks. A looping
+            // Dead asked for again is not started again (the clip set's play).
             (Some(_), true) if !restarted.contains(&object.0) => {
-                let playing = transitions.row();
-                if playing != DEAD
-                    && paragon_core::execute_effect_holds_dead(&mut world.0, &data, object.0, playing)
-                    && let Some((dead, length)) = performer.clips.get(&DEAD).copied()
-                {
-                    let step_ms = (length * 1000.0) as i32;
-                    let ms =
-                        paragon_core::performing::blend_length(step_ms, paragon_core::performing::BLEND_CODE_FIFTH);
-                    let blend = std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0));
-                    transitions.play(&mut player, DEAD, dead, blend).repeat();
+                if paragon_core::execute_effect_holds_dead(&mut world.0, &data, object.0, transitions.row()) {
+                    let clip = match figure {
+                        Some((graph, rest, tree)) => load_row(
+                            &install.0,
+                            &mut graphs,
+                            &mut clip_assets,
+                            graph,
+                            rest,
+                            tree,
+                            &mut performer,
+                            DEAD,
+                        ),
+                        None => performer.clips.get(&DEAD).copied(),
+                    };
+                    if let Some((dead, length)) = clip {
+                        let ms = paragon_core::performing::blend_length(
+                            (length * 1000.0) as i32,
+                            paragon_core::performing::BLEND_CODE_FIFTH,
+                        );
+                        let blend = std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0));
+                        transitions.play(&mut player, DEAD, dead, blend).repeat(); // slot 0xB0 at 0x007AB388, 0x007AB3B8
+                    }
                 }
             }
             (_, true) => {

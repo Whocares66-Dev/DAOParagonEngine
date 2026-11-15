@@ -271,37 +271,38 @@ pub fn death_step(
     Some(step)
 }
 
-/// The animation state of a death row (`GetAnimState` 0x005CA710), which the hold below leaves playing (`CMP EAX, 0x1` at
-/// 0x007AB363).
-const DEATH_STATE: i32 = 1;
-
-/// Each tick of a death after its first (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its duration type 6 branch,
-/// 0x007AB33D..0x007AB3B8): whether the sub-action plays Dead ([`DEAD`], `(3, 1.0, -2.0, loop)` through slot 0xB0) over
-/// the creature's playing animation `playing` (its animation base's +0x13C, slot 0x60 at 0x007AB346). It does where `playing`
-/// loops (`IsAnimationLooping` 0x00695390, at 0x007AB351) in a state other than a death's (0x005CA710 at 0x007AB35B), and
-/// where `playing` is not Dead while the creature is not shown (its visible byte +0x1AC clear, 0x007AB38F); both may fire in
-/// one tick, which plays the one row. False for a creature with no valid death effect (the branch is the top effect's,
-/// duration type 6 at 0x007AB313).
+/// Each tick of a death (`CSSubActionHandler::ExecuteEffect` 0x007AAC10, its duration type 6 branch, 0x007AB33D..0x007AB3B8):
+/// whether sub-action 51 plays Dead ([`DEAD`], `(3, 1.0, -2.0, loop)` through slot 0xB0) over the creature's playing
+/// animation `playing` (its animation base's +0x13C, slot 0x60 at 0x007AB346). It does where `playing` loops
+/// (`IsAnimationLooping` 0x00695390, at 0x007AB351) in a state other than the lying one (`GetAnimState` 0x005CA710 at
+/// 0x007AB35B, `CMP EAX, 0x1` at 0x007AB363), and where `playing` is not Dead (0x007AB38A) while the creature is not shown
+/// (its visible byte +0x1AC clear, 0x007AB38F). Both may fire in one tick: the second play of the same looping row changes
+/// nothing, so the answer is one.
+///
+/// The branch is the sub-action's, so only of a creature whose ExecuteEffect (32) is under way, and of its top effect, of
+/// duration type 6 (`CMP [EBP+0x28], 0x6` at 0x007AB313), whose validity the handler does not test. The exe makes the tests
+/// in the first tick too, after the death's row is played; the host asks from the tick after.
+///
+/// Left: the handler's guards for no object, no sub-action and no data (0x007AAC63..0x007AAC76, answer -1), as the
+/// command's start (0x00742B70) adds sub-action 51 with its data to a creature alone.
 pub fn execute_effect_holds_dead(
     world: &mut World,
     data: &dyn crate::world::game::Data,
     creature: u32,
     playing: i32,
 ) -> bool {
+    if !super::animation::executing_effect(world, creature) {
+        return false;
+    }
     let Some(o) = world.get(creature) else { return false };
-    if !o
-        .effects
-        .iter()
-        .any(|e| e.duration_type == DURATION_DEATH && !e.invalid)
-    {
+    if super::animation::top_animation_effect(o).is_none_or(|top| top.duration_type != DURATION_DEATH) {
         return false;
     }
     let shown = o.scene.shown();
     let mut f = Functions::new(world);
     f.data = Some(data);
-    let looping_out_of_death =
-        f.animation_loops(creature, playing) && crate::animation::rows::get_anim_state(data, playing) != DEATH_STATE;
-    looping_out_of_death || (playing != DEAD && !shown)
+    let looping_out_of_lying = f.animation_loops(creature, playing) && !crate::animation::rows::is_lying(data, playing);
+    looping_out_of_lying || (playing != DEAD && !shown)
 }
 
 fn death_step_of(
@@ -845,35 +846,37 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+        /// Appearance 2 keeps its corpse's controller (DecayBehaviour 2); any other decays.
+        fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+            Some(if appearance == 2 { 2 } else { 0 })
+        }
     }
 
-    /// A living creature holding a valid death effect (duration type 6), shown or not.
+    /// A living creature with its own death effect applied (duration type 6, on top) and its ExecuteEffect (32) under way,
+    /// shown or not.
     fn dying(shown: bool) -> (World, u32) {
         let (mut w, c) = spawned(0);
-        let o = w.get_mut(c).unwrap();
-        o.effects.push(EffectData {
-            kind: crate::effects::TYPE_DEATH,
-            duration_type: DURATION_DEATH,
-            ..EffectData::default()
-        });
+        Functions::new(&mut w).apply_death_effect(c);
+        w.start_next(c);
+        assert!(crate::executing_effect(&w, c));
         if !shown {
-            o.scene = crate::party::Scene::gone();
+            w.get_mut(c).unwrap().scene = crate::party::Scene::gone();
         }
         (w, c)
     }
 
     /// `ExecuteEffect` (0x007AAC10) each tick of a death: a playing animation that loops (0x007AB351) in a state other than
-    /// 1 (0x007AB35B) has Dead played over it (0x007AB388).
+    /// 1 (0x007AB363) has Dead played over it (0x007AB388).
     #[test]
-    fn execute_effect_holds_dead_over_a_loop_outside_the_death_state() {
+    fn execute_effect_holds_dead_over_a_loop_outside_the_lying_state() {
         let (mut w, c) = dying(true);
         assert!(super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
     }
 
-    /// `ExecuteEffect` (0x007AAC10): a looping animation of state 1 (JZ at 0x007AB366), a one-shot row and Dead itself are
-    /// left playing on a creature shown.
+    /// `ExecuteEffect` (0x007AAC10): a looping animation of state 1 (JZ at 0x007AB366), a one-shot row (JZ at 0x007AB358)
+    /// and Dead itself are left playing on a creature shown (JNZ at 0x007AB396).
     #[test]
-    fn execute_effect_leaves_a_loop_in_the_death_state_and_a_one_shot_on_a_shown_creature() {
+    fn execute_effect_leaves_a_lying_loop_and_a_one_shot_on_a_shown_creature() {
         let (mut w, c) = dying(true);
         for playing in [21, 30, super::DEAD] {
             assert!(
@@ -884,7 +887,7 @@ mod tests {
     }
 
     /// `ExecuteEffect` (0x007AAC10): a creature whose visible byte (+0x1AC) is clear has Dead played over any row but Dead
-    /// (0x007AB38A-0x007AB3B8): a one-shot and a loop of state 1 too, Dead itself not.
+    /// (0x007AB38A-0x007AB3B8): a one-shot and a loop of state 1 too, Dead itself not (JZ at 0x007AB38D).
     #[test]
     fn execute_effect_holds_dead_over_anything_but_dead_on_a_creature_not_shown() {
         let (mut w, c) = dying(false);
@@ -897,16 +900,166 @@ mod tests {
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, super::DEAD));
     }
 
-    /// `ExecuteEffect` (0x007AAC10): the hold is the duration-6 branch's (0x007AB313): a creature with no death effect, or
-    /// one whose death effect is invalid, gets none.
+    /// `ExecuteEffect` (0x007AAC10): the hold is the top effect's duration type 6 branch (`CMP [EBP+0x28], 0x6` at
+    /// 0x007AB313), which tests no validity: a 32 showing an effect of another duration holds nothing, and a top death
+    /// effect made invalid after it was listed still holds.
     #[test]
-    fn execute_effect_holds_no_dead_without_a_valid_death_effect() {
+    fn execute_effect_holds_dead_only_under_a_top_effect_of_the_death_duration() {
         let (mut w, c) = spawned(0);
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            kind: crate::effects::LAST_NATIVE + 1,
+            duration_type: DURATION_PERMANENT,
+            priority: 5,
+            animation: 20,
+            ..EffectData::default()
+        });
+        w.add_command(
+            c,
+            crate::commands::CommandData {
+                kind: crate::commands::EXECUTE_EFFECT,
+                is_static: true,
+                ..Default::default()
+            },
+        );
+        w.start_next(c);
         w.get_mut(c).unwrap().scene = crate::party::Scene::gone();
+        assert!(crate::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+
+        let (mut w, c) = dying(true);
+        let effects = &mut w.get_mut(c).unwrap().effects;
+        let death = effects.iter_mut().find(|e| e.duration_type == DURATION_DEATH);
+        death.unwrap().invalid = true;
+        assert!(super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+    }
+
+    /// `ExecuteEffect` (0x007AAC10) is sub-action 51's handler, which the start of command 32 adds (0x00742B70): with the 32
+    /// cleared from under the death effect nothing is played, shown or not.
+    #[test]
+    fn execute_effect_holds_dead_only_while_its_command_is_under_way() {
         let (mut w, c) = dying(false);
-        w.get_mut(c).unwrap().effects[0].invalid = true;
+        assert!(super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+        w.clear_all_commands(c);
+        assert!(!crate::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
+    }
+
+    /// `ExecuteEffect` (0x007AAC10) each tick of a death: a health above 0 (slot 0x120, `JLE` at 0x007AB32B) is written 0
+    /// (slot 0x124 at 0x007AB33B), so a creature healed under its death is brought down again at the next tick.
+    #[test]
+    fn execute_effect_writes_the_health_of_a_dying_creature_to_0_each_tick() {
+        let (mut w, c) = dying(true);
+        assert!(!w.creature_dead(c), "the apply writes no health");
+        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        assert!(w.creature_dead(c));
+        w.set_dead_for_test(c, false);
+        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        assert!(w.creature_dead(c));
+    }
+
+    struct Table(std::collections::HashMap<String, std::sync::Arc<crate::vm::machine::Script>>);
+
+    impl crate::vm::events::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::vm::machine::Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// A script that keeps its event's type as the local int "kind" and its creator as the local object "creator" on
+    /// OBJECT_SELF (GetCurrentEvent, GetEventType, GetEventCreator, SetLocalInt, SetLocalObject).
+    fn recorder() -> Table {
+        use crate::vm::commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
+        };
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        let mut ops = Vec::new();
+        for (get, name, set) in [
+            (GET_EVENT_TYPE, "kind", SET_LOCAL_INT),
+            (GET_EVENT_CREATOR, "creator", SET_LOCAL_OBJECT),
+        ] {
+            ops.push(Op::Action {
+                command: GET_CURRENT_EVENT,
+                args: 0,
+            });
+            ops.push(Op::Action { command: get, args: 1 });
+            ops.push(Op::Const(Value::String(name.into())));
+            ops.push(Op::SelfObject);
+            ops.push(Op::Action { command: set, args: 3 });
+        }
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("recorder", ops));
+        Table(std::collections::HashMap::from([("recorder".to_owned(), script)]))
+    }
+
+    /// `ExecuteEffect` (0x007AAC10) with its step's time out (0x007AB417): DEATH (`MOV ESI, 0x4` at 0x007AB461) is run on
+    /// the creature's own script (`RunEventScript` at 0x007AB485) with the death effect's creator (+0x40, 0x007AB469) as its
+    /// creator, and the effect's flag 3 is set (0x007AB42A..0x007AB430).
+    #[test]
+    fn execute_effect_raises_death_with_the_effects_creator_and_marks_the_effect() {
+        let (mut w, victim) = spawned(0);
+        let area = w.get(victim).unwrap().area;
+        let killer = creature(&mut w, area, 0, Vec3::ZERO);
+        Functions::new(&mut w).deathblow_death(killer, victim, 0);
+        w.get_mut(victim).unwrap().script = "recorder".into();
+        let mut scripts = recorder();
+        let mut f = Functions::new(&mut w);
+        f.scripts = Some(&mut scripts);
+        super::finish_death(&mut f, victim);
+        let o = w.get(victim).unwrap();
+        assert_eq!(o.locals.ints.get("kind"), Some(&super::EVENT_DEATH));
+        assert_eq!(o.locals.objects.get("creator"), Some(&killer));
+        let death = o.effects.iter().find(|e| e.duration_type == DURATION_DEATH).unwrap();
+        assert_eq!(death.marks.get(super::DEATH_RAISED_MARK), Some(&1));
+        assert!(w.dying.iter().all(|d| d.creature != victim));
+    }
+
+    /// `ExecuteEffect` (0x007AAC10) after DEATH: `GetDecayBehaviour` (0x006A3A80 at 0x007AB5BA) other than 2 destroys the
+    /// creature's physics controller (0x007AB5CA); 2 keeps it (`JZ` at 0x007AB5C2).
+    #[test]
+    fn execute_effect_destroys_the_physics_controller_after_death_unless_decay_behaviour_is_2() {
+        for (appearance, released) in [(1, true), (2, false)] {
+            let (mut w, c) = dying(true);
+            w.get_mut(c).unwrap().appearance = appearance;
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&HoldRows);
+            super::finish_death(&mut f, c);
+            assert_eq!(w.physics_released.contains(&c), released, "appearance {appearance}");
+        }
+    }
+
+    /// `ExecuteEffect` (0x007AAC10), how the first tick plays its row: a looping row at -2.0 (0x007AB2D9); else, the effect's
+    /// flag 0 set, no row and the flag cleared (0x007AB24E); else, its engine int 3 zero (`GetInteger(3)` at 0x007AB1B7),
+    /// through `PlayEffectOneShotPlaced` (0x007AB1C7); else once at 2.5, or -3.0 for the appearance 0x4E29 (0x007AB1FA).
+    #[test]
+    fn execute_effect_first_tick_plays_its_row_by_loop_flag_sync_and_appearance() {
+        use super::DeathPlay;
+        let (mut w, c) = spawned(0);
+        let mut death = EffectData {
+            kind: crate::effects::TYPE_DEATH,
+            duration_type: DURATION_DEATH,
+            animation: 30,
+            ..EffectData::default()
+        };
+        death.engine.ints = vec![0, 0, 0, 1];
+        w.get_mut(c).unwrap().effects.push(death);
+        let step = |w: &mut World| super::death_step(w, &HoldRows, c, 1);
+        assert_eq!(step(&mut w), Some((30, DeathPlay::Once)));
+        w.get_mut(c).unwrap().appearance = 0x4E29;
+        assert_eq!(step(&mut w), Some((30, DeathPlay::OnceShort)));
+        w.get_mut(c).unwrap().effects[0].marks = vec![1];
+        assert_eq!(step(&mut w), Some((30, DeathPlay::Held)));
+        assert_eq!(step(&mut w), Some((30, DeathPlay::OnceShort)), "the flag cleared");
+        // Engine int 3 zero under a script int 1 of 1: a deathblow's sync death.
+        let e = &mut w.get_mut(c).unwrap().effects[0];
+        e.engine.ints = vec![0, 0, 0, 0];
+        e.ints = vec![5, 1];
+        assert_eq!(step(&mut w), Some((30, DeathPlay::Sync)));
+        // A looping row comes before every other test (0x007AB193).
+        let e = &mut w.get_mut(c).unwrap().effects[0];
+        e.animation = 20;
+        e.marks = vec![1];
+        assert_eq!(step(&mut w), Some((20, DeathPlay::Loop)));
     }
 
     /// After `AddEffect` the holder's slot 0x78 is called (0x006BF816): the death hook runs twice, the apply's
