@@ -2420,6 +2420,66 @@ mod items_tests {
         }
     }
 
+    /// `ForScript_SetItemIndestructible` (0x00752C30) stores the flag (the +0x640 object's slot 0x54, 0x00752C47) that
+    /// IsItemIndestructible (0x0066BDE0) reads back; the handler (0x00665510) passes `value != 0` (SETNZ at 0x0066555D), so any
+    /// nonzero value reads 1.
+    #[test]
+    fn set_item_indestructible_0x00752c30_stores_the_flag_is_item_indestructible_reads() {
+        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(0)]);
+        r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(sword), I(1)]);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(1)]);
+        r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(sword), I(0)]);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(0)]);
+        r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(sword), I(7)]);
+        assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(sword)]), [I(1)]);
+    }
+
+    /// 0x00752C5E: the holder's slot 0x28 with the item, for a list location `ListItemLocation::ReAddItem` (0x007CA770): the
+    /// item is taken out and added again, before the first entry it now merges with (`CanMergeWith` 0x00755A70 compares the
+    /// flag), with no event raised.
+    #[test]
+    fn set_item_indestructible_0x00752c30_re_adds_the_item_beside_its_new_match() {
+        let mut r = Rig::new();
+        let chest = r.w.add(ObjectType::Placeable, "chest", "chest", r.area, Vec3::ZERO);
+        let [a, b, c] = [SWORD; 3].map(|base| {
+            let item = r.item(base);
+            r.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = chest;
+            r.w.get_mut(chest).unwrap().inventory.push(item);
+            item
+        });
+        r.w.get_mut(c).unwrap().item.as_mut().unwrap().indestructible = true;
+        events(&mut r.w);
+        r.call(chest, SET_ITEM_INDESTRUCTIBLE, &[O(a), I(1)]);
+        assert_eq!(r.w.get(chest).unwrap().inventory, [b, a, c]);
+        assert!(r.w.get(a).unwrap().item.as_ref().unwrap().indestructible);
+        assert!(events(&mut r.w).is_empty());
+    }
+
+    /// 0x00752C50: an item with no holder (+0x4E8 null) has the flag set and nothing more; a worn one's holder is an equipment
+    /// slot, whose slot 0x28 is a bare `ret` (0x00455850): it stays in its slot, not put in any backpack.
+    #[test]
+    fn set_item_indestructible_0x00752c30_sets_an_unheld_or_worn_item_in_place() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let loose = r.item(SWORD);
+        events(&mut r.w);
+        r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(loose), I(1)]);
+        assert!(r.w.get(loose).unwrap().item.as_ref().unwrap().indestructible);
+        assert_eq!(r.w.get(loose).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        assert!(events(&mut r.w).is_empty());
+
+        let worn = r.item(SWORD);
+        assert!(r.equip(c, worn, 0));
+        r.call(c, SET_ITEM_INDESTRUCTIBLE, &[O(worn), I(1)]);
+        assert!(r.w.get(worn).unwrap().item.as_ref().unwrap().indestructible);
+        assert_eq!(r.slot(c, 0), Some(worn));
+        assert!(!r.w.backpack(c).contains(&worn));
+    }
+
     /// `ListItemLocation::FindLocationFor` (0x007CA5E0), the one search `ItemLocation::Add` (0x00762240) places an arriving item
     /// by: one that does not stack goes just before the first entry it `CanMergeWith` (0x00755A70), not at the end.
     #[test]
