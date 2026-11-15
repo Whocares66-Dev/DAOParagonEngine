@@ -4330,3 +4330,138 @@ mod is_destroyable_tests {
         assert!(run(&mut w, Value::Int(3)).is_err());
     }
 }
+
+/// `ScriptCommand::SETDESTROYABLE` (0x00659AB0): the object and the int popped, the object found by `GetObjectById`
+/// (0x005D5BE0), `bDestroyable != 0` stored into its byte +0x2BC; nothing pushed, 0 answered either way.
+#[cfg(test)]
+mod set_destroyable_tests {
+    use crate::math::Vec3;
+    use crate::script_commands::{DESTROY_OBJECT, IS_DESTROYABLE, SET_DESTROYABLE};
+    use crate::test_support::{call, creature, world};
+    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use std::sync::Arc;
+
+    fn set_destroyable(w: &mut World, o: u32, v: i32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, SET_DESTROYABLE, &[Value::Object(o), Value::Int(v)])
+    }
+
+    fn is_destroyable(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, IS_DESTROYABLE, &[Value::Object(o)])
+    }
+
+    fn destroy_object(w: &mut World, o: u32) {
+        let hero = w.hero();
+        call(w, hero, DESTROY_OBJECT, &[Value::Object(o), Value::Int(0)]);
+    }
+
+    /// 0x00659B00: FALSE stored into +0x2BC of a creature or a placeable, which IsDestroyable then reads as 0.
+    #[test]
+    fn set_destroyable_false_clears_the_flag() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            assert_eq!(set_destroyable(&mut w, o, 0), []);
+            assert_eq!(is_destroyable(&mut w, o), [Value::Int(0)], "{o}");
+        }
+    }
+
+    /// 0x00659B00: TRUE stores 1 again over a cleared flag.
+    #[test]
+    fn set_destroyable_true_sets_the_flag_again() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        set_destroyable(&mut w, p, 0);
+        set_destroyable(&mut w, p, 1);
+        assert_eq!(is_destroyable(&mut w, p), [Value::Int(1)]);
+    }
+
+    /// 0x00659AF8..0x00659AFD: `CMP 0; SETNZ`, so any non-zero int stores the byte 1.
+    #[test]
+    fn set_destroyable_takes_any_non_zero_as_true() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for v in [5, -1, i32::MIN] {
+            set_destroyable(&mut w, p, 0);
+            set_destroyable(&mut w, p, v);
+            assert_eq!(is_destroyable(&mut w, p), [Value::Int(1)], "{v}");
+        }
+    }
+
+    /// The destroy event (0x00698A50) reads +0x2BC as it arrives: an object made indestructible survives DestroyObject.
+    #[test]
+    fn set_destroyable_false_keeps_the_object_from_destroy_object() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        set_destroyable(&mut w, p, 0);
+        destroy_object(&mut w, p);
+        w.destroy_due();
+        assert!(w.get(p).is_some());
+    }
+
+    /// The flag is read when the event arrives, not when DestroyObject queues it: set TRUE in between, the object goes.
+    #[test]
+    fn set_destroyable_true_before_the_event_lets_the_object_be_destroyed() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        set_destroyable(&mut w, p, 0);
+        destroy_object(&mut w, p);
+        set_destroyable(&mut w, p, 1);
+        w.destroy_due();
+        assert!(w.get(p).is_none());
+    }
+
+    /// 0x00659AF6: `GetObjectById` answers null for an area, the module and the party; nothing stored, no error.
+    #[test]
+    fn set_destroyable_leaves_an_area_the_module_and_the_party_alone() {
+        let (mut w, area) = world();
+        let module = w.module();
+        let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
+        for o in [area, module, party] {
+            assert_eq!(set_destroyable(&mut w, o, 1), [], "{o}");
+            assert!(!w.get(o).unwrap().state.contains_key("destroyable"), "{o}");
+            assert_eq!(is_destroyable(&mut w, o), [Value::Int(0)], "{o}");
+        }
+    }
+
+    /// 0x00659AF6 to 0x00659B06: an id not found changes nothing and the call succeeds with nothing pushed.
+    #[test]
+    fn set_destroyable_does_nothing_for_an_id_not_there() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(set_destroyable(&mut w, c + 1000, 0), []);
+        assert_eq!(is_destroyable(&mut w, c), [Value::Int(1)]);
+    }
+
+    /// 0x00659ABD, 0x00659ADC: the object popped first, then the int, nothing pushed, the stack below left alone; with
+    /// the int on top the object's pop fails and the call with it (0x00659AC4).
+    #[test]
+    fn set_destroyable_pops_the_object_then_the_int() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let run = |w: &mut World, top: Value, under: Value| {
+            let ops = vec![
+                Op::Const(Value::Int(5)),
+                Op::Const(under),
+                Op::Const(top),
+                Op::Action {
+                    command: SET_DESTROYABLE,
+                    args: 2,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = w.hero();
+            let ran = machine.run(&script, &mut Functions::new(w));
+            ran.map(|_| machine.stack().to_vec())
+        };
+        assert!(run(&mut w, Value::Int(0), Value::Object(p)).is_err());
+        assert_eq!(is_destroyable(&mut w, p), [Value::Int(1)]);
+        let stack = run(&mut w, Value::Object(p), Value::Int(0)).unwrap();
+        assert_eq!(stack, [Value::Int(5)]);
+        assert_eq!(is_destroyable(&mut w, p), [Value::Int(0)]);
+    }
+}
