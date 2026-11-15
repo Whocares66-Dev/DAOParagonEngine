@@ -31,6 +31,8 @@ pub(crate) mod saved;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use inventory::NO_ITEM_LIMIT;
+
 use crate::vm::functions::Functions;
 use crate::vm::value::OBJECT_INVALID;
 use crate::world::game::Data;

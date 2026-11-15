@@ -194,10 +194,6 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
     }
 }
 
-/// A store's inventory limit after a load: `SetMaxInventorySize(-1)`, no limit (`PUSH -0x1` at 0x007EC297 in
-/// `Store::LoadFromStruct`, as the template's load at 0x007EC073).
-pub const NO_INVENTORY_LIMIT: i32 = -1;
-
 /// What a save keeps of a store (`STO1`, the struct `Store::LoadFromStruct` 0x007EC0B0 reads): a value the save lacks is
 /// none, which leaves the template's.
 #[derive(Clone, Copy, Debug, Default)]
@@ -226,11 +222,17 @@ pub struct SavedStoreState<'a> {
 /// (`CCObject::LoadFromStruct` 0x00698ED0), then MarkDown, MarkUp, StoreGold and MaxBuyPrice, each read with the current
 /// value as its default (`GetRawDword` 0x0047C8E0), then WillNotBuy's and WillOnlyBuy's rows appended to the template's,
 /// then the item list through the location's load (slot 0x18 at 0x007EC293: MaxItems into the limit, then every item into
-/// the store's pack), and last the limit set to [`NO_INVENTORY_LIMIT`] (0x007EC299), whatever MaxItems said.
+/// the store's pack), and last the limit set to [`NO_ITEM_LIMIT`](crate::items::NO_ITEM_LIMIT) (`PUSH -0x1` at 0x007EC297,
+/// `SetMaxInventorySize` at 0x007EC299), whatever MaxItems said.
 ///
-/// The engine appends the rows without a test, so each round trip doubles the lists (a vanilla fault: DAOLib
-/// dev/SAVES.md); a row already listed is not listed again here, which buys and refuses the same. An item's trade state
-/// is not saved: 0 after a load.
+/// The engine appends the rows without a test (`push_back` 0x007EC1A9, the store at 0x007EC238 or the insert at
+/// 0x007EC25C), so each round trip lists the template's rows once more (a vanilla fault: DAOLib dev/SAVES.md); a row
+/// already listed is not listed again here, which buys and refuses the same ([`will_buy`] asks only whether a row is
+/// listed). An item's trade state is not saved: 0 after a load.
+///
+/// Not ported: the null block's answer 0 (0x007EC0B8), the caller having decoded the record already; the answer 1
+/// (0x007EC2A1), which the save's branch of 0x007EB7F0 keeps only as its own answer; the vector's growth (0x007EC211 to
+/// 0x007EC25C), the exe's own plumbing.
 pub fn store_load_from_struct(f: &mut Functions<'_>, store: u32, saved: &SavedStoreState<'_>) {
     if let Some(o) = f.world.get_mut(store) {
         if !saved.event_script.is_empty() {
@@ -259,7 +261,7 @@ pub fn store_load_from_struct(f: &mut Functions<'_>, store: u32, saved: &SavedSt
     for item in saved.items {
         crate::restore_item(f, store, item, crate::Holding::Pack);
     }
-    f.world.set_max_slots(store, NO_INVENTORY_LIMIT); // CALL 0x007CA4F0
+    f.world.set_max_slots(store, crate::items::NO_ITEM_LIMIT); // CALL 0x007CA4F0
 }
 
 /// The creature `seller` sells `n` of an item to the store (SellItemMessage's creature, `Store::SellItem` 0x007EC2C0): the
@@ -2631,7 +2633,7 @@ mod tests {
             ..SavedStoreState::default()
         };
         s.with(|f| store_load_from_struct(f, store, &saved));
-        assert_eq!(s.world.max_slots(store), NO_INVENTORY_LIMIT);
+        assert_eq!(s.world.max_slots(store), crate::items::NO_ITEM_LIMIT);
         assert_eq!(
             s.held(store).len(),
             3,
@@ -2694,15 +2696,31 @@ mod tests {
     /// The vanilla doubling (0x007EC1A9 appends with no test) changes no trade: a row already listed refuses the same.
     #[test]
     fn store_load_from_struct_0x007ec0b0_a_row_saved_again_refuses_the_same() {
-        let mut s = scene(stock_of(&[], |d| d.will_not_buy = vec![3]));
+        // The sword's base item is 2, the arrows' 27 (`goods`).
+        let mut s = scene(stock_of(&[], |d| d.will_not_buy = vec![2]));
         let store = s.store;
+        let (sword, arrows, _) = goods(&mut s);
         let saved = SavedStoreState {
-            will_not_buy: &[3],
+            will_not_buy: &[2],
             ..SavedStoreState::default()
         };
         s.with(|f| store_load_from_struct(f, store, &saved));
-        assert!(data_of(&s).will_not_buy.contains(&3));
+        assert!(data_of(&s).will_not_buy.contains(&2));
         assert!(data_of(&s).will_only_buy.is_empty());
+        let price = |s: &Scene, item| pays(&s.world, s.store, item, 1);
+        assert!(!will_buy(&s.world, store, sword, price(&s, sword)));
+        assert!(will_buy(&s.world, store, arrows, price(&s, arrows)));
+
+        let mut s = scene(stock_of(&[], |d| d.will_only_buy = vec![27]));
+        let store = s.store;
+        let (sword, arrows, _) = goods(&mut s);
+        let saved = SavedStoreState {
+            will_only_buy: &[27],
+            ..SavedStoreState::default()
+        };
+        s.with(|f| store_load_from_struct(f, store, &saved));
+        assert!(will_buy(&s.world, store, arrows, price(&s, arrows)));
+        assert!(!will_buy(&s.world, store, sword, price(&s, sword)));
     }
 
     /// 0x007EC293: the saved list's items go into the store's pack, in the list's order.
