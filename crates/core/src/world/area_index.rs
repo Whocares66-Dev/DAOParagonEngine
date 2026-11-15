@@ -269,6 +269,27 @@ impl CreatureSelection {
             _ => false,
         }
     }
+
+    /// The area's creatures in the order `CCArea::ReadCreatureList` (0x00683820) adds them to its list (+0x250): the save's it
+    /// keeps, in the save's order (its loop at 0x006839B0), then the file's it makes, in the file's (its loop at 0x00683B30,
+    /// after). `importance` gives a creature's Importance, none where it has no field.
+    pub fn choose<T>(
+        &self,
+        saved: impl IntoIterator<Item = T>,
+        file: impl IntoIterator<Item = T>,
+        importance: impl Fn(&T) -> Option<i32>,
+    ) -> Vec<T> {
+        let kept = saved.into_iter().filter(|c| self.keeps_saved(importance(c)));
+        let made = file.into_iter().filter(|c| self.makes_from_file(importance(c)));
+        kept.chain(made).collect()
+    }
+}
+
+/// Whether a saved creature of `id` is made as its area loads (`CCArea::ReadCreatureList` 0x00683820: 0x006839FC
+/// `CALL 0x005d58c0`, GetCreatureById, then 0x00683A03 `JNZ 0x00683ad4` past the creature): not where the world already holds
+/// it (a party member, made before the areas).
+pub fn saved_creature_is_made(world: &crate::world::World, id: u32) -> bool {
+    world.get(id).is_none()
 }
 
 /// An area's team maps, one per object type: a team number to the objects on it (`CCArea::GetTeamMapForType` 0x006863C0,
@@ -1461,6 +1482,137 @@ mod area_load_tests {
         assert!(CreatureSelection::of(1, Some(Some(0))).file.is_none());
         let old = CreatureSelection::of(1, Some(None));
         assert!(old.keeps_saved(Some(1)) && old.file.is_none() && old.area_min == -1);
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x0068389C-0x006838B2): the area's minimum importance (+0x23C) is 1 at graphics
+    /// detail 2 or more, else 0.
+    #[test]
+    fn read_creature_list_0x00683820_area_minimum_is_1_from_detail_2() {
+        for (detail, min) in [(0, 0), (1, 0), (2, 1), (3, 1)] {
+            assert_eq!(CreatureSelection::of(detail, None).area_min, min, "detail {detail}");
+        }
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x006838CF): an area with no save struct keeps no saved creature and reads its
+    /// file with (area minimum, mode 0).
+    #[test]
+    fn read_creature_list_0x00683820_new_area_reads_its_file_at_its_minimum() {
+        let low = CreatureSelection::of(1, None);
+        assert_eq!((low.saved, low.file, low.area_min), (None, Some((0, 0)), 0));
+        let high = CreatureSelection::of(3, None);
+        assert_eq!((high.saved, high.file, high.area_min), (None, Some((1, 0)), 1));
+        assert!(!high.keeps_saved(Some(0)) && !high.keeps_saved(None));
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x00683B7F): a file's creature whose Importance field is missing is not made,
+    /// whatever the filter.
+    #[test]
+    fn read_creature_list_0x00683820_file_creature_without_importance_is_not_made() {
+        for sel in [
+            CreatureSelection::of(1, None),
+            CreatureSelection::of(3, None),
+            CreatureSelection::of(3, Some(Some(0))),
+            CreatureSelection::of(3, Some(Some(7))),
+        ] {
+            assert!(!sel.makes_from_file(None), "{sel:?}");
+        }
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x0068396F-0x00683985): a save with no AreaMinImportance, or one at -1, keeps
+    /// every creature through (1, 0), reads no file, and leaves the area's minimum at -1, at any detail.
+    #[test]
+    fn read_creature_list_0x00683820_save_without_minimum_keeps_everything() {
+        for marker in [None, Some(-1)] {
+            for detail in [1, 3] {
+                let sel = CreatureSelection::of(detail, Some(marker));
+                assert_eq!(
+                    (sel.saved, sel.file, sel.area_min),
+                    (Some((1, 0)), None, -1),
+                    "{marker:?} at {detail}"
+                );
+                assert!(sel.keeps_saved(Some(0)) && sel.keeps_saved(Some(1)));
+                assert!(!sel.makes_from_file(Some(0)) && !sel.makes_from_file(Some(1)));
+            }
+        }
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x00683938-0x00683985): a save made at 1 keeps what the area's minimum now
+    /// lets by, (min, 0), and reads no file.
+    #[test]
+    fn read_creature_list_0x00683820_save_at_1_filters_by_the_current_minimum() {
+        let high = CreatureSelection::of(2, Some(Some(1)));
+        assert_eq!((high.saved, high.file, high.area_min), (Some((1, 0)), None, 1));
+        let low = CreatureSelection::of(1, Some(Some(1)));
+        assert_eq!((low.saved, low.file, low.area_min), (Some((0, 0)), None, 0));
+        assert!(low.keeps_saved(Some(0)) && !low.keeps_saved(Some(1)));
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x00683947-0x00683968): a save made at 0 keeps its importance-0 creatures; at
+    /// minimum 1 it takes the file's importance-1 ones through (1, 1), at minimum 0 none of the file's.
+    #[test]
+    fn read_creature_list_0x00683820_save_at_0_adds_only_the_files_importance_1() {
+        let high = CreatureSelection::of(3, Some(Some(0)));
+        assert_eq!((high.saved, high.file, high.area_min), (Some((0, 0)), Some((1, 1)), 1));
+        assert!(high.keeps_saved(Some(0)) && !high.keeps_saved(Some(1)));
+        assert!(high.makes_from_file(Some(1)) && !high.makes_from_file(Some(0)));
+        let low = CreatureSelection::of(1, Some(Some(0)));
+        assert_eq!((low.saved, low.file, low.area_min), (Some((0, 0)), None, 0));
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x0068396A to 0x00683989): a save made at any other value keeps none of its
+    /// importance-0 or -1 creatures, (-1, -1), and reads the file as a new area does.
+    #[test]
+    fn read_creature_list_0x00683820_save_at_another_value_reads_the_file_as_new() {
+        for marker in [2, 5, -2] {
+            for detail in [1, 3] {
+                let sel = CreatureSelection::of(detail, Some(Some(marker)));
+                let new = CreatureSelection::of(detail, None);
+                assert_eq!(sel.saved, Some((-1, -1)));
+                assert_eq!((sel.file, sel.area_min), (new.file, new.area_min));
+                assert!(!sel.keeps_saved(Some(0)) && !sel.keeps_saved(Some(1)));
+            }
+        }
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x00683A24 `JZ 0x00683a41`): a saved creature with no importance (the -1 default)
+    /// skips the filter and is kept, whatever the save's marker.
+    #[test]
+    fn read_creature_list_0x00683820_saved_creature_without_importance_is_kept() {
+        for marker in [None, Some(-1), Some(0), Some(1), Some(4)] {
+            for detail in [1, 3] {
+                assert!(
+                    CreatureSelection::of(detail, Some(marker)).keeps_saved(None),
+                    "{marker:?} at {detail}"
+                );
+            }
+        }
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820, 0x006839FC-0x00683A03): a saved creature whose id the world already holds (a
+    /// party member) is not made again; one it does not hold is.
+    #[test]
+    fn read_creature_list_0x00683820_skips_a_saved_creature_the_world_holds() {
+        let mut world = crate::world::World::default();
+        let member = world.add(
+            crate::ObjectType::Creature,
+            "alistair",
+            "gen00fl_alistair",
+            0,
+            crate::math::Vec3::new(0.0, 0.0, 0.0),
+        );
+        assert!(!crate::area_index::saved_creature_is_made(&world, member));
+        assert!(crate::area_index::saved_creature_is_made(&world, member + 1000));
+    }
+
+    /// `CCArea::ReadCreatureList` (0x00683820): the area's list holds the save's kept creatures first, in the save's order (the
+    /// loop at 0x006839B0), then the file's made ones, in the file's (0x00683B30).
+    #[test]
+    fn read_creature_list_0x00683820_lists_saved_creatures_before_the_files() {
+        let sel = CreatureSelection::of(3, Some(Some(0)));
+        let saved = [("s1", Some(0)), ("s2", Some(1)), ("s3", None), ("s4", Some(0))];
+        let file = [("f1", Some(1)), ("f2", Some(0)), ("f3", Some(1)), ("f4", None)];
+        let names: Vec<&str> = sel.choose(saved, file, |c| c.1).into_iter().map(|c| c.0).collect();
+        assert_eq!(names, ["s1", "s3", "s4", "f1", "f3"]);
     }
 
     /// `CCObject::LoadFromStruct` (0x00698ED0, 0x00699366-0x0069939D): a saved object's tag is the save's, and where the save

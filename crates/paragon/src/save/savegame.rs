@@ -1322,16 +1322,9 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
     if saved.whole || !saved.sound_objects.is_empty() {
         area.sounds = saved.sound_objects.iter().map(|s| area_sound(s, None)).collect();
     }
-    let from_file: Vec<Placed> = area
+    let saved_creatures: Vec<Placed> = saved
         .creatures
         .iter()
-        .filter(|c| sel.makes_from_file(c.importance))
-        .cloned()
-        .collect();
-    let mut creatures: Vec<Placed> = saved
-        .creatures
-        .iter()
-        .filter(|c| sel.keeps_saved(Some(c.importance)))
         .map(|c| Placed {
             tag: paragon_core::area_rules::names(&c.template, &c.tag).1,
             template: template_name(&c.template).to_owned(),
@@ -1385,8 +1378,8 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
-    creatures.extend(from_file);
-    area.creatures = creatures;
+    // The save's creatures it keeps, then the file's it makes (core's `CreatureSelection::choose`).
+    area.creatures = sel.choose(saved_creatures, std::mem::take(&mut area.creatures), |c| c.importance);
     area.placeables = placeables;
     // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
     // given what the save kept; a tag the save wrote "" is the template's resref. A save has no Active for a store: the

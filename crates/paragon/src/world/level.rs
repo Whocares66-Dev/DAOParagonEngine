@@ -7254,11 +7254,10 @@ fn make_area_contents(
     }
     info!("area {}: {} script triggers", area.tag, made.outlines.len());
     for (placed, look) in area.creatures.iter().zip(creature_looks) {
-        // A saved creature whose id the world already holds (a party member, made before the areas) is not made again
-        // (`CCArea::ReadCreatureList` 0x00683820: 0x006839FC `CALL 0x005d58c0`, GetCreatureById, then 0x00683A03
-        // `JNZ 0x00683ad4` past the creature).
+        // A saved creature whose id the world already holds (a party member) is not made again (core's
+        // `saved_creature_is_made`, `CCArea::ReadCreatureList` 0x00683820).
         if let Some(crate::save::savegame::SavedObject::Creature(c)) = &placed.saved
-            && world.0.get(c.id).is_some()
+            && !paragon_core::area_index::saved_creature_is_made(&world.0, c.id)
         {
             continue;
         }
