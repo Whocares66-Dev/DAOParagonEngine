@@ -3985,6 +3985,86 @@ fn setfacing_0x006551d0_a_failed_pop_fails_the_command() {
     }
 }
 
+/// GetPosition (`ScriptCommand::GETPOSITION` 0x00655400): a `CCObject`'s stored position (+0x120, 0x00655477) pushed as a
+/// vector, x first (StackPushVector 0x00A2D6D0), z as it is.
+#[test]
+fn getposition_0x00655400_pushes_an_objects_position() {
+    use crate::vm::commands::GET_POSITION;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(c).unwrap().position = Vec3::new(1.5, -2.0, 3.25);
+    w.get_mut(p).unwrap().position = Vec3::new(-7.0, 8.0, -0.5);
+    assert_eq!(call(&mut w, c, GET_POSITION, &[O(c)]), [F(1.5), F(-2.0), F(3.25)]);
+    assert_eq!(call(&mut w, c, GET_POSITION, &[O(p)]), [F(-7.0), F(8.0), F(-0.5)]);
+}
+
+/// GetPosition (0x00655400): the module, an area and the party are no `CCObject` (the slot +0x18 cast, 0x00655455,
+/// answers 0), so (0, 0, 0) whatever they store.
+#[test]
+fn getposition_0x00655400_an_area_the_module_or_the_party_is_zero() {
+    use crate::vm::commands::GET_POSITION;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for id in [area, w.module(), w.party()] {
+        if let Some(o) = w.get_mut(id) {
+            o.position = Vec3::new(4.0, 5.0, 6.0);
+        }
+        assert_eq!(
+            call(&mut w, c, GET_POSITION, &[O(id)]),
+            [F(0.0), F(0.0), F(0.0)],
+            "{id}"
+        );
+    }
+}
+
+/// GetPosition (0x00655400): an id not found (GetGameObjectById 0, 0x0065544C) pushes the zeros stored first (0x00655409).
+#[test]
+fn getposition_0x00655400_an_id_not_found_is_zero() {
+    use crate::vm::commands::GET_POSITION;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 3.0);
+    for id in [9999, OBJECT_INVALID] {
+        assert_eq!(
+            call(&mut w, c, GET_POSITION, &[O(id)]),
+            [F(0.0), F(0.0), F(0.0)],
+            "{id}"
+        );
+    }
+}
+
+/// GetPosition (0x00655400): one object popped, the cell under it untouched, one vector pushed; a top cell not an object
+/// or an empty stack fails the command (-0x27F, 0x0065542C), nothing pushed.
+#[test]
+fn getposition_0x00655400_pops_one_object_or_fails() {
+    use crate::vm::commands::GET_POSITION;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().position = Vec3::new(1.0, 2.0, 3.0);
+    let run = |w: &mut World, cells: &[Value]| {
+        let mut ops: Vec<crate::Op> = cells.iter().cloned().map(crate::Op::Const).collect();
+        ops.push(crate::Op::Action {
+            command: GET_POSITION,
+            args: 1,
+        });
+        ops.push(crate::Op::Retn);
+        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let result = machine.run(&script, &mut Functions::new(w));
+        (result.is_ok(), machine.stack().to_vec())
+    };
+    assert_eq!(run(&mut w, &[I(9), O(c)]), (true, vec![I(9), F(1.0), F(2.0), F(3.0)]));
+    for cells in [vec![O(c), I(1)], vec![O(c), F(1.0)], vec![]] {
+        let (ok, stack) = run(&mut w, &cells);
+        assert!(!ok, "{cells:?}");
+        assert!(stack.is_empty(), "nothing pushed: {stack:?}");
+    }
+}
+
 /// The call GetCurrentScriptResource (308) with no arguments.
 fn get_current_script_resource() -> crate::Op {
     crate::Op::Action {

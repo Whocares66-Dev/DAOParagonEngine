@@ -151,10 +151,13 @@ impl Functions<'_> {
                 crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
                 self.world.place(object);
             }
-            // GetPosition 0x00655400: handler (DAOLib dev/script_commands)
+            // GetPosition 0x00655400: handler (DAOLib dev/script_commands). The game object (`GetGameObjectById` 0x005D5840)
+            // cast by its slot +0x18 (0x00655455, 0x00655462) to a `CCObject`, which the module, an area and the party are
+            // not (`World::object`), and that object's position (+0x120, 0x00655477); (0, 0, 0), stored first
+            // (0x00655409), for any other id.
             GET_POSITION => {
                 let object = m.pop_object()?;
-                m.push_vector(self.world.get(object).map_or(Vec3::ZERO, |o| o.position));
+                m.push_vector(self.world.object(object).map_or(Vec3::ZERO, |o| o.position));
             }
             // Vector 0x0064F0A0: pops x, y, z and pushes them as they are.
             VECTOR => {
