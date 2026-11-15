@@ -371,6 +371,84 @@ mod tests {
         assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, "tag_a"));
     }
 
+    /// `AddOrUpdateInstance` 0x0062D760: with no instance of the ability for the item's tag (0x0062D81D taken), a new one
+    /// is appended at the list's end (0x0062D85D), holding the item's id (+0xB8) and its tag (+0xC8).
+    #[test]
+    fn add_or_update_instance_0x0062d760_appends_a_new_instance_with_the_item() {
+        let mut list = vec![ItemInstance {
+            ability: OTHER,
+            tag: "other".into(),
+            item: ITEM_B,
+        }];
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_A, "pot")));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].ability, OTHER, "the old instance stays first");
+        assert_eq!(
+            list[1],
+            ItemInstance {
+                ability: POULTICE,
+                tag: "pot".into(),
+                item: ITEM_A,
+            }
+        );
+    }
+
+    /// `AddOrUpdateInstance` 0x0062D760: an instance of the ability whose tag equals the item's without case is found and
+    /// updated in place (0x0062D898..0x0062D8C4): the new item's id, and the tag as the item has it; no second one.
+    #[test]
+    fn add_or_update_instance_0x0062d760_updates_the_instance_of_the_tag_in_place() {
+        let mut list = vec![
+            ItemInstance {
+                ability: OTHER,
+                tag: "pot".into(),
+                item: ITEM_A,
+            },
+            ItemInstance {
+                ability: POULTICE,
+                tag: "pot".into(),
+                item: ITEM_A,
+            },
+        ];
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "Pot")));
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[1].item, list[1].tag.as_str()), (ITEM_B, "Pot"));
+        assert_eq!(
+            (list[0].item, list[0].tag.as_str()),
+            (ITEM_A, "pot"),
+            "another ability's instance is untouched"
+        );
+    }
+
+    /// `AddOrUpdateInstance` 0x0062D760 searches with the item's tag (0x0062D7F3): an instance of the ability with
+    /// another tag is left as it is and a second instance is made for the new tag.
+    #[test]
+    fn add_or_update_instance_0x0062d760_another_tag_is_a_second_instance() {
+        let mut list = vec![ItemInstance {
+            ability: POULTICE,
+            tag: "tag_a".into(),
+            item: ITEM_A,
+        }];
+        add_or_update_instance(&mut list, POULTICE, Some((ITEM_B, "tag_b")));
+        assert_eq!(list.len(), 2);
+        assert_eq!((list[0].item, list[0].tag.as_str()), (ITEM_A, "tag_a"));
+        assert_eq!((list[1].item, list[1].tag.as_str()), (ITEM_B, "tag_b"));
+    }
+
+    /// `AddAbility` 0x0071EAC0 for an ability the creature already holds, with an item of the same tag, goes on to
+    /// `AddOrUpdateInstance` (0x0071EC68): the instance's source moves to the new item, the list keeps its length.
+    #[test]
+    fn add_or_update_instance_0x0062d760_add_ability_moves_a_held_instance_to_the_new_item() {
+        let (mut world, _, active, _) = party();
+        let a = item(&mut world, "pot", POULTICE);
+        let b = item(&mut world, "POT", POULTICE);
+        add_ability(&mut world, active, POULTICE, a);
+        assert_eq!(instance_of(&world, active, POULTICE, "pot").map(|i| i.item), Some(a));
+        add_ability(&mut world, active, POULTICE, b);
+        let list = &world.party_state.item_abilities[&active];
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].item, list[0].tag.as_str()), (b, "POT"));
+    }
+
     fn item(world: &mut World, tag: &str, ability: i32) -> u32 {
         let id = world.add(ObjectType::Item, tag, tag, crate::vm::value::OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&crate::items::ItemTemplate::default());
