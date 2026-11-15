@@ -441,13 +441,14 @@ const CREATURE_ONLY: &[u16] = &[
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
-/// GetActiveWeaponSet and 0x00661464 GetPackage).
+/// GetActiveWeaponSet, 0x00661464 GetPackage and 0x006614C4 GetPackageAI).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
     SET_COMBAT_STATE,
     GET_COMBAT_STATE,
     GET_CREATURE_TREASURE_CATEGORY,
     GET_ACTIVE_WEAPON_SET,
     GET_PACKAGE,
+    GET_PACKAGE_AI,
 ];
 
 /// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
@@ -4669,6 +4670,63 @@ mod tests {
         assert_eq!(get_package(&mut w, c), [I(3)]);
         w.get_mut(c).unwrap().state.insert("package_ai", 4);
         assert_eq!(get_package(&mut w, c), [I(3)]);
+    }
+
+    /// `GetPackageAI` (0x00661490, command 318) of `o`, asked by the hero.
+    fn get_package_ai(w: &mut World, o: u32) -> Vec<Value> {
+        let hero = w.hero();
+        call(w, hero, crate::vm::commands::GET_PACKAGE_AI, &[O(o)])
+    }
+
+    /// `GetPackageAI` (0x00661490): a creature answers its AI package (+0x7EC, read at 0x006614C6), not its package
+    /// beside it (+0x7E8).
+    #[test]
+    fn getpackageai_0x00661490_a_creature_answers_its_ai_package_not_its_package() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("package_ai", 9);
+        w.get_mut(c).unwrap().state.insert("package", 3);
+        assert_eq!(get_package_ai(&mut w, c), [I(9)]);
+        w.get_mut(c).unwrap().state.insert("package_ai", 4);
+        assert_eq!(get_package_ai(&mut w, c), [I(4)]);
+        w.get_mut(c).unwrap().state.insert("package", 11);
+        assert_eq!(get_package_ai(&mut w, c), [I(4)]);
+    }
+
+    /// `GetPackageAI` (0x00661490): `GetCreatureById` answers null for any other kind, and the `JZ` at 0x006614C4 pushes
+    /// the 0 it starts with (0x0066149D), whatever AI package value the object holds.
+    #[test]
+    fn getpackageai_0x00661490_answers_0_for_a_non_creature() {
+        let (mut w, area) = crate::test_support::world();
+        for kind in [ObjectType::Placeable, ObjectType::Item, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            w.get_mut(o).unwrap().state.insert("package_ai", 7);
+            assert_eq!(get_package_ai(&mut w, o), [I(0)], "{kind:?}");
+        }
+        w.get_mut(area).unwrap().state.insert("package_ai", 7);
+        assert_eq!(get_package_ai(&mut w, area), [I(0)]);
+    }
+
+    /// `GetPackageAI` (0x00661490): an id naming nothing (destroyed, never made, the invalid id) answers 0 (`JZ` at 0x006614C4).
+    #[test]
+    fn getpackageai_0x00661490_an_id_naming_nothing_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let gone = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(gone).unwrap().state.insert("package_ai", 7);
+        w.destroy(gone);
+        for o in [gone, gone + 100, crate::OBJECT_INVALID] {
+            assert_eq!(get_package_ai(&mut w, o), [I(0)], "{o}");
+        }
+    }
+
+    /// `GetPackageAI` (0x00661490): a creature never given an AI package answers the 0 it holds.
+    #[test]
+    fn getpackageai_0x00661490_a_creature_with_no_ai_package_answers_0() {
+        let (mut w, area) = crate::test_support::world();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.remove("package_ai");
+        w.get_mut(c).unwrap().state.insert("package", 5);
+        assert_eq!(get_package_ai(&mut w, c), [I(0)]);
     }
 
     /// A creature holding `effects`.
