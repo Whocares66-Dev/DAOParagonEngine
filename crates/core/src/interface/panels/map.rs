@@ -1689,7 +1689,10 @@ mod area_load_minimap_tests {
         .unwrap();
         assert_eq!((m.left, m.bottom), (0.0, 0.0));
         assert_eq!((m.right, m.top), (256.0, 249.0));
-        assert!(!asked.get(), "the layout's bounds are not read with the file");
+        assert!(
+            !asked.get(),
+            "0x0068B664 jumps to the bounds at 0x0068B94E only without the file"
+        );
         let m = with_file("lvl", info(&COORDS, &LOWER_LEFT, &[]), true);
         assert_eq!((m.right, m.top), (0.0, 0.0));
     }
