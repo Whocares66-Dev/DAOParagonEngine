@@ -1624,8 +1624,8 @@ mod tests {
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
     use super::LOCATION_SAFE_RADIUS;
     use crate::script_commands::{
-        CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION,
-        IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
+        CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION,
+        GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION, IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
     };
     use crate::test_support::{creature, world};
     use crate::{
@@ -1648,11 +1648,113 @@ mod tests {
             None
         }
         fn safe_search(&self, _: Vec3, reach: f32, probe: &SafeProbe) -> Option<SafeSearch> {
-            assert_eq!(reach, 20.0);
-            assert_eq!(probe.half, 0.5);
+            assert_eq!(reach, super::GET_SAFE_LOCATION_RADIUS);
+            assert_eq!(probe.half, LOCATION_SAFE_RADIUS);
             assert!(probe.discs.is_empty());
+            assert!(probe.mover.is_none());
             Some(self.0)
         }
+    }
+
+    /// `Location(area, at, facing)`, then GetSafeLocation where `safe`, then `getter` of the location, as a script runs it
+    /// over `5`; the stack it leaves.
+    fn location_read(
+        w: &mut World,
+        (area, at, facing): (u32, Vec3, f32),
+        safe: bool,
+        getter: Option<u16>,
+        host: &dyn Data,
+    ) -> Vec<Value> {
+        let mut ops = vec![Op::Const(Value::Int(5))];
+        ops.extend([facing, at.x, at.y, at.z].map(|f| Op::Const(Value::Float(f))));
+        ops.push(Op::Const(Value::Object(area)));
+        ops.push(Op::Action {
+            command: LOCATION_COMMAND,
+            args: 3,
+        });
+        if safe {
+            ops.push(Op::Action {
+                command: GET_SAFE_LOCATION,
+                args: 1,
+            });
+        }
+        if let Some(command) = getter {
+            ops.push(Op::Action { command, args: 1 });
+        }
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        f.data = Some(host);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// 0x0065B1F8: reach 20.0 (0x00AE72FC), the path's radius 0.5 (0x00AE7104), creatureCheck 0 and no mover: a creature
+    /// standing on the point gives the search no disc (`Search` asserts each), and the found spot is not taken.
+    #[test]
+    fn get_safe_location_0x0065b0d0_searches_at_20_with_radius_0_5_and_no_creature_check() {
+        let (mut w, area) = world();
+        let at = Vec3::new(3.0, 3.0, 0.0);
+        creature(&mut w, area, 0, at);
+        let host = Search(SafeSearch::Found(Vec3::new(4.0, 3.0, 0.0)));
+        assert_eq!(get_safe_location(&mut w, area, at, &host), at);
+    }
+
+    /// Only the position is written (0x0065B20A, the first 16 bytes): the location's area and facing come back as they went
+    /// in whatever the search answers.
+    #[test]
+    fn get_safe_location_0x0065b0d0_keeps_the_area_and_the_facing() {
+        let (mut w, area) = world();
+        let l = (area, Vec3::new(1.0, 2.0, 3.0), 30.0);
+        for answer in [
+            SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
+            SafeSearch::Stopped(Vec3::new(1.0, 2.0, 0.5)),
+            SafeSearch::Nothing,
+        ] {
+            let host = Search(answer);
+            for getter in [GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION] {
+                assert_eq!(
+                    location_read(&mut w, l, true, Some(getter), &host),
+                    location_read(&mut w, l, false, Some(getter), &host),
+                    "{answer:?} {getter}"
+                );
+            }
+        }
+        let host = Search(SafeSearch::Nothing);
+        assert_eq!(
+            location_read(&mut w, l, true, Some(GET_AREA_FROM_LOCATION), &host),
+            [Value::Int(5), Value::Object(area)]
+        );
+    }
+
+    /// 0x0065B123 and 0x0065B242: one location popped and one location pushed, the stack below left alone; a non-location
+    /// on top fails the pop and the call with it (0x0065B12C).
+    #[test]
+    fn get_safe_location_0x0065b0d0_pops_one_location_and_pushes_one() {
+        let (mut w, area) = world();
+        let host = Search(SafeSearch::Nothing);
+        let stack = location_read(&mut w, (area, Vec3::new(1.0, 1.0, 0.0), 0.0), true, None, &host);
+        assert_eq!(stack.len(), 2);
+        assert_eq!(stack[0], Value::Int(5));
+        assert!(
+            matches!(&stack[1], Value::Engine(e) if e.kind == crate::commands::LOCATION),
+            "{stack:?}"
+        );
+        let ops = vec![
+            Op::Const(Value::Int(5)),
+            Op::Const(Value::Object(area)),
+            Op::Action {
+                command: GET_SAFE_LOCATION,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
     }
 
     /// GetPositionFromLocation(GetSafeLocation(Location(area, at, 0))) as a script runs it, the host answering `host`.
