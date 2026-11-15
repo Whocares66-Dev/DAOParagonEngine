@@ -6541,6 +6541,132 @@ mod tests {
         );
     }
 
+    /// Fixture: the ring radius of the `PlacesCoveredBy` tests.
+    const COVER_RADIUS: f32 = 1.65;
+    /// Fixture: a body's personal space in the `PlacesCoveredBy` tests.
+    const COVER_WIDTH: f32 = 0.35;
+    /// Fixture: a body just outside the ring at about 4.5 degrees, the middle of place 0: of width [`COVER_WIDTH`] it covers
+    /// places 0, 1 and 39 alone.
+    const COVER_MID_0: Vec2 = Vec2::new(0.15, 1.9);
+    /// Fixture: its mirror at about 355.5 degrees, the middle of place 39.
+    const COVER_MID_39: Vec2 = Vec2::new(-0.15, 1.9);
+
+    /// `body_places` about the origin on a ring of [`COVER_RADIUS`].
+    fn covered(at: Vec2, width: f32, near: &[bool; PLACES]) -> Vec<usize> {
+        body_places(Vec2::new(0.0, 0.0), COVER_RADIUS, at, width, near)
+    }
+
+    /// 0x007CC74A..0x007CC754: `WithinRadius2D` (0x004EB340) of the point and width against the centre and the stored radius,
+    /// the bound included. A body of 0.5 on a ring of 1.5 counts at exactly 2 m and lists nothing at 2.01 m.
+    #[test]
+    fn places_covered_by_0x007cc730_lists_nothing_beyond_the_radius_and_width() {
+        let at = |y: f32| body_places(Vec2::new(0.0, 0.0), 1.5, Vec2::new(0.0, y), 0.5, &[false; PLACES]);
+        assert_eq!(at(2.0).first(), Some(&0));
+        assert!(at(2.01).is_empty());
+        let east = body_places(Vec2::new(3.0, -1.0), 1.5, Vec2::new(5.01, -1.0), 0.5, &[false; PLACES]);
+        assert!(east.is_empty(), "the bound about the ring's own centre: {east:?}");
+    }
+
+    /// 0x007CC75F..0x007CC773: the place under the bearing is pushed before any test, so it is listed even when near-only;
+    /// with every place near-only it is the whole list.
+    #[test]
+    fn places_covered_by_0x007cc730_lists_the_bearings_place_whatever_it_is() {
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &[true; PLACES]), [0]);
+        assert_eq!(covered(COVER_MID_39, COVER_WIDTH, &[true; PLACES]), [PLACES - 1]);
+    }
+
+    /// 0x007CC782..0x007CC788: the up walk takes index + k through `WrapPlaceIndex` (0x007CAFF0): from place 39 it goes on to
+    /// place 0, listed right after the bearing's place, before the down run's 38.
+    #[test]
+    fn places_covered_by_0x007cc730_the_up_walk_wraps_past_the_last_place() {
+        assert_eq!(
+            covered(COVER_MID_39, COVER_WIDTH, &[false; PLACES]),
+            [PLACES - 1, 0, PLACES - 2]
+        );
+    }
+
+    /// 0x007CC7A5, 0x007CC818: a near-only place ends that way's walk unlisted, though the body covers it, and the places past
+    /// it go unlisted too: a wide body that covers places 2 and 38 lists neither beyond a near-only 1 and 39.
+    #[test]
+    fn places_covered_by_0x007cc730_a_near_only_place_stops_the_walk() {
+        let mut up = [false; PLACES];
+        up[1] = true;
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &up), [0, PLACES - 1]);
+        let mut down = [false; PLACES];
+        down[PLACES - 1] = true;
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &down), [0, 1]);
+        let wide = covered(COVER_MID_0, 1.0, &[false; PLACES]);
+        assert!(wide.contains(&2) && wide.contains(&(PLACES - 2)), "{wide:?}");
+        let mut both = [false; PLACES];
+        both[1] = true;
+        both[PLACES - 1] = true;
+        assert_eq!(covered(COVER_MID_0, 1.0, &both), [0]);
+    }
+
+    /// 0x007CC7B3, 0x007CC826: `PlaceFacesAway` (0x007CB700) stops each way. A body on the centre is inside every place's
+    /// triangle (the centre is a vertex of each), so every place is covered; it faces +x, and the walks stop at the first
+    /// place whose middle faces away: places 20 to 39, the west half, are not listed.
+    #[test]
+    fn places_covered_by_0x007cc730_a_place_facing_away_stops_the_walk() {
+        let run = covered(Vec2::new(0.0, 0.0), COVER_WIDTH, &[false; PLACES]);
+        assert_eq!(run.len(), PLACES / 2, "{run:?}");
+        assert!(run.iter().all(|&p| p < PLACES / 2), "{run:?}");
+        for p in 0..PLACES {
+            assert!(
+                place_covered_by_circle(Vec2::new(0.0, 0.0), COVER_RADIUS, p, Vec2::new(0.0, 0.0), COVER_WIDTH),
+                "place {p} is covered"
+            );
+        }
+    }
+
+    /// 0x007CC7CC, 0x007CC83F: `PlaceCoveredByCircle` (0x007CB790) of the body's width stops each way at the first place its
+    /// circle misses: a body of [`COVER_WIDTH`] lists 0, 1 and 39, one of 1.0 m spreads further both ways, each way a run of
+    /// neighbours.
+    #[test]
+    fn places_covered_by_0x007cc730_the_bodys_width_sets_how_far_each_way_runs() {
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &[false; PLACES]), [0, 1, PLACES - 1]);
+        let wide = covered(COVER_MID_0, 1.0, &[false; PLACES]);
+        assert!(wide.len() > 3, "{wide:?}");
+        let up = wide.iter().skip(1).take_while(|&&p| p < PLACES / 2).count();
+        assert!(wide[1..=up].iter().copied().eq(1..=up), "{wide:?}");
+        assert!(
+            wide[up + 1..]
+                .iter()
+                .copied()
+                .eq((PLACES - (wide.len() - 1 - up)..PLACES).rev()),
+            "{wide:?}"
+        );
+    }
+
+    /// 0x007CC7EB: the down walk runs whatever ended the up one, and its places follow the up run's: from place 0 the list is
+    /// 0, then 1, then 39 (`WrapPlaceIndex` of -1); with the up walk stopped at once by a near-only place 1 the down walk
+    /// still lists 39.
+    #[test]
+    fn places_covered_by_0x007cc730_the_down_walk_follows_the_up_walk() {
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &[false; PLACES]), [0, 1, PLACES - 1]);
+        let mut near = [false; PLACES];
+        near[1] = true;
+        assert_eq!(covered(COVER_MID_0, COVER_WIDTH, &near), [0, PLACES - 1]);
+    }
+
+    /// 0x007CC7E6, 0x007CC85C: each way runs on its own, at most 39 steps; `PlaceFacesAway` (0x007CB700) ends them within a
+    /// quarter turn of the bearing either side, so they never meet: for a body at every bearing, wide or on the ring, no place
+    /// is listed twice and the list is under the ring's count.
+    #[test]
+    fn places_covered_by_0x007cc730_each_way_stops_short_of_the_other() {
+        for k in 0..PLACES {
+            let (s, c) = (k as f32 * STEP + 1.0).to_radians().sin_cos();
+            for (distance, width) in [(COVER_RADIUS, 1.0), (1.9, COVER_WIDTH), (0.5, 2.0)] {
+                let run = covered(Vec2::new(s, c) * distance, width, &[false; PLACES]);
+                let mut seen = run.clone();
+                seen.sort_unstable();
+                seen.dedup();
+                assert_eq!(seen.len(), run.len(), "bearing {k}: {run:?}");
+                assert!(run.len() < PLACES, "bearing {k}: {run:?}");
+            }
+        }
+    }
+
     /// `Claim` (0x007CC2B0, 0x007CC4B5 to 0x007CC4C6) hands `MarkClaimMargin` (0x007CB870) the place below its run (c - m - 1),
     /// the place above it (c + m + 1) and the attacker: the attacker's margin is the two places beyond each end of the run it
     /// claimed, and no other.
