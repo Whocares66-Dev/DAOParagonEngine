@@ -6238,14 +6238,6 @@ fn command_attack_0x0066e710_makes_a_new_command_each_call() {
     assert_ne!(a.id, b.id);
 }
 
-/// A command of `kind` with nothing else set.
-fn of_kind(kind: i32) -> CommandData {
-    CommandData {
-        kind,
-        ..CommandData::default()
-    }
-}
-
 /// GetCommandQueueSize (0x0066D1C0): the size of the object's queue (+0x2CC, its count read at 0x0066D1FC), each
 /// command added counted, so it grows one at a time.
 #[test]
@@ -6302,12 +6294,12 @@ fn get_command_queue_size_0x0066d1c0_is_0_for_an_id_not_found() {
 fn get_command_queue_size_0x0066d1c0_is_0_for_the_module_an_area_or_the_party() {
     let mut w = World::default();
     let c = creature(&mut w);
+    w.create_party();
     let area = w.get(c).unwrap().area;
     for id in [area, w.module(), w.party(), c] {
-        if let Some(o) = w.get_mut(id) {
-            o.commands.push_back(of_kind(WAIT));
-            o.commands.push_back(of_kind(WAIT));
-        }
+        let o = w.get_mut(id).unwrap();
+        o.commands.push_back(of_kind(WAIT));
+        o.commands.push_back(of_kind(WAIT));
     }
     for id in [area, w.module(), w.party()] {
         assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(id)]), [I(0)], "{id}");
