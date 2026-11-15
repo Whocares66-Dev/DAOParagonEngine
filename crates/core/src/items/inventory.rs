@@ -2860,6 +2860,104 @@ mod tests {
             assert_eq!((b.base_item, b.trade, b.props.infinite), (STACKING, 2, infinite));
         }
     }
+
+    /// `ItemLocation::Remove` (0x007619E0) of `n` of `item`, as `ForScript_RemoveItem` reaches it, the taken item destroyed:
+    /// [`Functions::remove_item`] with bitm_base given. Answers the count removed.
+    fn remove(w: &mut World, item: u32, n: i32) -> i32 {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        f.remove_item(item, n)
+    }
+
+    /// 0 < n < the stack (`TEST EBX` 0x00761AA5, `CMP EBX, EAX` 0x00761AA7): `SplitOff(n)` (0x00761AAE) takes n off, the
+    /// original staying in its holder with the rest; the count answered is n (+0x34 at 0x00761B06).
+    #[test]
+    fn remove_0x007619e0_splits_a_count_below_the_stack_off_it() {
+        for n in [1, 4, 9] {
+            let (mut w, chest) = chest();
+            let i = held_stack(&mut w, chest, 10);
+            assert_eq!(remove(&mut w, i, n), n, "n {n}");
+            assert_eq!(size(&w, i), 10 - n, "n {n}");
+            assert_eq!(
+                w.get(chest).unwrap().inventory,
+                [i],
+                "n {n}: the copy is gone, the stack stays"
+            );
+        }
+    }
+
+    /// -1 or a count above the stack is clamped to it (0x00761AA1); at the stack the whole item is taken (`JGE` 0x00761AA9,
+    /// the location's +0x3c at 0x00761AC5) and the count answered is the stack.
+    #[test]
+    fn remove_0x007619e0_takes_the_whole_item_for_minus_one_or_the_stack_or_more() {
+        for n in [-1, 10, 11, 500] {
+            let (mut w, chest) = chest();
+            let i = held_stack(&mut w, chest, 10);
+            assert_eq!(remove(&mut w, i, n), 10, "n {n}");
+            assert!(w.get(i).is_none(), "n {n}");
+            assert!(w.get(chest).unwrap().inventory.is_empty(), "n {n}");
+        }
+    }
+
+    /// A count of 0 or a negative other than -1 is not clamped (only -1 is, `CMP EBX, -0x1` 0x00761A94) and is not above 0
+    /// (`JLE` 0x00761AA5): the whole item is taken, never a split.
+    #[test]
+    fn remove_0x007619e0_takes_the_whole_item_for_a_count_of_zero_or_below() {
+        for n in [0, -2, -10] {
+            let (mut w, chest) = chest();
+            let i = held_stack(&mut w, chest, 10);
+            let before = w.ids();
+            remove(&mut w, i, n);
+            assert!(w.get(i).is_none(), "n {n}");
+            assert!(w.get(chest).unwrap().inventory.is_empty(), "n {n}");
+            assert!(w.ids().iter().all(|id| before.contains(id)), "n {n}: no copy made");
+        }
+    }
+
+    /// An infinite item (+0x650, 0x00761A7F) counts as 0x7FFFFFFF (0x00761A88): any count above 0, its stack or more too, is
+    /// a split-off copy, and the item stays in its holder with its stack as it was; -1 clamps to 0x7FFFFFFF and takes it whole.
+    #[test]
+    fn remove_0x007619e0_an_infinite_item_gives_a_copy_and_keeps_its_stack() {
+        for n in [1, 5, 6, 500] {
+            let (mut w, chest) = chest();
+            let i = infinite_stack(&mut w, chest, 5);
+            assert_eq!(remove(&mut w, i, n), n, "n {n}");
+            assert_eq!(size(&w, i), 5, "n {n}");
+            assert_eq!(w.get(chest).unwrap().inventory, [i], "n {n}");
+        }
+        let (mut w, chest) = chest();
+        let i = infinite_stack(&mut w, chest, 5);
+        remove(&mut w, i, -1);
+        assert!(w.get(i).is_none());
+    }
+
+    /// The owner's possessor is told of the item in the move (+0x1c pushed at 0x00761B01, its slot +0x20 at 0x00761B04):
+    /// INVENTORY_REMOVED names the split-off copy, not the stack left; for the whole item, the item itself.
+    #[test]
+    fn remove_0x007619e0_tells_the_owner_of_the_item_taken() {
+        let (mut w, chest) = chest();
+        let i = held_stack(&mut w, chest, 10);
+        let _ = crate::test_support::events(&mut w);
+        remove(&mut w, i, 3);
+        let told = removed(&mut w);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].0, chest);
+        assert_ne!(told[0].1, i, "the copy, not the stack");
+        assert!(w.get(told[0].1).is_none(), "the copy is destroyed");
+        remove(&mut w, i, -1);
+        assert_eq!(removed(&mut w), [(chest, i)]);
+    }
+
+    /// No item (`JZ` 0x00761A34): the default move, nothing removed, no event.
+    #[test]
+    fn remove_0x007619e0_does_nothing_for_no_item() {
+        let (mut w, chest) = chest();
+        let i = held_stack(&mut w, chest, 10);
+        let _ = crate::test_support::events(&mut w);
+        assert_eq!(remove(&mut w, OBJECT_INVALID, -1), 0);
+        assert_eq!(w.get(chest).unwrap().inventory, [i]);
+        assert!(removed(&mut w).is_empty());
+    }
 }
 
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
