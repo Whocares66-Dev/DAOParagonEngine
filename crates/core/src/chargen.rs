@@ -4957,6 +4957,49 @@ mod chargen_tests {
         assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(-1)]);
     }
 
+    /// `GetBackgroundDefaultsIndex` (0x0066C500, command 637): a creature with stats is answered by
+    /// `ForScript_GetBackgroundDefaultsIndex` (CALL 0x0071BE90 at 0x0066C54C), race * 1000 + class (property 27's base)
+    /// * 100 + background (property 37's base), pushed as the one int (0x0066C55A).
+    #[test]
+    fn background_defaults_index_0x0066c500_pushes_race_class_and_background() {
+        use crate::Value::{Int as I, Object as O};
+        use crate::test_support::{call, creature, world};
+        use crate::world::properties::BASE;
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        {
+            let x = w.get_mut(c).unwrap();
+            x.state.insert("race", 3);
+            x.properties.insert((27, BASE), 2.0);
+            x.properties.insert((37, BASE), 5.0);
+        }
+        assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(c)]), [I(3_205)]);
+    }
+
+    /// `GetBackgroundDefaultsIndex` (0x0066C500): an id `GetCreatureById` (0x005D58C0) finds no creature for, a placeable
+    /// even with properties or no object at all, pushes -1 (`JZ` at 0x0066C539, ESI -1 from 0x0066C50C).
+    #[test]
+    fn background_defaults_index_0x0066c500_is_minus_one_for_no_creature() {
+        use crate::OBJECT_INVALID;
+        use crate::Value::{Int as I, Object as O};
+        use crate::test_support::{call, world};
+        use crate::world::properties::BASE;
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        {
+            let x = w.get_mut(p).unwrap();
+            x.properties.insert((27, BASE), 2.0);
+            x.properties.insert((37, BASE), 5.0);
+        }
+        assert_eq!(call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(p)]), [I(-1)]);
+        assert_eq!(
+            call(&mut w, hero, GET_BACKGROUND_DEFAULTS_INDEX, &[O(OBJECT_INVALID)]),
+            [I(-1)]
+        );
+    }
+
     use crate::chargen::{
         CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND,
         CHAR_GEN_END_TELEMETRY_VALUE, CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message as end,
