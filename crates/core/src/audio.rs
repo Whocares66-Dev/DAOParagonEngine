@@ -2360,6 +2360,54 @@ mod occlusion_tests {
         );
     }
 
+    // 0x005B7385: `JG` refuses only a roll above s_testPercent; one equal to it is cast for, and every roll of
+    // `rand() % 100` is below the shipped 100 (0x00BF981C).
+    #[test]
+    fn a_roll_equal_to_s_test_percent_is_cast_for_and_every_roll_is() {
+        let mut s = OcclusionState::default();
+        let equal = TestInputs {
+            roll: TEST_PERCENT,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(false, &equal), Verdict::Query);
+        for roll in 0..ROLL_MODULUS {
+            assert_eq!(
+                s.test_occlusion(false, &TestInputs { roll, ..inputs() }),
+                Verdict::Query
+            );
+        }
+    }
+
+    // 0x005B730C: an inaudible sound's skip sets the snap flag alone; its target (+0x24) is not written.
+    #[test]
+    fn an_inaudible_skip_leaves_the_target_where_it_was() {
+        let mut s = occlusion_at(0.2, 0.6);
+        let quiet = TestInputs {
+            audibility: 0.0,
+            occlusion: s.applied(),
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(false, &quiet), Verdict::Return);
+        s.smooth_occlusion(-1.0);
+        assert_eq!(s.applied(), 0.6, "the target the last store gave is still the target");
+    }
+
+    // 0x005B72A4..0x005B72BF: at its start, a sound whose position is beyond 1.25 times its max from the listener is not
+    // tested, and the reach test runs before the inaudible test, so the snap flag is not set by it.
+    #[test]
+    fn the_start_reach_test_returns_before_the_inaudible_test_and_sets_no_snap() {
+        let mut s = occlusion_at(0.2, 0.2);
+        let far_and_quiet = TestInputs {
+            start_distance: 30.0,
+            audibility: 0.0,
+            occlusion: 0.2,
+            ..inputs()
+        };
+        assert_eq!(s.test_occlusion(true, &far_and_quiet), Verdict::Return);
+        s.store(0.7);
+        assert_eq!(s.applied(), 0.2, "no snap was set: the result only becomes the target");
+    }
+
     // 0x005B73C7: the snap flag is read when the result is stored, and cleared.
     #[test]
     fn the_snap_flag_is_cleared_once_a_result_lands() {
