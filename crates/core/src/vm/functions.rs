@@ -7,6 +7,7 @@
 
 use crate::vm::commands::{
     ADD_COMMAND,
+    ADJUST_FOLLOWER_APPROVAL,
     BEGIN_TRAINING_STEP,
     CHAR_GEN_CLEAR_ABILITY_LIST,
     DELAY_EVENT,
@@ -497,6 +498,9 @@ impl Host for Functions<'_> {
             // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
             // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
             DISPLAY_FLOATY_MESSAGE if args <= 4 => Some(Value::Float(0.0)),
+            // ADJUSTFOLLOWERAPPROVAL 0x006610D0 (COMMAND_ADJUSTFOLLOWERAPPROVAL 324): bNotify is popped for more than 2
+            // arguments alone (`0066110d CMP argc,2 / JLE`), else it stays 0 (set at 0x006610DD).
+            ADJUST_FOLLOWER_APPROVAL if args <= 2 => Some(Value::Int(0)),
             _ => None,
         };
         let args = if let Some(default) = default {

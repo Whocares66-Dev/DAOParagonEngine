@@ -2662,11 +2662,19 @@ impl Functions<'_> {
             ADJUST_FOLLOWER_APPROVAL => {
                 // Only where approval is enabled (SetFollowerApprovalEnabled made its record),
                 // within -100..100 (0x006311A0, Party.md). bNotify queues the floating approval
-                // notice for a pool member, record or not: the interface's, none here.
-                let o = m.pop_object()?;
-                let amount = m.pop_int()?;
-                let notify = m.pop_int()? != 0;
-                modify_follower_approval(self.world, o, amount); // 0x006311A0
+                // notice for a pool member, record or not: the interface's, none here. All of it only where the client
+                // has a party (`GetParty` 0x005D57C0 at 0x0066112E, the JZ at 0x00661135: `get_party`); with none, nothing.
+                // bNotify is popped only for more than 2 arguments (0x0066110D), else 0: the default functions.rs puts in.
+                // The handler queues an amount of 0 too; `Notifications::AddApprovalChange` (0x006298F0) adds nothing for
+                // it (`Alerts::add_approval_change`), so none is queued here.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006610E5
+                let amount = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00661104
+                let notify = m.pop_int()? != 0; // CALL 0x00A2F3C0 at 0x0066111F
+                if get_party(self.world).is_none() {
+                    return Ok(());
+                }
+                modify_follower_approval(self.world, o, amount); // CALL 0x006311A0 at 0x00661142
+                // IsInPartyPool (0x006316F0 at 0x0066115F): the pool list +0x244.
                 if notify && amount != 0 && pool(self.world).contains(&o) {
                     queue_approval_notice(self.world, o, amount);
                 }
@@ -6099,6 +6107,127 @@ mod tests {
             alerts.add_approval_change(follower, String::new(), amount);
         }
         assert!(alerts.list.is_empty());
+    }
+
+    /// Runs AdjustFollowerApproval with `args` arguments on a machine holding `stack` (its last cell on top), as the exe's
+    /// handler is entered.
+    fn adjust_approval_on(w: &mut World, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, ADJUST_FOLLOWER_APPROVAL, args);
+        (r, m.stack().to_vec())
+    }
+
+    /// A world with `f` in the pool (AVAILABLE) and its approval enabled.
+    fn approving_follower() -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(AVAILABLE)]);
+        call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        (w, hero, f)
+    }
+
+    /// 0x006610E5-0x0066110B: the object then the amount; either pop failing is 0xFFFFFD81, an error, and nothing changes.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_a_failed_pop_is_an_error_and_changes_nothing() {
+        let (mut w, hero, f) = approving_follower();
+        // Nothing on the stack: the object's pop fails.
+        let (r, _) = adjust_approval_on(&mut w, &[], 3);
+        assert!(r.is_err());
+        // The object alone: the amount's pop fails.
+        let (r, _) = adjust_approval_on(&mut w, &[O(f)], 2);
+        assert!(r.is_err());
+        // An int where the object is popped first.
+        let (r, _) = adjust_approval_on(&mut w, &[I(1), O(f), I(5)], 3);
+        assert!(r.is_err());
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(0)]);
+        assert!(take_approval_notices(&mut w).is_empty());
+    }
+
+    /// 0x0066110D `CMP argc,2 / JLE`: with 2 arguments bNotify is not popped and stays 0 (0x006610DD): the approval changes,
+    /// no notice; with 3 its pop failing is the error.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_bnotify_is_popped_only_past_two_arguments() {
+        let (mut w, hero, f) = approving_follower();
+        let (r, stack) = adjust_approval_on(&mut w, &[I(5), O(f)], 2);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(5)]);
+        assert!(take_approval_notices(&mut w).is_empty(), "bNotify 0 by default");
+        // Three arguments, the third missing: StackPopInteger fails.
+        let (r, _) = adjust_approval_on(&mut w, &[I(5), O(f)], 3);
+        assert!(r.is_err());
+    }
+
+    /// 0x0066112E-0x00661135: with no party, neither the approval nor a notice changes; the command answers 0.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_does_nothing_with_no_party() {
+        let (mut w, _, f) = approving_follower();
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, _) = adjust_approval_on(&mut w, &[I(1), I(5), O(f)], 3);
+        assert_eq!(r, Ok(()));
+        assert_eq!(for_script_get_follower_approval(&w, f), 0);
+        assert!(take_approval_notices(&mut w).is_empty());
+    }
+
+    /// 0x00661142 `ModifyFollowerApproval(id, amount)`: an enabled follower's approval moves by the amount within
+    /// -APPROVAL..APPROVAL; one with approval not enabled keeps 0.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_modifies_an_enabled_followers_approval_within_its_range() {
+        let (mut w, hero, f) = approving_follower();
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(g), I(AVAILABLE)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(30), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(30)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-45), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-15)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(500), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(-500), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(-APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(g), I(10), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(g)]), [I(0)]);
+    }
+
+    /// 0x0066115F-0x00661182: bNotify set and the creature in the pool: the notice with the raw amount, past the clamp, record
+    /// or not; a creature outside the pool gets none.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_notifies_a_pool_member_with_the_raw_amount() {
+        let (mut w, hero, f) = approving_follower();
+        let unrecorded = w.add(ObjectType::Creature, "u", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, SET_FOLLOWER_STATE, &[O(unrecorded), I(AVAILABLE)]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), Vec3::ZERO);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(250), I(1)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(APPROVAL)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(unrecorded), I(4), I(1)]);
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(stranger), I(9), I(1)]);
+        assert_eq!(take_approval_notices(&mut w), [(f, 250), (unrecorded, 4)]);
+    }
+
+    /// 0x00661147-0x0066114C: bNotify 0 queues no notice, though the approval changes.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_no_notice_without_bnotify() {
+        let (mut w, hero, f) = approving_follower();
+        call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(8), I(0)]);
+        assert_eq!(call(&mut w, hero, GET_FOLLOWER_APPROVAL, &[O(f)]), [I(8)]);
+        assert!(take_approval_notices(&mut w).is_empty());
+    }
+
+    /// 0x00661187 `XOR EAX,EAX`: once its values are popped the command answers 0 and pushes nothing, notice or not.
+    #[test]
+    fn adjustfollowerapproval_0x006610d0_returns_success_and_pushes_nothing() {
+        let (mut w, _, f) = approving_follower();
+        let (r, stack) = adjust_approval_on(&mut w, &[I(1), I(5), O(f)], 3);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
+        let (r, stack) = adjust_approval_on(&mut w, &[I(0), I(5), O(OBJECT_INVALID)], 3);
+        assert_eq!(r, Ok(()));
+        assert!(stack.is_empty());
     }
 
     /// Fixture: an area id other than the default world's own (whose area is OBJECT_INVALID, 0xFFFFFFFF, so `here + 1`
