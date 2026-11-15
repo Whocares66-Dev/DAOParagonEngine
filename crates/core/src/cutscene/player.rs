@@ -269,6 +269,14 @@ pub fn is_finished(ended: bool, play_until_vo: bool, speaking: bool) -> bool {
     ended && !(play_until_vo && speaking)
 }
 
+/// `CutscenePlayer::GetCameraView` (0x007CDC90): the cut's camera as the scene's camera takes it. Its place (+0x70) and turn
+/// (+0x80) as the player holds them, and its field of view (+0x90) over the camera's aspect, width over height (slot +0x1C of
+/// the scene's camera, 0x007CDCF1): the cut's figure is the horizontal measure and the answer the vertical field.
+pub fn get_camera_view(camera: (Vec3, Quat, f32), aspect: f32) -> (Vec3, Quat, f32) {
+    let (position, orientation, fov) = camera;
+    (position, orientation, fov / aspect)
+}
+
 /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
 /// ShowResponses clears for a cut that does not wait on its voice).
 pub fn shows_continue(no_voice: bool, play_until_vo: bool) -> bool {
@@ -564,6 +572,30 @@ mod tests {
         assert!(is_finished(true, false, true));
         assert!(!is_finished(true, true, true));
         assert!(is_finished(true, true, false));
+    }
+
+    /// `CutscenePlayer::GetCameraView` (0x007CDC90): the place (+0x70, 0x007CDC9F) and turn (+0x80, 0x007CDCA6-0x007CDCC9) are
+    /// the player's camera copied unchanged, with no smoothing.
+    #[test]
+    fn get_camera_view_0x007cdc90_gives_the_camera_place_and_turn_unchanged() {
+        let at = Vec3::new(1.0, -2.0, 3.5);
+        let turn = Quat::from_rotation_z(0.75);
+        let (position, orientation, _) = get_camera_view((at, turn, 40.0), 1.5);
+        assert_eq!(position, at);
+        assert_eq!(orientation, turn);
+    }
+
+    /// `CutscenePlayer::GetCameraView` (0x007CDC90): the field of view is the cut's (+0x90) over the camera's aspect (slot +0x1C,
+    /// FDIVR at 0x007CDCF3): the same cut on a wider screen has a smaller vertical field, and a square one keeps the cut's.
+    #[test]
+    fn get_camera_view_0x007cdc90_divides_the_field_of_view_by_the_aspect() {
+        let camera = (Vec3::ZERO, Quat::IDENTITY, 60.0);
+        assert_eq!(get_camera_view(camera, 1.0).2, 60.0);
+        assert_eq!(get_camera_view(camera, 2.0).2, 30.0);
+        let wide = get_camera_view(camera, 16.0 / 9.0).2;
+        let narrow = get_camera_view(camera, 4.0 / 3.0).2;
+        assert!(wide < narrow, "{wide} {narrow}");
+        assert!((wide - 60.0 * 9.0 / 16.0).abs() < 1e-4, "{wide}");
     }
 
     /// An animation's clip time is capped a millisecond before its length, and its weight is its curve over 100, within 0

@@ -3213,11 +3213,13 @@ fn drive_camera(
     }
     // No window with a size yet: nothing is drawn, and the camera has no aspect to divide by.
     let Some(aspect) = pillarbox.aspect() else { return };
+    let (eye, turn, fov) = rules::player::get_camera_view((eye.core(), turn.core(), fov), aspect);
+    let (eye, turn) = (eye.glam(), turn.glam());
     let forward = crate::coords::to_bevy(turn * Vec3::Y);
     let up = crate::coords::to_bevy(turn * Vec3::Z);
     pose.set(
         Transform::from_translation(crate::coords::to_bevy(eye)).looking_to(forward, up),
-        (fov / aspect).to_radians(),
+        fov.to_radians(),
     );
 }
 
