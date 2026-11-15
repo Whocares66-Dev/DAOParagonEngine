@@ -1744,6 +1744,104 @@ mod saved_tests {
         machine.stack().to_vec()
     }
 
+    /// SetQuickslotBar(`o`, `bar`) run as a script.
+    fn set_quickslot_bar(world: &mut World, o: u32, bar: i32) {
+        let ops = vec![
+            Op::Const(crate::Value::Int(bar)),
+            Op::Const(O(o)),
+            Op::Action {
+                command: crate::vm::commands::SET_QUICKSLOT_BAR,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = crate::vm::machine::Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+    }
+
+    /// The hero's bar: its current bar and whether it is to be rebuilt.
+    fn bar_state(world: &World, hero: u32) -> (i32, bool) {
+        let b = &world.interface.quickbars[&hero];
+        (b.current, b.dirty)
+    }
+
+    /// A world whose hero has a clean bar, `current` the current one.
+    fn hero_with_clean_bar(current: i32) -> (World, u32) {
+        let (mut world, hero) = hero_with_bar(current);
+        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        (world, hero)
+    }
+
+    /// `SetQuickslotBar` 0x00719AE0 (0x00719AFB, 0x00719B07): a bar from 0 to 4 other than the current becomes the
+    /// current, and the bar is to be rebuilt.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_takes_a_new_bar_and_marks_it_dirty() {
+        let (mut world, hero) = hero_with_clean_bar(0);
+        set_quickslot_bar(&mut world, hero, 2);
+        assert_eq!(bar_state(&world, hero), (2, true));
+        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        set_quickslot_bar(&mut world, hero, QUICKBARS - 1);
+        assert_eq!(bar_state(&world, hero), (QUICKBARS - 1, true), "the last bar");
+        world.interface.quickbars.get_mut(&hero).unwrap().dirty = false;
+        set_quickslot_bar(&mut world, hero, 0);
+        assert_eq!(bar_state(&world, hero), (0, true));
+    }
+
+    /// 0x00719AF4: the bar that is current already changes nothing, so a clean bar stays clean.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_the_current_bar_changes_nothing() {
+        let (mut world, hero) = hero_with_clean_bar(3);
+        set_quickslot_bar(&mut world, hero, 3);
+        assert_eq!(bar_state(&world, hero), (3, false));
+    }
+
+    /// 0x00719AF9 (`JGE` 5): a bar of QUICKBARS or more is refused, the current bar and the flag kept.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_refuses_a_bar_of_5_or_more() {
+        let (mut world, hero) = hero_with_clean_bar(1);
+        for bar in [QUICKBARS, QUICKBARS + 1, 100] {
+            set_quickslot_bar(&mut world, hero, bar);
+            assert_eq!(bar_state(&world, hero), (1, false), "bar {bar}");
+        }
+    }
+
+    /// 0x00719AF9: the compare is signed, so a negative bar is taken and the bar marked dirty.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_stores_a_negative_bar() {
+        let (mut world, hero) = hero_with_clean_bar(0);
+        set_quickslot_bar(&mut world, hero, -1);
+        assert_eq!(bar_state(&world, hero), (-1, true));
+    }
+
+    /// 0x00719AE8: a creature without party data is ignored, and none is made for it.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_ignores_a_creature_without_party_data() {
+        let mut world = World::default();
+        let module = world.module();
+        let c = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        set_quickslot_bar(&mut world, c, 2);
+        assert!(!world.interface.quickbars.contains_key(&c));
+    }
+
+    /// The current bar is the one GetQuickslot (0x0071C62A) reads: after a switch the same slot answers the new bar's.
+    #[test]
+    fn set_quickslot_bar_0x00719ae0_decides_the_bar_get_quickslot_reads() {
+        let (mut world, hero) = hero_with_clean_bar(0);
+        let bar = world.interface.quickbars.get_mut(&hero).unwrap();
+        bar.slots.insert((0, 4), QuickSlot::ability(10));
+        bar.slots.insert((2, 4), QuickSlot::ability(12));
+        assert_eq!(get_quickslot(&mut world, hero, 4), [crate::Value::Int(10)]);
+        set_quickslot_bar(&mut world, hero, 2);
+        assert_eq!(get_quickslot(&mut world, hero, 4), [crate::Value::Int(12)]);
+        set_quickslot_bar(&mut world, hero, QUICKBARS);
+        assert_eq!(
+            get_quickslot(&mut world, hero, 4),
+            [crate::Value::Int(12)],
+            "a refused bar keeps bar 2"
+        );
+    }
+
     /// A world whose hero has party data, its current bar `current`.
     fn hero_with_bar(current: i32) -> (World, u32) {
         let mut world = World::default();
