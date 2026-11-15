@@ -1143,6 +1143,69 @@ mod rules {
         assert_eq!((spot, face), (Vec3::ZERO, Vec3::ZERO));
     }
 
+    /// `CCPlaceable::GetNearestPointInList` (0x0074F650, 0x0074F686): with no use points, the placeable's own place.
+    #[test]
+    fn get_nearest_point_in_list_0x0074f650_with_no_points_is_the_placeables_place() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        for from in [Vec3::ZERO, Vec3::new(100.0, -50.0, 7.0)] {
+            assert_eq!(nearest_use_point(at, &[], from), at);
+        }
+    }
+
+    /// 0x0074F6B3..0x0074F742: the nearest point wins, a later nearer one over an earlier farther one.
+    #[test]
+    fn get_nearest_point_in_list_0x0074f650_takes_the_nearest_point() {
+        let points = [
+            Vec3::new(10.0, 0.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(-6.0, 0.0, 0.0),
+        ];
+        assert_eq!(nearest_use_point(Vec3::ZERO, &points, Vec3::ZERO), points[1]);
+        assert_eq!(
+            nearest_use_point(Vec3::ZERO, &points, Vec3::new(-5.0, 0.0, 0.0)),
+            points[2]
+        );
+        assert_eq!(
+            nearest_use_point(Vec3::ZERO, &points, Vec3::new(9.0, 0.0, 0.0)),
+            points[0]
+        );
+    }
+
+    /// 0x0074F6E3..0x0074F705: the distance is in 3D; height counts as much as the plane.
+    #[test]
+    fn get_nearest_point_in_list_0x0074f650_measures_in_3d() {
+        // Nearer in x and y but 10 up, against one 3 away in the plane.
+        let points = [Vec3::new(1.0, 0.0, 10.0), Vec3::new(3.0, 0.0, 0.0)];
+        assert_eq!(nearest_use_point(Vec3::ZERO, &points, Vec3::ZERO), points[1]);
+        // With the asker up there, the high point is the nearer.
+        assert_eq!(
+            nearest_use_point(Vec3::ZERO, &points, Vec3::new(0.0, 0.0, 10.0)),
+            points[0]
+        );
+    }
+
+    /// 0x0074F728..0x0074F72F: the best is replaced only on a strictly smaller distance, so of equally near points the first
+    /// in the list wins.
+    #[test]
+    fn get_nearest_point_in_list_0x0074f650_keeps_the_first_of_equal_distances() {
+        let points = [
+            Vec3::new(9.0, 0.0, 0.0),
+            Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(-2.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 2.0),
+        ];
+        assert_eq!(nearest_use_point(Vec3::ZERO, &points, Vec3::ZERO), points[1]);
+        let mirrored = [points[0], points[2], points[1], points[3]];
+        assert_eq!(nearest_use_point(Vec3::ZERO, &mirrored, Vec3::ZERO), points[2]);
+    }
+
+    /// 0x0074F69D: with one point it is the answer, even where the placeable itself is nearer the asker.
+    #[test]
+    fn get_nearest_point_in_list_0x0074f650_takes_a_single_point_over_the_placeables_place() {
+        let point = Vec3::new(20.0, 0.0, 0.0);
+        assert_eq!(nearest_use_point(Vec3::ZERO, &[point], Vec3::new(0.5, 0.0, 0.0)), point);
+    }
+
     /// `CCPlaceable::InitFields` (0x0074EA90, 0x0074EC82): a new placeable's AutoRemoveKey (+0x5E8) is 1.
     #[test]
     fn init_fields_0x0074ea90_auto_remove_key_is_1() {
