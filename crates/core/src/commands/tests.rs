@@ -8565,3 +8565,154 @@ fn command_jump_to_object_0x0066fef0_keeps_the_target_as_object_0() {
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty() && o.current.is_none());
 }
+
+/// CommandUseAbility(nAbility, oTarget, vTarget, fConjureTime, sItemTag)'s cells, the top first: the ability, the
+/// target, the point's z, y and x (`StackPopVector` pops z first), the conjure time and the tag.
+fn use_ability_cells(ability: i32, target: u32, point: Vec3, conjure: f32, tag: &str) -> Vec<Value> {
+    vec![
+        I(ability),
+        O(target),
+        F(point.z),
+        F(point.y),
+        F(point.x),
+        F(conjure),
+        Value::String(tag.into()),
+    ]
+}
+
+/// The command CommandUseAbility (0x006701B0) pushes for these arguments.
+fn use_ability(
+    w: &mut World,
+    c: u32,
+    ability: i32,
+    target: u32,
+    point: Vec3,
+    conjure: f32,
+    tag: &str,
+) -> (Value, CommandData) {
+    let cells = use_ability_cells(ability, target, point, conjure, tag);
+    let (result, mut stack) = equip_or_unequip_run(w, c, crate::vm::commands::COMMAND_USE_ABILITY, &cells, 5);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 1, "{stack:?}");
+    let v = stack.remove(0);
+    let got = command(w, &v);
+    (v, got)
+}
+
+/// CommandUseAbility (0x006701B0): the ability (`StackPopInteger` at 0x00670227), the target (`StackPopObject` at
+/// 0x0067023B), the point (`StackPopVector` at 0x0067024F), the conjure time (`StackPopFloat` at 0x0067026D) and the tag
+/// (`StackPopString` at 0x0067028E), in that order; any of them missing or of another type ends the handler with -0x27F
+/// (0x006702A8) and pushes nothing, the cell beneath the five staying.
+#[test]
+fn command_use_ability_0x006701b0_pops_its_five_arguments_in_order() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let use_ability = crate::vm::commands::COMMAND_USE_ABILITY;
+    let good = use_ability_cells(3, c, Vec3::new(1.0, 2.0, 3.0), 0.5, "tag");
+    for wrong in 0..good.len() {
+        let mut cells = good.clone();
+        cells[wrong] = match cells[wrong] {
+            Value::Object(_) | Value::Float(_) | Value::String(_) => I(1),
+            _ => F(1.0),
+        };
+        assert!(
+            equip_or_unequip_run(&mut w, c, use_ability, &cells, 5).0.is_err(),
+            "cell {wrong}"
+        );
+        assert!(
+            equip_or_unequip_run(&mut w, c, use_ability, &good[..wrong], 5)
+                .0
+                .is_err(),
+            "{wrong} cells"
+        );
+    }
+    let mut cells = good.clone();
+    cells.push(I(9));
+    let (result, stack) = equip_or_unequip_run(&mut w, c, use_ability, &cells, 5);
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(stack.len(), 2, "{stack:?}");
+    assert_eq!(stack[0], I(9));
+    assert!(
+        matches!(stack[1], Value::Engine(Engine { kind: COMMAND, .. })),
+        "{stack:?}"
+    );
+}
+
+/// CommandUseAbility (0x006701B0): the type is 0x19, UseAbility (`Command::SetType(0x19)` at 0x00670348), which
+/// GetCommandType reads back; the command is queued on nobody.
+#[test]
+fn command_use_ability_0x006701b0_makes_a_use_ability_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(USE_ABILITY, 0x19);
+    let (v, got) = use_ability(&mut w, c, 3, c, Vec3::ZERO, 0.5, "");
+    assert_eq!(got.kind, USE_ABILITY);
+    assert_ne!(got.id, 0);
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_COMMAND_TYPE, &[v]),
+        [I(USE_ABILITY)]
+    );
+    let o = w.get(c).unwrap();
+    assert!(o.commands.is_empty() && o.current.is_none());
+}
+
+/// CommandUseAbility (0x006701B0): int 0 the ability (`SetInteger(0, ..)` at 0x006702F9), float 0 the conjure time as
+/// given, negative too (`SetFloat(0, ..)` at 0x00670326), string 0 the tag as given (`SetString(0, ..)` at 0x0067033F),
+/// one of each; GetCommandInt and GetCommandFloat read them back.
+#[test]
+fn command_use_ability_0x006701b0_keeps_ability_conjure_time_and_tag() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for (ability, conjure, tag) in [(3, 0.5, "tag"), (-1, -1.0, ""), (0, 2.25, "Gen_IM_Potion")] {
+        let (v, got) = use_ability(&mut w, c, ability, c, Vec3::ZERO, conjure, tag);
+        let saved = got.to_saved().data;
+        assert_eq!(saved.ints, [ability], "{got:?}");
+        assert_eq!(saved.floats, [conjure], "{got:?}");
+        assert_eq!(saved.strings, [tag.to_string()], "{got:?}");
+        assert!(
+            saved.flags.is_empty() && !got.is_static && !got.player_issued,
+            "{got:?}"
+        );
+        let int = call(&mut w, c, crate::vm::commands::GET_COMMAND_INT, &[v.clone(), I(0)]);
+        assert_eq!(int, [I(ability)]);
+        let float = call(&mut w, c, crate::vm::commands::GET_COMMAND_FLOAT, &[v, I(0)]);
+        assert_eq!(float, [F(conjure)]);
+    }
+}
+
+/// CommandUseAbility (0x006701B0): object 0 the target as popped, looked up nowhere (`SetObject(0, ..)` at 0x00670307):
+/// an object, OBJECT_INVALID and an id not in the world are all kept; vector 0 the point as popped (`SetVector(0, ..)`
+/// at 0x00670315), its only vector.
+#[test]
+fn command_use_ability_0x006701b0_keeps_the_target_and_the_point() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let t = w.add(ObjectType::Creature, "t", "t", w.module(), Vec3::ZERO);
+    let point = Vec3::new(1.5, -2.0, 3.25);
+    for target in [t, OBJECT_INVALID, 0xdead] {
+        let (v, got) = use_ability(&mut w, c, 3, target, point, 0.5, "");
+        let saved = got.to_saved().data;
+        assert_eq!(saved.objects[0], target, "{got:?}");
+        assert_eq!(saved.vectors, [point], "{got:?}");
+        let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v, I(0)]);
+        assert_eq!(read, [O(target)], "{target}");
+    }
+}
+
+/// CommandUseAbility (0x006701B0): object 1 is OBJECT_INVALID (`SetObject(1, -1)` at 0x00670331), so the command holds
+/// two objects; GetCommandObject(c, 1) reads -1, and a SetCommandObject (0x0066EFC0) at index 2 grows the list past an
+/// object 1 that is already there: it stays OBJECT_INVALID, not the id 0 a gap is filled with.
+#[test]
+fn command_use_ability_0x006701b0_sets_object_1_invalid() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let (v, got) = use_ability(&mut w, c, 3, c, Vec3::ZERO, 0.5, "");
+    assert_eq!(got.objects, [c, OBJECT_INVALID]);
+    assert_eq!(got.to_saved().data.objects, [c, OBJECT_INVALID]);
+    let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[v.clone(), I(1)]);
+    assert_eq!(read, [O(OBJECT_INVALID)]);
+    let set = call(&mut w, c, crate::vm::commands::SET_COMMAND_OBJECT, &[v, O(c), I(2)]).remove(0);
+    assert_eq!(command(&w, &set).objects, [c, OBJECT_INVALID, c]);
+    let read = call(&mut w, c, crate::vm::commands::GET_COMMAND_OBJECT, &[set, I(1)]);
+    assert_eq!(read, [O(OBJECT_INVALID)]);
+}

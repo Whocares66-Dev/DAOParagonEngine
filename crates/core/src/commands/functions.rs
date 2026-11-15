@@ -575,7 +575,13 @@ impl Functions<'_> {
                 let v = self.keep_command(super::command_turn(facing));
                 m.push(v);
             }
-            // CommandUseAbility 0x006701B0: handler (DAOLib dev/script_commands)
+            // CommandUseAbility (ScriptCommand::COMMANDUSEABILITY 0x006701B0): the pops are the ability (0x00670227), the
+            // target (0x0067023B), the point (0x0067024F), the conjure time (0x0067026D) and the item's tag (0x0067028E),
+            // any failing pop ending the script. Type 0x19 (`Command::SetType` at 0x00670348) with int 0 the ability
+            // (0x006702F9), object 0 the target as popped (0x00670307, looked up nowhere), vector 0 the point
+            // (0x00670315), float 0 the conjure time (0x00670326), object 1 OBJECT_INVALID (`SetObject(1, -1)` at
+            // 0x00670331: the item a player's order puts there, `explore_actions::use_ability`) and string 0 the tag
+            // (0x0067033F).
             COMMAND_USE_ABILITY => {
                 let ability = m.pop_int()?;
                 let target = m.pop_object()?;
@@ -591,7 +597,7 @@ impl Functions<'_> {
                         position: point,
                         ..Location::default()
                     }),
-                    objects: vec![target],
+                    objects: vec![target, OBJECT_INVALID],
                     strings: vec![item],
                     ..CommandData::default()
                 });
