@@ -1122,6 +1122,44 @@ mod tests {
         assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));
     }
 
+    /// `CCItem::HasReservation` (0x006AE360) seen through a full stack's test, where it alone answers: as many places as the
+    /// stack holds.
+    fn has_reservation(reservations: &[u32], creature: u32) -> bool {
+        stack_free_to(reservations.len() as i32, reservations, creature)
+    }
+
+    /// 0x006AE36B: true exactly when the creature is in the +0x6EC list; an empty list holds nobody.
+    #[test]
+    fn has_reservation_0x006ae360_answers_whether_the_creature_is_listed() {
+        assert!(!has_reservation(&[], 5));
+        assert!(has_reservation(&[5], 5));
+        assert!(!has_reservation(&[6], 5));
+    }
+
+    /// Another creature's place does not count for this one.
+    #[test]
+    fn has_reservation_0x006ae360_counts_only_the_creatures_own_place() {
+        assert!(!has_reservation(&[1, 2, 3], 4));
+        assert!(has_reservation(&[1, 2, 3], 2));
+    }
+
+    /// Wherever the creature is in the list, first, middle or last, it is found.
+    #[test]
+    fn has_reservation_0x006ae360_finds_the_creature_anywhere_in_the_list() {
+        for list in [[7, 1, 2], [1, 7, 2], [1, 2, 7]] {
+            assert!(has_reservation(&list, 7), "{list:?}");
+        }
+    }
+
+    /// The question leaves the list as it was: asked twice, a creature not listed is still not listed.
+    #[test]
+    fn has_reservation_0x006ae360_asking_reserves_nothing() {
+        let list = vec![1, 2];
+        assert!(!has_reservation(&list, 3));
+        assert!(!has_reservation(&list, 3));
+        assert_eq!(list, vec![1, 2]);
+    }
+
     /// `itemprps.ConditionScript` by row: each property's own script, `cond_<row>`; none for the properties listed.
     struct Conditions(&'static [i32]);
 
