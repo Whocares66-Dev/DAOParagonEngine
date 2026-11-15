@@ -1871,6 +1871,115 @@ mod tests {
         assert!(matches!(**left, KdTree::Leaf(3, _, _)));
     }
 
+    /// The ids of a subtree's leaves, in the tree's left-to-right order, sorted for a set comparison.
+    fn leaf_ids(tree: &KdTree) -> Vec<u32> {
+        fn walk(tree: &KdTree, out: &mut Vec<u32>) {
+            match tree {
+                KdTree::Leaf(id, _, _) => out.push(*id),
+                KdTree::Branch { left, right, .. } => {
+                    walk(left, out);
+                    walk(right, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(tree, &mut out);
+        out.sort_unstable();
+        out
+    }
+
+    /// A root branch's axis, split and its two children's leaf ids, for a build of members at the given x
+    /// (y distinct and in id order, so the other list's partition agrees).
+    fn root_split(xs: &[f32]) -> (usize, f32, Vec<u32>, Vec<u32>) {
+        let items: Vec<Member> = xs
+            .iter()
+            .enumerate()
+            .map(|(i, &x)| (i as u32 + 1, Vec3::new(x, i as f32, 0.0), true))
+            .collect();
+        let tree = KdTree::build(items, 0, &|_| RoomMask::ALL).unwrap();
+        let KdTree::Branch {
+            axis,
+            split,
+            left,
+            right,
+            ..
+        } = &tree
+        else {
+            panic!()
+        };
+        (*axis, *split, leaf_ids(left), leaf_ids(right))
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: the list's first member goes left before any comparison (0x0067B73D to 0x0067B751),
+    /// so of two members the first is the left child, and the split is its coordinate.
+    #[test]
+    fn split_at_middle_sends_the_first_member_left() {
+        let (_, split, left, right) = root_split(&[0.0, 10.0]);
+        assert_eq!((left, right), (vec![1], vec![2]));
+        assert_eq!(split, 0.0);
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: after the first, members go left while strictly below (last - first) * 0.5 + first
+    /// (0x0067B72D to 0x0067B747): 4, 5, 7, 12 have the middle 8, so 4, 5 and 7 go left and 7 is the split.
+    #[test]
+    fn split_at_middle_takes_those_below_the_middle_of_the_extent() {
+        let (_, split, left, right) = root_split(&[4.0, 5.0, 7.0, 12.0]);
+        assert_eq!((left, right), (vec![1, 2, 3], vec![4]));
+        assert_eq!(split, 7.0);
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: a member exactly at the middle is not below it (JP at 0x0067B76C): 0, 5, 10 have the
+    /// middle 5, so the member at 5 goes right with the last.
+    #[test]
+    fn split_at_middle_sends_a_member_at_the_middle_right() {
+        let (_, split, left, right) = root_split(&[0.0, 5.0, 10.0]);
+        assert_eq!((left, right), (vec![1], vec![2, 3]));
+        assert_eq!(split, 0.0);
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: the right list is the rest of the input from where the walk stopped, its count the
+    /// total less the left's (0x0067B77D to 0x0067B78B).
+    #[test]
+    fn split_at_middle_sends_the_rest_right() {
+        let (_, _, left, right) = root_split(&[0.0, 1.0, 9.0, 10.0, 10.0]);
+        assert_eq!(left, [1, 2]);
+        assert_eq!(right, [3, 4, 5]);
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: on a list that ties on its axis the middle is the first's coordinate, which no other
+    /// member is below: only the first goes left.
+    #[test]
+    fn split_at_middle_sends_only_the_first_left_on_a_whole_tie() {
+        let (_, split, left, right) = root_split(&[5.0, 5.0, 5.0, 5.0]);
+        assert_eq!((left, right), (vec![1], vec![2, 3, 4]));
+        assert_eq!(split, 5.0);
+    }
+
+    /// `SplitAtMiddle` 0x0067B6F0: axis 0 measures x (+0x120), any other y (+0x124) (JNZ at 0x0067B72B): a build on y
+    /// splits at the middle of the y extent, whatever the x.
+    #[test]
+    fn split_at_middle_measures_the_given_axis() {
+        let items: Vec<Member> = vec![
+            (1, Vec3::new(9.0, 0.0, 0.0), true),
+            (2, Vec3::new(0.0, 1.0, 0.0), true),
+            (3, Vec3::new(5.0, 10.0, 0.0), true),
+        ];
+        let tree = KdTree::build(items, 1, &|_| RoomMask::ALL).unwrap();
+        let KdTree::Branch {
+            axis,
+            split,
+            left,
+            right,
+            ..
+        } = &tree
+        else {
+            panic!()
+        };
+        assert_eq!(*axis, 1);
+        assert_eq!(*split, 1.0);
+        assert_eq!((leaf_ids(left), leaf_ids(right)), (vec![1, 2], vec![3]));
+    }
+
     fn ids(list: &[Member]) -> Vec<u32> {
         list.iter().map(|m| m.0).collect()
     }
