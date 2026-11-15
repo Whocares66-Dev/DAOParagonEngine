@@ -409,9 +409,10 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 if path.len() > 1 {
                     // A path that grows keeps the follower's index; the run or walk is decided again only when the controller
                     // is not moving (0x007A935F).
-                    let moving = cx
-                        .walker
-                        .is_moving(cx.world.movement_enabled(cx.object), crate::drawn(cx.world, cx.object));
+                    let moving = cx.walker.is_moving(
+                        cx.world.movement_enabled(cx.object),
+                        crate::controller_drawn(cx.world, cx.object),
+                    );
                     if decides_run_or_walk(false, moving) {
                         let (start, goal) = (path[0], goal.extend(0.0));
                         cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
@@ -431,9 +432,10 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 // `NextWaypoint()` is 0 at 0x007A935F, a retarget's among them.
                 // The walk's own start and requested goal, `IsLongPath`'s first test (`SetStart` 0x00A62990 and `SetGoal` 0x00A629C0 in
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
-                let moving = cx
-                    .walker
-                    .is_moving(cx.world.movement_enabled(cx.object), crate::drawn(cx.world, cx.object));
+                let moving = cx.walker.is_moving(
+                    cx.world.movement_enabled(cx.object),
+                    crate::controller_drawn(cx.world, cx.object),
+                );
                 if decides_run_or_walk(true, moving) {
                     let (start, requested) = (path[0], goal.extend(0.0));
                     cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, requested, &path);

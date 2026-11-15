@@ -754,7 +754,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
             // A turn already under way (flag 0 set) found within a degree: the controller is given the way and stepped
             // once more (0x007A5336 to 0x007A53E2) before its goal is let go (0x007A53FC, 0x007A5403).
             TurnRun::Done => {
-                let drawn = crate::drawn(cx.f.world, object);
+                let drawn = crate::controller_drawn(cx.f.world, object);
                 w.turn_toward_update(drawn, target, update_ms as i32);
                 w.turning = None;
             }
@@ -769,7 +769,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
             TurnRun::Turning => {}
         }
     }
-    let drawn = crate::drawn(cx.f.world, object);
+    let drawn = crate::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     if let Some(target) = w.turning {
         w.turn_toward_update(drawn, target, update_ms as i32);
@@ -804,7 +804,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         // ends here; a use's sub-action 21 follows.
         use_placeable(cx, host, using.target);
     }
-    let drawn = crate::drawn(cx.f.world, object);
+    let drawn = crate::controller_drawn(cx.f.world, object);
     let c = host.parts().0;
     if let Some((target, file)) = c.talking.take() {
         match c.talk_face.take() {
@@ -1195,7 +1195,7 @@ fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
     let object = cx.object;
     // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
     let target = super::turn_to(command);
-    let drawn = crate::drawn(cx.f.world, object);
+    let drawn = crate::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
     match turn_run(cx.f, object, w.orientation, target) {

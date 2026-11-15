@@ -929,7 +929,7 @@ fn walk(
         let ms = controller_ms(gated_dt);
         let dt = ms_seconds(ms);
         // The byte +0x74 (`CCCreature::SetVisible`) `SetDesiredFacing` 0x00A638B0 reads with the root-motion clip held.
-        let drawn = object.is_some_and(|o| paragon_core::drawn(&script.0, o.0));
+        let drawn = object.is_some_and(|o| paragon_core::controller_drawn(&script.0, o.0));
         // A driven controller steps along its desired direction (`MovementController::Update` 0x00A644E0: `StepPosition` where
         // +0xF4 is set, `FollowPath` where not); the drive has no path.
         let drive = walker.driving().glam();

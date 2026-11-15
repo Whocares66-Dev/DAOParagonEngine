@@ -338,7 +338,7 @@ pub use party::selection::{
 };
 pub use party::{
     BAND_PERIOD, CYCLE_NEXT, CYCLE_PREVIOUS, GIFT_ITEM, ON_SELECT, PartyBar, PartyWritten, SELECTION_CLICK,
-    add_non_party_follower, ai_level, away as scene_away, band, band_of, client_listed, controlled,
+    add_non_party_follower, ai_level, away as scene_away, band, band_of, client_listed, controlled, controller_drawn,
     creature_show_distance, deselect, draw_alpha, drawn, follower_state as follower_state_of,
     for_script_get_follower_approval, for_script_set_controllable, for_script_set_follow_party_leader,
     for_script_set_follower_locked, for_script_set_follower_sub_state, in_camp, in_pool, in_scene,

@@ -171,6 +171,25 @@ mod tests {
         assert_eq!(t.gate(0.016, false, false, 3), None);
     }
 
+    /// `CCCreature::SetVisible` (0x006AA890) stores the accumulator at 0x006AA8BC: the wake-up value on a show (`FLD` 0x006AA8B4),
+    /// so the next frame runs at once with its own dt; 0.0 on a hide (`FLDZ` 0x006AA8AA), the time gathered so far dropped.
+    #[test]
+    fn set_visible_0x006aa890_wakes_on_a_show_and_drops_the_time_on_a_hide() {
+        let mut t = UpdateThrottle::default();
+        t.set_visible(true);
+        assert_eq!(t, UpdateThrottle { accumulated: WAKE });
+        assert_eq!(t.gate(0.02, false, false, 3), Some(0.02));
+        assert_eq!(
+            t.gate(0.3, false, false, 3),
+            None,
+            "0.3 s gathered, under the 0.5 s gap"
+        );
+        t.set_visible(false);
+        assert_eq!(t, UpdateThrottle { accumulated: 0.0 });
+        assert_eq!(t.gate(0.3, false, false, 3), None, "from zero again: 0.3 s, not 0.6 s");
+        assert_eq!(t.gate(0.2, false, false, 3), Some(0.5));
+    }
+
     #[test]
     fn a_held_world_gives_the_frame_whole_and_an_unlisted_creature_nothing() {
         let mut t = UpdateThrottle::default();

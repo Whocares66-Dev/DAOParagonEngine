@@ -522,7 +522,7 @@ impl<N> MultiMoveWalker<'_, N> {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
                         let moving = self.walker.is_moving(
                             self.world.movement_enabled(self.object),
-                            crate::drawn(self.world, self.object),
+                            crate::controller_drawn(self.world, self.object),
                         );
                         if decides_run_or_walk(false, moving) {
                             self.walker.running =
@@ -542,7 +542,7 @@ impl<N> MultiMoveWalker<'_, N> {
                     // `RequestPath` 0x0073EA80), the goal the search's.
                     let moving = self.walker.is_moving(
                         self.world.movement_enabled(self.object),
-                        crate::drawn(self.world, self.object),
+                        crate::controller_drawn(self.world, self.object),
                     );
                     if decides_run_or_walk(true, moving) {
                         self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);

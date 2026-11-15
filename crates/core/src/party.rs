@@ -1012,6 +1012,12 @@ pub struct Scene {
     /// alpha is set to the target, the object unregistered and taken out of the scene) and is not shown again. Usually at
     /// alpha 0; at 1 for a creature hidden while nobody is controlled ([`fade_target`]), which then stays drawn but unlisted.
     settled: bool,
+    /// A creature's byte +0xAA4, its movement controller's +0x74 ("drawn"): `CCCreature::SetVisible` (0x006AA890) stores its
+    /// argument there at 0x006AA8E2 on a change of the visible byte, and nothing else writes it but the controller's
+    /// constructor (0 at 0x00A6331F). Unlike [`drawn`] it does not wait out a hide's fade, and a `SetVisibilityTarget` or
+    /// `SetVisibilityImmediate`, which do not go through `SetVisible`, leave it. Set as [`Scene::shown`] is at the start: an
+    /// object here starts shown, as the exe's is once its first `SetVisible(1)` has run, and one loaded inactive hidden.
+    controller_drawn: bool,
 }
 
 impl Default for Scene {
@@ -1022,6 +1028,7 @@ impl Default for Scene {
             away: 0.0,
             listed: true,
             settled: false,
+            controller_drawn: true,
         }
     }
 }
@@ -1036,6 +1043,7 @@ impl Scene {
             away: 0.0,
             listed: false,
             settled: true,
+            controller_drawn: false,
         }
     }
 
@@ -1172,15 +1180,26 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// frame before the throttle reads it, as `UpdateByte0xCFC` does), then slot 0x154, `UpdateAILevel` (the call at 0x006AA8CA, the level
 /// that depends on being shown, [`update_ai_level`]). Its other calls are the host's: `UpdateCoarseSelectionActor`
 /// (0x006A6FF0, called at 0x006AA8CE, the capsule posed from the creature's state each frame, input/controls.rs), `RefreshControllerInteraction`
-/// (called at 0x006AA8DB, the physics controller's) and the byte +0xAA4 (the movement controller's +0x74, "drawn", which the host
-/// reads from the scene as `turn_toward_update` does). `SetEquippedItemsEffectsActive` (called at 0x006AA8D6, after the controller's
+/// (called at 0x006AA8DB, the physics controller's). `SetEquippedItemsEffectsActive` (called at 0x006AA8D6, after the controller's
 /// selection) asks the equipped items' effects applied again on a show and taken off on a hide
-/// ([`crate::effects::set_equipped_items_effects_active`]).
+/// ([`crate::effects::set_equipped_items_effects_active`]). Last, the argument is stored in the byte +0xAA4 (0x006AA8E2, the
+/// movement controller's +0x74: [`controller_drawn`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
     crate::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     crate::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
+    if let Some(c) = world.get_mut(o) {
+        c.scene.controller_drawn = shown; // MOV byte ptr [ESI + 0xaa4], BL at 0x006AA8E2
+    }
+}
+
+/// A creature's byte +0xAA4 (its movement controller's +0x74, "drawn"), as `CCCreature::SetVisible` (0x006AA890) last stored it
+/// (0x006AA8E2): what `MovementController::OnAnimEvent` (0x00A631F2), `SetDesiredFacing` (0x00A638B0), `IsMoving`
+/// (0x00A630E0) and `CSSubActionHandler::TurnToward` (0x007A534A) and `MoveUpdate` (0x007A94EC) test. False for an object
+/// gone from the world.
+pub fn controller_drawn(world: &World, o: u32) -> bool {
+    world.get(o).is_some_and(|c| c.scene.controller_drawn)
 }
 
 /// `CCObject::SetVisibilityTarget` (0x00695C00): the fade's target alone (the byte +0x18D, [`Scene::shown`]), which the next
@@ -7010,6 +7029,97 @@ mod tests {
         w.effects_requests.clear();
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(w.effects_requests.is_empty());
+    }
+
+    /// A creature of the hero's area, shown as it starts, in a mode whose changes fade.
+    fn creature_in_explore() -> (World, u32) {
+        let mut w = World::default();
+        w.interface.game_mode = crate::interface::GameMode::Explore;
+        let here = w.get(w.hero()).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        (w, c)
+    }
+
+    /// `CCCreature::SetVisible` (0x006AA890): an argument equal to the visible byte returns at once (`CMP BL,[ESI+0x1AC]` / `JZ`
+    /// at 0x006AA898): no throttle store, no equipped items' request, the byte +0xAA4 as it was, shown or hidden alike.
+    #[test]
+    fn set_visible_0x006aa890_changes_nothing_when_the_visible_byte_is_as_asked() {
+        let (mut w, c) = creature_in_explore();
+        let item = w.add(ObjectType::Item, "i", "", w.get(c).unwrap().area, Vec3::ZERO);
+        w.get_mut(c).unwrap().equipped.insert(3, item);
+        assert!(controller_drawn(&w, c), "fixture: a creature starts shown");
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(w.visible_changed.is_empty() && w.effects_requests.is_empty());
+        assert!(controller_drawn(&w, c));
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        w.visible_changed.clear();
+        w.effects_requests.clear();
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(w.visible_changed.is_empty() && w.effects_requests.is_empty());
+        assert!(!controller_drawn(&w, c));
+    }
+
+    /// `CCCreature::SetVisible` (0x006AA890) runs the object's own `SetVisible` first (CALL 0x0069A950 at 0x006AA8A1): the
+    /// visible byte follows the argument, and in explore a hide fades, the model drawn until its half second has run.
+    #[test]
+    fn set_visible_0x006aa890_runs_the_objects_own_set_visible() {
+        let (mut w, c) = creature_in_explore();
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(!w.get(c).unwrap().scene.shown());
+        assert!(drawn(&w, c), "the hide's fade has begun, not ended");
+        tick_scene(&mut w, 1.0, 1.0);
+        tick_scene(&mut w, 1.0, 1.0);
+        assert!(!drawn(&w, c));
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(w.get(c).unwrap().scene.shown() && drawn(&w, c));
+    }
+
+    /// `CCCreature::SetVisible` (0x006AA890) updates the AI level through slot 0x154 (`UpdateAILevel` 0x006A53E0, `CALL EDX` at
+    /// 0x006AA8CA) on a change: a level left stale is the one `UpdateAILevel` chooses after a hide and after a show.
+    #[test]
+    fn set_visible_0x006aa890_updates_the_ai_level() {
+        let (mut w, c) = creature_in_explore();
+        for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
+        assert_ne!(
+            chosen_ai_level(&w, c),
+            AI_CONTROLLED,
+            "fixture: not the controlled creature"
+        );
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
+        for_script_set_ai_level(&mut w, c, AI_CONTROLLED);
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert_eq!(ai_level(&w, c), chosen_ai_level(&w, c));
+    }
+
+    /// `CCCreature::SetVisible` (0x006AA890) stores its argument in the byte +0xAA4 last (0x006AA8E2): a hide clears it at
+    /// once, while the hide's fade still has the model drawn, so the creature's clip events are dropped from the hide on
+    /// (`MovementController::OnAnimEvent` 0x00A631F2); a show sets it again.
+    #[test]
+    fn set_visible_0x006aa890_stores_the_drawn_byte_at_the_change() {
+        let (mut w, c) = creature_in_explore();
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(drawn(&w, c), "fixture: the fade still runs");
+        assert!(!controller_drawn(&w, c));
+        assert!(!crate::movement::on_anim_event(&w, c));
+        set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(controller_drawn(&w, c));
+        assert!(crate::movement::on_anim_event(&w, c));
+    }
+
+    /// The byte +0xAA4 is `SetVisible`'s alone (0x006AA8E2): `SetVisibilityImmediate` (0x00695C20), which writes the fade's
+    /// state without `SetVisible`, leaves it; and a creature gone from the world has none.
+    #[test]
+    fn set_visible_0x006aa890_drawn_byte_is_not_moved_by_set_visibility_immediate() {
+        let (mut w, c) = creature_in_explore();
+        set_visible(&mut w, c, false, 0.0, 0.0);
+        set_visibility_immediate(&mut w, c, true);
+        assert!(!controller_drawn(&w, c), "not drawn: SetVisible has not shown it");
+        let (mut w, d) = creature_in_explore();
+        set_visibility_immediate(&mut w, d, false);
+        assert!(controller_drawn(&w, d), "drawn: SetVisible has not hidden it");
+        w.destroy(d);
+        assert!(!controller_drawn(&w, d));
     }
 
     /// `CCObject::SetVisible` (0x0069A950): an object shown whose area is found and which no conversation or cutscene holds has

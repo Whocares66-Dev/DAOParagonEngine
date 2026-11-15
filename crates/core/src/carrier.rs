@@ -121,7 +121,10 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     let wait = run == TurnRun::Turning;
     if wait || *turning {
         *turning = true;
-        let (drawn, ms) = (crate::drawn(f.world, object), f.world.update_ms(object, host.ms()));
+        let (drawn, ms) = (
+            crate::controller_drawn(f.world, object),
+            f.world.update_ms(object, host.ms()),
+        );
         host.turn_toward(way, drawn, ms);
         if !wait {
             host.turn_done();
