@@ -451,7 +451,7 @@ pub const DEFAULT_PARTY_PICKER_NAME: &str = "partypicker";
 /// (+0x350, whose length +0x364 is tested) is still empty, as no SetPartyPickerStage gave it one, the area and the party
 /// picker's table (+0x36C) both take their defaults (0x006057F3, 0x00605803). A table given with an empty area is
 /// overwritten too; an area given keeps its table as it is. The stage (`SharedCharacterStage` 0x007072E0, module +0x388) is
-/// then built on the area's name, which Paragon reads where the stage is entered.
+/// then built on the area's name: that building is the host's, which stands its stage on `char_stage`.
 pub fn default_char_stage_names(world: &mut World) {
     let ui = &mut world.interface;
     if ui.party_picker_area.is_empty() {
