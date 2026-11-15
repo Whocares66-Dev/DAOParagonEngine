@@ -17,6 +17,9 @@ use super::portrait::fit_distance;
 use crate::camera_rig::Rig;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
+use crate::panels::saves::create_character_folder;
+use crate::screenshot::{ImageFormat, Request};
+use std::path::Path;
 
 /// The camera's vertical view in character creation, degrees (`s_fovChargen` 0x00C0FD7C, taken in game mode 0xB).
 pub const FOV: f32 = 45.0;
@@ -350,6 +353,72 @@ impl Paperdoll {
     }
 }
 
+/// What follows the hero's folder in the name of the portrait `PortraitRenderer::SavePortraitImage` (0x007F3AB0) writes
+/// when it is given no name (the string at 0x00B21CA4, appended at 0x007F3B7F); its `.png` goes with the request's
+/// format 3 (`PUSH 0x3` at 0x007F3C5E).
+pub const PORTRAIT_FILE_SUFFIX: &str = "_portrait";
+
+/// The hero's pictures `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0) has its renderers write, each queued on its
+/// renderer and written at once from that renderer's own surface ([`crate::screenshot::Save::Surface`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CharacterPortrait {
+    /// The paper creature's portrait, by its portrait renderer: `<players><folder>\<folder>_portrait.png`.
+    pub portrait: Option<Request>,
+    /// The paper creature's whole figure, by the renderer of the paperdoll's own screenshot paperdoll:
+    /// `<players><folder>\<folder>.jpg`, the picture `SaveGame::Read` copies from a save
+    /// ([`crate::panels::saves::save_game_read`]).
+    pub screenshot: Option<Request>,
+}
+
+/// `GUI::GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0): the hero's two pictures written into the hero's folder.
+/// - The hero's folder is named and made first, paper creature or none (`SaveGame::CreateCharacterFolder` 0x00645FC0 at
+///   0x007B2B3E, [`create_character_folder`] with `folder`, `players`, `new_folder_name` and `create_directory`; its answer
+///   is not looked at).
+/// - With no paper creature (the paperdoll's +0x5C, `JZ` at 0x007B2B4F: `paper_creature`) nothing more is done.
+/// - Where the paper creature has a portrait renderer (creature +0x78C, 0x007B2B5C) with its renderer and its creature
+///   (`SavePortraitImage`'s tests of +0x1C and +0xD40, 0x007F3B98 and 0x007F3BA2: `portrait_renderer`), its portrait is
+///   queued as `<players><folder>\<folder>_portrait.png` ([`PORTRAIT_FILE_SUFFIX`]; the format `%ls%ls\%ls` at
+///   0x007F3C31, the image format 3, PNG) and the renderer's queue written (`UpdateGraphicsObject` 0x007F3120 at
+///   0x007B2B88, `SaveQueuedScreenshots` 0x0045A500 on its +0x1C).
+/// - Where the paperdoll has its screenshot paperdoll (+0x30C, 0x007B2C94: `screenshot_paperdoll`, the one
+///   `UpdateCharGenScreenshot` 0x007C0190 makes with a render target of its own), the figure is queued on that
+///   paperdoll's scene's renderer (+0x84, then +0x84) as `<players><folder>\<folder>.jpg` (`%ls%ls\%ls.jpg` 0x00B06A64 at
+///   0x007B2C67, the image format 4, JPG, `PUSH 0x4` at 0x007B2CB7) and written at once (0x007B2D22).
+///
+/// The call between them, in the paperdoll's mode 1 (+0x140, 0x007B2C7F), is `g_graphics`' slot +0x60 (0x007B2C92;
+/// `IGraphicsInternal`'s vtable 0x00AF6D2C holds the folded getter of +0x5C there, 0x00874E40), whose answer is dropped:
+/// nothing is done by it.
+///
+/// Left: the tests of the client, its party and its save-game object (0x007B2BA1, 0x007B2BBD, 0x007B2BC3, and the same
+/// three in `SavePortraitImage`, 0x007F3B07 to 0x007F3B30, and the save's at 0x007B2B36 and 0x007B2BD0). The paperdoll's
+/// callers run inside a game, where the client is made with its `SaveGame` (+0x14C) and the party is the player's from the
+/// start, so the game cannot reach a miss; the name `hero` (0x00B21950) is what a miss of the save alone would leave the
+/// files called.
+pub fn update_character_portrait(
+    folder: &mut Option<String>,
+    players: &Path,
+    new_folder_name: impl FnOnce() -> String,
+    create_directory: impl FnOnce(&Path) -> bool,
+    paper_creature: bool,
+    portrait_renderer: bool,
+    screenshot_paperdoll: bool,
+) -> CharacterPortrait {
+    create_character_folder(folder, players, new_folder_name, create_directory);
+    let (true, Some(folder)) = (paper_creature, folder.as_deref()) else {
+        return CharacterPortrait::default();
+    };
+    let request = |suffix: &str, format: ImageFormat| Request {
+        path: players
+            .join(folder)
+            .join(format!("{folder}{suffix}.{}", format.extension())),
+        format,
+    };
+    CharacterPortrait {
+        portrait: portrait_renderer.then(|| request(PORTRAIT_FILE_SUFFIX, ImageFormat::Png)),
+        screenshot: screenshot_paperdoll.then(|| request("", ImageFormat::Jpg)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -604,5 +673,149 @@ mod tests {
         stage.twitch_in = 0.5;
         assert_eq!(stage.twitch(5.0, || panic!("no draw")), None);
         assert_eq!(stage.twitch_in, 0.5);
+    }
+
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    /// `UpdateCharacterPortrait` for a game whose folder is `folder`, an unnamed one named "Aeducan": what it answers,
+    /// the folder after it and the directories it made.
+    fn portrait(
+        folder: Option<&str>,
+        paper_creature: bool,
+        portrait_renderer: bool,
+        screenshot_paperdoll: bool,
+        made: bool,
+    ) -> (CharacterPortrait, Option<String>, Vec<PathBuf>) {
+        let mut folder = folder.map(str::to_owned);
+        let dirs = RefCell::new(Vec::new());
+        let answer = update_character_portrait(
+            &mut folder,
+            Path::new("players"),
+            || "Aeducan".to_owned(),
+            |path| {
+                dirs.borrow_mut().push(path.to_path_buf());
+                made
+            },
+            paper_creature,
+            portrait_renderer,
+            screenshot_paperdoll,
+        );
+        (answer, folder, dirs.into_inner())
+    }
+
+    fn file(folder: &str, name: &str) -> PathBuf {
+        ["players", folder, name].iter().collect()
+    }
+
+    /// UpdateCharacterPortrait 0x007B2AF0: CreateCharacterFolder (0x007B2B3E) comes before the paper creature's test
+    /// (0x007B2B4F), so a paperdoll with no creature still has the folder made, and asks for no picture.
+    #[test]
+    fn update_character_portrait_0x007b2af0_makes_the_folder_with_no_paper_creature() {
+        let (answer, folder, dirs) = portrait(None, false, true, true, true);
+        assert_eq!(answer, CharacterPortrait::default());
+        assert_eq!(folder.as_deref(), Some("Aeducan"));
+        assert_eq!(dirs, [Path::new("players").join("Aeducan")]);
+    }
+
+    /// CreateCharacterFolder 0x00645FC0 from 0x007B2B3E: a game with no hero folder (+0x2C zero) is given an unused name
+    /// (0x00645FFC), which stays the game's, and `<players><folder>` is made (0x0064608F).
+    #[test]
+    fn update_character_portrait_0x007b2af0_names_a_game_with_no_folder() {
+        let (answer, folder, dirs) = portrait(None, true, true, true, true);
+        assert_eq!(folder.as_deref(), Some("Aeducan"));
+        assert_eq!(dirs, [Path::new("players").join("Aeducan")]);
+        assert_eq!(
+            answer.screenshot.map(|r| r.path),
+            Some(file("Aeducan", "Aeducan.jpg")),
+            "the pictures go in the folder just named"
+        );
+    }
+
+    /// CreateCharacterFolder 0x00645FC0: a game that has its folder keeps the name (JNZ at 0x00645FF5, no new name asked
+    /// for); the folder is made again and the pictures are named by it.
+    #[test]
+    fn update_character_portrait_0x007b2af0_keeps_a_folder_the_game_has() {
+        let mut folder = Some("Cousland2".to_owned());
+        let dirs = RefCell::new(Vec::new());
+        let answer = update_character_portrait(
+            &mut folder,
+            Path::new("players"),
+            || panic!("a named folder is not named again"),
+            |path| {
+                dirs.borrow_mut().push(path.to_path_buf());
+                true
+            },
+            true,
+            true,
+            true,
+        );
+        assert_eq!(folder.as_deref(), Some("Cousland2"));
+        assert_eq!(dirs.into_inner(), [Path::new("players").join("Cousland2")]);
+        assert_eq!(
+            answer.portrait.map(|r| r.path),
+            Some(file("Cousland2", "Cousland2_portrait.png"))
+        );
+        assert_eq!(
+            answer.screenshot.map(|r| r.path),
+            Some(file("Cousland2", "Cousland2.jpg"))
+        );
+    }
+
+    /// SavePortraitImage 0x007F3AB0 from 0x007B2B76: the paper creature's portrait renderer queues
+    /// `<players><folder>\<folder>_portrait.png` (the suffix 0x00B21CA4) in format 3, PNG (0x007F3C5E).
+    #[test]
+    fn update_character_portrait_0x007b2af0_asks_the_portrait_as_a_png() {
+        let (answer, ..) = portrait(Some("Tabris"), true, true, false, true);
+        assert_eq!(
+            answer.portrait,
+            Some(Request {
+                path: file("Tabris", &format!("Tabris{PORTRAIT_FILE_SUFFIX}.png")),
+                format: ImageFormat::Png,
+            })
+        );
+        assert_eq!(PORTRAIT_FILE_SUFFIX, "_portrait");
+    }
+
+    /// 0x007B2B63 taken: a paper creature with no portrait renderer has no portrait asked for, and the figure's picture
+    /// is asked for all the same.
+    #[test]
+    fn update_character_portrait_0x007b2af0_no_portrait_renderer_asks_no_portrait() {
+        let (answer, ..) = portrait(Some("Tabris"), true, false, true, true);
+        assert_eq!(answer.portrait, None);
+        assert!(answer.screenshot.is_some());
+    }
+
+    /// 0x007B2C94 to 0x007B2D22: the screenshot paperdoll's renderer queues `<players><folder>\<folder>.jpg`
+    /// (0x00B06A64) in format 4, JPG (0x007B2CB7).
+    #[test]
+    fn update_character_portrait_0x007b2af0_asks_the_figure_as_a_jpg() {
+        let (answer, ..) = portrait(Some("Mahariel"), true, false, true, true);
+        assert_eq!(
+            answer.screenshot,
+            Some(Request {
+                path: file("Mahariel", "Mahariel.jpg"),
+                format: ImageFormat::Jpg,
+            })
+        );
+    }
+
+    /// 0x007B2C9B taken: with no screenshot paperdoll (+0x30C null) no `.jpg` is asked for, with a portrait or without.
+    #[test]
+    fn update_character_portrait_0x007b2af0_no_screenshot_paperdoll_asks_no_jpg() {
+        for portrait_renderer in [false, true] {
+            let (answer, ..) = portrait(Some("Mahariel"), true, portrait_renderer, false, true);
+            assert_eq!(answer.screenshot, None);
+            assert_eq!(answer.portrait.is_some(), portrait_renderer);
+        }
+    }
+
+    /// 0x007B2B43: CreateCharacterFolder's answer is dropped, so a folder that could not be made changes nothing asked.
+    #[test]
+    fn update_character_portrait_0x007b2af0_asks_the_pictures_where_the_folder_was_not_made() {
+        let (failed, ..) = portrait(Some("Amell"), true, true, true, false);
+        let (made, ..) = portrait(Some("Amell"), true, true, true, true);
+        assert!(failed.portrait.is_some() && failed.screenshot.is_some());
+        assert_eq!(failed, made);
     }
 }

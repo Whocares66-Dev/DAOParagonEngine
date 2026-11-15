@@ -130,9 +130,10 @@ pub fn end_character(
 /// event. `paperdoll` is whether the creation screen is up with its paperdoll. The event and the drain are run here; every
 /// other step is given to `host` at its turn, which has the screen's: the loading mode creation's end asks for (the front
 /// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
-/// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`) and the `CharGenCreature` token (the tree's). Not ported,
-/// so nothing a host does: the online telemetry (the online service's), the story so far (`RecordStorySoFarLevelUp`
-/// 0x00646740), the paperdoll's portrait (0x007B2AF0) and the hero's stats file (0x007B8ED0). An event whose script fails
+/// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the `CharGenCreature` token (the tree's) and the
+/// paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0, which the creation screen's host has the
+/// portraits' studio write, ui/portrait.rs). Not ported, so nothing a host does: the online telemetry (the online
+/// service's), the story so far (`RecordStorySoFarLevelUp` 0x00646740) and the hero's stats file (0x007B8ED0). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut ScriptWorld,
@@ -145,8 +146,8 @@ pub fn char_gen_end(
     mut host: impl FnMut(&CharGenEndStep),
 ) -> Result<Vec<String>, String> {
     // The exe tests its save-game object (app +0x14C, 0x007FCC29) only before the story's record, the portrait and the
-    // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. Those three steps are not
-    // ported, so the object's presence changes nothing done here; it is passed as present.
+    // stats (0x007FCC99 to 0x007FCD0D), and its drain at 0x007FCD12 is reached either way. The client is made with the
+    // object, so it is passed as present.
     let save_game = true;
     let steps = paragon_core::chargen::handle_message_char_gen_end_message(&world.0, message, save_game, paperdoll);
     let mut after_event = Some(after_event);

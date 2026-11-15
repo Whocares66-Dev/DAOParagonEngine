@@ -171,6 +171,22 @@ pub fn make_new_hero_folder_name(hero_name: &str, taken: impl Fn(&str) -> bool) 
         .expect("a free name")
 }
 
+/// `SaveGame::CreateCharacterFolder` (0x00645FC0): the hero's folder named and made. `folder` is the `SaveGame`'s hero
+/// folder (+0x18), none where its length (+0x2C) is 0: only then is it named, an unused name (`new_name`:
+/// `MakeNewHeroFolderName` 0x00645A60 at 0x00645FFC, [`make_new_hero_folder_name`]), and a folder that has its name keeps
+/// it (`JNZ` at 0x00645FF5). Then `<players><folder>` is made, its parents with it (`ECFileAccess::CreateDirectory`
+/// 0x004C9010 with 1, 0x0064608F: `create_directory`, the host's), `players` the `PLAYERS` alias (0x00ADFBE8 through
+/// `Aliases::Find` 0x004CA8D0). Answers what the making answered (0x006460AC, 0x006460B5).
+pub fn create_character_folder(
+    folder: &mut Option<String>,
+    players: &std::path::Path,
+    new_name: impl FnOnce() -> String,
+    create_directory: impl FnOnce(&std::path::Path) -> bool,
+) -> bool {
+    let name = folder.get_or_insert_with(new_name);
+    create_directory(&players.join(name))
+}
+
 /// The first 12 bytes `Gff4::HasPcV40Header` (0x006454D0) asks of a save: `GFF ` (0x20464647, 0x006454DF), `V4.0`
 /// (0x302E3456, 0x006454E7) and the platform `PC  ` (0x20204350, 0x006454F5).
 pub const SAVE_GFF_HEADER: [u8; 12] = *b"GFF V4.0PC  ";
@@ -670,6 +686,34 @@ mod tests {
         assert_eq!(autosave_slot_of(at(&[(1, 5), (2, 6), (3, 7)])), 4);
         assert_eq!(autosave_slot_of(at(&[(1, 9), (2, 6), (3, 2), (4, 8)])), 3);
         assert_eq!(autosave_slot_of(at(&[(1, 9), (2, 6), (3, 8), (4, 1)])), 4);
+    }
+
+    /// `SaveGame::CreateCharacterFolder` 0x00645FC0: an unnamed folder takes the unused name `MakeNewHeroFolderName` gives
+    /// (0x00645FFC), a named one keeps its own (0x00645FF5), `<players><folder>` is what is made (0x0064608F) and the
+    /// answer is the making's (0x006460AC, 0x006460B5).
+    #[test]
+    fn create_character_folder_0x00645fc0_names_once_and_answers_the_making() {
+        let players = std::path::Path::new("players");
+        let mut folder = None;
+        let mut made = Vec::new();
+        let new_name = || make_new_hero_folder_name("Ana Maria", |n| n == "AnaMaria");
+        assert!(create_character_folder(&mut folder, players, new_name, |p| {
+            made.push(p.to_path_buf());
+            true
+        }));
+        assert_eq!(folder.as_deref(), Some("AnaMaria1"));
+        let again = create_character_folder(
+            &mut folder,
+            players,
+            || panic!("a named folder is not named again"),
+            |p| {
+                made.push(p.to_path_buf());
+                false
+            },
+        );
+        assert!(!again, "the making's failure is the answer");
+        assert_eq!(folder.as_deref(), Some("AnaMaria1"));
+        assert_eq!(made, [players.join("AnaMaria1"), players.join("AnaMaria1")]);
     }
 
     /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ... follow the cleaned

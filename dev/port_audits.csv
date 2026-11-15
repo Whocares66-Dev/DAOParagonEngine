@@ -356,6 +356,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x005651F0,GraphicsStructures::ObjectNodeCloth::CollectVertexRanges,changed,False,True,b4-1113-033855-28440,1.17,3.9
 0x00568C90,GraphicsStructures::ObjectAttachDependency::OnAttached,changed,True,False,b1-1113-094829-17176,1.2,3.0
 0x005696E0,GraphicsStructures::Morph::NodeInfo::ApplyMaterialParams,changed,True,False,b6-1113-021730-40724,4.82,9.0
+0x0056FA20,GraphicsStructures::Morph::Write,cannot,False,,b12-1115-110901-49640,0.91,1.2
 0x00579EB0,GraphicsStructures::GraphicsStructuresManager::CreateCrustObjectDirect,changed,True,False,b6-1113-091408-17176,4.63,12.3
 0x0057A260,GraphicsStructures::LoadMorph,cannot,False,False,b1-1113-014920-46964,0.84,1.3
 0x0057C340,GraphicsStructures::SpriteParticle::ApplyMovementSpread,changed,True,False,b4-1113-094026-17176,5.8,15.8
@@ -1205,6 +1206,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0066C2A0,ScriptCommand::GETMAXINVENTORYSIZE,changed,True,,b8-1115-064712-49640,1.86,3.4
 0x0066C340,ScriptCommand::SETMAXINVENTORYSIZE,changed,True,,b8-1115-064712-49640,1.87,2.8
 0x0066C400,ScriptCommand::REMOVEITEMFROMINVENTORY,changed,True,,b12-1114-232930-44076,1.87,3.1
+0x0066C500,ScriptCommand::BACKGROUNDDEFAULTSINDEX,changed,False,,b12-1115-110901-49640,0.45,1.5
 0x0066C770,ScriptBackend::ForScript_GetCreaturePropertyType,changed,False,,b10-1115-052601-49640,0.9,2.6
 0x0066C870,CreatureProperties::SetBase,changed,False,,b9-1114-154942-32464,0.58,1.7
 0x0066C960,CreatureProperties::SetCurrent,changed,True,,b9-1114-154942-32464,1.76,4.3
@@ -1825,9 +1827,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006CEA00,SaveLoadProxy::AddHero,changed,True,,b8-1115-005110-44076,1.71,4.1
 0x006CF550,SaveLoadProxy::AddSaveFileInfo,changed,False,,b9-1114-214233-44076,0.66,1.9
 0x006CFB60,SaveLoadProxy::RefreshHeroes,changed,False,,b7-1114-221557-44076,0.65,1.6
+0x006D0720,SaveLoadProxy::ResetForPregame,changed,True,,b12-1115-110901-49640,2.45,5.1
 0x006D08A0,SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage,changed,True,True,b4-1112-213158-10424,1.0,4.2
 0x006D0A50,SaveLoadProxy::GatherSaves,changed,True,,b7-1114-221557-44076,3.32,6.5
 0x006D15D0,SaveLoadProxy::ChooseHeroAndRefreshSaves,changed,True,,b7-1114-221557-44076,1.89,4.1
+0x006D1850,SaveLoadProxy::ImportHeroFromSave,changed,True,,b12-1115-110901-49640,3.36,7.1
 0x006D1A50,SaveLoadProxy::SetMode,changed,True,,b7-1114-221557-44076,1.79,3.7
 0x006D8130,Console::Command_RunScript,changed,True,False,b3-1112-201042-10424,4.4,8.7
 0x006DBFE0,CClientOptions::GetStartupMovie,changed,True,True,b5-1112-212438-10424,0.75,2.7
@@ -2667,6 +2671,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007B0A80,PartyTactics::ListTargets,changed,False,,b11-1114-141436-32464,0.71,1.5
 0x007B1120,PartyTactics::PartyTactics,changed,False,,b11-1114-145940-32464,0.59,1.4
 0x007B1880,CharGen::ReleaseRims,changed,False,False,b2-1112-172229-48472,1.34,4.5
+0x007B2AF0,GUI::GUIPaperdoll::UpdateCharacterPortrait,changed,True,,b12-1115-110901-49640,5.64,9.2
 0x007B4210,GUI::GUIPaperdoll::LoadHeadFromCharFile,changed,True,False,b5-1112-183826-48028,5.48,7.2
 0x007B49B0,GUI::GUIPaperdoll::HandleMessage_SetCameraPresetMessage,changed,False,True,b3-1113-124808-18144,0.59,3.6
 0x007B70C0,GUI::GUIPaperdoll::HandleMessage_CharGenAssignAttributeMessage,changed,True,True,b5-1112-183826-48028,2.69,3.5

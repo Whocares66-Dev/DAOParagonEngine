@@ -3637,6 +3637,10 @@ pub(crate) struct CharGenState {
     loaded: Vec<crate::ui::appearance::Edit>,
     /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
     head_made: Option<(f32, Vec<(u8, f32)>)>,
+    /// Creation's end has asked for the hero's pictures (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02)
+    /// and they are not written yet: the portraits' studio, which has the paper creature's picture, writes them
+    /// (portrait.rs's `update_character_portrait`).
+    pub(crate) character_portrait_due: bool,
 }
 
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
@@ -4158,10 +4162,13 @@ fn chargen_message(
             drop(tree);
             // The screen's steps at their turn: the loading mode asked for (`SetGameMode(9, ..)` at 0x007FCB35, only with a
             // module and in mode 0) is the front end left for the game, and the token cleared last (0x007FCD5B).
+            // The paperdoll's pictures of the hero (0x007FCD02) are the studio's to write, which has the portrait.
+            let mut portrait_due = false;
             let host = |step: &paragon_core::chargen::CharGenEndStep| {
                 let mut tree = shared.0.lock().unwrap();
                 match step {
                     paragon_core::chargen::CharGenEndStep::SetGameModeLoading => tree.front_end = FRONT_END_GAME,
+                    paragon_core::chargen::CharGenEndStep::UpdateCharacterPortrait => portrait_due = true,
                     paragon_core::chargen::CharGenEndStep::ClearCharGenCreature => tree.chargen_creature = None,
                     _ => {}
                 }
@@ -4174,6 +4181,7 @@ fn chargen_message(
                 ),
                 Err(e) => warn!("front end: {e}"),
             }
+            state.character_portrait_due |= portrait_due;
         }
         // `CharGenGoBack` (GameModeCharGen, 0x007192A0): `CharGen.GoBack` on the creation movie, if it is up.
         "GameModeCharGen.CharGenGoBack" | "CharGenGoBackMessage" if tree.front_end == 1 => {

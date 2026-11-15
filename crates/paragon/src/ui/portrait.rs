@@ -151,12 +151,66 @@ impl Plugin for PortraitPlugin {
             .init_resource::<Studio>()
             .insert_resource(compiling.clone())
             .insert_resource(super::PortraitsPlayed)
-            .add_systems(Update, (read_rig, ask, make).chain())
+            .init_resource::<crate::save::savewrite::HeroFolder>()
+            .add_systems(Update, (read_rig, ask, make, update_character_portrait).chain())
             .add_systems(Update, script_messages);
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)
                 .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
+        }
+    }
+}
+
+/// `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0, [`paragon_core::gui_paperdoll::update_character_portrait`]) where
+/// creation's end has asked for it (`CharGenState::character_portrait_due`, 0x007FCD02): the hero's folder named where
+/// the game has none yet ([`crate::save::savewrite::HeroFolder`], the name the save writer would give it) and made in
+/// Paragon's own characters folder, and the paper creature's portrait written there as a PNG. The portrait renderer's
+/// surface is the picture the studio registered for the paperdoll, written as it stands, as the exe writes its target
+/// (`SaveQueuedScreenshots` 0x0045A500 with the renderer's own surface); the creation screen had its paper creature when
+/// the end came.
+///
+/// Not done: the figure's `<folder>.jpg`. Its renderer is the screenshot paperdoll's (`UpdateCharGenScreenshot`
+/// 0x007C0190, a second paperdoll drawn into a target of its own), which Paragon does not make, so the paperdoll has none
+/// (+0x30C null) and nothing is asked of it.
+fn update_character_portrait(
+    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut folder: ResMut<crate::save::savewrite::HeroFolder>,
+    names: Res<PortraitNames>,
+    registered: Res<Registered>,
+) {
+    if !chargen.character_portrait_due {
+        return;
+    }
+    chargen.character_portrait_due = false;
+    let players = daolib_sys::save::own_characters_dir();
+    let picture = names
+        .0
+        .get(&PAPERDOLL)
+        .and_then(|name| registered.0.lock().unwrap().get(name).map(Picture::png));
+    let w = &world.0;
+    let hero_name = w
+        .get(w.hero())
+        .and_then(|h| h.strings.get("name").cloned())
+        .unwrap_or_default();
+    let written = paragon_core::gui_paperdoll::update_character_portrait(
+        &mut folder.0,
+        &players,
+        || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
+        |path| {
+            std::fs::create_dir_all(path)
+                .map_err(|e| warn!("character portrait: {}: {e}", path.display()))
+                .is_ok()
+        },
+        true,
+        picture.is_some(),
+        false,
+    );
+    if let (Some(request), Some(png)) = (written.portrait, picture) {
+        match std::fs::write(&request.path, png) {
+            Ok(()) => info!("character portrait: {}", request.path.display()),
+            Err(e) => warn!("character portrait: {}: {e}", request.path.display()),
         }
     }
 }
