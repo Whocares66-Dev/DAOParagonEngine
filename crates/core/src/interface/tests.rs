@@ -3604,6 +3604,29 @@ fn set_training_mode_0x006636f0_fails_on_a_cell_that_is_no_int() {
     assert!(!world.interface.paused);
 }
 
+/// SETTRAININGMODE (0x006636F0): with a module the int goes as given to `ForScript_SetTrainingMode` (CALL 0x00692E90 at
+/// 0x00663751), which begins that session and pauses in explore; the command leaves nothing on the stack.
+#[test]
+fn set_training_mode_0x006636f0_hands_the_int_to_the_tutorial_control_with_a_module() {
+    let mut world = World::default();
+    world.interface.tutorials.show = true;
+    world.interface.game_mode = GameMode::Explore;
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            int(3),
+            Op::Action {
+                command: SET_TRAINING_MODE,
+                args: 1,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(stack.is_empty());
+    assert_eq!(world.interface.training_mode, 3);
+    assert!(world.interface.paused);
+}
+
 /// SETTRAININGMODE (0x006636F0): with no module (`GetModule` null, the jump at 0x00663726) the int is popped and nothing
 /// else is done: no session, no pause, no completed bit.
 #[test]
