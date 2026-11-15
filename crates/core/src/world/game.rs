@@ -700,11 +700,18 @@ impl Functions<'_> {
             }
             // SetCreatureProperty 0x00669890: handler (DAOLib dev/script_commands)
             SET_CREATURE_PROPERTY => {
+                use crate::world::properties::{MODIFIER, TOTAL};
                 let o = m.pop_object()?;
                 let property = m.pop_int()?;
                 let value = m.pop_float()?;
                 let kind = m.pop_int()?;
-                self.set_property(o, property, kind, value);
+                // Only a creature (`GetCreatureById` 0x005D58C0, the JZ at 0x00669907) and a kind of 1 to 4 (the jump
+                // table's bound, `ADD EAX,-1; CMP EAX,3; JA` at 0x00669923) reach a setter: TOTAL and BASE `SetBase`, CURRENT
+                // `SetCurrent`, MODIFIER `SetModifier`. Anything else writes nothing and notifies nothing.
+                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+                if creature && (TOTAL..=MODIFIER).contains(&kind) {
+                    self.set_property(o, property, kind, value);
+                }
             }
             // GetM2DAString 0x00653EF0, GetM2DAResource 0x00654150, GetM2DAFloat 0x006547C0: handler (DAOLib dev/script_commands)
             GET_M2DA_STRING | GET_M2DA_RESOURCE | GET_M2DA_FLOAT | GET_M2DA_INT => {
@@ -1232,6 +1239,213 @@ mod tests {
         let (run, _, c, _) = set_creature_gore_level(|c, _| vec![Value::Int(1), Value::Object(c)]);
         assert!(!run);
         assert_eq!(c, 0.25);
+    }
+
+    /// Fixture: an attribute property, neither health nor mana or stamina.
+    const ATTRIBUTE: i32 = 1;
+
+    /// A world whose property rows hold `ATTRIBUTE` as an attribute and health as a depletable, each 0 to 999; a
+    /// creature in it at health 50 of 50 and a placeable holding the same health; and the creature's attribute at base 10.
+    fn set_creature_property_world() -> (crate::world::World, u32, u32) {
+        use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+        let row = |kind| Row {
+            kind,
+            min: 0.0,
+            max: 999.0,
+            link: 0,
+            regen: 0,
+            regen_combat: 0,
+        };
+        let mut rows = Rows::new();
+        rows.insert(ATTRIBUTE, row(Kind::Attribute));
+        rows.insert(crate::combat::HEALTH, row(Kind::Depletable));
+        let mut world = crate::world::World::default();
+        world.property_rows = Some(Arc::new(rows));
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        world.get_mut(c).unwrap().state.insert("group", 0);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        for o in [c, p] {
+            let props = &mut world.get_mut(o).unwrap().properties;
+            props.insert((crate::combat::HEALTH, BASE), 50.0);
+            props.insert((crate::combat::HEALTH, CURRENT), 50.0);
+        }
+        world.get_mut(c).unwrap().properties.insert((ATTRIBUTE, BASE), 10.0);
+        (world, c, p)
+    }
+
+    /// A script that pushes the int 7, then `cells` (the last pushed is the first popped), then calls SetCreatureProperty:
+    /// whether the run ended without an error, and the stack it leaves.
+    fn run_set_creature_property(world: &mut crate::world::World, cells: Vec<Value>) -> (bool, Vec<Value>) {
+        use crate::vm::machine::{Op, Script};
+        let mut ops = vec![Op::Const(Value::Int(7))];
+        ops.extend(cells.into_iter().map(Op::Const));
+        ops.push(Op::Action {
+            command: SET_CREATURE_PROPERTY,
+            args: 4,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let run = machine.run(&script, &mut Functions::new(world)).is_ok();
+        (run, machine.stack().to_vec())
+    }
+
+    /// SetCreatureProperty(o, property, value, kind) as a script calls it: the kind pushed first, the object last.
+    fn set_creature_property(world: &mut crate::world::World, o: u32, property: i32, value: f32, kind: i32) {
+        let cells = vec![
+            Value::Int(kind),
+            Value::Float(value),
+            Value::Int(property),
+            Value::Object(o),
+        ];
+        let (run, stack) = run_set_creature_property(world, cells);
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+    }
+
+    fn property_of(world: &mut crate::world::World, o: u32, property: i32, kind: i32) -> Option<f32> {
+        Functions::new(world).property(o, property, kind)
+    }
+
+    fn death_effects(world: &crate::world::World, o: u32) -> usize {
+        world
+            .get(o)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+            .count()
+    }
+
+    /// 0x0066992B's jump table, cases 1 and 2 (0x00669932): TOTAL and BASE each set the base by `SetBase` 0x0071B230.
+    #[test]
+    fn set_creature_property_0x00669890_sets_the_base_for_total_and_base() {
+        use crate::world::properties::{BASE, TOTAL};
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, ATTRIBUTE, 12.0, TOTAL);
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
+        set_creature_property(&mut w, c, ATTRIBUTE, 15.0, BASE);
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(15.0));
+    }
+
+    /// Case 3 (0x00669958, `SetCurrent` 0x0071B320): a depletable's current is set, within its total.
+    #[test]
+    fn set_creature_property_0x00669890_sets_a_depletables_current_within_its_total() {
+        use crate::combat::HEALTH;
+        use crate::world::properties::CURRENT;
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
+        assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(20.0));
+        set_creature_property(&mut w, c, HEALTH, 80.0, CURRENT);
+        assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
+    }
+
+    /// Case 4 (0x0066997E, `SetModifier` 0x0071B280): the modifier is set, the base kept.
+    #[test]
+    fn set_creature_property_0x00669890_sets_the_modifier() {
+        use crate::world::properties::{BASE, MODIFIER};
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, ATTRIBUTE, 5.0, MODIFIER);
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, MODIFIER), Some(5.0));
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(10.0));
+    }
+
+    /// The setters' flag 1 (`PUSH 0x1` at 0x00669960) reaches `NotifyPropertyChanged`: a creature's health set to 0 from
+    /// above it kills, with a death effect.
+    #[test]
+    fn set_creature_property_0x00669890_notifies_a_health_of_0_as_a_death() {
+        use crate::combat::HEALTH;
+        use crate::world::properties::CURRENT;
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
+        assert!(w.creature_dead(c));
+        assert_eq!(death_effects(&w, c), 1);
+    }
+
+    /// The setter reads the old current before it writes and notifies with it: a dead creature's health set above 0 is a
+    /// revive, its death effect gone.
+    #[test]
+    fn set_creature_property_0x00669890_notifies_a_health_raised_from_0_as_a_revive() {
+        use crate::combat::HEALTH;
+        use crate::world::properties::CURRENT;
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
+        assert_eq!(death_effects(&w, c), 1);
+        set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
+        assert!(!w.creature_dead(c));
+        assert_eq!(death_effects(&w, c), 0);
+    }
+
+    /// `ADD EAX,-1; CMP EAX,3; JA 0x0066999B` (0x00669923): a kind outside 1 to 4 reaches no setter, so nothing is written
+    /// and nothing notified: a dead creature's death effect stays, its health 0.
+    #[test]
+    fn set_creature_property_0x00669890_writes_and_notifies_nothing_for_another_kind() {
+        use crate::combat::HEALTH;
+        use crate::world::properties::{BASE, CURRENT};
+        let (mut w, c, _) = set_creature_property_world();
+        set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
+        assert_eq!(death_effects(&w, c), 1);
+        for kind in [0, 5, -1] {
+            set_creature_property(&mut w, c, HEALTH, 20.0, kind);
+            assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(0.0), "kind {kind}");
+            assert_eq!(death_effects(&w, c), 1, "kind {kind}");
+            set_creature_property(&mut w, c, ATTRIBUTE, 99.0, kind);
+            assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(10.0), "kind {kind}");
+        }
+    }
+
+    /// `GetCreatureById` 0x005D58C0 answers none for anything but a creature (the JZ at 0x00669907): a placeable's health is
+    /// left as it is with no death effect, and an id that is no object changes nothing; the command still succeeds.
+    #[test]
+    fn set_creature_property_0x00669890_leaves_anything_but_a_creature_untouched() {
+        use crate::combat::HEALTH;
+        use crate::world::properties::{BASE, CURRENT};
+        let (mut w, c, p) = set_creature_property_world();
+        set_creature_property(&mut w, p, HEALTH, 0.0, CURRENT);
+        set_creature_property(&mut w, p, HEALTH, 70.0, BASE);
+        let props = &w.get(p).unwrap().properties;
+        assert_eq!(props.get(&(HEALTH, CURRENT)), Some(&50.0));
+        assert_eq!(props.get(&(HEALTH, BASE)), Some(&50.0));
+        assert_eq!(death_effects(&w, p), 0);
+        set_creature_property(&mut w, OBJECT_INVALID, HEALTH, 0.0, CURRENT);
+        assert_eq!(property_of(&mut w, c, HEALTH, CURRENT), Some(50.0));
+    }
+
+    /// The pops run object (0x0066989E), int property (0x006698BD), float value (0x006698D0), int kind (0x006698EC), and
+    /// nothing is pushed; a pop that fails ends the command with its error (0x006698A7) and nothing written.
+    #[test]
+    fn set_creature_property_0x00669890_pops_object_property_value_kind_and_pushes_nothing() {
+        use crate::world::properties::BASE;
+        assert_eq!(arity(SET_CREATURE_PROPERTY), Some(4));
+        let (mut w, c, _) = set_creature_property_world();
+        let cells = vec![
+            Value::Int(BASE),
+            Value::Float(12.0),
+            Value::Int(ATTRIBUTE),
+            Value::Object(c),
+        ];
+        assert_eq!(run_set_creature_property(&mut w, cells), (true, vec![Value::Int(7)]));
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
+        // The value and the property swapped: the int pop meets a float.
+        let cells = vec![
+            Value::Int(BASE),
+            Value::Int(ATTRIBUTE),
+            Value::Float(20.0),
+            Value::Object(c),
+        ];
+        assert!(!run_set_creature_property(&mut w, cells).0);
+        // The kind no int.
+        let cells = vec![
+            Value::Float(2.0),
+            Value::Float(20.0),
+            Value::Int(ATTRIBUTE),
+            Value::Object(c),
+        ];
+        assert!(!run_set_creature_property(&mut w, cells).0);
+        assert_eq!(property_of(&mut w, c, ATTRIBUTE, BASE), Some(12.0));
     }
 
     /// A script that pushes the int 7, then `cell`, then calls IsStringEmpty on it: whether the run ended without an
