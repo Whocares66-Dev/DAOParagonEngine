@@ -313,6 +313,113 @@ mod tests {
         assert!(round_trip(order).player_issued);
     }
 
+    /// `Command::Read` (0x00744DF0) sets the type from field 0x4152 (`SetType` at 0x00744E3E): the saved row is the
+    /// loaded command's kind.
+    #[test]
+    fn read_0x00744df0_takes_the_saved_type() {
+        for kind in [WAIT, USE_OBJECT, START_CONVERSATION, SHEATHING] {
+            let saved = SavedCommand {
+                kind: kind as u8,
+                ..SavedCommand::default()
+            };
+            assert_eq!(CommandData::from_saved(&saved, AREA, FACING).kind, kind);
+        }
+    }
+
+    /// `Command::Read` (0x00744DF0) stores the static byte of field 0x4154 to +0xC (0x00744E62), set or clear.
+    #[test]
+    fn read_0x00744df0_takes_the_static_byte() {
+        for is_static in [false, true] {
+            let saved = SavedCommand {
+                kind: USE_OBJECT as u8,
+                is_static,
+                ..SavedCommand::default()
+            };
+            assert_eq!(CommandData::from_saved(&saved, AREA, FACING).is_static, is_static);
+        }
+    }
+
+    /// `Command::Read` (0x00744DF0) reads field 0x4156 only where the record has it (HasField at 0x00744E65): a record
+    /// without it loads as the new record's 0, not player-issued.
+    #[test]
+    fn read_0x00744df0_a_record_without_the_player_issued_field_is_not_the_players() {
+        let saved = SavedCommand {
+            kind: USE_OBJECT as u8,
+            ..SavedCommand::default()
+        };
+        assert!(!CommandData::from_saved(&saved, AREA, FACING).player_issued);
+    }
+
+    /// `Command::Read` (0x00744DF0) reads the block of struct field 0x4155 whole into the command's arrays
+    /// (`CDataArrays::ReadFromSave` at 0x00744F97), and a record with no block (0x00744E9E skips the read) has none.
+    #[test]
+    fn read_0x00744df0_takes_the_parameter_block_whole_or_none() {
+        let saved = SavedCommand {
+            kind: USE_OBJECT as u8,
+            data: DataArrays {
+                ints: vec![3, -7],
+                floats: vec![0.5],
+                flags: vec![0, 1],
+                objects: vec![4, 9],
+                strings: vec!["a".into(), "b".into()],
+                vectors: Vec::new(),
+            },
+            ..SavedCommand::default()
+        };
+        let c = CommandData::from_saved(&saved, AREA, FACING);
+        assert_eq!(c.ints, [3, -7]);
+        assert_eq!(c.floats, [0.5]);
+        assert_eq!(c.flags, [false, true]);
+        assert_eq!(c.objects, [4, 9]);
+        assert_eq!(c.strings, ["a", "b"]);
+        let bare = CommandData::from_saved(
+            &SavedCommand {
+                kind: USE_OBJECT as u8,
+                ..SavedCommand::default()
+            },
+            AREA,
+            FACING,
+        );
+        assert!(bare.ints.is_empty() && bare.floats.is_empty() && bare.flags.is_empty());
+        assert!(bare.objects.is_empty() && bare.strings.is_empty() && bare.vectors.is_empty());
+    }
+
+    /// `Command::Read` (0x00744DF0) reads no sequence id on a save's load (its GFF4 branch calls no `SetSequence`): a
+    /// command saved and loaded back has a new id, not the one it had.
+    #[test]
+    fn read_0x00744df0_gives_a_loaded_command_a_new_id() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.add_command(
+            hero,
+            CommandData {
+                kind: USE_OBJECT,
+                objects: vec![4],
+                ..CommandData::default()
+            },
+        );
+        let before = world.get(hero).unwrap().commands[0].id;
+        let (queue, current, subs) = world.saved_commands(hero, &|_: u32, _: &CommandData| None);
+        assert!(current.is_none());
+        world.load_commands(hero, None, &queue, subs);
+        let o = world.get(hero).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert_ne!(o.commands[0].id, before);
+        assert_ne!(o.commands[0].id, 0);
+    }
+
+    /// `Command::Read` (0x00744DF0) reads no +8, so a command that was silent loads as one that sends COMMAND_COMPLETE.
+    #[test]
+    fn read_0x00744df0_a_loaded_command_is_never_silent() {
+        let quiet = CommandData {
+            kind: SHEATHING,
+            ints: vec![1, 1500],
+            silent: true,
+            ..CommandData::default()
+        };
+        assert!(!round_trip(quiet).silent);
+    }
+
     #[test]
     fn a_wait_is_the_exes_milliseconds_in_a_save() {
         let wait = CommandData {
