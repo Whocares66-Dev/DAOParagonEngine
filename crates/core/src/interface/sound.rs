@@ -20,6 +20,9 @@ pub enum SoundRequest {
     /// PlaySound (0x0065CEB0): an FMOD event path started once at the position its object had at
     /// the call (it does not follow the object); an unknown event fails silently.
     Play { event: String, area: u32, position: Vec3 },
+    /// An engine event started by `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0) with no object and no place, so 2-D at
+    /// the listener: the movie's ducking event (`ForScript_PlayMovie` 0x006DC680, the CALL at 0x006DC6FD).
+    Engine(&'static str),
     /// StopSound (0x00651190): every instance PlaySound started whose full path (the event's group
     /// path and name) equals it, exactly; a sound object's own event is not among them.
     Stop { event: String },

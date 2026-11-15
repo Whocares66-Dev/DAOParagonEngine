@@ -927,8 +927,8 @@ impl Functions<'_> {
             if !name.is_empty() {
                 self.world.interface.movies.push(name.clone());
             }
-            // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0) and the not-finished byte set (0x006DC713):
-            // the controller takes it at its update.
+            // Filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event played
+            // (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
             self.world.interface.play_movie(); // CALL 0x0065ED44, ForScript_PlayMovie 0x006DC680
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
@@ -4587,6 +4587,51 @@ mod tests {
             assert!(result.is_ok());
         }
         assert_eq!(w.interface.movies, ["a", "b"]);
+    }
+
+    /// `ForScript_PlayMovie` (0x006DC680): each call plays `audio_categories/ducking/OnMovie` once, with no object and no
+    /// place (`ForScript_PlaySound(path, 0, 0, 0)`, the CALL at 0x006DC6FD), an empty name's call too; a pop that fails
+    /// (0x0065ED02) ends PlayMovie before ForScript_PlayMovie, so no event is played.
+    #[test]
+    fn play_movie_0x006dc680_plays_the_on_movie_event_once_per_call() {
+        use crate::interface::sound::SoundRequest;
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        w.interface.sounds.clear();
+        for name in ["Intro.bik", ""] {
+            let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
+            assert!(result.is_ok());
+        }
+        assert_eq!(
+            w.interface.sounds,
+            [
+                SoundRequest::Engine(crate::audio::ON_MOVIE),
+                SoundRequest::Engine(crate::audio::ON_MOVIE)
+            ]
+        );
+        let mut w = crate::World::default();
+        w.interface.sounds.clear();
+        let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[I(1)]);
+        assert!(result.is_err());
+        assert!(w.interface.sounds.is_empty(), "no event without the call");
+    }
+
+    /// `ForScript_PlayMovie` (0x006DC680): the not-finished byte (+0x84) is set (0x006DC713), so the movie mode, once taken, is
+    /// not finished until its `Finish` clears the byte.
+    #[test]
+    fn play_movie_0x006dc680_sets_the_not_finished_byte() {
+        use super::GameMode;
+        use crate::script_commands::PLAY_MOVIE;
+        let mut w = crate::World::default();
+        assert!(!w.interface.movie.active, "fixture: no movie asked for");
+        let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
+        assert!(result.is_ok());
+        assert!(w.interface.movie.active);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert!(w.interface.movie.active, "still playing: only Finish clears it");
+        w.interface.movie.finish();
+        assert!(!w.interface.movie.active);
     }
 
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.

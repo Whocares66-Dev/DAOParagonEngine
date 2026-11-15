@@ -465,6 +465,20 @@ fn script_requests(
                 }
                 mixer.on_start(&ids, &e);
             }
+            // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener.
+            SoundRequest::Engine(path) => {
+                crate::audio::creature_sound::start_event(
+                    &mut mixer,
+                    &listener,
+                    path,
+                    listener.at,
+                    false,
+                    false,
+                    false,
+                    &[],
+                    "engine",
+                );
+            }
             SoundRequest::Stop { event } => stop_started(&mut mixer, &started, &event),
             SoundRequest::MusicIntensity(n) => {
                 music.write(MusicCommand::State(n as i32));

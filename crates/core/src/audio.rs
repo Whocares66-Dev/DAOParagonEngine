@@ -2628,6 +2628,8 @@ pub const ON_CUTSCENE: &str = "audio_categories/ducking/OnCutscene";
 pub const ON_GAME_LOADING: &str = "audio_categories/ducking/OnGameLoading";
 /// The pause's ducking event (`CClientExoApp::SetPaused` 0x005D6740).
 pub const ON_GAME_PAUSE: &str = "audio_categories/ducking/OnGamePause";
+/// The event a movie plays as it is asked for (the string at 0x00B11538, `ForScript_PlayMovie` 0x006DC680's PUSH at 0x006DC6D5).
+pub const ON_MOVIE: &str = "audio_categories/ducking/OnMovie";
 
 /// The ducks running, by their source (the host's key: an engine event by its path, a music instance by its number, a
 /// voice), each with its envelopes.
