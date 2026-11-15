@@ -442,9 +442,10 @@ const CREATURE_ONLY: &[u16] = &[
 ];
 /// These find the object with GetCreatureById, which answers null for any other kind: 0, and nothing stored (the `JZ`
 /// at 0x0065DDB6 SetCombatState, 0x0065DE0C GetCombatState, 0x0065F464 GetCreatureTreasureCategory, 0x0065CD54
-/// GetActiveWeaponSet, 0x00661464 GetPackage, 0x006614C4 GetPackageAI, 0x0066467C GetCombatantType and 0x00666625
-/// ShowAsAllyOnMap).
+/// GetActiveWeaponSet, 0x00661464 GetPackage, 0x006614C4 GetPackageAI, 0x0066467C GetCombatantType, 0x00666625
+/// ShowAsAllyOnMap and 0x0066BB6C GetCreatureRank).
 const CREATURE_BY_ID_ONLY: &[u16] = &[
+    GET_CREATURE_RANK,
     SHOW_AS_ALLY_ON_MAP,
     SET_COMBAT_STATE,
     GET_COMBAT_STATE,
@@ -5856,6 +5857,38 @@ mod tests {
             assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
             assert_eq!(w.get(c).unwrap().state["rank"], v);
         }
+    }
+
+    /// GetCreatureRank (0x0066BB30): a creature whose rank was never set answers 0, and the answer is one int.
+    #[test]
+    fn getcreaturerank_0x0066bb30_is_0_for_a_creature_never_ranked() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(c)]), [I(0)]);
+    }
+
+    /// GetCreatureRank (0x0066BB30): `GetCreatureById` (CALL 0x005D58C0 at 0x0066BB65) answers null for anything not a
+    /// creature, and the `JZ` at 0x0066BB6C pushes the 0 ESI holds (0x0066BB45): a placeable or an item holding a rank
+    /// answers 0, not it.
+    #[test]
+    fn getcreaturerank_0x0066bb30_is_0_for_a_non_creature_holding_a_rank() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Item] {
+            let o = w.add(kind, "o", "o", w.module(), Vec3::ZERO);
+            w.get_mut(o).unwrap().state.insert("rank", 3);
+            assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(o)]), [I(0)], "{kind:?}");
+        }
+    }
+
+    /// GetCreatureRank (0x0066BB30): an id naming no object is no creature (`JZ` at 0x0066BB6C): 0 is pushed.
+    #[test]
+    fn getcreaturerank_0x0066bb30_is_0_for_an_id_naming_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let none = c + 1000;
+        assert!(w.get(none).is_none());
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(none)]), [I(0)]);
     }
 
     /// SetCreatureRank (0x00664520): each call writes the attribute again, the last value kept.
