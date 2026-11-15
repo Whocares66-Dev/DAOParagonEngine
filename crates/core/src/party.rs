@@ -6777,6 +6777,44 @@ mod tests {
         assert_eq!(w.get(plate).unwrap().state.get("ai_level"), Some(&0));
     }
 
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840): a dead placeable (`ForScript_IsDead` 0x00695300, health at or below 0; the
+    /// JNZ at 0x0074D879) in the controlled creature's area is at level 0, not 1.
+    #[test]
+    fn update_ai_level_0x0074d840_a_dead_placeable_in_the_controlled_area_is_at_0() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 0);
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(held_ai_level(&w, plate), 0);
+    }
+
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840): an inactive placeable (IsActive false, 0x0074D86C) keeps the -1 set at
+    /// 0x0074D847, alive and in the controlled creature's area though it is; `ForScript_SetAILevel` takes it off its level.
+    #[test]
+    fn update_ai_level_0x0074d840_an_inactive_placeable_is_at_minus_1() {
+        let mut w = World::default();
+        let here = w.get(w.hero()).unwrap().area;
+        let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(held_ai_level(&w, plate), 1);
+        w.get_mut(plate).unwrap().active = false;
+        crate::world::objects::placeables::update_ai_level(&mut w, plate);
+        assert_eq!(held_ai_level(&w, plate), -1);
+    }
+
+    /// `CCPlaceable::UpdateAILevel` (0x0074D840) is a placeable's own: `GetPlaceableById` of the object's id must give the
+    /// object back (0x0074D85B), so a creature handed to it keeps the level it holds.
+    #[test]
+    fn update_ai_level_0x0074d840_leaves_anything_but_a_placeable() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", OTHER_AREA, Vec3::ZERO);
+        let before = w.get(c).unwrap().state.get("ai_level").copied();
+        crate::world::objects::placeables::update_ai_level(&mut w, c);
+        assert_eq!(w.get(c).unwrap().state.get("ai_level").copied(), before);
+    }
+
     /// `CCObject::GetFadeTargetAlpha` (0x00695A60): a creature (slot 0x10 non-null) with nobody controlled
     /// (`GetControlledCreature` 0x005D5CC0 null) is wholly there, 1, though asked hidden.
     #[test]
