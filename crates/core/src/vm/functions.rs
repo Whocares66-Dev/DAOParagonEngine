@@ -2620,6 +2620,60 @@ mod tests {
         assert!(world.get(c).unwrap().locals.ints.get("N").is_none());
     }
 
+    /// SetLocalInt (0x00656120): create 0 (`PUSH 0x0` at 0x0065624B): with the locals declared first, a name the int table
+    /// does not hold is not made (`JZ` at 0x00703DC3), and a declared one is overwritten.
+    #[test]
+    fn set_local_int_0x00656120_creates_no_variable() {
+        struct Declared;
+        impl crate::world::game::Data for Declared {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn locals_declared_first(&self) -> bool {
+                true
+            }
+        }
+        fn set(world: &mut World, object: u32, name: &str, value: i32) {
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(I(value)),
+                    Op::Const(st(name)),
+                    Op::Const(O(object)),
+                    Op::Action {
+                        command: SET_LOCAL_INT,
+                        args: 3,
+                    },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            machine.caller = world.module();
+            let mut f = Functions::new(world);
+            f.data = Some(&Declared);
+            machine.run(&script, &mut f).unwrap();
+        }
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let l = &mut world.get_mut(c).unwrap().locals;
+        l.ints.declare("KNOWN".to_owned(), 1);
+        // Declared as a float alone: the int table does not hold it.
+        l.floats.declare("FLOAT".to_owned(), 1.0);
+        for name in ["NEW", "FLOAT"] {
+            set(&mut world, c, name, 7);
+            assert!(world.get(c).unwrap().locals.ints.get(name).is_none(), "{name}");
+        }
+        set(&mut world, c, "KNOWN", 7);
+        assert_eq!(world.get(c).unwrap().locals.ints.get("KNOWN"), Some(&7));
+    }
+
     /// SetLocalInt (0x00656120) pushes nothing: what was under its arguments is left as it was.
     #[test]
     fn set_local_int_0x00656120_pushes_nothing() {
