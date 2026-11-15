@@ -2182,6 +2182,28 @@ mod cutscene_tests {
         assert!(!animate_face_starts(0.0, FRAME, true), "not while seeking");
     }
 
+    /// ActionAnimateFace::Update 0x007CE9A0: the window's edges. `local` is held as a float and compared as a double with
+    /// 0.001 (FCOM at 0x007CE9A5, JP at 0x007CE9B3), so a local of 0.001 f32 (just above the double) is outside it; `local -
+    /// dt` of exactly zero is inside it (TEST AH, 0x41 at 0x007CE9C5 takes equality as at or below), a hair above is not.
+    #[test]
+    fn action_animate_face_update_window_edges() {
+        /// Fixture: a run inside the window.
+        const INSIDE: f32 = 0.0009;
+        assert!(
+            !animate_face_starts(0.001, 0.001, false),
+            "0.001 as a float is past the double 0.001"
+        );
+        assert!(
+            animate_face_starts(INSIDE, INSIDE, false),
+            "local - dt of zero is at the start"
+        );
+        assert!(
+            !animate_face_starts(INSIDE, INSIDE / 2.0, false),
+            "the run before already inside the action"
+        );
+        assert!(animate_face_starts(0.0, 0.0, false), "a run of no time at the start");
+    }
+
     /// Actor::Advance 0x007DA1E0 calls UpdateBetweenCategories (0x007D8610) before each action with the category of the action before it
     /// (-1 for the first, 0x007DA2FF) and once after the last with 0x7FFFFFFF (0x007DA314): the gads' crossing is made going from 20
     /// or below to above 20 (`CMP [EBP + 0xc], 0x14` at 0x007D862A), the offset's from 49 or below to above 49 (`CMP [EBP + 0xc], 0x32` at 0x007D872D).

@@ -541,6 +541,58 @@ mod tests {
         assert!(starts(&actors, &[1.0], 0.9, 1.0, false, &mut started).is_empty());
     }
 
+    /// `ActionAnimateFace::Update` (0x007CE9A0): a face whose first run is past its window (0x007CE9B3) takes the seek path,
+    /// which acts only in the player's state 5 (0x007CEA56), never entered: a seek over its start never asks for it.
+    #[test]
+    fn a_face_first_run_late_is_never_asked_for() {
+        let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
+        let mut started = HashSet::new();
+        assert!(starts(&actors, &[3.0], 3.0, 3.0, false, &mut started).is_empty());
+        assert!(starts(&actors, &[3.5], 3.0, 3.5, false, &mut started).is_empty());
+        assert!(started.is_empty());
+    }
+
+    /// `ActionAnimateFace::Update` (0x007CE9A0): the clock's warm-up runs the start twice with no time between
+    /// (`Clock::update`'s first updates step by zero); each such run is in the window (`local - dt` zero, 0x007CE9C8), so a
+    /// face not begun is asked for at both; a step whose run before was already past the action's start asks for nothing.
+    #[test]
+    fn a_face_is_asked_for_at_each_zero_step_run_at_its_start() {
+        let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
+        let mut started = HashSet::new();
+        assert_eq!(
+            starts(&actors, &[1.0], 1.0, 1.0, false, &mut started),
+            [Started::Face(0, 0)]
+        );
+        assert_eq!(
+            starts(&actors, &[1.0], 1.0, 1.0, false, &mut started),
+            [Started::Face(0, 0)],
+            "not yet begun: asked again"
+        );
+        assert!(
+            starts(&actors, &[1.0005], 1.0002, 1.0005, false, &mut started).is_empty(),
+            "the run before was inside the action"
+        );
+    }
+
+    /// `ActionAnimateFace::Update` (0x007CE9A0): a begun face (+0x60) skips the start (0x007CE9E0); its clear when the face
+    /// finishes (0x007CEACA) only matters at a later run in the window, which the forward-only clock never brings: once begun,
+    /// no later run asks for it.
+    #[test]
+    fn a_begun_face_is_never_asked_for_again() {
+        let actors = [actor(vec![action(ActionKind::AnimateFace, 1.0, 1e10)])];
+        let mut started = HashSet::from([(0, 0)]);
+        for (before, t) in [(1.0, 1.0), (1.0, 2.0), (2.0, 50.0)] {
+            assert!(starts(&actors, &[t], before, t, false, &mut started).is_empty());
+        }
+        let mut clock = super::super::Clock::new(30.0, 10.0);
+        let mut last = clock.t;
+        for _ in 0..40 {
+            clock.update(0.1);
+            assert!(clock.t >= last, "the clock never goes back");
+            last = clock.t;
+        }
+    }
+
     /// `SoundEmitter::SoundEmitter` 0x005B8AA0 and `Actor::SetModelPlace` 0x007CF450: an actor's sound emitter is at the origin
     /// until the actor is placed, then at its place, lifted by half its creature's height (0.9 with no record) when it drives
     /// one.
