@@ -607,21 +607,31 @@ pub(crate) fn party_set(rows: &Rows, shared: &mut HashMap<(i32, i32), f32>, prop
 /// A depletable's current kept within its minimum and its total, as each of the exe's setters
 /// leaves it. The minimum (+0x78) is 0, but an immortal creature's Health's is 1, as
 /// `Engine_SetImmortal` sets it (creature.rs's set_immortal; DAOLib dev/script_commands/objects.md).
+///
+/// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) of the value with the total (slot
+/// +0xC, `GetTotal` 0x0079C760) as its Max and +0x78 as its Min, so a total below the minimum is the answer. A current
+/// nothing stored is the default the template load gave +0x5C (`ResetToDefaults` 0x00795C10), which `SetBase` (0x0079C860,
+/// slot +0x2C with +0x5C at 0x0079C86F) clamps as it would a stored one; it is stored only where the clamp moves it.
 fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
-    if row(rows, property).kind == Kind::Depletable
-        && let Some(&current) = o.properties.get(&(property, CURRENT))
+    let r = row(rows, property);
+    if r.kind != Kind::Depletable {
+        return;
+    }
+    let stored = o.properties.get(&(property, CURRENT)).copied();
+    let current = stored.unwrap_or_else(|| default(&r));
+    let total = get(rows, o, property, TOTAL);
+    let minimum = if property == crate::combat::HEALTH
+        && o.state
+            .get(crate::world::creature::HEALTH_MINIMUM)
+            .is_some_and(|&m| m != 0)
     {
-        let total = get(rows, o, property, TOTAL).max(0.0);
-        let minimum = if property == crate::combat::HEALTH
-            && o.state
-                .get(crate::world::creature::HEALTH_MINIMUM)
-                .is_some_and(|&m| m != 0)
-        {
-            1.0f32.min(total)
-        } else {
-            0.0
-        };
-        o.properties.insert((property, CURRENT), current.clamp(minimum, total));
+        1.0
+    } else {
+        0.0
+    };
+    let clamped = math_clamp(current, total, minimum);
+    if stored.is_some() || clamped != current {
+        o.properties.insert((property, CURRENT), clamped);
     }
 }
 
@@ -2056,6 +2066,114 @@ mod tests {
         restore_property(&mut w, c, 2, 11.0, 0.0, None);
         restore_property(&mut w, c, TOTAL_PROPERTY, 16_777_216.0, 1.0, None);
         assert_eq!(property_total(&w, c, TOTAL_PROPERTY), 16_777_218.0);
+    }
+
+    /// Fixture: rows() with `property` a depletable of no engine link and the given limits, and a creature.
+    fn depletable_world(property: i32, min: f32, max: f32) -> (Rows, World, u32) {
+        let mut rows = rows();
+        rows.insert(
+            property,
+            Row {
+                kind: Kind::Depletable,
+                min,
+                max,
+                link: 0,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World::default();
+        let c = creature(&mut w);
+        (rows, w, c)
+    }
+
+    /// `CreaturePropertyDepletable::SetBase` (0x0079C860) through `CreaturePropertySimple::SetBase` (FSTP +0x4C at
+    /// 0x0079C6B4): the base is stored as given, past the Max too; the total alone is clamped.
+    #[test]
+    fn set_base_0x0079c860_stores_the_base_unclamped() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 30.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 50.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, BASE), 50.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, TOTAL), 30.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetBase` (0x0079C860) writes the base alone: the modifier (+0x54) held stays, and the
+    /// total is the new base plus it.
+    #[test]
+    fn set_base_0x0079c860_keeps_the_modifier() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, MODIFIER, 4.0);
+        set(&rows, o, TOTAL_PROPERTY, BASE, 10.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, MODIFIER), 4.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, TOTAL), 14.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetBase` (0x0079C860) then sets the current again (slot +0x2C with +0x5C, 0x0079C86F to
+    /// 0x0079C87D): a current above the new, lower total is pulled down to it.
+    #[test]
+    fn set_base_0x0079c860_pulls_the_current_down_to_a_lowered_total() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 20.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 18.0);
+        set(&rows, o, TOTAL_PROPERTY, BASE, 12.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 12.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0), as SetBase (0x0079C860) calls it, only holds the current within
+    /// the total: a raised total leaves it where it was.
+    #[test]
+    fn set_base_0x0079c860_leaves_the_current_under_a_raised_total() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 20.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 15.0);
+        set(&rows, o, TOTAL_PROPERTY, BASE, 25.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), 15.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetBase` (0x0079C860) passes +0x5C, which holds the template load's default where nothing
+    /// set the current (`ResetToDefaults` 0x00795C10), to SetCurrent: an immortal's health of default 0 (Min 0) is raised to
+    /// the minimum +0x78 of 1, and a mortal's stays 0.
+    #[test]
+    fn set_base_0x0079c860_clamps_a_current_nothing_stored() {
+        let health = crate::combat::HEALTH;
+        let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, health, BASE, 50.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 0.0);
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        set(&rows, o, health, BASE, 50.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 1.0);
+    }
+
+    /// `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0) is `Math::Clamp` (0x0079C2D0) with the total as the Max and
+    /// +0x78 as the Min: a total below the minimum answers the total. A base of -5 (row Min -10) takes a current of 3, and the
+    /// default 0 nothing stored, to -5, not 0; an immortal's health at a total of 0 takes 0, not its minimum of 1.
+    #[test]
+    fn set_base_0x0079c860_takes_a_total_below_the_minimum_as_the_current() {
+        let (rows, mut w, c) = depletable_world(TOTAL_PROPERTY, -10.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, 5.0);
+        set(&rows, o, TOTAL_PROPERTY, CURRENT, 3.0);
+        set(&rows, o, TOTAL_PROPERTY, BASE, -5.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -5.0);
+        let c = creature(&mut w);
+        let o = w.get_mut(c).unwrap();
+        set(&rows, o, TOTAL_PROPERTY, BASE, -5.0);
+        assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -5.0);
+        let health = crate::combat::HEALTH;
+        let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
+        set(&rows, o, health, BASE, 10.0);
+        set(&rows, o, health, CURRENT, 5.0);
+        set(&rows, o, health, BASE, 0.0);
+        assert_eq!(get(&rows, o, health, CURRENT), 0.0);
     }
 
     /// Fixture: rows()'s attribute with no engine link, Min 0 and Max 1000.
