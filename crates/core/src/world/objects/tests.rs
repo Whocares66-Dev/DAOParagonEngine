@@ -4679,6 +4679,66 @@ fn the_conversation_globals_are_the_last_actions() {
     assert_eq!(call(&mut world, c, 443, &[]), [I(7)]);
 }
 
+/// `DIALOGISAMBIENT` (0x0065DC00) pushes 1 for the client app's +0x214 byte set and 0 for it clear (`SETNZ` at 0x0065DC0F):
+/// clear before any conversation action or condition has run.
+#[test]
+fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::DIALOG_IS_AMBIENT;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(0)]);
+    for (ambient, pushed) in [(true, 1), (false, 0)] {
+        world.conversation_globals.ambient = ambient;
+        assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(pushed)]);
+    }
+}
+
+/// `DIALOGISAMBIENT` (0x0065DC00) only reads the byte: asked again, and with the conversation over, it answers the same,
+/// the flag neither cleared nor restored.
+#[test]
+fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
+    use crate::combat::tests::call;
+    use crate::vm::commands::DIALOG_IS_AMBIENT;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.switch_mode(GameMode::Dialog, true);
+    world.conversation_globals.ambient = true;
+    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
+    world.leave_dialogue();
+    assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
+    assert!(world.conversation_globals.ambient);
+}
+
+/// `DIALOGISAMBIENT` (0x0065DC00) pops nothing: what lay on the stack stays under the one int pushed, whatever the caller.
+#[test]
+fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
+    use crate::vm::commands::DIALOG_IS_AMBIENT;
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.conversation_globals.ambient = true;
+    let script = std::sync::Arc::new(Script::assemble(
+        "test",
+        vec![
+            Op::Const(Value::Int(4)),
+            Op::Action {
+                command: DIALOG_IS_AMBIENT,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    ));
+    for caller in [c, OBJECT_INVALID] {
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        assert_eq!(machine.stack(), [Value::Int(4), Value::Int(1)]);
+    }
+}
+
 /// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pushes the client app's +0x210 as it holds it (0x0065DBD5): 0 before any
 /// conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
 #[test]
