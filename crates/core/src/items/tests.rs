@@ -1696,6 +1696,39 @@ fn restore_party_inventory_0x00639070_does_nothing_for_an_object_not_a_placeable
     assert!(w.backpack(w.party()).is_empty());
 }
 
+/// A store is no placeable (GetPlaceableById 0x005D5B40 answers 0, JZ at 0x00665E39): an item noted as the party's that it
+/// holds stays in it, its note kept.
+#[test]
+fn restore_party_inventory_0x00665df0_restores_nothing_from_a_store() {
+    use crate::party::selection::StoredItem;
+    let (mut w, data, hero, _) = store_party_fixture();
+    let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
+    let sword = give(&mut w, &data, shop, "sword");
+    let party = w.party();
+    w.party_state.stored_items.insert(
+        sword,
+        StoredItem {
+            owner: party,
+            slot: 0,
+            weapon_set: 0,
+        },
+    );
+    call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(shop)]);
+    assert!(w.backpack(shop).contains(&sword));
+    assert!(w.backpack(party).is_empty());
+    assert!(w.party_state.stored_items.contains_key(&sword));
+}
+
+/// The handler returns 0 with nothing pushed (XOR EAX,EAX at 0x00665E43), whether it restored or not.
+#[test]
+fn restore_party_inventory_0x00665df0_pushes_nothing() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    restore_party_fixture(&mut w, &data, chest);
+    let other = creature(&mut w);
+    assert!(call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(other)]).is_empty());
+    assert!(call(&mut w, &data, hero, RESTORE_PARTY_INVENTORY, &[O(chest)]).is_empty());
+}
+
 /// An item of the chest (+0x678) whose note (+0x434, find at 0x0063914C) names the party (CMP at 0x0063919A) goes back into
 /// the party's backpack (MoveItemToSlot 0x00762C40, CALL at 0x00639232).
 #[test]
