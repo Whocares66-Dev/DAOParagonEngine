@@ -2231,6 +2231,7 @@ mod clear_target_if_gone_tests {
     fn clear_target_if_gone_0x007c3490_clears_a_target_no_object_answers_to() {
         let (mut w, a, t) = pair();
         w.destroy(t);
+        assert_eq!(target(&w, a), Some(t), "the destruction itself leaves the record");
         w.clear_target_if_gone(a);
         assert_eq!(target(&w, a), None);
     }
