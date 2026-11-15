@@ -5064,3 +5064,111 @@ fn build_model_0x006bdc70_a_gender_change_redoes_the_sound_set_and_a_race_does_n
     call(&mut w, &data, c, SET_CREATURE_GENDER, &[O(c), I(2)]);
     assert_eq!(crate::world::creature::sound_set(&w, c), "ss_own");
 }
+
+/// A creature holding a test-table longsword (`sword`: base 2, BaseDamage 7, CombatRating 2.0) in its pack, for the hands of
+/// `CCCreature::GetHandItems` (0x006A2B40).
+fn with_sword(data: &Tables) -> (World, u32, u32) {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let made = call(
+        &mut w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(sword)] = made[..] else { panic!("{made:?}") };
+    (w, c, sword)
+}
+
+/// The script's EquipItem of `item` into `slot` of weapon set `set` (-1 the active one).
+fn equip_into(w: &mut World, data: &Tables, c: u32, item: u32, slot: i32, set: i32) {
+    call(w, data, c, EQUIP_ITEM, &[O(c), O(item), I(slot), I(set)]);
+}
+
+/// What `CCCreature::GetHandItems` (0x006A2B40) answers for a hand, as GetWeaponBaseDamage reads it
+/// (`CCCreature::GetWeaponBaseDamage` 0x006A86F0): the longsword's 7, an empty hand's 0.
+fn hand_base_damage(w: &mut World, data: &Tables, c: u32, hand: i32) -> Vec<Value> {
+    call(w, data, c, GET_WEAPON_BASE_DAMAGE, &[O(c), I(hand)])
+}
+
+/// `CCCreature::GetHandItems` 0x006A2B40: the main hand is the equipment's slot 0 (PUSH 0 at 0x006A2B4E) and the off hand
+/// its slot 1 (PUSH 1 at 0x006A2B65), each read on its own: a weapon in one hand alone fills that hand alone.
+#[test]
+fn get_hand_items_0x006a2b40_reads_slot_0_as_the_main_hand_and_slot_1_as_the_off() {
+    let data = Tables::new();
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_OFFHAND, -1);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)], "main hand empty");
+    assert_eq!(hand_base_damage(&mut w, &data, c, 0), [I(7)], "off hand the sword");
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(sword)]);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, -1);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(7)], "main hand the sword");
+    assert_eq!(hand_base_damage(&mut w, &data, c, 0), [I(0)], "off hand empty");
+}
+
+/// `CCCreature::GetHandItems` 0x006A2B40 reads the active weapon set's hands: `SlotItemLocation::ItemIn` 0x007F4EA0 asks set
+/// -1, which `Equipment::GetItemAt` 0x00797C00 takes as the active set (0x00797C13-0x00797C1D). A weapon in the other set's
+/// hand is not answered until that set is switched to, and is not once it is switched away from.
+#[test]
+fn get_hand_items_0x006a2b40_reads_the_active_weapon_sets_hands() {
+    let data = Tables::new();
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, 1);
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)], "set 1 not active");
+    for (set, damage) in [(1, 7), (0, 0)] {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        switch_weapon_set(&mut f, c, set);
+        assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(damage)], "set {set} active");
+    }
+}
+
+/// `CCCreature::GetHandItems` 0x006A2B40 answers no item for an empty hand (-1, 0x007F4F59), so GetWeaponCombatRating
+/// 0x006A8680 and its siblings find no item (TEST at 0x006A86B6) and answer their 0.
+#[test]
+fn get_hand_items_0x006a2b40_an_empty_hand_reads_as_no_weapon() {
+    let data = Tables::new();
+    let (mut w, c, _) = with_sword(&data);
+    for hand in [1, 0] {
+        assert_eq!(
+            call(&mut w, &data, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(hand)]),
+            [F(0.0)]
+        );
+        assert_eq!(hand_base_damage(&mut w, &data, c, hand), [I(0)]);
+        assert_eq!(
+            call(&mut w, &data, c, GET_WEAPON_ARMOR_PENETRATION, &[O(c), O(c), I(hand)]),
+            [F(0.0)]
+        );
+    }
+}
+
+/// `CCCreature::GetWeaponCombatRating` 0x006A8680 and its siblings take `GetHandItems`' main hand for hand 1 (CMP at
+/// 0x006A8698) and its off hand for any other value, not only 0.
+#[test]
+fn get_hand_items_0x006a2b40_hand_1_is_the_main_hand_and_any_other_the_off() {
+    let data = Tables::new();
+    let (mut w, c, sword) = with_sword(&data);
+    equip_into(&mut w, &data, c, sword, SLOT_MAIN, -1);
+    assert_eq!(
+        call(&mut w, &data, c, GET_WEAPON_ATTACK_RATING, &[O(c), I(1)]),
+        [F(2.0)]
+    );
+    for hand in [0, 2, -1] {
+        assert_eq!(
+            hand_base_damage(&mut w, &data, c, hand),
+            [I(0)],
+            "hand {hand}: the empty off hand"
+        );
+    }
+    call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(sword)]);
+    equip_into(&mut w, &data, c, sword, SLOT_OFFHAND, -1);
+    for hand in [0, 2, -1] {
+        assert_eq!(
+            hand_base_damage(&mut w, &data, c, hand),
+            [I(7)],
+            "hand {hand}: the off hand's sword"
+        );
+    }
+    assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)]);
+}
