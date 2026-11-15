@@ -1541,6 +1541,59 @@ mod tests {
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
 
+    /// apr_base's `HasTurnAttacks` by row: row 10 set (1), row 11 set to another non-zero value (2), row 12 cleared (0), any
+    /// other row without the cell.
+    struct TurnRows;
+
+    impl crate::world::game::Data for TurnRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != crate::tables::TABLE_APPEARANCE || column != "HasTurnAttacks" {
+                return None;
+            }
+            match row {
+                10 => Some(1),
+                11 => Some(2),
+                12 => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// `CCCreature::GetAppearanceHasTurnAttacks` 0x006A8AA0: an appearance row whose `HasTurnAttacks` is set answers true.
+    #[test]
+    fn get_appearance_has_turn_attacks_0x006a8aa0_a_set_flag_answers_true() {
+        assert!(super::appearance_has_turn_attacks(&TurnRows, 10));
+        assert!(super::appearance_has_turn_attacks(&TurnRows, 11));
+    }
+
+    /// A row whose `HasTurnAttacks` is 0, or that has no such cell, answers false.
+    #[test]
+    fn get_appearance_has_turn_attacks_0x006a8aa0_a_clear_or_missing_flag_answers_false() {
+        assert!(!super::appearance_has_turn_attacks(&TurnRows, 12));
+        assert!(!super::appearance_has_turn_attacks(&TurnRows, 99));
+    }
+
+    /// The row read is the creature's own appearance (`[+0x7B0]+0x58`, 0x006A8AA6): creatures of different appearances
+    /// answer their own rows'.
+    #[test]
+    fn get_appearance_has_turn_attacks_0x006a8aa0_reads_the_creatures_own_row() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let ogre = world.add(ObjectType::Creature, "ogre", "", area, Vec3::ZERO);
+        let man = world.add(ObjectType::Creature, "man", "", area, Vec3::X);
+        world.get_mut(ogre).unwrap().appearance = 10;
+        world.get_mut(man).unwrap().appearance = 12;
+        let has = |c: u32| super::appearance_has_turn_attacks(&TurnRows, world.get(c).unwrap().appearance);
+        assert!(has(ogre));
+        assert!(!has(man));
+    }
+
     /// A save's group matrix is the whole matrix after a load (`GroupHostility::Load` 0x0064C310 clears it first): a pair
     /// is hostile where the higher group's row lists the lower (`AIMaster::IsCreatureHostileToGroup` 0x0064B9E0), whether
     /// or not the lower group has a row; a lower row's listing of a higher group is never consulted; and what the world
