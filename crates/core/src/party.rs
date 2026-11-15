@@ -10848,6 +10848,8 @@ mod party_tests {
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(0)]);
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(hero)]), [I(0)]);
+        // GetCreatureById answers null for an object that is no creature (0x006342F8): the area.
+        assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(area)]), [I(0)]);
         assert_eq!(w.party_state.non_party, [dog]);
     }
 
