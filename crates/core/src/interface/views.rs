@@ -490,6 +490,12 @@ impl SaveView {
     /// list (0x006D07DB, 0x006D07E9 taken) leaves the choice empty, not the one chosen before as `ChooseHero` would.
     /// `hero` holds the folder the list is keyed by (HeroInfo +0x98, set into CurrentHeroDir at 0x006D086F); CurrentHero
     /// takes the entry's Name (HeroInfo +0x70's string, assigned at 0x006D0824), which [`SaveView::current_hero`] answers.
+    /// `RefreshHeroes(0)` (0x006D074B) is the caller's here: it reads the install, and the list is given made again.
+    ///
+    /// Not carried: the Name is assigned straight into CurrentHero's string with the attribute's +8 word beside it
+    /// (0x006D0824, 0x006D0837), not through `Set`, so no notice goes out; the tree is read on demand and keeps neither
+    /// the word nor a notice. The list's default entry (0x00C357C8 at 0x006D080D and 0x006D0859) is not reachable: the
+    /// tests at 0x006D07DB and 0x006D07E9 have already left for an empty list.
     pub fn reset_for_pregame(&mut self) {
         self.hero.clear();
         if let Some(first) = self.heroes.first() {
