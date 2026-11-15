@@ -4524,6 +4524,100 @@ mod tests {
         );
     }
 
+    /// GetAchievementCount (0x00666810): the id popped (0x00666833) and the record's count (+0x114, loaded at 0x0066687F)
+    /// pushed as an int (0x00666896), the cell beneath untouched.
+    #[test]
+    fn get_achievement_count_0x00666810_pushes_the_records_count() {
+        use crate::vm::commands::GET_ACHIEVEMENT_COUNT_BY_ID;
+        let mut w = crate::World::default();
+        w.interface.achievement_counts.insert(7, 3);
+        w.interface.achievement_counts.insert(8, 11);
+        let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(5), I(7)]);
+        assert!(result.is_ok());
+        assert_eq!(stack, [I(5), I(3)]);
+        let (_, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(8)]);
+        assert_eq!(stack, [I(11)]);
+    }
+
+    /// An achievements table (268) of one row, id 3, named "ACH_C", whose `UnlockedAt` is 5.
+    struct OneAchievement;
+
+    impl crate::world::game::Data for OneAchievement {
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == super::ACHIEVEMENTS).then_some(1)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == super::ACHIEVEMENTS && index == 0).then_some(3)
+        }
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == super::ACHIEVEMENTS && column == "UnlockedAt" && row == 3).then_some(5)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == super::ACHIEVEMENTS && column == "AchievementID" && row == 3).then(|| "ACH_C".to_owned())
+        }
+        fn string(&self, _: i32) -> Option<String> {
+            None
+        }
+    }
+
+    /// The count GetAchievementCount reads is the one IncrementAchievementCountByID (0x0047EB30) keeps, held at the
+    /// record's target once reached: 4, then 4 more, on a target of 5 answer 4, then 5.
+    #[test]
+    fn get_achievement_count_0x00666810_reads_the_count_increment_keeps() {
+        use crate::vm::commands::{GET_ACHIEVEMENT_COUNT_BY_ID, INCREMENT_ACHIEVEMENT_COUNT_BY_ID};
+        use crate::{Functions, Machine, Op, Script};
+        use std::sync::Arc;
+        let mut ops = Vec::new();
+        for _ in 0..2 {
+            ops.push(Op::Const(I(4)));
+            ops.push(Op::Const(I(3)));
+            ops.push(Op::Action {
+                command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
+                args: 2,
+            });
+            ops.push(Op::Const(I(3)));
+            ops.push(Op::Action {
+                command: GET_ACHIEVEMENT_COUNT_BY_ID,
+                args: 1,
+            });
+        }
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut w = crate::World::default();
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut w);
+        functions.data = Some(&OneAchievement);
+        assert!(machine.run(&script, &mut functions).is_ok());
+        // Each increment's answer (FALSE, then TRUE as it unlocks) under the count read after it.
+        assert_eq!(machine.stack().to_vec(), [I(0), I(4), I(1), I(5)]);
+    }
+
+    /// An id with no count (never incremented, negative, or past the records: GetAchievement's default record,
+    /// 0x0047A790) answers 0.
+    #[test]
+    fn get_achievement_count_0x00666810_answers_0_for_an_id_without_a_count() {
+        use crate::vm::commands::GET_ACHIEVEMENT_COUNT_BY_ID;
+        let mut w = crate::World::default();
+        w.interface.achievement_counts.insert(7, 3);
+        for id in [0, 8, -1, 100_000] {
+            let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(id)]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(0)], "id {id}");
+        }
+    }
+
+    /// A top cell that is no int (or none) fails the command with -639 (0x0066683C), nothing pushed.
+    #[test]
+    fn get_achievement_count_0x00666810_fails_the_script_when_the_pop_fails() {
+        use crate::vm::commands::GET_ACHIEVEMENT_COUNT_BY_ID;
+        for cells in [vec![], vec![Value::String("7".into())], vec![Value::Float(7.0)]] {
+            assert!(run_one_argument(GET_ACHIEVEMENT_COUNT_BY_ID, &cells).0.is_err());
+        }
+    }
+
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
     fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
         use crate::script_commands::SET_LOC_NAME;
