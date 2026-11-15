@@ -693,24 +693,15 @@ impl Functions<'_> {
                 }
                 m.push(Value::Float(WEAPON_DEFAULT));
             }
-            // SwitchWeaponSet 0x0065CCC0: handler (DAOLib dev/script_commands)
             SWITCH_WEAPON_SET => {
-                // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1); the
-                // weapons change hands (items.rs).
+                // `ScriptCommand::SWITCHWEAPONSET` (0x0065CCC0): pops the object, then the set; a creature
+                // (`GetCreatureById` 0x005D58C0, called at 0x0065CCFF; anything else nothing, 0x0065CD06) goes to
+                // `CCCreature::ForScript_SwitchWeaponSet` (0x006A8FA0, called at 0x0065CD0F, items.rs): a set below the
+                // count is switched to, -1 the next after the active one, any other number nothing. Nothing is pushed.
                 let o = m.pop_object()?;
                 let set = m.pop_int()?;
-                if let Some(now) = self
-                    .world
-                    .get(o)
-                    .map(|o| o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0))
-                {
-                    // A set below the count (two) is switched to; -1 is the other of the two; any other number changes
-                    // nothing (ForScript_SwitchWeaponSet, 0x0065CCFF).
-                    match set {
-                        0 | 1 => self.switch_weapon_set(o, set),
-                        -1 => self.switch_weapon_set(o, 1 - now),
-                        _ => {}
-                    }
+                if self.is_creature(o) {
+                    crate::items::switch_weapon_set(self, o, set);
                 }
             }
             SET_APPEARANCE_TYPE => {

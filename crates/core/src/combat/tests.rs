@@ -7135,3 +7135,123 @@ mod for_script_is_object_hostile_tests {
         assert!(hostile_to(&w, b, a));
     }
 }
+
+/// A creature with a sword in hand in set 0 and another stored in set 1: (world, creature, first, second).
+fn two_sets() -> (World, u32, u32, u32) {
+    use crate::items::{ItemData, ItemTemplate, SLOT_MAIN};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = |w: &mut World| {
+        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+        let mut data = ItemData::of(&ItemTemplate {
+            base_item: 2,
+            stack: 1,
+            ability: -1,
+            ..ItemTemplate::default()
+        });
+        // No item ability (200000, the shipped items' none).
+        data.ability = 200_000;
+        w.get_mut(id).unwrap().item = Some(data);
+        id
+    };
+    let (first, second) = (sword(&mut w), sword(&mut w));
+    {
+        let mut f = Functions::new(&mut w);
+        assert!(f.equip(c, first, SLOT_MAIN, -1));
+        assert!(f.equip(c, second, SLOT_MAIN, 1));
+    }
+    (w, c, first, second)
+}
+
+/// The active set (`crate::world::WEAPON_SET`, 0 when unset) and what the main hand holds.
+fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
+    let o = w.get(c).unwrap();
+    (
+        o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0),
+        o.equipped.get(&crate::items::SLOT_MAIN).copied(),
+    )
+}
+
+/// `ScriptCommand::SWITCHWEAPONSET` (0x0065CCC0) pops the object (0x0065CCCD) and then the set (0x0065CCEC): the creature
+/// given first and 1 after it switch to set 1. In the other order the object pop fails and the script aborts, and nothing
+/// is switched.
+#[test]
+fn switch_weapon_set_0x0065ccc0_pops_the_object_then_the_set() {
+    let (mut w, c, first, second) = two_sets();
+    assert!(aborts(&mut w, SWITCH_WEAPON_SET, &[I(1), O(c)]));
+    assert_eq!(active_and_hand(&w, c), (0, Some(first)));
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    assert_eq!(active_and_hand(&w, c), (1, Some(second)));
+}
+
+/// A set below the count is switched to (`ForScript_SwitchWeaponSet` 0x006A8FA0, `SwitchToSet` at 0x006A8FE4): the hand
+/// takes the new set's weapon and the old one is stored in its set; 0 switches back.
+#[test]
+fn switch_weapon_set_0x0065ccc0_switches_a_creature_to_the_set_asked() {
+    let (mut w, c, first, second) = two_sets();
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
+    assert_eq!(active_and_hand(&w, c), (1, Some(second)));
+    assert_eq!(
+        w.get(c).unwrap().weapon_sets.get(&(0, crate::items::SLOT_MAIN)),
+        Some(&first)
+    );
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
+    assert_eq!(active_and_hand(&w, c), (0, Some(first)));
+}
+
+/// -1 is the set after the active one, wrapping from the last back to 0 ((active + 1) % GetSetCount, 0x006A8FBB-0x006A8FD4).
+#[test]
+fn switch_weapon_set_0x0065ccc0_minus_one_is_the_next_set_wrapping() {
+    let (mut w, c, first, second) = two_sets();
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+    assert_eq!(active_and_hand(&w, c), (1, Some(second)));
+    call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(-1)]);
+    assert_eq!(active_and_hand(&w, c), (0, Some(first)));
+}
+
+/// A set not below the count, or a negative one other than -1, changes nothing (compared unsigned, the JNC at 0x006A8FDF).
+#[test]
+fn switch_weapon_set_0x0065ccc0_a_set_out_of_range_changes_nothing() {
+    for set in [2, 7, -5, i32::MIN] {
+        let (mut w, c, first, second) = two_sets();
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
+        assert_eq!(active_and_hand(&w, c), (0, Some(first)), "set {set}");
+        assert_eq!(
+            w.get(c).unwrap().weapon_sets.get(&(1, crate::items::SLOT_MAIN)),
+            Some(&second),
+            "set {set}"
+        );
+    }
+}
+
+/// An object `GetCreatureById` (0x005D58C0 at 0x0065CCFF) does not find is skipped (the JZ at 0x0065CD06): a placeable is
+/// given no weapon set, and no object goes on with nothing changed.
+#[test]
+fn switch_weapon_set_0x0065ccc0_skips_an_object_not_a_creature() {
+    let (mut w, c, first, _) = two_sets();
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
+    for set in [1, -1] {
+        call(&mut w, c, SWITCH_WEAPON_SET, &[O(p), I(set)]);
+        assert!(
+            !w.get(p).unwrap().state.contains_key(crate::world::WEAPON_SET),
+            "set {set}"
+        );
+    }
+    assert!(!aborts(&mut w, SWITCH_WEAPON_SET, &[O(OBJECT_INVALID), I(1)]));
+    assert_eq!(active_and_hand(&w, c), (0, Some(first)));
+}
+
+/// The handler answers 0 with nothing pushed (0x0065CD14), switched or not, for a creature, another object or none.
+#[test]
+fn switch_weapon_set_0x0065ccc0_pushes_nothing() {
+    let (mut w, c, ..) = two_sets();
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
+    for (o, set) in [(c, 1), (c, 5), (p, 0), (OBJECT_INVALID, 0)] {
+        assert!(
+            call(&mut w, c, SWITCH_WEAPON_SET, &[O(o), I(set)]).is_empty(),
+            "{o} {set}"
+        );
+    }
+}
