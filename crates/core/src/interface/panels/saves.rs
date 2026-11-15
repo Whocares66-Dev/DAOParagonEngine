@@ -139,11 +139,18 @@ pub const MANUAL_SLOT_END: u32 = 0x1F5;
 /// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves` 0x006D0A50
 /// for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage` 0x006D1C60):
 /// `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9), short of
-/// [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F).
+/// [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F), which the
+/// handler takes as a slot (`CMP EBP, 0x1F4; JA` at 0x006D1D02 is unsigned). A folder's n is what follows the prefix as
+/// `wcstol` base 0 reads it (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8, and a name
+/// with no number 0, which is in the set from the start (0x006D0B13).
+///
+/// Left: the exe counts a folder only where the first `*.das` in it is a file that is not empty (0x006D0D1B, 0x006D0D25).
+/// Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's `write_slot` writes only
+/// to a folder that is not there, so a slot whose folder is empty must stay taken.
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
     let taken: std::collections::HashSet<u32> = names
         .into_iter()
-        .filter_map(|name| name.strip_prefix(slot_prefix(0))?.parse::<u32>().ok())
+        .filter_map(|name| u32::try_from(crate::vm::strings::wcstol(name.strip_prefix(slot_prefix(0))?)).ok())
         .collect();
     let free = (1..MANUAL_SLOT_END).find(|n| !taken.contains(n)).unwrap_or(0);
     format!("{}{free}", slot_prefix(0))
@@ -205,11 +212,14 @@ pub const FOLDER_KINDS: [(&str, i32); 4] = [
     (slot_prefix(3), 13),
 ];
 
-/// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder.
+/// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder. The number is what follows the
+/// prefix as `wcstol` base 0 reads it (`SaveLoadProxy::GatherSaves` 0x006D0A50: the substring at 0x006D0D3F through
+/// `ForScript_StringToInt` at 0x006D0D53, handed to `AddSaveFileInfo` at 0x006D0F2C), so every folder of a kind's
+/// prefix is listed: `Slot_3 - Copy` as 3, one with no number as 0.
 pub fn original_folder(name: &str) -> Option<(i32, i32)> {
     FOLDER_KINDS
         .into_iter()
-        .find_map(|(prefix, kind)| Some((kind, name.strip_prefix(prefix)?.parse::<i32>().ok()?)))
+        .find_map(|(prefix, kind)| Some((kind, crate::vm::strings::wcstol(name.strip_prefix(prefix)?))))
 }
 
 /// What `SaveLoadProxy::SetMode` (0x006D1A50) does after storing the mode: modes 1 and 2 choose the hero and list the saves
@@ -481,6 +491,19 @@ mod tests {
         assert_eq!(next_slot(all), "Slot_0");
     }
 
+    /// 0x006D0A50: a folder's number is what follows the prefix as `wcstol` base 0 reads it (the substring at 0x006D0D3F,
+    /// `ForScript_StringToInt` at 0x006D0D53): text after the digits is ignored, a leading 0 is octal and 0x hex, no
+    /// number is the 0 already in the set, and a negative one is no slot the search asks for.
+    #[test]
+    fn gather_saves_0x006d0a50_reads_a_folders_number_as_wcstol_does() {
+        assert_eq!(next_slot(slots(&["Slot_1 - Copy", "Slot_2_old"])), "Slot_3");
+        assert_eq!(next_slot(slots(&["Slot_1", "Slot_2", "Slot_010"])), "Slot_3");
+        let to_7_and_octal_10 = (1..8).map(|n| format!("Slot_{n}")).chain(["Slot_010".to_owned()]);
+        assert_eq!(next_slot(to_7_and_octal_10), "Slot_9");
+        assert_eq!(next_slot(slots(&["Slot_0x1", "Slot_0x2"])), "Slot_3");
+        assert_eq!(next_slot(slots(&["Slot_-1", "Slot_copy"])), "Slot_1");
+    }
+
     /// 0x006D0A50 for the quicksave and post-campaign kinds (limit 2, 0x006D0AC7): the one slot is 1, whose folder the
     /// names give.
     #[test]
@@ -617,12 +640,29 @@ mod tests {
         assert_eq!(saves.map(|e| e.slot), [3, 1, 2, 4]);
     }
 
+    /// `SaveLoadProxy::GatherSaves` 0x006D0A50: a folder of a kind's prefix is listed under that kind with the number
+    /// `wcstol` base 0 reads after the prefix (0x006D0D53, to `AddSaveFileInfo` at 0x006D0F2C); another name is not.
     #[test]
-    fn the_originals_folders_are_told_by_their_prefix() {
+    fn gather_saves_0x006d0a50_lists_a_kinds_folders_by_prefix_and_number() {
         assert_eq!(original_folder("Slot_4"), Some((10, 4)));
+        assert_eq!(original_folder("AutoSave_2"), Some((11, 2)));
         assert_eq!(original_folder("QuickSave_1"), Some((12, 1)));
-        assert_eq!(original_folder("Slot_x"), None);
+        assert_eq!(original_folder("PostCampaign_1"), Some((13, 1)));
+        assert_eq!(original_folder("Slot_3 - Copy"), Some((10, 3)));
+        assert_eq!(original_folder("Slot_x"), Some((10, 0)));
         assert_eq!(original_folder("Other_1"), None);
+    }
+
+    /// 0x006D0A50: the `.das` entry the search found is `AddSaveFileInfo`'s string (ESI pushed at 0x006D0F1F), so a save
+    /// with neither a name nor an area lists by its file's name, after the kind's word and the folder's number.
+    #[test]
+    fn gather_saves_0x006d0a50_gives_the_das_entry_as_the_list_names_last_resort() {
+        let (_, number) = original_folder("AutoSave_2").unwrap();
+        assert_eq!(
+            list_name("Auto-save", number, "", "", "save.das"),
+            "Auto-save (2) - save.das"
+        );
+        assert_eq!(list_name("", 7, "", "", "save.das"), "save.das");
     }
 
     #[test]
