@@ -1771,7 +1771,8 @@ mod tests {
         }
     }
 
-    /// 0x00696B7E: forced, the weight is not read: an override or additive clip with weight is played.
+    /// Forced, the `JNZ` at 0x00696B7E jumps past the `GetWeightById` call (0x00696B89) to the play: an override or additive
+    /// clip with weight is played.
     #[test]
     fn play_overlay_animation_forced_plays_whatever_the_weight() {
         assert!(play_overlay_animation(Sampling::Override, true, true));
