@@ -326,6 +326,9 @@ mod tests {
             (table == crate::tables::TABLE_APPEARANCE && column == "CombatModelTree" && row == 1)
                 .then(|| "combat_humanoid".into())
         }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == crate::combat::attack::TABLE_SYNC_DEATH).then_some(2)
+        }
     }
 
     /// `kind`'s choice against `target` busy with `busy` (a command and whether it is static), playing `playing`.

@@ -1537,9 +1537,8 @@ pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swin
     }
 }
 
-/// syncdeathanimations (table 102) and its rows 1 to 23; the unsynchronized deaths (table 103).
+/// syncdeathanimations (table 102); the unsynchronized deaths (table 103).
 pub const TABLE_SYNC_DEATH: i32 = 102;
-const SYNC_DEATH_ROWS: i32 = 23;
 /// The positional rows of table 102 a script may name (CommandDeathBlow's type 19 to 23).
 const POSITIONAL_FIRST: i32 = 19;
 const POSITIONAL_LAST: i32 = 23;
@@ -1689,11 +1688,10 @@ pub fn deathblow_choice(
 
 /// Table 102's row for a deathblow's five columns ([`pick_random_animation`]; 0 for none), and the key.
 ///
-/// The rows are taken here at each lookup, 1 to [`SYNC_DEATH_ROWS`], a missing cell as 0. The exe takes them once, in `Load`
-/// (0x00A3B240, rows 1 to the table's count), filing a row only where `ReadRowColumns` (0x00A3AEF0) answers true for all
-/// three of its lists, the table's getter answering for every cell (the `AND` at 0x00A3AF5F; the `JZ` at 0x00A3B3B7 skips the
-/// row otherwise). That is `Load`'s reading of the table, which this lookup keeps as it was: a table with a row missing a
-/// cell is filed here as a row of 0 in that column.
+/// The rows are read as `Load` (0x00A3B240) reads them, here at each lookup where the exe reads them once: the row IDs from
+/// 1 up to, not including, the table's row count (the counter from 1, `JL` at 0x00A3B4D4 against the table's slot 5), a row
+/// filed only where `ReadRowColumns` (0x00A3AEF0) answers true for all three of its lists, the table's getter answering for
+/// every cell (the `AND`s at 0x00A3B3A6 and 0x00A3B3B5; the `JZ` at 0x00A3B3B7 skips the row otherwise).
 fn sync_death_match(
     data: &dyn crate::world::game::Data,
     partsbased: i32,
@@ -1703,18 +1701,23 @@ fn sync_death_match(
     wield: i32,
     rand: &mut dyn FnMut() -> u32,
 ) -> (i32, String) {
-    // A column's int is kept as the key's unsigned bits (`ReadRowColumns` 0x00A3AEF0).
-    let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0) as u32;
-    let rows: Vec<(i32, SyncDeathKey)> = (1..=SYNC_DEATH_ROWS)
-        .map(|r| {
+    let count = data.m2da_rows(TABLE_SYNC_DEATH, "").unwrap_or(0);
+    let rows: Vec<(i32, SyncDeathKey)> = (1..count)
+        .filter_map(|r| {
+            let [piercing, position, look, wield, partsbased] = crate::swing::CombatAnimTable::read_table_row_columns(
+                data,
+                TABLE_SYNC_DEATH,
+                r,
+                ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"],
+            )?;
             let key = SyncDeathKey {
-                piercing: int("PiercingType", r),
-                position: int("Position", r),
-                look: int("Appearance", r),
-                wield: int("WeaponWield", r),
-                partsbased: int("Partsbased", r),
+                piercing,
+                position,
+                look,
+                wield,
+                partsbased,
             };
-            (r, key)
+            Some((r, key))
         })
         .collect();
     let wanted = SyncDeathKey {
@@ -4473,15 +4476,15 @@ mod tests {
         assert_eq!(placement(OTHER, ATTACKER_ROW), 1);
     }
 
-    /// Table 102 whose listed rows hold a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0, and no
-    /// other row: the key a deathblow with no target looks up when the host gives the attacker's PiercingType and
-    /// WeaponWield as (1, 1).
+    /// Table 102 of 24 rows whose listed rows hold a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column
+    /// 0, and no other row reading: the key a deathblow with no target looks up when the host gives the attacker's
+    /// PiercingType and WeaponWield as (1, 1).
     struct SyncRows(Vec<i32>);
 
     impl crate::world::game::Data for SyncRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            (table == TABLE_SYNC_DEATH && self.0.contains(&row) && matches!(column, "PiercingType" | "WeaponWield"))
-                .then_some(1)
+            (table == TABLE_SYNC_DEATH && self.0.contains(&row))
+                .then_some(i32::from(matches!(column, "PiercingType" | "WeaponWield")))
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
@@ -4489,6 +4492,108 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE_SYNC_DEATH).then_some(24)
+        }
+    }
+
+    /// Table 102 as plain cells: its row count, and each row's ID with its PiercingType, Position, Appearance, WeaponWield
+    /// and Partsbased, `None` a cell the getter does not answer.
+    struct Table102 {
+        count: i32,
+        rows: Vec<(i32, [Option<i32>; 5])>,
+    }
+
+    impl crate::world::game::Data for Table102 {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == TABLE_SYNC_DEATH).then_some(())?;
+            let column = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"]
+                .iter()
+                .position(|c| *c == column)?;
+            self.rows.iter().find(|(id, _)| *id == row)?.1[column]
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE_SYNC_DEATH).then_some(self.count)
+        }
+    }
+
+    /// A row of table 102 of a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0.
+    fn blade_row(id: i32) -> (i32, [Option<i32>; 5]) {
+        (id, [Some(1), Some(0), Some(0), Some(1), Some(0)])
+    }
+
+    /// The row a deathblow with no target, a blade in one weapon, picks from `table` with each rand() answering `roll`, and
+    /// how many were drawn.
+    fn picked_from(table: &Table102, roll: u32) -> (i32, u32) {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(table);
+        let mut drawn = 0;
+        let choice = deathblow_choice(&f, a, OBJECT_INVALID, 0, false, Some((1, 1)), None, None, &mut || {
+            drawn += 1;
+            roll
+        });
+        (choice.row, drawn)
+    }
+
+    /// `Load` (0x00A3B240) reads the row IDs from 1 up to, not including, the table's row count (the counter from 1, `JLE` at
+    /// 0x00A3B321, `JL` at 0x00A3B4D4): row 0 and a row at the count are never filed, and a table of one row files nothing.
+    #[test]
+    fn load_0x00a3b240_reads_the_row_ids_from_1_below_the_tables_count() {
+        let rows = vec![blade_row(0), blade_row(1), blade_row(2), blade_row(3)];
+        let table = Table102 { count: 3, rows };
+        assert_eq!(picked_from(&table, 0), (1, 1));
+        assert_eq!(picked_from(&table, 1), (2, 1));
+        // Two rows filed: rand() % 2.
+        assert_eq!(picked_from(&table, 2), (1, 1));
+        let one = Table102 {
+            count: 1,
+            rows: table.rows.clone(),
+        };
+        assert_eq!(picked_from(&one, 0), (0, 0));
+        let none = Table102 {
+            count: 0,
+            rows: table.rows,
+        };
+        assert_eq!(picked_from(&none, 0), (0, 0));
+    }
+
+    /// `Load` (0x00A3B240) files a row only where `ReadRowColumns` reads every column of all three lists (`AND BL, AL` at
+    /// 0x00A3B3A6 and 0x00A3B3B5, `JZ` at 0x00A3B3B7): a row missing any one of the five cells is never picked, not filed
+    /// as 0 in that column.
+    #[test]
+    fn load_0x00a3b240_skips_a_row_missing_any_cell() {
+        let mut rows = vec![blade_row(1)];
+        for missing in 0..5 {
+            let (id, mut cells) = blade_row(2 + missing as i32);
+            cells[missing] = None;
+            rows.push((id, cells));
+        }
+        rows.push(blade_row(7));
+        let table = Table102 { count: 8, rows };
+        assert_eq!(picked_from(&table, 0), (1, 1));
+        assert_eq!(picked_from(&table, 1), (7, 1));
+        assert_eq!(picked_from(&table, 2), (1, 1));
+        assert_eq!(picked_from(&table, 3), (7, 1));
+    }
+
+    /// `Load` (0x00A3B240) files the row's ID (the counter pushed at 0x00A3B493): rows 4 and 9 of a table whose other rows do
+    /// not read are answered as 4 and 9, not as their places among the rows filed.
+    #[test]
+    fn load_0x00a3b240_files_the_row_ids() {
+        let table = Table102 {
+            count: 10,
+            rows: vec![blade_row(4), blade_row(9)],
+        };
+        assert_eq!(picked_from(&table, 0), (4, 1));
+        assert_eq!(picked_from(&table, 1), (9, 1));
     }
 
     /// The row a deathblow with no target picks from `rows` (`PickRandomAnimation` 0x00A3A510 asking `PickRandomRow`
@@ -4628,21 +4733,20 @@ mod tests {
         assert_eq!(animation_of(&rows, sync_key(2, 0, 0, 1, 1), 1), (0, 0, 0));
     }
 
-    /// Table 102 of three rows, every other row and column reading nothing: row 2 blunt (PiercingType 0) in one weapon
-    /// (WeaponWield 1), row 4 a blade (1) in one weapon, row 6 a blade in WeaponWield 2.
+    /// Table 102 of eight rows, three of them reading, every other row reading nothing: row 2 blunt (PiercingType 0) in one
+    /// weapon (WeaponWield 1), row 4 a blade (1) in one weapon, row 6 a blade in WeaponWield 2, their other columns 0.
     struct WeaponRows;
 
     impl crate::world::game::Data for WeaponRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != TABLE_SYNC_DEATH {
+            if table != TABLE_SYNC_DEATH || !matches!(row, 2 | 4 | 6) {
                 return None;
             }
             match (row, column) {
-                (2, "PiercingType") => Some(0),
                 (4 | 6, "PiercingType") => Some(1),
                 (2 | 4, "WeaponWield") => Some(1),
                 (6, "WeaponWield") => Some(2),
-                _ => None,
+                _ => Some(0),
             }
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
@@ -4650,6 +4754,9 @@ mod tests {
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE_SYNC_DEATH).then_some(8)
         }
     }
 

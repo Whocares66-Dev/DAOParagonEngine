@@ -125,7 +125,18 @@ impl CombatAnimTable {
         row: i32,
         columns: [&str; N],
     ) -> Option<[u32; N]> {
-        let values = columns.map(|name| data.m2da_int(SWING_TABLE, name, row, ""));
+        Self::read_table_row_columns(data, SWING_TABLE, row, columns)
+    }
+
+    /// [`Self::read_row_columns`] of any `table` `Load` (0x00A3B240) is handed: the swings' (104) or the deathblows' (102,
+    /// `CSCommandHandler::Initialize` 0x00747480).
+    pub fn read_table_row_columns<const N: usize>(
+        data: &dyn crate::world::game::Data,
+        table: i32,
+        row: i32,
+        columns: [&str; N],
+    ) -> Option<[u32; N]> {
+        let values = columns.map(|name| data.m2da_int(table, name, row, ""));
         values
             .iter()
             .all(Option::is_some)
