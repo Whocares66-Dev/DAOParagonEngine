@@ -3962,6 +3962,96 @@ mod script_command_tests {
         assert!(!locals.strings.contains_key("UNDECLARED"));
     }
 
+    /// Runs `SetLocalObject(object, name, value)` by `caller` under a host whose locals are declared first, then
+    /// `GetLocalObject(object, name)`: what the read answers.
+    fn set_then_get_local_object(world: &mut World, object: u32, name: &str, value: u32) -> Vec<Value> {
+        let ops = vec![
+            Op::Const(Value::Object(value)),
+            Op::Const(text(name)),
+            Op::Const(Value::Object(object)),
+            Op::Action {
+                command: SET_LOCAL_OBJECT,
+                args: 3,
+            },
+            Op::Const(text(name)),
+            Op::Const(Value::Object(object)),
+            Op::Action {
+                command: GET_LOCAL_OBJECT,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = object;
+        let mut functions = Functions::new(world);
+        functions.data = Some(&Declared);
+        machine.run(&script, &mut functions).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// `ForScript_SetLocalObject` (0x00703E70) looks the name up in the object table alone (type 4, `PUSH 0x4` at
+    /// 0x00703E79): an int of the same name does not let it store, and is left as it was.
+    #[test]
+    fn set_local_object_0x00703e70_looks_in_the_object_table_alone() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().locals.ints.declare("SAME".into(), 5);
+        let read = set_then_get_local_object(&mut world, hero, "SAME", hero);
+        assert_eq!(read, [Value::Object(OBJECT_INVALID)]);
+        let locals = &world.get(hero).unwrap().locals;
+        assert!(!locals.objects.contains_key("SAME"));
+        assert_eq!(locals.ints.get("SAME"), Some(&5));
+        assert!(!locals.ints.is_changed("SAME"));
+    }
+
+    /// SETLOCALOBJECT (0x00656A50) asks for no creation: an undeclared name makes FindOrCreateVariable (0x00703BF0) answer
+    /// null, and the `JZ` at 0x00703E83 writes nothing; GetLocalObject still answers OBJECT_INVALID.
+    #[test]
+    fn set_local_object_0x00703e70_makes_no_undeclared_name() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let read = set_then_get_local_object(&mut world, hero, "UNDECLARED", hero);
+        assert_eq!(read, [Value::Object(OBJECT_INVALID)]);
+        assert!(!world.get(hero).unwrap().locals.objects.contains_key("UNDECLARED"));
+    }
+
+    /// A declared object variable takes the id as given (`MOV [EAX+0xC], ECX` at 0x00703E8E), live object or not.
+    #[test]
+    fn set_local_object_0x00703e70_stores_the_id_as_given() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .objects
+            .declare("TARGET".into(), OBJECT_INVALID);
+        let read = set_then_get_local_object(&mut world, hero, "TARGET", hero);
+        assert_eq!(read, [Value::Object(hero)]);
+        let gone = 0x7777;
+        assert!(world.get(gone).is_none());
+        let read = set_then_get_local_object(&mut world, hero, "TARGET", gone);
+        assert_eq!(read, [Value::Object(gone)]);
+    }
+
+    /// SETLOCALOBJECT passes the flag 1, so the variable's changed byte is set (0x00703E93) and a save writes it; the
+    /// template's declaration (flag 0, `Vars::declare`) leaves it clear.
+    #[test]
+    fn set_local_object_0x00703e70_sets_the_changed_byte_a_declaration_does_not() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .objects
+            .declare("TARGET".into(), OBJECT_INVALID);
+        assert!(!world.get(hero).unwrap().locals.objects.is_changed("TARGET"));
+        set_then_get_local_object(&mut world, hero, "TARGET", hero);
+        assert!(world.get(hero).unwrap().locals.objects.is_changed("TARGET"));
+    }
+
     /// A script command run by `caller`: what it leaves on the stack.
     fn run_command(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
         let mut ops = ops;
