@@ -1176,6 +1176,97 @@ mod tests {
         assert_eq!(asked_trees(&mut world, c), [(0, "bear_tree".to_owned())]);
     }
 
+    /// 0x0071DBB6 to 0x0071DBCA: off takes a listed mode out (VectorRemoveValue 0x004E9640), the others kept in their order; a
+    /// mode not listed leaves the list as it is.
+    #[test]
+    fn set_modal_ability_gui_0x0071da90_off_takes_out_only_a_listed_mode() {
+        let (mut world, _, c) = scene(&[SPIDER, OTHER, PLAIN]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, OTHER, false, false);
+        assert_eq!(f.world.get(c).unwrap().creature.modal, [SPIDER, PLAIN]);
+        f.set_modal_ability(c, BEAR, false, false);
+        assert_eq!(world.get(c).unwrap().creature.modal, [SPIDER, PLAIN]);
+    }
+
+    /// The jumps at 0x0071DBBD and 0x0071DC2C go past the tree to SetAbilityGuiAttribute with EBP still 0x80000000: a call that
+    /// changes nothing queues no tree and tells the interface INT_MIN.
+    #[test]
+    fn set_modal_ability_gui_0x0071da90_an_unchanged_call_queues_nothing_and_tells_int_min() {
+        let (mut world, _, c) = scene(&[BEAR]);
+        world.interface.quickbars.insert(c, Default::default());
+        world.get_mut(c).unwrap().abilities.add_ability(BEAR);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, BEAR, true, false);
+        assert!(f.world.get(c).unwrap().commands.is_empty());
+        assert_eq!(
+            f.world.get(c).unwrap().creature.ability_gui,
+            [AbilityGuiAttribute {
+                ability: BEAR,
+                value: i32::MIN
+            }]
+        );
+        f.set_modal_ability(c, BEAR, false, false);
+        f.set_modal_ability(c, BEAR, false, true);
+        let o = world.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1, "the one change's 0x89 alone");
+        assert_eq!(o.creature.ability_status(BEAR), i32::MIN);
+    }
+
+    /// 0x0071DC6C to 0x0071DC89: on queues a static PlayAnimation of row 0x88 at the front of the queue (QueuePlayAnimation
+    /// 0x0073D150, front 1), ahead of a command already queued; its kind is 1 for a script's call.
+    #[test]
+    fn set_modal_ability_gui_0x0071da90_on_queues_0x88_at_the_front() {
+        let (mut world, _, c) = scene(&[]);
+        world.add_command(c, waiting());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(c, BEAR, true, false);
+        let o = world.get(c).unwrap();
+        assert_eq!(o.commands.len(), 2);
+        let command = &o.commands[0];
+        assert_eq!(command.kind, crate::commands::PLAY_ANIMATION);
+        assert!(command.is_static);
+        assert_eq!(command.ints[0], ANIM_MODAL_ENTER);
+        assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::APPLY_FIRST);
+        assert_eq!(command.strings, ["bear_tree"]);
+        assert_eq!(o.commands[1].kind, crate::commands::WAIT);
+    }
+
+    /// 0x0071DBFB to 0x0071DC16: off queues a static PlayAnimation of row 0x89 at the front, its kind 2 whatever quiet is.
+    #[test]
+    fn set_modal_ability_gui_0x0071da90_off_queues_0x89_of_kind_2_at_the_front_quiet_or_not() {
+        for quiet in [false, true] {
+            let (mut world, _, c) = scene(&[BEAR]);
+            world.add_command(c, waiting());
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Rows);
+            f.set_modal_ability(c, BEAR, false, quiet);
+            let o = world.get(c).unwrap();
+            assert_eq!(o.commands.len(), 2, "{quiet}");
+            let command = &o.commands[0];
+            assert_eq!(command.kind, crate::commands::PLAY_ANIMATION, "{quiet}");
+            assert!(command.is_static, "{quiet}");
+            assert_eq!(command.ints[0], ANIM_MODAL_EXIT, "{quiet}");
+            assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::REMOVE, "{quiet}");
+            assert_eq!(command.strings, ["bear_tree"], "{quiet}");
+        }
+    }
+
+    /// 0x0071DAC8: stats with no creature jump to the end: nothing is listed, queued or told.
+    #[test]
+    fn set_modal_ability_gui_0x0071da90_does_nothing_without_a_creature() {
+        let (mut world, _, c) = scene(&[]);
+        let missing = c + 1000;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        f.set_modal_ability(missing, BEAR, true, false);
+        assert!(world.get(missing).is_none());
+        let o = world.get(c).unwrap();
+        assert!(o.creature.modal.is_empty() && o.commands.is_empty() && o.creature.ability_gui.is_empty());
+    }
+
     #[test]
     fn a_modal_toggle_asks_for_its_animation_only_on_a_change_and_the_hands_allow_it_either_way() {
         // 0x0071DA90: the blend tree is queued inside the branch that changed the list, on and off alike, when the ability
