@@ -50,7 +50,8 @@ pub(crate) fn template_base_item(g: &Item) -> Option<i32> {
 }
 
 /// `ReadDisplay` (0x007532E0, paragon-core's `read_display`) over the resref's .uti, the outputs starting empty and 0
-/// as the callers' do; the LocStrings' texts through the talk tables.
+/// as the callers' do; the LocStrings' texts through the talk tables. The exe's allocation of the file (0x0075334E), its
+/// root cursor (0x00753399) and its release (0x0075363D) are the `Item`'s parse and drop here.
 fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::Talks, resref: &str) -> ItemDisplay {
     let resref = resref.to_ascii_lowercase();
     let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
@@ -59,7 +60,10 @@ fn template(install: &daolib_sys::Index, talks: &crate::conversation::dialogue::
         .ok()
         .and_then(|b| Item::parse(&b).ok())
         .map(|g| {
-            let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings));
+            // A LocString the template has is written even where its text comes out empty (`LocString::GetText`
+            // 0x004D1EB0 after 0x0075351B, 0x007535BE): only an absent field is `None`.
+            let strings = talks.strings();
+            let text = |field: ItemLoc| strings.as_ref().and_then(|strings| g.loc_text(field, strings));
             TemplateFields {
                 icon: g.text(ItemText::Icon),
                 base_item: template_base_item(&g),

@@ -468,6 +468,20 @@ mod tests {
         assert_eq!(out.name, "old name");
     }
 
+    /// 0x0075351B, 0x007535BE: the flag is the field's presence, not its text: a present LocString whose text comes
+    /// out empty (`LocString::GetText` 0x004D1EB0) still replaces the caller's.
+    #[test]
+    fn read_display_writes_a_present_text_that_is_empty() {
+        let mut out = callers();
+        let t = TemplateFields {
+            localized_name: Some(String::new()),
+            description: Some(String::new()),
+            ..fields()
+        };
+        read_display(Some(&t), no_default, &mut out);
+        assert_eq!((out.name.as_str(), out.description.as_str()), ("", ""));
+    }
+
     /// 0x007535BE: Description's text, only where present.
     #[test]
     fn read_display_writes_the_description_only_where_present() {
