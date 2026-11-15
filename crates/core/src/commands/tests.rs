@@ -2458,6 +2458,52 @@ fn move_to_location_end_0x00746d60_runs_the_shared_end_whatever_the_status() {
     }
 }
 
+/// `CCObject::GetPreviousCommand` (0x0073C5E0) answers the command +0x2C8 holds, which `SetCurrentCommand` (0x0073CB20)
+/// writes at each command's end: the latest end replaces an earlier one, on a creature as on a placeable, and the script
+/// function (0x0065BE80) hands back that command, its type and arguments.
+#[test]
+fn get_previous_command_0x0073c5e0_answers_the_latest_ended_command() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [c, p] {
+        let first = CommandData {
+            kind: WAIT,
+            ..CommandData::default()
+        };
+        let last = CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![3],
+            ..CommandData::default()
+        };
+        w.command_ended(o, &first, SUCCESSFUL, false);
+        let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(o)]).remove(0);
+        assert_eq!(command(&w, &v).kind, WAIT, "object {o}");
+        w.command_ended(o, &last, SUCCESSFUL, false);
+        let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(o)]).remove(0);
+        let got = command(&w, &v);
+        assert_eq!((got.kind, got.ints.clone()), (MOVE_TO_LOCATION, vec![3]), "object {o}");
+    }
+    let _ = completions(&mut w);
+}
+
+/// `CCObject::GetPreviousCommand` (0x0073C5E0): with no command ended on the object +0x2C8 holds none, so the script
+/// function (0x0065BE80) hands back an empty command (type 0), a command still under way not counting.
+#[test]
+fn get_previous_command_0x0073c5e0_is_empty_before_any_end() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, 0);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    w.start_next(c);
+    assert!(w.get(c).unwrap().current.is_some());
+    let v = call(&mut w, c, GET_PREVIOUS_COMMAND, &[O(c)]).remove(0);
+    assert_eq!(command(&w, &v).kind, 0);
+}
+
 /// `Commands::MoveToLocationEnd` (0x00746D60): a deactivation pending (+0x421, read at 0x00746D87) is carried out after the
 /// shared end by SetActive(false) (slot +0x140 with 0, 0x00746DA9): the mark cleared, the object inactive, and what waits
 /// not static dropped by its ClearAllCommands(1, 1) (0x0073C930), a static command kept.
