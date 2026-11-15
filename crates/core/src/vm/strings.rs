@@ -693,6 +693,70 @@ mod tests {
         assert_eq!(string_left("\u{1F600}a", 2), "\u{1F600}");
     }
 
+    /// InsertString puts the whole of the string inside its destination before the unit at the position, keeping what
+    /// follows (0x004C25E3 inserts from 0 for a count of -1: all of it).
+    #[test]
+    fn insert_string_inside_puts_all_of_it_before_the_position() {
+        assert_eq!(insert_string("ae", "bcd", 1), "abcde");
+        assert_eq!(insert_string("ae", "bcd", 0), "bcdae");
+    }
+
+    /// At a position equal to the destination's length the string goes on the end: the test is JA (0x004C25D7).
+    #[test]
+    fn insert_string_at_the_length_appends() {
+        assert_eq!(insert_string("ab", "cd", 2), "abcd");
+        assert_eq!(insert_string("", "cd", 0), "cd");
+    }
+
+    /// Past the end the destination comes back as it is, with no failure (0x004C25D7 jumps to the return).
+    #[test]
+    fn insert_string_past_the_end_leaves_the_destination() {
+        assert_eq!(insert_string("ab", "cd", 3), "ab");
+        assert_eq!(insert_string("", "cd", 1), "");
+        assert_eq!(insert_string("ab", "cd", i32::MAX), "ab");
+    }
+
+    /// A negative position is compared unsigned (JA at 0x004C25D7), so it is a huge one: the destination stays.
+    #[test]
+    fn insert_string_at_a_negative_position_leaves_the_destination() {
+        assert_eq!(insert_string("ab", "cd", -1), "ab");
+        assert_eq!(insert_string("ab", "cd", i32::MIN), "ab");
+        assert_eq!(insert_string("", "cd", -1), "");
+    }
+
+    /// Positions are UTF-16 units: a character outside the Basic Multilingual Plane takes two of them.
+    #[test]
+    fn insert_string_positions_count_utf16_units() {
+        assert_eq!(insert_string("\u{1F600}a", "b", 2), "\u{1F600}ba");
+        assert_eq!(insert_string("\u{1F600}a", "b", 3), "\u{1F600}ab");
+        assert_eq!(insert_string("\u{1F600}a", "b", 4), "\u{1F600}a");
+    }
+
+    /// An empty string inserts nothing at any position (0x004C139F: a count of 0 skips the splice).
+    #[test]
+    fn insert_string_of_nothing_leaves_the_destination() {
+        assert_eq!(insert_string("ab", "", 0), "ab");
+        assert_eq!(insert_string("ab", "", 1), "ab");
+        assert_eq!(insert_string("ab", "", 2), "ab");
+    }
+
+    /// COMMAND_INSERTSTRING (0x006502B0) takes the destination, then the string, then the position, as a script pushes
+    /// them last to first.
+    #[test]
+    fn insert_string_command_takes_destination_string_and_position_in_order() {
+        let stack = run(vec![
+            Op::Const(Value::Int(1)),
+            s("bc"),
+            s("ad"),
+            Op::Action {
+                command: INSERT_STRING,
+                args: 3,
+            },
+            Op::Retn,
+        ]);
+        assert_eq!(stack, [text("abcd")]);
+    }
+
     /// FindSubString run as a script runs it: the unit index `wstring::find` (0x004C0FB0, its search 0x004C03F0) answers.
     fn find(s_: &str, sub: &str, start: i32) -> i32 {
         match run(vec![
