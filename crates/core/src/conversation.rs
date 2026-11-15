@@ -1668,7 +1668,8 @@ mod tests {
     #[test]
     fn switches_act_at_their_time() {
         let mut world = World::default();
-        let a = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let a = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         world.get_mut(a).unwrap().active = false;
         let l = L {
             switches: vec![("guard".into(), 2), ("guard".into(), 3)],
@@ -1793,8 +1794,9 @@ mod tests {
     #[test]
     fn a_speaker_is_the_owner_the_leader_or_the_tags_active_object() {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, ""), owner);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
         assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
@@ -1877,12 +1879,13 @@ mod tests {
     /// resolver's last branch finds when the tag is not taken as a party member's. Answers (world, owner, follower, decoys).
     fn starts_with_world(decoys: &[&str]) -> (World, u32, u32, Vec<u32>) {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let follower = world.add(ObjectType::Creature, "follower", "f", 0, Vec3::new(50.0, 0.0, 0.0));
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let follower = world.add(ObjectType::Creature, "follower", "f", area, Vec3::new(50.0, 0.0, 0.0));
         crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
         let ids = decoys
             .iter()
-            .map(|tag| world.add(ObjectType::Creature, tag, "d", 0, Vec3::new(1.0, 0.0, 0.0)))
+            .map(|tag| world.add(ObjectType::Creature, tag, "d", area, Vec3::new(1.0, 0.0, 0.0)))
             .collect();
         (world, owner, follower, ids)
     }
@@ -1961,8 +1964,9 @@ mod tests {
     #[test]
     fn a_switch_acts_on_creatures_only() {
         let mut world = World::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let chest = world.add(ObjectType::Placeable, "chest", "c", 0, Vec3::new(1.0, 0.0, 0.0));
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "chest", "c", area, Vec3::new(1.0, 0.0, 0.0));
         let l = L {
             switches: vec![("chest".into(), 3)],
             ..L::default()
@@ -1991,8 +1995,9 @@ mod tests {
             !plot_holds(&mut world, &mut scripts, 0, &l),
             "the plot's answer decides"
         );
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         let mut r = reply(&[2]);
         r.switches = vec![("guard".into(), 3), ("guard".into(), 4)];
         let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
@@ -2019,8 +2024,9 @@ mod tests {
     fn a_blank_opening_with_worded_replies_is_refused() {
         let mut world = World::default();
         let mut scripts = Recorder::default();
-        let owner = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let guard = world.add(ObjectType::Creature, "guard", "g", 0, Vec3::ZERO);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         let empty = |t: u32| t == 0;
         let worded = vec![Some(npc(&[1])), Some(reply(&[]))];
         let refused = probe_start(
