@@ -5145,6 +5145,126 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     assert_eq!(q.event.ints, [10500, 3, 0, 0]);
 }
 
+fn can_die_permanently(w: &mut World, caller: u32, o: u32) -> Vec<Value> {
+    call(w, caller, GET_CAN_DIE_PERMANENTLY, &[O(o)])
+}
+
+/// GetCanDiePermanently (0x006645A0) pops one object (0x006645B7) and leaves exactly one integer (0x00664620).
+#[test]
+fn get_can_die_permanently_pops_one_object_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+}
+
+/// A creature outside the pool with NoPermDeath (+0xBD8) 0, or none given, answers 1.
+#[test]
+fn get_can_die_permanently_a_creature_outside_the_pool_without_no_perm_death_can() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+    w.get_mut(c).unwrap().state.insert("no_perm_death", 0);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+}
+
+/// NoPermDeath set answers 0 whether in the pool or not (JNZ at 0x006645EE, the pool not asked); any nonzero value.
+#[test]
+fn get_can_die_permanently_no_perm_death_answers_zero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for flag in [1, 2, -1] {
+        w.get_mut(c).unwrap().state.insert("no_perm_death", flag);
+        assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "flag {flag}");
+    }
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::AVAILABLE);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
+}
+
+/// A pool member answers 0 though its NoPermDeath is 0 (`CCParty::IsInPartyPool` 0x006316F0 nonzero).
+#[test]
+fn get_can_die_permanently_a_pool_member_cannot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().state.insert("no_perm_death", 0);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::ACTIVE);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
+}
+
+/// The hero is in the pool (+0x244, `party::in_pool`) with no follower state given: it answers 0.
+#[test]
+fn get_can_die_permanently_the_hero_cannot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let hero = w.hero();
+    assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
+    assert!(!w.get(hero).unwrap().state.contains_key("no_perm_death"));
+    assert_eq!(can_die_permanently(&mut w, c, hero), [I(0)]);
+}
+
+/// Every pool state answers 0; a follower taken out of the pool (state 0) answers 1 again.
+#[test]
+fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
+    use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for state in [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE] {
+        w.get_mut(c).unwrap().state.insert("follower_state", state);
+        assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "state {state}");
+    }
+    w.get_mut(c).unwrap().state.insert("follower_state", 0);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+}
+
+/// Anything GetCreatureById (0x005D58C0) does not find answers 0 (JZ at 0x006645DC): a placeable, an id of nothing,
+/// OBJECT_INVALID; a placeable's NoPermDeath 0 alike.
+#[test]
+fn get_can_die_permanently_anything_not_a_creature_cannot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    w.get_mut(p).unwrap().state.insert("no_perm_death", 0);
+    for o in [p, 9999, OBJECT_INVALID] {
+        assert_eq!(can_die_permanently(&mut w, c, o), [I(0)], "object {o}");
+    }
+}
+
+/// Death is not read: a dead creature outside the pool with NoPermDeath 0 answers 1, as it does alive.
+#[test]
+fn get_can_die_permanently_does_not_ask_whether_the_creature_is_dead() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.set_dead_for_test(c, true);
+    assert!(w.creature_dead(c));
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+    w.set_dead_for_test(c, false);
+    assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
+}
+
+/// The call changes nothing: the follower state, the flag and the pool are as they were.
+#[test]
+fn get_can_die_permanently_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = creature(&mut w);
+    w.get_mut(a)
+        .unwrap()
+        .state
+        .insert("follower_state", crate::party::AVAILABLE);
+    w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
+    let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
+    let before = (states(&w), crate::party::pool(&w));
+    for o in [c, a, w.hero()] {
+        can_die_permanently(&mut w, c, o);
+    }
+    assert_eq!((states(&w), crate::party::pool(&w)), before);
+}
+
 /// A save's tactics put back: refused for a creature with no tactics object (outside the pool), else the scripts read
 /// them as saved (rows from 1, the objects and the item, the party AI switch, the preset id).
 #[test]

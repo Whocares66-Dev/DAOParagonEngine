@@ -28,8 +28,8 @@ use crate::world::{HolderEffects, ObjectType, World};
 pub(crate) const ACTIVE: i32 = 1;
 pub(crate) const AVAILABLE: i32 = 2;
 /// `FOLLOWER_STATE_UNAVAILABLE` and `_SUSPENDED`: out of the party, still in its pool.
-const UNAVAILABLE: i32 = 3;
-const SUSPENDED: i32 = 5;
+pub(crate) const UNAVAILABLE: i32 = 3;
+pub(crate) const SUSPENDED: i32 = 5;
 pub(crate) const LOCKED_ACTIVE: i32 = 7;
 
 /// Approval's range in the game's interface, -100 to 100.

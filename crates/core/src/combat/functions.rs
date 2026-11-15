@@ -779,10 +779,11 @@ impl Functions<'_> {
             GET_CAN_DIE_PERMANENTLY => {
                 // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
                 // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
-                // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted.
+                // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted. The pool is
+                // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
                 let o = m.pop_object()?;
                 let can = self.is_creature(o)
-                    && !crate::party::pool(self.world).contains(&o)
+                    && !crate::party::in_pool(self.world, o)
                     && self
                         .world
                         .get(o)
