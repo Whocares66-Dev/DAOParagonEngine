@@ -456,11 +456,11 @@ impl<F: EffectFiles> FrameEffects<F> {
     /// past the queue (0x004579AC), which the count read at 0x00457989 and 0x00457A12 rules out, and the null queue of a
     /// failed allocation (0x0045795D).
     pub fn load_requirements(&mut self, program: &Program) {
-        for name in program.requires.iter().rev().cloned() {
-            if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(&name)) {
+        for name in program.requires.iter().rev() {
+            if self.first.iter().any(|i| i.program.id.eq_ignore_ascii_case(name)) {
                 continue;
             }
-            if let Some(required) = self.program(&name) {
+            if let Some(required) = self.program(name) {
                 self.load_requirements(&required.clone());
                 self.first.push(Instance::new(required, Owner::Game));
                 sort_by_layer(&mut self.first, |i| i.program.layer);

@@ -24,7 +24,12 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00454D70,Renderer::IPartitionUmbraCommander::MarkNodeInPartition,changed,False,,b7-1115-153513-7880,0.66,1.8
 0x00455850,Stub::NoOp_4,changed,True,True,b4-1112-194333-21452,1.06,2.2
 0x00455D50,Renderer::CacheFrameParameters,changed,True,True,b4-1113-041541-28440,1.71,7.0
+0x00456C10,Renderer::FrameBufferEffects::Draw,changed,True,,b4-1115-152150-7880,2.26,1.7
+0x00456E70,Renderer::FrameBufferEffects::TriggerEvent,changed,False,,b4-1115-152150-7880,1.82,1.2
 0x00456EE0,Renderer::FrameBufferEffects::BlendValuesFrom,changed,True,False,b5-1113-031724-28440,2.45,6.8
+0x00457400,Renderer::FrameBufferEffects::Add,changed,False,,b4-1115-152150-7880,1.65,1.4
+0x004578D0,Renderer::ProcessFBEffectRequests,changed,True,,b4-1115-152150-7880,2.45,5.6
+0x00457AA0,Renderer::QueueFBEffectRequest,changed,False,,b4-1115-152150-7880,0.74,1.6
 0x00457DF0,Renderer::LoadFBEffectFromGFF,cannot,False,False,b5-1113-031724-28440,2.35,4.5
 0x004582B0,Renderer::FrameBufferEffects::LoadFile,changed,True,False,b5-1113-031724-28440,2.44,6.2
 0x00458990,Renderer::FrameBufferEffects::SetAreaColorCurve,changed,True,False,b5-1113-031724-28440,2.06,7.3
@@ -2255,6 +2260,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0072EDC0,GUI::GUIWorldMap::PollTravelDone,changed,False,True,b2-1112-214109-10424,3.2,7.2
 0x0072EF40,GUI::GUIWorldMap::Close,changed,False,True,b1-1113-002858-46964,1.21,4.1
 0x0072F040,GUI::GUIMap::StampBrush,changed,True,False,b3-1112-203227-10424,8.31,14.5
+0x0072F110,GUI::GUIMap::BeginMaskRender,changed,False,,b5-1115-153711-7880,0.6,1.5
 0x0072F5D0,GUI::GUIMap::CreateMaskResources,changed,True,True,b3-1112-203227-10424,4.53,5.3
 0x0072FD10,GUI::GUISkills::GUISkills,changed,True,True,b5-1113-110832-18144,1.57,6.9
 0x00730080,GUI::GUISpellsTalents::GUISpellsTalents,changed,False,True,b5-1113-110832-18144,0.72,3.0
@@ -2961,6 +2967,9 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C4D20,IsObjectOnScreen,changed,True,False,b1-1112-204903-10424,17.43,20.3
 0x007C52C0,TargetIterator::StepSortedTarget,same,False,,by-hand-1114,0.0,0.0
 0x007C57E0,MapPathSearch::PopLowestCost,changed,False,True,b2-1112-214109-10424,1.5,3.5
+0x007C9580,MapExploredGrid::Init,changed,False,,b5-1115-153711-7880,0.56,1.6
+0x007C9620,MapExploredGrid::SetBits,changed,False,,b5-1115-153711-7880,0.3,0.7
+0x007C9640,MapExploredGrid::OrBits,changed,False,,b5-1115-153711-7880,0.2,0.5
 0x007C9690,MapExploredGrid::IsCellInGrid,changed,False,True,b3-1112-203227-10424,3.19,2.9
 0x007C96C0,MapExploredGrid::CellToBit,changed,False,True,b3-1112-203227-10424,3.03,2.6
 0x007C9700,ExploredAreaMap::CellToClip,cannot,True,True,b3-1112-203227-10424,2.96,4.2
@@ -2973,6 +2982,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x007C9BF0,ExploredAreaMap::UpdateMapNoteVisible,changed,True,True,b6-1113-115214-18144,1.03,7.3
 0x007C9C60,MinimapRefreshOperation::Execute,changed,False,True,b3-1112-212411-10424,1.46,4.0
 0x007C9D20,ExploredAreaMap::MarkPosition,changed,False,True,b3-1112-212411-10424,1.1,3.3
+0x007C9D70,ExploredAreaMap::RequestMaskRepaint,changed,False,,b5-1115-153711-7880,0.62,1.2
 0x007C9E00,MapExploredGrid::SetAllExplored,changed,False,True,b3-1112-212411-10424,0.64,2.6
 0x007C9E30,ExploredAreaMap::UpdateMapNoteVisibility,changed,True,True,b6-1113-115214-18144,1.76,10.3
 0x007C9F50,Money::UpdateDenominations,changed,True,False,b2-1112-143457-41864,1.79,7.4
