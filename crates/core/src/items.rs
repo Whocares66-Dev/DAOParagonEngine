@@ -2035,6 +2035,31 @@ mod items_tests {
         assert_eq!(r.w.backpack(c).len(), 3);
     }
 
+    /// Each further item is a copy of the first (`CopyFrom` 0x007589D0 at 0x00759698 and 0x00759706) with its second argument
+    /// 0, so it has none of the script variables the template gave the first; the first keeps them. Alike for items that
+    /// stack and for items that do not.
+    #[test]
+    fn create_items_from_template_0x007595a0_copies_have_none_of_the_templates_variables() {
+        let (mut r, _) = quiver_rig();
+        for resref in ["blade", "quiver"] {
+            r.rows
+                .templates
+                .get_mut(resref)
+                .unwrap()
+                .locals
+                .ints
+                .insert("x".into(), 1);
+        }
+        for (resref, count) in [("blade", 3), ("quiver", 150)] {
+            let items = r.with(|f| f.items_from_template(resref, count));
+            assert!(items.len() > 1, "{resref}");
+            assert_eq!(r.w.get(items[0]).unwrap().locals.ints.get("x"), Some(&1), "{resref}");
+            for &copy in &items[1..] {
+                assert!(r.w.get(copy).unwrap().locals.ints.get("x").is_none(), "{resref}");
+            }
+        }
+    }
+
     /// Each further item is a copy of the first (`CCItem_copy` 0x00756DA0, `CopyFrom` 0x007589D0), which carries the tag the
     /// first was given (0x00757F65): every item made carries the tag, of a stacking and of a non-stacking template.
     #[test]

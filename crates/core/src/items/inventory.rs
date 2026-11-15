@@ -399,9 +399,8 @@ impl Functions<'_> {
     /// nothing, where there is no such template: 0x007595DF). A count of 1 or less (0x00759612) is that one item, its stack
     /// the template's. Else an item that stacks (`IsStackable` 0x00753C60: not made ammunition, its bitm_base StackSize
     /// above 1; 0x00759621) is split into full stacks of that size, the last holding the rest (0x0075963A); one that does
-    /// not is `count` items, each the template's (0x007596C3..0x00759719). The exe copies the first item for each further
-    /// one (`CCItem_copy` and `CopyFrom`); each is made from the template here, which gives the same fields, as nothing
-    /// changes the first but its stack before it is copied.
+    /// not is `count` items (0x007596C3..0x00759719). Each further item is a copy of the first ([`Self::copy_from`]:
+    /// `CCItem_copy` and `CopyFrom` at 0x00759698 and 0x00759706), so it has none of the template's script variables.
     pub(crate) fn items_from_template(&mut self, resref: &str, count: i32) -> Vec<u32> {
         let Some(first) = self.make_item(resref) else {
             return Vec::new();
@@ -425,13 +424,13 @@ impl Functions<'_> {
                     i.stack = most;
                 }
                 left -= most;
-                let Some(next) = self.make_item(resref) else { break };
+                let Some(next) = self.copy_from(first) else { break };
                 items.push(next);
                 item = next;
             }
         } else {
             for _ in 1..count {
-                if let Some(copy) = self.make_item(resref) {
+                if let Some(copy) = self.copy_from(first) {
                     items.push(copy);
                 }
             }
@@ -548,51 +547,69 @@ impl Functions<'_> {
     /// a stack, its only caller 0x00761AAE; DAOLib dev/script_commands/stores.md, "The split"): an item whose infinite
     /// flag (+0x650) is set gives ONE copy of size `n`, not clamped to the base item's StackSize and not chunked, the
     /// original left untouched; otherwise only for 0 < n < the stack a copy is made and the original's stack lowered by
-    /// `n`, else None (the caller takes the whole item). The copy (0x007589D0) keeps the tag, names, droppable and
-    /// stealable, base item, material, value, trade state, script variables (`ScriptVarTable::CopyFrom` 0x00705760: every typed
-    /// variable of the original set on the copy, which the cloned [`Locals`](crate::world::Locals) does), abilities, property lists and the infinite
-    /// flag (the buy clears it), but not the wearer or the made-ammunition flag. The copy is put where the original is,
-    /// silently, for the caller to move on.
+    /// `n`, else None (the caller takes the whole item). The copy is [`Self::copy_from`]'s (0x007589D0, its size then set
+    /// to `n`); it is put where the original is, silently, for the caller to move on.
     pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
-        let o = self.world.get(item)?;
-        let mut data = o.item.clone()?;
-        let keep = data.props.infinite;
-        if !keep && !(0 < n && n < data.stack) {
+        let data = self.item(item)?;
+        let (keep, stack, holder) = (data.props.infinite, data.stack, data.owner);
+        if !keep && !(0 < n && n < stack) {
             return None;
         }
-        let (tag, resref, script, locals, strings, effects) = (
-            o.tag.clone(),
-            o.resref.clone(),
-            o.script.clone(),
-            o.locals.clone(),
-            o.strings.clone(),
-            o.effects.clone(),
-        );
-        let holder = data.owner;
-        data.stack = n;
-        data.owner = OBJECT_INVALID;
-        data.applied.clear();
-        // The copy's rune slots are new and empty, sized by its material (`CopyFrom` 0x007589D0 sets the material,
-        // which sizes them, and copies no rune: 0x00756540); the runes stay with the original.
-        data.runes.clear();
-        let id = self
-            .world
-            .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
-        let c = self.world.get_mut(id)?;
-        c.item = Some(data);
-        c.script = script;
-        c.locals = locals;
-        c.strings = strings;
-        // The effect record's effects are copied (`CopyFrom` 0x007589D0, the item visual effects among them), only those whose
-        // word at +0x48, the invalid mark a script's effect-invalidating command sets (0x007A1920), is 0.
-        c.effects = effects.into_iter().filter(|e| !e.invalid).collect();
-        self.fit_runes(id);
+        let id = self.copy_from(item)?; // 0x007597AE, 0x00759825
+        if let Some(c) = self.item_mut(id) {
+            c.stack = n;
+        }
         if !keep && let Some(i) = self.item_mut(item) {
             i.stack -= n;
         }
         if self.world.get(holder).is_some() {
             self.put_in(holder, id);
         }
+        Some(id)
+    }
+
+    /// A new item made a copy of `source`: `CCItem::CCItem_copy` (0x00756DA0, a new object of its own, its script variables
+    /// empty, its stack and `StackingGroupID` the source's) and then `CCItem::CopyFrom` (0x007589D0) with the source and 0, as
+    /// both its callers give it (`SplitOff` 0x007597A1 and 0x00759818, `CreateItemsFromTemplate` 0x00759685 and
+    /// 0x007596F5), so the script variables are not copied (`CMP [ESP+0x3C], 1` at 0x00758A87 skips
+    /// `ScriptVarTable::CopyFrom`). It takes the source's tag, name, resref, plot flag, event script, effects (only those
+    /// whose word +0x48, the invalid mark a script's effect-invalidating command sets (0x007A1920), is 0: 0x00758B19),
+    /// droppable and stealable, base item, stack, material, the item's other attributes (damaged, newly acquired,
+    /// irremovable, indestructible, infinite, ability, value, base cost, trade state, InvSubgroup) and its property lists.
+    /// It is held by no one and in no location (+0x4A8 -1 at 0x00758B7F, +0x4E8 0 at 0x00758C28), so the material's setter
+    /// (0x00756540 at 0x00758C68) touches no wearer and re-adds it nowhere. Its rune slots are its own, sized by that
+    /// setter for the copy (whose variables are empty), its runes none; each property's kept effect and visual are -1
+    /// (+0x6B8 and +0x6C8 cleared and refilled for the properties' count, 0x00758EB3..0x00758FA3). The value the setter
+    /// counts is overwritten by the source's (+0x5A8 at 0x00758DDC). Nothing of the made-ammunition flag (+0x5D0, the
+    /// constructor's false), the wearer's applied stats or the reservations (+0x6EC, the constructor's empty) is copied.
+    pub(crate) fn copy_from(&mut self, source: u32) -> Option<u32> {
+        let o = self.world.get(source)?;
+        let mut data = o.item.clone()?;
+        let (tag, resref, script, strings, effects) = (
+            o.tag.clone(),
+            o.resref.clone(),
+            o.script.clone(),
+            o.strings.clone(),
+            o.effects.clone(),
+        );
+        data.owner = OBJECT_INVALID;
+        data.made = false;
+        data.applied.clear();
+        data.reservations.clear();
+        data.runes.clear();
+        let properties = data.props.properties.len();
+        data.props.property_effects = vec![-1; properties];
+        data.property_vfx.effects = vec![-1; properties];
+        let id = self
+            .world
+            .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
+        let c = self.world.get_mut(id)?;
+        c.item = Some(data);
+        c.script = script;
+        c.strings = strings;
+        c.effects = effects.into_iter().filter(|e| !e.invalid).collect();
+        // `SetItemMaterialType` (0x00758C68): the copy's rune slots sized for it; its cost is the source's after.
+        self.fit_runes(id);
         Some(id)
     }
 
@@ -2543,6 +2560,200 @@ mod tests {
         w.get_mut(first).unwrap().item.as_mut().unwrap().stack = STACK_SIZE - 1;
         assert!(merge(&mut w, chest, arriving));
         assert_eq!((size(&w, first), size(&w, second)), (STACK_SIZE, 3));
+    }
+
+    /// `CCItem::CopyFrom` (0x007589D0) of `source`, through [`Functions::copy_from`], with bitm_base given.
+    fn copied_from(w: &mut World, source: u32) -> u32 {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        f.copy_from(source).unwrap()
+    }
+
+    fn record(w: &World, i: u32) -> &ItemData {
+        w.get(i).unwrap().item.as_ref().unwrap()
+    }
+
+    /// The tag (+0xB8, 0x00758A42), the name (+0xD4, 0x00758A70), the resref (+0x1CC, 0x00758A82) and the event script
+    /// (+0x1E8, 0x00758B7A) are the source's.
+    #[test]
+    fn copy_from_0x007589d0_takes_the_tag_name_resref_and_script() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let o = w.get_mut(source).unwrap();
+        o.resref = "res".into();
+        o.script = "itm_ev".into();
+        o.strings.insert("name", "Blade".into());
+        let c = copied_from(&mut w, source);
+        assert_ne!(c, source);
+        let (a, b) = (w.get(source).unwrap(), w.get(c).unwrap());
+        assert_eq!(b.kind, ObjectType::Item);
+        assert_eq!(
+            (&b.tag, &b.resref, &b.script, &b.strings),
+            (&a.tag, &a.resref, &a.script, &a.strings)
+        );
+    }
+
+    /// Both callers pass 0 as the second argument, so `ScriptVarTable::CopyFrom` is skipped (`CMP [ESP+0x3C], 1` at
+    /// 0x00758A87): the copy has none of the source's script variables.
+    #[test]
+    fn copy_from_0x007589d0_copies_no_script_variables() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let o = w.get_mut(source).unwrap();
+        o.locals.ints.insert("x".into(), 1);
+        o.locals.strings.insert("s".into(), "v".into());
+        let c = copied_from(&mut w, source);
+        let l = &w.get(c).unwrap().locals;
+        assert!(l.ints.get("x").is_none());
+        assert!(l.strings.get("s").is_none());
+        assert_eq!(w.get(source).unwrap().locals.ints.get("x"), Some(&1));
+    }
+
+    /// Only the effects whose invalid word (+0x48) is 0 are copied (0x00758B19..0x00758B52), in their order.
+    #[test]
+    fn copy_from_0x007589d0_copies_only_the_valid_effects() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        w.get_mut(source).unwrap().effects = [(1, false), (2, true), (3, false)]
+            .map(|(id, invalid)| crate::effects::EffectData {
+                id,
+                invalid,
+                ..Default::default()
+            })
+            .into();
+        let c = copied_from(&mut w, source);
+        let ids: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [1, 3]);
+    }
+
+    /// The copy is held by no one (+0x4A8 -1 at 0x00758B7F, +0x4E8 0 at 0x00758C28): it is in no inventory, and the source
+    /// stays where it was.
+    #[test]
+    fn copy_from_0x007589d0_makes_an_item_no_one_holds() {
+        let (mut w, chest) = chest();
+        let source = held_stack(&mut w, chest, 5);
+        let c = copied_from(&mut w, source);
+        assert_eq!(record(&w, c).owner, OBJECT_INVALID);
+        assert_eq!(w.get(chest).unwrap().inventory, [source]);
+        assert_eq!(record(&w, source).owner, chest);
+        assert_eq!(size(&w, source), 5);
+    }
+
+    /// The item's attributes are the source's: plot (+0x2C4), droppable and stealable (+0x4B0, +0x4B1), the base item
+    /// (slot 4 at 0x00758C40), the stack (slot 0x1CC at 0x00758C58), the material (0x00756540 at 0x00758C68), damaged
+    /// (+0x5E0), newly acquired (+0x620), irremovable (+0x630), indestructible (+0x640), infinite (+0x650), the ability
+    /// (+0x660), the base cost (+0x5B8), the trade state (+0x5C0), InvSubgroup (+0x5BC) and the property lists (+0x680, +0x69C).
+    #[test]
+    fn copy_from_0x007589d0_takes_the_items_attributes() {
+        let (mut w, _) = chest();
+        let source = loose_stack(&mut w, 7);
+        let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
+        d.plot = true;
+        d.droppable = true;
+        d.stealable = true;
+        d.material = 4;
+        d.damaged = true;
+        d.newly_acquired = true;
+        d.irremovable = true;
+        d.indestructible = true;
+        d.props.infinite = true;
+        d.ability = 12;
+        d.base_cost = 30;
+        d.trade = 2;
+        d.sub_group = 6;
+        d.props.properties = vec![5, 6];
+        d.props.powers = vec![2, 3];
+        let c = copied_from(&mut w, source);
+        let (a, b) = (record(&w, source), record(&w, c));
+        assert_eq!(
+            (b.plot, b.droppable, b.stealable, b.base_item, b.stack, b.material),
+            (a.plot, a.droppable, a.stealable, a.base_item, a.stack, a.material)
+        );
+        assert_eq!(
+            (
+                b.damaged,
+                b.newly_acquired,
+                b.irremovable,
+                b.indestructible,
+                b.props.infinite
+            ),
+            (
+                a.damaged,
+                a.newly_acquired,
+                a.irremovable,
+                a.indestructible,
+                a.props.infinite
+            )
+        );
+        assert_eq!(
+            (b.ability, b.base_cost, b.trade, b.sub_group),
+            (a.ability, a.base_cost, a.trade, a.sub_group)
+        );
+        assert_eq!(
+            (&b.props.properties, &b.props.powers),
+            (&a.props.properties, &a.props.powers)
+        );
+    }
+
+    /// The value (+0x5A8) is copied at 0x00758DDC, after the material's setter has counted it (0x00758C68): the copy's
+    /// value is the source's as it stands, not what its base cost would count to.
+    #[test]
+    fn copy_from_0x007589d0_keeps_the_sources_value_as_it_stands() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
+        d.base_cost = 10;
+        d.value = 777;
+        let c = copied_from(&mut w, source);
+        assert_eq!(record(&w, c).value, 777);
+    }
+
+    /// No rune is copied: the copy's rune slots are sized by the material's setter for the copy, whose script variables are
+    /// empty, so it has none; the source keeps its rune.
+    #[test]
+    fn copy_from_0x007589d0_carries_no_rune() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let rune = item(&mut w, NO_ITEM_ABILITY, "rune");
+        let o = w.get_mut(source).unwrap();
+        o.locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+        o.item.as_mut().unwrap().runes = vec![rune, OBJECT_INVALID];
+        let c = copied_from(&mut w, source);
+        assert!(record(&w, c).runes.is_empty());
+        assert_eq!(record(&w, source).runes, [rune, OBJECT_INVALID]);
+        assert!(w.get(rune).is_some());
+    }
+
+    /// The kept effect ids (+0x6B8) and the visual ids (+0x6C8) are cleared and filled with -1 to the properties' count
+    /// (0x00758EB3..0x00758FA3), whatever the source's hold.
+    #[test]
+    fn copy_from_0x007589d0_gives_each_property_no_kept_effect_or_visual() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
+        d.props.properties = vec![5, 6];
+        d.props.powers = vec![1, 1];
+        d.props.property_effects = vec![900, 901];
+        d.property_vfx.effects = vec![70, 71];
+        let c = copied_from(&mut w, source);
+        let b = record(&w, c);
+        assert_eq!(b.props.property_effects, [-1, -1]);
+        assert_eq!(b.property_vfx.effects, [-1, -1]);
+        assert_eq!(record(&w, source).props.property_effects, [900, 901]);
+    }
+
+    /// Made ammunition (+0x5D0) and the reservations (+0x6EC) are the copy constructor's (false, empty, 0x00756DA0), not
+    /// copied.
+    #[test]
+    fn copy_from_0x007589d0_is_not_made_ammunition_and_holds_no_reservation() {
+        let (mut w, _) = chest();
+        let source = item(&mut w, NO_ITEM_ABILITY, "t");
+        let d = w.get_mut(source).unwrap().item.as_mut().unwrap();
+        d.made = true;
+        d.reservations = vec![42];
+        let c = copied_from(&mut w, source);
+        assert!(!record(&w, c).made);
+        assert!(record(&w, c).reservations.is_empty());
     }
 }
 
