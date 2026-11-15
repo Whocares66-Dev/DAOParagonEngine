@@ -1957,6 +1957,104 @@ mod tests {
         assert_eq!(w.health_of(c), 0);
     }
 
+    /// Fixture: the attribute Health regenerates by out of combat (properties.gda's NonCombatEffect).
+    const HEALTH_REGEN: i32 = 14;
+    /// Fixture: the attribute mana or stamina regenerates by out of combat.
+    const MANA_REGEN: i32 = 15;
+
+    /// A world whose properties table has Health and mana or stamina as depletables (0 to 1000, no engine link) regenerating
+    /// out of combat by HEALTH_REGEN and MANA_REGEN, and a creature in the hero's area with Health 10 of 50, mana 5 of 30,
+    /// HEALTH_REGEN 4 and MANA_REGEN 2.
+    fn regenerating_creature() -> (World, u32) {
+        use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
+        let row = |kind, regen| Row {
+            kind,
+            min: 0.0,
+            max: 1000.0,
+            link: 0,
+            regen,
+            regen_combat: 0,
+        };
+        let mut rows = Rows::new();
+        rows.insert(crate::combat::HEALTH, row(Kind::Depletable, HEALTH_REGEN));
+        rows.insert(crate::combat::MANA_STAMINA, row(Kind::Depletable, MANA_REGEN));
+        rows.insert(HEALTH_REGEN, row(Kind::Attribute, 0));
+        rows.insert(MANA_REGEN, row(Kind::Attribute, 0));
+        let mut w = World {
+            property_rows: Some(std::sync::Arc::new(rows)),
+            ..Default::default()
+        };
+        // The hero in the same area: a creature in no AI level list is not updated (creature_update.rs).
+        let (hero, module) = (w.hero(), w.module());
+        w.get_mut(hero).unwrap().area = module;
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let mut f = crate::vm::functions::Functions::new(&mut w);
+        f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
+        f.set_property(c, crate::combat::HEALTH, CURRENT, 10.0);
+        f.set_property(c, crate::combat::MANA_STAMINA, BASE, 30.0);
+        f.set_property(c, crate::combat::MANA_STAMINA, CURRENT, 5.0);
+        f.set_property(c, HEALTH_REGEN, BASE, 4.0);
+        f.set_property(c, MANA_REGEN, BASE, 2.0);
+        (w, c)
+    }
+
+    /// One regeneration pass of 3.1 s, past the 3 s period out of combat, so one step runs.
+    fn regenerate_step(w: &mut World) {
+        crate::world::properties::regenerate(&mut crate::vm::functions::Functions::new(w), 3.1);
+    }
+
+    fn current(w: &World, c: u32, property: i32) -> f32 {
+        crate::world::properties::property_current(w, c, property)
+    }
+
+    /// `CCCreature::ForScript_SetPlot` (0x006AD1A0): the flag `ScriptCommand::SETPLOT` (0x00659B70) hands it, the int != 0
+    /// (SETNZ at 0x00659BC5), is stored (+0x2C4, 0x006AD1A5): IsPlot answers 1 after any non-zero int and 0 after 0.
+    #[test]
+    fn set_plot_0x006ad1a0_stores_the_flag() {
+        let (mut w, c) = regenerating_creature();
+        for (v, plot) in [(3, 1), (0, 0), (1, 1), (-2, 1), (0, 0)] {
+            call(&mut w, c, SET_PLOT, &[O(c), I(v)]);
+            assert_eq!(call(&mut w, c, IS_PLOT, &[O(c)]), [I(plot)], "{v}");
+        }
+    }
+
+    /// `CCCreature::ForScript_SetPlot` (0x006AD1A0): a true flag calls Health's slot +0x38, `SetRegenerationParameter(2, 1)`
+    /// (0x0079C4D0, kind 2 storing +0x74), and the regeneration step (`CreaturePropertyDepletable::Regenerate` 0x0079CAD0,
+    /// CMP [ESI+0x74] at 0x0079CADA) leaves Health's current where it is, step after step.
+    #[test]
+    fn set_plot_0x006ad1a0_true_holds_health_regeneration() {
+        let (mut w, c) = regenerating_creature();
+        call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
+        for _ in 0..3 {
+            regenerate_step(&mut w);
+            assert_eq!(current(&w, c, crate::combat::HEALTH), 10.0);
+        }
+    }
+
+    /// `CCCreature::ForScript_SetPlot` (0x006AD1A0): a false flag calls `SetRegenerationParameter(2, 0)` (0x0079C4D0 stores
+    /// 0 at +0x74), so a creature made plot and then not plot regenerates Health again, by its regeneration property's total.
+    #[test]
+    fn set_plot_0x006ad1a0_false_lets_health_regenerate_again() {
+        let (mut w, c) = regenerating_creature();
+        call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
+        regenerate_step(&mut w);
+        assert_eq!(current(&w, c, crate::combat::HEALTH), 10.0);
+        call(&mut w, c, SET_PLOT, &[O(c), I(0)]);
+        regenerate_step(&mut w);
+        assert_eq!(current(&w, c, crate::combat::HEALTH), 14.0);
+    }
+
+    /// `CCCreature::ForScript_SetPlot` (0x006AD1A0) flags Health alone (`GetProperty(7)`, PUSH 0x7 at 0x006AD1E3): on a plot
+    /// creature mana or stamina keeps regenerating while Health holds.
+    #[test]
+    fn set_plot_0x006ad1a0_holds_only_health() {
+        let (mut w, c) = regenerating_creature();
+        call(&mut w, c, SET_PLOT, &[O(c), I(1)]);
+        regenerate_step(&mut w);
+        assert_eq!(current(&w, c, crate::combat::HEALTH), 10.0);
+        assert_eq!(current(&w, c, crate::combat::MANA_STAMINA), 7.0);
+    }
+
     /// `CCCreature::IsImmortal` (0x006A3750): a non-zero immortal int (+0x2C0, 0x006A375E) makes a creature immortal,
     /// answered 1 (0x006A376F), not the stored value, whatever its list holds: empty, another command under way or queued.
     #[test]
