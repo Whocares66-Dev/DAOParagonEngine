@@ -74,6 +74,14 @@ const SYNC_INT_UNCOLLIDE: usize = 0;
 /// That int's value (`CMP EAX, 0x1` at 0x006B92D4).
 const UNCOLLIDE: i32 = 1;
 
+/// `CCCreature::GetSyncTreeName` (0x006A51C0) of a creature of apr_base row `appearance`: the row's `OverrideTree` (the cache entry's
+/// +0x60), where it is not empty (`FUN_004c0e50` against the empty string). A creature with no appearance record answers false
+/// (0x006A51C8): the caller passes none for it.
+pub(crate) fn get_sync_tree_name(data: &dyn crate::world::game::Data, appearance: i32) -> Option<String> {
+    data.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", appearance, "")
+        .filter(|name| !name.is_empty())
+}
+
 /// `CCCreature::SEffectsHolder_OnSyncEffectApplied` (0x006B9170), the holder's slot 0x70, which `EffectsManager::ApplyEffect`
 /// calls for an effect [`try_start_effect_animation`] passes while the holder's events byte (+4) is set (0x007A12AE), before
 /// the effect is listed. On a creature it:
@@ -109,8 +117,8 @@ pub(crate) fn s_effects_holder_on_sync_effect_applied(
         && world
             .get(e.creator)
             .filter(|c| c.kind == ObjectType::Creature)
-            .and_then(|c| data.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", c.appearance, ""))
-            .is_some_and(|name| !name.is_empty());
+            .and_then(|c| get_sync_tree_name(data, c.appearance))
+            .is_some();
     if lends {
         super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 1);
     }
@@ -183,8 +191,7 @@ pub(crate) fn s_effects_holder_on_sync_effect_removed(
         removed.tree = world
             .get(e.creator)
             .filter(|c| c.kind == ObjectType::Creature)
-            .and_then(|c| data?.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", c.appearance, ""))
-            .filter(|name| !name.is_empty());
+            .and_then(|c| get_sync_tree_name(data?, c.appearance));
         super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 0); // 0x006B93CA
     }
     if set(e, SYNC_FLAG_UNCOLLIDED) {

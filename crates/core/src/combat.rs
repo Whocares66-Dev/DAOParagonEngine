@@ -310,6 +310,10 @@ pub struct CreatureData {
     /// The `ApplyAnimationTree` calls that asked for, in order, which the host has not played (`AddAbility` 0x0071EAC0 kind 0,
     /// `RemoveAbility` 0x0071EF00 kind 2); the host drains it. Nothing in Paragon plays them yet.
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
+    /// The trees applied as temporary (the creature's list at +0xCA0, which `ApplyAnimationTree` 0x006B5B30 adds a name to where
+    /// its flag is set, `FUN_0054b380` for kinds 0 and 1): what `RemoveTemporaryAnimationTrees` (0x006B5D00) takes off again
+    /// ([`World::remove_temporary_animation_trees`](crate::World::remove_temporary_animation_trees)). A deathblow's lent tree is one.
+    pub temporary_trees: Vec<String>,
     /// `ApplyWieldModelTrees` (0x006B78D0) asked the body overlay's slot 0 (`SetBodyOverlayWeightSlot0(0.05)`, for an item whose
     /// EquippableSlots has bit 0x10) and the host has not yet asked it; the host takes it.
     pub wield_overlay_ask: bool,

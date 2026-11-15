@@ -114,8 +114,122 @@ pub const COLUMN_DWARF_OFFSET: &str = "DwarfOffset";
 /// (`CMP word ptr [ESI + 0x58], 0x3` at 0x007C1639).
 pub const DWARF_APPEARANCE: i32 = 3;
 
-/// What `Commands::DeathblowStart` (0x00745E10) does for a blow with a victim after its row is chosen (0x0074618F-0x007463D9), the
-/// attacker's half of the pair: the record's dwarf offset back to 1.0 where it has one (0x0074618F); the attacker bound to the
+/// What the host knows of a deathblow's two creatures that the script world may not hold, for [`deathblow_start`].
+pub struct DeathblowHost<'a> {
+    /// The gore option (`Stub::GetByte_0xC` of the client options +0x88, 0x00745FBF): the game's default is on.
+    pub gore: bool,
+    /// The (piercing, wield) of a creature whose weapons the script world does not hold.
+    pub standin: Option<(i32, i32)>,
+    /// The host's apr_base rows of the attacker and of the target, for a creature the world has none for.
+    pub attacker_look: Option<i32>,
+    pub target_look: Option<i32>,
+    /// The target's playing animation (`GetPlayingAnimation` 0x006956B0).
+    pub target_playing: Option<i32>,
+    /// `rand()`, for the row among several.
+    pub rand: &'a mut dyn FnMut() -> u32,
+}
+
+/// What [`deathblow_start`] did.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeathblowStarted {
+    /// The attacker is no combat humanoid (`ForScript_IsHumanoid` 0x006A25A0, `JZ` at 0x00745EB6): nothing at all done.
+    NotHumanoid,
+    /// The main hand's class refused the blow (0x00745F3D), after the movement controller's state 0 (the host's) and the
+    /// temporary trees taken off.
+    Refused(crate::combat::attack::DeathblowChoice),
+    /// The blow is under way: its choice, the cast's animation row (107 for no row, 0x00746300, else the row's CastAnim,
+    /// `GetDeathAnimation(row, 0, 1)` 0x005CA740 at 0x0074630F) and the cast's placement for a victim.
+    Begun {
+        choice: crate::combat::attack::DeathblowChoice,
+        cast: i32,
+        placed: Option<crate::sync::Placement>,
+    },
+}
+
+/// A creature's apr_base row: the world's, else the host's (a template with no Appearance field leaves the world's at 0).
+fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
+    world.get(id).map(|o| o.appearance).filter(|a| *a != 0).or(look)
+}
+
+/// `Commands::DeathblowStart` (0x00745E10) of `attacker`'s blow at `target` (the command's object 0), the script's type `kind`
+/// (its int 0), up to the cast the host plays (`AddPlayAnimationSubAction` 0x007A5FC0) and what follows it
+/// ([`World::deathblow_begun`]):
+/// - an attacker that is no combat humanoid (0x00745EB6) starts nothing;
+/// - its temporary trees are taken off (`RemoveTemporaryAnimationTrees` 0x006B5D00 at 0x00745EF9), then the row, the placement
+///   and the victim chosen ([`crate::deathblow_choice`]); a refused one ends there;
+/// - the record's dwarf offset back to 1.0 where it has one (0x0074618F), victim or not;
+/// - with a victim: its death ([`Functions::deathblow_death`], 0x007461A6-0x00746234), and where its apr_base row names a sync
+///   tree (`GetSyncTreeName` 0x006A51C0 at 0x0074625D) the attacker is lent it: sub-action 5 at the front (0x007462C7) applying it
+///   first and temporary (int 1 = 1, flag 1, `ApplyAnimationTree(1, name, 1)`), the command's string 0 the name (0x007462DA);
+///   then the pair bound and the cast placed ([`deathblow_bind`], 0x0074631D-0x007463D9).
+pub fn deathblow_start(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    kind: i32,
+    host: DeathblowHost<'_>,
+) -> DeathblowStarted {
+    let attacker_apr = appearance_of(f.world, attacker, host.attacker_look);
+    if !crate::combat::attack::combat_humanoid_look(f, attacker_apr.unwrap_or(0)) {
+        return DeathblowStarted::NotHumanoid;
+    }
+    f.world.remove_temporary_animation_trees(attacker);
+    let choice = crate::combat::attack::deathblow_choice(
+        f,
+        attacker,
+        target,
+        kind,
+        host.gore,
+        host.standin,
+        host.target_look,
+        host.target_playing,
+        host.rand,
+    );
+    if choice.row == crate::combat::attack::DEATHBLOW_REFUSED {
+        return DeathblowStarted::Refused(choice);
+    }
+    // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
+    if let Some(r) = f
+        .world
+        .sync_aligns
+        .get_mut(&attacker)
+        .and_then(|s| s.record_mut_if_made())
+    {
+        r.dwarf_offset = 1.0;
+    }
+    let target_apr = choice.victim.and_then(|v| appearance_of(f.world, v, host.target_look));
+    if let Some(victim) = choice.victim {
+        f.deathblow_death(attacker, victim, choice.row, choice.placement);
+        let tree = target_apr.and_then(|row| crate::effects::animation::get_sync_tree_name(f.data?, row));
+        if let Some(tree) = tree {
+            f.world
+                .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
+            if let Some(c) = f
+                .world
+                .get_mut(attacker)
+                .and_then(|o| o.current.as_mut())
+                .filter(|c| c.kind == DEATHBLOW)
+            {
+                if c.strings.is_empty() {
+                    c.strings.push(String::new());
+                }
+                c.strings[0] = tree;
+            }
+        }
+    }
+    let cast = if choice.row != 0 {
+        crate::effects::death::get_death_animation(f.data, choice.row, false, true)
+    } else {
+        crate::performing::DEATHBLOW_DEFAULT_CAST
+    };
+    let placed = choice
+        .victim
+        .and_then(|v| deathblow_bind(f, attacker, v, choice.placement, attacker_apr, target_apr));
+    DeathblowStarted::Begun { choice, cast, placed }
+}
+
+/// What `Commands::DeathblowStart` (0x00745E10) does for a blow with a victim after its row is chosen (0x0074631D-0x007463D9), the
+/// attacker's half of the pair (the dwarf offset's reset before it is [`deathblow_start`]'s): the attacker bound to the
 /// target (its +0x744, 0x0074635F); the cast's placement request (`DeathblowParams`, [`crate::sync::deathblow_request`]) and its
 /// placement as `AddPlayAnimationSubAction` (0x007A5FC0) computes it for the cast (`ComputeClipPlacement` 0x007A5A30, at the
 /// positions now); the dwarf offset from the table (`SetDwarfOffsetFromTable` 0x007C1600 with the request's table, else 0x76, the
@@ -130,15 +244,6 @@ pub fn deathblow_bind(
     attacker_appearance: Option<i32>,
     target_appearance: Option<i32>,
 ) -> Option<crate::sync::Placement> {
-    // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
-    if let Some(r) = f
-        .world
-        .sync_aligns
-        .get_mut(&attacker)
-        .and_then(|s| s.record_mut_if_made())
-    {
-        r.dwarf_offset = 1.0;
-    }
     f.world.sync_bind(attacker, target);
     let spaces = crate::combat::attack::ranged_spaces(f, attacker, target);
     let request = crate::sync::deathblow_request(target, placement, target_appearance, spaces);
@@ -458,9 +563,9 @@ mod tests {
         assert_eq!((c.row, c.placement, c.victim), (1, 0, None));
     }
 
-    /// `DeathblowStart` (0x00745E10, 0x0074618F-0x007463D9): the attacker is bound to its victim, its manual placement set (+0x420), and its
-    /// record's offset reset to 1.0; a dwarf (appearance row 3) takes the `DwarfOffset` of table 0x76 at the target's row
-    /// (`SetDwarfOffsetFromTable` 0x007C1600), another attacker does not.
+    /// `DeathblowStart` (0x00745E10, 0x0074631D-0x007463D9): the attacker is bound to its victim and its manual placement set (+0x420);
+    /// a dwarf (appearance row 3) takes the `DwarfOffset` of table 0x76 at the target's row (`SetDwarfOffsetFromTable` 0x007C1600),
+    /// another attacker's offset is left as it was (the reset to 1.0 is the start's, at 0x0074618F, before the binding).
     #[test]
     fn a_deathblow_binds_its_attacker_and_gives_a_dwarf_its_offset() {
         /// The target's appearance row, and the offset its row in the default table gives.
@@ -471,8 +576,6 @@ mod tests {
         const TARGET_X: f32 = 3.0;
         /// Fixture: the offset the record held before the blow.
         const HELD: f32 = 2.0;
-        /// Fixture: the offset a record has when no table gave one.
-        const UNSET: f32 = 1.0;
         struct Dwarf;
         impl crate::world::game::Data for Dwarf {
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -486,7 +589,7 @@ mod tests {
                 None
             }
         }
-        for (attacker_row, offset) in [(DWARF_APPEARANCE, OFFSET), (TARGET_ROW, UNSET)] {
+        for (attacker_row, offset) in [(DWARF_APPEARANCE, OFFSET), (TARGET_ROW, HELD)] {
             let mut w = World::default();
             let a = attacker(&mut w);
             let t = w.add(
@@ -682,5 +785,339 @@ mod tests {
         w.command_ended(a, &done, SUCCESSFUL, false);
         assert_eq!(w.get(a).unwrap().previous.as_ref().map(|c| c.kind), Some(DEATHBLOW));
         assert!(w.commands_ended.contains(&a));
+    }
+
+    /// Fixture: a combat-humanoid apr_base row.
+    const HUMAN: i32 = 1;
+    /// Fixture: an apr_base row that is no combat humanoid.
+    const BEAST: i32 = 2;
+    /// Fixture: a target's apr_base row whose `OverrideTree` names a sync tree.
+    const OGRE: i32 = 5;
+    /// Fixture: a target's apr_base row whose `OverrideTree` is empty.
+    const PLAIN: i32 = 6;
+    /// Fixture: the sync tree `OGRE` names.
+    const OGRE_TREE: &str = "ogre_sync";
+    /// Fixture: a script's deathblow type with no spot.
+    const SCRIPT_ROW: i32 = 5;
+    /// Fixture: a script's type at a large creature's spot (the first positional row, spot 1).
+    const SPOT_ROW: i32 = 19;
+    /// Fixture: `SPOT_ROW`'s CastAnim in table 102.
+    const SPOT_CAST: i32 = 400;
+    /// Fixture: a main hand of a blade, one weapon (PiercingType 1, WeaponWield 1).
+    const BLADE: (i32, i32) = (1, 1);
+    /// Fixture: a main hand of a PiercingType neither 1 nor 2.
+    const NO_CLASS: (i32, i32) = (3, 1);
+
+    /// apr_base rows `HUMAN` and `DWARF_APPEARANCE` combat humanoids, `BEAST` not; `OverrideTree` of `OGRE` and `PLAIN`; table 102's
+    /// CastAnim of `SPOT_ROW`.
+    struct Kit;
+
+    impl crate::world::game::Data for Kit {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == crate::combat::attack::TABLE_SYNC_DEATH && column == "CastAnim" && row == SPOT_ROW)
+                .then_some(SPOT_CAST)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            if table != crate::tables::TABLE_APPEARANCE {
+                return None;
+            }
+            match (column, row) {
+                ("CombatModelTree", HUMAN | DWARF_APPEARANCE) => Some("combat_humanoid".into()),
+                ("CombatModelTree", BEAST) => Some("combat_beast".into()),
+                ("OverrideTree", OGRE) => Some(OGRE_TREE.into()),
+                ("OverrideTree", PLAIN) => Some(String::new()),
+                _ => None,
+            }
+        }
+    }
+
+    /// An attacker of apr_base row `row` under a deathblow command, and a creature target of row `target_row`.
+    fn pair(w: &mut World, row: i32, target_row: i32) -> (u32, u32) {
+        let a = attacker(w);
+        w.get_mut(a).unwrap().appearance = row;
+        let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
+        w.get_mut(t).unwrap().appearance = target_row;
+        (a, t)
+    }
+
+    /// `deathblow_start` over [`Kit`] with a main hand of `hand`.
+    fn start(w: &mut World, a: u32, t: u32, kind: i32, hand: (i32, i32)) -> DeathblowStarted {
+        let mut f = Functions::new(w);
+        f.data = Some(&Kit);
+        let mut rand = || 0;
+        let host = DeathblowHost {
+            gore: true,
+            standin: Some(hand),
+            attacker_look: None,
+            target_look: None,
+            target_playing: None,
+            rand: &mut rand,
+        };
+        deathblow_start(&mut f, a, t, kind, host)
+    }
+
+    /// The death effects `t` holds.
+    fn deaths(w: &World, t: u32) -> Vec<crate::EffectData> {
+        w.get(t)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.duration_type == crate::DURATION_DEATH)
+            .cloned()
+            .collect()
+    }
+
+    /// The choice, the cast and the placement of a begun blow.
+    fn begun(s: DeathblowStarted) -> (crate::DeathblowChoice, i32, Option<crate::sync::Placement>) {
+        match s {
+            DeathblowStarted::Begun { choice, cast, placed } => (choice, cast, placed),
+            other => panic!("not begun: {other:?}"),
+        }
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): an attacker that is no combat humanoid (`ForScript_IsHumanoid` 0x006A25A0, `JZ` at
+    /// 0x00745EB6) starts nothing, a script's row too: its temporary trees stay, no tree is asked, nobody dies or is bound.
+    #[test]
+    fn deathblow_start_0x00745e10_starts_nothing_for_an_attacker_that_is_no_humanoid() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, BEAST, OGRE);
+        w.get_mut(a).unwrap().creature.temporary_trees = vec!["old".into()];
+        assert_eq!(start(&mut w, a, t, SCRIPT_ROW, BLADE), DeathblowStarted::NotHumanoid);
+        let o = w.get(a).unwrap();
+        assert_eq!(o.creature.temporary_trees, ["old"]);
+        assert!(o.creature.tree_orders.is_empty());
+        assert!(deaths(&w, t).is_empty());
+        assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): a humanoid attacker's temporary trees are taken off before the weapon's test
+    /// (`RemoveTemporaryAnimationTrees` 0x006B5D00 at 0x00745EF9: each `ApplyAnimationTree(2, name, 0)` in the list's order, the
+    /// list then empty), a blow the test refuses too.
+    #[test]
+    fn deathblow_start_0x00745e10_takes_off_the_temporary_trees_first() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        w.get_mut(a).unwrap().creature.temporary_trees = vec!["first".into(), "second".into()];
+        assert!(matches!(start(&mut w, a, t, 0, NO_CLASS), DeathblowStarted::Refused(_)));
+        let o = w.get(a).unwrap();
+        let remove = |name: &str| crate::TreeOrder::Apply {
+            kind: crate::animation::trees::REMOVE,
+            name: name.into(),
+        };
+        assert_eq!(o.creature.tree_orders, [remove("first"), remove("second")]);
+        assert!(o.creature.temporary_trees.is_empty());
+    }
+
+    /// `CCCreature::ApplyAnimationTree` (0x006B5B30): with its flag a kind 0 or 1 name is kept in the temporary list
+    /// (`FUN_0054b380`); a kind 2, a call without the flag, or an empty name (0x006B5B3E: nothing at all) keeps none.
+    #[test]
+    fn apply_animation_tree_0x006b5b30_keeps_only_flagged_adds_as_temporary() {
+        use crate::animation::trees::{APPLY, APPLY_FIRST, REMOVE};
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        w.apply_animation_tree(a, APPLY, "zero", true);
+        w.apply_animation_tree(a, APPLY_FIRST, "one", true);
+        w.apply_animation_tree(a, REMOVE, "two", true);
+        w.apply_animation_tree(a, APPLY_FIRST, "plain", false);
+        w.apply_animation_tree(a, APPLY_FIRST, "", true);
+        let o = w.get(a).unwrap();
+        assert_eq!(o.creature.temporary_trees, ["zero", "one"]);
+        assert_eq!(o.creature.tree_orders.len(), 4);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): an automatic blow whose main hand's PiercingType is neither 1 nor 2 (0x00745F3D)
+    /// is refused: no death, no tree lent, no binding.
+    #[test]
+    fn deathblow_start_0x00745e10_refuses_a_main_hand_of_no_class() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, OGRE);
+        let refused = start(&mut w, a, t, 0, NO_CLASS);
+        assert!(matches!(refused, DeathblowStarted::Refused(c) if c.row == crate::DEATHBLOW_REFUSED));
+        assert!(deaths(&w, t).is_empty());
+        assert!(w.get(a).unwrap().creature.tree_orders.is_empty());
+        assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): the sync record's dwarf offset is put back to 1.0 (0x0074618F) for every blow
+    /// that is not refused, one with no victim too; a refused blow leaves it.
+    #[test]
+    fn deathblow_start_0x00745e10_puts_the_dwarf_offset_back_victim_or_not() {
+        /// Fixture: the offset the record held before the blow.
+        const HELD: f32 = 2.0;
+        let offset = |w: &World, a: u32| w.sync_align(a).unwrap().record().unwrap().dwarf_offset;
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        w.sync_align_mut(a).set_dwarf_offset(HELD);
+        start(&mut w, a, t, 0, NO_CLASS);
+        assert_eq!(offset(&w, a), HELD);
+        begun(start(&mut w, a, crate::vm::value::OBJECT_INVALID, SCRIPT_ROW, BLADE));
+        assert_eq!(offset(&w, a), 1.0);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10, 0x007461A6-0x00746234): the victim's death effect is of duration type 6, the
+    /// attacker its creator, its ints the row and 1, or 1 and 0 with no row.
+    #[test]
+    fn deathblow_start_0x00745e10_kills_with_the_row_or_the_plain_death() {
+        for (kind, ints) in [(SCRIPT_ROW, vec![SCRIPT_ROW, 1]), (0, vec![1, 0])] {
+            let mut w = World::default();
+            let (a, t) = pair(&mut w, HUMAN, PLAIN);
+            let (choice, ..) = begun(start(&mut w, a, t, kind, BLADE));
+            assert_eq!(choice.victim, Some(t));
+            let d = deaths(&w, t);
+            assert_eq!(d.len(), 1, "kind {kind}");
+            assert_eq!((d[0].creator, d[0].ints.clone()), (a, ints), "kind {kind}");
+        }
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): a blow at a large creature's spot (placement not 0, 0x0074621D) sets the death
+    /// effect's engine int 3 to 1 (0x0074622B) before it is added; a sync row with no spot leaves it unset.
+    #[test]
+    fn deathblow_start_0x00745e10_marks_a_placed_kill_unsync() {
+        for (kind, set) in [(SPOT_ROW, true), (SCRIPT_ROW, false)] {
+            let mut w = World::default();
+            let (a, t) = pair(&mut w, HUMAN, PLAIN);
+            let (choice, ..) = begun(start(&mut w, a, t, kind, BLADE));
+            assert_eq!(choice.placement != 0, set);
+            let d = deaths(&w, t);
+            assert_eq!(d[0].engine.ints.get(3) == Some(&1), set, "kind {kind}");
+            assert_eq!(crate::death_shown(&w, t).map(|s| s.1), Some(!set), "kind {kind}");
+        }
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): a victim whose apr_base `OverrideTree` names a tree (`GetSyncTreeName` 0x006A51C0 at
+    /// 0x0074625D) lends it to the attacker, applied first and temporary (sub-action 5, `ApplyAnimationTree(1, name, 1)`), and
+    /// the command's string 0 is the name (0x007462DA); an empty `OverrideTree` lends nothing.
+    #[test]
+    fn deathblow_start_0x00745e10_lends_the_victims_sync_tree() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, OGRE);
+        begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
+        let o = w.get(a).unwrap();
+        let lent = crate::TreeOrder::Apply {
+            kind: crate::animation::trees::APPLY_FIRST,
+            name: OGRE_TREE.into(),
+        };
+        assert_eq!(o.creature.tree_orders, [lent]);
+        assert_eq!(o.creature.temporary_trees, [OGRE_TREE]);
+        assert_eq!(o.current.as_ref().unwrap().strings, [OGRE_TREE]);
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
+        let o = w.get(a).unwrap();
+        assert!(o.creature.tree_orders.is_empty() && o.creature.temporary_trees.is_empty());
+        assert!(o.current.as_ref().unwrap().strings.is_empty());
+    }
+
+    /// The lent tree is taken off by the next blow's start: `RemoveTemporaryAnimationTrees` (0x006B5D00) removes what
+    /// `ApplyAnimationTree`'s flag kept, before the next victim's tree is lent.
+    #[test]
+    fn a_lent_sync_tree_is_taken_off_by_the_next_blow() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, OGRE);
+        begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
+        w.get_mut(a).unwrap().creature.tree_orders.clear();
+        let other = w.add(ObjectType::Creature, "other", "other", 0, Vec3::new(0.0, 3.0, 0.0));
+        w.get_mut(other).unwrap().appearance = PLAIN;
+        begun(start(&mut w, a, other, SCRIPT_ROW, BLADE));
+        let o = w.get(a).unwrap();
+        let removed = crate::TreeOrder::Apply {
+            kind: crate::animation::trees::REMOVE,
+            name: OGRE_TREE.into(),
+        };
+        assert_eq!(o.creature.tree_orders, [removed]);
+        assert!(o.creature.temporary_trees.is_empty());
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): with no victim (no target creature, or a target already under a death effect)
+    /// nobody dies, no tree is lent and nothing is bound or placed; the cast is played all the same.
+    #[test]
+    fn deathblow_start_0x00745e10_with_no_victim_kills_lends_and_binds_nothing() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, OGRE);
+        let (choice, cast, placed) = begun(start(&mut w, a, crate::vm::value::OBJECT_INVALID, SPOT_ROW, BLADE));
+        assert_eq!((choice.victim, cast, placed), (None, SPOT_CAST, None));
+        assert!(w.get(a).unwrap().creature.tree_orders.is_empty());
+        assert!(w.sync_align(a).is_none_or(|s| s.bound.is_none()));
+        // A target already dying: the automatic choice finds it under its death effect and kills it no more.
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Kit);
+        f.deathblow_death(a, t, 0, 0);
+        let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
+        assert_eq!(choice.victim, None);
+        assert_eq!(deaths(&w, t).len(), 1);
+        assert!(w.get(a).unwrap().creature.tree_orders.is_empty());
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): the cast is animation 107 for row 0 (0x00746300), else the row's CastAnim
+    /// (`GetDeathAnimation(row, 0, 1)` 0x005CA740 at 0x0074630F).
+    #[test]
+    fn deathblow_start_0x00745e10_casts_107_or_the_rows_cast_anim() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        let (_, cast, _) = begun(start(&mut w, a, t, 0, BLADE));
+        assert_eq!(cast, crate::performing::DEATHBLOW_DEFAULT_CAST);
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        let (_, cast, _) = begun(start(&mut w, a, t, SPOT_ROW, BLADE));
+        assert_eq!(cast, SPOT_CAST);
+    }
+
+    /// `Commands::DeathblowStart` (0x00745E10): with a victim the attacker is bound to it (+0x744, 0x0074635F) and its manual
+    /// placement set (+0x420, 0x007463D9).
+    #[test]
+    fn deathblow_start_0x00745e10_binds_the_attacker_to_its_victim() {
+        let mut w = World::default();
+        let (a, t) = pair(&mut w, HUMAN, PLAIN);
+        begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
+        assert_eq!(w.sync_align(a).unwrap().bound, Some(t));
+        assert_eq!(w.get(a).unwrap().state[MANUAL_PLACEMENT], 1);
+    }
+
+    /// `DeathblowParams` as `DeathblowStart` fills them (0x00746325-0x0074639D): with no spot, float 2 the negated sum of both
+    /// spaces and 1.2 and the share 0.15; at a spot with a target appearance, the table spot + 0x75 at the target's row; at a spot
+    /// with none, neither.
+    #[test]
+    fn deathblow_request_0x00745e10_stands_off_or_names_the_spots_table() {
+        use crate::sync::{DEATHBLOW_SLIDE_SHARE, DEATHBLOW_STAND_OFF, TABLE_LARGE_CREATURES_BASE, deathblow_request};
+        let off = deathblow_request(7, 0, Some(PLAIN), 0.8);
+        assert_eq!((off.partner, off.initiator, off.table), (7, true, 0));
+        assert_eq!(
+            (off.float2, off.percentage),
+            (-(0.8 + DEATHBLOW_STAND_OFF), DEATHBLOW_SLIDE_SHARE)
+        );
+        let spot = deathblow_request(7, 2, Some(PLAIN), 0.8);
+        assert_eq!(
+            (spot.table, spot.row, spot.float2),
+            (2 + TABLE_LARGE_CREATURES_BASE, PLAIN, 0.0)
+        );
+        let none = deathblow_request(7, 2, None, 0.8);
+        assert_eq!((none.table, none.float2), (0, 0.0));
+    }
+
+    /// The tail after the cast is added (0x00746421-0x0074644D): only a blow with a placement puts the attacker on the camera's
+    /// follow list and sets the command's flag 1, which the end reads.
+    #[test]
+    fn deathblow_begun_0x00745e10_sets_flag_1_only_with_a_placement() {
+        let mut w = World::default();
+        let a = attacker(&mut w);
+        let b = attacker(&mut w);
+        w.deathblow_begun(a, 2);
+        w.deathblow_begun(b, 0);
+        let flag = |w: &World, c: u32| {
+            w.get(c)
+                .unwrap()
+                .current
+                .as_ref()
+                .unwrap()
+                .flags
+                .get(FLAG_FOLLOWED)
+                .copied()
+                .unwrap_or(false)
+        };
+        assert!(flag(&w, a));
+        assert!(!flag(&w, b));
     }
 }

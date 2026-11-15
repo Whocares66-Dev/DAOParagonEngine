@@ -533,11 +533,11 @@ pub(super) fn evade(
     }
 }
 
-use paragon_core::performing::DEATHBLOW_DEFAULT_CAST;
-
 /// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
 /// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
-/// 2026-10-23; its disassembly re-read 2026-11-06): the row, placement and victim by `paragon_core::deathblow_choice` (the
+/// 2026-10-23; its disassembly re-read 2026-11-06), run by `paragon_core::deathblow_start` up to the cast this plays (the
+/// humanoid gate, the temporary trees, the kill, the lent sync tree and the pair's binding): the row, placement and victim by
+/// `paragon_core::deathblow_choice` (the
 /// exact match, `rand() % n` among several; the plain death for a target busy with a static command other than ExecuteEffect,
 /// no kill for one already under a death effect; with no target creature the row looked up all the same and the cast played).
 /// The kill lands here, at the start: a type-7 death effect on the target, the attacker its creator, its ints the row and 1
@@ -611,44 +611,51 @@ pub(super) fn deathblow(
             .get(attacker)
             .is_some_and(|o| o.equipped.is_empty())
             .then_some((1, wield));
-        // The start's first gate (0x00745EAF: ForScript_IsHumanoid 0x006A25A0 on the attacker, else the handler answers 0 and
-        // does nothing): the attacker's apr_base CombatModelTree has "combat_humanoid". It holds for every row, a script's
-        // included. The answer 0 is dropped by `StartNextCommand` (0x0073C7D0) and the command, with no sub-action, ends in
-        // success at the next step's head (`paragon_core::START_REFUSED_END`, `StepCommands` 0x0073D320).
         let attacker_look = creatures.iter().find(|c| c.0.0 == attacker).map(|c| c.7.appearance);
-        let humanoid = {
-            let row = world
-                .0
-                .get(attacker)
-                .map(|o| o.appearance)
-                .filter(|a| *a != 0)
-                .or(attacker_look)
-                .unwrap_or(0);
-            let mut functions = paragon_core::Functions::new(&mut world.0);
-            functions.data = Some(&data);
-            paragon_core::combat_humanoid_look(&functions, row)
-        };
-        if !humanoid {
-            world.0.complete(attacker, paragon_core::START_REFUSED_END);
-            info!(
-                "{now:.2} s: object {attacker}'s deathblow on {target} is refused: the attacker is no combat humanoid"
-            );
-            continue;
-        }
-        // The row, the placement and the victim (paragon_core::deathblow_choice, the start handler 0x00745E10), the gore option
-        // taken as on (the game's default; its byte, 0x00838210, is not identified).
-        let choice = {
+        // The start (paragon_core::deathblow_start, the handler 0x00745E10), the gore option taken as on (the game's default; its
+        // byte, 0x00838210, is not identified).
+        let started = {
             let mut rand = || {
                 creatures
                     .iter_mut()
                     .find(|c| c.0.0 == attacker)
                     .map_or(0, |mut c| c.1.random())
             };
-            let mut functions = paragon_core::Functions::new(&mut world.0);
-            functions.data = Some(&data);
-            paragon_core::deathblow_choice(
-                &functions, attacker, target, kind, true, standin, look, playing, &mut rand,
-            )
+            let host = paragon_core::DeathblowHost {
+                gore: true,
+                standin,
+                attacker_look,
+                target_look: look,
+                target_playing: playing,
+                rand: &mut rand,
+            };
+            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_core::deathblow_start(f, attacker, target, kind, host)
+            })
+        };
+        let (choice, cast, placed) = match started {
+            paragon_core::DeathblowStarted::NotHumanoid => {
+                // The handler answers 0; `StartNextCommand` (0x0073C7D0) drops it and the command, with no sub-action, ends in
+                // success at the next step's head (`paragon_core::START_REFUSED_END`, `StepCommands` 0x0073D320).
+                world.0.complete(attacker, paragon_core::START_REFUSED_END);
+                info!(
+                    "{now:.2} s: object {attacker}'s deathblow on {target} is refused: the attacker is no combat humanoid"
+                );
+                continue;
+            }
+            paragon_core::DeathblowStarted::Refused(choice) => {
+                // The weapon class test refused it (0x00745F3D), the movement controller already in state 0 (0x00745EC4).
+                info!(
+                    "{now:.2} s: object {attacker}'s deathblow on {target} is refused ({})",
+                    choice.why
+                );
+                if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
+                    state_zero(&mut c.1, &mut c.4);
+                }
+                world.0.complete(attacker, paragon_core::START_REFUSED_END);
+                continue;
+            }
+            paragon_core::DeathblowStarted::Begun { choice, cast, placed } => (choice, cast, placed),
         };
         let paragon_core::DeathblowChoice {
             row,
@@ -657,40 +664,9 @@ pub(super) fn deathblow(
             why,
         } = choice;
         info!("{now:.2} s: object {attacker}'s deathblow row {row}, placement {placement}, victim {victim:?} ({why})");
-        if row == paragon_core::DEATHBLOW_REFUSED {
-            // The weapon class test refused it (0x00745F3D): the handler answers 0 and queues nothing, having already put the
-            // movement controller in state 0 (0x00745EC4) and run `RemoveTemporaryAnimationTrees` (0x00745EF9); the command
-            // ends as the humanoid test's does.
-            if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
-                state_zero(&mut c.1, &mut c.4);
-            }
-            world.0.complete(attacker, paragon_core::START_REFUSED_END);
-            continue;
-        }
         if let Some(victim) = victim {
-            // The kill, at the start (0x007461C3-0x00746234): the victim's death effect, its APPLY_EFFECT run on its script.
-            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                f.deathblow_death(attacker, victim, row)
-            });
             world.0.melee.release(victim, None);
         }
-        // The attacker's half of the pair (0x0074618F-0x007463D9): bound to its victim, its dwarf offset, its manual placement and the
-        // placement `AddPlayAnimationSubAction` (0x007A5FC0) computes for the cast from `DeathblowParams`.
-        let placed = victim.and_then(|v| {
-            let apr =
-                |id: u32, fallback: Option<i32>| world.0.get(id).map(|o| o.appearance).filter(|a| *a != 0).or(fallback);
-            let (attacker_apr, target_apr) = (apr(attacker, attacker_look), apr(v, look));
-            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_core::deathblow_bind(f, attacker, v, placement, attacker_apr, target_apr)
-            })
-        });
-        // The cast (0x007462FE-0x00746317): the row's sync CastAnim (`GetDeathAnimation(row, 0, 1)`, Die where it has none),
-        // else 107; with no victim it is played all the same.
-        let cast = if row > 0 {
-            paragon_core::get_death_animation(Some(&data), row, false, true)
-        } else {
-            DEATHBLOW_DEFAULT_CAST
-        };
         let chosen = creatures
             .iter_mut()
             .find(|c| c.0.0 == attacker)

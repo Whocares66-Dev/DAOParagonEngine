@@ -37,6 +37,36 @@ pub fn apply_animation_tree_restarts_look_at(name: &str) -> bool {
     !name.is_empty()
 }
 
+impl crate::World {
+    /// `CCCreature::ApplyAnimationTree` (0x006B5B30) asked of `creature`: the order handed to the host (its
+    /// `CreatureData::tree_orders`), and with `temporary` (its fourth argument) a name added by kind 0 or 1 is kept in the
+    /// creature's temporary list (`FUN_0054b380` at the end of that branch), which
+    /// [`Self::remove_temporary_animation_trees`] takes off again. An empty name does nothing (0x006B5B3E).
+    pub fn apply_animation_tree(&mut self, creature: u32, kind: i32, name: &str, temporary: bool) {
+        if name.is_empty() {
+            return;
+        }
+        let Some(o) = self.get_mut(creature) else { return };
+        o.creature.tree_orders.push(crate::world::properties::TreeOrder::Apply {
+            kind,
+            name: name.to_owned(),
+        });
+        if temporary && matches!(kind, APPLY | APPLY_FIRST) {
+            o.creature.temporary_trees.push(name.to_owned());
+        }
+    }
+
+    /// `CCCreature::RemoveTemporaryAnimationTrees` (0x006B5D00): each tree of the temporary list (+0xCA0) removed, in the list's
+    /// order (`ApplyAnimationTree(2, name, 0)`), and the list cleared.
+    pub fn remove_temporary_animation_trees(&mut self, creature: u32) {
+        let Some(o) = self.get_mut(creature) else { return };
+        let names = std::mem::take(&mut o.creature.temporary_trees);
+        for name in names {
+            self.apply_animation_tree(creature, REMOVE, &name, false);
+        }
+    }
+}
+
 /// The animation playing when a tree is removed: its row, whether it loops (`IsAnimationLooping`), and whether a tree has a
 /// node for it (the root tree is the first of the set that has).
 pub struct Playing<'a> {

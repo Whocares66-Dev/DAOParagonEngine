@@ -159,6 +159,10 @@ pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32
     }
 }
 
+/// The death effect's engine int (its +0x54 array's int 3) whose 1 makes its death unsync: set by the type-7 handler for a script
+/// int 1 of 0 (0x007A12E0) and by a deathblow at a large creature's spot (0x0074622B); read by sub-action 51 (0x007AAC10).
+pub(crate) const ENGINE_INT_UNSYNC: usize = 3;
+
 /// A creature's death effect as sub-action 51 (0x007AAC10) plays it: its animation (+0x34) and whether it is a sync death (a
 /// deathblow's, played through 0x007A7290), from the first valid death effect it holds. The sub-action reads engine int 3, which
 /// the type-7 handler sets to 1 exactly when script int 1 is 0; both are read, so a death effect kept from before the handler
@@ -474,13 +478,18 @@ impl Functions<'_> {
     /// target holds one already (0x007A1983-0x007A19A3; `hold_effect` tests it), and else to the native handler 0x007A12E0: APPLY_EFFECT on the target's script, then
     /// ExecuteEffect (command 32), whose sub-action plays the death's animation (here the host's, from [`death_shown`]).
     /// Not ApplyEffectOnObject (0x0065CA20), so the immortal flag is neither read nor cleared. No scripted damage is dealt.
-    pub fn deathblow_death(&mut self, attacker: u32, target: u32, row: i32) {
+    /// A blow at a large creature's spot (`placement` not 0: 0x0074621D) also sets the effect's engine int 3 to 1
+    /// ([`ENGINE_INT_UNSYNC`], `SetInteger(3, 1)` on +0x54 at 0x0074622B) before the add, so sub-action 51 plays its death unplaced.
+    pub fn deathblow_death(&mut self, attacker: u32, target: u32, row: i32, placement: i32) {
         if self.world.get(target).is_none() {
             return;
         }
         let mut death = self.new_effect(TYPE_DEATH, attacker);
         death.duration_type = DURATION_DEATH;
-        death.ints = if row > 0 { vec![row, 1] } else { vec![1, 0] };
+        death.ints = if row != 0 { vec![row, 1] } else { vec![1, 0] };
+        if placement != 0 {
+            super::put(&mut death.engine.ints, ENGINE_INT_UNSYNC, 0, 1);
+        }
         self.hold_effect(target, death);
     }
 

@@ -145,7 +145,7 @@ pub use combat::attack::{
     attack_pending_turn, forced_result, merge_attack_results, movement_disabled, swing_key, swing_lunge, swing_results,
     turn_attack_wanted, turn_goal,
 };
-pub use combat::deathblow::deathblow_bind;
+pub use combat::deathblow::{DeathblowHost, DeathblowStarted, deathblow_bind, deathblow_start};
 pub use combat::decay::{CorpseDecay, Decays, corpse_fade, decay_corpse_hidden, decay_corpses_shown, get_corpse_limit};
 pub use combat::gui_ability_record_exists;
 pub use combat::melee_ring::{

@@ -2284,10 +2284,10 @@ fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
     let mut f = Functions::new(&mut world);
     f.scripts = Some(&mut scripts);
     f.data = Some(&DeathRows);
-    f.deathblow_death(attacker, target, 3);
+    f.deathblow_death(attacker, target, 3, 0);
     assert_eq!(f.log.first().map(String::as_str), Some("33"));
-    f.deathblow_death(attacker, target, 3);
-    f.deathblow_death(attacker, plain, 0);
+    f.deathblow_death(attacker, target, 3, 0);
+    f.deathblow_death(attacker, plain, 0, 0);
     assert!(!world.is_dead(target));
     // The second death effect is refused (0x007A1920, a valid duration type 6 held already): listed, marked invalid, until
     // the target's next age drops it (0x007A0B10).
