@@ -3217,10 +3217,10 @@ impl World {
                 }
                 let base = self.interface.base_mode;
                 // A forced request for the current mode is taken all the same (0x00640D3E); an unforced one is dropped
-                // (0x00640D45). The slot keeps its mode; its force word is zeroed once taken (0x00641EB7).
+                // (0x00640D45). The slot keeps its mode; its force word is zeroed by the switch (0x00641EB7, `Self::switch_taken`),
+                // and a dropped request's is zero already.
                 let taken = base != self.interface.game_mode || self.interface.base_force;
                 self.interface.base_pending = false;
-                self.interface.base_force = false;
                 if taken {
                     self.switch_taken(base, true, leave, true);
                 }
@@ -3349,8 +3349,14 @@ impl World {
             self.dialog_leaving = false; // 0x006913BA
         }
         // A request from the base slot with the stack not empty once the old mode has left is replaced by a second take
-        // (0x00641DB7, 0x00641DC6, 0x00641DF0).
-        if from_base && let Some(second) = self.second_take(old) {
+        // (0x00641DB7, 0x00641DC6, 0x00641DF0). The base slot's force word (+0x94) is zeroed only where the request that
+        // stands came from the base slot: the second take rewrites the from-the-stack byte the switch tests (0x00641EB0), so
+        // a request from the stack that replaces the first leaves the word as it was.
+        let second = if from_base { self.second_take(old) } else { None };
+        if from_base && second.is_none() {
+            self.interface.base_force = false; // 0x00641EB7
+        }
+        if let Some(second) = second {
             match second {
                 Some((second_mode, _)) => mode = second_mode,
                 // The host accepts the conversation and enters the mode (`Self::enter_conversation`), the old mode already left.
@@ -3362,8 +3368,7 @@ impl World {
         }
         self.interface.game_mode = mode;
         // The switch (0x00641D30) clears the waiting requests (`ClearRequests`, 0x00641EAB) at the pregame mode's enter (0x00641EA7) and at the loading
-        // mode's unless its kind is 3 (0x00641EA0). The base slot's request word (+0x94, 0x00641EB7) is zeroed there for a request
-        // not from the stack: the controller keeps no such word here (`Interface::base_mode` is the slot's mode), so nothing is held to clear.
+        // mode's unless its kind is 3 (0x00641EA0).
         if mode == GameMode::Pregame || (mode == GameMode::Loading && self.interface.loading_kind != 3) {
             self.interface.mode_requests.clear();
         }
@@ -3388,8 +3393,11 @@ impl World {
         if mode == GameMode::CharGen {
             self.interface.chargen.finished = false;
         }
-        // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99).
-        self.band_pass_due = true;
+        // `GameMode::Enter` (0x00694AE0) asks the band pass at once (0x00694B99). A switch to no mode (-1, the base slot's
+        // GM_INVALID) enters none (0x00641E50: the mode pointer only zeroed), so asks none.
+        if mode != GameMode::Invalid {
+            self.band_pass_due = true;
+        }
         // After the enter, `SwitchMode` tells the GUI system (its call through `[ClientExoApp+0x158]`, 0x00641EC8), whose
         // `OnGameModeChanged` (0x0060BC60) shows, hides or closes the HUD for the new mode before any of its events run.
         self.interface.on_game_mode_changed();
@@ -8585,6 +8593,154 @@ mod tests {
     /// Every event waiting dropped, so a test sees only what comes after.
     fn drain_events(w: &mut World) {
         while w.next_due_to().is_some() {}
+    }
+
+    /// The events due, each as its kind and ints.
+    fn due_events(w: &mut World) -> Vec<(i32, Vec<i32>)> {
+        let mut due = Vec::new();
+        while let Some((_, q)) = w.next_due_to() {
+            due.push((q.event.kind, q.event.ints));
+        }
+        due
+    }
+
+    /// `GameModeController::SwitchMode` (0x00641D30): a take that answers no request (`JZ` at 0x00641D90) switches nothing,
+    /// records no mode left and sends no event 60.
+    #[test]
+    fn switch_mode_0x00641d30_with_no_request_taken_switches_nothing() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode(GameMode::Explore, true);
+        drain_events(&mut w);
+        let left = w.interface.previous_game_mode;
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert_eq!(w.interface.previous_game_mode, left);
+        assert!(due_events(&mut w).is_empty());
+    }
+
+    /// `SwitchMode` (0x00641D30): the mode left is kept (+0x88, 0x00641DA4), and event 60 goes to the module from the module,
+    /// object 0 the module, int 0 the mode entered and int 1 the mode left (0x00641F19..0x00641F72).
+    #[test]
+    fn switch_mode_0x00641d30_records_the_mode_left_and_tells_the_module() {
+        let mut w = World::default();
+        drain_events(&mut w);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(w.interface.previous_game_mode, GameMode::Explore);
+        let module = w.module();
+        let (to, q) = w.next_due_to().expect("event 60");
+        assert_eq!(to, module);
+        assert_eq!(q.event.kind, GAMEMODE_CHANGE);
+        assert_eq!((q.event.target, q.event.creator), (module, module));
+        assert_eq!(q.event.objects, [module]);
+        assert_eq!(q.event.ints, [GameMode::Movie as i32, GameMode::Explore as i32]);
+    }
+
+    /// `SwitchMode` (0x00641D30) leaves the old mode (slot +0x1C, 0x00641DB0) before it enters the new (slot +0x18,
+    /// 0x00641E8B): the leave runs while the mode is still the old one.
+    #[test]
+    fn switch_mode_0x00641d30_leaves_the_old_mode_before_entering_the_new() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        let mut during = None;
+        w.leave_dialogue_with(|w| during = Some(w.interface.game_mode));
+        assert_eq!(during, Some(GameMode::Dialog));
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+    }
+
+    /// `SwitchMode` (0x00641D30): a base-slot request replaced by the second take (0x00641DE9) is replaced by the oldest
+    /// request the leave filed, the later ones waiting.
+    #[test]
+    fn switch_mode_0x00641d30_second_take_is_the_oldest_request_the_leave_filed() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        assert!(w.interface.mode_requests.is_empty());
+        w.leave_dialogue_with(|w| {
+            w.interface.set_game_mode(GameMode::Movie, false);
+            w.interface.set_game_mode(GameMode::Gui, false);
+        });
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(
+            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [GameMode::Gui]
+        );
+    }
+
+    /// `SwitchMode` (0x00641D30): a request taken from the stack gets no second take (the byte tested at 0x00641DB2 set), so
+    /// a request its leave filed waits for the next take.
+    #[test]
+    fn switch_mode_0x00641d30_a_stack_request_gets_no_second_take() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.leave_dialogue_with(|w| w.interface.set_game_mode(GameMode::Gui, false));
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(
+            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [GameMode::Gui]
+        );
+    }
+
+    /// `SwitchMode` (0x00641D30) zeroes the base slot's force word (+0x94, 0x00641EB7) when the request that stands came
+    /// from the base slot, a force the old mode's leave set included; when the second take replaced it with a stack request,
+    /// the from-the-stack byte it rewrote is set (0x00641EB0) and the word is kept.
+    #[test]
+    fn switch_mode_0x00641d30_zeroes_the_base_force_only_for_a_base_slot_request() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.leave_dialogue_with(|w| w.interface.set_game_mode(GameMode::Explore, true));
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(!w.interface.base_force);
+
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.interface.set_game_mode(GameMode::Combat, true);
+        w.leave_dialogue_with(|w| w.interface.set_game_mode(GameMode::Movie, false));
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert_eq!(
+            (w.interface.base_mode, w.interface.base_force),
+            (GameMode::Combat, true)
+        );
+    }
+
+    /// `SwitchMode` (0x00641D30) to no mode (-1, the base slot's GM_INVALID): no mode is entered (0x00641E50..0x00641E69, so
+    /// `GameMode::Enter`'s band pass is not asked), and event 60 is sent all the same, int 0 -1.
+    #[test]
+    fn switch_mode_0x00641d30_to_no_mode_enters_none_but_tells_the_module() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        drain_events(&mut w);
+        w.interface.set_game_mode(GameMode::Invalid, false);
+        w.band_pass_due = false;
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Invalid);
+        assert!(!w.band_pass_due);
+        assert_eq!(
+            due_events(&mut w),
+            [(GAMEMODE_CHANGE, vec![GameMode::Invalid as i32, GameMode::Dialog as i32])]
+        );
+
+        let mut w = World::default();
+        w.switch_mode(GameMode::Dialog, true);
+        w.band_pass_due = false;
+        w.leave_dialogue();
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        assert!(w.band_pass_due, "a mode entered asks the band pass");
+    }
+
+    /// `SwitchMode` (0x00641D30) with no module (`GetModule` 0 at 0x00641EE7): the switch is made, no event 60 sent.
+    #[test]
+    fn switch_mode_0x00641d30_with_no_module_sends_no_event() {
+        let mut w = World::default();
+        drain_events(&mut w);
+        w.module = OBJECT_INVALID;
+        w.interface.set_game_mode(GameMode::Movie, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Movie);
+        assert!(due_events(&mut w).is_empty());
     }
 
     /// `GameModeController::TakeRequest` (0x00640C60), the gate at 0x00640C80..0x00640CC1: under a cutscene (no base mode,
