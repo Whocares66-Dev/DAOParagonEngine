@@ -720,6 +720,50 @@ fn removecommandbyindex_0x0065c040_pops_the_object_then_the_index_and_pushes_not
     assert_eq!(queue_seconds(&w, c), [1.0]);
 }
 
+/// SETCOMMANDRESULT (0x0065C0B0): the int is written as it is over the object's +0x3D4 (0x0065C0FC), negative or not,
+/// the last write kept.
+#[test]
+fn setcommandresult_0x0065c0b0_stores_the_int_as_given() {
+    use crate::vm::commands::SET_COMMAND_RESULT;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for result in [7, -3, 0, i32::MIN] {
+        call(&mut w, c, SET_COMMAND_RESULT, &[O(c), I(result)]);
+        assert_eq!(w.get(c).unwrap().command_result, result);
+    }
+}
+
+/// SETCOMMANDRESULT (0x0065C0B0): the object is `GetObjectById`'s (0x005D5BE0 at 0x0065C0EF). An id it does not answer
+/// (an area's, the module's, OBJECT_INVALID, one not there) keeps nothing (`JZ` at 0x0065C0F6) and the call succeeds.
+#[test]
+fn setcommandresult_0x0065c0b0_an_id_getobjectbyid_does_not_find_keeps_nothing() {
+    use crate::vm::commands::SET_COMMAND_RESULT;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    let before = [area, module].map(|o| w.get(o).unwrap().command_result);
+    for o in [area, module, OBJECT_INVALID, 0x7FFF_0000] {
+        assert!(
+            call(&mut w, c, SET_COMMAND_RESULT, &[O(o), I(9)]).is_empty(),
+            "object {o:#x}"
+        );
+    }
+    assert_eq!([area, module].map(|o| w.get(o).unwrap().command_result), before);
+}
+
+/// SETCOMMANDRESULT (0x0065C0B0): the object is popped first (0x0065C0BD), then the int (0x0065C0DC), and nothing is
+/// pushed (0x0065C102 returns 0).
+#[test]
+fn setcommandresult_0x0065c0b0_pops_the_object_then_the_int_and_pushes_nothing() {
+    use crate::vm::commands::SET_COMMAND_RESULT;
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let stack = call(&mut w, c, SET_COMMAND_RESULT, &[O(c), I(4)]);
+    assert!(stack.is_empty(), "{stack:?}");
+    assert_eq!(w.get(c).unwrap().command_result, 4);
+}
+
 #[test]
 fn set_command_int_changes_nothing_set_command_float_returns_it() {
     let mut w = World::default();

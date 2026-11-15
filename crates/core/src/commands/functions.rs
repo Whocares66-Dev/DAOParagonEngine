@@ -368,11 +368,14 @@ impl Functions<'_> {
                     _ => Value::Object(c.object(index)),
                 });
             }
-            // SetCommandResult 0x0065C0B0: handler (DAOLib dev/script_commands)
+            // SetCommandResult 0x0065C0B0: handler (DAOLib dev/script_commands). Both pops come first (0x0065C0BD,
+            // 0x0065C0DC), then the object, `GetObjectById`'s (0x005D5BE0 at 0x0065C0EF, `World::object_mut`), whose +0x3D4
+            // (`command_result`) takes the int as it is (0x0065C0FC); an id not found, or the module's, an area's or the
+            // party's, keeps nothing (`JZ` at 0x0065C0F6). Nothing is pushed (0x0065C102 returns 0).
             SET_COMMAND_RESULT => {
                 let object = m.pop_object()?;
                 let result = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(object) {
+                if let Some(o) = self.world.object_mut(object) {
                     o.command_result = result;
                 }
             }
