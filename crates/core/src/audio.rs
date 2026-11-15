@@ -1352,15 +1352,20 @@ pub fn release_named<V>(attached: &mut Vec<(std::sync::Arc<str>, V)>, name: &str
 /// `AnimBase::ReleaseClipAttachments` (0x00A603C0): the sounds kept under the clip `name` all leave `attached` (the map's
 /// `erase` of the key at 0x00A6048F), but they are stopped (`SoundManager::StopEvent`, 0x00A60474) only where the clip's
 /// length in whole milliseconds is above 0 (`GetNodeLengthByName` 0x00A5EE50, the `JLE` at 0x00A6043F): `length_seconds`
-/// times 1000 as a double (0x00A5EEA0), truncated (`_ftol2_sse`). The sounds of a shorter clip are dropped but play on to
-/// their own end. Answers the sounds to stop, in the order they were kept.
+/// times the double 1000.0 at 0x00AEBC00 (the `FMUL` at 0x00A5EEA0), truncated (`_ftol2_sse`). The sounds of a shorter clip
+/// are dropped but play on to their own end. Answers the sounds to stop, in the order they were kept.
+///
+/// Not ported: a clip no tree has (`GetNodeLengthByName`'s branch at 0x00A5EEC0, -1000 ms, nothing stopped). Each caller
+/// finds the clip's tree first (`SetWeight` 0x00A6062C, `StopAnimation` 0x00A60716, `StopClipGroup` 0x00A60783), and
+/// Paragon releases only clips that are nodes of the creature's graph, each with its own length. Nor the checked
+/// iterators' `_invalid_parameter_noinfo` guards (0x00A603E3 to 0x00A60464), which never fire.
 pub fn release_clip_attachments<V>(
     attached: &mut Vec<(std::sync::Arc<str>, V)>,
     name: &str,
     length_seconds: f32,
 ) -> Vec<V> {
     let gone = release_named(attached, name);
-    let length_ms = (f64::from(length_seconds) * 1000.0) as i32;
+    let length_ms = (f64::from(length_seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32;
     if length_ms > 0 { gone } else { Vec::new() }
 }
 
@@ -1422,10 +1427,13 @@ mod clip_sound_tests {
     /// and stops nothing; one of 1 ms stops its sounds.
     #[test]
     fn release_clip_attachments_0x00a603c0_truncates_the_length_to_whole_milliseconds() {
+        let one_ms = 1.0 / crate::ai_slice::MS_PER_SECOND;
         let mut attached = kept();
-        assert!(release_clip_attachments(&mut attached, "mh_walk", 0.0009).is_empty());
+        assert!(release_clip_attachments(&mut attached, "mh_walk", 0.9 * one_ms).is_empty());
         let mut attached = kept();
-        assert_eq!(release_clip_attachments(&mut attached, "mh_walk", 0.001), vec![1, 3]);
+        assert_eq!(release_clip_attachments(&mut attached, "mh_walk", one_ms), vec![1, 3]);
+        let mut attached = kept();
+        assert!(release_clip_attachments(&mut attached, "mh_walk", -0.9 * one_ms).is_empty());
     }
 
     /// 0x00A603C0 (0x00A6042D): a clip with nothing kept under its name does nothing.
