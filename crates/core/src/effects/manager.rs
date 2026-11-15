@@ -98,9 +98,11 @@ pub(crate) enum Callback {
 
 impl Functions<'_> {
     /// `EffectsManager::ForEachMatchingEffect` (0x0079F5D0): the callback for each effect of the holder that matches, over the
-    /// list as it stood when the walk began (an effect an earlier callback took away is not given). A callback answering
-    /// [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs once if any was
-    /// (`CCCreature::MarkEffectsDirty` 0x0069EB30: the host's, which reads the list afresh).
+    /// list as it stood when the walk began (the copy at 0x0079F623; an effect an earlier callback took away is not given).
+    /// Each effect is tested when the walk reaches it (`MatchesAll`, CALL 0x0079F659), so it is judged as earlier callbacks
+    /// left it. A callback answering [`Walked::Drop`] has the effect taken off the list; then the holder's slot 0x34 runs
+    /// once, after the walk, if any was (0x0079F688..0x0079F694, `CCCreature::MarkEffectsDirty` 0x0069EB30: the host's,
+    /// which reads the list afresh).
     ///
     /// `events` is the holder's events byte (+4, set by its constructor, cleared by the quiet removals 0x007A16F0): off, no
     /// REMOVE_EFFECT is raised (`RaiseRemoveEffect` 0x007A0840 tests it).
@@ -111,19 +113,19 @@ impl Functions<'_> {
         callback: Callback,
         events: bool,
     ) {
-        let ids: Vec<i32> = self.world.get(holder).map_or_else(Vec::new, |o| {
-            o.effects
-                .iter()
-                .filter(|e| filter.matches_all(e))
-                .map(|e| e.id)
-                .collect()
-        });
+        let ids: Vec<i32> = self
+            .world
+            .get(holder)
+            .map_or_else(Vec::new, |o| o.effects.iter().map(|e| e.id).collect());
+        let mut dropped = false;
         for id in ids {
             // An effect gone from the list is the exe's dangling pointer, which its walk is not safe against: not given.
+            // One still listed is tested as it stands now (0x0079F659).
             if !self
                 .world
                 .get(holder)
-                .is_some_and(|o| o.effects.iter().any(|e| e.id == id))
+                .and_then(|o| o.effects.iter().find(|e| e.id == id))
+                .is_some_and(|e| filter.matches_all(e))
             {
                 continue;
             }
@@ -136,8 +138,11 @@ impl Functions<'_> {
                 if pictured {
                     super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
                 }
-                crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
+                dropped = true; // MOV BL, 0x1 (0x0079F681)
             }
+        }
+        if dropped {
+            crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
         }
     }
 
@@ -718,6 +723,95 @@ mod tests {
             Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
             assert!(w.get(c).unwrap().creature.timers.effects_dirty, "invalid {invalid}");
         }
+    }
+
+    /// `ForEachMatchingEffect` (0x0079F5D0): the loop (0x0079F630..0x0079F686) gives the callback each effect that
+    /// `MatchesAll` accepts, in list order. An effect it refuses (JZ 0x0079F683) gets no callback and stays listed.
+    #[test]
+    fn for_each_matching_effect_gives_only_matching_effects_in_list_order() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY, DURATION_TEMPORARY]);
+        let filter = EffectFilter::default().exclude(Test::Id(2));
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, true);
+        // Each callback's end hands its pose (`effect_poses`) in the order the walk reached it.
+        assert_eq!(w.effect_poses, [(c, 1, false), (c, 3, false)]);
+        assert_eq!(listed(&w, c), [(2, true)]);
+    }
+
+    /// `MatchesAll` (CALL 0x0079F659) runs inside the loop, so an effect is judged as earlier callbacks left it. Ending the
+    /// death effect first restarts the stopped innate visual (`RemoveDeathEffectHandler` 0x007A1410). Then the visual no
+    /// longer passes a filter that asks for a stopped visual: it is not given, and it stays listed.
+    #[test]
+    fn for_each_matching_effect_tests_each_effect_when_the_walk_reaches_it() {
+        use super::super::{DURATION_DEATH, DURATION_INNATE, TYPE_DEATH, TYPE_VISUAL_EFFECT};
+        let mut w = World::default();
+        // The hero in the same area, as for any creature whose visuals are made (`ShouldStartEffectVisual`'s level).
+        let (hero, module) = (w.hero(), w.module());
+        w.get_mut(hero).unwrap().area = module;
+        let c = w.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let death = EffectData {
+            id: 4,
+            kind: TYPE_DEATH,
+            duration_type: DURATION_DEATH,
+            creator: c,
+            ..Default::default()
+        };
+        let crust = EffectData {
+            id: 1,
+            kind: TYPE_VISUAL_EFFECT,
+            duration_type: DURATION_INNATE,
+            creator: c,
+            ints: vec![77],
+            visual_stopped: true,
+            ..Default::default()
+        };
+        w.get_mut(c).unwrap().effects = vec![death, crust];
+        let stopped = |e: &EffectData| e.kind == TYPE_DEATH || e.visual_stopped;
+        let filter = EffectFilter::default().require(Test::When(&stopped));
+        Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
+        assert_eq!(w.applied_visuals, [(c, 1, 77)]);
+        assert_eq!(listed(&w, c), [(1, true)]);
+    }
+
+    /// A callback answering 1 has its effect taken off the list (CALL 0x0079F67C). Any other answer (JNZ 0x0079F673) leaves
+    /// it listed: `RemoveEffectKeep`'s 3 keeps it, and so does `ApplyEffect`'s answer for a listed effect.
+    #[test]
+    fn for_each_matching_effect_drops_only_an_effect_answered_1() {
+        for (callback, kept) in [
+            (Callback::RemoveAndDrop, false),
+            (Callback::RemoveKeep, true),
+            (Callback::Apply, true),
+        ] {
+            let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+            Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), callback, false);
+            assert_eq!(listed(&w, c).len(), usize::from(kept), "{callback:?}");
+        }
+    }
+
+    /// The holder's slot 0x34 (CALL 0x0079F694, `MarkEffectsDirty` 0x0069EB30) runs after the walk only if an effect was
+    /// dropped (BL set at 0x0079F681, tested at 0x0079F688): a walk whose filter refuses every effect leaves the holder clean.
+    #[test]
+    fn for_each_matching_effect_marks_the_holder_dirty_only_after_a_drop() {
+        for (filter, dirty) in [
+            (EffectFilter::default().require(Test::Id(9)), false),
+            (EffectFilter::default(), true),
+        ] {
+            let (mut w, c) = holder_with(&[DURATION_TEMPORARY, DURATION_TEMPORARY]);
+            w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+            Functions::new(&mut w).for_each_matching_effect(c, &filter, Callback::RemoveAndDrop, false);
+            assert_eq!(w.get(c).unwrap().creature.timers.effects_dirty, dirty);
+        }
+    }
+
+    /// A holder with no effects gives an empty copy. The loop ends at once (0x0079F636/0x0079F643), so no callback runs, no
+    /// effect is dropped, and the holder is not marked dirty.
+    #[test]
+    fn for_each_matching_effect_over_no_effects_does_nothing() {
+        let (mut w, c) = holder_with(&[]);
+        w.get_mut(c).unwrap().creature.timers.effects_dirty = false;
+        Functions::new(&mut w).for_each_matching_effect(c, &EffectFilter::default(), Callback::RemoveAndDrop, true);
+        assert!(w.effect_poses.is_empty());
+        assert!(!w.get(c).unwrap().creature.timers.effects_dirty);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }
 
     /// `GetEffectFloatProduct` (0x0079F910) filters with InvalidWordIs(0): an invalid effect of the type adds no factor, a
