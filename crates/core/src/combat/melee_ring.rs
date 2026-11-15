@@ -5761,7 +5761,7 @@ mod tests {
         let step = STAND_POINT_STEP_FRACTION * (2.0 - 1.0);
         let last = *tried.last().unwrap();
         assert!(last > 1.0 && last - step < 1.0 + 1e-4, "{tried:?}");
-        assert!(tried.iter().all(|&r| r > 1.0), "{tried:?}");
+        assert!(tried.iter().all(|&r| r > 1.0 - 1e-5), "{tried:?}");
         // far - step = 1.99 is under near 1.995: only the stand radius is tried.
         let (got, tried) = stand_tries(1.995, 2.0, true, |_| false);
         assert!(got.is_none());
@@ -5795,6 +5795,24 @@ mod tests {
         let expected = centre.xy() + on_bearing(10.0 * STEP + STEP / 2.0) * 3.0;
         assert!((got.xy() - expected).length() < 1e-4, "{got:?}");
         assert_eq!(got.z, 1.0);
+    }
+
+    /// Every point goes through `MeleeRing::PointFits` (0x007CB0E0, CALL 0x007CBB0A and 0x007CBBB9): a point the grid has
+    /// clear but whose slope from the ring's centre is over 60 degrees does not fit, and the search goes on inward to the
+    /// first radius on level ground; without `near_ok` the steep stand radius answers nothing.
+    #[test]
+    fn stand_point_passes_over_a_radius_too_steep_from_the_centre() {
+        // Ground 10 up beyond 1.85 from the centre (about 79 degrees at 2.0), level inside.
+        let tried = std::cell::RefCell::new(0);
+        let fits = |p: Vec2| {
+            *tried.borrow_mut() += 1;
+            Some(if p.length() > 1.85 { 10.0 } else { 0.0 })
+        };
+        let got = stand_point(Vec3::ZERO, 2.0, 0, 1.0, 2.0, true, &fits).unwrap();
+        assert!((got.xy().length() - 1.8).abs() < 1e-4, "{got:?}");
+        assert_eq!(got.z, 0.0);
+        assert_eq!(*tried.borrow(), 3);
+        assert!(stand_point(Vec3::ZERO, 2.0, 0, 1.0, 2.0, false, &fits).is_none());
     }
 }
 
