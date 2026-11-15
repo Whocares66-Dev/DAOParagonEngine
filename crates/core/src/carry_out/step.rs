@@ -10,7 +10,7 @@
 //! spot's and the jump's searches, the rays) it asks of its [`CommandHost`]; the app answers with Bevy's players and the
 //! install. The state the sub-actions keep is the creature's [`Carrying`].
 
-use super::carrying::{Carrying, Follow};
+use super::carrying::{Carrying, Follow, StartAt};
 use super::search::{Searching, Then, grow_path, step_search};
 use super::{Fly, FlyClip, Resume, TalkApproach};
 use crate::approach::{self, Approach, Band, TIMEOUT};
@@ -119,6 +119,10 @@ pub trait CommandHost<N> {
     fn enter_idle(&mut self);
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self);
+    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its int 2,
+    /// `mode` ([`crate::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws): weapons not as asked
+    /// are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
+    fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
     /// A cleared PlayAnimation's clip let run out (`Commands::PlayAnimationEnd` 0x00746E80 stops none).
     fn let_clip_run_out(&mut self);
     /// The row's clip played, looping, at the commands' blend, where the creature has one.
@@ -305,18 +309,29 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
             }
         }
     }
-    // #34: a move whose start a group move put off (0x006ADF70's delay) sets off when it is due, its way found as a retargeted
-    // move's is (below), to where its command says then.
-    if let Some(due) = host.parts().0.start_at {
-        if now < due {
+    // #34: a move whose start a group move put off (0x006ADF70's delay) sets off when it is due: sub-action 14's first run
+    // ([`set_off`]), to where its command says then. A click's retarget meanwhile set flag 3, which the first run sets itself
+    // and its move update's search takes (0x007A6D82, 0x007A9307): one search.
+    if let Some(start) = host.parts().0.start_at {
+        if now < start.due {
             return Outcome::Done;
         }
-        let here = host.here();
-        let c = host.parts().0;
-        c.start_at = None;
-        c.moving = true;
-        c.goal = Some(here);
-        host.begin_move();
+        host.parts().0.start_at = None;
+        let command =
+            cx.f.world
+                .get_mut(object)
+                .and_then(|o| o.current.as_mut())
+                .filter(|c| c.kind == MOVE_TO_LOCATION)
+                .map(|c| {
+                    c.set_flag(crate::FLAG_REGOAL, false);
+                    c.clone()
+                });
+        if let Some(command) = command
+            && let Some(place) = command.location.map(|l| l.position)
+        {
+            set_off(cx, host, &command, place, start.mode);
+            return Outcome::Done;
+        }
     }
     if let Some(outcome) = follow(cx, host) {
         return outcome;
@@ -1174,13 +1189,23 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
         }
         TalkApproach::ToSpot { spot, range, face } => {
             c.talk_face = Some(face);
-            (spot, (range, 0.0), false)
+            // Sub-action 14's first run ([`move_to_location`]) on the start's fresh data (0x00745538..0x00745556: float 0 and vector 0,
+            // no int 2, so no weapon state): a speaker already within its PerSpace of the spot has arrived, and the turn
+            // (sub-action 40) and the talk follow as after the walk.
+            let Some((spot, range)) = move_to_location(cx, host, spot, (range, 0.0), 0) else {
+                host.parts().0.talking = Some(target);
+                let update_ms = cx.update_ms;
+                arrive(cx, host, update_ms);
+                return;
+            };
+            (spot, range, false)
         }
         TalkApproach::Here => {
             begin_talk(cx.f.world, c, target, object);
             return;
         }
     };
+    let c = host.parts().0;
     c.follow = follows.then_some(Follow {
         command: command.id,
         target,
@@ -1836,10 +1861,10 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 }
 
 /// Moves and jumps: to a location's place, or to an object's. A group move's member sets off after its delay (#34,
-/// [`super::move_start_at`]); else sub-action 14's first run (`CSSubActionHandler::MoveToLocation` 0x007A99B0): a creature
-/// already in the band of floats 0 and 1 about the place has arrived, else the first call of the move's search, in the
-/// start's own update (the first run goes on to the move update, 0x007A9BB9): an answer due on a later call is answer 4 now,
-/// asked again on the next update.
+/// [`super::move_start_at`]); else sub-action 14's first run ([`set_off`], `CSSubActionHandler::MoveToLocation` 0x007A99B0):
+/// a creature already in the band of floats 0 and 1 about the place has arrived, else the first call of the move's search,
+/// in the start's own update (the first run goes on to the move update, 0x007A9BB9): an answer due on a later call is
+/// answer 4 now, asked again on the next update.
 fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
     let target = match command.kind {
@@ -1864,40 +1889,76 @@ fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
         jump(cx, host, command, target);
         return;
     }
+    // Sub-action 14's int 2 is the start's (`GetMovementMode` 0x00745250, CALL at 0x007456FB), asked before the delay.
+    let mode = crate::drive::creature_movement_mode(cx.f.world, object);
     if let Some(due) = super::move_start_at(command, now) {
-        host.parts().0.start_at = Some(due);
+        host.parts().0.start_at = Some(StartAt { due, mode });
         return;
     }
-    // Sub-action 14's first run (`CSSubActionHandler::MoveToLocation` 0x007A99B0, on a copy of the command's data): vector 0
-    // put on the ground (`CCArea::GroundHeight` 0x00685430 at 0x007A9A6C, asked at its own z) and written to vectors 0 and 1,
-    // floats 0 and 1 clamped (`ClampRangeFloats` 0x007A2270 at 0x007A9A94), float 2 their difference ([`Band::ranged`]).
-    let target = target
-        .xy()
-        .extend(cx.ctx.data.and_then(|d| d.ground_height(target)).unwrap_or(target.z));
-    let range = approach::clamp_range(
+    set_off(cx, host, command, target, mode);
+}
+
+/// A move to a location's sub-action 14 from its first run ([`move_to_location`]) on the command's `place` and floats 0 and
+/// 1, `mode` its int 2: arrived, the move's turn (sub-action 42) follows as after a walk ([`arrive`]); else the first call of
+/// the move's search, in this update.
+fn set_off<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, place: Vec3, mode: i32) {
+    let floats = (
         command.floats.first().copied().unwrap_or(0.0),
         command.floats.get(1).copied().unwrap_or(0.0),
     );
-    // Already within floats 0 and 1 of vector 0 (`WithinBand` 0x007A3090 at 0x007A9B53), the sight not asked (no move to a
-    // location sets flag 7): the sub-action answers 1 (0x007A9B66) before its `SetWeaponState`, its modes' cancel and its goal,
-    // with no search; the move's turn (sub-action 42) follows as after a walk.
-    if crate::within_band(host.here().xy(), target.xy(), range.0, range.1) {
+    let Some((goal, range)) = move_to_location(cx, host, place, floats, mode) else {
         let update_ms = cx.update_ms;
         arrive(cx, host, update_ms);
         return;
-    }
+    };
     host.parts().0.searching = Some(Searching {
         command: command.id,
-        goal: target,
+        goal,
         range,
         calls: 0,
         then: Then::Move {
             location: command.kind == MOVE_TO_LOCATION,
             retarget: false,
-            asked: target,
+            asked: goal,
         },
     });
     step_search(cx, host);
+}
+
+/// `CSSubActionHandler::MoveToLocation` (0x007A99B0), sub-action 14, its first run (flag 0 clear) up to the move update:
+/// vector 0, `place`, is put on the ground (`CCArea::GroundHeight` 0x00685430 at 0x007A9A6C) and written to vectors 0 and
+/// 1; floats 0 and 1 (`floats`) are clamped (`ClampRangeFloats` 0x007A2270 at 0x007A9A94). A creature already in their
+/// band about the place (`WithinBand` 0x007A3090 at 0x007A9B53) answers 1 (0x007A9B66) with nothing else done: none.
+/// Else the weapon state is set from int 2, `mode`, over the legs (`SetWeaponState(creature, int 2, 1)` at 0x007A9B7E) and
+/// the place and the clamped floats are answered, for the search the caller starts: [`step_search`]'s first call switches
+/// off the auto-cancel modes (0x007A9B96), chooses the goal (`SetApproachGoal` 0x007A6CA0 at 0x007A9BA4), sets float 2 to
+/// float 0 less float 1 ([`Band::ranged`], 0x007A9AEC) and runs the move update (0x007A9BB9), as every later run does
+/// alone (the JNZ at 0x007A9A10).
+///
+/// Left out: the -3 for a null creature, sub-action or data (0x007A99DA) and for a creature in no area (0x007A9A03), which
+/// no start passes (each adds sub-action 14 for a creature it has, with data it made) and no command's step meets (it runs
+/// for the creatures of the world's areas); flag 7's sight (`Combat::LineOfSightToPoint` at 0x007A9B1B), a flag none of the
+/// data run here has (`CommandMoveToLocation` 0x0066F080 sets flags 1 and 10, `QueueMoveToLocation` 0x0069EF30 flags 1, 6,
+/// 9 and 12, `Commands::StartConversationStart` 0x007452A0 flag 1); and vector 2, the standing count's last place
+/// (0x007A9A3D), which the move update's search block places itself ([`step_search`]).
+/// Not run through here: an interaction's walk to its spot and an ability's to a ground point, which start their own
+/// searches ([`begin_interaction`], `crate::cast`).
+fn move_to_location<N>(
+    cx: &mut StepCx<'_, '_>,
+    host: &mut dyn CommandHost<N>,
+    place: Vec3,
+    floats: (f32, f32),
+    mode: i32,
+) -> Option<(Vec3, (f32, f32))> {
+    let place = place
+        .xy()
+        .extend(cx.ctx.data.and_then(|d| d.ground_height(place)).unwrap_or(place.z));
+    let (most, least) = approach::clamp_range(floats.0, floats.1);
+    if crate::within_band(host.here().xy(), place.xy(), most, least) {
+        return None;
+    }
+    host.set_weapon_state(cx.f.world, cx.object, mode, cx.now);
+    Some((place, (most, least)))
 }
 
 /// A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33, and each

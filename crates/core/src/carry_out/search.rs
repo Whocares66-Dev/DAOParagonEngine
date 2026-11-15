@@ -89,8 +89,9 @@ pub struct Searching {
     /// The search's goal (its ends are kept while it answers 4: RequestPath 0x0073EA80 takes the controller's own
     /// start and goal while 0x0073D6E0 says a search is under way).
     pub goal: Vec3,
-    /// Floats 0 and 1 of the move (the most and the least), as given: the walk's goal and band come of them
-    /// ([`crate::move_update::plain_goal`], [`Band::ranged`]); (0, 0) for a move to a place.
+    /// Floats 0 and 1 of the move (the most and the least): the walk's goal and band come of them
+    /// ([`crate::move_update::plain_goal`], [`Band::ranged`]); a move to a place's own, clamped by its first run
+    /// (`ClampRangeFloats` 0x007A2270), and (0, 0) for its retarget.
     pub range: (f32, f32),
     /// The sub-action's runs that have asked (the first is the fresh search's); the search's own state is the movement
     /// controller's (its `search`).

@@ -2615,6 +2615,8 @@ mod tests {
         asked_radius: std::cell::Cell<Option<f32>>,
         /// Whether it has the combat movement tree's strafe leaves.
         strafes: bool,
+        /// The modes its weapon state was set with (`SetWeaponState`'s second argument), in order.
+        weapon_modes: Vec<i32>,
         /// The safe spot it finds for a jump: none by default.
         landing: Option<Vec3>,
         /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures' discs.
@@ -2683,6 +2685,9 @@ mod tests {
         fn play_pause(&mut self) {}
         fn enter_idle(&mut self) {}
         fn begin_move(&mut self) {}
+        fn set_weapon_state(&mut self, _: &mut World, _: u32, mode: i32, _: f32) {
+            self.weapon_modes.push(mode);
+        }
         fn let_clip_run_out(&mut self) {}
         fn play_looping(&mut self, _: i32) {}
         fn step_animation(&mut self, _: &mut World, _: u32, _: f32) -> bool {
@@ -4357,7 +4362,7 @@ mod tests {
         let (mut w, c) = mover(move_here(Vec3::X, 300, &[]));
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 10.0);
-        let due = host.carrying.start_at.expect("the walk put off");
+        let due = host.carrying.start_at.expect("the walk put off").due;
         assert!((due - 10.3).abs() < 1e-4, "{due}");
         assert!(host.carrying.searching.is_none(), "no search yet");
         step(&mut w, &mut host, c, 10.2);
@@ -4563,8 +4568,8 @@ mod tests {
         assert_eq!(host.carrying.goal, Some(Vec3::new(3.0, 0.0, 2.0)));
     }
 
-    /// The JNZ at 0x007A9A10: a later run (flag 0 set) goes straight to the move update, so the modes are cancelled once, by
-    /// the first run alone.
+    /// The JNZ at 0x007A9A10: a later run (flag 0 set) goes straight to the move update, so the modes are cancelled and the
+    /// weapon state set once, by the first run alone.
     #[test]
     fn move_to_location_0x007a99b0_a_later_run_cancels_no_mode() {
         let (mut w, c) = moder(Vec3::new(4.0, 0.0, 0.0), &[]);
@@ -4578,6 +4583,100 @@ mod tests {
         }
         assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
         assert!(cancelled(&mut w, c).is_empty());
+        assert_eq!(host.weapon_modes.len(), 1, "the first run's alone");
+    }
+
+    /// 0x007A9B74..0x007A9B7E: a first run not in its band calls `SetWeaponState(creature, int 2, 1)` with the mode the
+    /// start stored (`GetMovementMode` 0x00745250, CALL at 0x007456FB): 2 (sheathe) out of combat, 1 (draw) in combat.
+    #[test]
+    fn move_to_location_0x007a99b0_a_first_run_that_walks_sets_the_weapon_state_from_the_starts_mode() {
+        for (combat, mode) in [(false, 2), (true, 1)] {
+            let (mut w, c) = mover(move_to(Vec3::new(3.0, 0.0, 0.0), &[]));
+            if combat {
+                w.get_mut(c).unwrap().state.insert("combat_state", 1);
+            }
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            assert_eq!(host.weapon_modes, [mode], "combat {combat}");
+        }
+    }
+
+    /// 0x007A9B5D..0x007A9B66: an arrived first run returns 1 before `SetWeaponState` (0x007A9B7E).
+    #[test]
+    fn move_to_location_0x007a99b0_an_arrived_first_run_sets_no_weapon_state() {
+        let (mut w, c) = mover(move_to(Vec3::new(0.03, 0.0, 0.0), &[]));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(host.weapon_modes.is_empty());
+    }
+
+    /// Sub-action 36 before 14 (`Commands::MoveToLocationStart` 0x00745630): the first run after the delay is the same first
+    /// run, its int 2 the mode asked at the start (0x007456FB), not the creature's when the delay runs out; it sets the
+    /// weapon state and cancels the modes then, not while the delay runs, and in its band it arrives with neither.
+    #[test]
+    fn move_to_location_0x007a99b0_the_first_run_after_the_starts_delay_is_the_same_first_run() {
+        let delayed = |at: Vec3| {
+            let mut command = move_to(at, &[]);
+            command.ints[crate::MOVE_DELAY] = 300;
+            let (mut w, c) = mover(command);
+            w.get_mut(c).unwrap().creature.modal = vec![5];
+            (w, c)
+        };
+        let data = Modes { ground: None };
+
+        let (mut w, c) = delayed(Vec3::new(3.0, 0.0, 0.0));
+        let mut host = Bare::default();
+        step_with(&mut w, &mut host, c, 10.0, None, &data);
+        assert!(host.carrying.start_at.is_some());
+        assert!(
+            host.weapon_modes.is_empty() && cancelled(&mut w, c).is_empty(),
+            "nothing while it waits"
+        );
+        // In combat by the time the delay is out: the mode is still the start's.
+        w.get_mut(c).unwrap().state.insert("combat_state", 1);
+        step_with(&mut w, &mut host, c, 10.4, None, &data);
+        assert!(host.carrying.start_at.is_none());
+        assert_eq!(host.weapon_modes, [2]);
+        assert_eq!(cancelled(&mut w, c), ["t5"]);
+
+        let (mut w, c) = delayed(Vec3::new(0.03, 0.0, 0.0));
+        let mut host = Bare::default();
+        step_with(&mut w, &mut host, c, 10.0, None, &data);
+        assert!(ends(&mut w, c).is_empty(), "still waiting");
+        step_with(&mut w, &mut host, c, 10.4, None, &data);
+        assert!(host.weapon_modes.is_empty() && cancelled(&mut w, c).is_empty());
+        assert!(host.carrying.searching.is_none() && !host.carrying.moving);
+        assert_eq!(ends_by_next(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// The first run as a conversation's walk to its spot (`Commands::StartConversationStart` 0x007452A0 adds sub-action 14
+    /// at 0x00745556 with float 0 the speaker's PerSpace and no int 2): a speaker within PerSpace + 0.05 of the spot has
+    /// arrived (0x007A9B66) with no search, and the turn or the talk follows; one outside it searches, and with int 2 0
+    /// `SetWeaponState` does nothing (0x007A4FBD).
+    #[test]
+    fn move_to_location_0x007a99b0_a_talks_walk_to_its_spot_arrives_in_the_band_about_the_spot() {
+        // The spot is the target's place and its facing times (radius 1 + PerSpace 0.6): (0, 0.4), 0.4 from the speaker.
+        let (mut w, c, t) = talker(Vec3::new(0.0, 2.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let mut host = Bare::default();
+        host.controller.orientation = Vec3::X;
+        step(&mut w, &mut host, c, 0.0);
+        let k = &host.carrying;
+        assert!(k.searching.is_none(), "no search");
+        assert!(
+            k.talking == Some(t) || k.talk_due == Some(t),
+            "the turn or the talk follows"
+        );
+        assert!(host.weapon_modes.is_empty());
+
+        // The spot (0, 3.4) is out of the band: the search is asked, and the weapon state's mode is the unset int 2, 0.
+        let (mut w, c, _) = talker(Vec3::new(0.0, 5.0, 0.0), 1.0, Vec3::new(0.0, -1.0, 0.0));
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        step_on(&mut w, &mut host, c, 0.0, &mut grid);
+        let k = &host.carrying;
+        assert!(k.searching.is_some() || k.moving, "the walk's search");
+        assert!(k.talk_due.is_none());
+        assert_eq!(host.weapon_modes, [0]);
     }
 
     /// An arrived first run is sub-action 14 done (0x007A9B66), so sub-action 42 follows: the creature turns to the

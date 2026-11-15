@@ -45,6 +45,17 @@ pub struct Follow {
     pub allow_dead: bool,
 }
 
+/// A move to a location waiting out its start's delay (sub-action 36 before sub-action 14, `Commands::MoveToLocationStart`
+/// 0x00745630).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StartAt {
+    /// When the walk sets off, the creatures' clock in seconds.
+    pub due: f32,
+    /// Sub-action 14's int 2, the weapon-state mode the start asked (`GetMovementMode` 0x00745250, CALL at 0x007456FB), which
+    /// its first run hands to `SetWeaponState` (0x007A9B7E).
+    pub mode: i32,
+}
+
 /// What a creature's command under way keeps between its updates.
 #[derive(Default)]
 pub struct Carrying {
@@ -79,8 +90,9 @@ pub struct Carrying {
     /// #34: where its move to a location is going, so a move retargeted in place (the party follow's, a click's) is found
     /// its way again.
     pub goal: Option<Vec3>,
-    /// #34: when a move to a location whose start a group move put off (`super::move_start_at`) sets off.
-    pub start_at: Option<f32>,
+    /// #34: a move to a location whose start a group move put off (`super::move_start_at`): when it sets off, and with
+    /// what weapon-state mode.
+    pub start_at: Option<StartAt>,
     /// A walk's path search still answering 4, still searching (RequestPath 0x0073EA80, once an update from the move
     /// update 0x007A9130): the goal it keeps, the calls it has had and what the walk is for; asked again each update
     /// until its answer is due (`step_search`, `Route::call`).

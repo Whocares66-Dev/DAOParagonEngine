@@ -719,6 +719,10 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_, '_, '_> {
         self.performer.begin_move(self.walker, self.player, self.transitions);
     }
 
+    fn set_weapon_state(&mut self, world: &mut paragon_core::World, object: u32, mode: i32, now: f32) {
+        super::performer::set_weapon_state(world, self.performer, self.player, object, mode, now);
+    }
+
     fn let_clip_run_out(&mut self) {
         let row = self.transitions.row(); // 0x006956B8
         super::performer::let_clip_run_out(
