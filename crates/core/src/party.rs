@@ -1982,15 +1982,34 @@ fn next_approval_seq(world: &World) -> i32 {
 /// need not be a creature's: one that is not keeps its record unplaced, as [`restore_approval`] keeps a load's. The list's
 /// closing call (slot +0x24 on +0x300, 0x00635A77) keeps no state Paragon has.
 pub fn for_script_set_follower_approval_enabled(world: &mut World, follower: u32, enabled: bool) {
-    let own = is_creature(world, follower)
+    let mut own = is_creature(world, follower)
         && world
             .get(follower)
             .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0);
-    let unplaced = world
+    let mut unplaced = world
         .party_state
         .approval_unplaced
         .iter()
         .position(|(_, r)| r.0 as u32 == follower);
+    // The exe's list has one record an id, whoever has the id: a record kept unplaced whose id a creature has since
+    // taken is that creature's record (the match at 0x006359E8), so it is placed on it, in its place in the list.
+    if !own
+        && is_creature(world, follower)
+        && let Some(at) = unplaced
+    {
+        let (seq, (_, approval, description)) = world.party_state.approval_unplaced.remove(at);
+        if let Some(c) = world.get_mut(follower) {
+            c.state.insert("approval_enabled", 1);
+            c.state.insert("approval_seq", seq);
+            c.state.insert("approval", approval);
+            match description {
+                Some(d) => c.state.insert("approval_description", d as i32),
+                None => c.state.remove("approval_description"),
+            };
+        }
+        own = true;
+        unplaced = None;
+    }
     if own || unplaced.is_some() {
         if !enabled {
             // The record deleted (0x00635A32, 0x00635A40).
@@ -6928,7 +6947,8 @@ mod tests {
     }
 
     /// One record an id, the first match answering (`JZ` at 0x00634222): a creature that has the id of a record a load kept
-    /// unplaced answers that record until it has its own, then its own.
+    /// unplaced answers that record, and enabling it finds that record and makes no second (`JZ` at 0x006359EC): an
+    /// approval change is then added to the loaded approval (0x006311A0).
     #[test]
     fn for_script_get_follower_approval_0x006341c0_a_creatures_record_answers_before_an_unplaced_one() {
         let mut w = World::default();
@@ -6937,10 +6957,11 @@ mod tests {
         w.party_state.approval_unplaced.push((0, (f as i32, -20, None)));
         assert_eq!(for_script_get_follower_approval(&w, f), -20);
         call(&mut w, hero, SET_FOLLOWER_APPROVAL_ENABLED, &[O(f), I(1)]);
+        assert_eq!(for_script_get_follower_approval(&w, f), -20);
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(7), I(0)]);
-        assert_eq!(for_script_get_follower_approval(&w, f), 7);
-        assert_eq!(approval_of(&mut w, hero, f), [I(7)]);
-        assert_eq!(approval_records(&w), [(f as i32, 7, None)]);
+        assert_eq!(for_script_get_follower_approval(&w, f), -13);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-13)]);
+        assert_eq!(approval_records(&w), [(f as i32, -13, None)]);
     }
 
     /// Asking reads only: the approval, its description and the records stay as they were.
