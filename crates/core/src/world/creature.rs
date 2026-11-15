@@ -5996,6 +5996,24 @@ mod tests {
         }
     }
 
+    /// GetCreatureRank (0x0066BB30): a creature's rank attribute (+0x4B0, read at 0x0066BB74) is pushed as it stands
+    /// (`MOV ESI, EAX` at 0x0066BB79, `PUSH ESI` at 0x0066BB81), whoever wrote it and with no clamp: one int, and the
+    /// attribute is left as it was.
+    #[test]
+    fn getcreaturerank_0x0066bb30_answers_a_creatures_rank_as_stored() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let other = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        w.get_mut(other).unwrap().state.insert("rank", 2);
+        for v in [3, 0, -7, 1000] {
+            w.get_mut(c).unwrap().state.insert("rank", v);
+            assert_eq!(call(&mut w, other, GET_CREATURE_RANK, &[O(c)]), [I(v)], "{v}");
+            assert_eq!(w.get(c).unwrap().state["rank"], v);
+        }
+        // The object popped is the one read, not the caller.
+        assert_eq!(call(&mut w, c, GET_CREATURE_RANK, &[O(other)]), [I(2)]);
+    }
+
     /// GetCreatureRank (0x0066BB30): a creature whose rank was never set answers 0, and the answer is one int.
     #[test]
     fn getcreaturerank_0x0066bb30_is_0_for_a_creature_never_ranked() {
