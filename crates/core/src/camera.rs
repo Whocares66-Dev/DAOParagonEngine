@@ -1908,6 +1908,23 @@ mod tests {
         assert_eq!((c.pull, c.release), (0.0, 0.0));
     }
 
+    /// `CameraRig::ClearPullIn` (0x006C2350) writes only +0x34 and +0x38: the rest of the camera stands as it was.
+    #[test]
+    fn clear_pull_in_leaves_the_rest_of_the_camera() {
+        let mut c = Camera {
+            pull: FIXTURE_PULL,
+            release: FIXTURE_RELEASE,
+            yaw: 1.25,
+            pitch: 0.5,
+            ..Camera::default()
+        };
+        let mut expected = c.clone();
+        expected.pull = 0.0;
+        expected.release = 0.0;
+        c.clear_pull_in();
+        assert_eq!(format!("{c:?}"), format!("{expected:?}"));
+    }
+
     /// Fixture: a party member's PerSpace.
     const MEMBER_SPACE: f32 = 0.35;
     /// Fixture: a focus 60 m off the screen.
