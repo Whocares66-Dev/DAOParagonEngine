@@ -883,31 +883,6 @@ fn refresh_heroes_0x006cfb60_reads_a_metas_module_list_and_overrides() {
     assert_eq!(meta.module_overrides, "SP;");
 }
 
-/// `SaveGame::IsSupportedVersion` (0x00645510): a save whose SaveVersionInternal is negative (the engine's default -1 for an
-/// absent field, as core's reader `savegame::Read` defaults it) or whose BuildNumber is below 8183 is refused; 0 is a version the engine takes.
-#[test]
-fn is_supported_version_0x00645510_refuses_a_negative_version_and_an_old_build() {
-    let mut save = Save::from_parts(
-        Default::default(),
-        Default::default(),
-        Default::default(),
-        Vec::new(),
-        Vec::new(),
-        0,
-        0,
-    );
-    save.build = 8183;
-    save.save_version = 0;
-    assert!(save.supported());
-    save.save_version = -1;
-    assert!(!save.supported(), "an absent SaveVersionInternal reads as -1");
-    save.save_version = 3;
-    save.build = 8182;
-    assert!(!save.supported());
-    save.build = -1;
-    assert!(!save.supported(), "an absent BuildNumber reads as -1");
-}
-
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]

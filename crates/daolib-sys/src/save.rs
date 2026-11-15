@@ -2663,3 +2663,54 @@ mod slot_folder_tests {
         assert_eq!(names, ["chars", "Ana Maria2", "Saves", "AutoSave_1"]);
     }
 }
+
+#[cfg(test)]
+mod supported_tests {
+    use super::Save;
+
+    fn save(build: i32, save_version: i32) -> Save {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.build = build;
+        save.save_version = save_version;
+        save
+    }
+
+    /// `SaveGame::IsSupportedVersion` (0x00645510): a SaveVersionInternal of 0 or more (`SETGE` at 0x00645610) with a
+    /// BuildNumber of 8183 or more (0x0064561C) is a save the load takes.
+    #[test]
+    fn is_supported_version_0x00645510_takes_a_good_version_and_a_new_build() {
+        assert!(save(8183, 0).supported());
+        assert!(save(9000, 3).supported());
+    }
+
+    /// 0x00645605 to 0x00645610: a negative SaveVersionInternal is refused, -1 (an absent field's default, 0x006455B2)
+    /// as any other, however new the build.
+    #[test]
+    fn is_supported_version_0x00645510_refuses_a_negative_version() {
+        assert!(!save(9000, -1).supported(), "an absent SaveVersionInternal reads as -1");
+        assert!(!save(9000, -5).supported());
+    }
+
+    /// 0x0064561C to 0x00645624: a BuildNumber below 8183 is refused with a good version, -1 (an absent field's
+    /// default, 0x00645583) too.
+    #[test]
+    fn is_supported_version_0x00645510_refuses_an_old_build() {
+        assert!(!save(8000, 3).supported());
+        assert!(!save(-1, 3).supported(), "an absent BuildNumber reads as -1");
+    }
+
+    /// `JGE` at 0x00645622: 8183 itself passes the build's test, 8182 does not.
+    #[test]
+    fn is_supported_version_0x00645510_takes_build_8183_and_not_8182() {
+        assert!(save(8183, 1).supported());
+        assert!(!save(8182, 1).supported());
+    }
+}
