@@ -5765,3 +5765,183 @@ fn set_trap_detected_0x0065a740_acts_on_a_change_alone() {
     set_trap_detected(&mut world, me, trap, 0);
     assert_eq!(trap_step(flag(&world), 3, 5), TrapStep::Lift);
 }
+
+/// A state controller for SetPlaceableActionResult (0x0065EEC0): appearance 1's state 0 offers action 1 (Success0 2,
+/// Success0a 4) and action 5 (Success1 6, Success1a 7); state 1 offers action 1 with both results -1 and action 1 again as
+/// Action1 (Success1 3). Appearance 2 has no controller.
+struct ActionResults;
+
+impl crate::world::game::Data for ActionResults {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
+        (appearance == 1).then_some(())?;
+        Some(match state {
+            0 => [1, 2, 4, 5, 6, 7, 0],
+            1 => [1, -1, -1, 1, 3, 3, 0],
+            _ => [9, 0, 0, 0, 0, 0, 0],
+        })
+    }
+}
+
+/// An object of `kind` and `appearance` in state `state`, its action under way 1.
+fn action_result_placeable(world: &mut World, kind: ObjectType, appearance: i32, state: i32) -> u32 {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(kind, "p", "p", area, Vec3::ZERO);
+    let o = world.get_mut(p).unwrap();
+    o.appearance = appearance;
+    o.state.insert(PLACEABLE_STATE, state);
+    o.state.insert(PLACEABLE_ACTION, 1);
+    p
+}
+
+/// SetPlaceableActionResult(oPlaceable, nAction, bSuccess, bVariation) run with [`ActionResults`]: what it left on the stack.
+fn set_placeable_action_result(world: &mut World, o: u32, action: i32, success: i32, variation: i32) -> Vec<Value> {
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            int(variation),
+            int(success),
+            int(action),
+            object(o),
+            Op::Action {
+                command: SET_PLACEABLE_ACTION_RESULT,
+                args: 4,
+            },
+            Op::Retn,
+        ],
+    ));
+    let mut machine = Machine::default();
+    let mut f = Functions::new(world);
+    f.data = Some(&ActionResults);
+    machine.run(&script, &mut f).unwrap();
+    machine.stack().to_vec()
+}
+
+fn placeable_state_of(world: &World, o: u32) -> i32 {
+    world.get(o).unwrap().state[PLACEABLE_STATE]
+}
+
+fn action_under_way(world: &World, o: u32) -> i32 {
+    world.get(o).unwrap().state.get(PLACEABLE_ACTION).copied().unwrap_or(0)
+}
+
+/// SetPlaceableActionResult (0x0065EEC0) pops the object, the action, bSuccess, then bVariation, and pushes nothing
+/// (0x0065EECD..0x0065EF14, the return at 0x0065EF4E): action 1, success, no variation gives Success0 (2).
+#[test]
+fn set_placeable_action_result_0x0065eec0_pops_object_action_success_variation_and_pushes_nothing() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    assert_eq!(set_placeable_action_result(&mut world, p, 1, 1, 0), []);
+    assert_eq!(placeable_state_of(&world, p), 2);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065EF2E): an object that is no placeable keeps its action under way and
+/// its state; an area and no object are left alone too.
+#[test]
+fn set_placeable_action_result_0x0065eec0_leaves_anything_not_a_placeable_alone() {
+    let mut world = World::default();
+    let c = action_result_placeable(&mut world, ObjectType::Creature, 1, 0);
+    assert_eq!(set_placeable_action_result(&mut world, c, 1, 1, 0), []);
+    assert_eq!(placeable_state_of(&world, c), 0);
+    assert_eq!(action_under_way(&world, c), 1);
+    let area = world.get(c).unwrap().area;
+    assert_eq!(set_placeable_action_result(&mut world, area, 1, 1, 0), []);
+    assert!(!world.get(area).unwrap().state.contains_key(PLACEABLE_STATE));
+    assert_eq!(set_placeable_action_result(&mut world, OBJECT_INVALID, 1, 1, 0), []);
+}
+
+/// 0x0074FC4F: a placeable's action under way (+0x68C) is cleared whatever the result, a failed one too.
+#[test]
+fn set_placeable_action_result_0x0074fc10_clears_the_action_under_way_either_way() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, p, 1, 0, 0);
+    assert_eq!(action_under_way(&world, p), 0);
+    world.get_mut(p).unwrap().state.insert(PLACEABLE_ACTION, 1);
+    set_placeable_action_result(&mut world, p, 8, 1, 0);
+    assert_eq!(action_under_way(&world, p), 0);
+}
+
+/// 0x0074FC20: bSuccess FALSE changes no state, with or without the variation.
+#[test]
+fn set_placeable_action_result_0x0074fc10_a_failure_changes_no_state() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, p, 1, 0, 0);
+    assert_eq!(placeable_state_of(&world, p), 0);
+    set_placeable_action_result(&mut world, p, 1, 0, 1);
+    assert_eq!(placeable_state_of(&world, p), 0);
+}
+
+/// GetActionResult (0x00A3BB10): Action0 matched gives Success0, or Success0a with any non-zero variation; the new state
+/// is set as SetPlaceableState sets it (the state left kept, 0x0074F9D0).
+#[test]
+fn set_placeable_action_result_0x00a3bb10_action0_gives_success0_or_success0a() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, p, 1, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 2);
+    assert_eq!(world.get(p).unwrap().state[PLACEABLE_STATE_BEFORE], 0);
+    let q = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, q, 1, 7, 2);
+    assert_eq!(placeable_state_of(&world, q), 4);
+}
+
+/// GetActionResult (0x00A3BB10): Action1 matched gives Success1, or Success1a with the variation; Action0 is tested
+/// first, so an action that is both takes Action0's result.
+#[test]
+fn set_placeable_action_result_0x00a3bb10_action1_after_action0() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, p, 5, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 6);
+    let q = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, q, 5, 1, 1);
+    assert_eq!(placeable_state_of(&world, q), 7);
+    // State 1 offers action 1 as Action0 (results -1) and as Action1 (results 3): Action0's -1 is taken, nothing changes.
+    let r = action_result_placeable(&mut world, ObjectType::Placeable, 1, 1);
+    set_placeable_action_result(&mut world, r, 1, 1, 0);
+    assert_eq!(placeable_state_of(&world, r), 1);
+}
+
+/// GetActionResult (0x00A3BB10): an action of 0 (0x00A3BB29), or one the state offers in neither slot (0x00A3BB52),
+/// answers 0xFFFF: no change.
+#[test]
+fn set_placeable_action_result_0x00a3bb10_action_0_or_unoffered_changes_nothing() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 0);
+    set_placeable_action_result(&mut world, p, 0, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 0);
+    set_placeable_action_result(&mut world, p, 3, 1, 1);
+    assert_eq!(placeable_state_of(&world, p), 0);
+}
+
+/// 0x0074FC40: a matched result of -1 (0xFFFF) leaves the state, with or without the variation.
+#[test]
+fn set_placeable_action_result_0x0074fc10_a_result_of_minus_one_changes_nothing() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 1, 1);
+    set_placeable_action_result(&mut world, p, 1, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 1);
+    set_placeable_action_result(&mut world, p, 1, 1, 1);
+    assert_eq!(placeable_state_of(&world, p), 1);
+    assert!(!world.get(p).unwrap().state.contains_key(PLACEABLE_STATE_BEFORE));
+}
+
+/// 0x0074FC1E: a placeable with no state controller (+0x654 null) has its action cleared and its state kept.
+#[test]
+fn set_placeable_action_result_0x0074fc10_no_controller_only_clears_the_action() {
+    let mut world = World::default();
+    let p = action_result_placeable(&mut world, ObjectType::Placeable, 2, 0);
+    set_placeable_action_result(&mut world, p, 1, 1, 0);
+    assert_eq!(placeable_state_of(&world, p), 0);
+    assert_eq!(action_under_way(&world, p), 0);
+}

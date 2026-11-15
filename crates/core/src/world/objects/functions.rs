@@ -116,8 +116,10 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
 /// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
 /// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
 /// TreasureCategory and LocPopupText. SetPlaceableState (0x0065EE60) finds its object with `GetPlaceableById`
-/// (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else alone.
+/// (0x005D5B40, the `JZ` at 0x0065EEA6) and leaves anything else alone, as SetPlaceableActionResult (0x0065EEC0, the `JZ`
+/// at 0x0065EF2E) does.
 const PLACEABLE_ONLY: &[u16] = &[
+    SET_PLACEABLE_ACTION_RESULT,
     GET_TRAP_DETECTION_DIFFICULTY,
     GET_TRAP_DISARM_DIFFICULTY,
     SET_TRAP_DETECTED,
@@ -1010,6 +1012,12 @@ impl Functions<'_> {
                 let action = m.pop_int()?;
                 let success = m.pop_int()? != 0;
                 let variation = m.pop_int()? != 0;
+                // The object, the action, success and variation all popped first (0x0065EECD..0x0065EF14), then found by
+                // `GetPlaceableById` (0x005D5B40, called at 0x0065EF27): anything not a placeable is left alone, its action
+                // under way too (the `JZ` at 0x0065EF2E past the call).
+                if refused(self.world, o) {
+                    return Ok(());
+                }
                 let row = self.placeable_row(o, None);
                 if let Some(p) = self.world.get_mut(o) {
                     p.state.remove(PLACEABLE_ACTION);
