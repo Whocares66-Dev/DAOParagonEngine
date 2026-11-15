@@ -1737,19 +1737,74 @@ mod tests {
         assert!((slope_at(&eased, 0.125) - 1.0).abs() < 1e-5);
     }
 
+    /// The parameter Bezier::SolveParameter (0x007CCDF0) found for a segment with these times at `time`, read back through
+    /// `slope_at`: with the values 0, 0, 0, 1 the slope is 3s² over the span.
+    fn solved_parameter(times: [f32; 4], time: f32) -> f32 {
+        let span = times[3] - times[0];
+        let slope = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 1.0]), time);
+        (slope * span / 3.0).sqrt()
+    }
+
+    /// Bezier::SolveParameter 0x007CCDF0: the parameter is where the time curve u³T0 + 3u²s·C1 + 3us²·C2 + s³T1 reaches the time,
+    /// within the tolerance; only the times move it, the values do not.
     #[test]
-    fn slope_at_solves_the_bezier_parameter_by_twenty_halvings_raising_the_lower_end_unless_past() {
-        // A span of 2^20 with time controls at a quarter and three quarters: the end time is never within the tolerance of
-        // a midpoint, every step raises the lower end, and the parameter after the 20 steps is 1 - 2^-20; values s³ give
-        // 3s² over the span.
+    fn solve_parameter_finds_where_the_time_curve_reaches_the_time() {
+        // Time curve s³: the time 0.3 is reached at s = 0.3^(1/3).
+        let times = [0.0, 0.0, 0.0, 1.0];
+        let s = solved_parameter(times, 0.3);
+        assert!((s * s * s - 0.3).abs() <= 2.0 * SOLVE_PARAMETER_TOLERANCE, "s = {s}");
+        // Doubling the end value doubles the slope exactly: the same s, the values not read by the search.
+        let one = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 1.0]), 0.3);
+        let two = slope_at(&slope_bezier(times, [0.0, 0.0, 0.0, 2.0]), 0.3);
+        assert_eq!(two, 2.0 * one);
+        // The control times do move it: time controls at thirds (x = s) put the time 0.3 at s = 0.3.
+        let even = solved_parameter([0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0], 0.3);
+        assert!((even - 0.3).abs() < 1e-4, "s = {even}");
+    }
+
+    /// 0x007CCE12-0x007CCE23: the first parameter tried is the midpoint of [0, 1]; a time the curve has there is answered 0.5.
+    #[test]
+    fn solve_parameter_tries_the_midpoint_first() {
+        // Time controls at thirds of a span of 3: x(s) = 3s, x(0.5) = 1.5.
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(slope_at(&v, 1.5), 3.0 * 0.25 / 3.0);
+    }
+
+    /// 0x007CCEA8 `FCOMP` with the float at 0x00B23124, `TEST AH,0x41` / `JNP`: the search stops at an offset at or below
+    /// SOLVE_PARAMETER_TOLERANCE, the tolerance itself included, and goes on past it.
+    #[test]
+    fn solve_parameter_stops_at_an_offset_no_more_than_the_tolerance() {
+        // Times -1, -1, 1, 1: x(0.5) = 0 exactly. The time -tolerance is off by the tolerance exactly at 0.5.
+        let times = [-1.0, -1.0, 1.0, 1.0];
+        let v = slope_bezier(times, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(slope_at(&v, -SOLVE_PARAMETER_TOLERANCE), 3.0 * 0.25 / 2.0);
+        // Twice the tolerance off at 0.5: the search moves on, to a parameter below 0.5.
+        let s = solved_parameter(times, -2.0 * SOLVE_PARAMETER_TOLERANCE);
+        assert!(s < 0.5, "s = {s}");
+    }
+
+    /// 0x007CCEB5-0x007CCECE: a curve past the time moves the upper end to the midpoint, one short of it the lower end.
+    #[test]
+    fn solve_parameter_lowers_the_upper_end_where_the_curve_is_past_the_time() {
+        // x(s) = 3s over a span of 3: x(0.5) = 1.5 is past 0.75, so the next try is 0.25, exact; short of 2.25, so 0.75.
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(slope_at(&v, 0.75), 3.0 * 0.0625 / 3.0);
+        assert_eq!(slope_at(&v, 2.25), 3.0 * 0.5625 / 3.0);
+    }
+
+    /// `CMP DL, 0x14` / `JC` at 0x007CCED0: at most SOLVE_PARAMETER_STEPS midpoints. A time never within the tolerance of one
+    /// answers the 20th: 1 - 2^-20 toward the end, 2^-20 toward the start, not the end itself.
+    #[test]
+    fn solve_parameter_answers_the_last_of_twenty_midpoints() {
+        // A span of 2^20 with time controls at a quarter and three quarters: no midpoint is within the tolerance of either end.
         let span = (1u32 << SOLVE_PARAMETER_STEPS) as f32;
         let v = slope_bezier([0.0, span / 4.0, 3.0 * span / 4.0, span], [0.0, 0.0, 0.0, 1.0]);
-        let s = 1.0 - 1.0 / span;
-        assert_eq!(slope_at(&v, span), 3.0 * s * s / span);
-        // A NaN off the time curve is not past it: it raises the lower end too, to the same parameter.
-        assert_eq!(slope_at(&v, f32::NAN), 3.0 * s * s / span);
-        // Stopping within the tolerance: the midpoint 0.5 is exact at once.
-        assert_eq!(slope_at(&v, span / 2.0), 3.0 * 0.25 / span);
+        let last = 1.0 - 1.0 / span;
+        assert_eq!(slope_at(&v, span), 3.0 * last * last / span);
+        let first = 1.0 / span;
+        assert_eq!(slope_at(&v, 0.0), 3.0 * first * first / span);
+        // A NaN time is not past the curve: it raises the lower end each step, to the same parameter as the end.
+        assert_eq!(slope_at(&v, f32::NAN), 3.0 * last * last / span);
     }
 
     /// `HENCH:<tag>` names the member after the hero by tag; `HENCH...N` the Nth of the party but never the owner.
