@@ -1792,6 +1792,49 @@ mod tests {
         assert_eq!(slope_at(&v, 2.25), 3.0 * 0.5625 / 3.0);
     }
 
+    /// Bezier::DerivativeAt 0x007CCF90 calls SolveParameter (0x007CCF9E) and differentiates at its s, not at the time: on the
+    /// time curve s³ the time 0.125 is s = 0.5, where values s³ have dV/ds = 0.75 (at s = 0.125 it would be 0.046875).
+    #[test]
+    fn derivative_at_differentiates_at_the_solved_parameter_not_the_time() {
+        let v = slope_bezier([0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(slope_at(&v, 0.125), 0.75);
+    }
+
+    /// 0x007CCFAE-0x007CCFFD: dV/ds = V0(-3 + 6s - 3s²) + C1v(3 - 12s + 9s²) + C2v(6s - 9s²) + V1·3s², each value with its own
+    /// weight. At s = 0.25 (x = 3s, the time 0.75) the weights are -1.6875, 0.5625, 0.9375, 0.1875, over the span 3.
+    #[test]
+    fn derivative_at_weighs_each_value_by_its_own_basis_derivative() {
+        let times = [0.0, 1.0, 2.0, 3.0];
+        let weights = [-1.6875, 0.5625, 0.9375, 0.1875];
+        for (k, weight) in weights.into_iter().enumerate() {
+            let mut values = [0.0; 4];
+            values[k] = 1.0;
+            let slope = slope_at(&slope_bezier(times, values), 0.75);
+            assert!((slope - weight / 3.0).abs() < 1e-6, "value {k}: {slope}");
+        }
+    }
+
+    /// Only the four values (+4, +0xC, +0x14, +0x1C) enter the sum, and the weights add to 0: equal values have no slope, whatever
+    /// the times or the time asked for.
+    #[test]
+    fn derivative_at_of_equal_values_is_zero() {
+        for times in [[0.0, 1.0, 2.0, 3.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.9, 1.0, 2.0]] {
+            let v = slope_bezier(times, [2.0; 4]);
+            for t in [0.1, 0.5, 0.75, 0.9] {
+                assert!(slope_at(&v, t).abs() < 1e-5, "times {times:?} at {t}");
+            }
+        }
+    }
+
+    /// At s = 0 dV/ds is 3(C1v - V0), at s = 1 3(V1 - C2v). The ends are reached to within the search's last halvings: x = 3s
+    /// over a span of 3, at its start and end times.
+    #[test]
+    fn derivative_at_is_the_end_tangents_at_the_segments_ends() {
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [1.0, 2.0, 5.0, 9.0]);
+        assert!((slope_at(&v, 0.0) - 3.0 * (2.0 - 1.0) / 3.0).abs() < 1e-3);
+        assert!((slope_at(&v, 3.0) - 3.0 * (9.0 - 5.0) / 3.0).abs() < 1e-3);
+    }
+
     /// `CMP DL, 0x14` / `JC` at 0x007CCED0: at most SOLVE_PARAMETER_STEPS midpoints. A time never within the tolerance of one
     /// answers the 20th: 1 - 2^-20 toward the end, 2^-20 toward the start, not the end itself.
     #[test]
