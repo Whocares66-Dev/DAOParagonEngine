@@ -217,8 +217,10 @@ impl ShadowReach {
     }
 }
 
-/// The camera's blend above which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, compared at 0x0045377C.
-pub const SPLIT_BLEND_FROM: f32 = 0.4;
+/// The camera's blend above which `UpdateSplits` moves the maps out: the double 0.4 at 0x00AE7128, which the camera's
+/// float is compared with at 0x0045377C (`FCOM double ptr`). It is a double: the float nearest 0.4 is a little above it,
+/// and so widens.
+pub const SPLIT_BLEND_FROM: f64 = 0.4;
 
 /// The reach the near map's far end goes toward as the camera's blend goes to 1 (`s_splitBlendReach`, the float 20.0 at
 /// 0x00BF20D0, loaded at 0x00453789).
@@ -228,10 +230,10 @@ pub const SPLIT_BLEND_REACH: f32 = 20.0;
 /// (its slot 0x98, `ICameraInternal::GetFloat138` 0x004656A0), which `CClientExoApp::FrameUpdate` (0x005D7560) sets from
 /// the explore camera's zoom (`camera::frame_update_split_blend`), moves both reaches out by the same length once it is
 /// above [`SPLIT_BLEND_FROM`]: d = blend x ([`SPLIT_BLEND_REACH`] - near), near + d and far + d. At or under it the reaches
-/// stand. Both reaches take the same d, so holding the far to the near ([`ShadowReach::update`]) before or after it gives
+/// stand (the float is widened to the double for the compare, as the x87 does). Both reaches take the same d, so holding the far to the near ([`ShadowReach::update`]) before or after it gives
 /// the same pair.
 pub fn update_splits_widened(near: f32, far: f32, blend: f32) -> (f32, f32) {
-    if blend > SPLIT_BLEND_FROM {
+    if f64::from(blend) > SPLIT_BLEND_FROM {
         let d = (SPLIT_BLEND_REACH - near) * blend;
         (near + d, far + d)
     } else {
@@ -448,15 +450,29 @@ mod reach_tests {
         assert_eq!(update_splits_widened(near, far, 0.5), (12.5, 22.5));
     }
 
-    /// The compare at 0x0045377C (`TEST AH, 0x41`, `JNZ`): only a float above 0.4 widens; 0.4 itself, anything under it and
-    /// the camera's 0 leave the reaches as they are.
+    /// The compare at 0x0045377C (`FCOM double ptr [0x00AE7128]`, `TEST AH, 0x41`, `JNZ`): only a float above the double 0.4
+    /// widens; the float just under it, anything further under and the camera's 0 leave the reaches as they are.
     #[test]
     fn a_camera_float_at_or_under_the_threshold_leaves_the_reaches() {
         let (near, far) = CREATED_REACHES;
-        for blend in [0.0, 0.25, SPLIT_BLEND_FROM] {
+        // The float one step under the float nearest 0.4.
+        let just_under = f32::from_bits((SPLIT_BLEND_FROM as f32).to_bits() - 1);
+        assert!(f64::from(just_under) < SPLIT_BLEND_FROM);
+        for blend in [0.0, 0.25, just_under] {
             assert_eq!(update_splits_widened(near, far, blend), (near, far), "{blend}");
         }
         assert_ne!(update_splits_widened(near, far, 0.41), (near, far));
+    }
+
+    /// The compare at 0x0045377C is with a double (0x00AE7128): the float nearest 0.4 is a little above that double, so a
+    /// camera float of exactly that widens the reaches, by 0.4 x (20 - near).
+    #[test]
+    fn update_splits_0x00453740_the_float_nearest_the_threshold_is_above_the_double_and_widens() {
+        let (near, far) = CREATED_REACHES;
+        let nearest = SPLIT_BLEND_FROM as f32;
+        let d = (SPLIT_BLEND_REACH - near) * nearest;
+        assert_eq!(update_splits_widened(near, far, nearest), (near + d, far + d));
+        assert_ne!(update_splits_widened(near, far, nearest), (near, far));
     }
 
     /// 0x004537A6 and 0x004537AD add the same length to the near and to the far before the far is held to the near at the
