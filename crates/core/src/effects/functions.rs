@@ -1107,6 +1107,137 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::EffectModifyProperty` (0x00662BB0): EffectModifyProperty and EffectModifyPropertyHostile
+    /// (nProperty, fChange, nProperty2, fChange2, nProperty3, fChange3).
+    mod effect_modify_property {
+        use super::super::super::{EffectData, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
+        use crate::Value::{Float as F, Int as I};
+        use crate::math::Vec3;
+        use crate::script_commands::{EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE};
+        use crate::test_support::{call, world};
+        use crate::world::EngineData;
+        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+
+        fn made_with(w: &mut World, caller: u32, command: u16, properties: [i32; 3]) -> EffectData {
+            let [a, b, c] = properties;
+            let stack = call(w, caller, command, &[I(a), F(1.5), I(b), F(2.5), I(c), F(3.5)]);
+            assert_eq!(stack.len(), 1);
+            let Value::Engine(e) = &stack[0] else {
+                panic!("{stack:?}")
+            };
+            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+                panic!("no effect")
+            };
+            e.clone()
+        }
+
+        fn made(w: &mut World, caller: u32) -> EffectData {
+            made_with(w, caller, EFFECT_MODIFY_PROPERTY, [5, 6, 7])
+        }
+
+        /// CGameEffect(0x3F4) at 0x00662CAD: EffectModifyProperty's effect is a modify-property one, a new id each call.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_makes_a_modify_property_effect() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let a = made(&mut w, hero);
+            let b = made(&mut w, hero);
+            assert_eq!((a.kind, b.kind), (TYPE_MODIFY_PROPERTY, TYPE_MODIFY_PROPERTY));
+            assert_ne!(a.id, 0);
+            assert_ne!(a.id, b.id);
+        }
+
+        /// `CMP [ESP+0x38],0x34F` at 0x00662C72, CGameEffect(0x422) at 0x00662C93: the hostile command's is a
+        /// decrease-property effect, with the same pairs.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_the_hostile_command_makes_a_decrease_property_effect() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY_HOSTILE, [5, 6, 7]);
+            assert_eq!(e.kind, TYPE_DECREASE_PROPERTY);
+            assert_eq!(
+                (e.ints.as_slice(), e.floats.as_slice()),
+                (&[5, 6, 7][..], &[1.5, 2.5, 3.5][..])
+            );
+        }
+
+        /// SetInteger(0) at 0x00662CC9 and SetFloat(0) at 0x00662CDA: the first pair whatever its property, 0 or below too.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_always_takes_the_first_pair() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            for first in [5, 0, -3] {
+                let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [first, 0, 0]);
+                assert_eq!((e.ints.as_slice(), e.floats.as_slice()), (&[first][..], &[1.5][..]));
+            }
+        }
+
+        /// `JLE` at 0x00662CE5: a second property of 0 or below leaves the first pair alone, the third not read either.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_takes_the_second_pair_only_above_0() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, 0]);
+            assert_eq!((e.ints.as_slice(), e.floats.as_slice()), (&[5, 6][..], &[1.5, 2.5][..]));
+            for second in [0, -1] {
+                let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, second, 0]);
+                assert_eq!((e.ints.as_slice(), e.floats.as_slice()), (&[5][..], &[1.5][..]));
+            }
+        }
+
+        /// `JLE` at 0x00662D08, reached only past 0x00662CE5: the third pair when its property is above 0 and the second
+        /// was taken; a positive third after a second of 0 is dropped.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_takes_the_third_pair_only_after_the_second() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, 7]);
+            assert_eq!(
+                (e.ints.as_slice(), e.floats.as_slice()),
+                (&[5, 6, 7][..], &[1.5, 2.5, 3.5][..])
+            );
+            let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 6, -7]);
+            assert_eq!((e.ints.as_slice(), e.floats.as_slice()), (&[5, 6][..], &[1.5, 2.5][..]));
+            let e = made_with(&mut w, hero, EFFECT_MODIFY_PROPERTY, [5, 0, 7]);
+            assert_eq!((e.ints.as_slice(), e.floats.as_slice()), (&[5][..], &[1.5][..]));
+        }
+
+        /// GetGameObject (0x00662D3A) found: SetCreatorFromObjectId (0x00662D53) stores the caller's id.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_the_creator_is_a_found_caller() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            for caller in [hero, other, area] {
+                assert_eq!(made(&mut w, caller).creator, caller);
+                let hostile = made_with(&mut w, caller, EFFECT_MODIFY_PROPERTY_HOSTILE, [5, 6, 7]);
+                assert_eq!(hostile.creator, caller);
+            }
+        }
+
+        /// SetCreatorFromObjectId (0x0079F43E): an area of effect calling stands for its own creator (+0x4AC).
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_an_area_of_effect_gives_its_own_creator() {
+            let (mut w, area) = world();
+            let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+                creator: owner,
+                ..crate::AoeData::default()
+            });
+            assert_eq!(made(&mut w, aoe).creator, owner);
+        }
+
+        /// `JNZ` at 0x00662D45: no object, so the constructor's -1.
+        #[test]
+        fn effectmodifyproperty_0x00662bb0_no_object_leaves_the_creator_invalid() {
+            let (mut w, _) = world();
+            for caller in [9999, OBJECT_INVALID] {
+                assert_eq!(made(&mut w, caller).creator, OBJECT_INVALID);
+            }
+        }
+    }
+
     /// `ScriptCommand::EFFECTAREAOFEFFECT` (0x00662610): EffectAreaOfEffect (nId, rScript, nVfx).
     mod effect_area_of_effect {
         use super::super::super::{EffectData, TYPE_AOE};
