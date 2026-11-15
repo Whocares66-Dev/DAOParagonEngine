@@ -2027,6 +2027,171 @@ pub fn apply_area_state(a: &mut paragon_core::Object, vars: &[Var], effects: &[S
 mod tests {
     use super::*;
 
+    /// An area with an area of effect at (1, 2, 3) facing 90, its script "plate" and tag "t", its own fields `a`:
+    /// (world, area of effect).
+    fn aoe_world(a: paragon_core::AoeData) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let id = w.add(
+            ObjectType::AreaOfEffect,
+            "t",
+            "",
+            area,
+            paragon_core::math::Vec3::new(1.0, 2.0, 3.0),
+        );
+        let o = w.get_mut(id).unwrap();
+        o.set_facing(90.0);
+        o.script = "plate".into();
+        o.aoe = Some(a);
+        (w, id)
+    }
+
+    fn saved(a: paragon_core::AoeData) -> daolib_sys::save::SavedAoe {
+        let (w, id) = aoe_world(a);
+        aoe_of(w.get(id).unwrap()).unwrap()
+    }
+
+    /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes the object's own fields first (`CCObject::SaveToStruct`
+    /// 0x00697EE0 at 0x007E4C79): its id, place, turn, event script and tag.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
+        let (w, id) = aoe_world(paragon_core::AoeData::default());
+        let o = w.get(id).unwrap();
+        let s = aoe_of(o).unwrap();
+        assert_eq!(s.id, id);
+        assert_eq!(s.position, [1.0, 2.0, 3.0]);
+        assert_eq!(s.orientation, o.saved_rotation().to_array());
+        assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
+    }
+
+    /// 16603 (`SetInt32` at 0x007E4C8C): the row, +0x4CC.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_its_row() {
+        let s = saved(paragon_core::AoeData {
+            row: 10,
+            ..Default::default()
+        });
+        assert_eq!(s.row, 10);
+    }
+
+    /// 16604 (`SetUInt8` at 0x007E4CA7): the shape byte, +0x483.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_its_shape_byte() {
+        for shape in [b'S', b'R', 0] {
+            let s = saved(paragon_core::AoeData {
+                shape,
+                ..Default::default()
+            });
+            assert_eq!(s.shape, shape);
+        }
+    }
+
+    /// 16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C, +0x470),
+    /// each its own and unchanged.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_radius_width_and_length() {
+        let s = saved(paragon_core::AoeData {
+            radius: 0.25,
+            width: 1.5,
+            length: 2.75,
+            ..Default::default()
+        });
+        assert_eq!((s.radius, s.width, s.length), (0.25, 1.5, 2.75));
+    }
+
+    /// 16608 (`SetInt32` at 0x007E4CFB): the creator's id, +0x4AC; an invalid one is -1 as an Int32.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_its_creator() {
+        for creator in [7, paragon_core::OBJECT_INVALID] {
+            let s = saved(paragon_core::AoeData {
+                creator,
+                ..Default::default()
+            });
+            assert_eq!(s.creator, creator);
+        }
+        let none = saved(paragon_core::AoeData {
+            creator: paragon_core::OBJECT_INVALID,
+            ..Default::default()
+        });
+        assert_eq!(none.creator as i32, -1);
+    }
+
+    /// 16609 (`SetUInt32` at 0x007E4D16): the milliseconds left, +0x4B8, as the countdown left them.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_the_milliseconds_left() {
+        let s = saved(paragon_core::AoeData {
+            duration_ms: 70,
+            duration_type: paragon_core::DURATION_TEMPORARY,
+            ..Default::default()
+        });
+        assert_eq!(s.duration_ms, 70);
+    }
+
+    /// 16610 (`SetUInt8` at 0x007E4D29): the duration type, +0x4BC.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_its_duration_type() {
+        let s = saved(paragon_core::AoeData {
+            duration_type: paragon_core::DURATION_TEMPORARY,
+            ..Default::default()
+        });
+        assert_eq!(s.duration_type, paragon_core::DURATION_TEMPORARY);
+    }
+
+    /// 16611 (`SetUInt8` at 0x007E4D44): whether its placing at its owner is pending, +0x4C4.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_whether_its_placing_is_pending() {
+        for linked in [true, false] {
+            let s = saved(paragon_core::AoeData {
+                linked,
+                ..Default::default()
+            });
+            assert_eq!(s.linked, linked);
+        }
+    }
+
+    /// 16750 and 16751 (`SetInt32` at 0x007E4D57 and 0x007E4D6A): its ability (+0x4D4) and its flags (+0x4DC).
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_its_ability_and_flags() {
+        let s = saved(paragon_core::AoeData {
+            ability: 12,
+            flags: 5,
+            ..Default::default()
+        });
+        assert_eq!((s.ability, s.flags), (12, 5));
+    }
+
+    /// 16752 (`SetUInt8` at 0x007E4D95): whether it was applied at a location, +0x4A4.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_whether_it_is_stationary() {
+        for stationary in [true, false] {
+            let s = saved(paragon_core::AoeData {
+                stationary,
+                ..Default::default()
+            });
+            assert_eq!(s.stationary, stationary);
+        }
+    }
+
+    /// No write of 0x007E4C70 reads +0x118, +0x49C, +0x4D8 or the corners (+0x4C8): two areas of effect that differ
+    /// only in owner, effect, first heartbeat and corners save the same.
+    #[test]
+    fn save_to_struct_0x007e4c70_writes_no_owner_effect_heartbeat_or_corners() {
+        let one = saved(paragon_core::AoeData {
+            owner: 3,
+            effect: 9,
+            heartbeat_pending: true,
+            ..Default::default()
+        });
+        let other = saved(paragon_core::AoeData {
+            owner: paragon_core::OBJECT_INVALID,
+            effect: -1,
+            heartbeat_pending: false,
+            corners: [paragon_core::math::Vec2::new(1.0, 1.0); 4],
+            ..Default::default()
+        });
+        assert_eq!(one, other);
+    }
+
     /// abi_base's row 200203 as an item ability (AbilityType 4).
     struct ItemAbility;
     impl paragon_core::Data for ItemAbility {
