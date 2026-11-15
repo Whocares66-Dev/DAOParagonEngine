@@ -592,6 +592,49 @@ mod tests {
         }
     }
 
+    /// SetModalAbility (0x00669E80) passes quiet 0 (`PUSH 0x0` at 0x00669EF9) to `Engine_SetModalAbilityGUI` (0x0071DA90): a
+    /// script's switch-on queues its blend tree's PlayAnimation (row 0x88) as a loud one, the tree applied first as the
+    /// command starts, not a save load's quiet kind.
+    #[test]
+    fn set_modal_ability_0x00669e80_switches_on_loud() {
+        use crate::animation::trees::APPLY_FIRST;
+        use crate::vm::machine::Machine;
+        use crate::world::properties::TreeOrder;
+        let (mut world, _, c) = scene(&[]);
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(BEAR)),
+                Op::Const(Value::Object(c)),
+                Op::Action {
+                    command: ENGINE_SET_MODAL_ABILITY_GUI,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.caller = c;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        machine.run(&script, &mut f).unwrap();
+        assert_eq!(modes(&world, c), [BEAR]);
+        let queued: Vec<_> = world.get(c).unwrap().commands.iter().cloned().collect();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0].ints[0], 0x88);
+        assert_eq!(
+            crate::performing::animation_tree_order(&queued[0]),
+            Some((
+                TreeOrder::Apply {
+                    kind: APPLY_FIRST,
+                    name: "bear_tree".into()
+                },
+                true
+            ))
+        );
+    }
+
     #[test]
     fn a_switch_off_asks_the_creatures_script_with_a_use_abilitys_pending() {
         // 0x006B9970: COMMAND_PENDING, int 0 the command type 25 and int 1 the ability, objects 0 and 1 and the

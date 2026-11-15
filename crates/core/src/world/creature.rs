@@ -1154,8 +1154,13 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let on = m.pop_int()? != 0;
                 // `ScriptCommand::SETMODALABILITY` calls `Engine_SetModalAbilityGUI` (0x0071DA90) at 0x00669F0A with quiet 0, which
-                // tells the interface through `SetAbilityGuiAttribute` (0x00719A40) at 0x0071DCA8.
-                self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
+                // tells the interface through `SetAbilityGuiAttribute` (0x00719A40) at 0x0071DCA8. The object is found by
+                // `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): anything not a creature is none and nothing is done
+                // (`JZ` at 0x00669EEF). The first int popped is the ability, the second the switch (pushed in that order
+                // before the call, 0x00669EFB..0x00669EFC).
+                if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+                    self.set_modal_ability(o, ability, on, false); // call at 0x00669F0A
+                }
             }
             // IsModalAbilityActive 0x0066DD80: handler (DAOLib dev/script_commands)
             IS_MODAL_ABILITY_ACTIVE => {
@@ -4165,10 +4170,10 @@ mod tests {
         assert!(!w.get(c).unwrap().state.contains_key("race"));
     }
 
+    /// SetModalAbility (0x00669E80, into `Engine_SetModalAbilityGUI` 0x0071DA90 at 0x00669F0A): on a creature, switch 1 adds
+    /// the ability to its modal list and 0 takes it out, as IsModalAbilityActive then reads (the Rage demon's MONSTER_AURA_FIRE).
     #[test]
     fn a_modal_ability_switched_on_and_off() {
-        // Engine_SetModalAbilityGUI(creature, ability, on), as the upkeep effect's apply and
-        // removal call it; IsModalAbilityActive reads it (the Rage demon's MONSTER_AURA_FIRE).
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
@@ -4177,6 +4182,55 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90152)]), [I(0)]);
         call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(90151), I(0)]);
         assert_eq!(call(&mut w, c, IS_MODAL_ABILITY_ACTIVE, &[O(c), I(90151)]), [I(0)]);
+    }
+
+    /// SetModalAbility (0x00669E80) hands the switch on to `Engine_SetModalAbilityGUI` (0x0071DA90) as given, which removes
+    /// only for 0: any other int, 2 among them, switches the mode on.
+    #[test]
+    fn set_modal_ability_0x00669e80_any_switch_but_0_is_on() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(2)]);
+        assert_eq!(w.get(c).unwrap().creature.modal, [7]);
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(9), I(-1)]);
+        assert_eq!(w.get(c).unwrap().creature.modal, [7, 9]);
+    }
+
+    /// The first int popped (into [ESP+8], 0x00669EB6) is the ability and the second ([ESP+4], 0x00669ED0) the switch, pushed
+    /// as the callee's first and second arguments (0x00669EFB..0x00669EFC).
+    #[test]
+    fn set_modal_ability_0x00669e80_pops_the_ability_then_the_switch() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(5), I(1)]);
+        assert_eq!(w.get(c).unwrap().creature.modal, [5]);
+        // Switch 0 for ability 1: ability 1 is not listed, so nothing changes; were the two swapped, 5 would be taken out.
+        call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(1), I(0)]);
+        assert_eq!(w.get(c).unwrap().creature.modal, [5]);
+    }
+
+    /// The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00669EE8): a placeable, or an id with no object, is
+    /// none and nothing is done (`JZ` at 0x00669EEF): no mode listed and no ability GUI change recorded.
+    #[test]
+    fn set_modal_ability_0x00669e80_does_nothing_for_an_object_not_a_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, p, ENGINE_SET_MODAL_ABILITY_GUI, &[O(p), I(7), I(1)]).is_empty());
+        let o = w.get(p).unwrap();
+        assert!(o.creature.modal.is_empty());
+        assert!(o.creature.ability_gui.is_empty());
+        let none = p + 1000;
+        assert!(call(&mut w, p, ENGINE_SET_MODAL_ABILITY_GUI, &[O(none), I(7), I(1)]).is_empty());
+        assert!(w.get(none).is_none());
+    }
+
+    /// The handler returns 0 with nothing pushed (`XOR EAX, EAX` at 0x00669F0F): the script's stack is left empty, on as off.
+    #[test]
+    fn set_modal_ability_0x00669e80_pushes_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        assert!(call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(1)]).is_empty());
+        assert!(call(&mut w, c, ENGINE_SET_MODAL_ABILITY_GUI, &[O(c), I(7), I(0)]).is_empty());
     }
 
     /// IsModalAbilityActive (0x0066DD80) pops the object first (0x0066DDA1), then the ability (0x0066DDC1): a creature whose
