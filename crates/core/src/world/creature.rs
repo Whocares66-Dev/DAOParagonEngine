@@ -7468,6 +7468,42 @@ mod tests {
         assert!(!shown_in_room(&w, c) && !shown_in_room(&w, p));
     }
 
+    /// CCArea::SuspendForCutscene 0x0067C980: a party member's flag goes off with `emit` 1 or 0 (slot +0x134 with 0, 0x0067CAA6)
+    /// and its +0x23D is cleared (0x0067CAA8); an object outside the party keeps its +0x23D (the branch at 0x0067CAB1 writes none).
+    #[test]
+    fn suspend_turns_the_party_off_for_either_emit_and_keeps_the_rest_automatic() {
+        use super::{set_shown_in_room, shown_in_room, suspend_for_cutscene};
+        use crate::test_support::{creature, world};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        for emit in [true, false] {
+            set_shown_in_room(&mut w, hero, true);
+            w.get_mut(hero).unwrap().shown_automatic = true;
+            suspend_for_cutscene(&mut w, area, emit);
+            assert!(!shown_in_room(&w, hero), "emit {emit}");
+            assert!(!w.get(hero).unwrap().shown_automatic, "emit {emit}");
+            assert!(w.get(c).unwrap().shown_automatic, "emit {emit}");
+        }
+    }
+
+    /// CCArea::SuspendForCutscene 0x0067C980: an object its slot +0x134 turns on (`CCCreature::SetShownInRoom` 0x006A0EA0 storing
+    /// the throttle's wake value) is filed in `shown_on`; one already on, and a party member turned off, are not.
+    #[test]
+    fn suspend_files_only_the_objects_it_turns_on() {
+        use super::{set_shown_in_room, suspend_for_cutscene};
+        use crate::test_support::{creature, world};
+        let (mut w, area) = world();
+        let hero = w.hero();
+        set_shown_in_room(&mut w, hero, true);
+        let off = creature(&mut w, area, 1, Vec3::ZERO);
+        let on = creature(&mut w, area, 1, Vec3::ZERO);
+        set_shown_in_room(&mut w, on, true);
+        w.shown_on.clear();
+        suspend_for_cutscene(&mut w, area, true);
+        assert_eq!(w.shown_on, [off]);
+    }
+
     /// `SetCombatState` (0x0065DD60, command 525) and `GetCombatState` (0x0065DDD0, 526): GetCreatureById answers null for a
     /// placeable (0x0065DDB6, 0x0065DE0C), so nothing is stored and the getter answers 0.
     #[test]

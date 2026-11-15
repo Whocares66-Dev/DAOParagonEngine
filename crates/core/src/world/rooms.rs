@@ -522,6 +522,30 @@ mod tests {
         assert!(vis.dirty, "the resume works the rooms out again");
     }
 
+    /// `CCArea::SuspendForCutscene` (0x0067C980, the loop over +0x658 to 0x0067C9F2): every room in view with darkness 0, nothing
+    /// hidden, and +0x608 raised so the next update works the rooms out again.
+    #[test]
+    fn suspend_for_cutscene_0x0067c980_shows_every_room_undarkened_and_raises_the_flag() {
+        /// Fixture: two rooms of the area, one never seen and dark, one seen before.
+        const ROOMS: [i32; 2] = [1, 2];
+        let mut vis = RoomVisibility::default();
+        for room in ROOMS {
+            vis.sees.insert(room, vec![]);
+        }
+        vis.state.insert(ROOMS[0], NEVER_SEEN);
+        vis.state.insert(ROOMS[1], SEEN_BEFORE);
+        vis.dark.insert(ROOMS[0], SineFade::settled(1.0));
+        vis.hidden.insert(9);
+        vis.dirty = false;
+        vis.suspend_rooms_for_cutscene();
+        for room in ROOMS {
+            assert_eq!(vis.state.get(&room), Some(&IN_VIEW), "room {room}");
+            assert_eq!(vis.dark.get(&room).map(|d| d.level), Some(0.0), "room {room}");
+        }
+        assert!(vis.hidden.is_empty());
+        assert!(vis.dirty);
+    }
+
     /// `CCParty::GatherMemberRooms` (0x00635FD0): every member's room, once each in the party's order, a dead or inactive member's
     /// too; a member in no room adds none.
     #[test]
