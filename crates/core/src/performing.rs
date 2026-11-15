@@ -510,7 +510,7 @@ pub enum BlendStart {
 ///   nothing here dispatches a clip's events by answer;
 /// - a normal clip's Done at its BlendStart (0x00696C3B) is not applied by the app: its Done rule (`ClipSet`) runs at the
 ///   main clip's end, and no main clip's `.evt` is swept for a BlendStart (`SweepEvents` 0x00815990); only the draw and
-///   sheathe rows' keys are read. The same holds a flinch layer's fade back: its row's `.evt` is not read.
+///   sheathe rows' keys are loaded. The same holds a flinch layer's fade back: the app loads no `.evt` for its row.
 pub fn on_anim_event_blend_start(sampling: Sampling) -> BlendStart {
     match sampling {
         Sampling::Override | Sampling::Additive => BlendStart::Fade,
@@ -1713,8 +1713,10 @@ mod tests {
         let half = layer_weight_fading(at + 1.0 / 6.0, true, Some(at));
         assert!((half - 0.5).abs() < 1e-4, "{half}");
         // Long after: held at the floor, never 0.
-        assert_eq!(layer_weight_fading(at + 10.0, true, Some(at)), BLEND_START_WEIGHT);
-        assert!(BLEND_START_WEIGHT > 0.0);
+        let held = layer_weight_fading(at + 10.0, true, Some(at));
+        assert_eq!(held, BLEND_START_WEIGHT);
+        assert_eq!(held, 1e-6);
+        assert!(held > 0.0);
     }
 
     /// The faded row still has weight (1e-6, not 0), so `PlayOverlayAnimation` 0x00696B50 unforced declines it until its

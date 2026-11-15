@@ -468,8 +468,8 @@ pub(super) fn additive_animations(
                 // and the clip stopped, so there is no fall (the clip stopping above).
                 // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out (`CCObject::OnAnimEventBlendStart`
                 // 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or additive clip); a normal clip's is its Done,
-                // which hands on only the current clip, so a layer goes on. The flinch's clip is not read for one (its row's `.evt` is not loaded: left, in the
-                // rule's doc).
+                // which hands on only the current clip, so a layer goes on. The flinch's layer gets no BlendStart here (the app loads no `.evt` for its
+                // row: left, in the rule's doc).
                 let fades = paragon_core::performing::on_anim_event_blend_start(performer.kinds.of(node))
                     == paragon_core::performing::BlendStart::Fade;
                 let blend_start = (slot != 0 && fades)
