@@ -1133,6 +1133,41 @@ mod room_mask_tests {
         assert!(!RoomMask::default().intersects(RoomMask::default()));
     }
 
+    /// `CCArea::RoomAt` 0x0067B3C4: an area with no layout answers no room, and an object with no room has no room
+    /// darkness to ask in an area with rooms hidden.
+    #[test]
+    fn room_at_0x0067b3a0_no_layout_is_no_room() {
+        let vis = super::RoomVisibility {
+            engaged: true,
+            ..Default::default()
+        };
+        assert_eq!(vis.darkness_of_room(None), None);
+    }
+
+    /// 0x0067B3BE, the layout's slot +8 (0x005D1E00): the first hit whose room the list holds, though a hit before it is
+    /// not one.
+    #[test]
+    fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds() {
+        let known = |room: i32| [4, 5].contains(&room);
+        assert_eq!(super::room_from_hits(&[8, 5, 4], Some(&known)), 5);
+        assert_eq!(super::room_from_hits(&[4, 5], Some(&known)), 4);
+    }
+
+    /// A layout always answers a room: no hit, or none the list holds, is the layout chunk, not none.
+    #[test]
+    fn room_at_0x0067b3a0_a_miss_is_the_layout_chunk() {
+        let known = |room: i32| room == 4;
+        assert_eq!(super::room_from_hits(&[], Some(&known)), super::LAYOUT_CHUNK);
+        assert_eq!(super::room_from_hits(&[8, 9], Some(&known)), super::LAYOUT_CHUNK);
+        assert_eq!(super::room_from_hits(&[], None), super::LAYOUT_CHUNK);
+    }
+
+    /// A level with no room list takes its first hit as it is.
+    #[test]
+    fn room_at_0x0067b3a0_no_room_list_takes_the_first_hit() {
+        assert_eq!(super::room_from_hits(&[8, 9], None), 8);
+    }
+
     /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
     /// (`GetLayoutChunk` 0x005CA100).
     #[test]
