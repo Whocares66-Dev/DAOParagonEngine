@@ -511,15 +511,20 @@ impl Functions<'_> {
             }
             // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
             GET_LOCAL_EFFECT => {
-                // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210).
+                // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210): the object popped, then the name.
+                // No such object (GetGameObjectById null, `JZ` at 0x00657721): the null effect pushed (EDI's 0 at
+                // 0x006576BC). Else a copy of the variable's effect (`CGameEffect_copy` 0x00A65130), or, with no variable of
+                // that name, a new `CGameEffect(0)` (0x00703287): type 0, id 0, its creator the constructor's -1.
                 let object = m.pop_object()?;
                 let name = m.pop_string()?;
-                let e = self
-                    .world
-                    .get(object)
-                    .and_then(|o| o.locals.effects.get(&*name))
-                    .cloned()
-                    .unwrap_or_default();
+                let Some(o) = self.world.get(object) else {
+                    m.push(null_effect());
+                    return Ok(());
+                };
+                let e = match o.locals.effects.get(&*name).cloned() {
+                    Some(e) => e,
+                    None => self.new_effect(0, OBJECT_INVALID),
+                };
                 let v = self.keep_effect(e);
                 m.push(v);
             }
@@ -1352,6 +1357,158 @@ mod tests {
             let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(77));
             assert_eq!(read(&w, &e), before);
             assert_eq!(read(&w, &out).ints, [77, 6]);
+        }
+    }
+
+    /// `ScriptCommand::GETLOCALEFFECT` (0x00657670).
+    mod get_local_effect {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::{
+            GET_EFFECT_CREATOR, GET_EFFECT_ID, GET_EFFECT_TYPE, GET_LOCAL_EFFECT, IS_EFFECT_VALID, SET_EFFECT_INTEGER,
+        };
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+
+        /// A stored effect: type 1000, id 7, creator 5, ints [3].
+        fn stored() -> EffectData {
+            EffectData {
+                id: 7,
+                kind: 1000,
+                creator: 5,
+                ints: vec![3],
+                ..EffectData::default()
+            }
+        }
+
+        fn set_local(w: &mut World, o: u32, name: &str, e: EffectData) {
+            w.get_mut(o).unwrap().locals.effects.insert(name.into(), e);
+        }
+
+        /// GetLocalEffect(object, name): the one value pushed.
+        fn get(w: &mut World, object: u32, name: &str) -> Value {
+            let hero = w.hero();
+            let mut out = call(w, hero, GET_LOCAL_EFFECT, &[O(object), Value::String(name.into())]);
+            assert_eq!(out.len(), 1, "one effect pushed");
+            out.remove(0)
+        }
+
+        fn read(w: &World, v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, id }) = v else {
+                panic!("an effect handle wanted, {v:?} found")
+            };
+            match w.engine(*id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => panic!("no effect kept for {id}"),
+            }
+        }
+
+        fn ask(w: &mut World, command: u16, v: Value) -> Value {
+            let hero = w.hero();
+            call(w, hero, command, &[v]).remove(0)
+        }
+
+        /// 0x006576BE then 0x006576E9: the object popped, then the name; one effect pushed (0x0065779D).
+        #[test]
+        fn get_local_effect_0x00657670_pops_the_object_then_the_name() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            set_local(&mut w, c, "E", stored());
+            let v = get(&mut w, c, "E");
+            assert_eq!(read(&w, &v), stored());
+        }
+
+        /// No object of that id (`JZ` at 0x00657721): the null effect, which reads as not valid, type -1, creator invalid.
+        #[test]
+        fn get_local_effect_0x00657670_no_object_pushes_the_null_effect() {
+            let (mut w, _) = world();
+            let unknown = 0x7654_3210;
+            assert!(w.get(unknown).is_none());
+            let v = get(&mut w, unknown, "E");
+            assert_eq!(v, null_effect());
+            assert_eq!(ask(&mut w, IS_EFFECT_VALID, v.clone()), I(0));
+            assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(-1));
+            assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v), O(OBJECT_INVALID));
+        }
+
+        /// A stored effect variable: a copy of it (`CGameEffect_copy` 0x00A65130), type, id, creator and arrays as stored.
+        #[test]
+        fn get_local_effect_0x00657670_pushes_a_copy_of_the_stored_effect() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            set_local(&mut w, c, "E", stored());
+            let v = get(&mut w, c, "E");
+            assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(1000));
+            assert_eq!(ask(&mut w, GET_EFFECT_ID, v.clone()), I(7));
+            assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v.clone()), O(5));
+            assert_eq!(read(&w, &v).ints, [3]);
+        }
+
+        /// No variable of that name: a new `CGameEffect(0)` (0x0070328B), type 0, id 0 (no id taken, `JZ` at 0x00A6531F),
+        /// its creator -1 (0x00A652FD); not null, so IsEffectValid 0 and GetEffectType 0.
+        #[test]
+        fn get_local_effect_0x00657670_no_variable_is_a_new_type_zero_effect() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let last = w.effect_events.last_id;
+            let v = get(&mut w, c, "NONE");
+            assert_ne!(v, null_effect());
+            assert_eq!(ask(&mut w, IS_EFFECT_VALID, v.clone()), I(0));
+            assert_eq!(ask(&mut w, GET_EFFECT_TYPE, v.clone()), I(0));
+            assert_eq!(ask(&mut w, GET_EFFECT_ID, v.clone()), I(0));
+            assert_eq!(ask(&mut w, GET_EFFECT_CREATOR, v), O(OBJECT_INVALID));
+            assert_eq!(w.effect_events.last_id, last, "no effect id taken");
+        }
+
+        /// FindVariable asks type 10 (0x00703238): an int local of the same name is not an effect.
+        #[test]
+        fn get_local_effect_0x00657670_reads_effect_variables_alone() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            w.get_mut(c).unwrap().locals.ints.declare("E".into(), 9);
+            let v = get(&mut w, c, "E");
+            assert_eq!(read(&w, &v).kind, 0);
+            assert_eq!(read(&w, &v).creator, OBJECT_INVALID);
+        }
+
+        /// The pushed effect is a copy: a SetEffectInteger on it leaves the variable, which reads back as stored.
+        #[test]
+        fn get_local_effect_0x00657670_the_copy_leaves_the_variable() {
+            let (mut w, area) = world();
+            let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            set_local(&mut w, c, "E", stored());
+            let v = get(&mut w, c, "E");
+            let hero = w.hero();
+            call(&mut w, hero, SET_EFFECT_INTEGER, &[v, I(0), I(99)]);
+            assert_eq!(w.get(c).unwrap().locals.effects["E"], stored());
+            let again = get(&mut w, c, "E");
+            assert_eq!(read(&w, &again).ints, [3]);
+        }
+
+        /// Each object its own table: a name set on one is not found on another.
+        #[test]
+        fn get_local_effect_0x00657670_variables_are_per_object() {
+            let (mut w, area) = world();
+            let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
+            let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
+            set_local(&mut w, a, "E", stored());
+            let v = get(&mut w, b, "E");
+            assert_eq!(read(&w, &v).kind, 0);
+        }
+
+        /// An area (type 4, +0x260 at 0x00657733) and the module (type 3, +0x394 at 0x00657746) have their own tables.
+        #[test]
+        fn get_local_effect_0x00657670_reads_an_areas_and_the_modules_own() {
+            let (mut w, area) = world();
+            let module = w.module();
+            set_local(&mut w, area, "E", stored());
+            let in_module = EffectData { id: 8, ..stored() };
+            set_local(&mut w, module, "E", in_module.clone());
+            let v = get(&mut w, area, "E");
+            assert_eq!(read(&w, &v), stored());
+            let v = get(&mut w, module, "E");
+            assert_eq!(read(&w, &v), in_module);
         }
     }
 
