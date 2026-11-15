@@ -5799,6 +5799,28 @@ fn get_placeable_popup_text_0x0065f2e0_anything_not_a_placeable_answers_empty() 
     }
 }
 
+/// The handler only reads the placeable (0x0065F34B..0x0065F37F store nothing into it): its string reference stays, no
+/// text is kept on it, and a second ask answers the same.
+#[test]
+fn get_placeable_popup_text_0x0065f2e0_leaves_the_placeable_as_it_was() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("popup_strref", 77);
+    let text = vec![Value::Int(9), Value::String("Pull the lever".into())];
+    assert_eq!(
+        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        text
+    );
+    let o = world.get(p).unwrap();
+    assert_eq!(o.state.get("popup_strref").copied(), Some(77));
+    assert!(o.strings.get("popup_text").is_none());
+    assert_eq!(
+        get_placeable_popup_text(&mut world, Some(&PopupTalk), Value::Int(9), p),
+        text
+    );
+}
+
 /// A plot manager holding two plots, found as `PlotManager::FindPlot` (0x0075E850) finds them: "aaaa" (resref "quest_a",
 /// flag 3 rewarding 41, flag 200 rewarding 7, flag 4 rewarding nothing) and "bbbb" (resref "quest_b", flag 3 rewarding 99).
 struct RewardPlots(std::collections::BTreeMap<String, Arc<crate::PlotData>>);
