@@ -343,7 +343,11 @@ impl Functions<'_> {
                 let active = m.pop_int()? != 0;
                 let animation = m.pop_int()?;
                 let vfx = m.pop_int()?;
-                let Some(object) = self.world.get(o) else { return Ok(()) }; // 0x00661961: not found, nothing
+                // `GetObjectById` (0x005D5BE0, called at 0x00661958): an area, the module or the party answers null as no
+                // object does, and nothing is done (0x00661961): `World::object`.
+                let Some(object) = self.world.object(o) else {
+                    return Ok(());
+                };
                 let (kind, appearance, gender, is_active, pending) = (
                     object.kind,
                     object.appearance,
@@ -355,9 +359,12 @@ impl Functions<'_> {
                 let priority = crate::effects::animation::top_animation_effect(object) // 0x00661977
                     .map_or(0, crate::effects::animation::animation_priority); // 0x00661977
                 let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
-                let length = self
+                // `CCCreature::AnimationLength` (0x00694E50, called at 0x00661A0F and 0x00661B9E): the clip's whole
+                // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
+                let length_ms = self
                     .data
-                    .and_then(|d| d.animation_length(appearance, gender, animation));
+                    .and_then(|d| d.animation_length(appearance, gender, animation))
+                    .map(|s| crate::animation::animation_length(true, animation, Some(s), false));
                 if active {
                     // Slot 0x6C (IsActive) true: nothing is done (0x00661996).
                     if is_active {
@@ -368,15 +375,18 @@ impl Functions<'_> {
                         self.world.clear_all_commands_with(o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
                     }
                     self.world.set_active(o, true); // slot 0x140(1)
-                    // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of 80 %
-                    // of its length is queued at the front (DAOLib dev/PARTY.md "Activating with an animation queues a
-                    // Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.33 s, which holds the creature's AI.
+                    // The clip is for the host to play at once (`World::appear_clips`, slot 0xB0), and a STATIC Wait of the
+                    // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
+                    // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
+                    // "Activating with an animation queues a Wait"): the Harrowing's wisps wait 2.64 s, the demon 3.333 s,
+                    // which holds the creature's AI.
                     if animated && kind == ObjectType::Creature {
                         self.world.appear_clips.push((o, animation));
-                        if let Some(length) = length {
+                        if let Some(ms) = length_ms {
+                            let wait_ms = ms - crate::performing::blend_length(ms, crate::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
                             let wait = crate::commands::CommandData {
                                 kind: crate::commands::WAIT,
-                                floats: vec![length * 0.8],
+                                floats: vec![wait_ms as f32 / crate::ai_slice::MS_PER_SECOND],
                                 is_static: true,
                                 ..crate::commands::CommandData::default()
                             };
@@ -412,14 +422,16 @@ impl Functions<'_> {
                     }
                 }
                 // The visual effect, for either path where an animation was given and no effect animation outranks it
-                // (0x00661B42): a type-4 effect for the clip's length (duration type 2), on the object. Paragon needs the clip's
-                // length from the host's tables; without it none is made.
+                // (0x00661B42): a type-4 effect for the clip's whole milliseconds (duration type 2, the ms into +0x2C at
+                // 0x00661BC2), its creator the object itself (0x0079F410 at 0x00661BCB), on the object. Paragon needs the
+                // clip's length from the host's tables; without it none is made.
                 if vfx != 0
                     && animated
-                    && let Some(length) = length
+                    && let Some(ms) = length_ms
                 {
                     // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
-                    crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0); // 0x006618B0: 0x00661B7A
+                    let seconds = ms as f32 / crate::ai_slice::MS_PER_SECOND;
+                    crate::effects::apply_visual_effect(self, o, vfx, 2, seconds, 0); // 0x006618B0: 0x00661B7A
                 }
             }
             GET_TEAM => {

@@ -181,7 +181,8 @@ fn activating_with_an_animation_queues_a_static_wait() {
     let w = wait(&world, wisp).unwrap();
     assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
     assert!((w.floats[0] - 2.64).abs() < 1e-4);
-    assert!((wait(&world, demon).unwrap().floats[0] - 3.33336).abs() < 1e-3);
+    // 4166 ms (4.1667 s truncated) less 833 (a fifth, truncated): 3.333 s.
+    assert!((wait(&world, demon).unwrap().floats[0] - 3.333).abs() < 1e-6);
     assert!(wait(&world, plain).is_none());
     assert!(world.get(wisp).unwrap().active && world.get(plain).unwrap().active);
     // The visual effect of nVFX, for the clip's length.
@@ -192,6 +193,247 @@ fn activating_with_an_animation_queues_a_static_wait() {
     // Already active: nothing more.
     set(&mut world, wisp, 1, 1533);
     assert_eq!(world.appear_clips.len(), 2);
+}
+
+/// SetObjectActive(o, active, animation, vfx) run over the int 9, with AppearClips' lengths: what the stack holds after.
+fn set_object_active(world: &mut World, o: u32, active: bool, animation: i32, vfx: i32) -> Vec<Value> {
+    let ops = vec![
+        int(9),
+        int(vfx),
+        int(animation),
+        int(active.into()),
+        object(o),
+        Op::Action {
+            command: SET_OBJECT_ACTIVE,
+            args: 4,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    functions.data = Some(&AppearClips);
+    machine.run(&script, &mut functions).unwrap();
+    machine.stack().to_vec()
+}
+
+/// An effect on `o` whose animation priority (998, a paralysis's) is above 0: the top effect animation
+/// (`GetTopEffectAnimationPriority` 0x0079F270).
+fn outranked(world: &mut World, o: u32) {
+    world.get_mut(o).unwrap().effects.push(crate::effects::EffectData {
+        kind: 2,
+        priority: 998,
+        ..crate::effects::EffectData::default()
+    });
+}
+
+/// `GetObjectById` (0x005D5BE0) null (the `JZ` at 0x00661961): an area, the module and an id that is no object are left
+/// alone, whichever way asked and with an animation and a vfx.
+#[test]
+fn set_active_0x006618b0_anything_not_an_object_is_left_alone() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let module = world.module();
+    for o in [area, module] {
+        let was = world.get(o).unwrap().active;
+        set_object_active(&mut world, o, !was, 1, 1533);
+        let x = world.get(o).unwrap();
+        assert_eq!(x.active, was, "object {o}");
+        assert!(
+            x.commands.is_empty() && x.effects.is_empty() && !x.deactivating,
+            "object {o}"
+        );
+    }
+    assert_eq!(
+        set_object_active(&mut world, OBJECT_INVALID, true, 1, 1533),
+        [Value::Int(9)]
+    );
+    assert!(world.appear_clips.is_empty());
+}
+
+/// Slot 0x140(1) (0x006619BB) makes an inactive object active; one already active (slot 0x6C true, the `JNZ` at 0x00661996)
+/// is left alone: no clip, no Wait, no effect.
+#[test]
+fn set_active_0x006618b0_activates_and_an_active_one_is_left_alone() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let d = world.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().active = false;
+    set_object_active(&mut world, c, true, 0, 0);
+    assert!(world.get(c).unwrap().is_active());
+    world.get_mut(d).unwrap().active = true;
+    set_object_active(&mut world, d, true, 1, 1533);
+    let x = world.get(d).unwrap();
+    assert!(x.is_active() && x.commands.is_empty() && x.effects.is_empty());
+    assert!(world.appear_clips.is_empty());
+}
+
+/// An animated deactivation pending (+0x421): activating clears the commands first (ClearAllCommands(1, 1) at 0x006619AA,
+/// which frees every queued command not static, 0x0073C985, and keeps the static PlayAnimation the deactivation queued),
+/// and the object is active again, its deactivation no longer pending (slot 0x140(1)).
+#[test]
+fn set_active_0x006618b0_activating_ends_a_pending_deactivation() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().active = true;
+    set_object_active(&mut world, c, false, 5, 0);
+    assert!(world.get(c).unwrap().deactivating);
+    world
+        .get_mut(c)
+        .unwrap()
+        .commands
+        .push_back(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            floats: vec![1.0],
+            ..crate::commands::CommandData::default()
+        });
+    set_object_active(&mut world, c, true, 0, 0);
+    let x = world.get(c).unwrap();
+    let kinds: Vec<i32> = x.commands.iter().map(|c| c.kind).collect();
+    assert_eq!(kinds, [crate::PLAY_ANIMATION], "the plain Wait is freed");
+    assert!(x.is_active() && !x.deactivating);
+}
+
+/// Activating with an animation: the clip handed to be played (slot 0xB0, 0x006619F0) and a static Wait queued at the front
+/// of the clip's whole ms less a fifth of them (BlendLength 0x00694FE0 with -2.0, the `SUB` at 0x00661A28): 3300 - 660.
+#[test]
+fn set_active_0x006618b0_an_animated_activation_queues_the_clip_less_its_blend() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().active = false;
+    world
+        .get_mut(c)
+        .unwrap()
+        .commands
+        .push_back(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            floats: vec![7.0],
+            ..crate::commands::CommandData::default()
+        });
+    set_object_active(&mut world, c, true, 1, 0);
+    assert_eq!(world.appear_clips, [(c, 1)]);
+    let x = world.get(c).unwrap();
+    let w = x.commands.front().unwrap();
+    assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
+    assert!((w.floats[0] - 2.64).abs() < 1e-6, "{}", w.floats[0]);
+    assert_eq!(x.commands.len(), 2);
+}
+
+/// No animation, or an effect animation above priority 0 (the `JG` at 0x006619CB): activation plays no clip, queues no Wait
+/// and adds no effect, the object active all the same.
+#[test]
+fn set_active_0x006618b0_an_outranked_or_plain_activation_plays_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let plain = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+    for o in [c, plain] {
+        world.get_mut(o).unwrap().active = false;
+    }
+    outranked(&mut world, c);
+    set_object_active(&mut world, c, true, 1, 1533);
+    set_object_active(&mut world, plain, true, 0, 1533);
+    assert!(world.appear_clips.is_empty());
+    let (x, y) = (world.get(c).unwrap(), world.get(plain).unwrap());
+    assert!(x.is_active() && y.is_active());
+    assert!(x.commands.is_empty() && y.commands.is_empty());
+    assert_eq!((x.effects.len(), y.effects.len()), (1, 0));
+}
+
+/// Deactivating an active object with an animation (0x00661B01..0x00661B25): a static PlayAnimation of it at the front, the
+/// deactivation pending and the object not interactive, still active (its flag) until the command ends; a placeable too.
+#[test]
+fn set_active_0x006618b0_an_animated_deactivation_queues_a_static_play() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    for o in [c, p] {
+        world.get_mut(o).unwrap().active = true;
+        set_object_active(&mut world, o, false, 5, 0);
+        let x = world.get(o).unwrap();
+        let play = x.commands.front().unwrap();
+        assert_eq!((play.kind, play.is_static), (crate::PLAY_ANIMATION, true), "object {o}");
+        assert_eq!(play.ints.first(), Some(&5));
+        assert!(x.active && x.deactivating && !x.is_active());
+        assert_eq!(x.state.get("interactive"), Some(&0));
+    }
+}
+
+/// Deactivating with no animation, or with one an effect animation outranks: inactive at once (slot 0x140(0) at 0x00661B40),
+/// no command; one already inactive is left alone (the `JZ` at 0x00661A95), no PlayAnimation queued.
+#[test]
+fn set_active_0x006618b0_a_plain_deactivation_is_at_once() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let plain = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+    let ranked = world.add(ObjectType::Creature, "r", "r", area, Vec3::ZERO);
+    let off = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+    for o in [plain, ranked] {
+        world.get_mut(o).unwrap().active = true;
+    }
+    world.get_mut(off).unwrap().active = false;
+    outranked(&mut world, ranked);
+    set_object_active(&mut world, plain, false, 0, 0);
+    set_object_active(&mut world, ranked, false, 5, 0);
+    set_object_active(&mut world, off, false, 5, 1533);
+    for o in [plain, ranked, off] {
+        let x = world.get(o).unwrap();
+        assert!(!x.active && !x.deactivating, "object {o}");
+        assert!(x.commands.is_empty(), "object {o}");
+    }
+    assert!(world.get(off).unwrap().effects.is_empty());
+}
+
+/// The vfx (0x00661B42..0x00661BD6) on a deactivation as on an activation: a type-4 effect of the row, for the clip's whole
+/// ms (duration type 2), its creator the object itself.
+#[test]
+fn set_active_0x006618b0_the_vfx_runs_for_the_clip_on_deactivation_too() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().active = true;
+    set_object_active(&mut world, c, false, 1, 1533);
+    let e = &world.get(c).unwrap().effects;
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        (e[0].kind, e[0].creator, e[0].duration_type),
+        (crate::effects::TYPE_VISUAL_EFFECT, c, 2)
+    );
+    assert_eq!(e[0].ints, [1533]);
+    assert!(e[0].ends.is_some_and(|t| (t - 3.3).abs() < 1e-4));
+}
+
+/// nVFX with no animation adds no effect (the animation's test at 0x00661B52), on either path.
+#[test]
+fn set_active_0x006618b0_a_vfx_without_an_animation_adds_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let on = world.add(ObjectType::Creature, "on", "on", area, Vec3::ZERO);
+    let off = world.add(ObjectType::Creature, "off", "off", area, Vec3::ZERO);
+    world.get_mut(on).unwrap().active = false;
+    world.get_mut(off).unwrap().active = true;
+    set_object_active(&mut world, on, true, 0, 1533);
+    set_object_active(&mut world, off, false, 0, 1533);
+    assert!(world.get(on).unwrap().effects.is_empty());
+    assert!(world.get(off).unwrap().effects.is_empty());
+}
+
+/// The object popped first, then bActive, nAnimation and nVFX (0x006618E8, 0x00661906, 0x00661927, 0x00661944), nothing
+/// pushed: the Wait is the animation 648's (4166 - 833 ms), the effect's row the vfx 77, the value beneath left alone.
+#[test]
+fn set_active_0x006618b0_pops_object_active_animation_vfx_and_pushes_nothing() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().active = false;
+    assert_eq!(set_object_active(&mut world, c, true, 648, 77), [Value::Int(9)]);
+    let x = world.get(c).unwrap();
+    assert!((x.commands.front().unwrap().floats[0] - 3.333).abs() < 1e-6);
+    assert_eq!(x.effects[0].ints, [77]);
 }
 
 fn area_with(world: &mut World) -> u32 {
