@@ -2180,6 +2180,227 @@ mod tests {
         );
     }
 
+    /// Fixture: the apr_base row of a creature with two rings.
+    const TWO_RING_ROW: i32 = 7;
+    /// Fixture: its `PerSpace` and its ring 1's `Radius`, so both rings have one radius.
+    const TWO_RING_SPACE: f32 = 0.5;
+    /// Fixture: ring 1's crust node id (`CrustID`).
+    const TWO_RING_NODE: i32 = 40;
+
+    /// Row [`TWO_RING_ROW`]: ring 0 of `PerSpace` [`TWO_RING_SPACE`] disabled from 0 to `ring0_end`, ring 1 (`meleering1`, on
+    /// node [`TWO_RING_NODE`]) of `Radius` [`TWO_RING_SPACE`] disabled from 0 to `ring1_end`; every other row a `PerSpace` of
+    /// [`PLAIN_SPACE`] with no ring offset.
+    struct TwoRingTables {
+        ring0_end: f32,
+        ring1_end: f32,
+    }
+
+    /// Both rings open (an arc of 0 to 0 closes no place).
+    const OPEN_RINGS: TwoRingTables = TwoRingTables {
+        ring0_end: 0.0,
+        ring1_end: 0.0,
+    };
+
+    impl crate::world::game::Data for TwoRingTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == TABLE_MELEERING + 1 && column == "CrustID" && row == TWO_RING_ROW).then_some(TWO_RING_NODE)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            let ring1 = TABLE_MELEERING + 1;
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", TWO_RING_ROW) => Some(TWO_RING_SPACE),
+                (TABLE_APPEARANCE, "PerSpace", _) => Some(PLAIN_SPACE),
+                (TABLE_APPEARANCE, "MeleeRingDisabledStart", TWO_RING_ROW) => Some(0.0),
+                (TABLE_APPEARANCE, "MeleeRingDisabledEnd", TWO_RING_ROW) => Some(self.ring0_end),
+                (t, "Radius", TWO_RING_ROW) if t == ring1 => Some(TWO_RING_SPACE),
+                (t, "MeleeRingDisabledStart", TWO_RING_ROW) if t == ring1 => Some(0.0),
+                (t, "MeleeRingDisabledEnd", TWO_RING_ROW) if t == ring1 => Some(self.ring1_end),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == TABLE_MELEERING + 1).then_some(8)
+        }
+    }
+
+    /// A creature of [`TWO_RING_ROW`] at `at`, its ring 1 on a node at `node`.
+    fn two_ring_target(world: &mut World, at: Vec3, node: Vec3) -> u32 {
+        let t = of_row(world, TWO_RING_ROW, at);
+        world.get_mut(t).unwrap().creature.crust_nodes = vec![(TWO_RING_NODE, node)];
+        t
+    }
+
+    /// `MeleeRingSpot` of `attacker` on `target`'s rings over `tables`, every point fitting at height 0.
+    fn ask_two(world: &mut World, tables: &TwoRingTables, attacker: u32, target: u32, claim: bool) -> Option<Vec2> {
+        let mut f = Functions::new(world);
+        f.data = Some(tables);
+        melee_ring_spot(&mut f, attacker, target, claim, &|_| Some(0.0))
+    }
+
+    /// The claimant ids of `target`'s ring `ring`.
+    fn holder_ids(world: &World, target: u32, ring: usize) -> Vec<u32> {
+        world.melee.holders(target, ring).iter().map(|(h, _)| *h).collect()
+    }
+
+    /// The stand distance from a ring of [`TWO_RING_SPACE`] for a plain attacker (`MeleeRing::Claim` 0x007CC2FE..0x007CC313).
+    fn two_ring_stand() -> f32 {
+        stand_radius(ring_radius(TWO_RING_SPACE), PLAIN_SPACE, 0.0)
+    }
+
+    /// 0x007CC5D9..0x007CC5E5: with `claim` set, `MeleeRings::ReleaseClaim` runs on this target's container first: the
+    /// attacker's old run due north on A is gone and its one listing is the new run due east, while its claim on B stays.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_a_claim_releases_the_attacker_on_this_target_only() {
+        let mut world = World::default();
+        let a_target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let b_target = of_row(&mut world, PLAIN_ROW, Vec3::new(10.0, 0.0, 0.0));
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        ask(&mut world, a, a_target, true).unwrap();
+        ask(&mut world, a, b_target, true).unwrap();
+        let on_b = world.melee.holders(b_target, 0);
+        world.get_mut(a).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
+        ask(&mut world, a, a_target, true).unwrap();
+        let on_a = world.melee.holders(a_target, 0);
+        assert_eq!(on_a.len(), 1, "{on_a:?}");
+        assert_eq!(on_a[0].0, a);
+        assert!(on_a[0].1 > 80.0 && on_a[0].1 < 100.0, "{on_a:?}");
+        let ring = &world.melee.by_target[&a_target][0];
+        for p in [39, 0, 1] {
+            assert_ne!(ring.claim[p], a, "place {p} still claimed");
+        }
+        assert_eq!(world.melee.holders(b_target, 0), on_b);
+    }
+
+    /// 0x007CC5DE: with `claim` clear the release is jumped over: a find from elsewhere leaves the attacker's claim as it was,
+    /// and a find from where it claimed answers its own place, its own holds being free to it.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_a_find_keeps_the_attackers_own_holds() {
+        let mut world = World::default();
+        let target = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 0.0, 0.0));
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(0.0, 5.0, 0.0));
+        let claimed = ask(&mut world, a, target, true).unwrap();
+        let before = world.melee.by_target[&target][0].claim;
+        let held = world.melee.holders(target, 0);
+        assert_eq!(ask(&mut world, a, target, false), Some(claimed));
+        world.get_mut(a).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
+        ask(&mut world, a, target, false).unwrap();
+        assert_eq!(world.melee.by_target[&target][0].claim, before);
+        assert_eq!(world.melee.holders(target, 0), held);
+    }
+
+    /// 0x007CBCA0 then the sort 0x007CC0B0: the rings are tried by distance less radius, nearest first. Ring 1, 5 m off, is
+    /// tried before ring 0, 15 m off, though ring 0 comes first in ring order: the place is on ring 1.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_tries_the_nearest_ring_first() {
+        let mut world = World::default();
+        let node = Vec3::new(20.0, 0.0, 0.0);
+        let target = two_ring_target(&mut world, Vec3::ZERO, node);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 0.0, 0.0));
+        let got = ask_two(&mut world, &OPEN_RINGS, a, target, true).unwrap();
+        assert!((apart(got, node.xy()) - two_ring_stand()).abs() < 1e-4, "{got:?}");
+        assert_eq!(holder_ids(&world, target, 1), [a]);
+    }
+
+    /// 0x007CC0B0: equal keys keep their ring order. Both rings are 2 m from the attacker with one radius, so ring 0 is tried
+    /// first and claimed, whether the creature stands at 0 and its node at 4 or the other way round.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_tries_the_lower_ring_of_equal_keys_first() {
+        for (at, node) in [
+            (Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0)),
+            (Vec3::new(4.0, 0.0, 0.0), Vec3::ZERO),
+        ] {
+            let mut world = World::default();
+            let target = two_ring_target(&mut world, at, node);
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(2.0, 0.0, 0.0));
+            ask_two(&mut world, &OPEN_RINGS, a, target, true).unwrap();
+            assert_eq!(holder_ids(&world, target, 0), [a], "creature at {at:?}");
+            assert!(holder_ids(&world, target, 1).is_empty(), "creature at {at:?}");
+        }
+    }
+
+    /// 0x007CC69C..0x007CC6A8: a ring whose claim fails is passed over for the next. Ring 1, nearest, is disabled all round
+    /// (0 to 360, refused at once by `MeleeRing::Claim` 0x007CC2E2), so the place is on ring 0, the next nearest.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_passes_over_a_ring_whose_claim_fails() {
+        let mut world = World::default();
+        let node = Vec3::new(20.0, 0.0, 0.0);
+        let target = two_ring_target(&mut world, Vec3::ZERO, node);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 0.0, 0.0));
+        let closed1 = TwoRingTables {
+            ring0_end: 0.0,
+            ring1_end: FULL_TURN,
+        };
+        let got = ask_two(&mut world, &closed1, a, target, true).unwrap();
+        assert!((got.length() - two_ring_stand()).abs() < 1e-4, "{got:?}");
+        assert_eq!(holder_ids(&world, target, 0), [a]);
+        assert!(holder_ids(&world, target, 1).is_empty());
+    }
+
+    /// 0x007CC69C JNZ 0x007CC6CB: the first ring whose claim succeeds ends the search, its place answered; the rings after it
+    /// are not tried, so with both open only the nearest, ring 1, is marked, and ring 0 holds nothing.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_stops_at_the_first_ring_that_gives_a_place() {
+        let mut world = World::default();
+        let node = Vec3::new(20.0, 0.0, 0.0);
+        let target = two_ring_target(&mut world, Vec3::ZERO, node);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 0.0, 0.0));
+        ask_two(&mut world, &OPEN_RINGS, a, target, true).unwrap();
+        let rings = &world.melee.by_target[&target];
+        assert!(rings[1].claim.contains(&a));
+        assert!(!rings[0].claim.contains(&a));
+        assert!(!rings[0].margin.contains(&a));
+        assert!(holder_ids(&world, target, 0).is_empty());
+    }
+
+    /// 0x007CC6AA..0x007CC6B3: with no ring giving a place the answer is false and no ring is marked; the release made first
+    /// (0x007CC5E5) still stands, so the attacker's earlier claim on ring 1 is gone.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_no_ring_gives_nothing_and_the_release_stands() {
+        let mut world = World::default();
+        let node = Vec3::new(20.0, 0.0, 0.0);
+        let target = two_ring_target(&mut world, Vec3::ZERO, node);
+        let a = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 0.0, 0.0));
+        ask_two(&mut world, &OPEN_RINGS, a, target, true).unwrap();
+        assert_eq!(holder_ids(&world, target, 1), [a]);
+        let closed = TwoRingTables {
+            ring0_end: FULL_TURN,
+            ring1_end: FULL_TURN,
+        };
+        assert_eq!(ask_two(&mut world, &closed, a, target, true), None);
+        for (i, ring) in world.melee.by_target[&target].iter().enumerate() {
+            assert!(!ring.claim.contains(&a), "ring {i} claim");
+            assert!(!ring.margin.contains(&a), "ring {i} margin");
+            assert!(holder_ids(&world, target, i).is_empty(), "ring {i} claimants");
+        }
+    }
+
+    /// 0x007CC668..0x007CC695: each ring's claim is passed the caller's claim byte as it is, so a find marks no ring: neither
+    /// the nearest when it gives the place, nor the one it is passed over for when that one fails.
+    #[test]
+    fn melee_rings_claim_nearest_0x007cc5b0_a_find_marks_no_ring() {
+        let closed1 = TwoRingTables {
+            ring0_end: 0.0,
+            ring1_end: FULL_TURN,
+        };
+        for tables in [&OPEN_RINGS, &closed1] {
+            let mut world = World::default();
+            let target = two_ring_target(&mut world, Vec3::ZERO, Vec3::new(20.0, 0.0, 0.0));
+            let a = of_row(&mut world, PLAIN_ROW, Vec3::new(15.0, 0.0, 0.0));
+            assert!(ask_two(&mut world, tables, a, target, false).is_some());
+            let unmarked = world
+                .melee
+                .by_target
+                .get(&target)
+                .is_none_or(|rings| rings.iter().all(|r| !r.claim.contains(&a) && !r.margin.contains(&a)));
+            assert!(unmarked);
+            assert!(holder_ids(&world, target, 0).is_empty());
+            assert!(holder_ids(&world, target, 1).is_empty());
+        }
+    }
+
     /// Fixture: the cells on a side of the lift test's open grid, 20 m of 0.5 m cells.
     const LIFT_SIDE: i32 = 40;
     /// Fixture: an open cell's byte (kind 1).
