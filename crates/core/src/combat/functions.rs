@@ -350,12 +350,11 @@ impl Functions<'_> {
             GET_REMAINING_COOLDOWN => {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let tag = m.pop_string()?.to_ascii_lowercase();
+                let tag = m.pop_string()?;
                 let now = self.world.now;
                 let left = self
                     .creature_data(o)
-                    .and_then(|c| c.cooldowns.get(&(ability, tag)))
-                    .map_or(0.0, |c| c.remaining(now));
+                    .map_or(0.0, |c| super::for_script_get_remaining_cooldown(c, ability, &tag, now));
                 m.push(Value::Float(left as f32));
             }
             // SetCooldown 0x0066A150: handler (DAOLib dev/script_commands)
@@ -395,12 +394,7 @@ impl Functions<'_> {
                             _ => Vec::new(),
                         };
                         if cooling {
-                            let left = |a: i32| {
-                                c.creature
-                                    .cooldowns
-                                    .get(&(a, String::new()))
-                                    .map_or(0.0, |c| c.end - now)
-                            };
+                            let left = |a: i32| super::for_script_get_remaining_cooldown(&c.creature, a, "", now);
                             for i in (0..found.len()).rev() {
                                 if left(found[i]) <= 0.0 {
                                     found.swap_remove(i);

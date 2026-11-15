@@ -6276,3 +6276,78 @@ fn can_use_conditioned_ability_0x0071c310_passes_when_every_test_does() {
     let (w, c) = cond_creature(Some(COND_SWORD), Some(COND_SHIELD), 1);
     assert_eq!(cond(&w, c, 0x1 | 0x2 | 0x100 | 0x800 | 0x10), (true, None));
 }
+
+/// A creature's data with `ability`'s cooldown under `tag`, ending at 5 on the world's clock, set for 4 seconds.
+fn cooling_data(ability: i32, tag: &str) -> CreatureData {
+    let mut c = CreatureData::default();
+    c.cooldowns.insert(
+        (ability, tag.to_string()),
+        Cooldown {
+            end: 5.0,
+            duration: 4.0,
+        },
+    );
+    c
+}
+
+/// `Find` (0x0071C250) finding no entry answers 0 (`FLDZ` at 0x0071CE85).
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_answers_0_without_an_entry() {
+    let c = CreatureData::default();
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 0.0);
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "ring", 1.0), 0.0);
+}
+
+/// The entry found answers its remaining time (+0x24, read at 0x0071CE7A).
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_answers_the_entry_s_remaining_time() {
+    let c = cooling_data(10, "");
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 4.0);
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 3.5), 1.5);
+}
+
+/// The ability is matched exactly (`CMP [ESI], ECX` at 0x0071C288): another ability under the tag is not found.
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_matches_the_ability_exactly() {
+    let c = cooling_data(10, "");
+    assert_eq!(for_script_get_remaining_cooldown(&c, 11, "", 1.0), 0.0);
+}
+
+/// The tag is matched without case (`EqualsNoCase` 0x004C0A50, called at 0x0071C292).
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_matches_the_tag_without_case() {
+    let c = cooling_data(10, "ring");
+    for tag in ["ring", "RING", "Ring"] {
+        assert_eq!(for_script_get_remaining_cooldown(&c, 10, tag, 1.0), 4.0, "{tag}");
+    }
+}
+
+/// An entry under another tag is another entry: a cooldown under "ring" leaves the empty tag and "amulet" at 0.
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_another_tag_is_another_entry() {
+    let c = cooling_data(10, "ring");
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 1.0), 0.0);
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "amulet", 1.0), 0.0);
+}
+
+/// A run-out entry answers 0, not a time below it (the tick's floor, 0x0071C88A).
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_a_run_out_entry_answers_0() {
+    let c = cooling_data(10, "");
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 5.0), 0.0);
+    assert_eq!(for_script_get_remaining_cooldown(&c, 10, "", 9.0), 0.0);
+}
+
+/// The script command (0x0066A280, calling 0x0071CE60) answers what the function does, the tag without case.
+#[test]
+fn for_script_get_remaining_cooldown_0x0071ce60_is_the_script_command_s_answer() {
+    let (mut w, c) = new_stats_creature();
+    w.now = 1.0;
+    w.get_mut(c).unwrap().creature = cooling_data(10, "ring");
+    let s = |t: &str| Value::String(Arc::from(t));
+    assert_eq!(
+        call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("RING")]),
+        [F(4.0)]
+    );
+    assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
+}

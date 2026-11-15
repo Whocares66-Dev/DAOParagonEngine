@@ -139,6 +139,18 @@ pub fn set_cooldown(world: &mut World, creature: u32, ability: i32, tag: &str, d
     }
 }
 
+/// `ScriptBackend::ForScript_GetRemainingCooldown(ability, tag)` (0x0071CE60): the creature's cooldown manager
+/// (`CCCreatureStats::Cooldowns` 0x0071CA00, made on first asking, so never null) is searched for the entry under the
+/// ability and `tag` (`CooldownManager::Find` 0x0071C250: the ability exactly, the tag without case, the active list and
+/// then the cooling one), and its remaining time (+0x24, 0x0071CE7A) is the answer; 0 where there is none (0x0071CE85).
+/// The script command (0x0066A280), `CanUseAbility` (0x0071D126) and `GetAbilityList`'s cooldown filter (0x0071DA35) ask it.
+pub fn for_script_get_remaining_cooldown(creature: &CreatureData, ability: i32, tag: &str, now: f64) -> f64 {
+    creature
+        .cooldowns
+        .get(&(ability, tag.to_ascii_lowercase()))
+        .map_or(0.0, |c| c.remaining(now))
+}
+
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {

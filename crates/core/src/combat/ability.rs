@@ -637,16 +637,8 @@ pub fn can_use_ability(
     // cooldown under another tag is another entry. The tag looked under is the function's own string, which takes the
     // asked tag only for an item ability (`operator=` at 0x0071CF08, inside the type-4 branch); any other type looks
     // under the empty tag whatever was asked (the string pushed at 0x0071D112).
-    let cooldown_tag = if ability_type == ITEM_TYPE {
-        tag.to_ascii_lowercase()
-    } else {
-        String::new()
-    };
-    let left = o
-        .creature
-        .cooldowns
-        .get(&(ability, cooldown_tag))
-        .map_or(0.0, |c| c.remaining(world.now));
+    let cooldown_tag = if ability_type == ITEM_TYPE { tag } else { "" };
+    let left = crate::combat::for_script_get_remaining_cooldown(&o.creature, ability, cooldown_tag, world.now);
     if left > 0.0 {
         return Err(no(FAILED, written, format!("on cooldown, {left:.1} s left")));
     }
