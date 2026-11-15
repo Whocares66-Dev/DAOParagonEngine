@@ -342,7 +342,47 @@ impl DialogPause {
 /// (`CanSaveOrLoad` 0x006CB740, [`crate::may_autosave`]) is open and the proxy's mode is not the save screen's (1). Then it
 /// chooses the hero, lists the saves and, if there are any, loads the one `FindResumePath` (0x006CC8C0) gives.
 pub fn resume_game_allowed(world: &World, mode: i32) -> bool {
-    crate::may_autosave(world) && mode != 1
+    crate::may_autosave(world) && mode != crate::panels::saves::MODE_SAVE // `CMP EAX, 0x1` at 0x006D1625
+}
+
+/// `SaveLoadProxy::HandleMessage_ResumeGameMessage` (0x006D15E0), the start menu's Resume, the death screen's Load last save
+/// and the quickload's `LoadGameMessage -1 2`: nothing behind [`resume_game_allowed`] (the gate at 0x006D1618, the mode at
+/// 0x006D1628); else the hero chosen and the saves listed into the proxy's own view (`ChooseHeroAndRefreshSaves` 0x006D15D0,
+/// [`SaveView::choose_hero_and_refresh_saves`] with `party_hero` and `refresh_saves`), and only where that list has a save
+/// (+0x134, the JZs at 0x006D1641 and 0x006D164B) the path [`find_resume_path`] gives, which the caller loads
+/// (`CClientExoApp::LoadGameFromFile` 0x005DA7B0, the CALL at 0x006D1679). None where nothing is loaded.
+pub fn handle_message_resume_game_message(
+    world: &World,
+    saves: &mut crate::views::SaveView,
+    party_hero: Option<String>,
+    refresh_saves: impl FnOnce(&mut crate::views::SaveView),
+    last_played: impl FnOnce() -> Option<String>,
+    can_open_for_read: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if !resume_game_allowed(world, saves.mode) {
+        return None;
+    }
+    saves.choose_hero_and_refresh_saves(party_hero, refresh_saves); // CALL 0x006D15D0 at 0x006D162C
+    if saves.files.is_empty() {
+        return None;
+    }
+    find_resume_path(saves, last_played, can_open_for_read) // CALL 0x006CC8C0 at 0x006D1665
+}
+
+/// `SaveLoadProxy::FindResumePath` (0x006CC8C0): the last game played (`ClientOptions` +0x1A0, LastPlayedGame) where it
+/// opens for reading (`CanOpenForRead` 0x006CB910, the CALL at 0x006CC90E), of whatever character; else the head of the
+/// listed saves (+0x134, its slot +0x60 and kind +0x70 found in the chosen hero's folder, `SaveGame::FindSave` 0x00645E00:
+/// the entry's `load`) where that opens (0x006CC9DF); none else, and none with an empty list (0x006CC92F, 0x006CC93D).
+pub fn find_resume_path(
+    saves: &crate::views::SaveView,
+    last_played: impl FnOnce() -> Option<String>,
+    can_open_for_read: impl Fn(&str) -> bool,
+) -> Option<String> {
+    if let Some(last) = last_played().filter(|l| can_open_for_read(l)) {
+        return Some(last);
+    }
+    let head = saves.files.first()?;
+    can_open_for_read(&head.load).then(|| head.load.clone())
 }
 
 /// What a `LoadGameMessage` (slot, kind) comes to (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60).
@@ -683,6 +723,159 @@ mod tests {
         w.switch_mode(GameMode::Loading, true);
         w.interface.loading_kind = 3;
         assert!(!resume_game_allowed(&w, 2));
+    }
+
+    /// A proxy view in `mode` whose hero list is `heroes` (folders), the hero `chosen` and one stale save listed.
+    fn resume_view(mode: i32, heroes: &[&str], chosen: &str) -> crate::views::SaveView {
+        crate::views::SaveView {
+            mode,
+            hero: chosen.into(),
+            heroes: heroes
+                .iter()
+                .map(|f| crate::views::HeroEntry {
+                    folder: (*f).into(),
+                    ..Default::default()
+                })
+                .collect(),
+            files: vec![save_listed("stale")],
+            ..Default::default()
+        }
+    }
+
+    fn save_listed(load: &str) -> crate::views::SaveEntry {
+        crate::views::SaveEntry {
+            load: load.into(),
+            ..Default::default()
+        }
+    }
+
+    /// `handle_message_resume_game_message` with the listing giving `listed` for the hero chosen (and recording that hero),
+    /// the last game played `last` and the files in `opens` the only ones that open: the path loaded and the hero listed.
+    fn resume(
+        w: &World,
+        view: &mut crate::views::SaveView,
+        party_hero: Option<&str>,
+        listed: &[&str],
+        last: Option<&str>,
+        opens: &[&str],
+    ) -> (Option<String>, Option<String>) {
+        let mut listed_for = None;
+        let load = handle_message_resume_game_message(
+            w,
+            view,
+            party_hero.map(str::to_owned),
+            |s| {
+                listed_for = Some(s.hero.clone());
+                s.files = listed.iter().map(|l| save_listed(l)).collect();
+            },
+            || last.map(str::to_owned),
+            |p| opens.iter().any(|o| *o == p),
+        );
+        (load, listed_for)
+    }
+
+    /// 0x006D1618: behind a shut controller gate (`CanSaveOrLoad` 0x006CB740) no hero is chosen, nothing is listed and
+    /// nothing is loaded.
+    #[test]
+    fn resume_0x006d15e0_does_nothing_behind_a_shut_gate() {
+        let mut w = World::default();
+        w.begin_loading(crate::LoadKind::Save as i32);
+        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "b");
+        let (load, listed) = resume(&w, &mut view, Some("p"), &["x"], Some("x"), &["x"]);
+        assert_eq!((load, listed), (None, None));
+        assert_eq!(view.hero, "b");
+        assert_eq!(view.files[0].load, "stale");
+    }
+
+    /// 0x006D1628: in the save screen's mode (1) nothing is done: the hero and the list stay, nothing is loaded.
+    #[test]
+    fn resume_0x006d15e0_does_nothing_in_the_save_mode() {
+        let w = World::default();
+        let mut view = resume_view(crate::panels::saves::MODE_SAVE, &["a"], "b");
+        let (load, listed) = resume(&w, &mut view, Some("p"), &["x"], Some("x"), &["x"]);
+        assert_eq!((load, listed), (None, None));
+        assert_eq!(view.hero, "b");
+        assert_eq!(view.files[0].load, "stale");
+    }
+
+    /// `ChooseHeroAndRefreshSaves` (0x006D15D0 at 0x006D162C) in the modes 0 and 2: the party's hero where there is one, else
+    /// the hero list's first, and that hero's saves become the proxy's own list.
+    #[test]
+    fn resume_0x006d15e0_chooses_the_hero_and_lists_its_saves_into_the_proxy() {
+        let w = World::default();
+        for mode in [crate::panels::saves::MODE_NONE, crate::panels::saves::MODE_LOAD] {
+            let mut view = resume_view(mode, &["first", "second"], "old");
+            let (_, listed) = resume(&w, &mut view, Some("party"), &["s1", "s2"], None, &[]);
+            assert_eq!(listed.as_deref(), Some("party"), "mode {mode}");
+            assert_eq!(view.hero, "party");
+            let files: Vec<_> = view.files.iter().map(|e| e.load.as_str()).collect();
+            assert_eq!(files, ["s1", "s2"]);
+
+            let mut view = resume_view(mode, &["first", "second"], "old");
+            let (_, listed) = resume(&w, &mut view, None, &["s1"], None, &[]);
+            assert_eq!(listed.as_deref(), Some("first"), "mode {mode}");
+            assert_eq!(view.hero, "first");
+        }
+    }
+
+    /// The JZs at 0x006D1641 and 0x006D164B: with the chosen hero's list empty nothing is loaded, even where the last game
+    /// played opens.
+    #[test]
+    fn resume_0x006d15e0_loads_nothing_with_no_save_listed() {
+        let w = World::default();
+        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let (load, listed) = resume(&w, &mut view, None, &[], Some("last"), &["last"]);
+        assert_eq!(listed.as_deref(), Some("a"));
+        assert_eq!(load, None);
+        assert!(view.files.is_empty());
+    }
+
+    /// `FindResumePath` (0x006CC8C0, CanOpenForRead at 0x006CC90E): with a save listed, the last game played is loaded where it
+    /// opens, though it is not in the list (another character's).
+    #[test]
+    fn resume_0x006d15e0_loads_the_last_game_played_where_it_opens() {
+        let w = World::default();
+        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let (load, _) = resume(
+            &w,
+            &mut view,
+            None,
+            &["head", "older"],
+            Some("other/3"),
+            &["other/3", "head"],
+        );
+        assert_eq!(load.as_deref(), Some("other/3"));
+    }
+
+    /// 0x006CC9DF: the last game played missing or not opening, the list's head is loaded where it opens; not a later entry.
+    #[test]
+    fn resume_0x006d15e0_falls_back_to_the_lists_head() {
+        let w = World::default();
+        for last in [None, Some("gone")] {
+            let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+            let (load, _) = resume(&w, &mut view, None, &["head", "older"], last, &["head", "older"]);
+            assert_eq!(load.as_deref(), Some("head"), "last {last:?}");
+        }
+    }
+
+    /// The JZ at 0x006D166C: neither the last game played nor the head opening, nothing is loaded, though a later save would.
+    #[test]
+    fn resume_0x006d15e0_loads_nothing_where_neither_opens() {
+        let w = World::default();
+        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let (load, _) = resume(&w, &mut view, None, &["head", "older"], Some("gone"), &["older"]);
+        assert_eq!(load, None);
+    }
+
+    /// `find_resume_path` alone (0x006CC92F, 0x006CC93D): an empty list gives no path where the last game played fails.
+    #[test]
+    fn find_resume_path_0x006cc8c0_gives_none_for_an_empty_list() {
+        let view = crate::views::SaveView::default();
+        assert_eq!(find_resume_path(&view, || Some("gone".into()), |_| false), None);
+        assert_eq!(
+            find_resume_path(&view, || Some("x".into()), |p| p == "x").as_deref(),
+            Some("x")
+        );
     }
 
     /// A load is carried out only inside the kind's slots and with the controller's gate open, with the click and the hero

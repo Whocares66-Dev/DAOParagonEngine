@@ -619,42 +619,28 @@ pub fn message(
         }
         "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
         // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247): the
-        // character is the running game's, else the one whose save is newest (the engine's hero list is newest first); with
-        // no save of it nothing is done, even where the last played is there; else the last played (saved or loaded) where
-        // its file still is, of whatever character, else that character's newest (`SaveLoadProxy::FindResumePath` 0x006CC8C0).
+        // rule is `paragon_core::screens::handle_message_resume_game_message`, given here the party's hero, the install's
+        // listing of the chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
         "SaveLoad.ResumeGame" => {
-            // The handler does nothing behind the controller's gate (`CanSaveOrLoad` 0x006CB740) or in the save screen's mode.
-            let mode = tree.0.lock().unwrap().saves.mode;
-            if !paragon_core::screens::resume_game_allowed(&world.0, mode) {
-                return true;
-            }
-            let t = tree.0.lock().unwrap();
-            let in_game = t.front_end == 2;
-            let heroes: Vec<String> = t.saves.heroes.iter().map(|h| h.folder.clone()).collect();
-            drop(t);
-            let hero = if in_game {
-                Some(hero_name(world))
-            } else {
-                heroes.first().cloned()
-            };
-            let saves = hero
-                .as_deref()
-                .map(|h| saves_of(install, h, true, talks))
-                .unwrap_or_default();
-            match saves.first() {
-                Some(newest) => {
-                    let load = last_played()
-                        .filter(|l| loadable(l))
-                        .unwrap_or_else(|| newest.load.clone());
-                    // The head's path is tested too (0x006CC8C0's second branch): a head that cannot be opened loads nothing.
-                    if loadable(&load) {
-                        info!("resume: {load}");
-                        job.load = Some(load);
-                    } else {
-                        warn!("resume: {load} cannot be opened");
-                    }
+            let mut t = tree.0.lock().unwrap();
+            let t = &mut *t;
+            // The party and its hero object exist (0x006CBFD9, 0x006CBFF2): ChooseHero takes its folder name.
+            let playing = t.front_end != 0 && world.0.get(world.0.hero()).is_some();
+            let class_id = hero_class_id(t);
+            let load = paragon_core::screens::handle_message_resume_game_message(
+                &world.0,
+                &mut t.saves,
+                playing.then(|| hero_name(world)),
+                |saves| list_saves(saves, class_id, world.0.play_time(), install, talks), // RefreshSaves 0x006D1160
+                last_played,
+                loadable, // CanOpenForRead 0x006CB910
+            );
+            match load {
+                Some(load) => {
+                    info!("resume: {load}");
+                    job.load = Some(load); // LoadGameFromFile, CALL 0x005DA7B0 at 0x006D1679
                 }
-                None => warn!("resume: {} has no save", hero.unwrap_or_default()),
+                None => warn!("resume: nothing to load"),
             }
         }
         _ => return false,
