@@ -1097,6 +1097,132 @@ mod tests {
         assert!(!pair_blocked(&first_open, 3, 7));
     }
 
+    /// `CCArea::WalkRoomsForSight` 0x00686B48-0x00686B92: a connected target is reached when no door is registered for
+    /// the pair, or when any of its doors does not block.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_reaches_through_an_open_or_unregistered_door() {
+        let g = graph(&[(1, &[2]), (2, &[1])], &[(1, &[2]), (2, &[1])]);
+        assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1, 2));
+        let one_open = [door((1, 2), true), door((1, 2), false)];
+        assert!(room_test(&g, &|a, b| pair_blocked(&one_open, a, b), 1, 2));
+        let other_pair_shut = [door((2, 3), true)];
+        assert!(room_test(&g, &|a, b| pair_blocked(&other_pair_shut, a, b), 1, 2));
+    }
+
+    /// 0x00686B88/0x00686B8A: a step whose doors all block is not taken; another open route still reaches the target.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_a_step_whose_doors_all_block_is_not_taken() {
+        let g = graph(
+            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
+            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
+        );
+        let shut = [door((1, 2), true), door((1, 2), true), door((2, 3), true)];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&shut, a, b), 1, 2));
+        // Round by 3, its doors open: reached.
+        let round = [door((1, 2), true), door((1, 3), false), door((2, 3), false)];
+        assert!(room_test(&g, &|a, b| pair_blocked(&round, a, b), 1, 2));
+    }
+
+    /// 0x00686AB8-0x00686AC9: a room passed through must be one the origin sees (`CanSeeRoom` 0x005D22E0); the branch
+    /// ends there, though the target lies past it.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_a_room_the_origin_does_not_see_ends_the_branch() {
+        // 1 sees 3 but not 2, the only way to it.
+        let g = graph(
+            &[(1, &[3]), (2, &[1, 3]), (3, &[1, 2])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+        );
+        assert!(!room_test(&g, &|_, _| false, 1, 3));
+        // 1 seeing 2 opens the way.
+        let g = graph(
+            &[(1, &[2, 3]), (2, &[1, 3]), (3, &[1, 2])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+        );
+        assert!(room_test(&g, &|_, _| false, 1, 3));
+    }
+
+    /// 0x00686B90/0x00686B92: the target is reached as a step lands on it, before the origin-sees test: a target the
+    /// origin does not see, next to a room it does, is reached.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_the_target_need_not_be_seen_by_the_origin() {
+        let g = graph(
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2])],
+        );
+        assert!(!g.can_see(1, 3));
+        assert!(room_test(&g, &|_, _| false, 1, 3));
+        // The step onto the target still needs a door that lets it through.
+        let shut = [door((2, 3), true)];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&shut, a, b), 1, 3));
+    }
+
+    /// 0x00686B97/0x00686B9E: a connected room the area has no room for is not walked into, yet it is reached as the
+    /// target, the target test coming first.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_a_room_the_area_lacks_is_reached_only_as_the_target() {
+        // 9 has no room: the target, it is reached.
+        let g = graph(&[(1, &[9])], &[(1, &[9])]);
+        assert!(g.sees(9).is_none());
+        assert!(room_test(&g, &|_, _| false, 1, 9));
+        // 4 has no room: 3, past it, is not reached.
+        let g = graph(&[(1, &[3, 4]), (3, &[1])], &[(1, &[4]), (4, &[3]), (3, &[4])]);
+        assert!(!room_test(&g, &|_, _| false, 1, 3));
+    }
+
+    /// 0x00686B18/0x00686B1F: a room visited is not walked again, so a cycle ends; whether the target is reached does not
+    /// hang on the order the connections are listed in.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_visited_rooms_end_a_cycle() {
+        let sees: &[(i32, &[i32])] = &[(1, &[2, 3, 4]), (2, &[1, 3]), (3, &[1, 2]), (4, &[3])];
+        // 1, 2 and 3 in a ring, 4 off nowhere: not reached, and the walk ends.
+        let g = graph(sees, &[(1, &[2, 3]), (2, &[3, 1]), (3, &[1, 2]), (4, &[5])]);
+        assert!(!room_test(&g, &|_, _| false, 1, 4));
+        // 4 off 3: reached whichever way round the ring the walk goes first.
+        let g = graph(sees, &[(1, &[2, 3]), (2, &[3, 1]), (3, &[1, 2, 4]), (4, &[3])]);
+        assert!(room_test(&g, &|_, _| false, 1, 4));
+        let g = graph(sees, &[(1, &[3, 2]), (2, &[1, 3]), (3, &[2, 1, 4]), (4, &[3])]);
+        assert!(room_test(&g, &|_, _| false, 1, 4));
+    }
+
+    /// 0x00686BA9: a target several steps off is found through rooms the origin sees; a shut door on the last step stops it.
+    #[test]
+    fn walk_rooms_for_sight_0x00686a70_reaches_a_target_several_rooms_off() {
+        let g = graph(
+            &[(1, &[2, 3, 4]), (2, &[]), (3, &[]), (4, &[])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[2, 4]), (4, &[3])],
+        );
+        assert!(room_test(&g, &|_, _| false, 1, 4));
+        let shut = [door((3, 4), true)];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&shut, a, b), 1, 4));
+    }
+
+    /// `RoomsConnectedForSight` 0x00687EC0 asks the walk only past its shortcut: a target with no connections the origin
+    /// sees passes, doors not asked; one the origin does not see goes to the walk, and its doors count.
+    #[test]
+    fn rooms_connected_for_sight_0x00687ec0_the_walk_runs_only_past_the_shortcut() {
+        let shut = [door((1, 2), true), door((2, 3), true)];
+        let blocked = |a: i32, b: i32| pair_blocked(&shut, a, b);
+        let g = graph(
+            &[(1, &[2, 3]), (2, &[1]), (3, &[])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[])],
+        );
+        assert!(room_test(&g, &blocked, 1, 3), "3 has no connections and 1 sees it");
+        assert!(
+            !room_test(&g, &blocked, 1, 2),
+            "2 has connections: the walk, and its door is shut"
+        );
+        let g = graph(
+            &[(1, &[2]), (2, &[1, 3]), (3, &[])],
+            &[(1, &[2]), (2, &[1, 3]), (3, &[])],
+        );
+        assert!(
+            room_test(&g, &|_, _| false, 1, 3),
+            "1 does not see 3: the walk reaches it through 2"
+        );
+        let shut_last = [door((2, 3), true)];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&shut_last, a, b), 1, 3));
+    }
+
     /// A door with one room unset (-1, registered at 0x00750C19) is found from either side. The exe orders the pair
     /// unsigned (0x0068510F), so -1 is the higher room; the order only makes one key, so it is found either way round.
     #[test]
