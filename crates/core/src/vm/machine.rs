@@ -208,8 +208,8 @@ impl Script {
     }
 }
 
-/// A delayed action's frame, as `STORE_STATE` saves it for the command that takes the action
-/// (`DelayEvent`'s and the command constructors' in NWN): run later by [`Machine::resume`].
+/// A delayed action's frame, as the command that takes the action makes it of the `STORE_STATE` before it
+/// ([`Machine::stack_pop_command`]): run later by [`Machine::resume`].
 #[derive(Clone, Debug)]
 pub struct SavedState {
     pub script: Arc<Script>,
@@ -423,6 +423,13 @@ impl Machine {
     /// the code to resume at (+0x195C into the situation's +8, 0x00A2FD6D), the script (its name, 0x00A2FDE5) and the
     /// calls' returns (0x00A2FDFA..0x00A2FE6E). The run's entry depth it keeps too (+0x1754, 0x00A2FDEC) is the depth
     /// `RunLoadedScript` tests, which a run here never leaves ([`Machine::run_loaded_script`]).
+    ///
+    /// Left: the exe's two heap holders and their wiring (the 0x240-byte situation 0x00A2FD39, its +0x214 zeroed
+    /// 0x00A2FD65, the stack's handle 0x00A2FD86, the 0x18-byte stack 0x00A2FD92 and its machine pointer 0x00A2FDB1),
+    /// which an owned [`SavedState`] has no part of. The exe answers 1 whatever it finds (0x00A2FE70) and leaves the
+    /// three `STORE_STATE` fields set; here the stored state is taken, and a pop with none stored, or with more locals
+    /// asked than the stack has, fails the script: compiled code has a `STORE_STATE` before every such command, its
+    /// sizes those of the stack it stands on, so neither is met.
     pub fn stack_pop_command(&mut self) -> Result<SavedState, String> {
         let stored = self.state.take().ok_or("no STORE_STATE before the action")?;
         let (globals, locals) = self.save_stack(stored.sp, stored.bp)?;
