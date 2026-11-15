@@ -4,6 +4,7 @@
 //! `safe` closure of [`place_party`].
 
 use crate::math::Vec3;
+use crate::screens::SAVE_KIND_POST_CAMPAIGN;
 use crate::world::{World, add_to_object_lists};
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
@@ -331,10 +332,6 @@ pub fn place_party(
     plays
 }
 
-/// The save kind of the post-campaign save (`SaveGamePostCampaign`'s `SaveGameMessage` kind 3), which `CCModule::WriteToSave`
-/// tests in the loading mode's data (`CMP dword ptr [EAX + 0xc], 0x3` at 0x005FED7A).
-pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
-
 /// The m2da_base table a post-campaign save's entry names are read from (`PUSH 0x120` at 0x005FED89).
 pub const POST_CAMPAIGN_ENTRY_TABLE: i32 = 0x120;
 
@@ -363,16 +360,24 @@ pub struct SavedEntry {
 /// 0x005FEE0A). A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`]) takes each name the table
 /// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] instead (the string getter, slot +0x20, at
 /// 0x005FEDAF and 0x005FEDC7, which leaves a name as it was where the cell is not there); `data` is the install's tables, none
-/// where the install has no such table (`JZ` at 0x005FED97). None: the other branch (0x005FEE3F), where the module writes the
-/// entry it holds, the one the game was loaded with.
+/// where the install has no such table (`JZ` at 0x005FED97). None: the other branch (0x005FEE3F), which a save in play does
+/// not take.
 ///
-/// Left: the test that the game is in the loading mode (`GameModeController::IsLoading` 0x00640070 at 0x005FED51), which
-/// always holds: the one caller is the loading mode's worker (`GameModeLoading::Worker` 0x006C6520, its state 2). The
-/// creature's game object (its slot 0x10, 0x005FECBC), which every creature has.
+/// Left: the other branch's entry (0x005FEE3F to 0x005FEECF: the module's own list +0xD0, area +0x114 and place +0x150,
+/// +0x160, the ones it was loaded with), taken with no current list or no controlled creature in an area: the one caller,
+/// the loading mode's worker (`GameModeLoading::Worker` 0x006C6520, its state 2), hands the same list (module +0x2CC) to
+/// `CSAreaList::PrepareSaveStructs` right after this call, and a save is asked for only in a game whose player controls a
+/// creature. The test that the game is in the loading mode (`GameModeController::IsLoading` 0x00640070 at 0x005FED51) and
+/// of that mode's data (0x005FED6C, 0x005FED76), which always hold in that worker. The creature's game object (its slot
+/// 0x10, 0x005FECBC), which every creature has.
 pub fn module_write_to_save_entry(world: &World, save_kind: i32, data: Option<&dyn crate::Data>) -> Option<SavedEntry> {
     let area_list = world.current_list()?.to_owned();
     let creature = crate::party::controlled(world);
-    let area = world.get(world.get(creature)?.area)?.tag.clone();
+    let area = world
+        .get(world.get(creature)?.area)
+        .filter(|a| a.kind == crate::world::ObjectType::Area)?
+        .tag
+        .clone();
     let mut entry = SavedEntry {
         area_list,
         area,
@@ -734,11 +739,20 @@ mod tests {
         assert_eq!(entry.creature, follower);
     }
 
-    /// 0x005FEC91, 0x005FECA8, 0x005FEE3F: no current list, or no controlled creature, is the module's own entry: none here,
-    /// and the table is not read.
+    /// 0x005FEC91, 0x005FECA8, 0x005FECD6, 0x005FEE3F: no current list, no controlled creature, or one in no area, is the
+    /// module's own entry: none here, and the table is not read.
     #[test]
     fn module_write_to_save_0x005fee3f_no_list_or_no_controlled_creature_is_the_modules_entry() {
         let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
+        let (mut w, _, _) = entry_world(false);
+        let nowhere = w.add(ObjectType::Creature, "nowhere", "nowhere", w.module(), Vec3::ZERO);
+        w.party_state.selection = vec![nowhere];
+        assert_eq!(w.current_list(), Some("l"));
+        assert_eq!(
+            module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
+            None,
+            "a controlled creature in no area"
+        );
         let (mut w, _, _) = entry_world(false);
         w.party_state.selection.clear();
         assert_eq!(

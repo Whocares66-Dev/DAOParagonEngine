@@ -286,6 +286,9 @@ pub const QUICK_SAVE_CLICK: i32 = 0x47;
 pub const SAVE_KIND_MANUAL: i32 = 0;
 /// A `SaveGameMessage`'s kind for a quick save: case 2 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
 pub const SAVE_KIND_QUICK: i32 = 2;
+/// A `SaveGameMessage`'s kind for the post-campaign save (`SaveGamePostCampaign`, case 3 of the handler's switch), which
+/// `CCModule::WriteToSave` tests in the loading mode's data (`CMP dword ptr [EAX + 0xc], 0x3` at 0x005FED7A).
+pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
 
 /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60)'s click: once the controller's gate lets saves and loads
 /// ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740), a manual save (0) or a quick save (2) plays `sound_gui`'s "Click"

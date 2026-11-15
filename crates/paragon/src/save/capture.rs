@@ -842,8 +842,8 @@ pub fn capture_of_kind(
 ) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
-    // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry; with no list or no controlled
-    // creature in an area, the module's own (the save's it was loaded from), at the place of the creature led.
+    // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry. None is not a save in play (a world
+    // of no area list): the hero's area, the base's list and the place of the creature led, as before this port.
     let entry = paragon_core::transition::module_write_to_save_entry(world, save_kind, data);
     let lead = entry
         .as_ref()
