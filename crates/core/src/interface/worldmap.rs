@@ -3154,6 +3154,51 @@ mod tests {
         assert!(route_on(&["a", "d", "e"], &trails, "a", "d").is_empty());
     }
 
+    /// 0x007C6F00: the search's arrays are sized to the map's pin count (+0xD0, 0x007C6F09..0x007C6F28), so a route ends at
+    /// the map's last pin, and a map of one pin travels from it to itself with no points.
+    #[test]
+    fn map_path_search_initialize_0x007c6f00_sizes_the_search_to_the_maps_pins() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] =
+            [("a", "b", &[(1, 0)]), ("b", "c", &[(2, 0)]), ("c", "e", &[(3, 0)])];
+        let route = route_on(&["a", "b", "c", "d", "e"], &trails, "a", "e");
+        assert_eq!(route, points(&[(1, 0), (2, 0), (3, 0)]));
+        assert!(route_on(&["a"], &[], "a", "a").is_empty());
+    }
+
+    /// 0x007C6F00: no pin starts done (+0x24 zeroed, 0x007C6F86..0x007C6FC7): the route passes through every pin between
+    /// its ends.
+    #[test]
+    fn map_path_search_initialize_0x007c6f00_no_pin_starts_done() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] =
+            [("a", "b", &[(1, 1)]), ("b", "c", &[(2, 2)]), ("c", "d", &[(3, 3)])];
+        let route = route_on(&["a", "b", "c", "d"], &trails, "a", "d");
+        assert_eq!(route, points(&[(1, 1), (2, 2), (3, 3)]));
+    }
+
+    /// 0x007C6F00: only the search's start, the destination its caller passes (0x007C70B0), starts open (+0x14 zeroed, then
+    /// set for it at 0x007C702E): the traveller's pin, first in the map, is not taken before the destination's side reaches
+    /// it, so the route runs the whole way.
+    #[test]
+    fn map_path_search_initialize_0x007c6f00_only_the_destination_starts_open() {
+        let trails: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(1, 0), (2, 0)]), ("b", "d", &[(3, 0)])];
+        let route = route_on(&["a", "b", "d"], &trails, "a", "d");
+        assert_eq!(route, points(&[(1, 0), (2, 0), (3, 0)]));
+    }
+
+    /// 0x007C6F00: the search's start costs 0 (+0x34 set at 0x007C700D), so a route's cost is its trails' points alone: 4
+    /// points by `b` beat 5 straight.
+    #[test]
+    fn map_path_search_initialize_0x007c6f00_the_route_of_fewest_points_is_taken() {
+        let straight = [(9, 0), (9, 1), (9, 2), (9, 3), (9, 4)];
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "d", &straight),
+            ("a", "b", &[(1, 0), (2, 0)]),
+            ("b", "d", &[(3, 0), (4, 0)]),
+        ];
+        let route = route_on(&["a", "b", "d"], &trails, "a", "d");
+        assert_eq!(route, points(&[(1, 0), (2, 0), (3, 0), (4, 0)]));
+    }
+
     fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
         let script = vec![
             Op::Const(Value::Object(OBJECT_INVALID)),
