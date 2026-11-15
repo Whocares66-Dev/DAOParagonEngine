@@ -709,7 +709,13 @@ impl World {
         if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
             crate::effects::death::death_command_ended(self, object);
         }
-        if done.kind == USE_ABILITY {
+        // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the jump at
+        // 0x00746BE0 straight to EndShared).
+        if done.kind == USE_ABILITY
+            && self
+                .get(object)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+        {
             self.ability_target_ended(object);
             // UseAbilityEnd (0x00746BA0) does nothing of the effects' and the item's part for a command that ended in success (its
             // status, +0x50, 1: 0x00746BE6; the impact let the place go already); else it lets go the place an item ability held
@@ -1653,6 +1659,92 @@ mod commands_tests {
         assert_eq!(std::mem::take(&mut w.failed_uses), [(c, ABILITY)]);
         ends(&mut w, SUCCESSFUL);
         assert!(w.failed_uses.is_empty());
+    }
+
+    /// A use-ability command whose int 0 is `ability`.
+    fn use_of(ability: i32) -> CommandData {
+        CommandData {
+            kind: USE_ABILITY,
+            ints: vec![ability],
+            ..CommandData::default()
+        }
+    }
+
+    /// An item in `area` whose reservations (+0x6EC) are `held`.
+    fn reserved_item(w: &mut World, area: u32, held: Vec<u32>) -> u32 {
+        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: 1,
+            stack: 1,
+            ..Default::default()
+        });
+        data.reservations = held;
+        w.get_mut(item).unwrap().item = Some(data);
+        item
+    }
+
+    /// 0x00746BD8/0x00746BE0: for an object that is not a creature (slot 0x10 null) the end goes straight to EndShared: a
+    /// failed use queues no conjure removal and lets go no reservation.
+    #[test]
+    fn use_ability_end_0x00746ba0_does_nothing_of_its_own_for_a_non_creature() {
+        let (mut w, area) = world();
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let item = reserved_item(&mut w, area, vec![p]);
+        w.get_mut(p).unwrap().creature.cast.item = item;
+        w.command_completed(p, &use_of(7), FAILED, false);
+        assert!(w.failed_uses.is_empty());
+        assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().reservations, [p]);
+        // EndShared still runs for it: the end is filed as the object's previous command.
+        assert!(w.get(p).unwrap().previous.is_some());
+    }
+
+    /// 0x00746BE6: a use that ended in success (status 1) keeps its item reservation and queues no conjure removal.
+    #[test]
+    fn use_ability_end_0x00746ba0_keeps_the_reservation_on_a_success() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let item = reserved_item(&mut w, area, vec![c]);
+        w.get_mut(c).unwrap().creature.cast.item = item;
+        w.command_completed(c, &use_of(7), SUCCESSFUL, false);
+        assert!(w.failed_uses.is_empty());
+        assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().reservations, [c]);
+    }
+
+    /// 0x00746CE2: a failed item ability's use takes the creature off its item's reservations (`VectorRemoveValue`, the
+    /// others kept in order).
+    #[test]
+    fn use_ability_end_0x00746ba0_lets_go_the_items_place_on_a_failure() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        let item = reserved_item(&mut w, area, vec![a, c, b]);
+        w.get_mut(c).unwrap().creature.cast.item = item;
+        w.command_completed(c, &use_of(7), FAILED, false);
+        assert_eq!(w.get(item).unwrap().item.as_ref().unwrap().reservations, [a, b]);
+        assert_eq!(w.failed_uses, [(c, 7)]);
+    }
+
+    /// 0x00746D16-0x00746D32: a party creature (byte +0xC95) out of combat has its target cleared at the use's end, a success's
+    /// and a failure's alike; one in combat (combat data +0 == 1), or one outside the party, keeps it.
+    #[test]
+    fn use_ability_end_0x00746ba0_clears_a_party_members_target_out_of_combat() {
+        let end = |party: bool, combat: i32, status: i32| {
+            let (mut w, area) = world();
+            let target = creature(&mut w, area, 0, Vec3::ZERO);
+            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let o = w.get_mut(c).unwrap();
+            o.creature.timers.party_byte = party;
+            o.state.insert("combat_state", combat);
+            o.creature.attack_target = Some(target);
+            w.command_completed(c, &use_of(7), status, false);
+            w.get(c).unwrap().creature.attack_target.map(|t| t == target)
+        };
+        for status in [SUCCESSFUL, FAILED] {
+            assert_eq!(end(true, 0, status), None, "status {status}");
+            assert_eq!(end(true, 1, status), Some(true), "status {status}");
+            assert_eq!(end(false, 0, status), Some(true), "status {status}");
+        }
     }
 
     /// A wait whose one float tells it apart from the others queued.
