@@ -108,7 +108,9 @@ const RUN_PER_COVERED: i32 = 2;
 /// What `MeleeRing::BuildPlaces` (0x007CB400) adds to the clamped radius (0x007CB41B `FADD double [0x00AE7D70]`): the double
 /// 0.10000000149011612, the float 0.1 widened, so the sum stored as a float (0x007CB424) is the float sum.
 const RADIUS_PAD: f32 = 0.1;
-/// What the ring's radius adds to the personal space (1.2 and the [`RADIUS_PAD`] `0x007CB400` adds).
+/// What the ring's radius adds to the personal space (1.2 and the [`RADIUS_PAD`] `0x007CB400` adds), for the tests' sums:
+/// [`ring_radius`] adds the two apart, the clamp between them.
+#[cfg(test)]
 const RING_EXTRA: f32 = MELEE_REACH + RADIUS_PAD;
 /// The bound `MeleeRingOffset` is clamped to, either way (`s_meleeRingOffsetLimit`, the float at `0x00C02204`;
 /// `CreateMeleeRings` 0x006AC346..0x006AC393).
@@ -141,7 +143,8 @@ pub fn ring_radius(space: f32) -> f32 {
     clamp_radius(space + MELEE_REACH) + RADIUS_PAD
 }
 
-/// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
+/// A place's body distance when none stands on it: the float 65505.0 at 0x00B07ECC that `MeleeRing::BuildPlaces` (0x007CB400)
+/// starts every place with (+0x10, 0x007CB572 and 0x007CB5CA).
 const NO_BODY: f32 = 65505.0;
 
 /// One ring's places: who claims each (+0x18), who has it as a margin (+0x1C), the perceived body's guard marks (+0x14),
@@ -1338,28 +1341,73 @@ mod tests {
     }
 
     /// `BuildPlaces` 0x007CB400 clamps (0x007CB40E) before it adds the 0.1 (0x007CB418): a space that leaves the radius
-    /// below the least gives the least plus 0.1, not 0.1 alone, and a space that leaves it above is not clamped. The 0.1 is
-    /// the double at 0x00AE7D70, the float 0.1 widened, and the sum is stored as a float (0x007CB424): the float sum, bit for bit.
+    /// below the least gives the least plus 0.1, not 0.1 alone, and a space that leaves it above is not clamped.
     #[test]
     fn ring_radius_clamps_before_the_tenth_is_added() {
         assert_eq!(ring_radius(-MELEE_REACH), MIN_RADIUS + RADIUS_PAD);
         assert_eq!(ring_radius(-MELEE_REACH - 1.0), MIN_RADIUS + RADIUS_PAD);
+        assert!(
+            ring_radius(-MELEE_REACH) > RADIUS_PAD,
+            "the least is under the 0.1, not lost"
+        );
         assert!(ring_radius(f32::NAN).is_nan());
+        assert_eq!(
+            ring_radius(0.35),
+            0.35 + MELEE_REACH + RADIUS_PAD,
+            "above the least: not clamped"
+        );
+    }
+
+    /// `BuildPlaces` 0x007CB41B adds the double at 0x00AE7D70, 0.10000000149011612: the float 0.1 widened. The caller's radius
+    /// is a float (space + 1.2, `CreateMeleeRings` 0x006AC3B6..0x006AC3C1) and the sum is stored as a float (0x007CB424), so the
+    /// stored radius is the float sum of the two, bit for bit, not the radius plus the difference of 1.3 and 1.2.
+    #[test]
+    fn ring_radius_adds_the_float_tenth_bit_for_bit() {
+        assert_eq!(f64::from(RADIUS_PAD), 0.100_000_001_490_116_12);
         for space in [0.35_f32, 0.5, 1.0, 2.75] {
-            let exe = (f64::from(space + MELEE_REACH) + f64::from(0.1_f32)) as f32;
+            let exe = (f64::from(space + MELEE_REACH) + 0.100_000_001_490_116_12_f64) as f32;
             assert_eq!(ring_radius(space).to_bits(), exe.to_bits(), "space {space}");
-            assert_eq!(
-                ring_radius(space).to_bits(),
-                (space + MELEE_REACH + RADIUS_PAD).to_bits()
-            );
+        }
+    }
+
+    /// `BuildPlaces` 0x007CB427..0x007CB451: the step (+0x14) is 360 over the count, the 40 of 0x00B230F8[0], so 9 degrees.
+    #[test]
+    fn build_places_step_is_a_full_turn_over_the_forty_places() {
+        assert_eq!(PLACES, 40);
+        assert_eq!(360.0 / PLACES as f32, STEP);
+        assert_eq!(STEP, 9.0);
+    }
+
+    /// `BuildPlaces` 0x007CB581..0x007CB586 and 0x007CB5D9..0x007CB5DD: place i runs from vertex i to vertex i + 1, and the
+    /// last from vertex 39 back to vertex 0; each vertex the radius out at 9i degrees clockwise from +Y. A place's middle
+    /// (`PlaceMiddle` 0x007CB620) is half way between its two.
+    #[test]
+    fn build_places_place_runs_from_its_vertex_to_the_next_and_the_last_to_vertex_zero() {
+        let radius = ring_radius(0.5);
+        let vertex = |i: usize| {
+            let a = (i as f32 * 9.0).to_radians();
+            Vec2::new(a.sin(), a.cos()) * radius
+        };
+        for p in 0..40 {
+            let next = if p == 39 { 0 } else { p + 1 };
+            let middle = (vertex(p) + vertex(next)) * 0.5;
+            let got = place_middle(Vec3::ZERO, radius, p);
+            assert!((got.xy() - middle).length() < 1e-4, "place {p}: {got:?}");
+            assert_eq!(got.z, 0.0);
         }
     }
 
     /// `BuildPlaces` 0x007CB572..0x007CB597, 0x007CB5CA..0x007CB5F2: every place starts with no body (distance 65505.0, the float
-    /// at 0x00B07ECC; body -1), no guard, claim or margin (-1), and neither disabled nor near-only.
+    /// at 0x00B07ECC; body -1), no guard, claim or margin (-1), and neither disabled nor near-only. The old places are discarded
+    /// first (0x007CB550), so a ring built after another was marked holds none of its marks.
     #[test]
     fn build_places_every_place_starts_empty() {
+        let mut old = Ring::default();
+        old.mark_body(3, 7, 1.0);
+        old.near[4] = true;
+        old.claim[5] = 7;
         let ring = Ring::default();
+        assert!(ring.empty());
         assert_eq!(NO_BODY, 65505.0);
         assert_eq!(NO_BODY.to_bits(), 0x477F_E100);
         for p in 0..PLACES {
@@ -1383,6 +1431,7 @@ mod tests {
     fn build_places_vertices_lie_on_the_radius_clockwise() {
         let radius = ring_radius(0.5);
         let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-5;
+        assert!(near(vertex_direction(0.0) * radius, Vec2::Y * radius));
         assert!(near(vertex_direction(10.0 * STEP) * radius, Vec2::X * radius));
         assert!(near(vertex_direction(30.0 * STEP) * radius, -Vec2::X * radius));
         for i in 0..PLACES {
