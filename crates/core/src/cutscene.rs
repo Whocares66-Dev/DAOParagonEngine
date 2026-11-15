@@ -2090,6 +2090,48 @@ mod cutscene_tests {
         assert!(!clock.seek_to_next_skip_marker(&MARKERS), "none left past the second");
     }
 
+    /// `CutscenePlayer::SeekToNextSkipMarker` 0x007CF2E0: the first marker, in order, above the seconds (FCOMPP at 0x007CF323)
+    /// is stored as the seek target (+0x1B0, 0x007CF351) and the answer is true (0x007CF357).
+    #[test]
+    fn seek_to_next_skip_marker_takes_the_first_marker_above_the_seconds() {
+        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+        clock.acc = 1.0;
+        assert!(clock.seek_to_next_skip_marker(&MARKERS));
+        assert_eq!(clock.seek_target, FIRST_MARKER);
+        clock.acc = 3.0;
+        assert!(clock.seek_to_next_skip_marker(&MARKERS));
+        assert_eq!(clock.seek_target, SECOND_MARKER, "a marker passed is not a target");
+    }
+
+    /// `CutscenePlayer::SeekToNextSkipMarker` 0x007CF2E0: the test is strictly less-than (0x007CF323, TEST AH,5 / JNP), so a marker
+    /// the seconds sit on is passed for the next.
+    #[test]
+    fn seek_to_next_skip_marker_passes_a_marker_equal_to_the_seconds() {
+        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+        clock.acc = FIRST_MARKER;
+        assert!(clock.seek_to_next_skip_marker(&MARKERS));
+        assert_eq!(clock.seek_target, SECOND_MARKER);
+        clock.acc = SECOND_MARKER;
+        assert!(
+            !clock.seek_to_next_skip_marker(&MARKERS),
+            "the last marker reached leaves none"
+        );
+    }
+
+    /// `CutscenePlayer::SeekToNextSkipMarker` 0x007CF2E0: with no marker above the seconds, or none at all, the answer is false
+    /// (0x007CF38C) and the seek target is not written (the path from 0x007CF36D stores nothing).
+    #[test]
+    fn seek_to_next_skip_marker_with_none_left_answers_false_and_keeps_the_target() {
+        let mut clock = Clock::new(SEEK_FPS, SEEK_RUN_TIME);
+        assert!(!clock.seek_to_next_skip_marker(&[]), "no markers at all");
+        assert_eq!(clock.seek_target, 0.0);
+        clock.acc = 1.0;
+        assert!(clock.seek_to_next_skip_marker(&MARKERS));
+        clock.acc = 6.0;
+        assert!(!clock.seek_to_next_skip_marker(&MARKERS));
+        assert_eq!(clock.seek_target, FIRST_MARKER, "the earlier target stays");
+    }
+
     /// CutscenePlayer::Load 0x007E1910 (0x007E1B27: `_ftol2_sse` of fps * run time): the last frame is truncated, not rounded, so a
     /// run time of 0.99 s at 30 frames a second ends at frame 29.
     #[test]
