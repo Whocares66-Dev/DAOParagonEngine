@@ -2800,6 +2800,23 @@ fn the_body_bag_carries_the_dead_creatures_name() {
     );
 }
 
+/// SpawnBodyBag gives the bag its creature's orientation vector as it stands (`SetOrientation` 0x00694CE0 copies the four
+/// words at +0x130 whole, no normalising): a tilted vector of length 2 stays tilted and of length 2.
+#[test]
+fn set_orientation_0x00694ce0_the_body_bag_takes_the_creatures_vector_whole() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let facing = Vec3::new(0.0, 1.6, 1.2);
+    w.get_mut(c).unwrap().orientation = facing;
+    item(&mut w, c, true);
+    w.set_dead_for_test(c, true);
+    call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
+    let [O(bag)] = call(&mut w, c, GET_CREATURE_BODY_BAG, &[O(c)])[..] else {
+        panic!()
+    };
+    assert_eq!(w.get(bag).unwrap().orientation, facing);
+}
+
 #[test]
 fn the_threat_tables_cap_and_floor() {
     // UpdateThreatTable as threatsystem.md reads the exe (0x00741D80).
