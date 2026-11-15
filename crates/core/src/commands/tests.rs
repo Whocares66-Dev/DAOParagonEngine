@@ -4374,3 +4374,94 @@ fn getareafromlocation_0x00650f90_fails_on_a_cell_not_a_location() {
         assert!(machine.stack().is_empty(), "nothing pushed: {:?}", machine.stack());
     }
 }
+
+/// A creature in its own area at `position`, its orientation vector (+0x130) stored as `orientation`.
+fn placed(w: &mut World, position: Vec3, orientation: Vec3) -> u32 {
+    let c = creature(w);
+    let o = w.get_mut(c).unwrap();
+    o.position = position;
+    o.orientation = orientation;
+    c
+}
+
+/// GetLocation (0x0065B2A0): an object found by id gives its position (+0x120, copied at 0x0065B342).
+#[test]
+fn getlocation_0x0065b2a0_copies_the_objects_position() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 0.0));
+    let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    assert_eq!(location(&w, &l).position, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(
+        call(&mut w, c, crate::vm::commands::GET_POSITION_FROM_LOCATION, &[l]),
+        [F(1.0), F(2.0), F(3.0)]
+    );
+}
+
+/// GetLocation (0x0065B2A0): an object found gives its area (+0x254, copied at 0x0065B339).
+#[test]
+fn getlocation_0x0065b2a0_copies_the_objects_area() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0));
+    let area = w.get(c).unwrap().area;
+    let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    assert_eq!(location(&w, &l).area, area);
+    assert_eq!(call(&mut w, c, IS_LOCATION_VALID, &[l]), [I(1)]);
+}
+
+/// GetLocation (0x0065B2A0): the orientation vector (+0x130) is copied as it is (MOVAPS at 0x0065B34C), neither normalized
+/// nor flattened, so a tilted one keeps its z, and SetLocation with it gives another object the same vector.
+#[test]
+fn getlocation_0x0065b2a0_copies_the_orientation_vector_raw() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8));
+    let l = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
+    assert_eq!(location(&w, &l).vector(), Vec3::new(0.0, 0.6, 0.8));
+    assert_eq!(
+        call(&mut w, c, GET_ORIENTATION_FROM_LOCATION, std::slice::from_ref(&l)),
+        [F(0.0), F(0.6), F(0.8)]
+    );
+    // Not of unit length either: kept as stored.
+    let d = placed(&mut w, Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0));
+    let long = call(&mut w, d, GET_LOCATION, &[O(d)]).remove(0);
+    assert_eq!(location(&w, &long).vector(), Vec3::new(0.0, 2.0, 0.0));
+    // SetLocation carries the first one to another object raw.
+    call(&mut w, d, SET_LOCATION, &[O(d), l]);
+    assert_eq!(w.get(d).unwrap().orientation, Vec3::new(0.0, 0.6, 0.8));
+}
+
+/// GetLocation (0x0065B2A0): an id not found (GetObjectById 0x005D5BE0 answering 0, the JZ at 0x0065B337) leaves the default
+/// CScriptLocation (0x007ABD00): zero position and orientation, area OBJECT_INVALID; it is not valid, and its facing reads -90.
+#[test]
+fn getlocation_0x0065b2a0_an_id_not_found_gives_the_default_location() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.6, 0.8));
+    for id in [OBJECT_INVALID, 0x7777] {
+        assert!(w.get(id).is_none());
+        let l = call(&mut w, c, GET_LOCATION, &[O(id)]).remove(0);
+        let got = location(&w, &l);
+        assert_eq!(
+            (got.area, got.position, got.vector()),
+            (OBJECT_INVALID, Vec3::ZERO, Vec3::ZERO),
+            "id {id}"
+        );
+        assert_eq!(call(&mut w, c, IS_LOCATION_VALID, std::slice::from_ref(&l)), [I(0)]);
+        assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[l]), [F(-90.0)]);
+    }
+}
+
+/// GetLocation (0x0065B2A0): one location pushed (StackPushEngineStructure at 0x0065B360) and nothing else; the object is
+/// not changed.
+#[test]
+fn getlocation_0x0065b2a0_pushes_one_location_and_changes_nothing() {
+    let mut w = World::default();
+    let c = placed(&mut w, Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.6, 0.8));
+    let state = |w: &World| {
+        let o = w.get(c).unwrap();
+        (o.position, o.orientation, o.area)
+    };
+    let before = state(&w);
+    let pushed = call(&mut w, c, GET_LOCATION, &[O(c)]);
+    assert_eq!(pushed.len(), 1);
+    assert!(matches!(pushed[0], Value::Engine(Engine { kind: LOCATION, .. })));
+    assert_eq!(state(&w), before);
+}
