@@ -3708,6 +3708,93 @@ fn init_handler_tables_0x007a1820_movement_rate_types_share_one_product() {
     assert_eq!(world.get(c).unwrap().creature.animation_speed, Some(0.25));
 }
 
+/// `EffectsManager::AddEffect` (0x007A1920): a death-duration effect (6, 0x007A1978) given to a holder that lists a valid one
+/// (`CollectMatchingEffects` 0x00A64950 at 0x007A19A3 found one) is not applied: no APPLY_EFFECT, marked invalid (0x007A19F0),
+/// and listed all the same (0x007A19FA).
+#[test]
+fn add_effect_0x007a1920_a_second_death_duration_effect_is_refused_and_listed() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world
+        .get_mut(c)
+        .unwrap()
+        .effects
+        .push(held(1014, DURATION_DEATH, 0, c, 1));
+    let log = hold_logged(&mut world, c, held(1015, DURATION_DEATH, 0, c, 2), None);
+    assert!(log.is_empty(), "{log:?}");
+    let listed: Vec<(i32, bool)> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.id, e.invalid))
+        .collect();
+    assert_eq!(listed, [(1, false), (2, true)]);
+}
+
+/// The death check reads the duration the caller gave (+0x28 at 0x007A1975): an effect of another duration is applied though
+/// the holder lists a valid death effect.
+#[test]
+fn add_effect_0x007a1920_another_duration_is_applied_beside_a_death_effect() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world
+        .get_mut(c)
+        .unwrap()
+        .effects
+        .push(held(1014, DURATION_DEATH, 0, c, 1));
+    let log = hold_logged(&mut world, c, held(1015, DURATION_PERMANENT, 0, c, 2), None);
+    assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()));
+    assert!(!world.get(c).unwrap().effects[1].invalid);
+}
+
+/// Every effect given is listed (`EffectList::AddEffect` 0x00A64900 at 0x007A19FA), but one invalid as it is listed is not made
+/// the top animation effect (0x00A6492B); a valid one of the same priority is.
+#[test]
+fn add_effect_0x007a1920_an_effect_listed_invalid_is_not_made_the_top() {
+    let shown = |c: u32, id: i32, invalid: bool| EffectData {
+        priority: 50,
+        animation: 1,
+        invalid,
+        ..held(1014, DURATION_PERMANENT, 0, c, id)
+    };
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    hold_logged(&mut world, c, shown(c, 1, true), None);
+    let o = world.get(c).unwrap();
+    assert_eq!(o.effects.len(), 1);
+    assert!(super::animation::top_animation_effect(o).is_none());
+    hold_logged(&mut world, c, shown(c, 2, false), None);
+    let o = world.get(c).unwrap();
+    assert_eq!(super::animation::top_animation_effect(o).map(|e| e.id), Some(2));
+}
+
+/// After the listing the holder's slot 0x34 runs (0x007A1A06, `CCCreature::MarkEffectsDirty` 0x0069EB30), for an effect the
+/// script refused and one refused as a second death too.
+#[test]
+fn add_effect_0x007a1920_marks_the_holders_effects_dirty_for_a_refused_effect_too() {
+    let mut world = World::default();
+    let rejecter = creature(&mut world, "rejecter");
+    world.get_mut(rejecter).unwrap().creature.timers.effects_dirty = false;
+    hold_logged(
+        &mut world,
+        rejecter,
+        held(1014, DURATION_PERMANENT, 0, rejecter, 1),
+        None,
+    );
+    assert!(world.get(rejecter).unwrap().effects[0].invalid);
+    assert!(world.get(rejecter).unwrap().creature.timers.effects_dirty);
+    let dead = creature(&mut world, "keeper");
+    world
+        .get_mut(dead)
+        .unwrap()
+        .effects
+        .push(held(1014, DURATION_DEATH, 0, dead, 2));
+    world.get_mut(dead).unwrap().creature.timers.effects_dirty = false;
+    hold_logged(&mut world, dead, held(1015, DURATION_DEATH, 0, dead, 3), None);
+    assert!(world.get(dead).unwrap().creature.timers.effects_dirty);
+}
+
 /// `EffectsManager::AddEffect`'s apply of one effect, the handler scripts on and `data` given: what the scripts printed.
 fn hold_logged(
     world: &mut World,
