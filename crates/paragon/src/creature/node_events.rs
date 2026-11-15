@@ -262,25 +262,40 @@ pub fn update_head_part_visibility(
     visibility: &mut Query<&mut Visibility>,
 ) {
     paragon_core::animation::character::update_head_part_visibility(headless, |name, hidden| {
-        let Some(node) = children
-            .iter_descendants(figure)
-            .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
-        else {
-            return false;
-        };
-        if let Ok(mut v) = visibility.get_mut(node) {
-            let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
-            let want = if drawn {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            if *v != want {
-                *v = want;
-            }
-        }
-        true
+        set_head_node(figure, lods, children, names, visibility, name, hidden)
     });
+}
+
+/// The model's node lookup `UpdateHeadPartVisibility` (0x006A6B90) is handed: the figure's node of that name, in any letter
+/// case, is given the hidden flag (its `Visibility`, apart from the level of detail's, [`ModelLods::shows`]); whether the
+/// figure has the node.
+fn set_head_node(
+    figure: Entity,
+    lods: Option<&ModelLods>,
+    children: &Query<&Children>,
+    names: &Query<&Name>,
+    visibility: &mut Query<&mut Visibility>,
+    name: &str,
+    hidden: bool,
+) -> bool {
+    let Some(node) = children
+        .iter_descendants(figure)
+        .find(|&n| names.get(n).is_ok_and(|n| n.eq_ignore_ascii_case(name)))
+    else {
+        return false;
+    };
+    if let Ok(mut v) = visibility.get_mut(node) {
+        let drawn = !hidden && lods.is_none_or(|l| l.shows(node));
+        let want = if drawn {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *v != want {
+            *v = want;
+        }
+    }
+    true
 }
 
 /// Each event 28 handed to its creature (`CCCreature::OnDecapitateEvent` 0x006AAC20: `MOV byte ptr [appearance+0x5D], 1`, then the
@@ -300,29 +315,31 @@ fn decapitates(
         events.clear();
         return;
     };
-    let mut headless: Vec<Entity> = Vec::new();
+    let mut decapitated_now: Vec<Entity> = Vec::new();
     for event in events.read() {
         let Ok(object) = objects.get(event.entity).map(|o| o.0) else {
             continue;
         };
-        if let Some(o) = world
-            .0
-            .get_mut(object)
-            .filter(|o| o.kind == paragon_core::ObjectType::Creature)
-        {
-            o.creature.decapitated = true; // 0x006AAC26: the appearance's byte +0x5D set to 1
-            headless.push(event.entity);
-        }
+        let figure = creatures
+            .get(event.entity)
+            .map(crate::creature::figure::HasFigure::entity)
+            .ok();
+        let lods = figure.and_then(|f| figures.get(f).ok());
+        paragon_core::animation::character::on_decapitate_event(&mut world.0, object, |name, hidden| {
+            figure.is_some_and(|f| set_head_node(f, lods, &children, &names, &mut visibility, name, hidden))
+        });
+        decapitated_now.push(event.entity);
     }
     // A creature drawn with the byte already set has its head parts hidden as it is built: `SetupHeadParts` calls
     // `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s, w, h and p (the CALL at 0x006C0424).
+    let mut headless: Vec<Entity> = Vec::new();
     for (entity, _) in &fresh {
         let decapitated = objects
             .get(entity)
             .ok()
             .and_then(|o| world.0.get(o.0))
             .is_some_and(|o| o.creature.decapitated);
-        if decapitated && !headless.contains(&entity) {
+        if decapitated && !decapitated_now.contains(&entity) {
             headless.push(entity);
         }
     }

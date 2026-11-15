@@ -754,6 +754,23 @@ pub fn update_head_part_visibility(headless: bool, mut set: impl FnMut(&str, boo
     set(HELMET_NODE, headless);
 }
 
+/// `CCCreature::OnDecapitateEvent` (0x006AAC20), the animation event 28 (`CCCreature::OnAnimationEvent` 0x006C0BF0's case
+/// 0x1C): the creature's appearance is made headless (its byte +0x5D set to 1 at 0x006AAC26,
+/// [`crate::combat::CreatureData::decapitated`]), then its model's head parts are shown or hidden by that byte
+/// ([`update_head_part_visibility`], the CALL at 0x006AAC3E over the model its slot 0x60 gives); `set` is that call's, the
+/// model's node lookup. The event is a creature's: an object that is not one is left alone. The exe answers true (0x006AAC46).
+pub fn on_decapitate_event(world: &mut crate::World, creature: u32, set: impl FnMut(&str, bool) -> bool) -> bool {
+    let Some(o) = world
+        .get_mut(creature)
+        .filter(|o| o.kind == crate::ObjectType::Creature)
+    else {
+        return true;
+    };
+    o.creature.decapitated = true;
+    update_head_part_visibility(o.creature.decapitated, set);
+    true
+}
+
 /// The appearance slots `CCCreature::CopyNeckTintToBody` (0x006B7400) walks, 0 to 2 (the byte's `< 3` at 0x006B750C): the chest,
 /// the gloves and the boots (`CAppearance::EquipmentPartName` 0x00748120).
 const NECK_TINT_SLOTS: usize = 3;
@@ -2505,6 +2522,102 @@ mod tests {
         let flags: Vec<(&str, bool)> = once.iter().map(|(n, h)| (n.as_str(), *h)).collect();
         let (twice, _) = head_visibility(&flags, true);
         assert_eq!(twice, once);
+    }
+
+    /// A world with one creature and, apart, one placeable.
+    fn decapitation_world() -> (crate::World, u32, u32) {
+        let mut w = crate::World::default();
+        let c = w.add(crate::ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(crate::ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        (w, c, p)
+    }
+
+    /// Runs `on_decapitate_event` over a model of named nodes (looked up in any letter case), answering the event's answer,
+    /// and the model's flags afterwards.
+    fn decapitate(w: &mut crate::World, c: u32, nodes: &[(&str, bool)]) -> (bool, Vec<(String, bool)>) {
+        let mut model: Vec<(String, bool)> = nodes.iter().map(|&(n, h)| (n.to_owned(), h)).collect();
+        let answer = on_decapitate_event(w, c, |name, hidden| {
+            match model.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                Some((_, flag)) => {
+                    *flag = hidden;
+                    true
+                }
+                None => false,
+            }
+        });
+        (answer, model)
+    }
+
+    /// 0x006AAC26: the event sets the appearance's byte +0x5D, and it stays set.
+    #[test]
+    fn on_decapitate_event_0x006aac20_sets_the_decapitated_byte() {
+        let (mut w, c, _) = decapitation_world();
+        assert!(!w.get(c).unwrap().creature.decapitated);
+        decapitate(&mut w, c, &[]);
+        assert!(w.get(c).unwrap().creature.decapitated);
+    }
+
+    /// 0x006AAC3E: the head parts are then updated as headless: face and the rest hidden, the neck stump shown, the helmet
+    /// hidden.
+    #[test]
+    fn on_decapitate_event_0x006aac20_shows_the_stump_and_hides_the_head() {
+        let (mut w, c, _) = decapitation_world();
+        let mut nodes: Vec<(&str, bool)> = OTHER_PARTS.iter().map(|&n| (n, false)).collect();
+        nodes.push(("NeckM1", true));
+        nodes.push((HELMET_NODE, false));
+        let (_, model) = decapitate(&mut w, c, &nodes);
+        for part in OTHER_PARTS {
+            assert!(hidden(&model, part), "{part}");
+        }
+        assert!(!hidden(&model, "NeckM1"));
+        assert!(hidden(&model, HELMET_NODE));
+    }
+
+    /// 0x006AAC26 before 0x006AAC3E: the byte is written before the update reads it, so the byte is already set while the
+    /// nodes are asked for, and a creature not headless before is drawn headless.
+    #[test]
+    fn on_decapitate_event_0x006aac20_sets_the_byte_before_the_update() {
+        let (mut w, c, _) = decapitation_world();
+        let mut seen = Vec::new();
+        on_decapitate_event(&mut w, c, |_, hidden| {
+            seen.push(hidden);
+            false
+        });
+        assert_eq!(
+            seen.first(),
+            Some(&true),
+            "the face's first node is hidden: the update reads the byte as set"
+        );
+        assert!(w.get(c).unwrap().creature.decapitated);
+    }
+
+    /// A creature already decapitated: the byte stays set and the head ends in the same headless state.
+    #[test]
+    fn on_decapitate_event_0x006aac20_again_changes_nothing() {
+        let (mut w, c, _) = decapitation_world();
+        let nodes = [("FaceM1", false), ("NeckM1", true), (HELMET_NODE, false)];
+        let (_, once) = decapitate(&mut w, c, &nodes);
+        let flags: Vec<(&str, bool)> = once.iter().map(|(n, h)| (n.as_str(), *h)).collect();
+        let (_, twice) = decapitate(&mut w, c, &flags);
+        assert_eq!(twice, once);
+        assert!(w.get(c).unwrap().creature.decapitated);
+    }
+
+    /// 0x006AAC46: the event answers true.
+    #[test]
+    fn on_decapitate_event_0x006aac20_answers_true() {
+        let (mut w, c, _) = decapitation_world();
+        assert!(decapitate(&mut w, c, &[("FaceM1", false)]).0);
+    }
+
+    /// The event is a creature's (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x1C): a placeable is left alone, its
+    /// nodes untouched.
+    #[test]
+    fn on_decapitate_event_0x006aac20_leaves_what_is_not_a_creature() {
+        let (mut w, _, p) = decapitation_world();
+        let (_, model) = decapitate(&mut w, p, &[("FaceM1", false)]);
+        assert!(!hidden(&model, "FaceM1"));
+        assert!(!w.get(p).unwrap().creature.decapitated);
     }
 
     /// The model's lookup (slot 0x70, 0x006A6C94) finds nodes in any letter case: a model whose nodes are in lower case has
