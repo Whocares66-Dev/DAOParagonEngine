@@ -3180,6 +3180,77 @@ mod tests {
         );
     }
 
+    /// `MeleeRing::GetBodiesInArc` (0x007CC4F0) over ring 0 of an owner facing +Y (so the arc's degrees are the places'
+    /// bearings), the ring's perceived bodies at the places given; `marks` sets anything more on the ring first.
+    fn bodies_in_arc(bodies: &[(usize, u32)], marks: fn(&mut Ring), start: f32, end: f32) -> Vec<u32> {
+        let mut world = World::default();
+        let owner = creature(&mut world, Vec3::ZERO);
+        world.get_mut(owner).unwrap().orientation = Vec3::Y;
+        let mut ring = Ring::default();
+        for &(p, who) in bodies {
+            ring.body[p] = who;
+        }
+        marks(&mut ring);
+        world.melee.by_target.insert(owner, vec![ring]);
+        creatures_in_ring(&world, owner, start, end, false, 0)
+    }
+
+    /// 0x007CC4FA, 0x007CC506 (`WrapAngle` 0x007CAD20): both ends are wrapped first, so 405 to 414 and -315 to -306 are place 5's
+    /// 45 to 54; the range is closed at 360, so 0 to 360 is the whole ring, place 0 and place 39 both.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_wraps_both_ends_first() {
+        let none = |_: &mut Ring| {};
+        assert_eq!(bodies_in_arc(&[(5, 1)], none, 405.0, 414.0), [1]);
+        assert_eq!(bodies_in_arc(&[(5, 1)], none, -315.0, -306.0), [1]);
+        assert_eq!(bodies_in_arc(&[(0, 1), (39, 2)], none, 0.0, FULL_TURN), [1, 2]);
+    }
+
+    /// 0x007CC515 (`FloorToPlace` 0x007CAE30): the walk starts at the place the start lies in, so a start of 53, near the end
+    /// of place 5 (45 to 54), lists place 5's body.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_starts_at_the_place_the_start_is_in() {
+        assert_eq!(bodies_in_arc(&[(5, 1), (6, 2)], |_| {}, 53.0, 55.0), [1]);
+    }
+
+    /// 0x007CC530..0x007CC53E: the count is `CeilToPlace` (0x007CAE80) of the arc's length, not the place of the end: 45 to 46
+    /// is one place, 45 to 54.5 two, 53 to 56 (a length of 3) one only, though 56 is in place 6; equal ends walk none.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_walks_the_arcs_length_ceiled_to_places() {
+        let ring = [(5, 1), (6, 2)];
+        let none = |_: &mut Ring| {};
+        assert_eq!(bodies_in_arc(&ring, none, 45.0, 46.0), [1]);
+        assert_eq!(bodies_in_arc(&ring, none, 45.0, 54.5), [1, 2]);
+        assert_eq!(bodies_in_arc(&ring, none, 53.0, 56.0), [1]);
+        assert!(bodies_in_arc(&ring, none, 50.0, 50.0).is_empty());
+    }
+
+    /// `ArcLength` (0x007CAD50) and `WrapPlaceIndex` (0x007CAFF0 at 0x007CC553): 355 to 10 is (360 - 355) + 10 = 15 degrees, two
+    /// places from 39, so 39 and then 40 wrapped to 0; place 1 is past it.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_goes_round_through_place_0() {
+        assert_eq!(bodies_in_arc(&[(39, 1), (0, 2), (1, 3)], |_| {}, 355.0, 10.0), [1, 2]);
+    }
+
+    /// 0x007CC56F (a body of -1 skipped), 0x007CC57F..0x007CC590 (`VectorIndexOf` then `push_back`): a body on places 3, 5 and 7
+    /// is listed once, where first met, a place with none adds nothing, and the list is in the order met, not by id.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_lists_each_body_once_in_the_order_met() {
+        let ring = [(3, 9), (5, 9), (6, 2), (7, 9)];
+        assert_eq!(bodies_in_arc(&ring, |_| {}, 27.0, 72.0), [9, 2]);
+    }
+
+    /// 0x007CC56C reads the body (+0x0C) alone: a creature holding place 5's claim (+0x18) and place 6's margin (+0x1C) is no
+    /// body there and is not listed; the body perceived on its claimed place is.
+    #[test]
+    fn get_bodies_in_arc_0x007cc4f0_reads_the_body_marks_not_the_claims() {
+        let claimed = |r: &mut Ring| {
+            r.claim[5] = 4;
+            r.margin[6] = 4;
+        };
+        assert!(bodies_in_arc(&[], claimed, 45.0, 63.0).is_empty());
+        assert_eq!(bodies_in_arc(&[(5, 1)], claimed, 45.0, 63.0), [1]);
+    }
+
     /// The ring answers with the creatures its owner perceives standing on it, whether or not they attack (0x007CC4F0 reads
     /// the places' body marks, not their claims); the whole ring is 0 to 359.99 (combat_h.nss), equal ends no place, a ring
     /// that does not exist nobody, and each body once however many places it covers. The bodies come from `RefreshMeleeRing`'s
