@@ -66,6 +66,24 @@ mod tests {
         assert_ne!(tag(threshold(true, 0.9)), 0);
     }
 
+    /// 0x00748520 with ShowGore on (the byte's JNZ at 0x00748539): the appearance's float as stored (FLD at 0x0074853F), no clamp.
+    #[test]
+    fn for_script_get_creature_gore_level_0x00748520_answers_the_stored_gore_with_the_option_on() {
+        assert_eq!(threshold(true, 0.75), 0.75);
+        assert_eq!(threshold(true, 0.0), 0.0);
+        assert_eq!(threshold(true, 1.5), 1.5);
+        assert_eq!(threshold(true, -0.25), -0.25);
+    }
+
+    /// 0x00748520 with ShowGore off: 0.0 (FLDZ at 0x0074853B) whatever the appearance holds.
+    #[test]
+    fn for_script_get_creature_gore_level_0x00748520_answers_zero_with_the_option_off() {
+        assert_eq!(threshold(false, 0.75), 0.0);
+        assert_eq!(threshold(false, 1.0), 0.0);
+        assert_eq!(threshold(false, -0.25), 0.0);
+        assert_eq!(threshold(false, 0.0), 0.0);
+    }
+
     #[test]
     fn the_body_reads_the_map_from_a_third_up_and_stops_at_a_threshold_of_a_third_of_ten() {
         // lrp(1/3, 1, w) = 1/3 + 2/3 w; the threshold is capped at 0.3 (so the depth at most 0.5333).
