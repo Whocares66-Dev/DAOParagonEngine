@@ -685,6 +685,43 @@ mod tests {
         assert!(w.finished(plain), "not updated: still current, still finished");
     }
 
+    /// An item no script gave a level is made in no list (`CCItem::CCItem` 0x00756A40 calls no `SetAILevel`; it holds -1), so
+    /// `CCItem::Update` (0x00752B40) never runs for it: frame after frame it is given no time, an effect whose time is up
+    /// stays and a command a past step finished stays current.
+    #[test]
+    fn update_0x00752b40_an_item_no_script_levelled_is_never_updated() {
+        let mut w = World::default();
+        w.slice.set_clock(|| 0);
+        let plain = finished_item(&mut w, None);
+        let due = w.now;
+        w.get_mut(plain).unwrap().effects.push(crate::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::effects::DURATION_TEMPORARY,
+            ends: Some(due),
+            ..Default::default()
+        });
+        for ms in [16.0, 40.0, 16.0] {
+            w.now += 1.0;
+            frame(&mut w, ms);
+        }
+        assert_eq!(
+            w.get(plain).unwrap().effects.len(),
+            1,
+            "its effects holder is not updated"
+        );
+        assert!(w.finished(plain), "its commands are not stepped");
+        assert!(
+            (0..5).all(|l| !w.slice.list(l).contains(&plain)),
+            "it is in no level's list"
+        );
+        assert_eq!(
+            w.update_ms(plain, 16.0),
+            0.0,
+            "its update is given no time: its timer was never read"
+        );
+    }
+
     /// `CCItem::Update` (0x00752B40) updates the effects holder (0x00752B62) before it steps the commands (0x00752B68): the
     /// REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one.
     #[test]
