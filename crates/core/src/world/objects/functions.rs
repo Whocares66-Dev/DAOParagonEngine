@@ -5559,6 +5559,22 @@ mod get_local_player_tests {
         assert_eq!(get_local_player(&mut w, c, "N"), player(0));
     }
 
+    /// `FindVariable(key, 6)` (PUSH 0x6 at 0x007030A5): only a player entry counts. A location or a resource of the
+    /// name asked is another type and answers 0, while a player of the same name beside them comes back.
+    #[test]
+    fn get_local_player_0x007030a0_looks_up_player_variables_only() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let x = w.get_mut(c).unwrap();
+        x.locals
+            .locations
+            .insert("L".to_owned(), crate::commands::Location::empty());
+        x.locals.resources.insert("L".to_owned(), "r".to_owned());
+        assert_eq!(get_local_player(&mut w, c, "L"), player(0));
+        put(&mut w, c, "L", player(5));
+        assert_eq!(get_local_player(&mut w, c, "L"), player(5));
+    }
+
     /// 0x00656FD5, 0x00656FE6: the party, a world map and a pin answer slot 0x18 with null and have no table: the handle
     /// -1 (the 32-bit 0xFFFFFFFF), whatever Paragon holds under the name.
     #[test]
