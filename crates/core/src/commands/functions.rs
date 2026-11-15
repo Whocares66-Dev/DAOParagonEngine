@@ -743,10 +743,15 @@ impl Functions<'_> {
             ENABLEV_EVENT => {
                 // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
                 // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise (the area's, 0x00681750, not read: the same).
+                // The object is `GetGameObjectById`'s (0x005D5840 at 0x00658D15) and only three classes keep a set: a
+                // `CCObject` by its cast (slot +0x18, 0x00658D27), an area (type byte 4, 0x00658D53) and the module (3,
+                // 0x00658D7A); the party, a world map or a pin changes nothing (`ObjectType::has_script_state`).
                 let object = m.pop_object()?;
                 let enable = m.pop_int()? != 0;
                 let kind = m.pop_int()?;
-                self.world.set_event_enabled(object, kind, enable);
+                if self.world.get(object).is_some_and(|o| o.kind.has_script_state()) {
+                    self.world.set_event_enabled(object, kind, enable);
+                }
             }
             REGISTER_EVENT_LISTENER | UNREGISTER_EVENT_LISTENER => {
                 // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's

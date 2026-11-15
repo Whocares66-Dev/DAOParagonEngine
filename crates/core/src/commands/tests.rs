@@ -1738,6 +1738,101 @@ fn set_vector_replaces_inside_the_array() {
     );
 }
 
+/// EnableEvent (0x00658CC0) of the type `kind` on `object` with `enable` as bEnable: what the call leaves on the stack.
+fn enable_event(w: &mut World, caller: u32, object: u32, enable: i32, kind: i32) -> Vec<Value> {
+    call(
+        w,
+        caller,
+        crate::vm::commands::ENABLEV_EVENT,
+        &[O(object), I(enable), I(kind)],
+    )
+}
+
+/// EnableEvent (0x00658CC0): bEnable 0 puts the type in the object's switched-off set (`CCObject::SetEventEnabled`
+/// 0x00698C00, the insert 0x00600E40), which the delivery gate (`IsEventEnabled` 0x00698490) then holds back.
+#[test]
+fn enable_event_0x00658cc0_switches_a_type_off_with_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(enable_event(&mut w, c, c, 0, 14), []);
+    assert!(crate::vm::events::gated(&w, c, 14));
+    assert_eq!(w.get(c).unwrap().disabled_events.len(), 1);
+}
+
+/// EnableEvent (0x00658CC0): any bEnable but 0 takes the type out of the set (0x006010C0): 1, 2 and -1 alike; switched
+/// off twice, one switch on enables it.
+#[test]
+fn enable_event_0x00658cc0_switches_a_type_on_with_any_nonzero() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for on in [1, 2, -1] {
+        enable_event(&mut w, c, c, 0, 14);
+        enable_event(&mut w, c, c, 0, 14);
+        enable_event(&mut w, c, c, on, 14);
+        assert!(!crate::vm::events::gated(&w, c, 14), "bEnable {on}");
+    }
+}
+
+/// EnableEvent (0x00658CC0): the object is popped first, then bEnable, then the type (0x00658CCE, 0x00658CEC,
+/// 0x00658D00), and the setter is handed (type, bEnable): a type of 0 with bEnable 7 switches nothing off, while a type of
+/// 7 with bEnable 0 switches 7 off.
+#[test]
+fn enable_event_0x00658cc0_pops_the_flag_before_the_type() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    enable_event(&mut w, c, c, 7, 0);
+    assert!(w.get(c).unwrap().disabled_events.is_empty());
+    enable_event(&mut w, c, c, 0, 7);
+    assert!(crate::vm::events::gated(&w, c, 7));
+    assert!(!crate::vm::events::gated(&w, c, 0));
+}
+
+/// EnableEvent (0x00658CC0): an area (type byte 4, 0x00681750) and the module (type byte 3, `CCModule::SetEventEnabled`
+/// 0x00601610, the set `IsEventEnabled` 0x005FFE90 tests) switch a type off and on the same way.
+#[test]
+fn enable_event_0x00658cc0_switches_an_areas_and_the_modules_set() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    for o in [area, module] {
+        enable_event(&mut w, c, o, 0, 1001);
+        assert!(crate::vm::events::gated(&w, o, 1001), "{o:#x} switched off");
+        enable_event(&mut w, c, o, 1, 1001);
+        assert!(!crate::vm::events::gated(&w, o, 1001), "{o:#x} switched on");
+    }
+}
+
+/// EnableEvent (0x00658CC0): the party, a world map and a pin are neither a CCObject nor an area or the module (`JNZ`
+/// at 0x00658D7C), so nothing is switched; an id not found (`JZ` at 0x00658D1E) changes nothing either.
+#[test]
+fn enable_event_0x00658cc0_changes_nothing_on_the_party_a_map_or_a_pin() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let party = w.party();
+    let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+    let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+    for o in [party, map, pin, 0x0012_3456] {
+        assert_eq!(enable_event(&mut w, c, o, 0, 14), []);
+        assert!(!crate::vm::events::gated(&w, o, 14), "{o:#x}");
+    }
+}
+
+/// EnableEvent (0x00658CC0): only the exact type on the object given is switched; another type and another object's
+/// set are untouched.
+#[test]
+fn enable_event_0x00658cc0_switches_that_type_on_that_object_alone() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let other = w.add(ObjectType::Placeable, "o", "o", area, Vec3::ZERO);
+    enable_event(&mut w, c, c, 0, 14);
+    assert!(!crate::vm::events::gated(&w, c, 13));
+    assert!(!crate::vm::events::gated(&w, c, 15));
+    assert!(w.get(other).unwrap().disabled_events.is_empty());
+}
+
 /// SetEventScript (0x00658AA0) on `object` with the resource `name`: what the call leaves on the stack.
 fn set_event_script(w: &mut World, caller: u32, object: u32, name: &str) -> Vec<Value> {
     call(w, caller, SET_EVENT_SCRIPT, &[O(object), Value::Resource(name.into())])
