@@ -95,12 +95,14 @@ pub struct QuickSlot {
     /// The reason `CanUseAbility` last gave for the slot (+0x64, a talk-table id; -1 for none), as the refresh
     /// (0x0071D1B0) keeps it. Not saved: a loaded or new record starts at -1.
     pub reason: i32,
-    /// The last refresh changed `reason` (+0x68): a publish with any record so marked refreshes them all first.
+    /// The last refresh changed `reason` (+0x68): a publish with any record so marked refreshes them all first. A loaded or
+    /// new record starts marked (0x00629FD0).
     pub changed: bool,
 }
 
 impl QuickSlot {
-    /// A slot of `ability` used from no item.
+    /// A slot of `ability` used from no item: `QuickslotEntry::QuickslotEntry` (0x00629FD0, the record `LoadQuickbars`
+    /// 0x0062C3D0 and `SetQuickslot` 0x0071F230 make), its reason -1 (0x0062A01B) and marked changed (0x0062A022).
     pub fn ability(ability: i32) -> Self {
         Self {
             ability,
@@ -108,7 +110,7 @@ impl QuickSlot {
             tag: String::new(),
             template: String::new(),
             reason: -1,
-            changed: false,
+            changed: true,
         }
     }
 
@@ -358,8 +360,9 @@ pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
 ///    0x0071F334), else `NextFreeQuickslot` 0x0062AD80 from 9 for a skill (AbilityType 3) and 0 for any other;
 /// 5. a slot above 49 is refused (0x0071F363);
 /// 6. given a tag, the tutorial control hears event 0x428 (0x0071F3A6), before the slot changes;
-/// 7. the slot holds `ability` and the tag as given and the template lower-cased (0x0071F458..0x0071F46F), and the bar is to be
-///    rebuilt (0x0071F47C);
+/// 7. the slot holds `ability` and the tag as given and the template lower-cased (0x0071F458..0x0071F46F), a record already in
+///    the slot keeping its reason and changed mark (0x0071F3EE), a new one the constructor's (0x00629FD0, marked changed), and
+///    the bar is to be rebuilt (0x0071F47C);
 /// 8. the ability it held before, an item ability (type 4) the creature has no source for any more, is let go of
 ///    (0x0071F4A5, `RemoveAbility(ability, 4, tag, 2)`, [`drop_item_ability`]).
 pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag: &str, template: &str) {
@@ -425,22 +428,25 @@ pub fn set_quickslot(f: &mut Functions<'_>, o: u32, slot: i32, ability: i32, tag
     if !tag.is_empty() {
         f.send_training_event(TRAINING_QUICKSLOT, None);
     }
-    // The slot keeps the tag as given (the entry's string is the argument, 0x0071F458), which `has_quickslot_for` compares
-    // exactly; the template is stored lower-cased (`CResRef::CopyLowered` 0x00A2A090).
-    let mut record = QuickSlot::ability(ability);
-    if !tag.is_empty() {
-        record.tag = tag.to_owned();
-        record.template = template.to_ascii_lowercase();
-        record.item = item;
-    }
     let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
         return;
     };
-    let before = bar.slots.insert((current, slot), record);
+    // The slot's record (`MapFindValue` 0x005D0AB0): one there is reused, its ability and tag kept for the end (0x0071F3EE)
+    // and its reason and mark (+0x64, +0x68) left as they are; else a new one, the constructor's (0x00629FD0), is put in.
+    let key = (current, slot);
+    let before = bar.slots.get(&key).map(|r| (r.ability, r.tag.clone()));
+    let record = bar.slots.entry(key).or_insert_with(|| QuickSlot::ability(ability));
+    // The slot keeps the ability, the tag as given (the entry's string is the argument, 0x0071F458), which
+    // `has_quickslot_for` compares exactly, and the template lower-cased whatever the tag (`CResRef::CopyLowered`
+    // 0x00A2A090 at 0x0071F46F).
+    record.ability = ability;
+    record.tag = tag.to_owned();
+    record.template = template.to_ascii_lowercase();
+    record.item = item;
     // 0x0071F47C: the bar is to be rebuilt.
     bar.dirty = true;
-    if let Some(before) = before.filter(|b| b.ability != 0) {
-        drop_item_ability(f, o, before.ability, &before.tag);
+    if let Some((ability, tag)) = before.filter(|(a, _)| *a != 0) {
+        drop_item_ability(f, o, ability, &tag);
     }
 }
 
@@ -935,6 +941,9 @@ mod tests {
 
     const PASSIVE: i32 = 502;
 
+    /// A skill (abi_base AbilityType 3), put from slot 9 by a first-free set.
+    const SKILL: i32 = 505;
+
     struct Rows;
 
     impl Data for Rows {
@@ -944,6 +953,7 @@ mod tests {
             }
             let v = match (column, row) {
                 ("AbilityType", POTION) => 4,
+                ("AbilityType", SKILL) => 3,
                 ("UseType", PASSIVE) => 3,
                 _ => 0,
             };
@@ -1249,6 +1259,212 @@ mod tests {
             Some(SPELL + 20),
             "the smallest key above from: from itself"
         );
+    }
+
+    impl Rig {
+        /// An item of `ability` in the hero's backpack, tagged `tag`, of the template `resref`.
+        fn pack_item(&mut self, ability: i32, tag: &str, resref: &str) -> u32 {
+            let item = self.w.add(ObjectType::Item, tag, resref, OBJECT_INVALID, Vec3::ZERO);
+            let mut data = ItemData::of(&ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            });
+            data.ability = ability;
+            data.owner = self.w.pack_of(self.hero);
+            self.w.get_mut(item).unwrap().item = Some(data);
+            let pack = self.w.pack_of(self.hero);
+            self.w.get_mut(pack).unwrap().inventory.push(item);
+            item
+        }
+
+        fn bar(&mut self) -> &mut Quickbar {
+            self.w.interface.quickbars.get_mut(&self.hero).unwrap()
+        }
+    }
+
+    /// 0x0071F278: a creature without party data (+0x1B4 null) is left as it is: no bar made, no slot set or cleared.
+    #[test]
+    fn set_quickslot_0x0071f230_leaves_a_creature_without_party_data() {
+        let mut r = Rig::new();
+        let area = r.w.get(r.hero).unwrap().area;
+        let c = r.w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        {
+            let mut f = Functions::new(&mut r.w);
+            f.data = Some(&Rows);
+            crate::set_quickslot(&mut f, c, 3, SPELL, "", "");
+            crate::set_quickslot(&mut f, c, 3, 0, "", "");
+        }
+        assert!(!r.w.interface.quickbars.contains_key(&c));
+    }
+
+    /// 0x0071F287 (`ClearQuickslot` 0x0062C0F0): ability 0 empties the current bar's slot and nothing more: another bar's
+    /// slot of that number stays, the bar is not marked dirty, and a slot above 49 or -1 clears nothing (0x0062C0F8).
+    #[test]
+    fn set_quickslot_0x0071f230_ability_0_clears_the_current_bars_slot_only() {
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 3), QuickSlot::ability(SPELL));
+        r.bar().slots.insert((1, 3), QuickSlot::ability(SPELL));
+        r.bar().slots.insert((0, 4), QuickSlot::ability(SPELL));
+        r.bar().dirty = false;
+        r.set(3, 0, "", "");
+        assert!(r.slot(3).is_none());
+        assert!(r.bar().slots.contains_key(&(1, 3)), "bar 1 is not the current bar");
+        assert!(!r.bar().dirty, "a clear marks nothing to rebuild");
+        r.set(-1, 0, "", "");
+        r.set(QUICKSLOTS, 0, "", "");
+        assert_eq!(r.bar().slots.len(), 2);
+    }
+
+    /// 0x0071F296..0x0071F2E5: given a tag and no template, the template is the resref of the item `FindAbilityItem`
+    /// (0x006A6400) finds for the ability and tag (the tag matched without case), stored lower-cased; with no item of the
+    /// ability nothing is set: no slot, no training event, the bar not marked dirty.
+    #[test]
+    fn set_quickslot_0x0071f230_without_a_template_takes_the_found_items() {
+        let mut r = Rig::new();
+        r.training();
+        r.bar().dirty = false;
+        r.set(5, POTION, "Potion", "");
+        assert!(r.slot(5).is_none(), "no item in the pack");
+        assert_eq!(r.heard(), None);
+        assert!(!r.bar().dirty);
+        r.pack_item(POTION, "potion", "Gen_Im_Potion");
+        r.set(5, POTION, "Potion", "");
+        let s = r.slot(5).expect("set from the item's template");
+        assert_eq!((s.tag.as_str(), s.template.as_str()), ("Potion", "gen_im_potion"));
+        assert_eq!(r.heard(), Some(0x428));
+    }
+
+    /// 0x0071F30C: a passive ability (abi_base UseType 3) is refused before anything changes: the slot's record, the bar's
+    /// dirty flag and the training are left as they are.
+    #[test]
+    fn set_quickslot_0x0071f230_refuses_a_passive_ability() {
+        let mut r = Rig::new();
+        r.training();
+        r.bar().slots.insert((0, 2), QuickSlot::ability(SPELL));
+        r.bar().dirty = false;
+        r.set(2, PASSIVE, "p", "potion_resref");
+        r.set(-1, PASSIVE, "", "");
+        assert_eq!(r.slot(2).map(|s| s.ability), Some(SPELL));
+        assert_eq!(r.bar().slots.len(), 1);
+        assert!(!r.bar().dirty);
+        assert_eq!(r.heard(), None);
+    }
+
+    /// 0x0071F334 (`HasQuickslotFor` 0x0062ACA0): slot -1 sets nothing where the current bar holds the ability for the
+    /// tag, an empty tag matching any slot of it; a tag in another case is another slot's, so it is set.
+    #[test]
+    fn set_quickslot_0x0071f230_first_free_sets_nothing_for_an_ability_held() {
+        let mut r = Rig::new();
+        r.training();
+        r.put_item_slot(2, "p");
+        r.bar().dirty = false;
+        r.set(-1, POTION, "p", "potion_resref");
+        r.set(-1, POTION, "", "");
+        assert_eq!(r.bar().slots.len(), 1);
+        assert_eq!(r.heard(), None, "nothing set, nothing heard");
+        assert!(!r.bar().dirty);
+        r.set(-1, POTION, "P", "potion_resref");
+        assert_eq!(
+            r.slot(0).map(|s| (s.ability, s.tag.clone())),
+            Some((POTION, "P".to_string())),
+            "the first free slot of a bar holding slot 2"
+        );
+    }
+
+    /// 0x0071F33C..0x0071F354: slot -1 takes `NextFreeQuickslot` from 9 for a skill (AbilityType 3) and from 0 for any
+    /// other: an empty bar's skill goes to 9, the next skill past a held 9 to 10, and another ability to 0 below them.
+    #[test]
+    fn set_quickslot_0x0071f230_first_free_starts_a_skill_at_9() {
+        let mut r = Rig::new();
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL));
+        r.set(-1, SKILL + 10, "", "");
+        assert_eq!(r.slot(0).map(|s| s.ability), Some(SKILL + 10), "AbilityType 0: from 0");
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 9), QuickSlot::ability(SPELL));
+        r.set(-1, SKILL, "", "");
+        assert_eq!(r.slot(10).map(|s| s.ability), Some(SKILL), "9 held: the next free");
+        r.set(-1, SPELL + 1, "", "");
+        assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 1));
+    }
+
+    /// 0x0071F363 (`JA`, unsigned): a slot above 49, given (50, or a negative one other than -1) or found on a full bar,
+    /// is refused, before the training event.
+    #[test]
+    fn set_quickslot_0x0071f230_refuses_a_slot_above_49() {
+        let mut r = Rig::new();
+        r.training();
+        r.set(QUICKSLOTS, POTION, "p", "potion_resref");
+        r.set(-2, POTION, "p", "potion_resref");
+        assert!(r.bar().slots.is_empty());
+        for s in 0..QUICKSLOTS {
+            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + 100 + s));
+        }
+        r.bar().dirty = false;
+        r.set(-1, POTION, "p", "potion_resref");
+        assert_eq!(r.bar().slots.len(), QUICKSLOTS as usize);
+        assert!(!r.bar().slots.values().any(|s| s.ability == POTION));
+        assert!(!r.bar().dirty);
+        assert_eq!(r.heard(), None);
+    }
+
+    /// 0x0071F458..0x0071F46F: the record holds the ability, the tag as given (case kept) and the template lower-cased,
+    /// with a tag or without one.
+    #[test]
+    fn set_quickslot_0x0071f230_the_record_holds_the_ability_tag_and_lowered_template() {
+        let mut r = Rig::new();
+        r.set(4, SPELL, "", "Some_Template");
+        let s = r.slot(4).unwrap();
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str()),
+            (SPELL, "", "some_template")
+        );
+        r.set(4, POTION, "PoTion", "Potion_Resref");
+        let s = r.slot(4).unwrap();
+        assert_eq!(
+            (s.ability, s.tag.as_str(), s.template.as_str()),
+            (POTION, "PoTion", "potion_resref")
+        );
+        r.set(4, SPELL, "", "");
+        let s = r.slot(4).unwrap();
+        assert_eq!(
+            (s.tag.as_str(), s.template.as_str()),
+            ("", ""),
+            "the old copies overwritten"
+        );
+    }
+
+    /// 0x0071F3EC..0x0071F3FD: a record already in the slot is reused, so its kept reason (+0x64) and changed mark (+0x68)
+    /// stay as they were.
+    #[test]
+    fn set_quickslot_0x0071f230_a_reused_record_keeps_its_reason_and_mark() {
+        let mut r = Rig::new();
+        let mut s = QuickSlot::ability(SPELL);
+        s.reason = 7;
+        s.changed = false;
+        r.bar().slots.insert((0, 4), s);
+        r.set(4, SPELL + 1, "", "");
+        let s = r.slot(4).unwrap();
+        assert_eq!((s.ability, s.reason, s.changed), (SPELL + 1, 7, false));
+    }
+
+    /// 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no record gets a new one, its
+    /// reason -1 (0x0062A01B) and marked changed (0x0062A022).
+    #[test]
+    fn set_quickslot_0x0071f230_a_new_record_starts_at_minus_1_marked() {
+        let mut r = Rig::new();
+        r.set(5, SPELL, "", "");
+        let s = r.slot(5).unwrap();
+        assert_eq!((s.reason, s.changed), (-1, true));
+    }
+
+    /// 0x0071F47C: a set slot marks the party data dirty (+0x2C), so the bar is rebuilt.
+    #[test]
+    fn set_quickslot_0x0071f230_marks_the_bar_dirty() {
+        let mut r = Rig::new();
+        r.bar().dirty = false;
+        r.set(1, SPELL, "", "");
+        assert!(r.bar().dirty);
     }
 
     /// `HandleMessage_SetQuickslotMessage` 0x006A74B0 (0x006A74F3): the message's slot, ability, tag and template go to
