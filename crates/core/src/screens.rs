@@ -634,6 +634,32 @@ mod tests {
         assert!(!saving_enabled(&w) && !save_allowed(&w, 0) && save_allowed(&w, 1));
     }
 
+    /// With no training session, `PublishSavingEnabled` (0x006CB6F0) copies the +0x58 flag into the attribute as it is:
+    /// on when set, off when clear (0x006CB6FA-0x006CB701).
+    #[test]
+    fn publish_saving_enabled_0x006cb6f0_copies_the_flag_outside_training() {
+        let mut w = World::default();
+        w.interface.training_mode = 0;
+        w.interface.saving_flag = true;
+        assert!(saving_enabled(&w));
+        w.interface.saving_flag = false;
+        assert!(!saving_enabled(&w));
+    }
+
+    /// Any session at the tutorial control's +0x88 writes 0 over the flag (0x006CB727-0x006CB739), so the attribute is off
+    /// with the flag set; with the flag clear it stays off.
+    #[test]
+    fn publish_saving_enabled_0x006cb6f0_any_training_session_turns_it_off() {
+        let mut w = World::default();
+        for mode in [1, 3, 32] {
+            w.interface.training_mode = mode;
+            w.interface.saving_flag = true;
+            assert!(!saving_enabled(&w), "session {mode}");
+            w.interface.saving_flag = false;
+            assert!(!saving_enabled(&w), "session {mode}");
+        }
+    }
+
     /// A conversation plays unpaused and a game that was paused when it began is paused again when it ends
     /// (`GameModeDialog::Enter` 0x0068FE40 keeps the pause and unpauses, `Leave` 0x006910D0 pauses again): a game that was
     /// running is left running.
