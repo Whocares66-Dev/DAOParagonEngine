@@ -5532,14 +5532,15 @@ mod tests {
             assert_eq!(ids(&w, c), [1]);
         }
 
-        /// `JZ` at 0x00674701: a creator `GetObjectById` does not answer (no object, an area, the module) removes nothing,
-        /// and the command succeeds.
+        /// `JZ` at 0x00674701: a creator `GetObjectById` does not answer (no object, an area, the module, the party)
+        /// removes nothing, and the command succeeds.
         #[test]
         fn remove_effects_by_creator_0x00674690_a_creator_not_a_game_object_removes_nothing() {
             let (mut w, area) = world();
             let module = w.module();
+            let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
             let c = creature(&mut w, area, 0, Vec3::ZERO);
-            for creator in [9999, area, module] {
+            for creator in [9999, area, module, party] {
                 put(&mut w, c, vec![by(1, creator)]);
                 assert!(call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(creator), I(0)]).is_empty());
                 assert_eq!(ids(&w, c), [1], "creator {creator}");
