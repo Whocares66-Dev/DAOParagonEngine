@@ -5622,6 +5622,47 @@ mod tests {
         }
     }
 
+    // CContentRenderer_FMOD::Init 0x005C54B0 makes four groups by index: `0_master` at 0 (0x005C58E7), `1_masterDSP`
+    // at 1 (0x005C5933) and the two `%d_slaveDSP` at 2 and 3 (0x005C5995). The master is no reverb: presets go to
+    // groups 1 to 3, each its own, and there is no fifth.
+    #[test]
+    fn init_makes_four_reverb_groups_of_which_the_last_three_take_presets() {
+        assert_eq!(crate::audio::REVERB_GROUPS, 4);
+        let mut g = crate::audio::ReverbGroups::default();
+        for group in 0..crate::audio::REVERB_GROUPS {
+            assert_eq!(g.name(group), "", "a new group holds no preset: {group}");
+            assert_eq!(g.fade_progress(group), None, "{group}");
+        }
+        assert_eq!(g.set_reverb_channel_group_preset(0, "master", 0.0), None, "0_master");
+        for (group, preset) in [(1, "one"), (2, "two"), (3, "three")] {
+            assert!(
+                g.set_reverb_channel_group_preset(group, preset, 0.0).is_some(),
+                "{group}"
+            );
+        }
+        assert_eq!(
+            g.set_reverb_channel_group_preset(4, "five", 0.0),
+            None,
+            "no fifth group"
+        );
+        assert_eq!(g.name(0), "");
+        assert_eq!((g.name(1), g.name(2), g.name(3)), ("one", "two", "three"));
+        assert_eq!(g.name(4), "");
+        assert_eq!(g.find_reverb_channel_group_index("two"), Some(2));
+    }
+
+    // Init starts the event system with the settings' +0x1C as maxchannels (0x005C5841; the retries read it again,
+    // 0x005C5876 and 0x005C58A8): the "Virtual Channels" value whole, and no bound where the table lacks the row.
+    #[test]
+    fn init_takes_maxchannels_from_the_virtual_channels_row() {
+        let with = |row| crate::audio::SoundSettings::from_values(None, None, row, None, None).virtual_channels;
+        assert_eq!(with(Some(64.0)), Some(64));
+        assert_eq!(with(Some(1.0)), Some(1));
+        assert_eq!(with(None), None, "no row, no bound");
+        let others = crate::audio::SoundSettings::from_values(Some(-6.0), Some(3.0), None, Some(2.0), Some(0.5));
+        assert_eq!(others.virtual_channels, None, "no other row gives the bound");
+    }
+
     // An accepted group takes the name given (0x005C26DD), whatever it held, and no other group does.
     #[test]
     fn set_reverb_channel_group_preset_gives_the_group_the_name() {
