@@ -3112,6 +3112,82 @@ mod tests {
         }
     }
 
+    /// Runs `SetEventFloat(event, index, value)` (0x006508F0) with the three cells pushed as given, the event's on top.
+    fn run_set_event_float(
+        world: &mut World,
+        event: Value,
+        index: Value,
+        value: Value,
+    ) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(value),
+                Op::Const(index),
+                Op::Const(event),
+                Op::Action {
+                    command: SET_EVENT_FLOAT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// 0x006508F0: the event is popped first (0x006508FF), then the index int (0x0065091E), then the value float
+    /// (StackPopFloat at 0x00650932); a cell of the wrong type at any of them fails the command.
+    #[test]
+    fn set_event_float_0x006508f0_pops_the_event_the_index_then_the_float() {
+        let mut world = World::default();
+        let ev = Functions::new(&mut world).event_value(EventData::new(5));
+        let (_, floats) = set_event_float(&mut world, ev.clone(), 1, 2.5);
+        assert_eq!(floats, [0.0, 2.5]);
+        assert!(run_set_event_float(&mut world, I(1), ev.clone(), F(2.5)).is_err());
+        assert!(run_set_event_float(&mut world, ev.clone(), F(1.0), F(2.5)).is_err());
+        assert!(run_set_event_float(&mut world, ev, I(1), I(2)).is_err());
+    }
+
+    /// 0x006508F0: the pushed event is the copy with the float stored (SetFloat at 0x0065094C), its type, creator, target and
+    /// other lists as they were.
+    #[test]
+    fn set_event_float_0x006508f0_stores_the_float_in_a_copy() {
+        let mut world = World::default();
+        let mut start = EventData::new(1001);
+        start.creator = 7;
+        start.target = 9;
+        start.ints = vec![1, 2];
+        start.floats = vec![0.5, 1.5];
+        start.objects = vec![4];
+        start.strings = vec!["a".into()];
+        let ev = Functions::new(&mut world).event_value(start.clone());
+        let (out, _) = set_event_float(&mut world, ev, 0, -3.0);
+        let Value::Engine(Engine { id, .. }) = out else {
+            panic!("{out:?}")
+        };
+        let Some(EngineData::Event(got)) = world.engine(id) else {
+            panic!("no event")
+        };
+        let mut want = start;
+        want.floats = vec![-3.0, 1.5];
+        assert_eq!(*got, want);
+    }
+
+    /// 0x006508F0: the write goes to the popped copy, so the event passed in still reads its old floats.
+    #[test]
+    fn set_event_float_0x006508f0_leaves_the_passed_event_unchanged() {
+        let mut world = World::default();
+        let mut e = EventData::new(5);
+        e.floats = vec![1.0, 2.0];
+        let ev = Functions::new(&mut world).event_value(e);
+        let (out, floats) = set_event_float(&mut world, ev.clone(), 1, 8.0);
+        assert_eq!(floats, [1.0, 8.0]);
+        assert_eq!(get_event_float(&mut world, &ev, 1), Value::Float(2.0));
+        assert_eq!(get_event_float(&mut world, &out, 1), Value::Float(8.0));
+    }
+
     #[test]
     fn conversions() {
         assert_eq!(leading_int("  -42abc"), -42);
