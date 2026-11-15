@@ -544,6 +544,9 @@ impl Functions<'_> {
                 // map or a pin has none (`JZ` at 0x006578F6, `ObjectType::has_script_state`).
                 // Not ported: the VM's error codes for a failed pop (0x00657865, 0x00657890), which are `?` here; the key
                 // built from the name (0x0065791D) and the frees (0x0065794A, 0x004C0DB0), which the map and ownership do.
+                // Left: the null effect (an `effect` variable never assigned), which the exe hands on unchecked
+                // (0x00657927) and both copies read through (`MOV EAX,[EDI+0x20]` at 0x00A65169, `MOV EDX,[ECX+0x4]` at
+                // 0x007023D6): a crash under a name found. Here it is stored as an empty effect (`pop_effect`).
                 let object = m.pop_object()?;
                 let name = m.pop_string()?.to_string();
                 let e = self.pop_effect(m)?;
