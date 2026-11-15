@@ -1980,6 +1980,103 @@ mod tests {
         assert_eq!((leaf_ids(left), leaf_ids(right)), (vec![1, 2], vec![3]));
     }
 
+    fn leaf(id: u32, x: f32, y: f32) -> KdTree {
+        KdTree::Leaf(id, Vec3::new(x, y, 0.0), true)
+    }
+
+    fn branch(axis: usize, split: f32, rooms: RoomMask, left: KdTree, right: KdTree) -> KdTree {
+        KdTree::Branch {
+            axis,
+            split,
+            rooms,
+            left: Box::new(left),
+            right: Box::new(right),
+        }
+    }
+
+    fn met(tree: &KdTree, query: RoomMask, centre: Vec3, radius: f32) -> Vec<u32> {
+        let mut out = Vec::new();
+        tree.walk(query, centre, radius, &mut out);
+        out
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: a leaf is dropped only when radius² < d² (FCOMPP, TEST AH,1 at 0x00685BD2), so one
+    /// on the sphere is taken; the distance is in 3D (0x0045B080), z counting.
+    #[test]
+    fn spatial_query_node_takes_a_leaf_on_the_sphere() {
+        let east = leaf(1, 3.0, 0.0);
+        assert_eq!(met(&east, RoomMask::ALL, Vec3::ZERO, 3.0), [1]);
+        assert!(met(&east, RoomMask::ALL, Vec3::ZERO, 2.9).is_empty());
+        let above = KdTree::Leaf(2, Vec3::new(0.0, 0.0, 3.0), true);
+        assert_eq!(met(&above, RoomMask::ALL, Vec3::ZERO, 3.0), [2]);
+        assert!(met(&above, RoomMask::ALL, Vec3::ZERO, 2.9).is_empty());
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: a leaf whose kept flags are not alive and active (bit 0 set or bit 2 clear,
+    /// 0x00685B84 to 0x00685B92) is not taken, however near.
+    #[test]
+    fn spatial_query_node_passes_a_leaf_not_alive_and_active() {
+        let dead = KdTree::Leaf(1, Vec3::ZERO, false);
+        assert!(met(&dead, RoomMask::ALL, Vec3::ZERO, 5.0).is_empty());
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: a branch whose mask shares no room with the query's (0x0067A400 at 0x00685C10) is
+    /// passed by with all under it (0x00685D0B), the centre standing on its members.
+    #[test]
+    fn spatial_query_node_passes_a_branch_sharing_no_room() {
+        let tree = branch(0, 0.0, RoomMask(0b10), leaf(1, 0.0, 0.0), leaf(2, 0.0, 0.0));
+        assert!(met(&tree, RoomMask(0b01), Vec3::ZERO, 5.0).is_empty());
+        assert_eq!(met(&tree, RoomMask(0b11), Vec3::ZERO, 5.0), [1, 2]);
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: with the centre past the split (split - centre < 0) the right child (+8) is walked
+    /// first, on or before it the left (+4) (FLDZ, FCOMPP, TEST AH,0x41 / JP at 0x00685C71).
+    #[test]
+    fn spatial_query_node_walks_the_centres_side_first() {
+        let tree = branch(0, 0.0, RoomMask::ALL, leaf(1, -1.0, 0.0), leaf(2, 1.0, 0.0));
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::new(0.5, 0.0, 0.0), 5.0), [2, 1]);
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::new(0.0, 0.0, 0.0), 5.0), [1, 2]);
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::new(-0.5, 0.0, 0.0), 5.0), [1, 2]);
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: the far child is walked only when gap² is at or below radius² (FCOM, TEST AH,1 at
+    /// 0x00685C99): a member wrongly placed on the far side, 0.5 from the centre, is not met past that.
+    #[test]
+    fn spatial_query_node_walks_the_far_side_only_within_the_radius() {
+        let tree = branch(0, 0.0, RoomMask::ALL, leaf(1, 3.5, 0.0), leaf(2, 4.0, 0.0));
+        let centre = Vec3::new(3.0, 0.0, 0.0);
+        assert_eq!(met(&tree, RoomMask::ALL, centre, 2.5), [2]);
+        assert_eq!(met(&tree, RoomMask::ALL, centre, 3.0), [2, 1]);
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: the gap is on the branch's own axis (`GetSplit` 0x0067A2D0, the axis tested at
+    /// 0x00685C41): on y the centre is past the split though on x it is before it.
+    #[test]
+    fn spatial_query_node_measures_the_gap_on_the_branchs_axis() {
+        let tree = branch(1, 0.0, RoomMask::ALL, leaf(1, -5.0, -1.0), leaf(2, -5.0, 1.0));
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::new(-5.0, 0.5, 0.0), 10.0), [2, 1]);
+        let on_x = branch(0, 0.0, RoomMask::ALL, leaf(1, -5.0, -1.0), leaf(2, -5.0, 1.0));
+        assert_eq!(met(&on_x, RoomMask::ALL, Vec3::new(-5.0, 0.5, 0.0), 10.0), [1, 2]);
+    }
+
+    /// `SpatialQueryNode` 0x00685B50: members come out as the walk meets them (push_back at 0x00685BE4), the whole near
+    /// subtree's before the far one's, each subtree its own centre's side first.
+    #[test]
+    fn spatial_query_node_gives_the_near_subtree_before_the_far() {
+        let inner = branch(1, 0.0, RoomMask::ALL, leaf(1, -1.0, -1.0), leaf(2, -1.0, 1.0));
+        let tree = branch(0, 0.0, RoomMask::ALL, inner, leaf(3, 1.0, 0.0));
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::new(-0.5, 0.5, 0.0), 10.0), [2, 1, 3]);
+    }
+
+    /// `SpatialQuerySphere` 0x00686F70 squares the radius once (0x00686FBA) and `SpatialQueryNode` 0x00685B50 compares
+    /// squares with it: a leaf 1.5 away is within a radius of 2 (2.25 <= 4), as is a split 1.5 away.
+    #[test]
+    fn spatial_query_node_compares_squares_with_the_squared_radius() {
+        assert_eq!(met(&leaf(1, 1.5, 0.0), RoomMask::ALL, Vec3::ZERO, 2.0), [1]);
+        let tree = branch(0, -1.5, RoomMask::ALL, leaf(1, -1.5, 0.0), leaf(2, 0.0, 0.0));
+        assert_eq!(met(&tree, RoomMask::ALL, Vec3::ZERO, 2.0), [2, 1]);
+    }
+
     fn ids(list: &[Member]) -> Vec<u32> {
         list.iter().map(|m| m.0).collect()
     }
