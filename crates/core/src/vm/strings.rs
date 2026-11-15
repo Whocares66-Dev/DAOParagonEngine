@@ -1505,6 +1505,74 @@ mod tests {
         assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
     }
 
+    /// `ScriptCommand::ATAN` (0x0064EE20) run on one float, with a string below it: the whole stack it leaves.
+    fn atan_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: ATAN, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::ATAN` (0x0064EE20) run on one float: what it pushes.
+    fn atan(x: f32) -> f32 {
+        match atan_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Atan pops one float (StackPopFloat at 0x0064EE2D) and pushes one float (StackPushFloat at 0x0064EE69): the arc
+    /// tangent, in radians, of the argument read as degrees (script.ldf says radians). 45 is about 0.7854 radians, whose
+    /// arc tangent is about 0.6658: not pi/4, not 1. The cell below is left as it was.
+    #[test]
+    fn atan_0x0064ee20_pushes_the_arc_tangent_of_the_argument_as_degrees() {
+        assert!((atan(45.0) - 0.665_773_8).abs() < 1e-6);
+        assert!((atan(1.0) - 0.017_451_5).abs() < 1e-6);
+        match atan_stack(45.0).as_slice() {
+            [below, Value::Float(_)] => assert_eq!(*below, text("below")),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Atan(0) is 0, and arc tangent is odd as the product with the factor is: Atan(-x) is -Atan(x), bit for bit.
+    #[test]
+    fn atan_0x0064ee20_of_zero_is_zero_and_of_a_negated_argument_is_negated() {
+        assert_eq!(atan_stack(0.0), [text("below"), Value::Float(0.0)]);
+        for x in [0.3f32, 1.0, 10.0, 45.0, 90.0, 1.0e6] {
+            assert_eq!(atan(-x).to_bits(), (-atan(x)).to_bits(), "atan(-{x})");
+        }
+    }
+
+    /// The argument times the double at 0x00AF14C0 ([`RADIANS_PER_DEGREE`], `FMUL double` at 0x0064EE44, not pi/180) is
+    /// rounded to a float (`FSTP float` at 0x0064EE4A); `_CIatan` (0x008E9FD0) takes the arc tangent of that in double,
+    /// and the result is rounded once more to a float (`FSTP float` at 0x0064EE57). Large arguments too: no clamp.
+    #[test]
+    fn atan_0x0064ee20_rounds_the_radians_then_the_double_arc_tangent_to_floats() {
+        for x in [
+            0.1f32, 0.5, 1.0, 7.5, 12.345, 30.0, 45.0, -20.0, 89.0, 90.0, 1000.0, 1.0e6,
+        ] {
+            let radians = (f64::from(x) * RADIANS_PER_DEGREE) as f32;
+            let expected = f64::from(radians).atan() as f32;
+            assert_eq!(atan(x).to_bits(), expected.to_bits(), "atan({x})");
+        }
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064EE2D): the command fails (-0x27F at 0x0064EE36) and
+    /// pushes nothing.
+    #[test]
+    fn atan_0x0064ee20_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        for below in [Value::Int(0), text("x")] {
+            let ops = vec![Op::Const(below), Op::Action { command: ATAN, args: 1 }, Op::Retn];
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+        }
+    }
+
     /// `ScriptCommand::FABS` (0x0064EBD0) run on one float: what it pushes.
     fn fabs(f: f32) -> f32 {
         match run(vec![
