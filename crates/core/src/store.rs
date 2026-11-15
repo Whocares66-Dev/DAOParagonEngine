@@ -939,6 +939,184 @@ mod tests {
         assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
     }
 
+    /// Gives the store `d` and asks whether it buys `n` of the item at what it pays for them (GetSellPrice, 0x007EBD6D).
+    fn takes(s: &mut Scene, d: StoreData, item: u32, n: i32) -> bool {
+        s.world.get_mut(s.store).unwrap().store = Some(d);
+        let price = pays(&s.world, s.store, item, n);
+        will_buy(&s.world, s.store, item, price)
+    }
+
+    /// A sword (base item 2, worth 7), arrows (27, 11) and a potion (30, 100), the hero's.
+    fn goods(s: &mut Scene) -> (u32, u32, u32) {
+        let hero = s.hero;
+        (
+            s.with(|f| f.create_items("sword", hero, 1, "", true)),
+            s.with(|f| f.create_items("arrows", hero, 1, "", true)),
+            s.with(|f| f.create_items("potion", hero, 1, "", true)),
+        )
+    }
+
+    #[test]
+    fn will_buy_with_both_lists_empty_takes_any_base_item() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, arrows, potion) = goods(&mut s);
+        for item in [sword, arrows, potion] {
+            assert!(takes(&mut s, StoreData::default(), item, 1), "item {item}");
+        }
+    }
+
+    #[test]
+    fn will_buy_refuses_a_base_item_in_will_not_buy() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, arrows, potion) = goods(&mut s);
+        let d = StoreData {
+            will_not_buy: vec![2, 30],
+            ..Default::default()
+        };
+        assert!(!takes(&mut s, d.clone(), sword, 1));
+        assert!(!takes(&mut s, d.clone(), potion, 1));
+        assert!(takes(&mut s, d, arrows, 1));
+    }
+
+    #[test]
+    fn will_buy_ignores_will_only_buy_while_will_not_buy_has_an_entry() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, arrows, _) = goods(&mut s);
+        let d = StoreData {
+            will_not_buy: vec![30],
+            will_only_buy: vec![27],
+            ..Default::default()
+        };
+        // The sword is not in WillOnlyBuy, but WillNotBuy alone decides: it passes.
+        assert!(takes(&mut s, d, sword, 1));
+        // In both lists: WillNotBuy refuses it.
+        let d = StoreData {
+            will_not_buy: vec![27],
+            will_only_buy: vec![27],
+            ..Default::default()
+        };
+        assert!(!takes(&mut s, d, arrows, 1));
+    }
+
+    #[test]
+    fn will_buy_with_only_will_only_buy_takes_only_its_rows() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, arrows, potion) = goods(&mut s);
+        let d = StoreData {
+            will_only_buy: vec![27],
+            ..Default::default()
+        };
+        assert!(takes(&mut s, d.clone(), arrows, 1));
+        assert!(!takes(&mut s, d.clone(), sword, 1));
+        assert!(!takes(&mut s, d, potion, 1));
+    }
+
+    /// `Store::SellItem` (0x007EC2C0) asks WillBuy with the count, which prices it as GetSellPrice does: the total for the n, at
+    /// the mark-down for an item not bought from a store and the mark-up for one that was.
+    #[test]
+    fn will_buy_prices_the_whole_count_at_the_sell_price() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let hero = s.hero;
+        let store = s.store;
+        let arrows = s.with(|f| f.create_items("arrows", hero, 2, "", true));
+        let d = StoreData {
+            max_buy_price: 21,
+            ..Default::default()
+        };
+        // Two arrows at 11 are 22, over the limit of 21, though one alone is within it.
+        s.world.get_mut(store).unwrap().store = Some(d);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 2)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 1)), Ok(11));
+        // Bought from a store, a sword goes back at the mark-up: trunc(3 * 7) = 21 is over 20; not bought, 7 at the mark-down.
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        s.world.get_mut(store).unwrap().store = Some(StoreData {
+            markup: 300,
+            max_buy_price: 20,
+            ..Default::default()
+        });
+        set_trade(&mut s.world, sword, 1);
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
+        set_trade(&mut s.world, sword, 0);
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Ok(7));
+    }
+
+    #[test]
+    fn will_buy_keeps_the_price_within_the_stores_money_minus_one_for_none() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, _, potion) = goods(&mut s);
+        let money = |gold| StoreData {
+            gold,
+            ..Default::default()
+        };
+        assert!(takes(&mut s, money(7), sword, 1), "the price equal to the money");
+        assert!(!takes(&mut s, money(6), sword, 1), "the price over the money");
+        assert!(takes(&mut s, money(-1), potion, 1), "no limit");
+        assert!(!takes(&mut s, money(0), sword, 1));
+    }
+
+    #[test]
+    fn will_buy_keeps_the_price_within_max_buy_price_minus_one_for_none() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, _, potion) = goods(&mut s);
+        let limit = |max_buy_price| StoreData {
+            max_buy_price,
+            ..Default::default()
+        };
+        assert!(takes(&mut s, limit(7), sword, 1), "the price at the limit");
+        assert!(!takes(&mut s, limit(6), sword, 1), "the price over the limit");
+        assert!(takes(&mut s, limit(-1), potion, 1), "no limit");
+        assert!(!takes(&mut s, limit(0), sword, 1));
+    }
+
+    #[test]
+    fn will_buy_needs_the_type_and_both_limits_at_once() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (sword, _, _) = goods(&mut s);
+        let d = |will_not_buy: Vec<i32>, gold, max_buy_price| StoreData {
+            will_not_buy,
+            gold,
+            max_buy_price,
+            ..Default::default()
+        };
+        assert!(takes(&mut s, d(vec![], 10, 10), sword, 1));
+        assert!(
+            !takes(&mut s, d(vec![2], 10, 10), sword, 1),
+            "the type refused, the price within both"
+        );
+        assert!(
+            !takes(&mut s, d(vec![], 6, 10), sword, 1),
+            "the money short, the limit met"
+        );
+        assert!(
+            !takes(&mut s, d(vec![], 10, 6), sword, 1),
+            "the limit short, the money met"
+        );
+        assert!(
+            !takes(&mut s, d(vec![], -1, 6), sword, 1),
+            "no money limit does not lift MaxBuyPrice"
+        );
+        assert!(
+            !takes(&mut s, d(vec![], 6, -1), sword, 1),
+            "no MaxBuyPrice does not lift the money"
+        );
+    }
+
+    /// `Store::SellItem` (0x007EC329-0x007EC330): a sale WillBuy refuses returns before anything moves.
+    #[test]
+    fn a_sale_will_buy_refuses_moves_neither_the_item_nor_the_money() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.will_not_buy = vec![2];
+            d.gold = 500;
+        }));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        assert_eq!(s.with(|f| sell(f, store, hero, sword, 1)), Err(Refused::WillNotBuy));
+        assert_eq!((s.purse(), s.gold()), (1000, 500));
+        assert_eq!(s.held(hero), [("sword".to_owned(), 1)]);
+        assert!(s.held(store).is_empty());
+        assert_eq!(trade_of(&s.world, sword), 0);
+    }
+
     #[test]
     fn a_store_given_a_template_holds_its_stock_and_values() {
         let s = scene(stock_of(&[("sword", 1, false), ("arrows", 30, true)], |d| {
