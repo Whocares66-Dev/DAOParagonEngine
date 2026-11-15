@@ -1113,8 +1113,8 @@ fn restore_plots(world: &mut World, party: &daolib_sys::save::SavedParty) {
     }
 }
 
-/// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70): the purse, the recipes, the backpack and
-/// the plot items.
+/// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`: the
+/// backpack, the plot items, the purse and the recipes.
 fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
     let now = f.world.now;
     let backpack: Vec<_> = saved.backpack.iter().map(|i| item_of(i, now)).collect();

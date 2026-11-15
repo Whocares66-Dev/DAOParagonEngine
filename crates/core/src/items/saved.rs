@@ -270,16 +270,22 @@ pub struct SavedInventory<'a> {
 /// then the purse (slot 0x1C, 0x007407F0), then the recipes: where the save has the list (`HasField` 0x3F63 at 0x007407F9)
 /// the known ones are cleared (0x0074082C) and each saved id appended unless it is there already (`IndexOf` 0x0074086D,
 /// `push_back` 0x0074087E only on -1); without it they are left as they are.
+///
+/// The backpack's load (`Backpack::Load` 0x0080D160 -> `ListItemLocation::LoadItemList` 0x007CA990) reads MaxItems into the
+/// location's limit before its list, whatever it reads, 0 and below included (0x007CA9C6). The purse is written by the
+/// attribute's own setter (`Money::Load` 0x007CA0C0, slot 0x54 at 0x007CA0FA), not `Money::Add`: its change byte is not set.
+///
+/// Not ported: the reference's null test after `GetStructFieldRef` (0x00740817), which `HasField` has already answered;
+/// the list's address (0x00740821) and each id's attribute wrapper (0x00740859, 0x0074088F), the exe's own plumbing.
 pub fn inventory_load(f: &mut Functions<'_>, party: u32, saved: &SavedInventory<'_>) {
+    if let Some(slots) = saved.max_items {
+        f.world.set_max_slots(party, slots);
+    }
     for item in saved.backpack.iter().chain(saved.plot_items) {
         restore_item(f, party, item, Holding::Pack);
     }
     if let Some(p) = f.world.get_mut(party) {
-        p.state.insert("money", saved.money);
-        // As the placeable's: set whenever the record holds it, 0 and below included (0x007CA9C6).
-        if let Some(slots) = saved.max_items {
-            p.state.insert("max_inventory", slots);
-        }
+        p.state.insert(crate::world::MONEY, saved.money);
     }
     if let Some(recipes) = saved.recipes {
         f.world.recipes.clear();
@@ -391,7 +397,11 @@ mod tests {
     fn inventory_load_0x00740790_restores_the_plot_items_after_the_backpack() {
         let mut w = World::default();
         let party = w.party();
-        let (backpack, plot) = ([item("a"), item("b")], [item("p"), item("q")]);
+        let plot_item = |tag| SavedItem {
+            plot: true,
+            ..item(tag)
+        };
+        let (backpack, plot) = ([item("a"), item("b")], [plot_item("p"), plot_item("q")]);
         let saved = SavedInventory {
             backpack: &backpack,
             plot_items: &plot,
@@ -401,21 +411,44 @@ mod tests {
         assert_eq!(pack_tags(&w, party), ["a", "b", "p", "q"]);
     }
 
-    /// `Inventory::Load` (0x00740790): the purse is the saved money (`Money::Load` through slot 0x1C, 0x007407F0), and
-    /// MaxItems is set where the record holds it, 0 included.
+    /// `Inventory::Load` (0x00740790): the purse is the saved money (`Money::Load` 0x007CA0C0 through slot 0x1C, 0x007407F0),
+    /// written by the attribute's setter (0x007CA0FA): the change byte, which only `Money::Add` and `Subtract` set, stays
+    /// clear.
     #[test]
     fn inventory_load_0x00740790_sets_the_purse_to_the_saved_money() {
         let mut w = World::default();
         let party = w.party();
+        w.set_money(party, 7);
+        assert!(crate::take_money_changed(&mut w, party));
         let saved = SavedInventory {
             money: 1234,
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(w.money(party), 1234);
+        assert!(!crate::take_money_changed(&mut w, party));
+    }
+
+    /// `Inventory::Load` (0x00740790): the backpack's load (`Backpack::Load` 0x0080D160) sets the limit to the saved MaxItems
+    /// whatever it is, 0 included (no test before the setter at 0x007CA9C6); a record without it leaves the limit.
+    #[test]
+    fn inventory_load_0x00740790_sets_the_backpack_limit_to_the_saved_max_items() {
+        let mut w = World::default();
+        let party = w.party();
+        let saved = SavedInventory {
+            max_items: Some(125),
+            ..SavedInventory::default()
+        };
+        inventory_load(&mut Functions::new(&mut w), party, &saved);
+        assert_eq!(w.max_slots(party), 125);
+        inventory_load(&mut Functions::new(&mut w), party, &SavedInventory::default());
+        assert_eq!(w.max_slots(party), 125);
+        let saved = SavedInventory {
             max_items: Some(0),
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
-        let p = w.get(party).unwrap();
-        assert_eq!(p.state.get("money"), Some(&1234));
-        assert_eq!(p.state.get("max_inventory"), Some(&0));
+        assert_eq!(w.max_slots(party), 0);
     }
 
     /// `Inventory::Load` (0x00740790): with the recipe list (0x3F63) in the save, the known recipes are cleared
