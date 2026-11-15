@@ -2041,6 +2041,72 @@ mod tests {
         }
     }
 
+    // `Commands::TurnStart` (0x00742200): sub-action 42 (`PUSH 0x2A` at 0x00742259, TurnToward 0x007A51F0) added with a copy
+    // of the command's data (`CDataArrays_copy` 0x00A5B4A0 of command+4), and 1 answered.
+
+    /// A live creature with a turn command queued whose vectors are `vectors`.
+    fn turning_to(vectors: Vec<Vec3>) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(
+            c,
+            CommandData {
+                kind: crate::TURN,
+                vectors,
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c)
+    }
+
+    /// 0x00742259: the start adds sub-action 42, a turn toward the command's way: a creature facing elsewhere is left turning
+    /// toward it, the command under way and not done.
+    #[test]
+    fn turn_start_0x00742200_adds_the_turn_toward_sub_action() {
+        let (mut w, c) = turning_to(vec![Vec3::X]);
+        let mut host = Bare::default();
+        assert_eq!(step(&mut w, &mut host, c, 0.0), Outcome::Done);
+        assert_eq!(host.controller.turning, Some(Vec3::X));
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(crate::TURN));
+        assert!(!w.finished(c));
+        assert!(ends(&mut w, c).is_empty());
+    }
+
+    /// 0x00742245: the sub-action's data is a copy of the command's, so the way turned toward is the command's vector 0, not
+    /// any other of its vectors.
+    #[test]
+    fn turn_start_0x00742200_turns_toward_the_commands_vector_0() {
+        let (mut w, c) = turning_to(vec![-Vec3::X, Vec3::X]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(host.controller.turning, Some(-Vec3::X));
+    }
+
+    /// 0x00742268 `MOV EAX, 0x1`: the start itself never fails the command. A creature already facing the way has nothing to
+    /// turn, and the command ends in success; only the sub-action's own run fails it, -8 for a creature whose turning is
+    /// disabled (0x007A5301).
+    #[test]
+    fn turn_start_0x00742200_answers_1_and_only_the_turn_fails_it() {
+        let (mut w, c) = turning_to(vec![Vec3::Y]);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(host.controller.turning, None);
+        assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+        step(&mut w, &mut host, c, 0.05);
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(crate::TURN, SUCCESSFUL)]);
+
+        let (mut w, c) = turning_to(vec![Vec3::X]);
+        w.get_mut(c).unwrap().effects.push(crate::EffectData {
+            flags: crate::combat::attack::FLAG_TURN_DISABLED,
+            ..crate::EffectData::default()
+        });
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(ends(&mut w, c), [(crate::TURN, crate::TURN_DISABLED)]);
+    }
+
     // `CSSubActionHandler::SwitchWeaponSet` (0x007A1ED0), sub-action 22 of `CommandSwitchWeaponSets`: the command's int 0 to
     // `CCCreature::ForScript_SwitchWeaponSet` (0x006A8FA0), then 1, the command done.
 
