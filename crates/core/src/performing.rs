@@ -2160,13 +2160,83 @@ mod tests {
         assert!(shown(&w, cs[2]), "bound: left as it is");
     }
 
-    /// `Animation::BlendLength` (0x00694FE0): -2.0 fades over a fifth of the step and -3.0 over a twentieth (the branch to
-    /// `mov ecx, 0x5` at 0x0069504C), in whole milliseconds truncated; any other code is taken as -2.0.
+    /// A float `steps` units in the last place away from `code`, whose magnitude is in [2, 4) on the side away from zero
+    /// (ulp 2^-22) and, for -2.0 toward zero, in [1, 2) (ulp 2^-23).
+    fn off(code: f32, toward_zero: bool, steps: i32) -> f32 {
+        let ulp = if toward_zero && code == BLEND_CODE_FIFTH {
+            2f32.powi(-23)
+        } else {
+            2f32.powi(-22)
+        };
+        if toward_zero {
+            code + steps as f32 * ulp
+        } else {
+            code - steps as f32 * ulp
+        }
+    }
+
+    /// `Animation::BlendLength` (0x00694FE0): a blend within `BLEND_CODE_NEAR` of -2.0, the bounds inclusive (the compares
+    /// at 0x00694FF9 and 0x00695006), fades over 20 per cent (`mov ecx, 0x14` at 0x00694FE4).
     #[test]
-    fn a_blend_code_fades_over_its_share_of_the_step() {
+    fn blend_length_0x00694fe0_gives_20_per_cent_near_minus_2() {
+        assert_eq!(BLEND_CODE_NEAR, 1.0e-6);
+        assert_eq!(blend_length(1000, BLEND_CODE_FIFTH), 200);
+        // 4 × 2^-22 ≈ 9.5e-7 below, 8 × 2^-23 ≈ 9.5e-7 above: within.
+        assert_eq!(blend_length(1000, off(BLEND_CODE_FIFTH, false, 4)), 200);
+        assert_eq!(blend_length(1000, off(BLEND_CODE_FIFTH, true, 8)), 200);
+    }
+
+    /// 0x00695036 and 0x00695043: a blend within `BLEND_CODE_NEAR` of -3.0, the bounds inclusive, fades over 5 per cent
+    /// (`mov ecx, 0x5` at 0x0069504C).
+    #[test]
+    fn blend_length_0x00694fe0_gives_5_per_cent_near_minus_3() {
+        assert_eq!(blend_length(1000, BLEND_CODE_TWENTIETH), 50);
+        // 4 × 2^-22 ≈ 9.5e-7 either side: within.
+        assert_eq!(blend_length(1000, off(BLEND_CODE_TWENTIETH, false, 4)), 50);
+        assert_eq!(blend_length(1000, off(BLEND_CODE_TWENTIETH, true, 4)), 50);
+    }
+
+    /// Any blend that is neither code fades over 20 per cent: -3.0 off by more than `BLEND_CODE_NEAR` (5 × 2^-22 ≈
+    /// 1.2e-6) is not -3.0, and other values take the 0x14 left in ECX.
+    #[test]
+    fn blend_length_0x00694fe0_gives_20_per_cent_for_any_other_blend() {
+        assert_eq!(blend_length(1000, off(BLEND_CODE_TWENTIETH, false, 5)), 200);
+        assert_eq!(blend_length(1000, off(BLEND_CODE_TWENTIETH, true, 5)), 200);
+        assert_eq!(blend_length(1000, off(BLEND_CODE_FIFTH, false, 5)), 200);
+        assert_eq!(blend_length(1000, off(BLEND_CODE_FIFTH, true, 9)), 200);
+        for blend in [-2.5, -1.0, 0.0, 2.5, -7.0, f32::NEG_INFINITY, f32::INFINITY] {
+            assert_eq!(blend_length(1000, blend), 200, "{blend}");
+        }
+    }
+
+    /// A NaN blend: every compare is unordered, the -3.0 test's last (`TEST AH,1; JNZ` at 0x0069504A) jumps to the 20.
+    #[test]
+    fn blend_length_0x00694fe0_gives_20_per_cent_for_a_nan() {
+        assert_eq!(blend_length(1000, f32::NAN), 200);
+    }
+
+    /// 0x00695015..0x00695029: the per cent of the length divided by a hundred in integers, truncated toward zero.
+    #[test]
+    fn blend_length_0x00694fe0_divides_in_integers_truncating() {
         assert_eq!(blend_length(1999, BLEND_CODE_FIFTH), 399);
         assert_eq!(blend_length(1999, BLEND_CODE_TWENTIETH), 99);
-        assert_eq!(blend_length(1999, -7.0), 399);
+        assert_eq!(blend_length(19, BLEND_CODE_TWENTIETH), 0);
+        assert_eq!(blend_length(0, BLEND_CODE_FIFTH), 0);
+    }
+
+    /// The `SHR EAX,0x1F; ADD EAX,EDX` fix-up at 0x00695026: a negative product truncates toward zero, not down.
+    #[test]
+    fn blend_length_0x00694fe0_truncates_a_negative_length_toward_zero() {
+        assert_eq!(blend_length(-1999, BLEND_CODE_FIFTH), -399);
+        assert_eq!(blend_length(-1999, BLEND_CODE_TWENTIETH), -99);
+        assert_eq!(blend_length(-19, BLEND_CODE_TWENTIETH), 0);
+    }
+
+    /// `IMUL ECX,[ESP+4]` at 0x00695015 keeps the product's low 32 bits: 200 000 000 × 20 is 4 000 000 000, which wraps
+    /// to -294 967 296, a hundredth of which is -2 949 672.
+    #[test]
+    fn blend_length_0x00694fe0_wraps_the_product_in_32_bits() {
+        assert_eq!(blend_length(200_000_000, BLEND_CODE_FIFTH), -2_949_672);
     }
 
     /// Fixture: a looping row.
