@@ -2139,6 +2139,28 @@ mod tests {
         assert!(!w.interface.world_map.open);
     }
 
+    /// 0x006FFFF0 only sends HideGUIScreenMessage("WorldMap"): the primary map, the GUI status and the travel are left as
+    /// they were, the GUI status 0 included.
+    #[test]
+    fn close_primary_world_map_0x006ffff0_hides_and_touches_nothing_else() {
+        let (mut w, map, ..) = world();
+        let wm = &mut w.interface.world_map;
+        wm.primary = map;
+        wm.gui_status = 0;
+        wm.open = true;
+        wm.travel.state = TRAVEL_STATE_EVENT;
+        wm.travel.area = "area".into();
+        wm.travel.waypoint = "wp".into();
+        assert!(close_primary(&mut w, Vec::new()).is_ok());
+        let wm = &w.interface.world_map;
+        assert!(!wm.open);
+        assert_eq!(wm.primary, map);
+        assert_eq!(wm.gui_status, 0);
+        assert_eq!(wm.travel.state, TRAVEL_STATE_EVENT);
+        assert_eq!(wm.travel.area, "area");
+        assert_eq!(wm.travel.waypoint, "wp");
+    }
+
     /// 0x00664FF0: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x00664FFD): nothing is hidden, and the command
     /// succeeds.
     #[test]
