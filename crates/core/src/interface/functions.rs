@@ -246,8 +246,9 @@ impl Functions<'_> {
     /// - 0 ends the session: kept 0, the GUI highlights cleared (0x0060EAE0, only here), the tutorial's input mode popped (the
     ///   host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the full-screen GUI mode
     ///   (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does character creation (0xB,
-    ///   +0x85, 0x00693109), so their leaves unpause; the party picker's (0xC) is its scene's (`GUIPartyPicker` +0xC0,
-    ///   0x0069312F), which the host's tree holds ([`crate::interface::tree::Tree::training_ended`]).
+    ///   +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene does (`GUIPartyPicker` +0xC0,
+    ///   0x0069312F: scene 0x1B of the GUI system, slot +0x60, [`crate::Interface::picker_was_paused`]), so its `Close` puts
+    ///   no pause back.
     ///
     /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::World::set_paused`]): the begin pauses before the
     /// session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared (0x00693064, 0x00693140), so the
@@ -291,6 +292,7 @@ impl Functions<'_> {
                 }
                 GameMode::Gui => ui.gui_was_paused = false, // GameModeGUI +0x94, 0x006930E6
                 GameMode::CharGen => ui.chargen.was_paused = false, // GameModeCharGen +0x85, 0x00693109
+                GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
                 _ => {}
             }
             return Ok(());

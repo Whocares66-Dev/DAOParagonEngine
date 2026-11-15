@@ -457,6 +457,10 @@ pub struct Interface {
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).
     pub gui_was_paused: bool,
+    /// Whether the game was paused as the party picker's scene was shown (`GUIPartyPicker` +0xC0, its `OnShow` 0x0072B5B0 reads
+    /// the application's pause byte, +0xD8, into it), which its `Close` 0x0072B550 puts back. A training session ended in the
+    /// picker's mode clears it (`ForScript_SetTrainingMode` 0x00692E90, at 0x0069312F).
+    pub picker_was_paused: bool,
     /// DoAutoSave (513) asked for an autosave: the engine's `SaveGameMessage` (slot -1, kind 1) sent to the save proxy, which the
     /// host answers once (the options' `AutoSave` setting is the host's: the handler tests it before sending).
     pub autosave_asked: bool,
@@ -796,6 +800,7 @@ impl Default for Interface {
             chargen: Default::default(),
             mode_requests: Default::default(),
             gui_was_paused: false,
+            picker_was_paused: false,
             autosave_asked: false,
             post_campaign_save_asked: false,
             loading_kind: 0,

@@ -183,9 +183,6 @@ pub struct Tree {
     /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`crate::mode_effects::PartyPickerPhase`]) and the cover's byte
     /// (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
     pub picker_phase: crate::mode_effects::PartyPickerPhase,
-    /// Whether the game was paused as the picker's scene was shown (`GUIPartyPicker` +0xC0, its `OnShow` 0x0072B5B0 reads the
-    /// application's pause byte, +0xD8, into it), which its `Close` 0x0072B550 puts back.
-    pub picker_was_paused: bool,
     pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
     pub chanters: Option<crate::ChanterBoard>,
@@ -415,16 +412,6 @@ pub enum HudCall {
 }
 
 impl Tree {
-    /// The scene's half of a training session's end (`ScriptBackend::ForScript_SetTrainingMode` 0x00692E90, 0x00693112-0x0069312F):
-    /// ended in the party picker's mode (0xC), the picker's scene (0x1B, `GUISystem::Scene` slot 0x60 at 0x00693129) forgets the
-    /// pause it kept as it was shown (+0xC0 cleared), so its `Close` puts no pause back. The world's half is the command's
-    /// (`Functions::set_training_mode`); the host calls this as it sees the session end.
-    pub fn training_ended(&mut self, mode: crate::GameMode) {
-        if mode == crate::GameMode::PartyPicker {
-            self.picker_was_paused = false;
-        }
-    }
-
     /// The world's party object as the tree reads it. A party other than the one the alerts belong to is a new one, made
     /// by `CCParty::CCParty` (0x0063A3C0), whose alert container is built empty (`Notifications::Notifications`
     /// 0x00629520, the CALL at 0x0063A81E on +0x330): no alert, no uber alert, no level-up mark and nothing notified.

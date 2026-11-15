@@ -4871,10 +4871,10 @@ fn set_training_mode_0x00692e90_the_ending_unpauses_in_explore_or_combat() {
     }
 }
 
-/// The ending in the full-screen GUI mode (3) forgets the pause the mode kept (+0x94, 0x006930E6), and in character creation
-/// (0xB) that mode's (+0x85, 0x00693109); neither touches the pause itself.
+/// The ending in the full-screen GUI mode (3) forgets the pause the mode kept (+0x94, 0x006930E6) and touches neither the
+/// pause itself nor character creation's kept pause; in explore the GUI mode's stays.
 #[test]
-fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_and_chargen_kept_pause() {
+fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_kept_pause() {
     let mut world = training_world();
     world.switch_mode(GameMode::Gui, true);
     set_training(&mut world, 3, None);
@@ -4885,14 +4885,6 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_and_chargen_kept_paus
     assert!(!world.interface.gui_was_paused);
     assert!(world.interface.chargen.was_paused, "only the mode current is touched");
     assert_eq!(world.paused(), before);
-    let mut world = training_world();
-    world.switch_mode(GameMode::CharGen, true);
-    set_training(&mut world, 3, None);
-    world.interface.gui_was_paused = true;
-    world.interface.chargen.was_paused = true;
-    set_training(&mut world, 0, None);
-    assert!(!world.interface.chargen.was_paused);
-    assert!(world.interface.gui_was_paused);
     // In explore neither is touched.
     let mut world = training_world();
     set_training(&mut world, 3, None);
@@ -4901,16 +4893,46 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_gui_and_chargen_kept_paus
     assert!(world.interface.gui_was_paused);
 }
 
+/// The ending in character creation (0xB) forgets the pause that mode kept (+0x85, 0x00693109) and touches neither the pause
+/// itself nor the GUI mode's kept pause.
+#[test]
+fn set_training_mode_0x00692e90_the_ending_forgets_the_chargen_kept_pause() {
+    let mut world = training_world();
+    world.switch_mode(GameMode::CharGen, true);
+    set_training(&mut world, 3, None);
+    world.interface.gui_was_paused = true;
+    world.interface.chargen.was_paused = true;
+    let before = world.paused();
+    set_training(&mut world, 0, None);
+    assert!(!world.interface.chargen.was_paused);
+    assert!(world.interface.gui_was_paused, "only the mode current is touched");
+    assert_eq!(world.paused(), before);
+}
+
 /// The ending in the party picker's mode (0xC) clears the pause the picker's scene kept as it was shown (`GUIPartyPicker`
 /// +0xC0, 0x0069312F); in another mode it stays.
 #[test]
 fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
-    let mut tree = crate::interface::tree::Tree::default();
-    tree.picker_was_paused = true;
-    tree.training_ended(GameMode::Explore);
-    assert!(tree.picker_was_paused);
-    tree.training_ended(GameMode::PartyPicker);
-    assert!(!tree.picker_was_paused);
+    let ended_in = |mode: GameMode| {
+        let mut world = training_world();
+        world.interface.game_mode = mode;
+        set_training(&mut world, 3, None);
+        world.interface.gui_was_paused = true;
+        world.interface.chargen.was_paused = true;
+        world.interface.picker_was_paused = true;
+        let before = world.paused();
+        set_training(&mut world, 0, None);
+        assert_eq!(world.interface.training_mode, 0);
+        assert_eq!(world.paused(), before, "{mode:?}: the pause itself is not touched");
+        world
+    };
+    let world = ended_in(GameMode::PartyPicker);
+    assert!(!world.interface.picker_was_paused);
+    assert!(world.interface.gui_was_paused, "only the mode current is touched");
+    assert!(world.interface.chargen.was_paused);
+    for mode in [GameMode::Gui, GameMode::CharGen, GameMode::Cutscene] {
+        assert!(ended_in(mode).interface.picker_was_paused, "{mode:?}");
+    }
 }
 
 /// Saving is off while a session runs and on again once it ends (`PublishSavingEnabled` at 0x00693151 after each change).
