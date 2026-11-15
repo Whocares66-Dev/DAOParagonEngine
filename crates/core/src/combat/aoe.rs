@@ -613,8 +613,10 @@ impl Functions<'_> {
     /// visual's stop (`RemoveVisualEffect` 0x007A0150, CALL at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
     ///
     /// Left: the exits for a holder not there (0x007A053F) and a null effect (0x007A0548), which neither caller
-    /// (`end_effect`, `run_remove_handlers`: an effect read off a holder found) can take, and the answer 1 (0x007A059F),
-    /// which `RemoveEffect` (0x007A08E0) does not read.
+    /// (`end_effect`, `run_remove_handlers`: an effect read off a holder found) can take. Its answer is 1 on every path (0x007A059F), which `RemoveEffect`
+    /// (0x007A08E0) answers in turn (the JMP at 0x007A096C to its return): what follows from a 1 is its callers', `EndEffect`
+    /// (the CMP at 0x007A0AB9: the holder's slot 0x34 and the effect kept invalid, `end_effect`) and `RemoveEffectKeep` (the
+    /// CMP at 0x007A0C64: the holder's slot 0x34), so nothing is answered here.
     pub(crate) fn remove_area_of_effect(&mut self, e: &mut EffectData) {
         match e.objects.first_mut() {
             Some(o) => {
