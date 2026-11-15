@@ -63,14 +63,14 @@ impl FadeAssets<'_> {
             let Some(faded) = faded else {
                 // `End` (0x00A61493) is run on every mesh, faded before or not: one whose multiplier is not the one it
                 // leaves is given it on a copy of its own, the material being shared.
-                if !self.ends_as_original(materials, mode) {
+                if !self.ends_as_original(materials) {
                     let original = materials.clone();
                     *materials = self.own(&original);
                     self.write(materials, &original, None, mode);
                 }
                 return;
             };
-            if same(materials, &faded.own) && self.ends_as_original(&faded.original, mode) {
+            if same(materials, &faded.own) && self.ends_as_original(&faded.original) {
                 *materials = faded.original.clone();
             } else {
                 self.write(materials, &faded.original, None, mode);
@@ -114,12 +114,9 @@ impl FadeAssets<'_> {
         }
     }
 
-    /// Whether the fade's end leaves the original's materials as they are: a cutoff's always, a model's when the original's
-    /// multiplier is already the one `End` leaves.
-    fn ends_as_original(&self, original: &PathMaterials, mode: FadeMode) -> bool {
-        if mode != FadeMode::Model {
-            return true;
-        }
+    /// Whether a model's fade's end leaves the original's materials as they are: when the original's multiplier is already
+    /// the one `End` leaves. Only a model's fade ends.
+    fn ends_as_original(&self, original: &PathMaterials) -> bool {
         let opacity = match &original.vanilla {
             Vanilla::Static(o) => self.statics.get(o).map(|m| m.params.misc.x),
             Vanilla::Character(o) => self.characters.get(o).map(|m| m.params.misc.x),
@@ -128,25 +125,25 @@ impl FadeAssets<'_> {
         opacity.is_none_or(|x| x == ENDED_MULTIPLIER)
     }
 
-    /// The fade at `alpha` (none: ended) on `materials`, from the original's opacity and state: blended while faded, the
+    /// The fade at `alpha` (none: a model's, ended) on `materials`, from the original's state: blended while faded, the
     /// original's blending at the end; the opacity [`multiplier`]'s.
     fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: Option<f32>, mode: FadeMode) {
         match (&materials.vanilla, &original.vanilla) {
             (Vanilla::Static(h), Vanilla::Static(o)) => {
-                let Some((opacity, state)) = self.statics.get(o).map(|m| (m.params.misc.x, m.state)) else {
+                let Some(state) = self.statics.get(o).map(|m| m.state) else {
                     return;
                 };
                 if let Some(mut m) = self.statics.get_mut(h) {
-                    m.params.misc.x = multiplier(opacity, alpha, mode);
+                    m.params.misc.x = multiplier(alpha);
                     m.state = if alpha.is_some() { state.faded(mode) } else { state };
                 }
             }
             (Vanilla::Character(h), Vanilla::Character(o)) => {
-                let Some((opacity, state)) = self.characters.get(o).map(|m| (m.params.misc.x, m.state)) else {
+                let Some(state) = self.characters.get(o).map(|m| m.state) else {
                     return;
                 };
                 if let Some(mut m) = self.characters.get_mut(h) {
-                    m.params.misc.x = multiplier(opacity, alpha, mode);
+                    m.params.misc.x = multiplier(alpha);
                     m.state = if alpha.is_some() { state.faded(mode) } else { state };
                 }
             }
@@ -155,15 +152,11 @@ impl FadeAssets<'_> {
     }
 }
 
-/// The mml_fOpacityMultiplier of a mesh whose original has `opacity`, faded to `alpha` (none: ended) by `mode`: the alpha
-/// itself (`SetOpacity` 0x004F43C0, the model's and the cutoff's alike), [`ENDED_MULTIPLIER`] at a model's end
-/// (`ApplyModelOpacity` 0x00A61280); a fade that ended otherwise leaves the original's.
-fn multiplier(opacity: f32, alpha: Option<f32>, mode: FadeMode) -> f32 {
-    match (alpha, mode) {
-        (Some(alpha), _) => alpha,
-        (None, FadeMode::Model) => ENDED_MULTIPLIER,
-        (None, _) => opacity,
-    }
+/// The mml_fOpacityMultiplier of a mesh faded to `alpha` (none: a model's fade, ended): the alpha itself (`SetOpacity`
+/// 0x004F43C0, the model's and the cutoff's alike), [`ENDED_MULTIPLIER`] at a model's end (`ApplyModelOpacity`
+/// 0x00A61280), the only fade that ends.
+fn multiplier(alpha: Option<f32>) -> f32 {
+    alpha.unwrap_or(ENDED_MULTIPLIER)
 }
 
 /// Whether two meshes' materials are the same handles.
