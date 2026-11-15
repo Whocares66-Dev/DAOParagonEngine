@@ -5845,8 +5845,8 @@ mod get_m2da_rows_tests {
     }
 
     /// GETM2DAROWS 0x006549D0 pops the table (0x00654A21), then for more than 1 argument the file name (0x00654A53,
-    /// `CMP argc,1 / JLE` at 0x00654A41); a call of 1 has the empty name. A failed pop is the command's error, nothing
-    /// pushed (0x00654A37).
+    /// `CMP argc,1 / JLE` at 0x00654A41); a call of 1 has the empty name. A failed pop of the name is the command's
+    /// error (`JZ` at 0x00654A5A), no table asked and nothing pushed.
     #[test]
     fn get_m2da_rows_0x006549d0_pops_the_file_name_only_for_more_than_one() {
         let host = Rows::default();
@@ -5857,14 +5857,25 @@ mod get_m2da_rows_tests {
         assert!(answer);
         assert_eq!(two, [Value::Int(9), Value::Int(3)]);
         assert_eq!(*host.asked.borrow(), [(5, String::new()), (5, "file".to_owned())]);
-        for bad in [[text("5"), text("named")], [Value::Int(-1), Value::Int(2)]] {
-            let (answer, stack) = get_m2da_rows(Some(&host), &bad);
-            assert!(!answer, "{bad:?}");
-            assert!(
-                !stack.contains(&Value::Int(8)) && !stack.contains(&Value::Int(3)),
-                "{stack:?}"
-            );
-        }
+        let host = Rows::default();
+        let (answer, stack) = get_m2da_rows(Some(&host), &[Value::Int(-1), Value::Int(2)]);
+        assert!(!answer);
+        assert!(host.asked.borrow().is_empty());
+        assert!(!stack.contains(&Value::Int(8)), "{stack:?}");
+    }
+
+    /// The table is popped first, an int (StackPopInteger at 0x00654A21): anything else there is the command's error
+    /// (0x00654A37), no table asked and no count pushed.
+    #[test]
+    fn get_m2da_rows_0x006549d0_fails_without_an_int_table() {
+        let host = Rows::default();
+        let (answer, stack) = get_m2da_rows(Some(&host), &[text("5"), text("named")]);
+        assert!(!answer);
+        assert!(host.asked.borrow().is_empty());
+        assert!(
+            !stack.contains(&Value::Int(8)) && !stack.contains(&Value::Int(3)),
+            "{stack:?}"
+        );
     }
 
     /// 0x00654A5C-0x00654A82: table -1 is found by the file name (FindTableByName 0x004E0590), any other number by its
