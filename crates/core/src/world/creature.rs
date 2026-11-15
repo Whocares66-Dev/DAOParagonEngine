@@ -1738,6 +1738,34 @@ mod tests {
         }
     }
 
+    /// `CCCreature::SetRacialType` (0x006A7D50) passes the race through unchecked (`PUSH EBX` at 0x006A7D6A and 0x006A7D83):
+    /// a number no race table has, a negative one included, is what `GetRacialType` (0x006A7D90) reads back.
+    #[test]
+    fn set_racial_type_stores_any_int_as_given() {
+        let mut w = World::default();
+        let with = creature_with_stats(&mut w);
+        let without = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
+        for c in [with, without] {
+            for race in [250, -7, 2] {
+                call(&mut w, c, SET_CREATURE_RACIAL_TYPE, &[O(c), I(race)]);
+                assert_eq!(call(&mut w, c, GET_CREATURE_RACIAL_TYPE, &[O(c)]), [I(race)]);
+            }
+        }
+    }
+
+    /// `CCCreature::SetRacialType` (0x006A7D50) writes only its own creature's stats (+0x7C4) and appearance (+0x7B0): another
+    /// creature's race is as it was.
+    #[test]
+    fn set_racial_type_leaves_other_creatures_race() {
+        let mut w = World::default();
+        let a = creature_with_stats(&mut w);
+        let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+        call(&mut w, b, SET_CREATURE_RACIAL_TYPE, &[O(b), I(1)]);
+        call(&mut w, a, SET_CREATURE_RACIAL_TYPE, &[O(a), I(4)]);
+        assert_eq!(call(&mut w, a, GET_CREATURE_RACIAL_TYPE, &[O(b)]), [I(1)]);
+        assert_eq!(call(&mut w, a, GET_CREATURE_RACIAL_TYPE, &[O(a)]), [I(4)]);
+    }
+
     #[test]
     fn a_modal_ability_switched_on_and_off() {
         // Engine_SetModalAbilityGUI(creature, ability, on), as the upkeep effect's apply and
