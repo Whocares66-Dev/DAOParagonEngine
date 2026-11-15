@@ -2747,6 +2747,39 @@ mod items_tests {
         assert_eq!(ability(&r, sword), 3);
     }
 
+    /// 0x0065E386: an object that is no item (GetItemById 0x005D5870 null: a creature, OBJECT_INVALID) skips the setter;
+    /// the handler pushes nothing either way (0x0065E394), so only the unpopped nPower is left, and no item changes.
+    #[test]
+    fn set_item_ability_id_0x0065e330_does_nothing_for_an_object_that_is_no_item() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        let before = ability(&r, sword);
+        events(&mut r.w);
+        assert_eq!(r.call(c, SET_ITEM_ABILITY_ID, &[O(c), I(3), I(8)]), [I(8)]);
+        assert_eq!(r.call(c, SET_ITEM_ABILITY_ID, &[O(OBJECT_INVALID), I(3), I(8)]), [I(8)]);
+        assert!(r.w.get(c).unwrap().item.is_none());
+        assert_eq!(ability(&r, sword), before);
+        assert!(events(&mut r.w).is_empty());
+    }
+
+    /// 0x00752DB7: the last call, the item's vtable +0x64, is `Stub::NoOp` 0x005BDCF0 for an item: a worn item's new ability
+    /// is not granted to its wearer, which gains no effect and hears no event; the item keeps its slot.
+    #[test]
+    fn set_item_ability_id_0x00752d80_grants_a_worn_items_ability_to_no_one() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let worn = r.item(SWORD);
+        assert!(r.equip(c, worn, 0));
+        let effects = r.w.get(c).unwrap().effects.len();
+        events(&mut r.w);
+        r.call(c, SET_ITEM_ABILITY_ID, &[O(worn), I(4), I(0)]);
+        assert_eq!(ability(&r, worn), 4);
+        assert_eq!(r.w.get(c).unwrap().effects.len(), effects);
+        assert!(events(&mut r.w).is_empty());
+        assert_eq!(r.slot(c, 0), Some(worn));
+    }
+
     fn damaged(r: &Rig, item: u32) -> bool {
         r.w.get(item).unwrap().item.as_ref().unwrap().damaged
     }
