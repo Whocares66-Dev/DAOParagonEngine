@@ -5283,6 +5283,51 @@ mod tests {
         );
     }
 
+    /// `CCTriggerAudioMusicVolume::OnEnter` (0x00799380): a creature not controlled returns at once (JZ at 0x00799388):
+    /// no order, and the inside byte as it was, set or clear.
+    #[test]
+    fn on_enter_0x00799380_ignores_a_creature_not_controlled() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        assert_eq!(t.enter(false), None);
+        assert!(!t.inside);
+        t.enter(true);
+        assert_eq!(t.enter(false), None);
+        assert!(t.inside);
+    }
+
+    /// 0x00799380: the controlled creature's enter orders the enter state (+0x510) after the enter delay (+0x518), not the
+    /// exit's.
+    #[test]
+    fn on_enter_0x00799380_orders_the_enter_state_after_the_enter_delay() {
+        let mut t = MusicVolumeTrigger::from_file(7, 2, 1500, 250);
+        assert_eq!(t.enter(true), Some(MusicStateOrder { state: 7, delay_s: 1.5 }));
+        // Entering again while inside orders the same again.
+        assert_eq!(t.enter(true).map(|o| (o.state, o.delay_s)), Some((7, 1.5)));
+    }
+
+    /// 0x00799380 sets +0x520 (0x007993B4): once inside, a SetMusicVolumeStateByTag (0x00799350) runs the enter at once
+    /// with the new state.
+    #[test]
+    fn on_enter_0x00799380_sets_the_inside_byte() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        assert_eq!(t.set_state(4), None);
+        t.enter(true);
+        assert!(t.inside);
+        assert_eq!(t.set_state(6), Some(MusicStateOrder { state: 6, delay_s: 0.5 }));
+    }
+
+    /// 0x00799380 through SetMusicIntensity (0x005B6E80, `SetIntensity` 0x005B6CD0's two stores): the enter's order replaces
+    /// the one waiting, state and delay both, so after a leave and an enter only the enter's waits.
+    #[test]
+    fn on_enter_0x00799380_replaces_the_order_waiting() {
+        let mut t = MusicVolumeTrigger::from_file(3, 1, 500, 250);
+        let mut pending = None;
+        t.enter(true);
+        set_music_intensity(&mut pending, t.leave(true, GameMode::Explore).unwrap());
+        set_music_intensity(&mut pending, t.enter(true).unwrap());
+        assert_eq!(pending, Some(MusicStateOrder { state: 3, delay_s: 0.5 }));
+    }
+
     // The listener's reverb is a stack by entry: the most recently entered region still occupied wins; the area's
     // preset returns when none is left; a destroyed region sets nothing.
     #[test]
