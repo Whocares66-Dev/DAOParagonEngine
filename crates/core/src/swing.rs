@@ -1355,9 +1355,14 @@ mod tests {
     fn aim_wait_0x007a2410_goes_on_at_exactly_the_cone() {
         let (w, shooter, target) = aim_pair(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0));
         let angle = |o: Vec3| o.angle_between_unit_degrees(Vec3::Y.normalized());
-        let start = 67.0_f32.to_bits();
-        let facings: Vec<Vec3> = (0..400_000u32)
-            .map(|i| Vec3::from_angle(f32::from_bits(start + i)))
+        // Facings on the ground whose y, the dot with the way +y, steps down from cos 67 degrees a float at a time: each
+        // step turns the angle by less than a float's step at 67.5, so one lands on it exactly.
+        let start = 67.0_f32.to_radians().cos().to_bits();
+        let facings: Vec<Vec3> = (0..600_000u32)
+            .map(|i| {
+                let y = f32::from_bits(start - i);
+                Vec3::new((1.0 - y * y).sqrt(), y, 0.0)
+            })
             .collect();
         let at = *facings
             .iter()

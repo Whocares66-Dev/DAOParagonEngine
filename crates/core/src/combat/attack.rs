@@ -5369,7 +5369,7 @@ mod tests {
     }
 
     /// 0x007A65F0 `CMP [ESI + 0x3d4], 0x1; SETZ`: only a command result of exactly 1, as the script set it, lets the shot go
-    /// on; 0 or 2 answers -1 (0x007A6645). The hands' results are not read: none is set here.
+    /// on; 0 or 2 answers -1 (0x007A6645). No hand's result is set here, so the shot that goes on has both hands at 0.
     #[test]
     fn shot_pending_0x007a6490_goes_on_only_for_a_command_result_of_one() {
         for (result, want) in [(1, true), (0, false), (2, false)] {
