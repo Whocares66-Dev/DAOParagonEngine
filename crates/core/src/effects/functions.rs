@@ -63,10 +63,11 @@ fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
 
 impl Functions<'_> {
     /// OBJECT_SELF as an engine constructor's creator (EffectDamage, whose caller test is at 0x00662999; EffectImpact
-    /// 0x00662A00, at 0x00662B4E; EffectModifyProperty 0x00662BB0, at 0x00662D4C; EffectAreaOfEffect):
+    /// 0x00662A00, at 0x00662B4E; EffectModifyProperty 0x00662BB0, at 0x00662D4C):
     /// `SetCreatorFromObjectId` (0x0079F410) when the caller is an object, which puts an area of
     /// effect's own creator in its place ([`creator_of`]); else the constructor's default, which the scripts see as
-    /// OBJECT_INVALID (effect_access.md).
+    /// OBJECT_INVALID (effect_access.md). EffectAreaOfEffect (0x00662610) does not take it: it stores the caller's id
+    /// as it is (`CGameEffect::SetCreator` 0x00A65250 at 0x006627C1).
     fn self_creator(&self, m: &Machine) -> u32 {
         if self.world.get(m.caller).is_some() {
             creator_of(self.world, m.caller)
@@ -671,6 +672,10 @@ impl Functions<'_> {
                 // 0x00B00A38 ".ncs" first, its length taken for the cut, and 0x00ADEF14, "", second), its visual
                 // effect in engine int 2 (EFFECT_INTEGER_VFX, the +0x54 arrays) where one is given. Its apply makes the
                 // area (aoe.rs).
+                // Not ported: the VM's error codes for a failed pop or push (0x0066268C, 0x006626BA, 0x0066280F), which
+                // are `?` here, `Machine::push` never failing; `operator new` answering null (0x006626FA), which Rust's
+                // allocation never does; the local effect's deleting destructor once the VM holds its copy (0x00662822)
+                // and the wide strings' (0x004C0DB0), which ownership does.
                 let id = m.pop_int()?;
                 let script = m.stack_pop_resource()?; // StackPopResource, 0x0066269D
                 let vfx = m.pop_int()?;
