@@ -1586,7 +1586,9 @@ mod atmosphere_tests {
 mod tests {
     use crate::Value;
     use crate::Value::Int as I;
+    use crate::interface::GUI_HIGHLIGHTS;
     use crate::script_commands::{LINK_AREA_MINI_MAPS, SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
+    use crate::vm::commands::{BEGIN_TRAINING_STEP, HIGHLIGHT_GUI_ELEMENT};
 
     fn link(w: &mut crate::World, a: &str, b: &str) -> Vec<Value> {
         let args = [Value::String(a.into()), Value::String(b.into())];
@@ -1675,6 +1677,66 @@ mod tests {
         let element = i32::try_from(LAST_SLOT).expect("a small index");
         crate::test_support::call(&mut w, hero, 848, &[I(element), I(4)]);
         assert_eq!(w.interface.gui_highlights[LAST_SLOT], Some(4));
+    }
+
+    /// `SetGuiHighlight` (0x0060EA60): an index below the array's count (`JNC` at 0x0060EA87) has its `Highlight` set to the
+    /// flag, which `HighlightGuiElement` passes as true (`PUSH 0x1` at 0x00663D8B), and its `HighlightArg` to the argument.
+    #[test]
+    fn set_gui_highlight_0x0060ea60_turns_an_in_range_slot_on_with_its_argument() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(6), I(9)]);
+        assert_eq!(w.interface.gui_highlights[6], Some(9));
+    }
+
+    /// `SetGuiHighlight` (0x0060EA60): the argument's write (0x0060EACF) replaces the slot's earlier one.
+    #[test]
+    fn set_gui_highlight_0x0060ea60_replaces_a_slots_argument() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(4), I(2)]);
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(4), I(8)]);
+        assert_eq!(w.interface.gui_highlights[4], Some(8));
+    }
+
+    /// `SetGuiHighlight` (0x0060EA60): an index at the count or past it, compared unsigned (`JNC` at 0x0060EA87), writes
+    /// nothing, a negative one included.
+    #[test]
+    fn set_gui_highlight_0x0060ea60_writes_nothing_past_the_count_or_for_a_negative_index() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let count = i32::try_from(GUI_HIGHLIGHTS).expect("a small count");
+        for index in [count, count + 1, -1, i32::MIN] {
+            crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(index), I(3)]);
+        }
+        assert!(w.interface.gui_highlights.iter().all(Option::is_none));
+    }
+
+    /// `SetGuiHighlight` (0x0060EA60): only the indexed slot is written; the others keep their flag and argument.
+    #[test]
+    fn set_gui_highlight_0x0060ea60_leaves_the_other_slots() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(1), I(5)]);
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(2), I(7)]);
+        let mut expected = [None; GUI_HIGHLIGHTS];
+        expected[1] = Some(5);
+        expected[2] = Some(7);
+        assert_eq!(w.interface.gui_highlights, expected);
+    }
+
+    /// `SetAllGuiHighlights` (0x0060EAE0) calls `SetGuiHighlight` (0x0060EA60) for every slot with the flag off and argument 0:
+    /// `BeginTrainingStep` (0x00663760) leaves each slot off, and a slot highlighted after takes its new argument.
+    #[test]
+    fn set_gui_highlight_0x0060ea60_off_for_every_slot_under_begin_training_step() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(0), I(5)]);
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(1)]);
+        crate::test_support::call(&mut w, hero, BEGIN_TRAINING_STEP, &[I(1), I(2), I(0)]);
+        assert_eq!(w.interface.gui_highlights, [None; GUI_HIGHLIGHTS]);
+        crate::test_support::call(&mut w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(9), I(3)]);
+        assert_eq!(w.interface.gui_highlights[9], Some(3));
     }
 
     /// `SetCheatUsedFlag` (0x00665890 over 0x00643570) takes no argument: a cell already on the stack stays there, nothing
