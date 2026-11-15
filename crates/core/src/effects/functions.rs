@@ -1286,8 +1286,8 @@ mod tests {
         fn set_effect_value_0x00651430_inside_replaces_one_entry_and_keeps_the_length() {
             let (mut w, _) = world();
             let e = effect(&mut w);
-            let out = read(&w, &set(&mut w, SET_EFFECT_OBJECT, e, 1, O(3)));
-            assert_eq!(out.objects, [7, 3]);
+            let out = set(&mut w, SET_EFFECT_OBJECT, e, 1, O(3));
+            assert_eq!(read(&w, &out).objects, [7, 3]);
         }
 
         /// An index of -1: the resize to 0 empties the array; the value goes to the shared default slot (0x00A5B86F).
@@ -1295,26 +1295,14 @@ mod tests {
         fn set_effect_value_0x00651430_minus_one_empties_the_array() {
             let (mut w, _) = world();
             let e = effect(&mut w);
-            assert!(
-                read(&w, &set(&mut w, SET_EFFECT_INTEGER, e.clone(), -1, I(9)))
-                    .ints
-                    .is_empty()
-            );
-            assert!(
-                read(&w, &set(&mut w, SET_EFFECT_FLOAT, e.clone(), -1, F(9.0)))
-                    .floats
-                    .is_empty()
-            );
-            assert!(
-                read(&w, &set(&mut w, SET_EFFECT_OBJECT, e.clone(), -1, O(9)))
-                    .objects
-                    .is_empty()
-            );
-            assert!(
-                read(&w, &set(&mut w, SET_EFFECT_STRING, e, -1, s("x")))
-                    .strings
-                    .is_empty()
-            );
+            let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), -1, I(9));
+            assert!(read(&w, &out).ints.is_empty());
+            let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), -1, F(9.0));
+            assert!(read(&w, &out).floats.is_empty());
+            let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), -1, O(9));
+            assert!(read(&w, &out).objects.is_empty());
+            let out = set(&mut w, SET_EFFECT_STRING, e, -1, s("x"));
+            assert!(read(&w, &out).strings.is_empty());
         }
 
         /// The null effect: the value popped, nothing written (the JZ to 0x006515BD), the null pushed back (0x006515CA).
@@ -1333,22 +1321,26 @@ mod tests {
             let (mut w, _) = world();
             let e = effect(&mut w);
             let before = read(&w, &e);
-            let out = read(&w, &set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(0)));
+            let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(0));
+            let out = read(&w, &out);
             assert_eq!(
                 (&out.floats, &out.objects, &out.strings),
                 (&before.floats, &before.objects, &before.strings)
             );
-            let out = read(&w, &set(&mut w, SET_EFFECT_FLOAT, e.clone(), 0, F(0.0)));
+            let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 0, F(0.0));
+            let out = read(&w, &out);
             assert_eq!(
                 (&out.ints, &out.objects, &out.strings),
                 (&before.ints, &before.objects, &before.strings)
             );
-            let out = read(&w, &set(&mut w, SET_EFFECT_OBJECT, e.clone(), 0, O(0)));
+            let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 0, O(0));
+            let out = read(&w, &out);
             assert_eq!(
                 (&out.ints, &out.floats, &out.strings),
                 (&before.ints, &before.floats, &before.strings)
             );
-            let out = read(&w, &set(&mut w, SET_EFFECT_STRING, e, 0, s("")));
+            let out = set(&mut w, SET_EFFECT_STRING, e, 0, s(""));
+            let out = read(&w, &out);
             assert_eq!(
                 (&out.ints, &out.floats, &out.objects),
                 (&before.ints, &before.floats, &before.objects)
