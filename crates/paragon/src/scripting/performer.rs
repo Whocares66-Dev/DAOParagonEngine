@@ -1070,6 +1070,20 @@ pub(super) fn idle_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter
     }
 }
 
+/// The pause a jump to a location plays (`CSSubActionHandler::JumpToLocation` 0x007A4100's `Play(1, 1.0, -2.0, 1)` at
+/// 0x007A41F5: `paragon_core::World::pause_plays`), asked of [`play_rows`] at the fifth of the clip as [`PlayRow`].
+pub(super) fn pause_plays(mut world: ResMut<ScriptWorld>, mut rows: MessageWriter<PlayRow>) {
+    if world.0.pause_plays.is_empty() {
+        return;
+    }
+    for object in std::mem::take(&mut world.0.pause_plays) {
+        rows.write(PlayRow {
+            object,
+            row: paragon_core::performing::PAUSE_ROW,
+        });
+    }
+}
+
 /// A creature made a statue (`CCCreature::SetIsStatue` 0x0069F4A0): its clips stand paused at speed 0 until it is made a
 /// creature again.
 #[derive(Component, Clone, Copy, Debug)]

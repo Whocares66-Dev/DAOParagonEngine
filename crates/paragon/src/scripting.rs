@@ -40,8 +40,8 @@ use performer::effects::effect_poses;
 use performer::{
     PlayRow, additive_animations, animation_requests, appear_clips, apply_mode_trees, bound_to_cut, deathblow,
     effect_animation_replays, evade, fetch_clips, freeze_statues, hang_weapons, idle_plays, idle_twitch, lod_bands,
-    mark_named_nodes, move_weapons, place_early, places_to_world, play_rows, scene_fades, start_rows, statues,
-    trace_clips,
+    mark_named_nodes, move_weapons, pause_plays, place_early, places_to_world, play_rows, scene_fades, start_rows,
+    statues, trace_clips,
 };
 use std::sync::Arc;
 
@@ -585,6 +585,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(Update, mark_named_nodes.before(places_to_world))
             .add_systems(Update, start_rows.before(play_rows).after(appear_clips))
             .add_systems(Update, idle_plays.before(play_rows))
+            .add_systems(Update, pause_plays.before(play_rows))
             .add_systems(Update, (statues.before(play_rows), freeze_statues.after(play_rows)))
             .add_systems(
                 Update,

@@ -2223,6 +2223,10 @@ mod tests {
         asked_radius: std::cell::Cell<Option<f32>>,
         /// Whether it has the combat movement tree's strafe leaves.
         strafes: bool,
+        /// The safe spot it finds for a jump: none by default.
+        landing: Option<Vec3>,
+        /// What the last jump's safe spot was asked: the centre, the reach, whether reachable, and the creatures' discs.
+        jump_asked: std::cell::RefCell<Option<(Vec3, f32, bool, Vec<u32>)>>,
     }
 
     impl CommandHost<()> for Bare {
@@ -2257,8 +2261,17 @@ mod tests {
             self.asked_radius.set(Some(radius));
             self.spot
         }
-        fn jump_spot(&self, _: &WalkGrid, _: Vec3, _: f32, _: bool, _: &crate::SafeProbe) -> Option<Vec3> {
-            None
+        fn jump_spot(
+            &self,
+            _: &WalkGrid,
+            at: Vec3,
+            reach: f32,
+            reachable: bool,
+            probe: &crate::SafeProbe,
+        ) -> Option<Vec3> {
+            let discs = probe.discs.iter().map(|d| d.id).collect();
+            *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
+            self.landing
         }
         fn sees(&self, _: Option<crate::SightRay>, _: u32) -> bool {
             true
@@ -3886,6 +3899,225 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!((o.area, o.position), (elsewhere, at));
         assert_eq!(o.orientation, before, "no orientation is set");
+    }
+
+    // `CSSubActionHandler::JumpToLocation` (0x007A4100), sub-action 33 of `CommandJumpToLocation`, run in the start's own step.
+
+    /// `c` bound to a new creature, each one's record at a running rate: the partner.
+    fn paired(w: &mut World, c: u32) -> u32 {
+        let area = w.get(c).unwrap().area;
+        let partner = creature(w, area, 0, Vec3::new(9.0, 9.0, 0.0));
+        w.sync_align_mut(c).partner = Some(partner);
+        let r = w.sync_align_mut(c).record_mut();
+        (r.creature, r.rate) = (Some(partner), 3.0);
+        let r = w.sync_align_mut(partner).record_mut();
+        (r.creature, r.rate) = (Some(c), 3.0);
+        assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
+        partner
+    }
+
+    /// 0x007A41A0-0x007A41A5: a dead creature (slot 0x1D0 answering 1) is refused (-1) before anything is played or moved.
+    #[test]
+    fn jump_to_location_0x007a4100_a_dead_creature_is_not_moved() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        set_health(&mut w, c, 0.0);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+        assert!(w.pause_plays.is_empty(), "no pause played");
+    }
+
+    /// 0x007A41AB-0x007A41AD: a location whose area is none (`GetAreaById` null) answers -1 before the pause's play: the jump
+    /// fails, the creature where it stood, nothing played.
+    #[test]
+    fn jump_to_location_0x007a4100_a_location_in_no_area_fails_unplayed() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, Some(crate::OBJECT_INVALID));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+        assert!(w.pause_plays.is_empty(), "no pause played");
+    }
+
+    /// 0x007A41B3-0x007A41D2: a hero (+0x7D4 1) in no area (slot 0xA0 answering 0) answers 0: the jump is left under way, not
+    /// ended, and nothing is played or moved.
+    #[test]
+    fn jump_to_location_0x007a4100_a_hero_in_no_area_is_left_under_way() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let o = w.get_mut(c).unwrap();
+        o.state.insert(crate::world::CHAR_TYPE, 1);
+        o.area = 9999;
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(jump_status(&mut w, c).is_empty(), "not ended");
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current.as_ref().map(|q| q.kind), Some(JUMP_TO_LOCATION));
+        assert_eq!(o.position, Vec3::ZERO);
+        assert!(w.pause_plays.is_empty(), "no pause played");
+    }
+
+    /// 0x007A41D5-0x007A41F5: past its refusals the jump plays the pause (slot 0xB0, `Play(1, 1.0, -2.0, 1)`) before the safe
+    /// spot is asked: on a landing, and on a jump that finds no safe spot and fails.
+    #[test]
+    fn jump_to_location_0x007a4100_plays_the_pause_before_the_safe_spot() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(w.pause_plays, [c]);
+
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
+        assert_eq!(w.pause_plays, [c], "played though no spot is found");
+    }
+
+    /// 0x007A41F3 `PUSH 0x1`, the play's fourth argument: `CCCreature::Play` lets go of the pair (`SetRate(0)` and
+    /// `StopPartnerRate`, 0x006AA83B), so a jump that then finds no safe spot has still let go of it.
+    #[test]
+    fn jump_to_location_0x007a4100_the_pause_lets_go_of_the_pair_even_on_a_failure() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let partner = paired(&mut w, c);
+        step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
+        assert!(!w.sync_rate_runs(c), "its own rate");
+        assert!(!w.sync_rate_runs(partner), "its partner's rate");
+    }
+
+    /// 0x007A420F-0x007A426A: a party member (its party byte set) that is not the controlled creature, sent onto the
+    /// controlled creature's spot (squared distance in x and y under 0.01), is aimed at its formation place instead.
+    #[test]
+    fn jump_to_location_0x007a4100_a_party_member_onto_the_controlled_spot_takes_its_formation_place() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
+        let on = Vec3::new(5.0, 5.0, 0.0);
+        let h = w.get_mut(hero).unwrap();
+        (h.area, h.position) = (area, on);
+        let f = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, f, 10.0);
+        crate::party::restore_follower_state(&mut w, f, crate::party::ACTIVE);
+        w.get_mut(hero).unwrap().creature.perceived.push(f);
+        w.get_mut(f).unwrap().creature.timers.party_byte = true;
+        assert_eq!(crate::party::controlled(&w), hero);
+        w.add_command(
+            f,
+            CommandData {
+                kind: JUMP_TO_LOCATION,
+                location: Some(crate::Location {
+                    area,
+                    position: on,
+                    facing: 0.0,
+                    orientation: Some(Vec3::Y),
+                }),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        let slot = crate::place_in_party_formation(&Functions::new(&mut w), f, hero).expect("a slot");
+        assert_ne!(slot, on);
+        step(&mut w, &mut Bare::default(), f, 0.0);
+        assert_eq!(jump_status(&mut w, f), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(w.get(f).unwrap().position, slot);
+    }
+
+    /// 0x007A426F-0x007A429C: GetSafeLocation is asked about the location within 20 m (the float at 0xAE72FC), reachable as
+    /// the command's flag 0 says (kept at 0x007A4178, pushed at 0x007A4272), the other creatures' discs tested (creatureCheck
+    /// 1, `PUSH 0x1` at 0x007A427B).
+    #[test]
+    fn jump_to_location_0x007a4100_asks_the_safe_spot_within_20_m_as_flag_0_says() {
+        let there = Vec3::new(3.0, 0.0, 0.0);
+        for reachable in [true, false] {
+            let (mut w, c) = jumping_to_location(there, Vec3::X, None);
+            w.get_mut(c).unwrap().commands[0].flags = vec![reachable];
+            let area = w.get(c).unwrap().area;
+            let other = creature(&mut w, area, 0, Vec3::new(-3.0, -3.0, 0.0));
+            set_health(&mut w, other, 10.0);
+            let o = w.get_mut(other).unwrap();
+            (o.active, o.shown_in_room) = (true, true);
+            let mut host = Bare::default();
+            step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+            let (at, reach, asked_reachable, discs) = host.jump_asked.take().expect("the safe spot asked");
+            assert_eq!((at, reach, asked_reachable), (there, JUMP_TO_LOCATION_REACH, reachable));
+            assert!(discs.contains(&other), "the other creatures' discs");
+        }
+    }
+
+    /// 0x007A42A4 `JNZ 0x007a436c`: no safe spot: the movement path is cleared (`MovementPath::Clear` at 0x007A4375) and the
+    /// jump answers -1, the creature where it stood.
+    #[test]
+    fn jump_to_location_0x007a4100_no_safe_spot_clears_the_path_and_fails() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let mut host = Bare::default();
+        host.controller.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+        assert!(host.controller.path.is_empty(), "the path is cleared");
+    }
+
+    /// 0x007A42AA-0x007A42D5: on a safe spot the creature lets go of its pair (`SetRate(0)` 0x007A42C0, `StopPartnerRate`
+    /// 0x007A42C7) and its movement path is cleared (`MovementPath::Clear` at 0x007A42D5).
+    #[test]
+    fn jump_to_location_0x007a4100_a_landing_lets_go_of_the_pair_and_clears_the_path() {
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let partner = paired(&mut w, c);
+        let mut host = Bare {
+            landing: Some(Vec3::new(3.5, 0.5, 0.0)),
+            ..Bare::default()
+        };
+        host.controller.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        assert!(host.controller.path.is_empty(), "the path is cleared");
+        assert!(!w.sync_rate_runs(c), "its own rate");
+        assert!(!w.sync_rate_runs(partner), "its partner's rate");
+    }
+
+    /// 0x007A42F1-0x007A4306: a location in the creature's own area: the creature is set on the safe spot GetSafeLocation
+    /// wrote, not the location asked, and the jump answers 1.
+    #[test]
+    fn jump_to_location_0x007a4100_lands_on_the_safe_spot_in_its_own_area() {
+        let spot = Vec3::new(3.5, 0.5, 0.0);
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
+        let mut host = Bare {
+            landing: Some(spot),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(w.get(c).unwrap().position, spot);
+    }
+
+    /// 0x007A4352-0x007A4359: the orientation vector is the location's vector 1 stored as it is (`SetOrientation`), not made
+    /// unit, in the creature's own area and on a jump into another area alike.
+    #[test]
+    fn jump_to_location_0x007a4100_stores_the_locations_orientation_vector_raw() {
+        let way = Vec3::new(0.0, 2.0, 0.0);
+        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), way, None);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert_eq!(w.get(c).unwrap().orientation, way);
+
+        let (mut w, _) = world();
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        let own = w.get(w.hero()).unwrap().area;
+        let c = creature(&mut w, own, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        let at = Vec3::new(3.0, -2.0, 0.0);
+        w.add_command(
+            c,
+            CommandData {
+                kind: JUMP_TO_LOCATION,
+                location: Some(crate::Location {
+                    area: elsewhere,
+                    position: at,
+                    facing: 0.0,
+                    orientation: Some(way),
+                }),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        let o = w.get(c).unwrap();
+        assert_eq!((o.area, o.position), (elsewhere, at));
+        assert_eq!(o.orientation, way);
     }
 }
 

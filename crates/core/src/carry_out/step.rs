@@ -1727,6 +1727,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         if !in_area && world.is_hero(object) {
             return;
         }
+        // Past its refusals the jump plays the pause (slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` at 0x007A41F5), before the
+        // safe spot is asked, so a jump that finds none stands in it too; the host plays it (`World::pause_plays`). Its fourth
+        // argument lets the creature go of its pair (`after_play`, 0x006AA83B).
+        cx.f.world.pause_plays.push(object);
+        crate::animation::sync_align::after_play(cx.f.world, object, crate::performing::PAUSE_ROW, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;
