@@ -207,12 +207,15 @@ pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -
     // The money is the message's creature's, not the item's owner's (`SellItem` reads the creature's purse, 0x007EC2C0).
     let holder = seller;
     let have = stack(f.world, item);
-    let n = n.clamp(1, have);
+    // `WillBuy` and `GetSellPrice` are given the count as it came (0x007EC326, 0x007EC349), not cut to the stack: a count
+    // under 1 is priced as one, and one over the stack is paid for in full.
     let price = pays(f.world, store, item, n);
     if !will_buy(f.world, store, item, price) {
         return Err(Refused::WillNotBuy);
     }
-    let sold = if n >= have {
+    // The removal (`ForScript_RemoveItem(item, n)`, 0x007EC37E, into `ItemLocation::Remove` 0x007619E0) splits off a part
+    // only for 0 < n < the stack; any other count takes the whole item.
+    let sold = if n < 1 || n >= have {
         item
     } else {
         f.split_off(item, n).ok_or(Refused::NotHeld)?
@@ -1115,6 +1118,129 @@ mod tests {
         assert_eq!(s.held(hero), [("sword".to_owned(), 1)]);
         assert!(s.held(store).is_empty());
         assert_eq!(trade_of(&s.world, sword), 0);
+    }
+
+    /// A store paying an item's value (mark-down 100), with the money given, and `n` arrows (worth 11 each) the hero holds.
+    fn arrows_for_sale(gold: i32, n: i32) -> (Scene, u32) {
+        let mut s = scene(stock_of(&[], |d| {
+            d.markdown = 100;
+            d.gold = gold;
+        }));
+        let hero = s.hero;
+        let arrows = s.with(|f| f.create_items("arrows", hero, n, "", true));
+        (s, arrows)
+    }
+
+    fn owner_of(s: &Scene, item: u32) -> u32 {
+        s.world.get(item).unwrap().item.as_ref().unwrap().owner
+    }
+
+    /// `Store::SellItem` (0x007EC319): no item, no sale, and nothing changes.
+    #[test]
+    fn sell_item_of_no_item_is_refused_and_changes_nothing() {
+        let (mut s, _) = arrows_for_sale(500, 3);
+        let (store, hero) = (s.store, s.hero);
+        assert!(s.with(|f| sell(f, store, hero, 987_654, 1)).is_err());
+        assert_eq!((s.purse(), s.gold()), (1000, 500));
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 3)]);
+    }
+
+    /// 0x007EC349: the price is for the count as it came, not cut to the stack: 5 of a stack of 3 are paid as 5, and the
+    /// limit is checked at that total.
+    #[test]
+    fn sell_item_pays_a_count_over_the_stack_in_full() {
+        let (mut s, arrows) = arrows_for_sale(-1, 3);
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 5)), Ok(55));
+        assert_eq!(s.purse(), 1055);
+        assert!(s.held(hero).is_empty());
+        assert_eq!(s.held(store), [("arrows".to_owned(), 3)]);
+        // A limit of 40 covers the 3 held (33) but not the 5 asked (55).
+        let (mut s, arrows) = arrows_for_sale(-1, 3);
+        let (store, hero) = (s.store, s.hero);
+        s.world.get_mut(store).unwrap().store.as_mut().unwrap().max_buy_price = 40;
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 5)), Err(Refused::WillNotBuy));
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 3)]);
+    }
+
+    /// GetSellPrice prices a count under 1 as one; `ItemLocation::Remove` (0x00761AA3) takes the whole item for it.
+    #[test]
+    fn sell_item_of_a_count_under_one_sells_the_whole_stack_at_one_price() {
+        for n in [0, -1] {
+            let (mut s, arrows) = arrows_for_sale(-1, 3);
+            let (store, hero) = (s.store, s.hero);
+            assert_eq!(s.with(|f| sell(f, store, hero, arrows, n)), Ok(11), "count {n}");
+            assert!(s.held(hero).is_empty(), "count {n}");
+            assert_eq!(s.held(store), [("arrows".to_owned(), 3)], "count {n}");
+            assert_eq!(s.purse(), 1011, "count {n}");
+        }
+    }
+
+    /// 0x007EC37E -> `ItemLocation::Remove` 0x00761AAB: 0 < n < the stack sells a split-off part; the original stays with the
+    /// seller, holding the rest.
+    #[test]
+    fn sell_item_of_part_of_a_stack_sells_a_split_off_part() {
+        let (mut s, arrows) = arrows_for_sale(-1, 10);
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 4)), Ok(44));
+        assert_eq!(owner_of(&s, arrows), hero);
+        assert_eq!(stack(&s.world, arrows), 6);
+        assert_eq!(s.held(store), [("arrows".to_owned(), 4)]);
+        assert!(!s.world.backpack(store).contains(&arrows));
+    }
+
+    /// `ItemLocation::Remove` 0x00761AA7: a count at the stack sells the item itself.
+    #[test]
+    fn sell_item_of_the_whole_stack_sells_the_item_itself() {
+        let (mut s, arrows) = arrows_for_sale(-1, 3);
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 3)), Ok(33));
+        assert_eq!(owner_of(&s, arrows), store);
+        assert_eq!(s.world.backpack(store), [arrows]);
+    }
+
+    /// 0x007EC3AF-0x007EC3BA: what is sold goes to state 0 if it was bought from a store (1), else to 2.
+    #[test]
+    fn sell_item_sets_the_trade_state_before_the_move() {
+        for (was, now) in [(0, 2), (1, 0), (2, 2)] {
+            let (mut s, arrows) = arrows_for_sale(-1, 1);
+            let (store, hero) = (s.store, s.hero);
+            set_trade(&mut s.world, arrows, was);
+            assert!(s.with(|f| sell(f, store, hero, arrows, 1)).is_ok(), "state {was}");
+            assert_eq!(trade_of(&s.world, arrows), now, "state {was}");
+        }
+    }
+
+    /// 0x007EC40F-0x007EC444: on a sale the item is the store's, the store's money falls by the price and the purse rises.
+    #[test]
+    fn sell_item_moves_the_item_and_the_money() {
+        let (mut s, arrows) = arrows_for_sale(500, 2);
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 2)), Ok(22));
+        assert_eq!((s.gold(), s.purse()), (478, 1022));
+        assert_eq!(owner_of(&s, arrows), store);
+    }
+
+    /// 0x007EC415: a store whose money is -1 keeps -1; the seller is paid all the same.
+    #[test]
+    fn sell_item_to_an_infinite_store_keeps_its_money_and_pays() {
+        let (mut s, arrows) = arrows_for_sale(-1, 2);
+        let (store, hero) = (s.store, s.hero);
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 2)), Ok(22));
+        assert_eq!((s.gold(), s.purse()), (-1, 1022));
+    }
+
+    /// 0x007EC424-0x007EC444: the money goes to the message's creature (+0xBF0 -> +0x28), not to whoever held the item.
+    #[test]
+    fn sell_item_pays_the_messages_creature_not_the_holder() {
+        let (mut s, _) = arrows_for_sale(-1, 1);
+        let (store, hero) = (s.store, s.hero);
+        let area = s.world.get(hero).unwrap().area;
+        let other = s.world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
+        s.world.get_mut(other).unwrap().state.insert("money", 0);
+        let arrows = s.with(|f| f.create_items("arrows", other, 2, "", true));
+        assert_eq!(s.with(|f| sell(f, store, hero, arrows, 2)), Ok(22));
+        assert_eq!((s.purse(), s.world.money(other)), (1022, 0));
     }
 
     /// `Store::ReadFields` (0x007EBE1B, 0x007EBE46): the template's MarkUp and MarkDown are the store's percentages.
