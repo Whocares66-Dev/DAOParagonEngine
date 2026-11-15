@@ -694,6 +694,48 @@ mod tests {
         assert_eq!(simulated(&w, c).len(), 1);
     }
 
+    /// A held SimulateDeath carrying `marks`, then CREATURE_SPAWN_DEAD 2 read: the SimulateDeaths held after.
+    fn spawn_dead_2_over(marks: Vec<i32>) -> usize {
+        let (mut w, c) = spawned(2);
+        w.get_mut(c).unwrap().effects.push(EffectData {
+            id: 700,
+            kind: TYPE_SIMULATE_DEATH,
+            duration_type: DURATION_PERMANENT,
+            marks,
+            ..EffectData::default()
+        });
+        spawn_dead(&mut w, c);
+        simulated(&w, c).len()
+    }
+
+    /// `EffectMatcher::EngineFlagIs(effect, 4)` (0x0079F2E0): `GetFlag(4) == 1` (SUB 1, NEG, SBB, ADD 1 at 0x0079F2F1):
+    /// a SimulateDeath whose flag 4 is 1 is the spawn's, so none is added.
+    #[test]
+    fn engine_flag_is_matches_a_flag_of_1() {
+        let mut marks = vec![0; SPAWNED_DEAD_MARK + 1];
+        marks[SPAWNED_DEAD_MARK] = 1;
+        assert_eq!(spawn_dead_2_over(marks), 1);
+    }
+
+    /// `EngineFlagIs` (0x0079F2E0): `GetFlag` returns the stored DWORD and only 1 passes; a flag 4 of 0 or 2 is not the
+    /// spawn's, so one is added.
+    #[test]
+    fn engine_flag_is_rejects_a_stored_flag_other_than_1() {
+        for value in [0, 2, -1] {
+            let mut marks = vec![0; SPAWNED_DEAD_MARK + 1];
+            marks[SPAWNED_DEAD_MARK] = value;
+            assert_eq!(spawn_dead_2_over(marks), 2, "flag {value}");
+        }
+    }
+
+    /// `EngineFlagIs` (0x0079F2E0): `GetFlag` reads 0 for a list that is missing or ends before the index (0x00A5A285,
+    /// 0x00A5A28C, JNC 0x00A5A29C), and 0 is not 1; such a SimulateDeath is not the spawn's, so one is added.
+    #[test]
+    fn engine_flag_is_rejects_a_flag_list_missing_or_too_short() {
+        assert_eq!(spawn_dead_2_over(Vec::new()), 2);
+        assert_eq!(spawn_dead_2_over(vec![1; SPAWNED_DEAD_MARK]), 2);
+    }
+
     /// After `AddEffect` the holder's slot 0x78 is called (0x006BF816): the death hook runs twice, the apply's
     /// (0x007A0E30, no death state held) and this one.
     #[test]
