@@ -3975,6 +3975,24 @@ fn setfacing_0x006551d0_an_id_not_found_changes_nothing() {
     assert_eq!(w.get(c).unwrap().orientation, before);
 }
 
+/// SetFacing (0x006551D0): the object is `GetObjectById`'s (0x005D5BE0 at 0x00655263), which answers no area and no
+/// module: theirs keep the orientation they had, active or not, and the command succeeds.
+#[test]
+fn setfacing_0x006551d0_an_area_or_the_module_is_not_turned() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    for id in [area, module] {
+        for active in [false, true] {
+            w.get_mut(id).unwrap().active = active;
+            let before = w.get(id).unwrap().orientation;
+            assert!(call(&mut w, c, SET_FACING, &[O(id), F(90.0), I(0)]).is_empty());
+            assert_eq!(w.get(id).unwrap().orientation, before, "{id} active {active}");
+        }
+    }
+}
+
 /// SetFacing (0x006551D0): pops the object (0x006551E4), the float (0x00655203), then the int (0x00655225), pushing nothing;
 /// a cell of another type or an empty stack fails the command (-0x27F).
 #[test]

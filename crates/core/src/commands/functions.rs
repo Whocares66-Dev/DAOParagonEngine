@@ -153,8 +153,14 @@ impl Functions<'_> {
                 // 0x0074EC7C; `turn_rate`): with it 0 or less the update ends on the angle (0x0074CEF2), which this call with no time is; with
                 // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
                 // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
-                crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
-                self.world.place(object);
+                // The object is `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an
+                // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
+                // Left: the int is popped only with more than 2 arguments (`JLE` at 0x00655218), the flag else 1; the
+                // compiler pushes defaults too and `arity` takes 3 alone.
+                if self.world.object(object).is_some() {
+                    crate::world::objects::shapes::apply_facing(self.world, self.data, object, direction); // SETFACING's call, 0x00655272
+                    self.world.place(object);
+                }
             }
             // GetPosition 0x00655400: handler (DAOLib dev/script_commands). The game object (`GetGameObjectById` 0x005D5840)
             // cast by its slot +0x18 (0x00655455, 0x00655462) to a `CCObject`, which the module, an area and the party are
