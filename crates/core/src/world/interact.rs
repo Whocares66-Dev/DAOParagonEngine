@@ -141,6 +141,26 @@ pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) 
     }
 }
 
+/// Whether `id`'s mouse-over byte (+0x42F) is set while `hovered` is the hover object (0x00C36048, which 0x0070C040 hands its
+/// slot 0x1B4 with 1, the old one's with 0). `CCObject::SetMouseOver` (0x0069A110) sets the hovered object's own byte;
+/// `CCCreature::SetMouseOver` (0x0069FFF0) sets a creature's and passes the same value on to its body bag (+0x790, read by
+/// `GetPlaceableById` 0x005D5B40: a placeable still there) where the bag's body-bag flag (+0x600,
+/// [`crate::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019), whether
+/// the creature is dead or not and whatever the bag holds.
+pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> bool {
+    if hovered == id {
+        return true;
+    }
+    let is_creature = world
+        .get(hovered)
+        .is_some_and(|h| h.kind == crate::world::ObjectType::Creature);
+    is_creature
+        && crate::combat::body_bag::body_bag(world, hovered) == id
+        && world.get(id).is_some_and(|b| {
+            b.kind == crate::world::ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) != 0
+        })
+}
+
 /// A placeable used by `user`: `Orders::UseObject` (0x007F6550), as a click gives it. Nothing for no object (`007f6578 CMP
 /// EBP,-0x1 / JZ 0x007f666e`; -1 alone). An action of 4, as a short (`007f6586 CMP BX,0x4 / JNZ
 /// 0x007f659c`), is an attack, `Orders::Attack` (0x007F6410: [`crate::interface::explore_actions::attack_order`], which makes its
@@ -406,6 +426,120 @@ mod tests {
         drag_select: true,
         aimed_area: true,
     };
+
+    /// A creature with a body bag recorded (+0x790), the bag's body-bag flag (+0x600) as given.
+    fn creature_with_bag(world: &mut World, flag: i32) -> (u32, u32) {
+        let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let bag = world.add(ObjectType::Placeable, "bag", "bag", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        crate::set_is_body_bag(world, bag, flag);
+        (c, bag)
+    }
+
+    fn marks(mouse_over: bool) -> GlowMarks {
+        GlowMarks {
+            mouse_over,
+            ..GlowMarks::default()
+        }
+    }
+
+    /// `CCCreature::SetMouseOver` (0x0069FFF0): +0x42F written (0x0069FFF8) and `UpdateGlow` run (0x0069FFFE), so a
+    /// creature able to glow with no other mark is lit at 1 while hovered and at 0 once the hover moves away.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_lights_the_creature_while_hovered() {
+        let mut world = World::default();
+        let (c, _) = creature_with_bag(&mut world, 1);
+        let other = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        let o = world.get(c).unwrap();
+        assert!(set_mouse_over(&world, c, c));
+        assert_eq!(
+            update_glow(o, true, true, marks(set_mouse_over(&world, c, c))),
+            GlowLevel::Lit
+        );
+        assert!(!set_mouse_over(&world, other, c));
+        assert_eq!(
+            update_glow(o, true, true, marks(set_mouse_over(&world, other, c))),
+            GlowLevel::None
+        );
+    }
+
+    /// The bag (+0x790, `GetPlaceableById` at 0x006A0010) with +0x600 set (0x006A0019) is handed the same value through its
+    /// slot 0x1B4 (0x006A002D): marked while its creature is hovered, unmarked once not.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_passes_it_to_the_body_bag() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let other = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+        assert!(set_mouse_over(&world, c, bag));
+        let b = world.get(bag).unwrap();
+        assert_eq!(
+            update_glow(b, true, true, marks(set_mouse_over(&world, c, bag))),
+            GlowLevel::Lit
+        );
+        assert!(!set_mouse_over(&world, other, bag));
+        assert_eq!(
+            update_glow(b, true, true, marks(set_mouse_over(&world, other, bag))),
+            GlowLevel::None
+        );
+    }
+
+    /// Nothing between 0x006A0003 and 0x006A002D asks whether the creature is dead or what the bag holds: a live creature's
+    /// bag and a dead one's empty bag are both marked.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_passes_it_alive_or_dead_whatever_the_bag_holds() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        world.set_dead_for_test(c, false);
+        assert!(world.get(bag).unwrap().inventory.is_empty());
+        assert!(set_mouse_over(&world, c, bag));
+        world.set_dead_for_test(c, true);
+        assert!(set_mouse_over(&world, c, bag));
+    }
+
+    /// `CMP dword ptr [EAX + 0x600], 0x0 / JZ 0x006A002F` (0x006A0019): a bag whose body-bag flag is clear is not marked.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_skips_a_bag_whose_flag_is_clear() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 0);
+        assert!(!set_mouse_over(&world, c, bag));
+        // Any non-zero flag passes the CMP with 0.
+        crate::set_is_body_bag(&mut world, bag, 7);
+        assert!(set_mouse_over(&world, c, bag));
+    }
+
+    /// `GetPlaceableById` (0x005D5B40) answering null (`TEST EAX, EAX / JZ` at 0x006A0015): no bag recorded, a recorded
+    /// bag since destroyed, or an id naming an object that is not a placeable is handed nothing.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_skips_a_bag_that_is_no_placeable() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let lone = world.add(ObjectType::Creature, "l", "l", 0, Vec3::ZERO);
+        let stray = world.add(ObjectType::Placeable, "s", "s", 0, Vec3::ZERO);
+        crate::set_is_body_bag(&mut world, stray, 1);
+        assert!(!set_mouse_over(&world, lone, stray));
+        // A creature recorded as the bag: not a placeable.
+        let not_bag = world.add(ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
+        world.get_mut(not_bag).unwrap().state.insert(crate::IS_BODY_BAG, 1);
+        world.get_mut(lone).unwrap().state.insert("body_bag", not_bag as i32);
+        assert!(!set_mouse_over(&world, lone, not_bag));
+        // The bag destroyed: the recorded id names nothing.
+        let _ = world.destroy(bag);
+        assert!(!set_mouse_over(&world, c, bag));
+    }
+
+    /// The id comes from the hovered creature's own +0x790 (0x006A0003): another creature's bag, or another placeable with
+    /// the flag, is not marked.
+    #[test]
+    fn ccreature_set_mouse_over_0x0069fff0_marks_only_its_own_bag() {
+        let mut world = World::default();
+        let (c, bag) = creature_with_bag(&mut world, 1);
+        let (_, other_bag) = creature_with_bag(&mut world, 1);
+        let flagged = world.add(ObjectType::Placeable, "f", "f", 0, Vec3::ZERO);
+        crate::set_is_body_bag(&mut world, flagged, 1);
+        assert!(set_mouse_over(&world, c, bag));
+        assert!(!set_mouse_over(&world, c, other_bag));
+        assert!(!set_mouse_over(&world, c, flagged));
+    }
 
     fn placeable(world: &mut World, trapped: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);

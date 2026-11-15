@@ -34,7 +34,7 @@
 //! Here: the vanilla path's Static and Character materials of the object's meshes, the tint's rgb set and its alpha (the
 //! room's darkness or the fade) kept. INFERRED (#169): +0x238/+0x428 and the slot 28 taken as the object active and
 //! interactive, +0x4F8 as clear, +0x4E8 as hostile to the controlled creature, the combat word as the
-//! creature's `combat_state`, a bag's +0x600 as its being lootable, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
+//! creature's `combat_state`, +0x23C as the object not hidden. The aimed ability's area (+0x42E) is
 //! aim.rs's (#340). Not ported: the families with no tint here (trees, water).
 
 use crate::input::controls::UnderCursor;
@@ -193,11 +193,10 @@ fn colour_of(
     let controlled = paragon_core::controlled(w);
     let marks = GlowMarks {
         key: glow.key,
-        // The mouse-over byte +0x42F: the hovered object, and a hovered corpse's lootable body bag.
-        mouse_over: glow.hover.is_some_and(|h| {
-            h == id
-                || (w.creature_dead(h) && crate::scripting::install_data::lootable_body_bag(w, install, h) == Some(id))
-        }),
+        // The mouse-over byte +0x42F: the hovered object, and a hovered creature's body bag (0x0069FFF0).
+        mouse_over: glow
+            .hover
+            .is_some_and(|h| paragon_core::use_rules::set_mouse_over(w, h, id)),
         drag_select: drag.contains(&id),
         aimed_area: aimed.contains(&id),
     };
