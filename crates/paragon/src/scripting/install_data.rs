@@ -672,6 +672,7 @@ impl paragon_core::Data for InstallData<'_> {
             appearance,
             dialog: t.dialog,
             sound_set: t.sound_set,
+            head_morph: t.head_morph,
         })
     }
 

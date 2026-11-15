@@ -3941,6 +3941,11 @@ fn chargen_message(
         "GUICharGen.CharGenStartAppearanceScene" => {
             crate::creature::character::reset_head();
             crate::creature::character::clear_player_char_morph();
+            // `ResetHead`'s `SetMorphName("")` (0x0074BAC5) on the paperdoll's hero's appearance (+0x58, +0x7B0).
+            let hero = world.0.hero();
+            if let Some(h) = world.0.get_mut(hero) {
+                h.creature.morph_name = paragon_core::animation::character::set_morph_name("").to_owned();
+            }
             if tokens.first() == Some(&"1") && tokens.get(1).is_none_or(|seeded| *seeded == "0") {
                 state.preset_at = 0.0;
             }

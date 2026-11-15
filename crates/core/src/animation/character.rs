@@ -167,6 +167,31 @@ pub const UNSET_HERALDRY: u8 = UNSET_HERALDRY_WORD as u8;
 /// The word `LoadFromStruct` (0x0074A890) writes as `slotHeraldry` before reading the list.
 const UNSET_HERALDRY_WORD: u32 = 0xFFFF_FFFF;
 
+/// The head-morph name `CAppearance::SaveToStruct` (0x00748E90) does not write (the wide string at 0x00B1BB38, pushed at
+/// 0x00748FEB): the name `GUIPaperdoll::CommitHeadMorph` (0x00803000) gives the morph file it puts in the save's own
+/// field for the hero (SavegamePlayerMorph 16950), which is not a resource to load by name.
+pub const UNSAVED_MORPH_NAME: &str = "Head_Morph";
+
+/// `CAppearance::SetMorphName` (0x00747BA0): the name an appearance keeps for its head morph (+0x1C8) is the one given,
+/// cut before its first '.' where that is past the first character (`std::wstring::find('.', 0)` at 0x00747BD7, `JG`
+/// at 0x00747BDE, `ECString::Left` at 0x00747BEC), so a template's `dm_camp_bodahn.mor` is kept as `dm_camp_bodahn`.
+/// The template's read (`CAppearance::ReadFromGff3` 0x00748AE0, its HeadMorph at 0x00748CB9), a save's
+/// (`LoadFromStruct` 0x0074A890) and the head's reset (`ResetHead` 0x0074BA60, with "") all store through it.
+pub fn set_morph_name(name: &str) -> &str {
+    match name.find('.') {
+        Some(dot) if dot > 0 => &name[..dot],
+        _ => name,
+    }
+}
+
+/// The head-morph name `CAppearance::SaveToStruct` (0x00748E90) writes (GFF4 0x3FC8, 0x00748FD5 to 0x00749003): the
+/// appearance's (+0x1C8), none where it is [`UNSAVED_MORPH_NAME`] exactly, in that case (0x004C0E80 at 0x00748FF2 is
+/// `std::wstring::compare` over the whole of both, answering whether they differ), which leaves the field as the
+/// save's making left it.
+pub fn saved_morph_name(name: &str) -> Option<&str> {
+    (name != UNSAVED_MORPH_NAME).then_some(name)
+}
+
 /// The material `ClearInventorySlot` writes (0x007489C0, `SetSlotMaterialType(slot, -1)`).
 pub const CLEARED_MATERIAL: i32 = -1;
 
@@ -2124,6 +2149,37 @@ mod tests {
         assert_eq!(w.gore_level(c), 0.75);
         w.interface.show_gore = false;
         assert_eq!(w.gore_level(c), 0.0, "the option off: 0");
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the head-morph name is written (0x00749003) unless it is "Head_Morph"
+    /// exactly (the whole-string compare 0x004C0E80 at 0x00748FF2 answers whether the two differ, `JZ` 0x00748FF9).
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_every_morph_name_but_head_morph() {
+        assert_eq!(saved_morph_name(UNSAVED_MORPH_NAME), None);
+        assert_eq!(saved_morph_name("Head_Morph"), None);
+        for name in [
+            "",
+            "dm_camp_bodahn",
+            "Head_Morph0",
+            "Head_Morp",
+            "head_morph",
+            "HEAD_MORPH",
+        ] {
+            assert_eq!(saved_morph_name(name), Some(name));
+        }
+    }
+
+    /// The name `CAppearance::SaveToStruct` (0x00748E90) reads at +0x1C8 is as `SetMorphName` (0x00747BA0) stored it: cut
+    /// before the first '.' where that is past the first character (`JG` at 0x00747BDE), else whole.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_the_name_it_writes_is_cut_at_its_first_dot() {
+        assert_eq!(set_morph_name("dm_camp_bodahn.mor"), "dm_camp_bodahn");
+        assert_eq!(set_morph_name("a.b.mor"), "a");
+        assert_eq!(set_morph_name("dm_camp_bodahn"), "dm_camp_bodahn");
+        assert_eq!(set_morph_name(".mor"), ".mor", "a '.' at the start cuts nothing");
+        assert_eq!(set_morph_name(""), "");
+        // A file named for the unsaved head is kept as that name, and so is not saved.
+        assert_eq!(saved_morph_name(set_morph_name("Head_Morph.mor")), None);
     }
 
     /// A table of TintFile cells: (table, row, file).

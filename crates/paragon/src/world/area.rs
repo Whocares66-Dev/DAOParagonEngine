@@ -338,6 +338,9 @@ pub struct TemplateScript {
     /// A creature's SoundSet (the creature's template load, 0x006C06F0, string 0x00B10728 at 0x006C08DF; DAOLib
     /// dev/AUDIO.md Q10), which paragon-core's `load_sound_set` takes; empty for none.
     pub sound_set: String,
+    /// A creature's HeadMorph (its `Appearance Data`'s, `CAppearance::ReadFromGff3` 0x00748AE0 at 0x00748CAB), as the
+    /// file has it: what core's `set_morph_name` cuts and the creature keeps; empty for none.
+    pub head_morph: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
     /// A creature's abilities (`CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0 loads the spells, talents and skills in that
@@ -384,6 +387,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
                 strings: Vec::new(),
                 dialog: String::new(),
                 sound_set: String::new(),
+                head_morph: String::new(),
                 perception_class: None,
                 appearance: None,
                 abilities: Vec::new(),
@@ -406,6 +410,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
                 strings: Vec::new(),
                 dialog: String::new(),
                 sound_set: String::new(),
+                head_morph: String::new(),
                 perception_class: None,
                 appearance: None,
                 abilities: Vec::new(),
@@ -472,6 +477,7 @@ fn creature_script(file: &Creature) -> TemplateScript {
         strings: Vec::new(),
         dialog: file.text(CreatureText::DialogResRef).unwrap_or_default(),
         sound_set: file.text(CreatureText::SoundSet).unwrap_or_default(),
+        head_morph: file.text(CreatureText::HeadMorph).unwrap_or_default(),
         perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
         appearance: None,
         abilities: file.abilities().into_iter().map(|v| v as i32).collect(),
@@ -519,6 +525,7 @@ fn placeable_script(file: &Placeable, fields: &daolib_sys::Gff3) -> TemplateScri
         // sf-creatures: the basement's cannon, bookcase, statue and phylactery talk through their Conversation.
         dialog: file.text(PlaceableText::Conversation).unwrap_or_default(),
         sound_set: String::new(),
+        head_morph: String::new(),
         perception_class: None,
         appearance: file.int(PlaceableInt::Appearance).map(|v| v as i32),
         abilities: Vec::new(),
@@ -535,6 +542,7 @@ fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
         strings: Vec::new(),
         dialog: String::new(),
         sound_set: String::new(),
+        head_morph: String::new(),
         perception_class: None,
         appearance: None,
         abilities: Vec::new(),

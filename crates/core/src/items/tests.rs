@@ -318,6 +318,7 @@ impl Data for Tables {
             appearance: 12,
             dialog: String::new(),
             sound_set: String::new(),
+            head_morph: String::new(),
         })
     }
     fn placeable_items(&self, resref: &str) -> Vec<TemplateItem> {

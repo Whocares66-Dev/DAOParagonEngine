@@ -234,6 +234,11 @@ pub struct CreatureData {
     /// The appearance's decapitated byte (+0x5D): set by the animation event 0x1C (`CCCreature::OnDecapitateEvent` 0x006AAC20),
     /// kept by a save (0x3FC5: `SaveToStruct` 0x00748E90, `LoadFromStruct` 0x0074A890).
     pub decapitated: bool,
+    /// The appearance's head-morph name (+0x1C8), as [`set_morph_name`](crate::animation::character::set_morph_name)
+    /// cuts it: its template's HeadMorph (`CAppearance::ReadFromGff3` 0x00748AE0), a save's where that has one
+    /// (`LoadFromStruct` 0x0074A890, 0x3FC8), "" once character creation resets the head (`ResetHead` 0x0074BA60). A
+    /// save keeps it (`SaveToStruct` 0x00748E90).
+    pub morph_name: String,
     /// Its portrait record's backdrop (`PortraitProperties` +0x6C, the float attribute `PortraitTint` of the record
     /// `CCCreature::InitMembers` 0x006B4070 makes for every creature) where `GUIPaperdoll::SetPortraitBackground`
     /// (0x007FF450, [`crate::chargen::set_portrait_background`]) has written it; none: as its portrait renderer's making

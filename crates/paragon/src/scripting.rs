@@ -66,6 +66,8 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     };
     h.script = t.script;
     h.locals = t.locals;
+    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
+    h.creature.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
     paragon_core::load_sound_set(world, hero, &t.sound_set);
     lay_template_looks(world, install, hero, template);

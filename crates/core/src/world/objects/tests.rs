@@ -2482,6 +2482,7 @@ impl crate::world::game::Data for Templates {
             return Some(crate::world::game::ObjectTemplate {
                 tag: "talker".into(),
                 dialog: "PRE100_Talker_Main".into(),
+                head_morph: "dm_talker.mor".into(),
                 ..Default::default()
             });
         }
@@ -2498,6 +2499,7 @@ impl crate::world::game::Data for Templates {
                 appearance: 27,
                 dialog: "bhm600_demon_new".into(),
                 sound_set: "ss_monster_demon_rage".into(),
+                head_morph: String::new(),
             }
         })
     }
@@ -2547,6 +2549,19 @@ fn read_fields_0x006c06f0_a_made_creature_keeps_its_templates_dialog_in_lower_ca
     let o = world.get(talker).unwrap();
     assert_eq!(o.strings.get("dialog").map(String::as_str), Some("pre100_talker_main"));
     assert_eq!(o.state.get("has_conversation"), Some(&1));
+}
+
+/// The name `CAppearance::SaveToStruct` (0x00748E90) writes is the one the template's read gave the appearance
+/// (`CAppearance::ReadFromGff3` 0x00748AE0: its HeadMorph through `SetMorphName` at 0x00748CB9, cut before its '.'); a
+/// template with none leaves it empty.
+#[test]
+fn appearance_save_to_struct_0x00748e90_a_made_creature_holds_its_templates_head_morph_name() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let talker = create(&mut world, area, "talker.utc", "", 1);
+    assert_eq!(world.get(talker).unwrap().creature.morph_name, "dm_talker");
+    let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
+    assert_eq!(world.get(demon).unwrap().creature.morph_name, "");
 }
 
 /// 0x006C083B: the template's GroupId goes through the creature's SetGroupId (slot +0x170), which caches whether the

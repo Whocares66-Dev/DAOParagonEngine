@@ -493,6 +493,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.set_gore(c.appearance.gore); // CALL 0x0074A9D1
         // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
         o.creature.decapitated = c.appearance.decapitated;
+        // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the appearance's, through
+        // `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test at 0x0074AAC8).
+        if !c.appearance.morph_name.is_empty() {
+            o.creature.morph_name =
+                paragon_core::animation::character::set_morph_name(&c.appearance.morph_name).to_owned();
+        }
         o.roam_radius = c.roam_radius;
         if c.roam_radius > 0.0 {
             o.roam = Some(paragon_core::Location {
@@ -1016,6 +1022,10 @@ pub fn world_from_save(
             if let Some(template) = template
                 && let Some(o) = f.world.get_mut(id)
             {
+                // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9),
+                // the save's laid over it by `apply_creature`.
+                o.creature.morph_name =
+                    paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
                 o.script = template.script;
                 o.locals = template.locals;
                 o.state.extend(template.state);
@@ -2761,6 +2771,42 @@ mod tests {
             let (world, id) = appearance_loaded(&saved);
             assert_eq!(world.get(id).unwrap().creature.decapitated, decapitated);
         }
+    }
+
+    /// The name `CAppearance::SaveToStruct` (0x00748E90) writes at 0x3FC8 is read back by `LoadFromStruct` (0x0074A890)
+    /// through `SetMorphName` (0x0074AAF6): a saved name is the creature's, cut before its first '.'.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_a_saved_head_morph_name_is_the_creatures_after_a_load() {
+        for (written, kept) in [("dm_saved", "dm_saved"), ("dm_saved.mor", "dm_saved")] {
+            let saved = SavedCreature {
+                appearance: daolib_sys::save::SavedAppearance {
+                    morph_name: written.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let (world, id) = appearance_loaded(&saved);
+            assert_eq!(world.get(id).unwrap().creature.morph_name, kept);
+        }
+    }
+
+    /// The empty name `CAppearance::SaveToStruct` (0x00748E90) leaves for a head named "Head_Morph", or writes for a head
+    /// with no name, changes nothing at the load (`LoadFromStruct` 0x0074A890, the length test at 0x0074AAC8): the
+    /// creature keeps the name its template gave it.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_an_empty_saved_name_leaves_the_templates() {
+        let mut world = World::default();
+        let id = world.add(
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_core::OBJECT_INVALID,
+            paragon_core::math::Vec3::ZERO,
+        );
+        world.get_mut(id).unwrap().creature.morph_name = "dm_template".into();
+        let mut f = Functions::new(&mut world);
+        apply_creature(&mut f, id, &SavedCreature::default());
+        assert_eq!(world.get(id).unwrap().creature.morph_name, "dm_template");
     }
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): the saved heraldry list gives each of the seven slots its byte, slot `i`

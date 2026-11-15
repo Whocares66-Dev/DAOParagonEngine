@@ -379,6 +379,9 @@ pub struct ObjectTemplate {
     pub dialog: String,
     /// A creature's SoundSet (`creature::load_sound_set`); empty for none.
     pub sound_set: String,
+    /// A creature's HeadMorph (its `Appearance Data`'s, `CAppearance::ReadFromGff3` 0x00748AE0), as the file has it;
+    /// empty for none.
+    pub head_morph: String,
 }
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument

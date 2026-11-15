@@ -7316,6 +7316,11 @@ fn make_area_contents(
             paragon_core::load_sound_set(&mut world.0, object, &t.sound_set);
         }
         if let Some(o) = world.0.get_mut(object) {
+            // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
+            // save's laid over it below.
+            if let Some(t) = &template {
+                o.creature.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+            }
             o.active = placed.active;
             o.appearance = appearance.unwrap_or(0);
             if let Some(a) = appearance {

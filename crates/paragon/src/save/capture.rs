@@ -356,7 +356,11 @@ fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) -> Option<Sav
                 .iter()
                 .map(|&h| i32::from(h))
                 .collect(),
-            morph_name: String::new(),
+            // 0x00748FD5 to 0x00749003: the head-morph name (+0x1C8), not written where it is "Head_Morph"; the record's
+            // "" is the field as the save's making left it.
+            morph_name: paragon_core::animation::character::saved_morph_name(&o.creature.morph_name)
+                .unwrap_or_default()
+                .to_owned(),
         },
         equipment_set: set,
         equipment,
@@ -2198,6 +2202,106 @@ mod tests {
     }
 
     /// A Paragon save from before the state was kept wrote a bool: true reads as ACTIVE.
+    /// A creature alone in an empty world, changed by `set`, as `creature_of` saves its appearance.
+    fn saved_appearance(set: impl FnOnce(&mut World, u32)) -> SavedAppearance {
+        let mut world = World::default();
+        let c = world.add(
+            paragon_core::ObjectType::Creature,
+            "c",
+            "c",
+            u32::MAX,
+            paragon_core::math::Vec3::ZERO,
+        );
+        set(&mut world, c);
+        creature_of(&world, c, false, &|_, _| None)
+            .expect("creature")
+            .appearance
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the appearance type (0x3FC1) is the appearance's row (+0x58, 0x00748EAC).
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_appearance_row() {
+        let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().appearance = 27);
+        assert_eq!(saved.kind, Some(27));
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the original type (0x3FC7) is the appearance's original row (+0x5A,
+    /// 0x00748ED5): the one kept when the type was changed, else the row itself.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_original_row() {
+        let changed = saved_appearance(|w, c| {
+            let o = w.get_mut(c).unwrap();
+            o.appearance = 40;
+            o.creature.original_appearance = Some(27);
+        });
+        assert_eq!((changed.kind, changed.original), (Some(40), Some(27)));
+        let own = saved_appearance(|w, c| w.get_mut(c).unwrap().appearance = 27);
+        assert_eq!(own.original, Some(27));
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the gender (0x3FC2) is the appearance's byte (+0x50, 0x00748EFE).
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_gender() {
+        let saved = saved_appearance(|w, c| _ = w.get_mut(c).unwrap().state.insert("gender", 2));
+        assert_eq!(saved.gender, Some(2));
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the gore (0x3FC4) is `GetCreatureGoreLevel`'s answer (0x00748F28): the
+    /// creature's gore, 0 with the client's gore option off.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_gore_level() {
+        let shown = saved_appearance(|w, c| {
+            w.interface.show_gore = true;
+            w.get_mut(c).unwrap().set_gore(0.5);
+        });
+        assert_eq!(shown.gore, 0.5);
+        let off = saved_appearance(|w, c| {
+            w.interface.show_gore = false;
+            w.get_mut(c).unwrap().set_gore(0.5);
+        });
+        assert_eq!(off.gore, 0.0);
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the decapitated byte (0x3FC5) is the appearance's (+0x5D, 0x00748F52).
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_decapitated_byte() {
+        assert!(saved_appearance(|w, c| w.get_mut(c).unwrap().creature.decapitated = true).decapitated);
+        assert!(!saved_appearance(|_, _| ()).decapitated);
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the heraldry list (0x3FC6) is resized to 7 (0x00748F99) and element `i` is
+    /// slot `i`'s `GetSlotHeraldry` byte (0x00748FA6 to 0x00748FD2), a slot nothing wrote holding 0xFF.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_seven_heraldry_bytes_in_slot_order() {
+        let saved = saved_appearance(|w, c| {
+            let looks = &mut w.get_mut(c).unwrap().creature.slot_looks;
+            looks.set_slot_heraldry(0, 9);
+            looks.set_slot_heraldry(6, 4);
+        });
+        assert_eq!(saved.heraldry, [9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 4]);
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): the head-morph name (0x3FC8) is the appearance's (+0x1C8, 0x00749003) where
+    /// it is not exactly "Head_Morph": an empty one, a template's, one that only begins with it and one in another case.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_writes_the_head_morph_name() {
+        for name in ["", "dm_camp_bodahn", "Head_Morph3", "head_morph"] {
+            let saved = saved_appearance(|w, c| w.get_mut(c).unwrap().creature.morph_name = name.to_owned());
+            assert_eq!(saved.morph_name, name);
+        }
+    }
+
+    /// `CAppearance::SaveToStruct` (0x00748E90): a head-morph name of exactly "Head_Morph" is not written (0x00748FF2 to
+    /// 0x00748FF9), so the field is the empty one the save was made with.
+    #[test]
+    fn appearance_save_to_struct_0x00748e90_does_not_write_the_name_head_morph() {
+        let saved = saved_appearance(|w, c| {
+            w.get_mut(c).unwrap().creature.morph_name =
+                paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
+        });
+        assert_eq!(saved.morph_name, "");
+    }
+
     /// The engine's made ammunition is never written (item +0x5D0), a real item in the same slot is.
     #[test]
     fn made_ammunition_is_not_saved() {
