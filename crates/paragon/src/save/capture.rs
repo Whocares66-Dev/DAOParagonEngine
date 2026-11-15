@@ -2866,6 +2866,123 @@ mod tests {
         assert_eq!(saved.min_creature_importance, Some(FIXTURE_MIN));
     }
 
+    /// A world with one area, "tst_area"; its id.
+    fn one_area(world: &mut World) -> u32 {
+        world.add(
+            ObjectType::Area,
+            "tst_area",
+            "tst_area",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        )
+    }
+
+    /// 0x00683D5A, 0x00683D6A: the area's struct carries its id (field 0x17) and its changed variables only.
+    #[test]
+    fn ccarea_write_to_save_0x00683d6a_writes_the_areas_id_and_changed_variables() {
+        let mut world = World::default();
+        let area = one_area(&mut world);
+        let locals = &mut world.get_mut(area).unwrap().locals;
+        locals.ints.declare("DECLARED".into(), 5);
+        locals.set_int("SET", 3);
+        let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
+        assert_eq!(saved.id, area);
+        assert_eq!(
+            saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(),
+            ["SET"],
+            "a variable never set is not written"
+        );
+    }
+
+    /// The script's FOLLOWER_STATE_AVAILABLE: a follower in the pool, not in the active party.
+    const FOLLOWER_AVAILABLE: i32 = 2;
+
+    /// 0x00683F0D, 0x00683F14: a creature of the party pool is not written with the area, even one standing in it out of the
+    /// active party; a non-party follower is.
+    #[test]
+    fn ccarea_write_to_save_0x00683f14_leaves_the_party_pool_out_and_keeps_a_non_party_follower() {
+        let mut world = World::default();
+        let area = one_area(&mut world);
+        let here =
+            |w: &mut World, x: f32| w.add(ObjectType::Creature, "c", "tst_c", area, Vec3::new(x, 0.0, 0.0).core());
+        let pooled = here(&mut world, 1.0);
+        let follower = here(&mut world, 2.0);
+        let stranger = here(&mut world, 3.0);
+        paragon_core::set_follower_state(&mut world, pooled, FOLLOWER_AVAILABLE);
+        assert!(paragon_core::add_non_party_follower(&mut world, follower));
+        let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
+        assert_eq!(
+            saved.creatures.iter().map(|c| c.id).collect::<Vec<_>>(),
+            [follower, stranger]
+        );
+    }
+
+    /// 0x00683F4B-0x006845BE: each object goes in its class's list, a placeable, a trigger and a waypoint each in their own,
+    /// and an object of another area in none.
+    #[test]
+    fn ccarea_write_to_save_0x00683f4b_sorts_each_object_into_its_classs_list() {
+        let mut world = World::default();
+        let area = one_area(&mut world);
+        let other = world.add(
+            ObjectType::Area,
+            "tst_other",
+            "tst_other",
+            0,
+            paragon_core::math::Vec3::ZERO,
+        );
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0).core();
+        let placeable = world.add(ObjectType::Placeable, "p", "tst_p", area, at(1.0));
+        let trigger = world.add(ObjectType::Trigger, "t", "tst_t", area, at(2.0));
+        let waypoint = world.add(ObjectType::Waypoint, "w", "tst_w", area, at(3.0));
+        world.add(ObjectType::Placeable, "elsewhere", "tst_p", other, at(4.0));
+        let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
+        assert_eq!(saved.placeables.iter().map(|p| p.id).collect::<Vec<_>>(), [placeable]);
+        assert_eq!(saved.triggers.iter().map(|t| t.id).collect::<Vec<_>>(), [trigger]);
+        assert_eq!(saved.waypoints.iter().map(|w| w.id).collect::<Vec<_>>(), [waypoint]);
+        assert!(saved.creatures.is_empty());
+    }
+
+    /// The trigger's class: an audio region's (3, the reverb region).
+    const REVERB_REGION: i32 = 3;
+
+    /// 0x00684201, 0x0068420B: a trigger's struct is of its class, so with the area's own load at hand it keeps its class and
+    /// its points.
+    #[test]
+    fn ccarea_write_to_save_0x00684201_a_trigger_keeps_its_class() {
+        let mut world = World::default();
+        let area = one_area(&mut world);
+        let trigger = world.add(ObjectType::Trigger, "t", "tst_t", area, Vec3::ZERO.core());
+        let mut fixtures = crate::world::area::Fixtures::default();
+        fixtures.areas.insert(area);
+        let geometry = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]];
+        fixtures.triggers.insert(
+            trigger,
+            crate::world::area::TriggerShape {
+                trigger_type: REVERB_REGION,
+                geometry: geometry.clone(),
+            },
+        );
+        let saved = area_of(&world, area, &fixtures, &|_, _| None).unwrap();
+        let t = &saved.triggers[0];
+        assert_eq!(t.trigger_type, Some(REVERB_REGION));
+        assert_eq!(
+            t.kind,
+            paragon_core::area_rules::trigger_save_label(Some(REVERB_REGION))
+        );
+        assert_eq!(t.geometry, geometry);
+    }
+
+    /// 0x00684603, 0x00684620: the explored map is the area's explored grid's bytes, one an element, as they are.
+    #[test]
+    fn ccarea_write_to_save_0x00684620_writes_the_explored_grids_bytes() {
+        let mut world = World::default();
+        let area = one_area(&mut world);
+        let bits = vec![0x01, 0xFF, 0x00, 0x80];
+        world.interface.explored.insert("tst_area".into(), bits.clone());
+        let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();
+        assert_eq!(saved.explored, bits);
+    }
+
     /// A corpse's clock and body bag, a bag's corpse and its loot, and the hostility of a group above 8 come back
     /// from what is captured (#186).
     #[test]
