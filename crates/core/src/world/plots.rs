@@ -2388,6 +2388,96 @@ mod journal_tests {
         assert!(w.journal.marked.is_empty());
     }
 
+    /// An entry of this resref under this parent, filed in this group.
+    fn member(resref: &str, parent: &str, group: &str) -> JournalEntry {
+        JournalEntry {
+            group: group.into(),
+            ..child(resref, parent)
+        }
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0): a PlotList entry is the group's when its +0x148 is the name exactly
+    /// (`std::operator==` 0x004C0DE0 at 006f5e33): those are completed (CompletePlot at 006f5e67); "G" and another group stay.
+    #[test]
+    fn complete_plot_group_0x006f5da0_completes_the_entries_of_the_group_exactly() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("a", "g"), entry("b", "G"), entry("c", "other"), entry("d", "g")];
+        Functions::new(&mut w).complete_plot_group("g", false);
+        assert_eq!(resrefs(&w.journal.active), ["b", "c"]);
+        assert_eq!(resrefs(&w.journal.completed), ["a", "d"]);
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0) walks PlotList as the call found it (the copy at 006f5dd6), in its order;
+    /// CompletedPlots is not walked, so a member already there is left as it is and the new ones follow it.
+    #[test]
+    fn complete_plot_group_0x006f5da0_walks_plot_list_alone_in_its_order() {
+        let mut done = entry("z", "g");
+        done.updated = true;
+        let mut w = World::default();
+        w.journal.completed = vec![done.clone()];
+        w.journal.active = vec![entry("b", "g"), entry("a", "g")];
+        Functions::new(&mut w).complete_plot_group("g", false);
+        assert!(w.journal.active.is_empty());
+        assert_eq!(resrefs(&w.journal.completed), ["z", "b", "a"]);
+        assert_eq!(w.journal.completed[0], done);
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0) passes its flag to each CompletePlot (`PUSH EBP` at 006f5e5b): with it one
+    /// event 98 for each member completed, without it none.
+    #[test]
+    fn complete_plot_group_0x006f5da0_passes_the_event_flag_on() {
+        let run = |fire: bool| {
+            let mut w = World::default();
+            w.journal.active = vec![entry("a", "g"), entry("b", "g"), entry("c", "other")];
+            Functions::new(&mut w).complete_plot_group("g", fire);
+            let mut names: Vec<Vec<String>> = completions(&w).into_iter().map(|c| c.0).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(run(true), [vec!["a".to_owned()], vec!["b".to_owned()]]);
+        assert!(run(false).is_empty());
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0): a member that moved with an earlier member, as its part, is not in PlotList
+    /// when its turn comes (CompletePlot finds nothing, 0x006EBA40): it is completed once, and raises no event of its own.
+    #[test]
+    fn complete_plot_group_0x006f5da0_a_member_moved_with_another_is_not_completed_again() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", "g"), member("part", "q", "g")];
+        Functions::new(&mut w).complete_plot_group("g", true);
+        assert!(w.journal.active.is_empty());
+        assert_eq!(resrefs(&w.journal.completed), ["q", "part"]);
+        assert_eq!(completions(&w).len(), 1);
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0): a member with a parent is completed by CompletePlot's rule for a sub-plot
+    /// (0x006F541B): marked, left in PlotList, its parent untouched, no event.
+    #[test]
+    fn complete_plot_group_0x006f5da0_a_member_with_a_parent_is_only_marked() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("q", "other"), member("sub", "q", "g")];
+        Functions::new(&mut w).complete_plot_group("g", true);
+        assert_eq!(resrefs(&w.journal.active), ["q", "sub"]);
+        let done: Vec<bool> = w.journal.active.iter().map(|e| e.completed).collect();
+        assert_eq!(done, [false, true]);
+        assert!(w.journal.completed.is_empty());
+        assert!(w.queue.is_empty());
+    }
+
+    /// `Journal::CompletePlotGroup` (0x006F5DA0): a name no PlotList entry has for its group completes nothing.
+    #[test]
+    fn complete_plot_group_0x006f5da0_a_group_with_no_entry_changes_nothing() {
+        let mut w = World::default();
+        w.journal.active = vec![entry("a", "g"), child("b", "a")];
+        w.journal.marked = "a".into();
+        let before = w.journal.active.clone();
+        Functions::new(&mut w).complete_plot_group("none", true);
+        assert_eq!(w.journal.active, before);
+        assert!(w.journal.completed.is_empty());
+        assert_eq!(w.journal.marked, "a");
+        assert!(w.queue.is_empty());
+    }
+
     /// An entry of this resref under this parent.
     fn child(resref: &str, parent: &str) -> JournalEntry {
         JournalEntry {
