@@ -6,7 +6,7 @@ use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
 use crate::vm::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Functions of systems Paragon does not have, by number and argument count: their arguments
 /// taken, nothing done, nothing returned.
@@ -28,11 +28,6 @@ pub struct Quickbar {
     /// The party data's dirty byte (+0x2C): set by the constructor (0x0062E4D0), a load (`LoadQuickbars` 0x0062C554),
     /// `SetQuickslotBar` (0x00719B07) and `SetQuickslot` (0x0071F47C); [`rebuild_quickbar`] clears it.
     pub dirty: bool,
-    /// The item abilities' instances `RebuildMovieQuickSlots` (0x0062E680) made by `CreateAbilityInstance` (0x0062D960,
-    /// its only caller), by (ability, item tag): the only item instances there are, so the only ones
-    /// `SetInstanceError` (0x0062AFD0) finds. A creature's own abilities (an empty tag) have theirs from its ability list,
-    /// which `FindInstance` finds whatever the bars did.
-    pub instances: HashSet<(i32, String)>,
 }
 
 impl Default for Quickbar {
@@ -44,7 +39,6 @@ impl Default for Quickbar {
             locked: false,
             errors: HashMap::new(),
             dirty: true,
-            instances: HashSet::new(),
         }
     }
 }
@@ -62,12 +56,6 @@ impl Quickbar {
     /// The `Error` the instance of `ability` used from the item of `tag` shows: the last published, else -1 (none).
     pub fn error(&self, ability: i32, tag: &str) -> i32 {
         self.errors.get(&(ability, tag.to_owned())).copied().unwrap_or(-1)
-    }
-
-    /// Whether `SetInstanceError` finds the (ability, tag) instance: a creature's own ability always (the list it keeps),
-    /// an item's only once a rebuild made it.
-    fn has_instance(&self, ability: i32, tag: &str) -> bool {
-        tag.is_empty() || self.instances.contains(&(ability, tag.to_owned()))
     }
 
     /// The current bar's slots in the bar's order (a `std::map` by slot number, walked from its first by the refresh
@@ -146,23 +134,43 @@ pub fn quickslot_usable(
 
 /// `AbilityChains::RebuildMovieQuickSlots` (0x0062E680, through `CCCreatureStats::RebuildQuickbar` 0x00719AB0, which
 /// `SetSelectedChar` 0x0060C830, the SetQuickslot message's handler 0x006A74B0 and the creature's per-frame
-/// `RefreshIsInParty` 0x006BD4D0 call): only while the party data is dirty (0x0062E688), which it clears (0x0062E7B0), each
+/// `RefreshIsInParty` 0x006BD4D0 call): only while the party data is dirty (0x0062E688), which it clears (0x0062E7B9), each
 /// slot of the current bar with an ability finds its (ability, tag) instance (`FindInstance`) and, where there is none and the
 /// slot's resref (+0x20, the template of its item) is not empty (`CResRef::IsNotEmpty` 0x0062E750), makes it
-/// (`CreateAbilityInstance`). So an item slot without a template never gets an instance, and the reasons published for it
-/// (`PublishQuickslotReasons`) reach nothing.
-pub fn rebuild_movie_quick_slots(world: &mut crate::world::World, o: u32) {
-    let Some(bar) = world.interface.quickbars.get_mut(&o).filter(|b| b.dirty) else {
+/// (`CreateAbilityInstance` 0x0062D960 with the slot's ability, tag and resref). The instance is made in the list of the
+/// ability's type, the item abilities' ([`crate::party::item_abilities::create_ability_instance`]), with no source item; a
+/// later slot of the same ability and tag finds it. So an item slot without a template and with no instance from the pack
+/// never gets one, and the reasons published for it (`PublishQuickslotReasons`) reach nothing.
+pub fn rebuild_movie_quick_slots(f: &mut Functions<'_>, o: u32) {
+    let Some(keys) = f
+        .world
+        .interface
+        .quickbars
+        .get(&o)
+        .filter(|b| b.dirty)
+        .map(Quickbar::current_slots)
+    else {
         return;
     };
-    for key in bar.current_slots() {
-        let s = &bar.slots[&key];
-        if s.ability != 0 && !s.tag.is_empty() && !s.template.is_empty() {
-            let instance = (s.ability, s.tag.clone());
-            bar.instances.insert(instance);
+    for key in keys {
+        let s = &f.world.interface.quickbars[&o].slots[&key];
+        let (ability, tag, has_resref) = (s.ability, s.tag.clone(), !s.template.is_empty());
+        // 0x0062E72D, 0x0062E735: a record with an ability; `FindInstance` at 0x0062E740.
+        if ability == 0 || crate::combat::ability::find_instance_for(f.world, f.data, o, ability, &tag).is_some() {
+            continue;
+        }
+        let kind = f
+            .data
+            .and_then(|d| d.m2da_int(crate::tables::TABLE_ABILITIES, "AbilityType", ability, ""))
+            .unwrap_or(0);
+        // 0x0062E750: the resref not empty; then `CreateAbilityInstance` (0x0062E763), an item ability's in its list.
+        if has_resref && kind == crate::combat::ability::ITEM_TYPE {
+            crate::party::item_abilities::create_ability_instance(f.world, o, ability, &tag);
         }
     }
-    bar.dirty = false;
+    if let Some(bar) = f.world.interface.quickbars.get_mut(&o) {
+        bar.dirty = false; // 0x0062E7B9
+    }
 }
 
 /// `CCCreatureStats::UpdateQuickbarUsable` (0x0071D4A0), one step of the quickbar's usable marks, called by the party's
@@ -221,7 +229,7 @@ pub fn update_quickbars_in_client_update(f: &mut Functions<'_>, seconds: f32) {
             && crate::creature_update::client_update_combatant_block(f.world, o)
         {
             update_quickbar_usable(f, o); // CALL 0x006BD6B0
-            rebuild_movie_quick_slots(f.world, o); // CALL 0x006BD6BE
+            rebuild_movie_quick_slots(f, o); // CALL 0x006BD6BE
         }
     }
 }
@@ -251,7 +259,7 @@ pub fn update_quickbars(f: &mut Functions<'_>) {
     for o in members {
         if f.world.get(o).is_some() {
             // The creature's own update runs the rebuild each frame (`RefreshIsInParty` 0x006BD4D0, 0x006BD6BE).
-            rebuild_movie_quick_slots(f.world, o);
+            rebuild_movie_quick_slots(f, o);
             update_quickbar_usable(f, o); // CALL 0x0062FE23
             // The pool member's state, whatever the creature's own update does (CALL 0x0062FE2A): the GUI mode, whose world
             // stands still, takes a member's changed effects here.
@@ -313,16 +321,23 @@ fn publish_quickslot_reasons(f: &mut Functions<'_>, o: u32) {
     if bar.current_slots().iter().any(|k| bar.slots[k].changed) {
         refresh_quickslot_usable(f, o, None);
     }
-    let Some(bar) = f.world.interface.quickbars.get_mut(&o) else {
+    let world: &crate::world::World = f.world;
+    let Some(bar) = world.interface.quickbars.get(&o) else {
         return;
     };
-    for key in bar.current_slots() {
-        let s = &bar.slots[&key];
-        let (instance, reason) = ((s.ability, s.tag.clone()), s.reason);
-        // `SetInstanceError` sets nothing where `FindInstance` finds no instance (0x0062AFD8).
-        if bar.has_instance(instance.0, &instance.1) {
-            bar.errors.insert(instance, reason);
-        }
+    // `SetInstanceError` sets nothing where `FindInstance` finds no instance (0x0062AFD8): a creature's own ability (an
+    // empty tag) has its instance from its ability list, an item's is one of the creature's item-ability instances.
+    let found: Vec<((i32, String), i32)> = bar
+        .current_slots()
+        .iter()
+        .map(|key| &bar.slots[key])
+        .filter(|s| {
+            s.tag.is_empty() || crate::party::item_abilities::instance_of(world, o, s.ability, &s.tag).is_some()
+        })
+        .map(|s| ((s.ability, s.tag.clone()), s.reason))
+        .collect();
+    if let Some(bar) = f.world.interface.quickbars.get_mut(&o) {
+        bar.errors.extend(found);
     }
 }
 
@@ -338,8 +353,8 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
 /// party data is given it, the constructor's (0x0062E4D0, [`Quickbar::default`]: dirty, so the first rebuild runs); one
 /// that has it (the pointer at +0x1B4 not null, 0x0071CD0C) is left as it is. Nothing for anything but a creature. The
 /// instances the exe seeds from the creature's four ability lists (`AddOrUpdateInstance`, 0x0062D760) are not a list
-/// here: a creature's own ability has its instance whatever the bars did ([`Quickbar::has_instance`]), and the item
-/// abilities' are made by the rebuild; the heroic definitions it loads (`LoadHeroicDefinitions`, 0x007966D0) are the
+/// here: a creature's own ability has its instance whatever the bars did, and the item abilities' are the party's
+/// `item_abilities`, made by the pack ([`crate::party::item_abilities`]) and the rebuild ([`rebuild_movie_quick_slots`]); the heroic definitions it loads (`LoadHeroicDefinitions`, 0x007966D0) are the
 /// stats' (`World::heroic`).
 pub(crate) fn ensure_party_data(world: &mut crate::world::World, o: u32) {
     if world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
@@ -465,7 +480,7 @@ pub fn handle_message_set_quickslot_message(
     template: &str,
 ) {
     set_quickslot(f, o, slot, ability, tag, template);
-    rebuild_movie_quick_slots(f.world, o);
+    rebuild_movie_quick_slots(f, o);
     update_quickbar_usable(f, o);
 }
 
@@ -1576,17 +1591,16 @@ mod tests {
         let mut r = Rig::new();
         let hero = r.hero;
         r.set(4, POTION, "Potion", "potion_resref");
-        let bar = &r.w.interface.quickbars[&hero];
         assert!(
-            bar.dirty && bar.instances.is_empty(),
+            r.w.interface.quickbars[&hero].dirty
+                && crate::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_none(),
             "SetQuickslot alone rebuilds nothing"
         );
         let mut r = Rig::new();
         let hero = r.hero;
         r.handle(hero, 4, POTION, "Potion", "potion_resref");
-        let bar = &r.w.interface.quickbars[&hero];
-        assert!(!bar.dirty, "the rebuild cleared it");
-        assert!(bar.instances.contains(&(POTION, "Potion".to_string())));
+        assert!(!r.w.interface.quickbars[&hero].dirty, "the rebuild cleared it");
+        assert!(crate::party::item_abilities::instance_of(&r.w, hero, POTION, "Potion").is_some());
     }
 
     /// 0x006A750F (`UpdateQuickbarUsable` 0x0071D4A0): one step of the usable marks for the controlled creature, its cursor
@@ -2196,6 +2210,167 @@ mod tests {
         update_quickbars(&mut Functions::new(&mut w));
         assert!(money_events(&mut w).is_empty());
         assert_eq!(w.money(member), 7);
+    }
+
+    /// A record of `ability` used from the item of `tag`, its template (resref +0x20) `template`.
+    fn item_slot(ability: i32, tag: &str, template: &str) -> QuickSlot {
+        let mut s = QuickSlot::ability(ability);
+        s.tag = tag.into();
+        s.template = template.into();
+        s
+    }
+
+    impl Rig {
+        /// `RebuildMovieQuickSlots` on the hero, the abilities' rows at hand.
+        fn rebuild(&mut self) {
+            let mut f = Functions::new(&mut self.w);
+            f.data = Some(&Rows);
+            rebuild_movie_quick_slots(&mut f, self.hero);
+        }
+
+        /// The hero's item-ability instances, as (ability, tag, source item).
+        fn item_instances(&self) -> Vec<(i32, String, u32)> {
+            self.w
+                .party_state
+                .item_abilities
+                .get(&self.hero)
+                .map_or_else(Vec::new, |l| {
+                    l.iter().map(|i| (i.ability, i.tag.clone(), i.item)).collect()
+                })
+        }
+    }
+
+    /// 0x0062E686: a bar that is not dirty is not rebuilt; its item slot with a template gets no instance.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_leaves_a_clean_bar_alone() {
+        let mut r = Rig::new();
+        r.bar()
+            .slots
+            .insert((0, 0), item_slot(POTION, "potion", "potion_resref"));
+        r.bar().dirty = false;
+        r.rebuild();
+        assert!(r.item_instances().is_empty());
+        assert!(!r.bar().dirty);
+    }
+
+    /// 0x0062E7B9: a dirty bar is clean after the rebuild, whether it made an instance or not.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_clears_the_dirty_byte() {
+        let mut r = Rig::new();
+        assert!(r.bar().dirty, "the constructor's (0x0062E4D0)");
+        r.rebuild();
+        assert!(!r.bar().dirty, "an empty bar");
+        r.bar()
+            .slots
+            .insert((0, 0), item_slot(POTION, "potion", "potion_resref"));
+        r.bar().dirty = true;
+        r.rebuild();
+        assert!(!r.bar().dirty, "a bar that made an instance");
+    }
+
+    /// 0x0062E763: an item ability's slot with a template and no instance gets one, of the slot's tag, with no source item
+    /// (the constructor's SourceItem -1, 0x0075A230).
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_makes_the_slots_item_instance_with_no_source() {
+        let mut r = Rig::new();
+        r.bar()
+            .slots
+            .insert((0, 3), item_slot(POTION, "Potion", "potion_resref"));
+        r.rebuild();
+        assert_eq!(r.item_instances(), [(POTION, "Potion".to_string(), OBJECT_INVALID)]);
+    }
+
+    /// 0x0062E750: a slot whose resref is empty gets no instance.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_makes_none_for_an_empty_resref() {
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 0), item_slot(POTION, "potion", ""));
+        r.rebuild();
+        assert!(r.item_instances().is_empty());
+    }
+
+    /// 0x0062E749: an instance `FindInstance` finds (the tag equal without case) is kept as it is, its source item with it,
+    /// and no second one is made.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_keeps_an_instance_found() {
+        let mut r = Rig::new();
+        let hero = r.hero;
+        r.w.party_state.item_abilities.insert(
+            hero,
+            vec![ItemInstance {
+                ability: POTION,
+                tag: "potion".into(),
+                item: 7,
+            }],
+        );
+        r.bar()
+            .slots
+            .insert((0, 0), item_slot(POTION, "POTION", "potion_resref"));
+        r.rebuild();
+        assert_eq!(r.item_instances(), [(POTION, "potion".to_string(), 7)]);
+    }
+
+    /// 0x0062E69D..0x0062E6A6: only the current bar (+0x1B0) is walked; another bar's slot gets no instance until its bar
+    /// is the current one.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_walks_the_current_bar_only() {
+        let mut r = Rig::new();
+        r.bar()
+            .slots
+            .insert((1, 0), item_slot(POTION, "potion", "potion_resref"));
+        r.rebuild();
+        assert!(r.item_instances().is_empty());
+        r.bar().current = 1;
+        r.bar().dirty = true;
+        r.rebuild();
+        assert_eq!(r.item_instances(), [(POTION, "potion".to_string(), OBJECT_INVALID)]);
+    }
+
+    /// 0x0062E731..0x0062E735: a record with ability 0 gets no instance, whatever its tag and template.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_skips_a_record_with_no_ability() {
+        let mut r = Rig::new();
+        r.bar().slots.insert((0, 0), item_slot(0, "potion", "potion_resref"));
+        r.rebuild();
+        assert!(r.item_instances().is_empty());
+        assert!(!r.bar().dirty);
+    }
+
+    /// Two slots of one ability and tag: the second's `FindInstance` (0x0062E740) finds what the first's
+    /// `CreateAbilityInstance` appended (0x0062DA54), so one instance is made.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_makes_one_instance_for_two_slots_of_it() {
+        let mut r = Rig::new();
+        r.bar()
+            .slots
+            .insert((0, 0), item_slot(POTION, "potion", "potion_resref"));
+        r.bar()
+            .slots
+            .insert((0, 1), item_slot(POTION, "potion", "potion_resref"));
+        r.bar()
+            .slots
+            .insert((0, 2), item_slot(POTION, "elixir", "elixir_resref"));
+        r.rebuild();
+        assert_eq!(
+            r.item_instances(),
+            [
+                (POTION, "potion".to_string(), OBJECT_INVALID),
+                (POTION, "elixir".to_string(), OBJECT_INVALID)
+            ]
+        );
+    }
+
+    /// The instance the rebuild makes has no source item (SourceItem -1): `HasAbilitySource` (0x0071C0A0 through
+    /// `HasItemAbilitySource` 0x0062AA20) finds no source in it, so the slot's item ability is not made usable by it.
+    #[test]
+    fn rebuild_movie_quick_slots_0x0062e680_instance_is_no_ability_source() {
+        let mut r = Rig::new();
+        r.bar()
+            .slots
+            .insert((0, 0), item_slot(POTION, "potion", "potion_resref"));
+        r.rebuild();
+        assert_eq!(r.item_instances().len(), 1);
+        assert!(!crate::has_ability_source(&r.w, r.hero, POTION, "potion", None));
     }
 }
 

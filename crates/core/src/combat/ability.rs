@@ -877,7 +877,13 @@ pub fn find_instance(world: &World, data: Option<&dyn Data>, who: u32, ability: 
 /// `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the ability's first).
 /// The creature's own abilities have instances with no tag, so a tag finds none of them. The instance found is given by its
 /// `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own abilities.
-fn find_instance_for(world: &World, data: Option<&dyn Data>, who: u32, ability: i32, tag: &str) -> Option<u32> {
+pub(crate) fn find_instance_for(
+    world: &World,
+    data: Option<&dyn Data>,
+    who: u32,
+    ability: i32,
+    tag: &str,
+) -> Option<u32> {
     let kind = data
         .and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", ability, ""))
         .unwrap_or(0);

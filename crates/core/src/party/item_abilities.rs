@@ -76,6 +76,24 @@ pub fn instance_of<'a>(world: &'a World, who: u32, ability: i32, tag: &str) -> O
     find(world.party_state.item_abilities.get(&who)?, ability, tag)
 }
 
+/// `AbilityChains::CreateAbilityInstance(ability, 0, tag, resref)` (0x0062D960, its one caller the quickbar's rebuild
+/// 0x0062E763) for an item ability: a new instance, the constructor's SourceItem -1 (0x0075A230), its SourceItemTag (+0xC8) the
+/// tag as given (0x0062DA02), appended to the creature's item-ability list (`GetInstanceList` 0x00629F90 of the type,
+/// `push_back` 0x0062DA54). Its resref (+0x118) and the display it reads from it (`ReadItemDisplay` 0x0062A1B0) are the
+/// slot's template, which the interface reads from the slot.
+pub(crate) fn create_ability_instance(world: &mut World, who: u32, ability: i32, tag: &str) {
+    world
+        .party_state
+        .item_abilities
+        .entry(who)
+        .or_default()
+        .push(ItemInstance {
+            ability,
+            tag: tag.to_owned(),
+            item: crate::vm::value::OBJECT_INVALID,
+        });
+}
+
 /// `CCCreatureStats::HasAbilitySource` (0x0071C0A0): for a creature with the party's data (stats +0x1B4, tested at
 /// 0x0071C0A8; the jump to it at 0x0071C0AA) `CreatureAbilities::HasItemAbilitySource` (0x0062AA20): an instance of the ability and `tag` whose item
 /// (`SourceItem` +0xB8) is set, not −1, and is `item` where one is given; for one without, the ability in its own ability

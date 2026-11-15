@@ -1323,7 +1323,7 @@ mod items_tests {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
         let sword = r.item(SWORD);
         let before = cursor(&r);
@@ -1719,7 +1719,7 @@ mod items_tests {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.equip(hero, sword, 0, -1)));
@@ -2125,7 +2125,7 @@ mod items_tests {
         }
         r.w.interface.quickbars.insert(hero, bar);
         // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
-        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
         let errors = |w: &World| -> Vec<i32> {
             let bar = &w.interface.quickbars[&hero];
             (0..3)
@@ -2144,7 +2144,7 @@ mod items_tests {
         let mut bar = crate::Quickbar::default();
         bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
         r.w.interface.quickbars.insert(other, bar);
-        crate::rebuild_movie_quick_slots(&mut r.w, other);
+        r.with(|f| crate::rebuild_movie_quick_slots(f, other));
         r.with(|f| crate::update_quickbar_usable(f, other));
         assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
         r.w.interface.selected_char = Some(hero);
@@ -2188,7 +2188,7 @@ mod items_tests {
         bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
         r.w.interface.quickbars.insert(hero, bar);
         let cycle = |r: &mut Rig| {
-            crate::rebuild_movie_quick_slots(&mut r.w, hero);
+            r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
             for _ in 0..2 {
                 r.with(|f| crate::update_quickbar_usable(f, hero));
             }
@@ -3431,7 +3431,7 @@ mod items_tests {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
         assert!(!r.with(|f| crate::drop_item_gui(f, hero, 99_999)).done);
         assert_eq!(cursor(&r), 0, "no item, no step");
