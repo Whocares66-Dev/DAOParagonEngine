@@ -675,6 +675,98 @@ mod tests {
         assert_eq!(stack, [text("0.000000 0.000000 0.000000")]);
     }
 
+    /// VectorToString 0x0064F9D0 of a vector pushed x first: the one string it pushes.
+    fn vector_to_string(x: f32, y: f32, z: f32) -> String {
+        let stack = run(vec![
+            Op::Const(Value::Float(x)),
+            Op::Const(Value::Float(y)),
+            Op::Const(Value::Float(z)),
+            Op::Action {
+                command: VECTOR_TO_STRING,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        match stack.as_slice() {
+            [Value::String(s)] => s.to_string(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// StackPopVector 0x00A2F460 takes z, y, x off the stack; "%f %f %f" (0x00AF7090) writes x, y, z in that order, one
+    /// space apart, and the vector's three cells are replaced by the one string.
+    #[test]
+    fn vector_to_string_writes_x_y_z_one_space_apart() {
+        assert_eq!(vector_to_string(1.0, 2.0, 3.0), "1.000000 2.000000 3.000000");
+        assert_eq!(vector_to_string(-4.0, 0.0, 7.0), "-4.000000 0.000000 7.000000");
+    }
+
+    /// %f of the float widened to double: six decimals, the float's exact value rounded there.
+    #[test]
+    fn vector_to_string_writes_six_decimals_of_the_widened_float() {
+        assert_eq!(
+            vector_to_string(0.5, 0.1, 123_456.79),
+            "0.500000 0.100000 123456.789063"
+        );
+        assert_eq!(
+            vector_to_string(1e-7, 1e10, -2.5),
+            "0.000000 10000000000.000000 -2.500000"
+        );
+    }
+
+    /// The MSVC CRT rounds a tie at the sixth decimal away from zero (Rust's formatting rounds it to even).
+    #[test]
+    fn vector_to_string_rounds_a_tie_away_from_zero() {
+        assert_eq!(
+            vector_to_string(0.0078125, 0.0234375, -0.0078125),
+            "0.007813 0.023438 -0.007813"
+        );
+    }
+
+    /// The sign of a negative zero is written.
+    #[test]
+    fn vector_to_string_keeps_the_sign_of_negative_zero() {
+        assert_eq!(vector_to_string(-0.0, 0.0, -0.0), "-0.000000 0.000000 -0.000000");
+    }
+
+    /// Values that are not finite are written in the MSVC CRT's words: infinity, the default NaN (0xFFC00000) as the
+    /// indefinite, any other quiet NaN with its sign.
+    #[test]
+    fn vector_to_string_writes_non_finite_values_as_the_crt_does() {
+        assert_eq!(
+            vector_to_string(f32::INFINITY, f32::NEG_INFINITY, f32::from_bits(0xFFC0_0000)),
+            "1.#INF00 -1.#INF00 -1.#IND00"
+        );
+        assert_eq!(
+            vector_to_string(f32::from_bits(0x7FC0_0000), f32::from_bits(0xFFC0_0001), 0.0),
+            "1.#QNAN0 -1.#QNAN0 0.000000"
+        );
+    }
+
+    /// A top cell that is not a float fails StackPopVector 0x00A2F460, and the command with it (-639 at 0x0064FA48): no
+    /// string is pushed.
+    #[test]
+    fn vector_to_string_fails_without_a_vector_and_pushes_nothing() {
+        for top in [Value::Int(3), Value::Object(7)] {
+            let mut world = World::default();
+            let ops = vec![
+                Op::Const(Value::Float(1.0)),
+                Op::Const(Value::Float(2.0)),
+                Op::Const(top),
+                Op::Action {
+                    command: VECTOR_TO_STRING,
+                    args: 1,
+                },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
+    }
+
     /// The conversions keep the exe's results (IntToChar 0x0064FCA0 writes the number, FloatToInt 0x0064F3F0 gives the x87
     /// indefinite out of range, ObjectToString 0x0064F890 the signed id, ToString 0x00668F30 a string's refusal).
     #[test]
