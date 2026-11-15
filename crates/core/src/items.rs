@@ -3534,13 +3534,23 @@ mod items_tests {
         assert!(r.unequip(c, packed), "into the backpack");
         assert_eq!(r.slot(c, 0), Some(worn));
         assert_eq!(r.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S("i".into()), I(1)]), []);
+        // `ForScript_RemoveItemsByTag` 0x007621E0: each item's slot 0x198 with 0, its destroy queued (0x00762222).
+        assert!(
+            r.w.get(packed).unwrap().destroy_pending,
+            "enough in the backpack: its destroy asked"
+        );
+        r.w.destroy_due();
         assert!(r.w.get(packed).is_none(), "enough in the backpack: destroyed");
         assert!(r.w.get(worn).is_some());
         let packed = r.item(SWORD);
         assert!(r.unequip(c, packed));
         assert_eq!(r.call(c, REMOVE_ITEMS_BY_TAG, &[O(c), S("i".into()), I(2)]), []);
         assert!(r.w.backpack(c).is_empty(), "taken out of the backpack");
-        assert!(r.w.get(packed).is_some(), "and destroyed by no one");
+        r.w.destroy_due();
+        assert!(
+            r.w.get(packed).is_some_and(|o| !o.destroy_pending),
+            "and destroyed by no one"
+        );
         assert!(r.w.get(worn).is_none(), "the equipment's move is destroyed");
     }
 

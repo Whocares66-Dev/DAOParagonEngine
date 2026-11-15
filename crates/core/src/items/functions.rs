@@ -376,7 +376,7 @@ impl Functions<'_> {
             }
             REMOVE_ITEMS_BY_TAG => {
                 // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
-                // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
+                // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, `for_script_remove_items_by_tag`; each location's loop is `ItemLocation::RemoveByTag`
                 // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
                 // met; -1 is all): the backpack's first; the
                 // equipment's only for an n given (not -1) the backpack did not fill. Each taken
@@ -424,16 +424,18 @@ impl Functions<'_> {
                     .map(|&i| self.item(i).map_or(0, |i| i.stack))
                     .sum();
                 let short = !all && in_backpack < n;
+                // The move the command is handed and destroys (0x007621E0 at 0x006661AF), its items taken from their
+                // holders by `ItemLocation::Remove` 0x007619E0 as they are gathered.
+                let mut moved: Vec<u32> = Vec::new();
                 if short {
                     // A creature drops the Inventory's move for its equipment's (0x006B350F): what the Inventory took is
                     // out of the pack and destroyed by no one. The party, a placeable and a store hand the move on as it
                     // is (`ItemPossessor::TakeItemsByTag` 0x00763070), and the command destroys every item in it.
                     let dropped = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-                    let out = |f: &mut Self, item: u32| {
-                        if dropped {
-                            f.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
-                        } else {
-                            f.remove_and_destroy(item); // 0x007621E0 over the move's items
+                    let mut out = |f: &mut Self, item: u32| {
+                        f.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                        if !dropped {
+                            moved.push(item);
                         }
                     };
                     let taken: Vec<u32> = backpack.iter().copied().filter(|&i| !self.is_made(i)).collect();
@@ -480,11 +482,15 @@ impl Functions<'_> {
                     if (n <= 0 && !all) || (worn && all) {
                         break;
                     }
-                    let removed = self.remove_item(item, n);
+                    let Some((taken, removed)) = self.take_count(item, n) else {
+                        continue;
+                    };
+                    moved.extend(taken);
                     if n > 0 {
                         n -= removed;
                     }
                 }
+                self.for_script_remove_items_by_tag(moved); // 0x007621E0, CALL at 0x006661AF
             }
             COUNT_ITEMS_BY_TAG => {
                 // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the

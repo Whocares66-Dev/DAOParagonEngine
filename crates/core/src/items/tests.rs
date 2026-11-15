@@ -1174,10 +1174,10 @@ fn removed_counted_found_and_moved() {
     );
     // RemoveItemsByTag with no count leaves the worn one; with a count it takes it.
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
-    assert!(w.get(carried).is_none());
-    assert!(w.get(worn).is_some());
+    assert!(gone(&w, carried));
+    assert!(!gone(&w, worn));
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
-    assert!(w.get(worn).is_none());
+    assert!(gone(&w, worn));
     // MoveItem takes the item from wherever it is, the source only a possessor; not from
     // an item or to one.
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
@@ -8968,7 +8968,7 @@ fn script_command_removeitemsbytag_0x006660c0_defaults_the_count_and_matches_the
         "a tag of another case matches nothing"
     );
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo")]);
-    assert!(w.get(a).is_none() && w.get(b).is_none(), "no count removes all");
+    assert!(gone(&w, a) && gone(&w, b), "no count removes all");
 }
 
 /// A sword tagged `tag` made in `c`'s pack by CreateItemsOnObject.
@@ -8993,7 +8993,7 @@ fn script_command_removeitemsbytag_0x006660c0_takes_no_more_than_the_count() {
     let c = creature(&mut w);
     let items = [0; 3].map(|_| sword_tagged(&mut w, &data, c, "x"));
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
-    let left: Vec<u32> = items.into_iter().filter(|&i| w.get(i).is_some()).collect();
+    let left: Vec<u32> = items.into_iter().filter(|&i| !gone(&w, i)).collect();
     assert_eq!(left.len(), 1, "two taken, one left");
     assert!(
         w.get(c).unwrap().inventory.contains(&left[0]),
@@ -9011,7 +9011,7 @@ fn script_command_removeitemsbytag_0x006660c0_leaves_items_of_another_tag() {
     let hit = sword_tagged(&mut w, &data, c, "x");
     let other = sword_tagged(&mut w, &data, c, "y");
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x")]);
-    assert!(w.get(hit).is_none());
+    assert!(gone(&w, hit));
     assert!(w.get(c).unwrap().inventory.contains(&other), "another tag stays held");
 }
 
@@ -9032,7 +9032,7 @@ fn script_command_removeitemsbytag_0x006660c0_removes_nothing_for_a_non_possesso
     }
     let pushed = call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x")]);
     assert!(pushed.is_empty(), "nothing pushed for a possessor");
-    assert!(w.get(item).is_none());
+    assert!(gone(&w, item));
 }
 
 /// `ItemLocation::RemoveByTag` 0x00761B30: only a count of -1 is all (0x00761B9D); any other negative count takes nothing, the loop ending
@@ -9061,13 +9061,13 @@ fn script_command_removeitemsbytag_0x00761b30_takes_nothing_for_a_negative_count
         "a count of -2 takes nothing"
     );
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo"), I(1)]);
-    assert!(w.get(plain).is_none(), "the Backpack's match first");
+    assert!(gone(&w, plain), "the Backpack's match first");
     assert!(
         w.get(plot).is_some(),
         "the PlotItems' only for what the Backpack did not fill"
     );
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("Foo"), I(-1)]);
-    assert!(w.get(plot).is_none(), "-1 takes the PlotItems' too");
+    assert!(gone(&w, plot), "-1 takes the PlotItems' too");
 }
 
 /// `ScriptBackend::ForScript_MoveItemList` (0x007634B0, from CREATEITEMONOBJECT 0x00673630): every item made is moved into
@@ -9182,11 +9182,11 @@ fn take_items_by_tag_0x006b3410_returns_the_backpacks_move_when_it_fills_the_cou
     let worn = worn_sword(&mut w, &data, c, 0);
     let (a, b) = (tagged_sword(&mut w, &data, c), tagged_sword(&mut w, &data, c));
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
-    let gone = [a, b].iter().filter(|&&i| w.get(i).is_none()).count();
-    assert_eq!(gone, 1, "one of the backpack's, up to the count");
-    assert!(w.get(worn).is_some(), "the equipment is not asked");
+    let taken = [a, b].iter().filter(|&&i| gone(&w, i)).count();
+    assert_eq!(taken, 1, "one of the backpack's, up to the count");
+    assert!(!gone(&w, worn), "the equipment is not asked");
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(1)]);
-    assert!(w.get(a).is_none() && w.get(b).is_none());
+    assert!(gone(&w, a) && gone(&w, b));
     assert!(
         w.get(worn).is_some(),
         "exactly the count in the backpack: still not asked"
@@ -9207,8 +9207,8 @@ fn take_items_by_tag_0x006b3410_leaves_the_backpacks_items_undestroyed_when_shor
         !w.get(c).unwrap().inventory.contains(&packed),
         "taken out of the backpack"
     );
-    assert!(w.get(packed).is_some(), "and destroyed by no one");
-    assert!(w.get(worn).is_none(), "the equipment's move is the one destroyed");
+    assert!(!gone(&w, packed), "and destroyed by no one");
+    assert!(gone(&w, worn), "the equipment's move is the one destroyed");
 }
 
 /// `SUB ESI,[ESP+0x50]` at 0x006B34A7: the equipment is asked for `n` less what the backpack gave, so with one in the
@@ -9222,9 +9222,9 @@ fn take_items_by_tag_0x006b3410_asks_the_equipment_for_what_is_left_of_the_count
     let off = worn_sword(&mut w, &data, c, 1);
     let packed = tagged_sword(&mut w, &data, c);
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
-    let worn_left = [main, off].iter().filter(|&&i| w.get(i).is_some()).count();
+    let worn_left = [main, off].iter().filter(|&&i| !gone(&w, i)).count();
     assert_eq!(worn_left, 1, "the equipment asked for 2 - 1");
-    assert!(w.get(packed).is_some());
+    assert!(!gone(&w, packed));
     assert!(!w.get(c).unwrap().inventory.contains(&packed));
 }
 
@@ -9238,10 +9238,7 @@ fn take_items_by_tag_0x006b3410_takes_the_backpack_alone_for_all() {
     let worn = worn_sword(&mut w, &data, c, 0);
     let (a, b) = (tagged_sword(&mut w, &data, c), tagged_sword(&mut w, &data, c));
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
-    assert!(
-        w.get(a).is_none() && w.get(b).is_none(),
-        "every backpack match destroyed"
-    );
+    assert!(gone(&w, a) && gone(&w, b), "every backpack match destroyed");
     assert!(w.get(worn).is_some(), "the equipment is not asked");
     // With nothing in the backpack, -1 still asks no equipment.
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
@@ -9291,7 +9288,7 @@ fn inventory_remove_by_tag_0x00740430_asks_the_plot_items_for_the_whole_count() 
         !w.get(c).unwrap().inventory.contains(&plain),
         "the backpack's match taken out"
     );
-    assert!(w.get(plain).is_some(), "and destroyed by no one");
+    assert!(!gone(&w, plain), "and destroyed by no one");
     assert_eq!(
         w.get(plot).unwrap().item.as_ref().unwrap().stack,
         2,
@@ -9316,10 +9313,10 @@ fn inventory_remove_by_tag_0x00740430_leaves_the_plot_items_out_of_the_count() {
     let plot = tagged_sword(&mut w, &data, c);
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
-    assert!(w.get(worn).is_none(), "the equipment asked for 2 - 1");
+    assert!(gone(&w, worn), "the equipment asked for 2 - 1");
     for i in [plain, plot] {
         assert!(!w.get(c).unwrap().inventory.contains(&i), "taken out of the pack");
-        assert!(w.get(i).is_some(), "and destroyed by no one");
+        assert!(!gone(&w, i), "and destroyed by no one");
     }
 }
 
@@ -9333,8 +9330,8 @@ fn inventory_remove_by_tag_0x00740430_never_takes_the_money() {
     let copper = packed_item(&mut w, &data, c, crate::items::loot::COPPER, "x");
     let plain = packed_item(&mut w, &data, c, 2, "x");
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
-    assert!(w.get(plain).is_none(), "the backpack's match destroyed");
-    assert!(w.get(copper).is_some(), "the copper is not walked");
+    assert!(gone(&w, plain), "the backpack's match destroyed");
+    assert!(!gone(&w, copper), "the copper is not walked");
     assert!(w.get(c).unwrap().inventory.contains(&copper), "and stays held");
 }
 
@@ -9407,6 +9404,28 @@ fn inventory_remove_by_tag_0x00740430_has_the_partys_whole_move_destroyed_when_s
         .filter(|&i| !gone(&w, i) && w.get(i).is_some_and(|o| &*o.tag == "x"))
         .collect();
     assert_eq!(left, [plot], "the split-off part is destroyed too");
+}
+
+/// REMOVEITEMSBYTAG (0x006660C0) hands its move to `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0, at 0x006661AF):
+/// each item's slot 0x198 with 0, so a placeable's match short of the count is out of the chest at once, destroy-pending
+/// with its event 0xB due now, and gone only when that event is delivered.
+#[test]
+fn for_script_remove_items_by_tag_0x007621e0_destroys_the_commands_move_by_its_event() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = placeable(&mut w);
+    let item = packed_item(&mut w, &data, chest, 2, "x");
+    let other = packed_item(&mut w, &data, chest, 2, "y");
+    assert!(w.get(chest).unwrap().inventory.contains(&item), "fixture: held");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(chest), s("x"), I(3)]);
+    assert!(!w.get(chest).unwrap().inventory.contains(&item), "out of the chest");
+    let o = w.get(item).expect("not destroyed before its event");
+    assert!(o.destroy_pending);
+    assert_eq!(crate::world::destroy::due_at(&w, item), Some(w.now));
+    w.destroy_due();
+    assert!(w.get(item).is_none(), "its event 0xB destroys it");
+    assert!(w.get(chest).unwrap().inventory.contains(&other), "another tag stays");
 }
 
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a

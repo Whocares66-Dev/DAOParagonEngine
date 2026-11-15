@@ -546,22 +546,46 @@ impl Functions<'_> {
     /// item that is made ammunition (item +0x5D0, skipped by the handler before the take: `JNZ` at 0x0066C496). Answers how
     /// many were removed.
     pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
-        let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
+        let Some((taken, count)) = self.take_count(item, n) else {
             return 0;
         };
+        if let Some(taken) = taken {
+            self.world.destroy(taken);
+        }
+        count
+    }
+
+    /// `ItemLocation::Remove` (0x007619E0) as [`Self::remove_item`] asks it, without the destroy: 0 < n < the item's stack
+    /// (0x7FFFFFFF for an infinite one, 0x00761A88) splits `n` off as a copy (0x00761AAE) and takes the copy, any other n the
+    /// whole item; each is taken off its holder ([`Self::take_item`]). Answers the item taken (none where the split made
+    /// nothing) and the count removed; None for no item or made ammunition (item +0x5D0).
+    pub(crate) fn take_count(&mut self, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
+        let (stack, infinite) = self.item(item).map(|i| (i.stack, i.props.infinite))?;
         if self.is_made(item) {
-            return 0;
+            return None;
         }
         // The size `ItemLocation::Remove` compares the count with (0x00761A70 to 0x00761A88).
         let have = if infinite { i32::MAX } else { stack };
         if n > 0 && n < have {
-            if let Some(copy) = self.split_off(item, n) {
-                self.remove_and_destroy(copy);
+            let copy = self.split_off(item, n);
+            if let Some(copy) = copy {
+                self.take_item(copy);
             }
-            return n;
+            return Some((copy, n));
         }
-        self.remove_and_destroy(item);
-        stack
+        self.take_item(item);
+        Some((Some(item), stack))
+    }
+
+    /// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): the items of a move (its list at +0x24..+0x28, already
+    /// out of their holders), each asked its slot 0x198 with 0 (PUSH 0x0 at 0x00762220, CALL EAX at 0x00762222:
+    /// [`Self::for_script_destroy_object`]: out of any holder, its destroy event 0xB queued now), in the move's order;
+    /// then the list is cleared (`ECDynArray::Clear` 0x00634F20 at 0x0076222D), which the move's being consumed is here.
+    pub(crate) fn for_script_remove_items_by_tag(&mut self, moved: Vec<u32>) {
+        let now = self.world.now;
+        for item in moved {
+            self.for_script_destroy_object(item, 0, now); // CALL EAX at 0x00762222
+        }
     }
 
     /// `n` of an item as an item of its own (`0x00759740`, the copy the holder's `Backpack::Remove` 0x007619E0 splits off
@@ -3859,6 +3883,118 @@ mod tests {
             add_to(&mut w, chest, arriving, NO_EVENTS | NO_ALERT | NO_NEW_MARK);
             assert_eq!(w.get(chest).unwrap().inventory.len(), before + 1, "{tag}");
         }
+    }
+}
+
+#[cfg(test)]
+/// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): a move's items each asked their slot 0x198 with 0.
+mod remove_items_by_tag_tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::world::destroy::{DESTROY_EVENT, due_at};
+
+    /// A chest in its own area and `n` items in it, each tagged "gem".
+    fn chest_of(n: usize) -> (World, u32, Vec<u32>) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let gems = (0..n)
+            .map(|_| {
+                let gem = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+                let mut data = ItemData::of(&ItemTemplate::default());
+                data.owner = chest;
+                w.get_mut(gem).unwrap().item = Some(data);
+                w.get_mut(chest).unwrap().inventory.push(gem);
+                gem
+            })
+            .collect();
+        (w, chest, gems)
+    }
+
+    /// The objects the queued events 0xB go to, in the queue's order.
+    fn destroys(w: &World) -> Vec<u32> {
+        w.pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.plain == Some(DESTROY_EVENT))
+            .map(|(to, _)| to)
+            .collect()
+    }
+
+    /// The slot 0x198 with 0 (PUSH 0x0 at 0x00762220, CALL EAX at 0x00762222): each item destroy-pending with one event 0xB
+    /// due now, still there until it is delivered.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_queues_each_items_destroy_now() {
+        let (mut w, _, gems) = chest_of(2);
+        Functions::new(&mut w).for_script_remove_items_by_tag(gems.clone());
+        for &g in &gems {
+            let o = w.get(g).expect("not destroyed before its event");
+            assert!(o.destroy_pending);
+            assert_eq!(due_at(&w, g), Some(w.now));
+        }
+        w.destroy_due();
+        for &g in &gems {
+            assert!(w.get(g).is_none(), "its event 0xB destroys it");
+        }
+    }
+
+    /// The 0-delay destroy (`CCItem::ForScript_DestroyObject` 0x00752C90, its `ForScript_RemoveItem(item, -1)` at
+    /// 0x00752CA7): an item of the move still held leaves its holder, held by no one, and the holder is told
+    /// INVENTORY_REMOVED.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_takes_a_held_item_out_of_its_holder() {
+        let (mut w, chest, gems) = chest_of(1);
+        Functions::new(&mut w).for_script_remove_items_by_tag(gems.clone());
+        assert!(!w.get(chest).unwrap().inventory.contains(&gems[0]));
+        assert_eq!(w.get(gems[0]).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+        let told: Vec<(u32, Vec<u32>)> = w
+            .pending_events()
+            .into_iter()
+            .filter(|(_, q)| q.event.kind == EVENT_INVENTORY_REMOVED)
+            .map(|(to, q)| (to, q.event.objects.clone()))
+            .collect();
+        assert_eq!(told, [(chest, vec![gems[0]])]);
+    }
+
+    /// The loop 0x007621E7..0x00762227: index 0 upward to the list's count, each item once and none skipped; the events
+    /// 0xB queued in the move's order.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_walks_the_move_in_order_once_each() {
+        let (mut w, chest, gems) = chest_of(3);
+        let moved = vec![gems[2], gems[0], gems[1]];
+        Functions::new(&mut w).for_script_remove_items_by_tag(moved.clone());
+        assert_eq!(destroys(&w), moved);
+        assert!(w.get(chest).unwrap().inventory.is_empty(), "none skipped");
+    }
+
+    /// An empty move (the JZ at 0x007621EC, the JNC at 0x007621F8): nothing queued, nothing taken.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_does_nothing_for_an_empty_move() {
+        let (mut w, chest, gems) = chest_of(1);
+        let before = w.pending_events().len();
+        Functions::new(&mut w).for_script_remove_items_by_tag(Vec::new());
+        assert_eq!(w.pending_events().len(), before);
+        assert_eq!(w.get(chest).unwrap().inventory, gems);
+        assert!(!w.get(gems[0]).unwrap().destroy_pending);
+    }
+
+    /// An item not destroyable is still taken out (0x00752CA7) and its event 0xB queued, but the event destroys nothing.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_keeps_an_item_not_destroyable() {
+        let (mut w, chest, gems) = chest_of(1);
+        w.get_mut(gems[0]).unwrap().state.insert("destroyable", 0);
+        Functions::new(&mut w).for_script_remove_items_by_tag(gems.clone());
+        assert!(!w.get(chest).unwrap().inventory.contains(&gems[0]));
+        assert_eq!(destroys(&w), gems);
+        w.destroy_due();
+        assert!(w.get(gems[0]).is_some(), "not destroyable: kept");
+    }
+
+    /// The move cleared after the walk (`ECDynArray::Clear` at 0x0076222D): one destroy per item, none asked twice.
+    #[test]
+    fn for_script_remove_items_by_tag_0x007621e0_destroys_each_item_of_a_move_once() {
+        let (mut w, _, gems) = chest_of(2);
+        Functions::new(&mut w).for_script_remove_items_by_tag(gems.clone());
+        assert_eq!(destroys(&w), gems, "one event 0xB per item");
     }
 }
 
