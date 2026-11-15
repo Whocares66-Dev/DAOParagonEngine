@@ -305,14 +305,20 @@ pub fn fly_projectiles(
         let Some(p) = world.get(id).and_then(|o| o.projectile.clone()) else {
             continue;
         };
-        // `CProjectile::Update` (0x007E9630) first begins the cessation of one flown over 1000 m, whatever its state: it is
-        // removed with no flight and no impact.
-        if p.marked_for_removal || p.flying.lost() {
+        if p.marked_for_removal {
             world.destroy(id);
             continue;
         }
-        // `CProjectile::Update` (0x007E9630) flies only one launched (+0x448 = 2): a held one stays as it was made.
+        // `CProjectile::Update` (0x007E9630) flies only one launched (+0x448 = 2): a held one stays as it was made. One
+        // that has landed has arrived (state 3), its impact raised by `Arrive`: here it waits for `land_projectiles` to
+        // raise it, and is not taken away before.
         if p.landed || !p.launched {
+            continue;
+        }
+        // `CProjectile::Update` (0x007E9630) first begins the cessation of one flown over 1000 m: it is removed with no
+        // flight and no impact.
+        if p.flying.flown_too_far() {
+            world.destroy(id);
             continue;
         }
         let mut hook = p.hook;
@@ -1684,6 +1690,9 @@ mod tests {
         fly(&mut world, 0.2);
         let p = projectile(&world, id);
         assert!(p.landed && p.flying.flown > LONGEST_FLIGHT, "{}", p.flying.flown);
+        // Arrived (state 3), its impact is raised (`Arrive` 0x007E90B7): a later update's test does not take it back.
+        fly(&mut world, 0.3);
+        assert!(projectile(&world, id).landed);
         assert_eq!(impacts_to(&mut world, hero), 1);
 
         let (mut world, id, hero) = fired(Vec3::new(100.0, 0.0, 0.0), true);

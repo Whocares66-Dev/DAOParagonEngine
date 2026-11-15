@@ -905,7 +905,7 @@ pub(super) fn abilities_frame(
         // where it stands, else the point it was aimed at: `GetDestination` 0x007E7120), the velocity and the move, the step
         // swept against the level, and the arrival within a step of the aim (0x007E9170).
         // Flown over 1000 m, `CProjectile::Update` (0x007E9630) begins its cessation before it flies: removed with no impact.
-        if p.flying.lost() {
+        if p.flying.flown_too_far() {
             commands.entity(entity).despawn();
             continue;
         }

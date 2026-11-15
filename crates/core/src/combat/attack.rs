@@ -150,7 +150,7 @@ pub const LONGEST_FLIGHT: f32 = 1000.0;
 /// flight on a hit, a step under a micron, or, for a straight flight, within 1 cm of its aim. A straight flight (`Simulation`
 /// 0) re-reads its aim each update and runs at the row's speed ([`Flight::step`]), a homing polyline; a ballistic one
 /// (`Simulation` 1) flies the arc solved at its launch (`launch_angle`), gaining the fall; it ends clamped onto its aim or
-/// swept. One flown over 1000 m the host removes before its next update ([`Flying::lost`], 0x007E9630). The host supplies
+/// swept. One flown over 1000 m the host removes before its next update ([`Flying::flown_too_far`], 0x007E9630). The host supplies
 /// the aim and the ray.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flying {
@@ -303,12 +303,25 @@ impl Flying {
     }
 
     /// Whether it is to be removed with no impact: a ballistic launch out of range ([`Self::unreachable`]), or flown over
-    /// [`LONGEST_FLIGHT`]. `CProjectile::Update` (0x007E9630) tests the distance at its start, before the state's update
-    /// (0x007E9633..0x007E9644: `FCOMP` with the double at 0x00AEBC00, `TEST AH,0x41 / JNZ` skipping on a tie, below or a
-    /// NaN), and begins the cessation (`BeginCessation` 0x007E6B40, state 4) in place of the flight: the host asks this
-    /// before an update, so the step that carries it past 1000 m is flown, swept and may arrive as any other.
+    /// [`LONGEST_FLIGHT`] ([`Self::flown_too_far`]).
     pub fn lost(&self) -> bool {
-        self.unreachable || self.flown > LONGEST_FLIGHT
+        self.unreachable || self.flown_too_far()
+    }
+
+    /// The test `CProjectile::Update` (0x007E9630) makes at its start, before the state's update: the distance flown
+    /// (+0x468) over [`LONGEST_FLIGHT`] (0x007E9633..0x007E9644: `FCOMP` with the double at 0x00AEBC00, `TEST AH,0x41 /
+    /// JNZ` skipping on a tie, below or a NaN). The exe then begins the cessation (`BeginCessation` 0x007E6B40, state 4)
+    /// and runs that state in place of the flight (the jump table at 0x007E9659): no step, no sweep and no `Arrive`, so no
+    /// impact. The host asks this before each update of a projectile in flight and removes it, so the step that carries
+    /// it past 1000 m is flown, swept and may arrive as any other.
+    ///
+    /// Left to the drawing: the exe's projectile is not gone at once but fades over its cessation (state 4,
+    /// `UpdateCessation` 0x007E6CB0, the case at 0x007E9686), and one that arrived on the step past 1000 m (state 3,
+    /// `UpdateImpactTimer` 0x007E6C60, the case at 0x007E9673) has its stay cut short by the same test. Neither raises an
+    /// event, and both play on a model 1000 m of flight from where it left; the hosts remove the one in flight at once and
+    /// let an arrived one stay its `ImpactTimeout`.
+    pub fn flown_too_far(&self) -> bool {
+        self.flown > LONGEST_FLIGHT
     }
 
     /// Whether its launch found no arc to its aim and marked it for removal (`MarkForRemoval` 0x007E6850 from `Launch`
@@ -2639,11 +2652,17 @@ mod tests {
         let aim = Vec3::new(100.0, 0.0, 0.0);
         let mut arrow = launched(Vec3::ZERO, &ARROW, aim);
         arrow.flown = LONGEST_FLIGHT;
-        assert!(!arrow.lost(), "a tie is not over");
+        assert!(!arrow.flown_too_far() && !arrow.lost(), "a tie is not over");
+        arrow.flown = f32::NAN;
+        assert!(!arrow.flown_too_far(), "nor is a NaN");
         arrow.flown = LONGEST_FLIGHT - 1.0;
         let (stop, arrived) = arrow.update(&ARROW, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
         assert_eq!((stop, arrived), (None, false));
-        assert!(arrow.flown > LONGEST_FLIGHT && arrow.lost(), "{}", arrow.flown);
+        assert!(
+            arrow.flown > LONGEST_FLIGHT && arrow.flown_too_far() && arrow.lost(),
+            "{}",
+            arrow.flown
+        );
         assert!(!arrow.unreachable());
     }
 

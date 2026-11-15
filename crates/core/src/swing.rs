@@ -674,11 +674,11 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
     for a in away.iter_mut() {
         let target = a.target;
         let shot = &mut a.shot;
-        // `CProjectile::Update` (0x007E9630) first begins the cessation of an arrow flown over 1000 m (or one its miss's
-        // scatter marked for removal): it flies no more and raises no impact, its flight sound going with it.
+        // `CProjectile::Update` (0x007E9630) first begins the cessation of an arrow flown over 1000 m: it flies no more
+        // and raises no impact, its flight sound going with it.
         if !shot.arrived
             && shot.stuck.is_none()
-            && let Some(arrow) = shot.arrow.filter(|arrow| arrow.lost())
+            && let Some(arrow) = shot.arrow.filter(|arrow| arrow.flown_too_far())
         {
             shot.arrived = true;
             a.impact.done = true;
