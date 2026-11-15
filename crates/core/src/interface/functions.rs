@@ -619,15 +619,20 @@ impl Functions<'_> {
             // load adds to it) is a group: CloseQuestGroup completes its entries (CompletePlotGroup 0x006F5DA0, no event) and
             // RemoveQuest does nothing; any other name is one plot, which CloseQuestGroup completes (CompletePlot 0x006F5380,
             // no event) and RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0).
-            let name = m.pop_string()?;
+            // A cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken). Nothing more without a journal,
+            // the module's (`GetJournal` 0x005D5810 null without a module: `JZ` at 0x00663F7B, and RemoveQuest's after its call).
+            let name = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663F4B
+            if self.world.get(self.world.module()).is_none() {
+                return Ok(()); // CALL 0x005D5810 at 0x00663F72
+            }
             // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
             let group = self.world.journal.has_group(&name) /* CALL 0x00663F84 */
                 || self
                     .plot(&name)
                     .is_some_and(|p| p.entry_type == crate::world::plots::PLOT_GROUP_TYPE);
             match (command, group) {
-                (846, true) => self.complete_plot_group(&name, false),
-                (846, false) => self.complete_plot(&name, false),
+                (CLOSE_QUEST_GROUP, true) => self.complete_plot_group(&name, false), // CALL 0x006F5DA0 at 0x00663F96
+                (CLOSE_QUEST_GROUP, false) => self.complete_plot(&name, false),      // CALL 0x006F5380 at 0x00663FA2
                 (_, false) => {
                     self.world.journal.remove_plot(&name);
                 }
@@ -2542,6 +2547,123 @@ mod tests {
     fn set_story_plot_0x00663da0_answers_0_and_pushes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let (result, stack) = set_story_plot(&mut w, string(STORY_RESREF), &[I(8)]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
+    }
+
+    /// Runs `CloseQuestGroup` (846) over `cell`, then pushes `after`: the result and the stack left.
+    fn close_quest_group(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+        use crate::vm::commands::CLOSE_QUEST_GROUP;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops = vec![
+            Op::Const(cell),
+            Op::Action {
+                command: CLOSE_QUEST_GROUP,
+                args: 1,
+            },
+        ];
+        ops.extend(after.iter().cloned().map(Op::Const));
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let result = machine.run(&script, &mut Functions::new(w)).map_err(|_| ());
+        (result, machine.stack().to_vec())
+    }
+
+    /// Fixture: a top-level entry of the journal's active list, filed under `group`.
+    fn listed(w: &mut crate::World, resref: &str, group: &str) {
+        w.journal.active.push(crate::world::JournalEntry {
+            resref: resref.into(),
+            group: group.into(),
+            ..Default::default()
+        });
+    }
+
+    fn active(w: &crate::World) -> Vec<&str> {
+        w.journal.active.iter().map(|e| e.resref.as_str()).collect()
+    }
+
+    fn completed(w: &crate::World) -> Vec<&str> {
+        w.journal.completed.iter().map(|e| e.resref.as_str()).collect()
+    }
+
+    /// `CloseQuestGroup` (0x00663F00): a cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken) and
+    /// nothing is completed.
+    #[test]
+    fn close_quest_group_0x00663f00_fails_on_a_cell_that_is_no_string() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        let (result, _) = close_quest_group(&mut w, I(3), &[]);
+        assert!(result.is_err());
+        assert_eq!(active(&w), ["quest"]);
+        assert!(w.journal.completed.is_empty());
+    }
+
+    /// `CloseQuestGroup` (0x00663F00): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663F7B):
+    /// nothing is completed.
+    #[test]
+    fn close_quest_group_0x00663f00_completes_nothing_without_a_module() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        let module = w.module();
+        w.destroy(module);
+        let (result, _) = close_quest_group(&mut w, string("quest"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["quest"]);
+        assert!(w.journal.completed.is_empty());
+    }
+
+    /// `CloseQuestGroup` (0x00663F00): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00663F84) completes
+    /// every entry filed under it (`CompletePlotGroup` 0x006F5DA0); an entry of another group stays.
+    #[test]
+    fn close_quest_group_0x00663f00_completes_a_groups_entries() {
+        let (mut w, _) = crate::test_support::world();
+        w.journal.add_plot_group("grp", 0);
+        listed(&mut w, "a", "grp");
+        listed(&mut w, "b", "other");
+        listed(&mut w, "c", "grp");
+        let (result, _) = close_quest_group(&mut w, string("grp"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["b"]);
+        assert_eq!(completed(&w), ["a", "c"]);
+        assert!(w.journal.completed.iter().all(|e| e.completed));
+    }
+
+    /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but `CompletePlotGroup`
+    /// (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed under another case stays, and
+    /// the name is not taken as a plot either.
+    #[test]
+    fn close_quest_group_0x00663f00_a_group_found_without_case_completes_exact_matches() {
+        let (mut w, _) = crate::test_support::world();
+        w.journal.add_plot_group("grp", 0);
+        listed(&mut w, "a", "grp");
+        listed(&mut w, "GRP", "");
+        listed(&mut w, "b", "GRP");
+        close_quest_group(&mut w, string("GRP"), &[]);
+        assert_eq!(active(&w), ["a", "GRP"]);
+        assert_eq!(completed(&w), ["b"]);
+    }
+
+    /// `CloseQuestGroup` (0x00663F00): a name that is no group is one plot, completed (`CompletePlot` 0x006F5380, CALL at
+    /// 0x00663FA2): marked completed and moved to the completed list.
+    #[test]
+    fn close_quest_group_0x00663f00_completes_a_plot_that_is_no_group() {
+        let (mut w, _) = crate::test_support::world();
+        listed(&mut w, "quest", "");
+        listed(&mut w, "other", "");
+        let (result, _) = close_quest_group(&mut w, string("quest"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(active(&w), ["other"]);
+        assert_eq!(completed(&w), ["quest"]);
+        assert!(w.journal.completed[0].completed);
+    }
+
+    /// `CloseQuestGroup` (0x00663F00) answers 0 (`XOR EAX,EAX` at 0x00663FB8) and pushes nothing: the script goes on.
+    #[test]
+    fn close_quest_group_0x00663f00_answers_0_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = close_quest_group(&mut w, string("quest"), &[I(8)]);
         assert!(result.is_ok());
         assert!(matches!(stack.as_slice(), [Value::Int(8)]));
     }
