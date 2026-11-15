@@ -2067,6 +2067,19 @@ mod tests {
         assert!(w.interface.world_map.open);
     }
 
+    /// 0x006FFF40 sends SetFullScreenGUIMessage("WorldMap") with no check of the GUI status: the request is filed even at
+    /// status 0, and only the message's handler (0x0060B260, `world_map_refused`) drops it.
+    #[test]
+    fn open_primary_world_map_0x006fff40_files_the_request_whatever_the_gui_status() {
+        for status in [0, 1] {
+            let (mut w, ..) = world();
+            w.interface.world_map.gui_status = status;
+            assert!(open_primary(&mut w, Vec::new()).is_ok(), "{status}");
+            assert!(w.interface.world_map.open, "{status}");
+            assert_eq!(w.interface.world_map.gui_status, status);
+        }
+    }
+
     /// 0x00664FD0: with no module GetWorldMap 0x005D57E0 gives null (JZ 0x00664FDD): nothing is asked for, and the command
     /// succeeds.
     #[test]
