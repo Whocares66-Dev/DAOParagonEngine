@@ -873,7 +873,7 @@ impl Functions<'_> {
                 let none = Location::empty();
                 let holder = e.objects.first().copied().unwrap_or(OBJECT_INVALID);
                 let l = match self.world.get(holder) {
-                    _ if e.kind != 4 => none,
+                    _ if e.kind != crate::effects::TYPE_VISUAL_EFFECT => none, // CMP [ECX + 0x24], 4 at 0x00664745
                     Some(a) if a.kind == ObjectType::Area => Location {
                         area: holder,
                         position: e.vectors.first().copied().unwrap_or_default(),
@@ -6238,8 +6238,11 @@ mod get_max_health_tests {
 
 #[cfg(test)]
 mod get_m2da_rows_tests {
+    use crate::effects::TYPE_VISUAL_EFFECT;
+    use crate::math::Vec3;
     use crate::script_commands::GET_M2DA_ROWS;
-    use crate::{Functions, Machine, Op, Script, Value, World};
+    use crate::test_support::{creature, world};
+    use crate::{Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -6703,6 +6706,18 @@ mod get_m2da_rows_tests {
         assert_eq!(
             (l.area, l.position, l.orientation),
             (area, Vec3::new(3.0, 4.0, 5.0), Some(Vec3::new(0.0, 0.6, 0.8)))
+        );
+    }
+
+    /// 0x00664766 with `GetVector` 0x00A59F10: a vector the effect lacks is (0, 0, 0), the area still given.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_an_areas_missing_vectors_are_zero() {
+        let (mut w, area) = world();
+        let e = visual_effect(&mut w, TYPE_VISUAL_EFFECT, vec![area], vec![Vec3::new(3.0, 4.0, 5.0)]);
+        let l = visual_effect_location(&mut w, e);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, Vec3::new(3.0, 4.0, 5.0), Some(Vec3::ZERO))
         );
     }
 
