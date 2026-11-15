@@ -1468,12 +1468,34 @@ mod tests {
     }
 
     #[test]
-    fn a_run_answers_an_int_only_when_one_int_is_what_it_left() {
-        // CVirtualMachine::GetReturnInteger (0x00A2D1B0): a conditional's answer is a lone int; anything else is no answer.
+    fn get_return_integer_answers_the_int_a_run_returned() {
+        // CVirtualMachine::GetReturnInteger (0x00A2D1B0): a return of type 3 answers its value (+0x5C, 0x00A2D1C9).
         let mut m = Machine::default();
-        assert_eq!(m.return_integer(), None);
         m.push(Value::Int(4));
         assert_eq!(m.return_integer(), Some(4));
+        let mut m = Machine::default();
+        m.push(Value::Int(-1));
+        assert_eq!(m.return_integer(), Some(-1));
+    }
+
+    #[test]
+    fn get_return_integer_answers_nothing_for_a_return_of_another_type() {
+        // 0x00A2D1B0..0x00A2D1B8: a type other than 3 at +0x58 answers 0, nothing written.
+        let mut m = Machine::default();
+        m.push(Value::Float(4.0));
+        assert_eq!(m.return_integer(), None);
+        let mut m = Machine::default();
+        m.push(Value::String("4".to_owned()));
+        assert_eq!(m.return_integer(), None);
+    }
+
+    #[test]
+    fn get_return_integer_answers_nothing_when_no_value_was_returned() {
+        // RunLoadedScript zeroes the return type (0x00A31D53); RunScript fills it only for one cell left (0x00A3202F).
+        let m = Machine::default();
+        assert_eq!(m.return_integer(), None);
+        let mut m = Machine::default();
+        m.push(Value::Int(4));
         m.push(Value::Int(5));
         assert_eq!(m.return_integer(), None);
     }
