@@ -5700,7 +5700,8 @@ mod tests {
         assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
     }
 
-    /// A scripts double that runs nothing: a bind tells the module of its creature, which these tests do not read.
+    /// A scripts double that runs nothing: a bind delivers EVENT_TYPE_CREATURE_ENTERS_DIALOGUE to the module at once
+    /// (`BindLookAt` 0x007F2460 at 0x007F25A7), whose handler is no part of `GetAppearanceRecord` (0x007CE5A0).
     struct NoScripts;
 
     impl paragon_core::conversation::Scripts for NoScripts {
