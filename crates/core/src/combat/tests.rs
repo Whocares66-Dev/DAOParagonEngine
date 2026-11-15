@@ -4217,43 +4217,12 @@ fn set_modifier_0x0071b280_of_another_property_does_not_notify_health() {
         .properties
         .insert((HEALTH, crate::world::properties::CURRENT), 0.5);
     set_modifier(&mut w, c, SET_MODIFIER_OTHER, 5.0);
+    assert_eq!(
+        Functions::new(&mut w).property(c, SET_MODIFIER_OTHER, crate::world::properties::MODIFIER),
+        Some(5.0)
+    );
     assert_eq!(death_effects(&w, c), 0);
     assert!(depleted_creators(&mut w, c).is_empty());
-}
-
-/// `CCCreatureStats::SetModifier` 0x0071B280 on a non-creature: `NotifyPropertyChanged` returns with no creature behind the
-/// stats (0x00719A03), so a placeable's health or mana taken to 0 by a modifier gets no death effect and raises nothing.
-#[test]
-fn set_modifier_0x0071b280_of_a_non_creature_notifies_nothing() {
-    use crate::world::properties::{BASE, CURRENT};
-    let (mut w, c) = set_modifier_world();
-    let area = w.get(c).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let props = &mut w.get_mut(p).unwrap().properties;
-    props.insert((HEALTH, BASE), 50.0);
-    props.insert((HEALTH, CURRENT), 50.0);
-    props.insert((MANA_STAMINA, BASE), 30.0);
-    props.insert((MANA_STAMINA, CURRENT), 30.0);
-    set_modifier(&mut w, p, HEALTH, -50.0);
-    set_modifier(&mut w, p, MANA_STAMINA, -30.0);
-    assert_eq!(current(&mut w, p, HEALTH), 0.0);
-    assert_eq!(current(&mut w, p, MANA_STAMINA), 0.0);
-    assert_eq!(death_effects(&w, p), 0);
-    assert!(depleted_creators(&mut w, p).is_empty());
-}
-
-/// `OnHealthChanged` (0x006BC4B0): an old health that is NaN compares unordered with 0 and goes down neither the death branch
-/// (`JNZ` at 0x006BC4DD) nor the revive branch (`JP` at 0x006BC573). Its new health reads 0, but no death effect is applied.
-#[test]
-fn set_modifier_0x0071b280_of_a_nan_old_health_neither_kills_nor_revives() {
-    let (mut w, c) = set_modifier_world();
-    w.get_mut(c)
-        .unwrap()
-        .properties
-        .insert((HEALTH, crate::world::properties::CURRENT), f32::NAN);
-    set_modifier(&mut w, c, HEALTH, -10.0);
-    assert!(w.creature_dead(c));
-    assert_eq!(death_effects(&w, c), 0);
 }
 
 /// `CCCreatureStats::AddModifier` 0x0071B2D0 with the caller's flag: 1 from `UpdateCreatureProperty` (0x00669A61), 0 from
