@@ -802,7 +802,8 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
             tag: "GEN_IM_POTION".into(),
             template: "gen_im_cns_pot".into(),
             reason: -1,
-            changed: false,
+            // A new record is the constructor's, marked changed (`QuickslotEntry` 0x00629FD0, 0x0062A022).
+            changed: true,
         }
     );
     let usable = |w: &mut World, slot: i32| {

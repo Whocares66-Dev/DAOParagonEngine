@@ -1384,8 +1384,8 @@ mod tests {
         r.bar().slots.insert((0, 9), QuickSlot::ability(SPELL));
         r.set(-1, SKILL, "", "");
         assert_eq!(r.slot(10).map(|s| s.ability), Some(SKILL), "9 held: the next free");
-        r.set(-1, SPELL + 1, "", "");
-        assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 1));
+        r.set(-1, SPELL + 10, "", "");
+        assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 10));
     }
 
     /// 0x0071F363 (`JA`, unsigned): a slot above 49, given (50, or a negative one other than -1) or found on a full bar,
@@ -1443,9 +1443,9 @@ mod tests {
         s.reason = 7;
         s.changed = false;
         r.bar().slots.insert((0, 4), s);
-        r.set(4, SPELL + 1, "", "");
+        r.set(4, SPELL + 10, "", "");
         let s = r.slot(4).unwrap();
-        assert_eq!((s.ability, s.reason, s.changed), (SPELL + 1, 7, false));
+        assert_eq!((s.ability, s.reason, s.changed), (SPELL + 10, 7, false));
     }
 
     /// 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no record gets a new one, its
@@ -1702,11 +1702,11 @@ mod tests {
         let (mut w, _) = world();
         let hero = w.hero();
         crate::set_selection(&mut w, hero, false);
-        let mut bar = Quickbar::default();
-        bar.current = current;
-        for (k, s) in slots {
-            bar.slots.insert(*k, s.clone());
-        }
+        let bar = Quickbar {
+            current,
+            slots: slots.iter().cloned().collect(),
+            ..Quickbar::default()
+        };
         w.interface.quickbars.insert(hero, bar);
         (w, hero)
     }
