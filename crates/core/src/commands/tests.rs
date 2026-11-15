@@ -4583,6 +4583,24 @@ fn getfacingfromlocation_0x0065b630_pushes_one_float_and_changes_nothing() {
     assert_eq!(call(&mut w, c, GET_FACING_FROM_LOCATION, &[v]), first);
 }
 
+/// GetFacingFromLocation (0x0065B630): a raw orientation is read mirrored in y (the -1.0 at 0x0065B68C) before ToAngle
+/// (0x004EE570, atan2(-x, y)): -x reads 90 and +x -90, and the diagonals (-1, -1) 45, (-1, 1) 135, (1, -1) -45, (1, 1) -135.
+#[test]
+fn getfacingfromlocation_0x0065b630_reads_a_raw_vector_mirrored_in_y() {
+    let mut w = World::default();
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(-1.0, 0.0, 0.0))), 90.0);
+    assert_eq!(facing_from_location(&mut w, oriented(Vec3::new(1.0, 0.0, 0.0))), -90.0);
+    for (x, y, read) in [
+        (-1.0, -1.0, 45.0),
+        (-1.0, 1.0, 135.0),
+        (1.0, -1.0, -45.0),
+        (1.0, 1.0, -135.0),
+    ] {
+        let f = facing_from_location(&mut w, oriented(Vec3::new(x, y, 0.0)));
+        assert!((f - read).abs() < 1e-3, "({x}, {y}): {f}");
+    }
+}
+
 /// Sub-action 42 (`Turn` 0x007A6BA0) for a move to `l`: one run of `TurnToward` (0x007A51F0) for `object` facing `facing`
 /// toward the location's way, or `Done` where it has none.
 fn turn_answer(w: &mut World, object: u32, l: &Location, facing: f32) -> crate::TurnRun {
