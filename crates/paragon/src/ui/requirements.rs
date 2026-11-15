@@ -93,7 +93,7 @@ pub(crate) fn ask_item_property_conditions(
     };
     for (creature, item, property) in wanted {
         let ok = crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
-            paragon_core::item_restriction_answer(f, creature, item, property) == 1
+            paragon_core::meets_item_property_condition(f, creature, item, property)
         });
         tree.0
             .lock()

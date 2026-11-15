@@ -286,8 +286,8 @@ pub use interface::{floaty as floaty_layer, scenes, tree as gui_tree};
 pub use interface::{paperdoll as gui_paperdoll, screens as gui_screens};
 pub use items::can_use::{
     EquipmentLayout, IGNORE_REQUIREMENTS, RESTRICTION, RequirementsCreature, equipment_layout, get_item_requirements,
-    get_item_requirements_ids, has_item_ability, item_requirement, item_restriction_answer, meets_item_requirement,
-    quickbar_locked_out, requirement_count,
+    get_item_requirements_ids, has_item_ability, item_requirement, item_restriction_answer,
+    meets_item_property_condition, meets_item_requirement, quickbar_locked_out, requirement_count,
 };
 pub use items::item_props::landed_blow;
 pub use items::loot::{

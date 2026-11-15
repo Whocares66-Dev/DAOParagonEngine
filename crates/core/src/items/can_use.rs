@@ -169,6 +169,13 @@ pub fn item_restriction_answer(f: &mut Functions<'_>, creature: u32, item: u32, 
         .unwrap_or(0)
 }
 
+/// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60), the interface's question for one of an item's restrictions
+/// (`GuiFSCommand::GetItemRequirements` 0x00715440): [`item_restriction_answer`], passing only where the script set exactly 1
+/// (the `CMP [EBP+0xC70], 1` / SETZ at 0x006AD0E6); a 0, another value or a script that does not load fails.
+pub fn meets_item_property_condition(f: &mut Functions<'_>, creature: u32, item: u32, property: i32) -> bool {
+    item_restriction_answer(f, creature, item, property) == 1
+}
+
 /// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
 /// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
 pub fn quickbar_locked_out(world: &crate::world::World, creature: u32) -> bool {
@@ -1113,5 +1120,192 @@ mod tests {
         assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
         let hero = world.hero();
         assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));
+    }
+
+    /// `itemprps.ConditionScript` by row: each property's own script, `cond_<row>`; none for the properties listed.
+    struct Conditions(&'static [i32]);
+
+    impl Data for Conditions {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == ITEM_PROPERTIES && column == "ConditionScript" && !self.0.contains(&row))
+                .then(|| format!("cond_{row}"))
+        }
+    }
+
+    /// Compiled scripts by name.
+    #[derive(Default)]
+    struct Compiled(std::collections::HashMap<String, std::sync::Arc<crate::Script>>);
+
+    impl Compiled {
+        fn with(mut self, name: &str, mut ops: Vec<crate::Op>) -> Self {
+            ops.push(crate::Op::Retn);
+            self.0
+                .insert(name.into(), std::sync::Arc::new(crate::Script::assemble(name, ops)));
+            self
+        }
+    }
+
+    impl crate::Scripts for Compiled {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// `SetCanUseItem(creature, value)` (813).
+    fn set_can_use(creature: u32, value: i32) -> Vec<crate::Op> {
+        use crate::Op;
+        use crate::Value::{Int, Object};
+        vec![
+            Op::Const(Int(value)),
+            Op::Const(Object(creature)),
+            Op::Action {
+                command: crate::script_commands::SET_CAN_USE_ITEM,
+                args: 2,
+            },
+        ]
+    }
+
+    /// `MeetsItemPropertyCondition` asked with these tables and scripts.
+    fn meets(
+        world: &mut crate::world::World,
+        d: &Conditions,
+        scripts: &mut Compiled,
+        creature: u32,
+        item: u32,
+        property: i32,
+    ) -> bool {
+        let mut f = Functions::new(world);
+        f.data = Some(d);
+        f.scripts = Some(scripts);
+        meets_item_property_condition(&mut f, creature, item, property)
+    }
+
+    /// 0x006ACFE5: the flag is cleared before the script runs, so a 1 left from before does not pass; neither a script that
+    /// sets nothing nor a property with no script.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_clears_the_flag_first() {
+        let (mut world, creature, item) = creature_and_item();
+        let mut scripts = Compiled::default().with("cond_7", vec![]);
+        world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
+        assert!(!meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        world.get_mut(creature).unwrap().state.insert(CAN_USE_ITEM, 1);
+        assert!(!meets(&mut world, &Conditions(&[8]), &mut scripts, creature, item, 8));
+        assert_eq!(world.get(creature).unwrap().state.get(CAN_USE_ITEM), Some(&0));
+    }
+
+    /// 0x006AD025: the script run is the property's own row's `ConditionScript`.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_runs_the_rows_condition_script() {
+        let (mut world, creature, item) = creature_and_item();
+        let mut scripts = Compiled::default()
+            .with("cond_7", set_can_use(creature, 1))
+            .with("cond_9", set_can_use(creature, 0));
+        let d = Conditions(&[]);
+        assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
+        assert!(!meets(&mut world, &d, &mut scripts, creature, item, 9));
+    }
+
+    /// 0x006AD05B..0x006AD0A4: event 70, its creator the creature, object 0 the item, object 1 the creature, int 0 the property,
+    /// run on the creature at once.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_runs_event_70_with_item_creature_and_property() {
+        use crate::Op;
+        use crate::Value::{Int, Object, String as Text};
+        use crate::script_commands::{
+            GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
+            SET_LOCAL_OBJECT,
+        };
+        let (mut world, creature, item) = creature_and_item();
+        let event = || Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        };
+        let keep = |command: u16, name: &str| {
+            vec![
+                Op::Const(Text(std::sync::Arc::from(name))),
+                Op::Const(Object(creature)),
+                Op::Action { command, args: 3 },
+            ]
+        };
+        let mut ops = vec![
+            event(),
+            Op::Action {
+                command: GET_EVENT_TYPE,
+                args: 1,
+            },
+        ];
+        ops.extend(keep(SET_LOCAL_INT, "kind"));
+        ops.extend([
+            event(),
+            Op::Action {
+                command: GET_EVENT_CREATOR,
+                args: 1,
+            },
+        ]);
+        ops.extend(keep(SET_LOCAL_OBJECT, "creator"));
+        for (index, name) in [(0, "object0"), (1, "object1")] {
+            ops.extend([
+                Op::Const(Int(index)),
+                event(),
+                Op::Action {
+                    command: GET_EVENT_OBJECT,
+                    args: 2,
+                },
+            ]);
+            ops.extend(keep(SET_LOCAL_OBJECT, name));
+        }
+        ops.extend([
+            Op::Const(Int(0)),
+            event(),
+            Op::Action {
+                command: GET_EVENT_INTEGER,
+                args: 2,
+            },
+        ]);
+        ops.extend(keep(SET_LOCAL_INT, "int0"));
+        ops.extend(set_can_use(creature, 1));
+        let mut scripts = Compiled::default().with("cond_7", ops);
+        assert!(meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7));
+        let locals = &world.get(creature).unwrap().locals;
+        assert_eq!(locals.ints.get("kind").copied(), Some(EVENT_RESTRICTION));
+        assert_eq!(locals.ints.get("int0").copied(), Some(7));
+        assert_eq!(locals.objects.get("creator").copied(), Some(creature));
+        assert_eq!(locals.objects.get("object0").copied(), Some(item));
+        assert_eq!(locals.objects.get("object1").copied(), Some(creature));
+    }
+
+    /// 0x006AD0E6 (CMP 1, SETZ): only exactly 1 passes; 0, 2 and -1 fail.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_passes_only_on_exactly_one() {
+        for (value, expect) in [(1, true), (0, false), (2, false), (-1, false)] {
+            let (mut world, creature, item) = creature_and_item();
+            let mut scripts = Compiled::default().with("cond_7", set_can_use(creature, value));
+            assert_eq!(
+                meets(&mut world, &Conditions(&[]), &mut scripts, creature, item, 7),
+                expect,
+                "SetCanUseItem {value}"
+            );
+        }
+    }
+
+    /// 0x006ACFE5 at each call: a pass does not carry over to the next question, whose script sets nothing.
+    #[test]
+    fn meets_item_property_condition_0x006acf60_asks_each_question_afresh() {
+        let (mut world, creature, item) = creature_and_item();
+        let mut scripts = Compiled::default()
+            .with("cond_7", set_can_use(creature, 1))
+            .with("cond_9", vec![]);
+        let d = Conditions(&[]);
+        assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
+        assert!(!meets(&mut world, &d, &mut scripts, creature, item, 9));
+        assert!(meets(&mut world, &d, &mut scripts, creature, item, 7));
     }
 }
