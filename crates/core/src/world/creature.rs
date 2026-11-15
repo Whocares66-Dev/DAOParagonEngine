@@ -904,12 +904,14 @@ impl Functions<'_> {
         // the engine chooses it (or the one a script pinned), -1 unlocking.
         if command == GET_AI_LEVEL {
             let o = m.pop_object()?;
-            // -1 where no object is found (0x00659E08, the branch at 0x00659E12: the answer starts at -1 and is written by a found object).
-            // A found object that is no creature has the exe read its +0x2b0, which another class holds a different field at: 0 here.
-            let v = match self.world.get(o) {
-                None => -1,
-                Some(x) if fits(x) => crate::party::ai_level(self.world, o),
-                Some(_) => 0,
+            // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B): an area, the module or the party is none,
+            // and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12). Any
+            // other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or an
+            // area of effect's as well as a creature's (`held_ai_level`).
+            let v = if self.world.object(o).is_some() {
+                crate::party::held_ai_level(self.world, o)
+            } else {
+                -1
             };
             m.push(Value::Int(v));
             return Ok(());
@@ -1742,6 +1744,98 @@ mod tests {
     use crate::vm::value::Value;
     use crate::vm::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
+
+    /// Runs `GetAILevel(object)` and answers the stack it leaves, or the script's failure.
+    fn get_ai_level(world: &mut World, object: Value) -> Result<Vec<Value>, crate::vm::machine::Error> {
+        use crate::vm::machine::{Machine, Op, Script};
+        let script = std::sync::Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(object),
+                Op::Action {
+                    command: crate::vm::commands::GET_AI_LEVEL,
+                    args: 1,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut crate::vm::functions::Functions::new(world))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// GetAILevel 0x00659DE0: a creature pushes the level its CCObject holds at +0x2B0 (0x00659E14), as stored.
+    #[test]
+    fn get_ai_level_0x00659de0_a_creature_answers_its_held_level() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        for level in [0, 2, 4] {
+            crate::party::ccobject_set_ai_level(&mut w, c, level);
+            assert_eq!(get_ai_level(&mut w, O(c)).unwrap(), [I(level)], "{level}");
+        }
+    }
+
+    /// A creature no level was ever stored on holds the constructor's -1.
+    #[test]
+    fn get_ai_level_0x00659de0_a_creature_with_no_level_answers_minus_1() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        assert_eq!(get_ai_level(&mut w, O(c)).unwrap(), [I(-1)]);
+    }
+
+    /// A placeable, a trigger and an area of effect hold 0 from their making (`AIMaster::SetAILevel(this, 0)` in their
+    /// constructors) and answer it, then any level stored on them.
+    #[test]
+    fn get_ai_level_0x00659de0_a_placeable_trigger_or_aoe_answers_its_level() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        for kind in [ObjectType::Placeable, ObjectType::Trigger, ObjectType::AreaOfEffect] {
+            let o = w.add(kind, "o", "o", area, Vec3::ZERO);
+            assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(0)], "{kind:?}");
+            crate::party::ccobject_set_ai_level(&mut w, o, 3);
+            assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(3)], "{kind:?}");
+        }
+    }
+
+    /// An area, the module and the party are not answered by `GetObjectById` (0x005D5BE0): -1 (`OR ESI,-1` at 0x00659E08,
+    /// `JZ` at 0x00659E12), whatever level is stored on them.
+    #[test]
+    fn get_ai_level_0x00659de0_an_area_the_module_or_the_party_answers_minus_1() {
+        let mut w = World::default();
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        let party = w.party();
+        for o in [area, module, party] {
+            crate::party::ccobject_set_ai_level(&mut w, o, 2);
+            assert_eq!(get_ai_level(&mut w, O(o)).unwrap(), [I(-1)], "{o:x}");
+        }
+    }
+
+    /// An id not there pushes -1: OBJECT_INVALID, an id never made, a destroyed object.
+    #[test]
+    fn get_ai_level_0x00659de0_an_id_not_there_answers_minus_1() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        crate::party::ccobject_set_ai_level(&mut w, c, 2);
+        assert_eq!(
+            get_ai_level(&mut w, O(crate::vm::value::OBJECT_INVALID)).unwrap(),
+            [I(-1)]
+        );
+        assert_eq!(get_ai_level(&mut w, O(c + 1000)).unwrap(), [I(-1)]);
+        w.destroy(c);
+        assert_eq!(get_ai_level(&mut w, O(c)).unwrap(), [I(-1)]);
+    }
+
+    /// A value that is not an object fails StackPopObject and the script (-639, 0x00659DF4).
+    #[test]
+    fn get_ai_level_0x00659de0_a_non_object_fails_the_script() {
+        let mut w = World::default();
+        assert!(get_ai_level(&mut w, I(2)).is_err());
+        assert!(get_ai_level(&mut w, Value::Float(2.0)).is_err());
+    }
 
     /// A creature in a new world, for `SetWeaponSetRecord`'s tests: its record and style after `record` is set.
     fn record_and_style(record: i32) -> (Option<i32>, i32) {
