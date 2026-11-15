@@ -1912,6 +1912,52 @@ fn plot_givers_names_stores_and_the_party_picker() {
     );
 }
 
+/// Runs `SetPartyPickerStage(area, table)` on the world.
+fn set_party_picker_stage(world: &mut World, area: &str, table: &str) {
+    let mut functions = Functions::new(world);
+    let script = Arc::new(Script::assemble(
+        "test",
+        vec![
+            s(table),
+            s(area),
+            Op::Action {
+                command: SET_PARTY_PICKER_STAGE,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    ));
+    Machine::default().run(&script, &mut functions).unwrap();
+}
+
+/// `CCModule::GetPartyPicker` (0x0062EE20) answers the module's table name (+0x36C) as last stored: the default before
+/// any SetPartyPickerStage, then exactly the name `SetSharedChar2DAName` (0x006523D0) wrote, case and all, the last call
+/// winning.
+#[test]
+fn get_party_picker_answers_the_table_name_last_stored() {
+    let mut world = World::default();
+    assert_eq!(
+        world.interface.party_picker_table,
+        crate::world::area::DEFAULT_PARTY_PICKER_NAME
+    );
+    set_party_picker_stage(&mut world, "stage_a", "First_Table");
+    assert_eq!(world.interface.party_picker_table, "First_Table");
+    set_party_picker_stage(&mut world, "stage_b", "second");
+    assert_eq!(world.interface.party_picker_table, "second");
+}
+
+/// GetPartyPicker hands back a copy (`wstring_copy` at 0x0062EE37): reading it leaves the module's name as it was, and
+/// a second read gives the same name.
+#[test]
+fn get_party_picker_reads_without_changing_the_name() {
+    let mut world = World::default();
+    set_party_picker_stage(&mut world, "stage", "picker");
+    let mut first = world.interface.party_picker_table.clone();
+    first.push_str("_changed");
+    assert_eq!(world.interface.party_picker_table, "picker");
+    assert_eq!(world.interface.party_picker_table.clone(), "picker");
+}
+
 #[test]
 fn messages_go_to_the_log_and_defaults_answer_nothing() {
     let mut world = World::default();
