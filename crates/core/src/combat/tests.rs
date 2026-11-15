@@ -1570,6 +1570,93 @@ fn is_dead_and_get_health_agree() {
     assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
 }
 
+/// IsDead 0x0065A3A0 of a creature: its current health truncated to an int at or below 0
+/// (0x00695300's SETLE on slot +0x120); 0.4 is dead, a negative health too, 12 is alive.
+#[test]
+fn is_dead_0x0065a3a0_of_a_creature_is_its_truncated_health_at_or_below_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().properties.insert((HEALTH, BASE), 50.0);
+    for (health, dead) in [(0.4, 1), (0.0, 1), (-3.0, 1), (1.0, 0), (12.0, 0)] {
+        w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), health);
+        assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(dead)], "health {health}");
+    }
+}
+
+/// IsDead 0x0065A3A0 of a creature nothing has given health: the default, alive.
+#[test]
+fn is_dead_0x0065a3a0_of_a_creature_with_no_health_set_is_false() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(c)]), [I(0)]);
+}
+
+/// IsDead 0x0065A3A0 of a placeable: its health at or below 0; with none set it is 0, dead.
+#[test]
+fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
+    w.get_mut(p).unwrap().state.insert("health", 30);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(0)]);
+    w.get_mut(p).unwrap().state.insert("health", -2);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
+}
+
+/// IsDead 0x0065A3A0 of a waypoint: its slot +0x120 answers 1, never dead.
+#[test]
+fn is_dead_0x0065a3a0_of_a_waypoint_is_false() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let wp = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(wp)]), [I(0)]);
+}
+
+/// IsDead 0x0065A3A0 of any other kind (an item, a trigger): the slot answers -1, dead.
+#[test]
+fn is_dead_0x0065a3a0_of_an_item_or_trigger_is_true() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(item)]), [I(1)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(trigger)]), [I(1)]);
+}
+
+/// IsDead 0x0065A3A0 of an id that is no object: GetObjectById's null (0x0065A3D1) leaves 0.
+#[test]
+fn is_dead_0x0065a3a0_of_no_object_is_false() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert_eq!(call(&mut w, c, IS_DEAD, &[O(0x7FFF_0000)]), [I(0)]);
+}
+
+/// IsDead 0x0065A3A0 pops its one object and pushes one int, leaving what was under it.
+#[test]
+fn is_dead_0x0065a3a0_pops_one_object_and_pushes_one_int() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(O(c)),
+        Op::Action {
+            command: IS_DEAD,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(7), I(0)]);
+}
+
 /// SetDead has no handler in the exe: the calling script aborts (-642), as for 649 and 650.
 #[test]
 fn set_dead_aborts_the_script() {
