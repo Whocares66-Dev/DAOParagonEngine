@@ -166,7 +166,8 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
     assert_eq!(world.instant_visuals[0].1.ints, [1514]);
     assert_eq!(world.instant_visuals[0].1.ability, 200_254);
 
-    // Death stops the crust (kept, valid), and a script's innate apply on the corpse adds none.
+    // Death stops the crust (kept, valid), and a script's innate apply on the corpse is listed all the same: the command
+    // (0x0065D300) has no death test, and AddEffect (0x007A1A20) lists what it is given.
     Functions::new(&mut world).apply_death_natively(c, c);
     expire(&mut world);
     assert_eq!(world.get(c).unwrap().effects.len(), 1);
@@ -174,7 +175,20 @@ fn visual_effects_kept_handed_over_and_taken_at_death() {
     let mut again = call(3006, DURATION_INNATE, 0);
     again.push(Op::Retn);
     run(&mut world, c, again);
-    assert_eq!(world.get(c).unwrap().effects.len(), 1);
+    let listed: Vec<_> = world
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .map(|e| (e.kind, e.duration_type, e.ints.clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (TYPE_VISUAL_EFFECT, DURATION_INNATE, vec![3006]),
+            (TYPE_VISUAL_EFFECT, DURATION_INNATE, vec![3006])
+        ]
+    );
 }
 
 #[test]

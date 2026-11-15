@@ -480,31 +480,28 @@ impl Functions<'_> {
                 m.push(Value::Int(effects_flags(self.world, self.data, object)));
             }
             APPLY_EFFECT_VISUAL_EFFECT => {
-                // ApplyEffectVisualEffect (0x0065D300, effect_access.md): a visual effect (type
-                // 4) made and put on any object (not an area or the module): the row in int 0,
-                // the duration type as its low byte, no Prepare. Its native start: the row also in
-                // engine int 2, the holder in object 0 (GetVisualEffectLocation reads it); an
-                // innate one (5) on a creature with its death effect is refused. The host draws it from the list.
+                // ApplyEffectVisualEffect (ScriptCommand::EFFECTVISUALEFFECT 0x0065D300, effect_access.md): a new visual
+                // effect (`CGameEffect(4)` at 0x0065D3D2), no Prepare: the duration type its low byte (`MOVZX` at
+                // 0x0065D3ED, any value kept), the row in int 0 (`SetInteger(0)` at 0x0065D3FE), the duration in whole
+                // milliseconds for any duration type (times the double 1000.0 at 0x00AEBC00, `FISTP` truncating at
+                // 0x0065D423), the creator through `SetCreatorFromObjectId` (0x0079F410 at 0x0065D438, [`creator_of`]), the
+                // ability as given (0x0065D441). It goes on whatever `GetObjectById` (0x005D5BE0 at 0x0065D452) answers,
+                // anything but an area, the module or the party (`ObjectType::is_object`), through the holder's AddEffect
+                // (0x007A1A20 at 0x0065D45F, [`Self::hold_effect`]), its type not tested; for any other id it is freed
+                // (0x0065D481). The visual's own start, an innate one under a death made no picture, is the type-4
+                // handler's (`apply_visual_effect`, 0x007A00A0). The host draws it from the list.
                 let creator = m.pop_object()?;
                 let target = m.pop_object()?;
                 let vfx = m.pop_int()?;
                 let duration_type = i32::from(m.pop_int()? as u8);
                 let duration = m.pop_float()?;
                 let ability = m.pop_int()?;
-                let Some(o) = self
-                    .world
-                    .get(target)
-                    .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
-                else {
-                    return Ok(());
-                };
-                let dying = self.world.is_dead(target) || o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
-                if duration_type == DURATION_INNATE && o.kind == ObjectType::Creature && dying {
+                if !self.world.get(target).is_some_and(|o| o.kind.is_object()) {
                     return Ok(());
                 }
                 let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
                 e.duration_type = duration_type;
-                e.duration = duration;
+                e.duration = crate::ai_slice::ms_of(duration) / crate::ai_slice::MS_PER_SECOND;
                 e.ability = ability;
                 e.ints = vec![vfx];
                 self.hold_effect(target, e);
@@ -1226,6 +1223,180 @@ mod tests {
                 w.get(area).unwrap().effects.iter().filter(|e| e.kind == KIND).count(),
                 1
             );
+        }
+    }
+
+    /// `ScriptCommand::EFFECTVISUALEFFECT` (0x0065D300): ApplyEffectVisualEffect.
+    mod effect_visual_effect {
+        use super::super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
+        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::combat::aoe::AoeData;
+        use crate::math::Vec3;
+        use crate::script_commands::APPLY_EFFECT_VISUAL_EFFECT;
+        use crate::test_support::{call, set_health, world};
+        use crate::{EffectData, ObjectType, Value, World};
+
+        /// ApplyEffectVisualEffect(creator, target, vfx, duration type, duration, ability) from the hero; the stack after.
+        fn visual(
+            w: &mut World,
+            creator: u32,
+            target: u32,
+            vfx: i32,
+            duration_type: i32,
+            duration: f32,
+            ability: i32,
+        ) -> Vec<Value> {
+            let hero = w.hero();
+            call(
+                w,
+                hero,
+                APPLY_EFFECT_VISUAL_EFFECT,
+                &[O(creator), O(target), I(vfx), I(duration_type), F(duration), I(ability)],
+            )
+        }
+
+        /// The type-4 effects listed on `o`.
+        fn visuals(w: &World, o: u32) -> Vec<EffectData> {
+            w.get(o)
+                .map(|o| {
+                    o.effects
+                        .iter()
+                        .filter(|e| e.kind == TYPE_VISUAL_EFFECT)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+
+        /// 0x0065D32F-0x0065D3AB: creator, target, row, duration type, duration, ability popped in that order; nothing pushed.
+        #[test]
+        fn effectvisualeffect_0x0065d300_pops_its_six_arguments_in_order_and_pushes_nothing() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            assert!(visual(&mut w, caster, target, 77, DURATION_PERMANENT, 2.5, 9).is_empty());
+            let on = visuals(&w, target);
+            assert_eq!(on.len(), 1);
+            let e = &on[0];
+            assert_eq!(
+                (e.creator, e.ints.clone(), e.duration_type, e.duration, e.ability),
+                (caster, vec![77], DURATION_PERMANENT, 2.5, 9)
+            );
+            assert!(visuals(&w, caster).is_empty());
+        }
+
+        /// CGameEffect(4) at 0x0065D3D2, SetInteger(0) at 0x0065D3FE: a type-4 effect with the row in int 0.
+        #[test]
+        fn effectvisualeffect_0x0065d300_makes_a_visual_effect_with_the_row_in_int_0() {
+            let (mut w, area) = world();
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            visual(&mut w, target, target, 1514, DURATION_PERMANENT, 0.0, 0);
+            let on = visuals(&w, target);
+            assert_eq!(on.len(), 1);
+            assert_eq!(
+                (on[0].kind, on[0].ints.first().copied()),
+                (TYPE_VISUAL_EFFECT, Some(1514))
+            );
+        }
+
+        /// `MOVZX` at 0x0065D3ED, no Prepare: the duration type's low byte as it is, 7 kept and 0x105 stored as 5.
+        #[test]
+        fn effectvisualeffect_0x0065d300_stores_the_duration_types_low_byte_without_prepare() {
+            for (given, stored) in [(7, 7), (0x105, DURATION_INNATE), (0x103, DURATION_PERMANENT)] {
+                let (mut w, area) = world();
+                let target = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+                visual(&mut w, target, target, 1, given, 0.0, 0);
+                let on = visuals(&w, target);
+                assert_eq!(on.len(), 1, "type {given}");
+                assert_eq!(on[0].duration_type, stored, "type {given}");
+            }
+        }
+
+        /// 0x0065D403-0x0065D42B: seconds times 1000.0 (0x00AEBC00), truncated toward zero (`FISTP` under control word
+        /// 0xC00), for any duration type.
+        #[test]
+        fn effectvisualeffect_0x0065d300_stores_the_duration_in_whole_milliseconds_for_any_type() {
+            for (given, stored) in [(1.5, 1.5), (1.0009, 1.0), (0.0004, 0.0), (-0.0025, -0.002)] {
+                let (mut w, area) = world();
+                let target = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+                visual(&mut w, target, target, 1, DURATION_PERMANENT, given, 0);
+                assert_eq!(visuals(&w, target)[0].duration, stored, "{given} seconds");
+            }
+        }
+
+        /// SetCreatorFromObjectId (0x0079F410 at 0x0065D438): an area of effect stands for its own creator; any other id,
+        /// one of no object too, is stored as given.
+        #[test]
+        fn effectvisualeffect_0x0065d300_puts_an_area_of_effects_creator_in_its_place() {
+            let (mut w, area) = world();
+            let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+                creator: caster,
+                ..AoeData::default()
+            });
+            for (given, stored) in [(aoe, caster), (caster, caster), (9999, 9999)] {
+                visual(&mut w, given, target, 1, DURATION_PERMANENT, 0.0, 0);
+                assert_eq!(visuals(&w, target).last().unwrap().creator, stored);
+            }
+        }
+
+        /// 0x0065D441: the ability as given.
+        #[test]
+        fn effectvisualeffect_0x0065d300_stores_the_ability_as_given() {
+            let (mut w, area) = world();
+            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
+            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, 200_254);
+            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, -5);
+            let abilities: Vec<i32> = visuals(&w, target).iter().map(|e| e.ability).collect();
+            assert_eq!(abilities, [200_254, -5]);
+        }
+
+        /// GetObjectById (0x005D5BE0) then AddEffect (0x007A1A20 at 0x0065D45F), no type test: a placeable and an item
+        /// take it as a creature does.
+        #[test]
+        fn effectvisualeffect_0x0065d300_lists_it_on_any_object_whatever_its_kind() {
+            let (mut w, area) = world();
+            for kind in [ObjectType::Creature, ObjectType::Placeable, ObjectType::Item] {
+                let target = w.add(kind, "o", "o", area, Vec3::ZERO);
+                visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, 0);
+                assert_eq!(visuals(&w, target).len(), 1, "{kind:?}");
+            }
+        }
+
+        /// `JZ` at 0x0065D459, the free at 0x0065D481: an area, the module, the party or no object takes nothing.
+        #[test]
+        fn effectvisualeffect_0x0065d300_drops_it_for_an_area_the_module_the_party_or_no_object() {
+            let (mut w, area) = world();
+            let (module, party) = (w.module(), w.party());
+            for target in [area, module, party, 9999] {
+                visual(&mut w, area, target, 1, DURATION_PERMANENT, 0.0, 0);
+            }
+            for o in w.ids() {
+                assert!(visuals(&w, o).is_empty(), "{o} holds one");
+            }
+        }
+
+        /// No death test in the command: an innate visual on a dead creature, or one holding a death effect, is listed on
+        /// it all the same (AddEffect lists whatever the type-4 handler 0x007A00A0 answers).
+        #[test]
+        fn effectvisualeffect_0x0065d300_lists_an_innate_visual_on_a_dying_creature() {
+            let (mut w, area) = world();
+            let dead = w.add(ObjectType::Creature, "d", "d", area, Vec3::ZERO);
+            set_health(&mut w, dead, 0.0);
+            let dying = w.add(ObjectType::Creature, "y", "y", area, Vec3::ZERO);
+            w.get_mut(dying).unwrap().effects.push(EffectData {
+                kind: 1000,
+                duration_type: DURATION_DEATH,
+                ..EffectData::default()
+            });
+            for target in [dead, dying] {
+                visual(&mut w, target, target, 3006, DURATION_INNATE, 0.0, 0);
+                let on = visuals(&w, target);
+                assert_eq!(on.len(), 1);
+                assert_eq!((on[0].duration_type, on[0].ints.clone()), (DURATION_INNATE, vec![3006]));
+            }
         }
     }
 
