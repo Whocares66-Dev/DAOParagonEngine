@@ -7200,6 +7200,120 @@ fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_
     }
 }
 
+/// SetCreatureMaxManaOrStamina (0x0066CE90) pops the object (0x0066CE9D), then the int (0x0066CEBC), and pushes nothing:
+/// a value under its two arguments is left alone on the stack.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_pops_the_object_then_the_int_and_pushes_nothing() {
+    let (mut w, c) = mana_world(true);
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(I(12)),
+        Op::Const(O(c)),
+        Op::Action {
+            command: SET_CREATURE_MAX_MANA,
+            args: 2,
+        },
+        Op::Retn,
+    ];
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(machine.stack(), [I(7)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(12)]);
+}
+
+/// On a creature, property 8's base becomes the int (FILD at 0x0066CEEA, the property's SetBase, slot +0x10, at
+/// 0x0066CF3A); the modifier held stays and adds to the total.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_sets_the_base_and_keeps_the_modifier() {
+    use crate::world::properties::MODIFIER;
+    let (mut w, c) = mana_world(true);
+    call(
+        &mut w,
+        c,
+        SET_CREATURE_PROPERTY,
+        &[O(c), I(MANA_STAMINA), F(6.0), I(MODIFIER)],
+    );
+    assert!(call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(40)]).is_empty());
+    let o = w.get(c).unwrap();
+    assert_eq!(o.properties.get(&(MANA_STAMINA, BASE)), Some(&40.0));
+    assert_eq!(o.properties.get(&(MANA_STAMINA, MODIFIER)), Some(&6.0));
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(46)]);
+}
+
+/// The depletable's SetBase (0x0079C860) sets its current again within the new total: a lower maximum pulls the current
+/// down to it, a higher one leaves the current where it was.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_pulls_the_current_down_but_does_not_fill_it() {
+    let (mut w, c) = mana_world(true);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(20)]);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(15)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(15)]);
+    call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(50)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(50)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(15)]);
+}
+
+/// The handler calls the property's own SetBase (slot +0x10, 0x0066CF3A), not `CCCreatureStats::SetBase` (0x0071B230): no
+/// `NotifyPropertyChanged`, so a maximum of 0 taking a current above 0 down to 0 queues no MANA_STAM_DEPLETED, by either
+/// command, though the event is enabled.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_raises_no_mana_stam_depleted() {
+    for command in [SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA] {
+        let (mut w, c) = mana_world(true);
+        set_mana(&mut w, c, 30.0);
+        depleted_creators(&mut w, c);
+        call(&mut w, c, command, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(0)]);
+        assert!(depleted_creators(&mut w, c).is_empty(), "command {command}");
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for is left as it is (the `JZ` at 0x0066CED6), a placeable
+/// with a property 8 of its own too, and nothing is pushed.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_leaves_anything_not_a_creature() {
+    let (mut w, c) = mana_world(true);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, BASE), 30.0);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, CURRENT), 20.0);
+    for command in [SET_CREATURE_MAX_MANA, SET_CREATURE_MAX_STAMINA] {
+        assert!(call(&mut w, c, command, &[O(p), I(5)]).is_empty());
+        assert!(call(&mut w, c, command, &[O(item), I(5)]).is_empty());
+        assert!(call(&mut w, c, command, &[O(OBJECT_INVALID), I(5)]).is_empty());
+    }
+    let o = w.get(p).unwrap();
+    assert_eq!(o.properties.get(&(MANA_STAMINA, BASE)), Some(&30.0));
+    assert_eq!(o.properties.get(&(MANA_STAMINA, CURRENT)), Some(&20.0));
+    assert!(w.get(item).unwrap().properties.is_empty());
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
+}
+
+/// SetCreatureMaxMana and SetCreatureMaxStamina are one handler: either sets property 8's base, a warrior's and a mage's
+/// alike, and both getters read it.
+#[test]
+fn set_creature_max_mana_or_stamina_0x0066ce90_is_one_property_for_both_commands_whatever_the_class() {
+    for class in [1.0, 2.0] {
+        let (mut w, c) = mana_world(true);
+        w.get_mut(c).unwrap().properties.insert((27, BASE), class);
+        call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(22)]);
+        assert_eq!(
+            call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]),
+            [I(22)],
+            "class {class}"
+        );
+        call(&mut w, c, SET_CREATURE_MAX_MANA, &[O(c), I(17)]);
+        assert_eq!(
+            call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]),
+            [I(17)],
+            "class {class}"
+        );
+    }
+}
+
 /// The death-duration effects `o` holds.
 fn death_effects(w: &World, o: u32) -> usize {
     w.get(o)

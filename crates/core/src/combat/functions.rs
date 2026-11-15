@@ -87,11 +87,18 @@ impl Functions<'_> {
                 // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md):
                 // property 8's SetBase, so the maximum is the value plus WIL's share and the
                 // modifier; the current is pulled down to a lower total, not filled to a higher.
-                // A creature alone.
+                // A creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CED6). The handler calls the
+                // property's own SetBase (slot +0x10, 0x0066CF3A), not `CCCreatureStats::SetBase` (0x0071B230): no
+                // `NotifyPropertyChanged`, so a current pulled down to 0 raises no MANA_STAM_DEPLETED. The stats' dirty
+                // byte (+0x1B0, 0x0066CF45), set only where the creature holds no property 8, is the mirror's, which
+                // `refresh_creature_attribute` reads fresh.
                 let o = m.pop_object()?;
-                let n = m.pop_int()? as f32;
+                let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
                 if self.is_creature(o) {
-                    self.set_property(o, MANA_STAMINA, BASE, n);
+                    let rows = self.property_rows();
+                    if let Some(x) = self.world.get_mut(o) {
+                        crate::world::properties::set(&rows, x, MANA_STAMINA, BASE, n);
+                    }
                 }
             }
             GET_CREATURE_MANA | GET_CREATURE_MAX_MANA | GET_CREATURE_STAMINA | GET_CREATURE_MAX_STAMINA => {
