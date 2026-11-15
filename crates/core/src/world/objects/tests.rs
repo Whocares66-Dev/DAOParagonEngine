@@ -6152,3 +6152,59 @@ fn get_placeable_key_required_0x0065f080_anything_not_a_placeable_answers_0() {
     assert_eq!(get_placeable_key_required(&mut world, module), [Value::Int(0)]);
     assert_eq!(get_placeable_key_required(&mut world, OBJECT_INVALID), [Value::Int(0)]);
 }
+
+/// GetPlaceableKeyTag(oPlaceable) run: what it left on the stack.
+fn get_placeable_key_tag(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: crate::vm::commands::GET_PLACEABLE_KEY_TAG,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableKeyTag (0x0065F0E0) pops one object and pushes one string (0x0065F12A, 0x0065F179): the placeable's
+/// KeyName, the wstring at +0x574 (0x0065F15F), copied whole.
+#[test]
+fn get_placeable_key_tag_0x0065f0e0_pops_an_object_and_pushes_the_key_name() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().strings.insert("key_tag", "Lab Key_01".into());
+    assert_eq!(
+        get_placeable_key_tag(&mut world, p),
+        [Value::String("Lab Key_01".into())]
+    );
+}
+
+/// A placeable with no KeyName answers the empty string the function built (0x0065F112).
+#[test]
+fn get_placeable_key_tag_0x0065f0e0_a_placeable_with_no_key_answers_empty() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("popup_strref", 5);
+    assert_eq!(get_placeable_key_tag(&mut world, p), [Value::String("".into())]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065F15D skips the copy): anything not a placeable answers the empty
+/// string, a creature or an area carrying a key tag too, as do the module and no object.
+#[test]
+fn get_placeable_key_tag_0x0065f0e0_anything_not_a_placeable_answers_empty() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    let empty = [Value::String("".into())];
+    world.get_mut(c).unwrap().strings.insert("key_tag", "key".into());
+    assert_eq!(get_placeable_key_tag(&mut world, c), empty);
+    world.get_mut(area).unwrap().strings.insert("key_tag", "key".into());
+    assert_eq!(get_placeable_key_tag(&mut world, area), empty);
+    let module = world.module();
+    assert_eq!(get_placeable_key_tag(&mut world, module), empty);
+    assert_eq!(get_placeable_key_tag(&mut world, OBJECT_INVALID), empty);
+}
