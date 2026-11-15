@@ -502,6 +502,204 @@ mod tests {
         assert_eq!(tree(&d, SKILLS), [30]);
     }
 
+    /// Fixture for `AbilityChains::Walk` (0x0062DCD0): talents read in the order given, each as (ID, PrereqAbility, GUIType,
+    /// ShowInCharGen), and guitypes rows as (GUIType, Flags, Ability, Orphanage). A GUIType with no row given has a guitypes
+    /// row of zeros, so every talent has a record. `tree` is the appearance's CombatModelTree.
+    struct Chains {
+        rows: Vec<(i32, i32, i32, i32)>,
+        guis: Vec<(i32, i32, i32, i32)>,
+        tree: &'static str,
+    }
+
+    /// Fixture: the GUIType of a hidden class ability (`CMP EAX, 0xc` at 0x0062DD0B and 0x0062DE9A).
+    const HIDDEN: i32 = 12;
+    /// Fixture: a plain GUIType with no filter.
+    const PLAIN: i32 = 1;
+    /// Fixture: every mode's bit in ShowInCharGen.
+    const ALL_MODES: i32 = 7;
+
+    impl Chains {
+        fn plain(rows: &[(i32, i32)]) -> Self {
+            Chains {
+                rows: rows
+                    .iter()
+                    .map(|&(id, prereq)| (id, prereq, PLAIN, ALL_MODES))
+                    .collect(),
+                guis: Vec::new(),
+                tree: "",
+            }
+        }
+    }
+
+    impl crate::world::game::Data for Chains {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table == GUI_TYPES {
+                let (_, flags, ability, orphanage) =
+                    self.guis.iter().copied().find(|g| g.0 == row).unwrap_or((row, 0, 0, 0));
+                return Some(match column {
+                    "Flags" => flags,
+                    "Ability" => ability,
+                    "Orphanage" => orphanage,
+                    _ => 0,
+                });
+            }
+            if table != ABI_BASE {
+                return None;
+            }
+            let (_, prereq, gui, show) = self.rows.iter().copied().find(|r| r.0 == row)?;
+            Some(match column {
+                "AbilityType" | "UseType" => 1,
+                "GUIType" => gui,
+                "PrereqAbility" => prereq,
+                "ShowInCharGen" => show,
+                _ => 0,
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
+            (table == APPEARANCE && column == "CombatModelTree").then(|| self.tree.to_string())
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            (table == ABI_BASE).then_some(self.rows.len() as i32)
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
+            (table == ABI_BASE)
+                .then(|| self.rows.get(usize::try_from(index).ok()?).map(|r| r.0))
+                .flatten()
+        }
+    }
+
+    /// The talents' list for the level-up mode, for the hero holding `owned` and nothing else: (id, Row, Column, state).
+    fn walked(d: &Chains, owned: &[i32]) -> Vec<(i32, i32, i32, i32)> {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let o = w.get_mut(hero).unwrap();
+        o.abilities = Default::default();
+        for &a in owned {
+            o.abilities.add_ability(a);
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(d);
+        ability_chains(&mut f, hero, TALENTS, LEVEL_UP)
+            .into_iter()
+            .map(|e| (e.id, e.row, e.column, e.state))
+            .collect()
+    }
+
+    fn ids(d: &Chains, owned: &[i32]) -> Vec<i32> {
+        walked(d, owned).into_iter().map(|e| e.0).collect()
+    }
+
+    /// 0x0062DCF9..0x0062DD0E: a node whose record's GUIType is 12 is not listed, but its children are walked.
+    #[test]
+    fn walk_0x0062dcd0_lists_no_hidden_node_but_walks_its_children() {
+        let mut d = Chains::plain(&[(10, 0), (11, 10)]);
+        d.rows[0].2 = HIDDEN;
+        assert_eq!(ids(&d, &[10]), [11]);
+    }
+
+    /// The recursion at 0x0062E008 inside the loop over the children: a node comes before its children, the siblings in
+    /// the tree's order.
+    #[test]
+    fn walk_0x0062dcd0_lists_in_pre_order() {
+        let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10), (14, 0)]);
+        assert_eq!(ids(&d, &[]), [10, 11, 12, 13, 14]);
+    }
+
+    /// 0x0062DD9A..0x0062DDC2: 1 for an ability the creature has (`HasAbility`), else 2 where `IsAbilityAvailable` says it
+    /// could learn it, else 3.
+    #[test]
+    fn walk_0x0062dcd0_files_the_state_has_can_learn_or_not_yet() {
+        let d = Chains::plain(&[(10, 0), (11, 10), (20, 0), (21, 20)]);
+        let states: Vec<(i32, i32)> = walked(&d, &[10]).into_iter().map(|e| (e.0, e.3)).collect();
+        assert_eq!(states, [(10, 1), (11, 2), (20, 2), (21, 3)]);
+    }
+
+    /// `TEST ECX, EAX` at 0x0062DE85: a child is walked only when its ShowInCharGen has a bit of the mode.
+    #[test]
+    fn walk_0x0062dcd0_walks_a_child_only_shown_in_the_mode() {
+        let mut d = Chains::plain(&[(10, 0), (11, 0), (12, 0)]);
+        d.rows[0].3 = 1;
+        d.rows[1].3 = LEVEL_UP | 1;
+        d.rows[2].3 = 4;
+        assert_eq!(ids(&d, &[]), [11]);
+    }
+
+    /// 0x0062DE9A..0x0062DEB5: a GUIType 12 child is walked only if the creature has it; one it lacks is skipped with
+    /// everything under it.
+    #[test]
+    fn walk_0x0062dcd0_walks_a_hidden_child_only_if_the_creature_has_it() {
+        let mut d = Chains::plain(&[(10, 0), (11, 10)]);
+        d.rows[0].2 = HIDDEN;
+        assert_eq!(ids(&d, &[]), [0i32; 0]);
+        assert_eq!(ids(&d, &[10]), [11]);
+    }
+
+    /// 0x0062DEEC..0x0062DF01: a child whose GUIType's Flags has bit 0 is walked only for a humanoid
+    /// (`ForScript_IsHumanoid` 0x006A25A0: the CombatModelTree names "combat_humanoid"); another bit asks nothing.
+    #[test]
+    fn walk_0x0062dcd0_walks_a_flagged_child_only_for_a_humanoid() {
+        let mut d = Chains::plain(&[(10, 0), (11, 0)]);
+        d.rows[0].2 = 5;
+        d.rows[1].2 = 6;
+        d.guis = vec![(5, 1, 0, 0), (6, 2, 0, 0)];
+        d.tree = "monster_tree";
+        assert_eq!(ids(&d, &[]), [11]);
+        d.tree = "combat_humanoid_tree";
+        assert_eq!(ids(&d, &[]), [10, 11]);
+    }
+
+    /// 0x0062DF3C..0x0062DF52: a child whose GUIType's Ability is not 0 is walked only if the creature has that ability.
+    #[test]
+    fn walk_0x0062dcd0_walks_a_child_whose_gui_type_needs_an_ability_only_with_it() {
+        let mut d = Chains::plain(&[(10, 0), (11, 0)]);
+        d.rows[0].2 = 5;
+        d.guis = vec![(5, 0, 99, 0)];
+        assert_eq!(ids(&d, &[]), [11]);
+        assert_eq!(ids(&d, &[99]), [10, 11]);
+    }
+
+    /// 0x0062DF92..0x0062DFAF: a child whose GUIType is an Orphanage is walked only if the creature has the child itself.
+    #[test]
+    fn walk_0x0062dcd0_walks_an_orphanage_child_only_if_the_creature_has_it() {
+        let mut d = Chains::plain(&[(10, 0), (11, 0)]);
+        d.rows[0].2 = 5;
+        d.guis = vec![(5, 0, 0, 1)];
+        assert_eq!(ids(&d, &[]), [11]);
+        assert_eq!(ids(&d, &[10]), [10, 11]);
+    }
+
+    /// The skip to 0x0062E01A: a child left out is left out with its subtree, the walk goes on to the next sibling, and as
+    /// no subtree closed, that sibling is still its parent's first and keeps the parent's Row.
+    #[test]
+    fn walk_0x0062dcd0_skips_a_filtered_childs_subtree_and_goes_on() {
+        let mut d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10)]);
+        d.rows[1].3 = 4;
+        let at: Vec<(i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1)).collect();
+        assert_eq!(at, [(10, 0), (13, 0)]);
+    }
+
+    /// 0x0062DD74 and the flag 0x00C34198 (cleared at 0x0062DE36, set at 0x0062E00D, counted at 0x0062DFCC): Row is the
+    /// counter, which goes up before each walked child after the first of its parent; a first child keeps its parent's.
+    #[test]
+    fn walk_0x0062dcd0_files_the_running_counter_as_row() {
+        let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 11), (14, 10), (15, 0)]);
+        let at: Vec<(i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1)).collect();
+        assert_eq!(at, [(10, 0), (11, 0), (12, 0), (13, 1), (14, 2), (15, 3)]);
+    }
+
+    /// 0x0062DD84 and 0x0062DFB1..0x0062DFBC: Column is the depth, from 0 at the root's children (Find 0x0062E9C0 passes
+    /// 0), one more under a listed parent and the same under a hidden one.
+    #[test]
+    fn walk_0x0062dcd0_files_the_depth_as_column_not_counting_hidden_parents() {
+        let mut d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (20, 0), (21, 20)]);
+        d.rows[0].2 = HIDDEN;
+        let at: Vec<(i32, i32)> = walked(&d, &[10]).into_iter().map(|e| (e.0, e.2)).collect();
+        assert_eq!(at, [(11, 0), (12, 1), (20, 0), (21, 1)]);
+    }
+
     /// A world with a creature whose skills' list (+0x70C) and other list (+0x728) hold the headers given.
     fn creature(skills: &[i16], talents: &[i16]) -> (World, u32) {
         let mut w = World::default();

@@ -503,6 +503,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0062CD20,GuiAbilityRecords::FindPrereqRoot,changed,True,False,b2-1112-182430-48028,3.67,6.8
 0x0062D760,CreatureAbilities::AddOrUpdateInstance,changed,False,,b11-1114-175957-32464,0.55,1.2
 0x0062DB40,AbilityChains::AddNodeRecursive,changed,True,True,b1-1114-113204-26000,2.88,7.9
+0x0062DCD0,AbilityChains::Walk,changed,False,,b3-1114-214337-44076,0.96,3.2
 0x0062E050,AbilityChains::Build,changed,True,False,b1-1114-113204-26000,5.44,10.4
 0x0062E9C0,AbilityChains::Find,same,False,,by-hand-1114,0.0,0.0
 0x0062EB50,CCParty::FlipFormationSide,changed,False,,b8-1114-130401-29620,0.19,0.6
