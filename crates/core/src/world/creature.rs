@@ -1649,6 +1649,7 @@ mod tests {
         GET_NEAREST_OBJECT_BY_GROUP,
         GET_NEAREST_OBJECT_BY_HOSTILITY,
         GET_NEAREST_OBJECT_BY_TAG,
+        GET_OBJECT_INTERACTIVE,
         GET_TEAM,
         GET_TEAM_ID,
         IS_IMMORTAL,
@@ -1664,6 +1665,7 @@ mod tests {
         SET_CREATURE_RANK,
         SET_GROUP_ID,
         SET_OBJECT_ALWAYS_VISIBLE,
+        SET_OBJECT_INTERACTIVE,
         SET_PLOT,
         // SetTeamID's command id: `InitializeCommands` (0x00675210) registers its handler 0x0065BC30 with the PUSH at 0x00677B15, immediate at 0x00677B1A.
         SET_REACTION_OVERRIDE,
@@ -4501,6 +4503,25 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(1)]);
         call(&mut w, c, SET_CREATURE_CAN_BE_TRACKED, &[O(c), I(0)]);
         assert_eq!(call(&mut w, c, GET_CREATURE_CAN_BE_TRACKED, &[O(c)]), [I(0)]);
+    }
+
+    /// `CCObject::GetObjectInteractive` (0x0069A020) answers the object's interactive byte (+0x42C) as it stands: the
+    /// constructor's 1 (0x00699670) on any object not yet set, a creature or a placeable alike, then what was last set.
+    #[test]
+    fn get_object_interactive_0x0069a020_answers_the_flag_last_set_default_1() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        for o in [c, p] {
+            assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(o)]), [I(1)]);
+            call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(0)]);
+            assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(o)]), [I(0)]);
+            call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(o), I(1)]);
+            assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(o)]), [I(1)]);
+        }
+        // Setting one object's flag leaves another's at its own.
+        call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(p), I(0)]);
+        assert_eq!(call(&mut w, c, GET_OBJECT_INTERACTIVE, &[O(c)]), [I(1)]);
     }
 
     /// `ForScript_SetClassRank` (0x006B6120) keeps the list's order: a rank set on a class there changes it in place, a 0 takes
