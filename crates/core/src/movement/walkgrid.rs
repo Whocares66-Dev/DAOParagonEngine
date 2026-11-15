@@ -2623,7 +2623,9 @@ impl Driver {
                 return Slice::NoPath;
             }
             match grid.end_nodes(self.start, self.goal) {
-                // No coarse level: the fine search alone.
+                // No coarse level: the fine search alone. Not the exe's: Setup answers 5 for a grid with no map
+                // abstraction (0x00A4D933). Paragon keeps such a grid as its own fixture, one fine search over the
+                // whole grid (the flat-grid tests and the survey's comparison); a level's grid has its abstraction.
                 None if grid.levels.is_empty() => self.setup(Vec::new()),
                 None => return Slice::NoPath,
                 // 7: one node for both ends, the route emptied (0x00A4DA66) and the leg in this call.
@@ -2671,6 +2673,12 @@ impl Driver {
     /// or one node for both ends (the 7 at 0x00A4DA5B): the first level's route, start first (empty for the 7), the
     /// route index at 0 (+0x2C), so the next leg starts from the walk's start (RunLeg 0x00A4D303 reads P+0x50 at index
     /// 0), and the active byte set. A re-setup with its super route kept (the call after a 6) so starts the legs over.
+    ///
+    /// Setup writes no +0x28: `at` is set here because the leg reads its start from it, where RunLeg reads the walk's
+    /// start at index 0. The exact ends Setup stores (+0x50, +0x60, at 0x00A4DA77 and 0x00A4DD35) are the driver's own
+    /// from [`Driver::new`], and the wide byte it copies into the first level's environment (0x00A4D950) is
+    /// [`WalkGrid::first_setup`]'s `wide`. A grid with no map abstraction answers 5 in the exe (0x00A4D933); here it is
+    /// Paragon's fixture for one fine search over the whole grid ([`Driver::step`]).
     fn setup(&mut self, nodes: Vec<(u32, u8)>) {
         self.nodes = nodes;
         self.index = 0;
@@ -9065,6 +9073,57 @@ pub(crate) mod tests {
         assert_eq!(points.first().map(|p| p.xy()), Some(a));
         let last = open.cell_of(points.last().expect("points").xy());
         assert!(last.1 < 6, "the leg to (1, 6): {points:?}");
+    }
+
+    /// A second-level search that finds no route answers 5 (0x00A4DB95 to 0x00A4DBA9) and the first level is not tried:
+    /// with the second level's edges cut there is no path, though the first level alone has one.
+    #[test]
+    fn setup_0x00a4d8e0_no_second_level_route_is_no_path_with_no_fallback() {
+        let mut g = strip(8);
+        let far = (1, 8 * 8 - 3);
+        for block in &mut Arc::make_mut(&mut g.levels)[1].blocks {
+            for entrance in block {
+                entrance.edges.clear();
+            }
+        }
+        assert!(matches!(g.coarse_route((1, 1), far), Coarse::Nowhere));
+        assert!(g.search_route((1, 1), far, Mover::default()).is_none());
+        let mut one = g.clone();
+        Arc::make_mut(&mut one.levels).truncate(1);
+        assert!(matches!(one.coarse_route((1, 1), far), Coarse::Route(_)));
+    }
+
+    /// The route mask is set for a super route of more than [`SUPER_MASK_OVER`] nodes (the unsigned compare with 5 at
+    /// 0x00A4DBBB): a strip of exactly that many second-level blocks leaves the first level free to take the cheaper
+    /// lower chain, and one block more keeps it to the upper, under the super route's nodes.
+    #[test]
+    fn setup_0x00a4d8e0_the_route_mask_is_set_over_five_super_nodes() {
+        let cells = |n: i32| match strip(n).coarse_route((1, 1), (1, 8 * n - 3)) {
+            Coarse::Route(cells) => cells,
+            _ => panic!("a route"),
+        };
+        let at = SUPER_MASK_OVER as i32;
+        let free = cells(at);
+        assert!(free.iter().any(|c| c.0 >= 4), "{free:?}");
+        let masked = cells(at + 1);
+        assert!(masked.iter().all(|c| c.0 < 4), "{masked:?}");
+    }
+
+    /// A super route of more than [`SUPER_MIDPOINT_OVER`] nodes whose middle node has no child entrance answers 5
+    /// (0x00A4DC27 to 0x00A4DC35): the middle node is second-level block 14's entrance 0, and with the upper children
+    /// of that block given the parent 1 none of its four children has an entrance under it.
+    #[test]
+    fn setup_0x00a4d8e0_a_long_route_with_no_child_entrance_at_its_middle_is_no_path() {
+        let n = 30;
+        let (start, goal) = ((1, 1), (1, 8 * n - 3));
+        let mut g = strip(n);
+        assert!(matches!(g.coarse_route(start, goal), Coarse::Midway(_)));
+        for block in [28, 29] {
+            Arc::make_mut(&mut g.levels)[0].blocks[block][0].parent = 1;
+        }
+        assert_eq!(g.find_child_entrance((14, 0), 0), None);
+        assert!(matches!(g.coarse_route(start, goal), Coarse::Nowhere));
+        assert!(g.search_route(start, goal, Mover::default()).is_none());
     }
 
     /// Step (0x00A4E2A3 to 0x00A4E2D3): with a super route of more than [`SUPER_MIDPOINT_OVER`] nodes, the driver's
