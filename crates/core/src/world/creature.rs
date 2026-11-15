@@ -6138,7 +6138,7 @@ mod tests {
     /// The GetNearestObject* filters as the exe's 0x0067FEC0 applies them (lib-agent-2-nearest.md):
     /// perceived is the source's perceived set alone; hostility is an on/off switch (off finds
     /// everything, not the non-hostile); living is health above 0, so never an item; a count of 0
-    /// is 1; the group -1 is any; tags compare exactly.
+    /// is 1; the group -1 is any; tags compare without case.
     #[test]
     fn the_nearest_searches_filters() {
         let mut w = World::default();
@@ -6292,6 +6292,78 @@ mod tests {
         w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
         let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
         assert_eq!(got, [Value::Array(0x43, vec![])]);
+    }
+
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FEEC to 0x0067FEFE): the candidate's type bit must be in the mask; -1 holds
+    /// every type.
+    #[test]
+    fn object_passes_search_filter_0x0067fec0_tests_the_type_bit() {
+        let (mut w, area, me, [near, ..]) = nearest_scene();
+        let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
+        let placeable = ObjectType::Placeable.bit();
+        let creature = ObjectType::Creature.bit();
+        let nearest = |w: &mut World, mask: i32| {
+            nearest_ids(call(
+                w,
+                me,
+                GET_NEAREST_OBJECT,
+                &[O(me), I(mask), I(1), I(0), I(0), I(0)],
+            ))
+        };
+        assert_eq!(nearest(&mut w, placeable), [O(p)]);
+        assert_eq!(nearest(&mut w, creature), [O(near)]);
+        assert_eq!(nearest(&mut w, -1), [O(p)]);
+    }
+
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF31): a group other than -1 must be the candidate's (+0x3C0), an object
+    /// that is no creature included.
+    #[test]
+    fn object_passes_search_filter_0x0067fec0_tests_the_group() {
+        let (mut w, area, me, [near, mid, far]) = nearest_scene();
+        let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
+        w.get_mut(p).unwrap().state.insert("group", 4);
+        let by_group = |w: &mut World, group: i32| {
+            let args = [O(me), I(group), I(-1), I(5), I(0), I(0), I(0)];
+            nearest_ids(call(w, me, GET_NEAREST_OBJECT_BY_GROUP, &args))
+        };
+        assert_eq!(by_group(&mut w, 4), [O(p), O(mid), O(far)]);
+        assert_eq!(by_group(&mut w, 0), [O(near)]);
+    }
+
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF4E to 0x0067FF8C): hostility asks both candidate and source to be creatures
+    /// (slot +0x10) and the candidate hostile to the source; a placeable of a hostile group is not found.
+    #[test]
+    fn object_passes_search_filter_0x0067fec0_hostility_needs_two_creatures() {
+        let (mut w, area, me, [_, mid, far]) = nearest_scene();
+        let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
+        w.get_mut(p).unwrap().state.insert("group", 4);
+        w.set_hostile(0, 4, true);
+        let args = [O(me), I(1), I(-1), I(5), I(0), I(0), I(0)];
+        assert_eq!(
+            nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_HOSTILITY, &args)),
+            [O(mid), O(far)]
+        );
+    }
+
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFA0): living is `ForScript_IsDead` (0x00695300) false, health above 0; a
+    /// creature at 0 health is passed over.
+    #[test]
+    fn object_passes_search_filter_0x0067fec0_living_skips_the_dead() {
+        let (mut w, _, me, [near, mid, _]) = nearest_scene();
+        crate::test_support::set_health(&mut w, near, 0.0);
+        crate::test_support::set_health(&mut w, mid, 5.0);
+        let args = [O(me), I(-1), I(1), I(1), I(0), I(0)];
+        assert_eq!(nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)), [O(mid)]);
+    }
+
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFD9): perceived is membership of the source creature's set (+0xC18) alone:
+    /// the far creature perceived is found, the nearer ones not.
+    #[test]
+    fn object_passes_search_filter_0x0067fec0_perceived_is_the_set_alone() {
+        let (mut w, _, me, [_, _, far]) = nearest_scene();
+        w.get_mut(me).unwrap().creature.perceived = vec![far];
+        let args = [O(me), I(-1), I(5), I(0), I(1), I(0)];
+        assert_eq!(nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)), [O(far)]);
     }
 
     /// The group starts at -1 and the hostility at 0 (0x0067156E, 0x00671572): GetNearestObject finds every group, hostile or
