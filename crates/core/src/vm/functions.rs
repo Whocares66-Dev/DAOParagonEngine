@@ -7139,6 +7139,62 @@ mod tests {
         assert_eq!(float_to_string(0.25, 0, 3), "0.250");
     }
 
+    /// `ScriptCommand::GETMODULE` (0x00669850): nothing popped, one object pushed (StackPushObject at 0x00669874).
+    #[test]
+    fn get_module_0x00669850_pops_nothing_and_pushes_one_object() {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(I(7));
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::GET_MODULE,
+            0,
+        )
+        .unwrap();
+        assert_eq!(machine.stack(), [I(7), O(world.module())]);
+    }
+
+    /// 0x00669866: the id pushed is the module's own, a valid object (IsObjectValid answers 1), not OBJECT_INVALID.
+    #[test]
+    fn get_module_0x00669850_pushes_the_modules_own_id() {
+        let mut world = World::default();
+        let module = world.module();
+        assert_ne!(module, crate::OBJECT_INVALID);
+        let mut machine = Machine::default();
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::GET_MODULE,
+            0,
+        )
+        .unwrap();
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::IS_OBJECT_VALID,
+            1,
+        )
+        .unwrap();
+        assert_eq!(machine.stack(), [I(1)]);
+        assert_eq!(world.get(module).map(|o| o.kind), Some(ObjectType::Module));
+    }
+
+    /// The command object's caller (+8) is not read: every caller is answered the same id.
+    #[test]
+    fn get_module_0x00669850_is_the_same_whoever_calls() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let module = w.module();
+        for caller in [hero, area, module, crate::OBJECT_INVALID] {
+            assert_eq!(
+                crate::test_support::call(&mut w, caller, crate::vm::commands::GET_MODULE, &[]),
+                [O(module)],
+                "{caller}"
+            );
+        }
+    }
+
     /// FloatToString run on a stack (the last cell on top) with three arguments: its answer and the stack it leaves.
     fn float_to_string_command(stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
         let mut world = World::default();
