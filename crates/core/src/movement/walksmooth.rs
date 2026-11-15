@@ -2311,6 +2311,116 @@ mod tests {
         assert!(!corner(0, 2, 10).corner_settled());
     }
 
+    /// A smoother whose driver step reaches CollapseTail (0x00A4C5E0): the follower at 0, the window's start `tail` more
+    /// than WINDOW_LEAD past it (CanCornerPass 0x00A4C580 answers true) and W.3C `settled` with the corner pass settled
+    /// (0x00A4BA70).
+    fn at_tail(points: Vec<Vec3>, tail: i64, run_end: i64, settled: i64) -> Smoother {
+        let mut s = small_mover();
+        s.points = points;
+        s.tail = tail;
+        s.run_end = run_end;
+        s.settled = settled;
+        assert!(s.can_corner_pass());
+        assert!(s.corner_settled());
+        s
+    }
+
+    /// 0x00A4C5E5 to 0x00A4C5F4: CollapseTail collapses the points from W.30 through W.34, both kept; a done path's W.34
+    /// is its last point (TailCollapsible 0x00A4CEE0), so the clear tail from point 3 to point 9 goes down to its ends.
+    #[test]
+    fn collapse_tail_collapses_the_points_from_the_tail_through_the_run_end() {
+        let g = open(40);
+        let line = quarter_line(10);
+        let mut s = at_tail(line.clone(), 3, 3, 3);
+        assert!(!s.step(&g, 1, true, false));
+        let mut want = line[..=3].to_vec();
+        want.push(line[9]);
+        assert_eq!(s.points, want);
+    }
+
+    /// 0x00A4C5F9: W.34 moves back by Collapse's net count, so it still holds the run's end point; where re-spacing
+    /// adds more than it removes the count is negative and W.34 moves on.
+    #[test]
+    fn collapse_tail_moves_the_run_end_back_by_the_net_count_removed() {
+        let g = open(40);
+        let line = quarter_line(10);
+        let mut s = at_tail(line.clone(), 3, 3, 3);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!(s.run_end, 9 - 5);
+        assert_eq!(s.points[s.run_end as usize], line[9]);
+        // A tail from (1.75, 1) to (12, 1): the ends more than twice SMOOTH_SIZE apart are re-spaced.
+        let mut points = quarter_line(4);
+        let end = Vec3::new(12.0, 1.0, 0.0);
+        points.extend([Vec3::new(7.0, 1.2, 0.0), end]);
+        let mut s = at_tail(points, 3, 3, 3);
+        let r = s.clone().collapse(&g, 3, 5);
+        assert!(r < 0);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!(s.run_end, 5 - r);
+        assert_eq!(s.points[s.run_end as usize], end);
+    }
+
+    /// 0x00A4C604: W.30 takes the new W.34, the collapsed range counted as smoothed.
+    #[test]
+    fn collapse_tail_sets_the_tail_to_the_new_run_end() {
+        let g = open(40);
+        let mut s = at_tail(quarter_line(10), 3, 3, 3);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!((s.tail, s.run_end), (4, 4));
+    }
+
+    /// 0x00A4C602 to 0x00A4C615: W.3C past the new tail is pulled back to it; behind or at it, it is kept (JGE).
+    #[test]
+    fn collapse_tail_pulls_the_corner_mark_back_to_the_new_tail_only_when_past_it() {
+        let g = open(40);
+        // W.3C 8 is more than CORNER_LEAD past the follower, so the corner pass is settled; the new tail is 4.
+        let mut s = at_tail(quarter_line(10), 3, 3, 8);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!((s.tail, s.settled), (4, 4));
+        let mut s = at_tail(quarter_line(10), 3, 3, 3);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!((s.tail, s.settled), (4, 3));
+        // W.3C exactly at the new tail: a 12-point line from tail 6 collapses to tail 7, and W.3C 7 stays.
+        let mut s = at_tail(quarter_line(12), 6, 6, 7);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!((s.tail, s.settled), (7, 7));
+    }
+
+    /// 0x00A4C60C and 0x00A4C618: CollapseTail answers 3 whatever Collapse did, so the driver's step is a pass: for a
+    /// done path, on an odd slice of an unfinished one, and with a range under two steps that collapses nothing.
+    #[test]
+    fn collapse_tail_is_always_a_pass() {
+        let g = open(40);
+        let mut s = at_tail(quarter_line(10), 3, 3, 3);
+        assert!(!s.step(&g, 1, true, false));
+        let mut s = at_tail(quarter_line(10), 3, 3, 3);
+        assert!(!s.step(&g, 0, true, false));
+        // A done path whose tail is one short of the last point: Collapse of 4..=5 is under two steps.
+        let line = quarter_line(6);
+        let mut s = at_tail(line.clone(), 4, 4, 4);
+        assert!(!s.step(&g, 1, true, false));
+        assert_eq!(s.points, line);
+        assert_eq!((s.tail, s.run_end), (5, 5));
+    }
+
+    /// TailCollapsible (0x00A4CEE0) of an unfinished path that bends leaves W.34 where it was, and CollapseTail collapses
+    /// through it, not through the last point: the bend after it is kept.
+    #[test]
+    fn collapse_tail_of_an_unfinished_bending_tail_stops_at_the_run_end_it_was_given() {
+        let g = open(40);
+        let mut points = quarter_line(7);
+        let after = pts(&[(2.5, 3.0), (1.0, 3.0), (1.0, 5.0)]);
+        points.extend(after.iter().copied());
+        let line = points.clone();
+        let mut s = at_tail(points, 3, 6, 3);
+        assert!(!s.step(&g, 1, false, false));
+        let mut want = line[..=3].to_vec();
+        want.push(line[6]);
+        want.extend(after);
+        assert_eq!(s.points, want);
+        assert_eq!((s.tail, s.run_end, s.settled), (4, 4, 3));
+    }
+
     /// A path no walker follows (`is_settled_unfollowed`) with its window at the end and W.3C short of the last point is
     /// settled exactly where 0x00A4BA70 is: W.3C six past W.44, not five.
     #[test]
