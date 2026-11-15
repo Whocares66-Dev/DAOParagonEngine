@@ -208,7 +208,8 @@ fn kept_arrays(e: &SavedEffect) -> Option<Box<paragon_core::KeptArrays>> {
 /// ability 0x40EE (+0x44), flags 0x40F3 (+0x3C), the script data 0x4100 (the effect's own `CDataArrays`, 0x00A659A4) and
 /// the engine data 0x40F0 (the second at +0x54, 0x00A658E6). The effect is only filled, not applied.
 ///
-/// Left: 0x40F1 into +0x78 (0x00A65821-0x00A6584C) is not read. +0x78 is the id of the area of effect the effect made:
+/// Left: where the save has 0x40F1 (`HasField` at 0x00A6582B), the exe stores it at +0x78 (0x00A6584C); `SavedEffect`
+/// has no such field and none is taken here. +0x78 is the id of the area of effect the effect made:
 /// `ApplyAreaOfEffect` (0x007A0230) writes it at 0x007A04A6 right after storing the same id as the script data's object
 /// 0 (0x007A049A), and `RemoveAreaOfEffect` (0x007A0520) puts both back to -1 (0x007A0588, 0x007A058F). Paragon keeps
 /// no second copy of it: `apply_area_of_effect` (core combat/aoe.rs) reads object 0 where the exe reads +0x78, and
