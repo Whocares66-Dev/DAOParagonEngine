@@ -2258,8 +2258,8 @@ mod tests {
     fn a_type_10_event_is_saved_as_escr() {
         let mut world = World::default();
         queue_event(&mut world, 81, None);
-        queue_event(&mut world, savegame::SCRIPT_EVENT, Some(savegame::SCRIPT_EVENT));
-        let escr = (savegame::SCRIPT_EVENT, "ESCR".to_owned());
+        queue_event(&mut world, paragon_core::SCRIPT_EVENT, Some(paragon_core::SCRIPT_EVENT));
+        let escr = (paragon_core::SCRIPT_EVENT, "ESCR".to_owned());
         assert_eq!(saved_kinds(&world), [escr.clone(), escr]);
     }
 
