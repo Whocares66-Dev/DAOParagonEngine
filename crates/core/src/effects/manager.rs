@@ -599,6 +599,31 @@ mod tests {
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
     }
 
+    /// `RemoveAllEffectsKeep` (0x007A15E0) walks every effect with `RemoveEffectKeep` (PUSH 0x7A0C50): the alpha effect's
+    /// remove handler (`RemoveAlpha` 0x0079FA30) runs, its product taken without it, 1.0, while it stays listed.
+    #[test]
+    fn remove_all_effects_keep_runs_each_effects_remove_handler() {
+        let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
+        Functions::new(&mut w).remove_all_effects_keep(c);
+        assert_eq!(listed(&w, c), [(1, true)]);
+        assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
+    }
+
+    /// No effect is dropped or marked invalid, whatever its duration type: the equipped, innate and death ones stay too.
+    #[test]
+    fn remove_all_effects_keep_leaves_every_effect_listed_and_valid() {
+        use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT};
+        let (mut w, c) = holder_with(&[
+            DURATION_TEMPORARY,
+            DURATION_PERMANENT,
+            DURATION_EQUIPPED,
+            DURATION_INNATE,
+            DURATION_DEATH,
+        ]);
+        Functions::new(&mut w).remove_all_effects_keep(c);
+        assert_eq!(listed(&w, c), [(1, true), (2, true), (3, true), (4, true), (5, true)]);
+    }
+
     /// The holder's slot 0x34 (CALL EDX at 0x007A0C3B, `MarkEffectsDirty` 0x0069EB30) runs, for an ended effect and for one
     /// already ended alike: the creature's effects are dirty.
     #[test]
