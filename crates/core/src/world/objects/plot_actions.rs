@@ -1166,10 +1166,13 @@ mod tests {
         assert!(a.new_set);
     }
 
-    /// 0x006FDDE7 with a saved 0: the set is 0 and the list empty.
+    /// 0x006FDDE7 with a saved 0: the set is 0 and the list empty, whatever was shown before.
     #[test]
     fn army_control_read_from_save_0x006fdcf0_set_0_shows_nothing() {
         let mut a = actions();
+        a.set_state(1, 1);
+        a.set_set(1);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
         a.army_control_read_from_save(&[[1, 1, 0, 0]], true, 0);
         assert_eq!(a.set, 0);
         assert!(a.shown.is_empty());
