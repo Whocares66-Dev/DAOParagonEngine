@@ -1592,6 +1592,22 @@ mod tests {
         w.get_mut(creature).unwrap().equipped.insert(0, item);
     }
 
+    /// A PlayAnimation's step over [`EvadeTables`] on a creature with no model (`IsAnimationLooping` the table's Type bit), no
+    /// deactivation pending, every clip and step `seconds` long.
+    fn evade_step(playing: &mut crate::PlayingAnimation, seconds: f32) -> crate::AnimationStep {
+        let length = move |_: i32| seconds;
+        let loops = |a: i32| crate::animation::is_animation_looping(&EvadeTables, a, None);
+        playing.step(
+            &EvadeTables,
+            &crate::PlayRows {
+                length: &length,
+                step_length: &length,
+                loops: &loops,
+                deactivating: false,
+            },
+        )
+    }
+
     /// A target at the origin facing north (+y), its attacker a metre ahead of it, in reach: what `PlayMissEvadeReaction`
     /// (0x006AAE20) lets evade when the target is idle and the attacker's queue empty.
     fn evade_pair() -> (World, u32, u32) {
@@ -1839,9 +1855,8 @@ mod tests {
         assert_eq!(animation_tree_order(&command), None);
         // A one-shot: the clip once, then the command ends in success.
         let mut playing = crate::PlayingAnimation::new(&command);
-        let length = |_: i32| 0.5_f32;
         assert!(matches!(
-            playing.step(&EvadeTables, &length),
+            evade_step(&mut playing, 0.5),
             crate::AnimationStep::Run {
                 play: Some(EVADE_V2),
                 seconds,
@@ -1849,7 +1864,7 @@ mod tests {
             } if seconds == 0.5
         ));
         assert!(matches!(
-            playing.step(&EvadeTables, &length),
+            evade_step(&mut playing, 0.5),
             crate::AnimationStep::End {
                 status: crate::SUCCESSFUL,
                 play: None,
@@ -1865,7 +1880,7 @@ mod tests {
         let (mut w, attacker, target) = evade_pair();
         assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
         let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
-        let first_blend = |c: &CommandData| match crate::PlayingAnimation::new(c).step(&EvadeTables, &|_| 0.5) {
+        let first_blend = |c: &CommandData| match evade_step(&mut crate::PlayingAnimation::new(c), 0.5) {
             crate::AnimationStep::Run { blend, .. } => blend,
             crate::AnimationStep::End { .. } => panic!("the clip plays"),
         };

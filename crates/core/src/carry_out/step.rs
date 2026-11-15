@@ -1405,7 +1405,9 @@ fn begin_animation<N>(
         // now keeps them).
         let length = saved.length_ms.max(0) as f32 / crate::MS_PER_SECOND;
         let elapsed = (saved.elapsed_ms.max(0) as f32 / crate::MS_PER_SECOND).min(length);
-        host.parts().0.animation = Some(PlayingAnimation::resumed(command, animation, phase));
+        // The lead the record holds (its int 5), which the steps before the save may have raised or cleared.
+        let lead = saved.ints.get(5).copied().unwrap_or(0);
+        host.parts().0.animation = Some(PlayingAnimation::resumed(command, animation, phase).with_lead(lead));
         if super::resumed_clip_plays(phase) {
             host.play_looping(animation);
         }

@@ -848,9 +848,11 @@ pub fn live_subactions(
             let length = ms(seconds).max(0);
             let elapsed = ms((now - began).max(0.0)).min(length);
             let (mut ints, floats, bools) = play_animation_start(&saved_data(command));
-            ints.resize(ints.len().max(4), 0);
+            ints.resize(ints.len().max(6), 0);
             ints[0] = playing.animation;
             ints[3] = i32::from(playing.phase().unwrap_or(0));
+            // The lead as the step holds it now: raised to 100 at the set-up, cleared once the next clip is taken up (0x007A4390).
+            ints[5] = playing.lead();
             let mut flags: Vec<bool> = bools.iter().map(|b| *b != 0).collect();
             flags.resize(flags.len().max(1), false);
             flags[0] = true;

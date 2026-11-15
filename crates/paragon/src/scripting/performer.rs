@@ -2319,7 +2319,22 @@ pub(super) fn step_animation(
         Duration::from_secs_f32(blend.seconds(step))
     };
     let set_up = playing.clone();
-    let step = playing.step(&data, &length);
+    let step = {
+        let world = &*world;
+        let performer = &*body.performer;
+        // `CCCreature::AnimationStepLength` (0x006957A0) and `CCObject::IsAnimationLooping` (0x00695390) of the creature.
+        let step_length = |a: i32| step_seconds(install, None, world, object, performer, a);
+        let loops = |a: i32| paragon_core::object_animation_loops(world, &data, object, a);
+        playing.step(
+            &data,
+            &paragon_core::PlayRows {
+                length: &length,
+                step_length: &step_length,
+                loops: &loops,
+                deactivating: world.get(object).is_some_and(|o| o.deactivating),
+            },
+        )
+    };
     // The sub-action's set-up plays the clip and then drops a creature's walk (`CCCreature::DropWalk` 0x006A2A20, called at
     // 0x007A4636 in `PlayAnimation` 0x007A4390), so a stop its command's start asked for plays no clip.
     if set_up.drops_walk(&step) {

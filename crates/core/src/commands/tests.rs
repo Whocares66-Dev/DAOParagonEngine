@@ -3433,6 +3433,21 @@ fn add_behaviour_3_clears_hard_only_off_the_attack_target() {
     assert_eq!(o.commands.iter().map(|q| q.objects[0]).collect::<Vec<_>>(), [other]);
 }
 
+/// The step of a PlayAnimation on a creature with no model (`IsAnimationLooping` the table's Type bit), no deactivation
+/// pending, `length` both its clips' and its steps' lengths.
+fn step_on(p: &mut PlayingAnimation, length: &dyn Fn(i32) -> f32) -> AnimationStep {
+    let loops = |a: i32| crate::animation::is_animation_looping(&Tables, a, None);
+    p.step(
+        &Tables,
+        &super::animation::PlayRows {
+            length,
+            step_length: length,
+            loops: &loops,
+            deactivating: false,
+        },
+    )
+}
+
 /// Each step of a PlayAnimation until it ends: (the animation asked, its seconds) of each
 /// run, the status it ended with and the animation asked on its last step.
 fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)>, i32, Option<i32>) {
@@ -3443,7 +3458,7 @@ fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)
     });
     let mut runs = Vec::new();
     loop {
-        match p.step(&Tables, length) {
+        match step_on(&mut p, length) {
             AnimationStep::Run { play, seconds, .. } => runs.push((play, seconds)),
             AnimationStep::End { status, play, .. } => return (runs, status, play),
         }
@@ -3474,7 +3489,7 @@ fn play_animation_set_up_drops_the_walk() {
         ints: vec![640, 1, 0, 1],
         ..CommandData::default()
     });
-    let first = p.step(&Tables, &length);
+    let first = step_on(&mut p, &length);
     // `drops_walk` is asked of the state before the step, as the exe's flag 0 is read before it is set.
     let mut before = PlayingAnimation::new(&CommandData {
         kind: PLAY_ANIMATION,
@@ -3483,14 +3498,14 @@ fn play_animation_set_up_drops_the_walk() {
     });
     assert!(before.drops_walk(&first));
     assert!(!p.drops_walk(&first), "after the first step the set-up is done");
-    let _ = before.step(&Tables, &length);
+    let _ = step_on(&mut before, &length);
     // An animation with no row fails at the head of the step, before the set-up.
     let mut none = PlayingAnimation::new(&CommandData {
         kind: PLAY_ANIMATION,
         ints: vec![0, 1, 0, 1],
         ..CommandData::default()
     });
-    let step = none.step(&Tables, &length);
+    let step = step_on(&mut none, &length);
     assert!(!none.drops_walk(&step));
 }
 
@@ -3567,7 +3582,7 @@ fn play_animation_blends_as_its_sub_action() {
         });
         let mut out = Vec::new();
         loop {
-            match p.step(&Tables, &length) {
+            match step_on(&mut p, &length) {
                 AnimationStep::Run { play, seconds, blend } => out.push((play, seconds, blend)),
                 AnimationStep::End { .. } => return out,
             }

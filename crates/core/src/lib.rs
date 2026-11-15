@@ -173,7 +173,7 @@ pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
 pub use combat::{ability_open, hostile_to, hostile_to_group, prereq_root, read_int, read_unsigned, set_conjuring};
-pub use commands::animation::{AnimationStep, Blend, PlayingAnimation};
+pub use commands::animation::{AnimationStep, Blend, PlayRows, PlayingAnimation};
 pub use commands::interact;
 pub use commands::queue::{
     filter_move_result, move_blocked_by_hold_position, queue_command_back, queue_command_front, queue_new_command,
@@ -199,8 +199,8 @@ pub use creature_update::{
 };
 pub use effects::animation::{
     DEATH_EFFECTS, EFFECT_KNOCKDOWN, EFFECT_PARALYZE, PoseClip, begin_execute_effect, effect_start_row,
-    end_execute_effect, execute_effect_subaction, executing_effect, executing_effect_subactions, pending_effect,
-    pose_end_row, shows_an_effect, top_effect,
+    end_execute_effect, execute_effect_subaction, executing_effect, executing_effect_subactions,
+    object_animation_loops, pending_effect, pose_end_row, shows_an_effect, top_effect,
 };
 pub use effects::animation::{
     SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, SyncEffectRemoved, animation_priority,

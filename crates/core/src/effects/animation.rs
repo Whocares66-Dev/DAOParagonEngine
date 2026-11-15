@@ -332,17 +332,28 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
     true
 }
 
+/// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`Functions::animation_loops`]'s
+/// rule, for a caller that holds the world only to read it.
+pub fn object_animation_loops(
+    world: &crate::World,
+    data: &dyn crate::world::game::Data,
+    object: u32,
+    row: i32,
+) -> bool {
+    let model = world.get(object).and_then(|o| {
+        let gender = o.state.get("gender").copied().unwrap_or(1);
+        data.clip_loops(o.appearance, gender, row)
+    });
+    crate::animation::is_animation_looping(data, row, model)
+}
+
 impl Functions<'_> {
     /// Whether the clip an animation row plays on a creature loops (`CCObject::IsAnimationLooping` 0x00695390): the creature's
     /// `AnimBase::IsAnimationLooping` ([`crate::animation::is_animation_looping`]) over what its model says of the clip; an
     /// object with no animation base (0x006953A6) takes the table's `Type` bit alone, as that function does with no model.
     pub fn animation_loops(&self, creature: u32, row: i32) -> bool {
         let Some(data) = self.data else { return false };
-        let model = self.world.get(creature).and_then(|o| {
-            let gender = o.state.get("gender").copied().unwrap_or(1);
-            data.clip_loops(o.appearance, gender, row)
-        });
-        crate::animation::is_animation_looping(data, row, model)
+        object_animation_loops(self.world, data, creature, row)
     }
 
     /// `CCObject::ReplayEffectAnimation(playPause)` (0x006964D0), as a conversation's or a cut's release runs it (0x007F2B22):
