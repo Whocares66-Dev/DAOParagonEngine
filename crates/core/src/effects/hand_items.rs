@@ -233,6 +233,66 @@ mod tests {
         w.get(item).unwrap().effects[0].clone()
     }
 
+    /// 0x006A66CD, 0x006A66F1: the ghost effect is a visual effect (type 4) of duration type 4.
+    #[test]
+    fn apply_ghost_vfx_to_item_0x006a6690_adds_a_visual_effect_of_duration_type_4() {
+        let (mut w, _, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        let effects = &f.world.get(item).unwrap().effects;
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].kind, TYPE_VISUAL_EFFECT);
+        assert_eq!(effects[0].duration_type, DURATION_EQUIPPED);
+    }
+
+    /// 0x006A66E8 (`SetInteger(0, 0xBBF)`), 0x006A6704 (+0x44 = 0x249F4): int 0 is the ghost row, the ability the ghost trait.
+    #[test]
+    fn apply_ghost_vfx_to_item_0x006a6690_carries_the_ghost_row_and_ability() {
+        let (mut w, _, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        let e = visual(f.world, item);
+        assert_eq!(e.ints.first().copied(), Some(GHOST_VFX));
+        assert_eq!(e.ability, GHOST_ABILITY);
+    }
+
+    /// 0x006A670B..0x006A6712: the creator is the item's own id.
+    #[test]
+    fn apply_ghost_vfx_to_item_0x006a6690_makes_the_item_its_own_creator() {
+        let (mut w, _, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        assert_eq!(visual(f.world, item).creator, item);
+    }
+
+    /// 0x006A671E: added to the item's holder, its visual applied, nothing already there removed; a second call adds a second.
+    #[test]
+    fn apply_ghost_vfx_to_item_0x006a6690_adds_beside_what_the_item_holds() {
+        let (mut w, creature, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        f.world.applied_visuals.clear();
+        f.apply_ghost_vfx_to_item(item);
+        let effects = &f.world.get(item).unwrap().effects;
+        assert_eq!(effects.len(), 2);
+        assert!(effects.iter().all(|e| e.ability == GHOST_ABILITY));
+        assert_eq!(f.world.applied_visuals, [(item, effects[1].id, GHOST_VFX)]);
+        assert!(f.world.get(creature).unwrap().effects.is_empty());
+    }
+
+    /// 0x00A652A0 for a nonzero type: each call's effect takes a fresh, nonzero id.
+    #[test]
+    fn apply_ghost_vfx_to_item_0x006a6690_gives_each_effect_a_fresh_id() {
+        let (mut w, _, item) = setup();
+        let mut f = Functions::new(&mut w);
+        f.apply_ghost_vfx_to_item(item);
+        f.apply_ghost_vfx_to_item(item);
+        let effects = &f.world.get(item).unwrap().effects;
+        assert_ne!(effects[0].id, 0);
+        assert_ne!(effects[1].id, 0);
+        assert_ne!(effects[0].id, effects[1].id);
+    }
+
     /// `ReapplyGoreThreshold` (0x006B19B0): each hand item's effects removed (`CallVisualSlot6`, slot 0x18) and, the creature
     /// active (+0x2C5), applied again (`CallVisualSlot5Null`, slot 0x14 with 0): the item's visual is made once more.
     #[test]
