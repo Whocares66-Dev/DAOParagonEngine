@@ -1158,10 +1158,10 @@ mod tests {
     use crate::script_commands::CHAR_GEN_CLEAR_ABILITY_LIST;
     use crate::vm::commands::{
         ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_PLAY_ANIMATION, COMMAND_WAIT, DELAY_EVENT,
-        DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_COMMAND_QUEUE_SIZE, GET_CURRENT_EVENT,
-        GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_INT, GET_OBJECT_BY_TAG,
-        GET_TAG, HANDLE_EVENT, HANDLE_EVENT_STRING, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING, SET_LOCAL_INT,
-        SIGNAL_EVENT,
+        DEPRECATED_EXECUTE_SCRIPT, EVENT as EVENT_COMMAND, GET_AREA, GET_ATTACK_TARGET, GET_COMMAND_QUEUE_SIZE,
+        GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_TARGET, GET_EVENT_TYPE, GET_LOCAL_INT,
+        GET_OBJECT_BY_TAG, GET_TAG, HANDLE_EVENT, HANDLE_EVENT_STRING, INT_TO_STRING, PRINT_OBJECT, PRINT_STRING,
+        SET_LOCAL_INT, SIGNAL_EVENT,
     };
     use crate::vm::events::dispatch;
     use crate::vm::machine::{Op, Script};
@@ -2162,6 +2162,127 @@ mod tests {
         call(&mut world, area, 525, &[O(hurlock), I(1)]);
         call(&mut world, area, 525, &[O(hurlock), I(0)]);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+    }
+
+    /// GetArea (223, 0x00655000): the object's own area dword (+0x254, 0x00655048), whoever asks and whatever its kind;
+    /// a creature's too, the creature cast (0x00655055) mattering to command 0x20A alone.
+    #[test]
+    fn get_area_0x00655000_answers_the_objects_own_area() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let b = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "p", "", b, Vec3::ZERO);
+        let item = world.add(ObjectType::Item, "i", "", b, Vec3::ZERO);
+        assert_eq!(call(&mut world, c, GET_AREA, &[O(c)]), [O(a)]);
+        assert_eq!(call(&mut world, c, GET_AREA, &[O(chest)]), [O(b)]);
+        assert_eq!(
+            call(&mut world, c, GET_AREA, &[O(item)]),
+            [O(b)],
+            "not the caller's area"
+        );
+    }
+
+    /// GetArea (223, 0x00655000): an id `GetObjectById` does not find answers the -1 ESI starts with (0x0065500C).
+    #[test]
+    fn get_area_0x00655000_answers_none_for_an_id_not_found() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let module = world.module();
+        let party = world.party();
+        for o in [a, module, party, 0xDEAD, OBJECT_INVALID] {
+            assert_eq!(call(&mut world, a, GET_AREA, &[O(o)]), [O(OBJECT_INVALID)], "{o:x}");
+        }
+    }
+
+    /// GetAttackTarget (522, 0x00655000): a creature's combat target (`[[creature+0xC60]+4]`, 0x00655063), none when it has
+    /// none.
+    #[test]
+    fn get_attack_target_0x00655000_answers_a_creatures_target() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
+        assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
+        world.get_mut(c).unwrap().creature.attack_target = Some(foe);
+        assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
+        // The target is read as it is kept: the area's id is not asked of it (0x0065506D).
+        assert_eq!(call(&mut world, foe, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
+    }
+
+    /// GetAttackTarget (522, 0x00655000): anything not a creature answers the -1 default, the slot +0x10 cast answering
+    /// null (0x00655059), whatever data the object carries; so does an id not found.
+    #[test]
+    fn get_attack_target_0x00655000_answers_none_for_a_non_creature() {
+        use crate::combat::tests::call;
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
+        let chest = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
+        let item = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
+        for o in [chest, item, a] {
+            world.get_mut(o).unwrap().creature.attack_target = Some(foe);
+            assert_eq!(
+                call(&mut world, a, GET_ATTACK_TARGET, &[O(o)]),
+                [O(OBJECT_INVALID)],
+                "{o:x}"
+            );
+        }
+        assert_eq!(
+            call(&mut world, a, GET_ATTACK_TARGET, &[O(0xDEAD)]),
+            [O(OBJECT_INVALID)]
+        );
+        assert_eq!(
+            call(&mut world, a, GET_ATTACK_TARGET, &[O(OBJECT_INVALID)]),
+            [O(OBJECT_INVALID)]
+        );
+    }
+
+    /// Both commands of 0x00655000 push exactly one object over what was on the stack before.
+    #[test]
+    fn get_area_or_attack_target_0x00655000_pushes_one_object() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
+        for command in [GET_AREA, GET_ATTACK_TARGET] {
+            let ops = vec![
+                Op::Const(I(7)),
+                Op::Const(O(c)),
+                Op::Action { command, args: 1 },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+            assert_eq!(machine.stack().len(), 2, "{command}");
+            assert_eq!(machine.stack()[0], I(7), "{command}");
+            assert!(matches!(machine.stack()[1], O(_)), "{command}");
+        }
+    }
+
+    /// A pop that finds no object fails the command (-0x27F, 0x0065501D): the script aborts.
+    #[test]
+    fn get_area_or_attack_target_0x00655000_fails_on_a_failed_pop() {
+        let mut world = World::default();
+        let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        for command in [GET_AREA, GET_ATTACK_TARGET] {
+            for ops in [
+                vec![Op::Const(I(1)), Op::Action { command, args: 1 }, Op::Retn],
+                vec![Op::Action { command, args: 1 }, Op::Retn],
+            ] {
+                let script = Arc::new(Script::assemble("test", ops));
+                let mut machine = Machine::default();
+                machine.caller = a;
+                assert!(
+                    machine.run(&script, &mut Functions::new(&mut world)).is_err(),
+                    "{command}"
+                );
+            }
+        }
     }
 
     /// The other writers of the attack target (DAOLib's note, read in the exe): the ability step (0x00744204), the
