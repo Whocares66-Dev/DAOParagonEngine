@@ -1744,6 +1744,124 @@ fn can_add_checked_0x007611a0_answers_the_destinations_own_can_add() {
     assert!(f.world.get(from).unwrap().inventory.is_empty());
 }
 
+/// The INVENTORY_ADDED and INVENTORY_REMOVED events queued for `item`, by kind, with whom each goes to.
+fn moved_events_of(w: &mut World, item: u32) -> (Vec<u32>, Vec<u32>) {
+    let mut added = Vec::new();
+    let mut removed = Vec::new();
+    for (to, e) in w.take_due_for_test() {
+        if e.objects.first() != Some(&item) {
+            continue;
+        }
+        if e.kind == EVENT_INVENTORY_ADDED {
+            added.push(to);
+        } else if e.kind == EVENT_INVENTORY_REMOVED {
+            removed.push(to);
+        }
+    }
+    (added, removed)
+}
+
+/// `MoveItemTo` (0x00762990): no item (the JZ at 0x00762A18) or no destination (the JZ at 0x00762A20) ends the move at
+/// the default ItemMove: refused, nothing taken out of the chest and no event.
+#[test]
+fn move_item_to_0x00762990_refuses_a_missing_item_or_destination() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    w.take_due_for_test();
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(OBJECT_INVALID, to));
+    assert!(!f.move_into(sword, OBJECT_INVALID));
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, from);
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+    assert_eq!(moved_events_of(&mut w, sword), (vec![], vec![]));
+}
+
+/// `MoveItemTo` (0x00762990): an item already in the location it is moved to (+0x4E8 the destination at 0x00762A26, the
+/// location's slot +0x20 true) is a move done (the result byte set to 1 at 0x00762A79) with nothing moved: still there,
+/// no event, even into a chest with no room (CanAddChecked is never asked on that path).
+#[test]
+fn move_item_to_0x00762990_an_item_already_there_is_a_move_done_with_nothing_moved() {
+    let mut w = World::default();
+    let (from, _, sword) = two_chests(&mut w, 5);
+    w.get_mut(from).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    w.take_due_for_test();
+    let mut f = Functions::new(&mut w);
+    assert!(f.move_into(sword, from));
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, from);
+    assert_eq!(moved_events_of(&mut w, sword), (vec![], vec![]));
+}
+
+/// `MoveItemTo` (0x00762990): the "already there" test is the item's location (+0x4E8 at 0x00762A26), not its holder: a
+/// sword the creature wears is in its equipment, so a move into the creature's backpack moves it out of the slot.
+#[test]
+fn move_item_to_0x00762990_moves_a_worn_item_into_the_same_creatures_backpack() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, 2);
+    assert!(equip_in_set(&mut w, &data, c, sword, 0));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.move_into(sword, c));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), None);
+    let pack = f.world.pack_of(c);
+    assert!(f.world.get(pack).unwrap().inventory.contains(&sword));
+    assert_eq!(f.item(sword).unwrap().owner, pack);
+}
+
+/// `MoveItemTo` (0x00762990): a destination whose `CanAddChecked` (0x007611A0, at 0x00762AAD) refuses ends the move
+/// before the remove (the JZ at 0x00762AB8): the sword stays in its chest, its holder unchanged, and no event is raised.
+#[test]
+fn move_item_to_0x00762990_a_refused_add_leaves_the_item_where_it_was_and_raises_nothing() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    w.take_due_for_test();
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(sword, to));
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, from);
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+    assert_eq!(moved_events_of(&mut w, sword), (vec![], vec![]));
+}
+
+/// `MoveItemTo` (0x00762990): an item with no location needs no `CanRemoveChecked` (+0x4E8 null, the JZ at 0x00762A93
+/// to `MOV BL,1`): it goes into a chest with room, and the chest is told.
+#[test]
+fn move_item_to_0x00762990_moves_an_item_held_by_no_one() {
+    let mut w = World::default();
+    let (_, to, _) = two_chests(&mut w, 5);
+    let loose = made(&mut w, 2);
+    w.take_due_for_test();
+    let mut f = Functions::new(&mut w);
+    assert!(f.move_into(loose, to));
+    assert_eq!(f.world.get(to).unwrap().inventory, [loose]);
+    assert_eq!(f.item(loose).unwrap().owner, to);
+    let (added, removed) = moved_events_of(&mut w, loose);
+    assert_eq!(added, [to]);
+    assert!(removed.is_empty());
+}
+
+/// `MoveItemTo` (0x00762990): otherwise the item is taken out of its holder (`ForScript_RemoveItem` with -1, the whole
+/// stack, 0x00762ABA..0x00762AC5), INVENTORY_REMOVED to the chest it left, then added to the destination (`TryAddItem`
+/// 0x00762AEE), INVENTORY_ADDED to the chest it went to; the move answers the add's result (done).
+#[test]
+fn move_item_to_0x00762990_removes_the_whole_stack_then_adds_it_and_tells_both_holders() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 5);
+    w.get_mut(sword).unwrap().item.as_mut().unwrap().stack = 5;
+    w.take_due_for_test();
+    let mut f = Functions::new(&mut w);
+    assert!(f.move_into(sword, to));
+    assert!(f.world.get(from).unwrap().inventory.is_empty());
+    assert_eq!(f.world.get(to).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, to);
+    assert_eq!(f.item(sword).unwrap().stack, 5);
+    let (added, removed) = moved_events_of(&mut w, sword);
+    assert_eq!(removed, [from]);
+    assert_eq!(added, [to]);
+}
+
 /// MakeAmmunition (0x006A0750) makes nothing under the global flag 0x200 (0x006A0795), the flag a weapon-set switch holds:
 /// the launcher's slot 2 stays empty.
 #[test]
