@@ -603,6 +603,76 @@ mod tests {
         }
     }
 
+    /// The ABILITY_ACQUIRED events queued for `who` with `ACQUIRED` as int 0: (objects, ints).
+    fn acquired(world: &World, who: u32) -> Vec<(Vec<u32>, Vec<i32>)> {
+        world
+            .pending_events()
+            .into_iter()
+            .filter(|(to, q)| *to == who && q.event.kind == ABILITY_ACQUIRED && q.event.ints.first() == Some(&ACQUIRED))
+            .map(|(_, q)| (q.event.objects.clone(), q.event.ints.clone()))
+            .collect()
+    }
+
+    /// `CCCreature::AddAbility` 0x006A8A70 passes the ability id unchanged and type 4 (the PUSH 0x4 at 0x006A8A84): the
+    /// creature afterwards holds that ability, appended to what it held, and no other.
+    #[test]
+    fn add_ability_0x006a8a70_gives_the_ability_id_as_passed() {
+        let (mut world, _, active, _) = party();
+        let it = item(&mut world, "pot", POULTICE);
+        assert!(!world.get(active).unwrap().abilities.contains(&POULTICE));
+        add_ability(&mut world, active, POULTICE, it);
+        let before: Vec<i32> = world.get(active).unwrap().abilities.iter().copied().collect();
+        add_ability(&mut world, active, OTHER, it);
+        let held: Vec<i32> = world.get(active).unwrap().abilities.iter().copied().collect();
+        assert_eq!(held[..before.len()], before[..]);
+        assert_eq!(held[before.len()..], [OTHER]);
+        assert!(held.contains(&POULTICE));
+    }
+
+    /// `CCCreature::AddAbility` 0x006A8A70 passes the source object's id (+4, 0x006A8A77) as the item: the instance of
+    /// the ability holds that item, under the item's own tag.
+    #[test]
+    fn add_ability_0x006a8a70_makes_the_source_object_the_instances_item() {
+        let (mut world, hero, active, _) = party();
+        let it = item(&mut world, "Pot_Tag", POULTICE);
+        add_ability(&mut world, active, POULTICE, it);
+        let list = &world.party_state.item_abilities[&active];
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].ability, list[0].item, list[0].tag.as_str()),
+            (POULTICE, it, "Pot_Tag")
+        );
+        assert!(
+            !world.party_state.item_abilities.contains_key(&hero),
+            "only the creature called on is given it"
+        );
+    }
+
+    /// `CCCreature::AddAbility` 0x006A8A70 gates nothing itself; the stats' `AddAbility` (0x0071EAC0) adds the ability
+    /// once and announces it only when new (ABILITY_ACQUIRED: the creature and the item, 1 and the ability). A second
+    /// item of the ability adds no second copy and no second event; it only makes its tag's instance.
+    #[test]
+    fn add_ability_0x006a8a70_adds_and_announces_a_new_ability_once() {
+        let (mut world, _, active, _) = party();
+        let (a, b) = (item(&mut world, "pot", POULTICE), item(&mut world, "pot2", POULTICE));
+        add_ability(&mut world, active, POULTICE, a);
+        assert_eq!(acquired(&world, active), [(vec![active, a], vec![ACQUIRED, POULTICE])]);
+        add_ability(&mut world, active, POULTICE, b);
+        assert_eq!(acquired(&world, active), [(vec![active, a], vec![ACQUIRED, POULTICE])]);
+        assert_eq!(
+            world
+                .get(active)
+                .unwrap()
+                .abilities
+                .iter()
+                .filter(|&&x| x == POULTICE)
+                .count(),
+            1
+        );
+        assert_eq!(instance_of(&world, active, POULTICE, "pot").map(|i| i.item), Some(a));
+        assert_eq!(instance_of(&world, active, POULTICE, "pot2").map(|i| i.item), Some(b));
+    }
+
     /// Fixture: the creature holding the instances.
     const WHO: u32 = 7;
     /// Fixture: another ability.
