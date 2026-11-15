@@ -639,6 +639,54 @@ mod tests {
         })
     }
 
+    /// 0x004D5CE9-0x004D5CEF: a saved cursor from the base up to one below the limit replaces the pool's cursor, and the
+    /// pool's next id follows it.
+    #[test]
+    fn id_pool_load_0x004d5cd0_keeps_a_cursor_within_the_range() {
+        for saved in [10, 15, 19] {
+            let mut pool = IdPool::new(10, 20);
+            pool.load(saved);
+            assert_eq!(pool.cursor, saved);
+        }
+        let mut pool = IdPool::new(10, 20);
+        pool.load(14);
+        assert_eq!(pool.take_next(|_| false), Some(15));
+    }
+
+    /// JNC at 0x004D5CE9: a saved cursor at or above the limit is dropped, compared unsigned, so the cursor stays.
+    #[test]
+    fn id_pool_load_0x004d5cd0_drops_a_cursor_at_or_past_the_limit() {
+        for saved in [20, 21, u32::MAX] {
+            let mut pool = IdPool::new(10, 20);
+            pool.load(13);
+            pool.load(saved);
+            assert_eq!(pool.cursor, 13, "saved {saved:#x}");
+        }
+    }
+
+    /// JC at 0x004D5CED: a saved cursor below the base is dropped, so a fresh pool keeps its cursor one below its base.
+    #[test]
+    fn id_pool_load_0x004d5cd0_drops_a_cursor_below_the_base() {
+        for saved in [0, 9] {
+            let mut pool = IdPool::new(10, 20);
+            pool.load(saved);
+            assert_eq!(pool.cursor, 9, "saved {saved}");
+            assert_eq!(pool.take_next(|_| false), Some(10));
+        }
+    }
+
+    /// 0x004D5CDB: the cursor is GetRawDword's default, so a save lacking the field hands the cursor back and it stays;
+    /// the same as loading the cursor already there.
+    #[test]
+    fn id_pool_load_0x004d5cd0_a_missing_field_keeps_the_cursor() {
+        let mut pool = IdPool::new(10, 20);
+        pool.load(16);
+        let before = pool.cursor;
+        pool.load(before);
+        assert_eq!(pool.cursor, 16);
+        assert!(!pool.wrapped, "a load does not touch the wrapped flag");
+    }
+
     /// 0x004D59B1: the first pool runs from 1 to 0x3FFFFFFF, so a fresh world's first id is 1, and an id asked for in that
     /// range is the first pool's.
     #[test]
