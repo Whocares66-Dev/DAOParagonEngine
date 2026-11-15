@@ -7219,6 +7219,129 @@ fn take_items_by_tag_0x006b3410_removes_nothing_for_zero_or_a_negative_count() {
     }
 }
 
+/// A stack of 5 arrows tagged "x" made on `c` and given the plot flag, so an `Inventory` keeps it in its PlotItems.
+fn plot_arrows(w: &mut World, data: &Tables, c: u32) -> u32 {
+    let v = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("arrows"), O(c), I(5), s("x"), I(0), I(1)],
+    );
+    let [O(item)] = v[..] else { panic!("{v:?}") };
+    let i = w.get_mut(item).unwrap().item.as_mut().unwrap();
+    assert_eq!(i.stack, 5, "fixture: one stack");
+    i.plot = true;
+    item
+}
+
+fn stack_of(w: &World, item: u32) -> i32 {
+    w.get(item).unwrap().item.as_ref().unwrap().stack
+}
+
+/// `Inventory::RemoveByTag` 0x00740430: the Backpack short of the count (JZ at 0x007404B9 taken), the PlotItems are walked
+/// for the whole count again (EBX pushed at 0x007404CF), not what the Backpack left: with one sword in the Backpack, a count
+/// of 3 takes 3 of the plot stack of 5. The creature then gives only its equipment's take (0x006B34CF), so neither the
+/// sword nor the 3 split off are destroyed, though both are out of the pack.
+#[test]
+fn inventory_remove_by_tag_0x00740430_walks_the_plot_items_for_the_whole_count() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = tagged_sword(&mut w, &data, c);
+    let arrows = plot_arrows(&mut w, &data, c);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(3)]);
+    assert_eq!(stack_of(&w, arrows), 2, "3 of the 5 taken");
+    let o = w.get(c).unwrap();
+    assert_eq!(o.inventory, [arrows]);
+    assert!(w.get(sword).is_some(), "taken, destroyed by no one");
+}
+
+/// With a count of -1 (0x007404BE) the Backpack's matches and then every PlotItems' match are taken, and, the creature's
+/// count never below -1 (0x006B348B), destroyed.
+#[test]
+fn inventory_remove_by_tag_0x00740430_all_takes_the_backpack_and_the_plot_items() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = tagged_sword(&mut w, &data, c);
+    let arrows = plot_arrows(&mut w, &data, c);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(w.get(sword).is_none() && w.get(arrows).is_none());
+    assert!(w.get(c).unwrap().inventory.is_empty());
+}
+
+/// The count taken (+0x34) is the Backpack's alone: the plot items' are not added (only their list, 0x007404ED, and their
+/// done byte, 0x007404F6). So with one sword in the Backpack, a plot stack of 5 and two swords worn, a count of 2 takes 2 of
+/// the plot stack and still asks the equipment for 2 - 1 (0x006B34A7): one worn sword destroyed, the other kept.
+#[test]
+fn inventory_remove_by_tag_0x00740430_counts_the_backpacks_take_alone() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let main = worn_sword(&mut w, &data, c, 0);
+    let off = worn_sword(&mut w, &data, c, 1);
+    tagged_sword(&mut w, &data, c);
+    let arrows = plot_arrows(&mut w, &data, c);
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(2)]);
+    assert_eq!(stack_of(&w, arrows), 3);
+    let worn_left = [main, off].iter().filter(|&&i| w.get(i).is_some()).count();
+    assert_eq!(worn_left, 1, "the equipment asked for 2 - 1");
+}
+
+/// Only the Backpack (+0x8) and the PlotItems (+0x18) are walked: a copper item, which an `Inventory` keeps in its Money
+/// (+0x28, `Inventory::FindLocationFor` 0x0073F710), is not taken even for all.
+#[test]
+fn inventory_remove_by_tag_0x00740430_leaves_copper() {
+    let mut data = Tables::new();
+    data.items.insert(
+        "copper".into(),
+        ItemTemplate {
+            base_item: crate::items::loot::COPPER,
+            stack: 1,
+            tag: "copper".into(),
+            ability: -1,
+            ..Default::default()
+        },
+    );
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let v = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("copper"), O(c), I(1), s("x"), I(0), I(1)],
+    );
+    let [O(copper)] = v[..] else { panic!("{v:?}") };
+    assert!(w.get(c).unwrap().inventory.contains(&copper), "fixture: held");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
+    assert!(w.get(copper).is_some());
+    assert!(w.get(c).unwrap().inventory.contains(&copper));
+}
+
+/// A placeable is no `Inventory` and no creature (`ItemPossessor::TakeItemsByTag` 0x00763070): its one list's take is given and
+/// destroyed even short of the count.
+#[test]
+fn inventory_remove_by_tag_0x00740430_a_placeables_take_is_destroyed_short_or_not() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+    let v = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("sword"), O(chest), I(1), s("x"), I(0), I(1)],
+    );
+    let [O(sword)] = v[..] else { panic!("{v:?}") };
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(chest), s("x"), I(3)]);
+    assert!(w.get(sword).is_none());
+    assert!(w.get(chest).unwrap().inventory.is_empty());
+}
+
 /// `ScriptCommand::MOVEITEM` 0x00665EF0: g_inventoryFlags is OR'd with 0x10 around `ForScript_MoveItem` (0x00665FCF), so a
 /// target with no room still takes the item.
 #[test]
