@@ -197,8 +197,9 @@ pub const RUN_SPEED_EPSILON: f64 = 1e-6;
 
 /// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed (+0x34) less
 /// [`RUN_SPEED_EPSILON`]. The lean's gate (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the
-/// animation's speed. The difference is taken wider than a float (the `FSUB double` at 0x00A69C79 is not stored), so a run
-/// speed whose float step is wider than the epsilon still has a speed equal to it count as a run. The test is `FCOMPP`,
+/// animation's speed. The difference is taken in the FPU's register and not stored (the `FSUB double` at 0x00A69C79), so
+/// it is taken here as a double; what that gives a run speed of 32 or more, whose float step is wider than the epsilon,
+/// rests on the FPU's width and is pinned by no test. The test is `FCOMPP`,
 /// `TEST AH, 5`, `JNP` (0x00A69C7F-0x00A69C88): true only where the difference is less than the speed, so a NaN is not a run.
 pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
     f64::from(speed) > f64::from(run_speed) - RUN_SPEED_EPSILON
@@ -2244,28 +2245,37 @@ mod tests {
         }
     }
 
-    /// `IsRunSpeed` (0x00A69C70): above the run speed less a millionth, so the slope's cut speed is not a run's.
+    /// `IsRunSpeed` (0x00A69C79-0x00A69C88): a speed above the run speed less [`RUN_SPEED_EPSILON`] is a run, so the run
+    /// speed itself and a speed within the epsilon under it count.
     #[test]
-    fn a_speed_under_the_run_speed_is_not_a_run() {
+    fn is_run_speed_0x00a69c70_is_true_above_the_run_speed_less_the_epsilon() {
         assert!(is_run_speed(3.5, 3.5));
-        assert!(!is_run_speed(3.5 * 0.675, 3.5));
-        assert!(!is_run_speed(3.4, 3.5));
-        // The difference is not rounded to a float (0x00A69C79): a run speed whose float step is wider than the epsilon
-        // still counts its own speed as a run.
-        assert!(is_run_speed(32.0, 32.0));
-        assert!(is_run_speed(100.0, 100.0));
+        assert!(is_run_speed(4.0, 3.5));
+        assert!(
+            is_run_speed(1.0 - 2e-7, 1.0),
+            "within the epsilon under the run speed it is a run"
+        );
     }
 
-    /// `IsRunSpeed` (0x00A69C85-0x00A69C8A): at or under the run speed less [`RUN_SPEED_EPSILON`] is not a run.
+    /// `IsRunSpeed` (0x00A69C85-0x00A69C8A): at or under the run speed less [`RUN_SPEED_EPSILON`] is not a run, so the
+    /// slope's cut speed is not a run's.
     #[test]
     fn is_run_speed_0x00a69c70_is_false_at_or_under_the_run_speed_less_the_epsilon() {
         assert!(!is_run_speed(1.0 - 2e-6, 1.0));
         assert!(!is_run_speed(0.0, 1.0));
         assert!(!is_run_speed(1.0, 2.0));
-        assert!(
-            is_run_speed(1.0 - 2e-7, 1.0),
-            "within the epsilon under the run speed it is a run"
-        );
+        assert!(!is_run_speed(3.4, 3.5));
+        assert!(!is_run_speed(3.5 * 0.675, 3.5));
+    }
+
+    /// `IsRunSpeed` (0x00A69C70-0x00A69C8C) reads the speed passed and the run speed (+0x34) and stores nothing: the same
+    /// speed is a run or not by the run speed alone, and asking again answers the same.
+    #[test]
+    fn is_run_speed_0x00a69c70_answers_from_the_speed_and_the_run_speed_alone() {
+        assert!(is_run_speed(3.0, 2.5));
+        assert!(!is_run_speed(3.0, 3.5));
+        assert!(is_run_speed(3.0, 2.5));
+        assert!(!is_run_speed(2.0, 2.5));
     }
 
     /// `IsRunSpeed` (0x00A69C88): an unordered compare sets C0 and C2, so a NaN on either side is not a run.
