@@ -44,6 +44,10 @@ const INVALID_PATH: i32 = -4;
 /// `CommandSwitchWeaponSets`'s set when its int 0 is missing: the set after the active one (`ForScript_SwitchWeaponSet`'s -1).
 const NEXT_WEAPON_SET: i32 = -1;
 
+/// Sub-action 48's int 0 that draws (0 sheathes, any other toggles: [`crate::performing::sheathing_drawn`]), as
+/// `Commands::SwitchWeaponSetsStart` sets it (`PUSH 0x1` at 0x00743631).
+const DRAW: i32 = 1;
+
 /// What the creature's update hands the command step: the scripts' functions over the world (with the install's data and
 /// scripts), the area's path context and walk grid, the creature, the creatures' clock (seconds), the frame's milliseconds
 /// and the creature's own.
@@ -1091,7 +1095,7 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
             Outcome::Done
         }
         SWITCH_WEAPON_SETS => {
-            switch_weapon_sets(cx, &command);
+            switch_weapon_sets_start(cx, host, &command);
             Outcome::Done
         }
         FLY => {
@@ -1247,22 +1251,38 @@ fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
     w.running = false;
 }
 
-/// A weapon switch (`Commands::SwitchWeaponSetsStart` 0x00743570: sub-action 22, ForScript_SwitchWeaponSet, then sub-action 48
-/// with 1 when the weapons are drawn): the set made active, the drawn state kept. The new set's models are the figure's
-/// redraw's, as `OnItemEquipped` rebuilds the model (0x006C16E0). 0x007435A6: the object's creature cast (slot 0x10) null, the
-/// start answers 0 and adds no sub-action: anything but a creature does nothing and the command ends in success with no
-/// sub-action to run (`CCObject::StepCommands` 0x0073D320).
-fn switch_weapon_sets(cx: &mut StepCx<'_, '_>, command: &CommandData) {
-    let object = cx.object;
-    let is_creature =
+/// `Commands::SwitchWeaponSetsStart` (0x00743570): sub-action 22 (`PUSH 0x16` at 0x007435F2) on fresh data whose int 0 is the
+/// command's (0x007435DC..0x007435E6), ForScript_SwitchWeaponSet ([`crate::switch_weapon_set`]); then, where the weapons were
+/// drawn when the command began (`CCCombatData::WeaponsDrawn`, CALL 0x00743601, read before either sub-action runs), sub-action
+/// 48 (`PUSH 0x30` at 0x0074364B) on fresh data whose int 0 is 1, a draw (0x00743631..0x0074363F) and no flag set. Both are
+/// linked at the back and untimed (`PUSH 0`, `PUSH 0x1`, `PUSH 0` at 0x007435EB and 0x00743644). The draw is the Sheathing's
+/// own (`CommandHost::sheathing`): done at once where the new set is drawn already, else its clip plays and ends the command,
+/// as when the new set's style asks both hands drawn and the off hand is not. The new set's models are the figure's redraw's,
+/// as `OnItemEquipped` rebuilds the model (0x006C16E0). 0x007435A6: the object's creature cast (slot 0x10) null, the start
+/// answers 0 and adds no sub-action: anything but a creature does nothing and the command ends in success with no sub-action
+/// to run (`CCObject::StepCommands` 0x0073D320).
+fn switch_weapon_sets_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
+    let (object, now) = (cx.object, cx.now);
+    let Some(drawn) =
         cx.f.world
             .get(object)
-            .is_some_and(|o| o.kind == crate::ObjectType::Creature);
-    if is_creature {
-        let set = command.ints.first().copied().unwrap_or(NEXT_WEAPON_SET);
-        crate::switch_weapon_set(cx.f, object, set);
+            .filter(|o| o.kind == crate::ObjectType::Creature)
+            .map(crate::weapons_drawn)
+    else {
+        cx.f.world.complete(object, SUCCESSFUL);
+        return;
+    };
+    let set = command.ints.first().copied().unwrap_or(NEXT_WEAPON_SET);
+    crate::switch_weapon_set(cx.f, object, set);
+    if !drawn {
+        cx.f.world.complete(object, SUCCESSFUL);
+        return;
     }
-    cx.f.world.complete(object, SUCCESSFUL);
+    let draw = CommandData {
+        ints: vec![DRAW],
+        ..CommandData::default()
+    };
+    host.sheathing(cx.f.world, object, &draw, now);
 }
 
 /// A flight (`Commands::FlyStart` 0x00742C30: sub-action 47, commands.md). Its sub-action (`CSSubActionHandler::Fly` 0x007A2B60,

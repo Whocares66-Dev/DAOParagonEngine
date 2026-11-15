@@ -2215,6 +2215,8 @@ mod tests {
         controller: MovementController<()>,
         /// The draws or sheathes (sub-action 48) it was asked: the command's ints and the time.
         sheathed: Vec<(Vec<i32>, f32)>,
+        /// The data each draw or sheathe was handed, with the object's active weapon set when it was asked.
+        drew: Vec<(CommandData, Option<i32>)>,
         /// The use spot it finds for any placeable: none by default.
         spot: Option<Vec2>,
         /// The radius the last use spot was asked with.
@@ -2272,8 +2274,12 @@ mod tests {
         fn step_animation(&mut self, _: &mut World, _: u32, _: f32) -> bool {
             true
         }
-        fn sheathing(&mut self, _: &mut World, _: u32, command: &CommandData, now: f32) {
+        fn sheathing(&mut self, world: &mut World, object: u32, command: &CommandData, now: f32) {
             self.sheathed.push((command.ints.clone(), now));
+            let set = world
+                .get(object)
+                .and_then(|o| o.state.get(crate::world::WEAPON_SET).copied());
+            self.drew.push((command.clone(), set));
             // The draw's clip runs a second, as the app's carrier's `until` holds it.
             self.carrying.until = Some(now + 1.0);
         }
@@ -2966,6 +2972,104 @@ mod tests {
         };
         assert_eq!(sent(12), 1, "{log:?}");
         assert_eq!(sent(11), 1, "{log:?}");
+    }
+
+    /// `armed_switch` with the creature's weapons drawn (both hands) or sheathed.
+    fn armed_switch_drawn(set: i32, drawn: bool) -> (World, u32, u32, u32) {
+        let (mut w, c, first, second) = armed_switch(set);
+        crate::set_weapons_drawn(w.get_mut(c).unwrap(), drawn, crate::DrawnHand::Both);
+        (w, c, first, second)
+    }
+
+    /// `Commands::SwitchWeaponSetsStart` (0x00743570): an owner whose creature cast (slot +0x10) is null answers 0 with no
+    /// sub-action (JZ at 0x007435A6): nothing is switched or drawn, and the command ends in success at the next step.
+    #[test]
+    fn switch_weapon_sets_start_0x00743570_adds_nothing_for_an_object_not_a_creature() {
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add_command(
+            p,
+            CommandData {
+                kind: SWITCH_WEAPON_SETS,
+                ints: vec![1],
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, p, 0.0);
+        assert!(host.sheathed.is_empty(), "no draw");
+        assert!(!w.get(p).unwrap().state.contains_key(crate::world::WEAPON_SET));
+        assert!(w.finished(p));
+        w.advance_step();
+        assert_eq!(ends(&mut w, p), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
+    }
+
+    /// `Commands::SwitchWeaponSetsStart` (0x00743570): WeaponsDrawn false (JNZ at 0x00743608) adds no sub-action 48: the set
+    /// is switched (sub-action 22), nothing is drawn, and the command ends in success in the step.
+    #[test]
+    fn switch_weapon_sets_start_0x00743570_sheathed_switches_with_no_draw() {
+        let (mut w, c, _, second) = armed_switch_drawn(1, false);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(active(&w, c), 1);
+        assert_eq!(main_hand(&w, c), Some(second));
+        assert!(host.sheathed.is_empty(), "no draw");
+        assert!(!crate::weapons_drawn(w.get(c).unwrap()));
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
+    }
+
+    /// `Commands::SwitchWeaponSetsStart` (0x00743570): with the weapons drawn when the command begins (CALL 0x00743601),
+    /// sub-action 48 follows the switch (`PUSH 0x30` at 0x0074364B): the draw is asked after the new set is active, in the
+    /// same step, and the command lasts until the draw ends, then ends in success.
+    #[test]
+    fn switch_weapon_sets_start_0x00743570_drawn_draws_after_the_switch() {
+        let (mut w, c, _, second) = armed_switch_drawn(1, true);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(main_hand(&w, c), Some(second));
+        assert_eq!(host.sheathed, [(vec![1], 0.0)]);
+        assert_eq!(host.drew[0].1, Some(1), "drawn after the switch");
+        assert!(!w.finished(c), "the draw is under way");
+        step(&mut w, &mut host, c, 0.5);
+        assert!(!w.finished(c), "the draw is still under way");
+        step(&mut w, &mut host, c, 1.0);
+        assert!(w.finished(c));
+        assert_eq!(host.sheathed.len(), 1, "drawn once");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
+    }
+
+    /// `Commands::SwitchWeaponSetsStart` (0x00743570): the draw's data is a new CDataArrays (0x0074360A..0x00743626) whose only
+    /// entry is int 0 of 1 (0x00743631..0x0074363F): not the command's ints (here -1), no flag (so no in-combat skip) and no
+    /// string.
+    #[test]
+    fn switch_weapon_sets_start_0x00743570_the_draw_has_fresh_data_of_int_0_one() {
+        let (mut w, c, ..) = armed_switch_drawn(-1, true);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(host.drew.len(), 1);
+        let draw = &host.drew[0].0;
+        assert_eq!(draw.ints, [1]);
+        assert!(draw.flags.is_empty() && draw.strings.is_empty() && draw.floats.is_empty());
+        assert!(!crate::performing::stance_skipped(
+            draw.flags.first().copied().unwrap_or(false),
+            1
+        ));
+        assert!(crate::performing::sheathing_drawn(draw, false), "a draw");
+    }
+
+    /// `Commands::SwitchWeaponSetsStart` (0x00743570): WeaponsDrawn is read at the start, so a switch to an out-of-range set
+    /// (nothing switched) still asks the draw where the weapons are drawn.
+    #[test]
+    fn switch_weapon_sets_start_0x00743570_drawn_asks_the_draw_even_with_no_switch() {
+        let (mut w, c, first, _) = armed_switch_drawn(5, true);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(main_hand(&w, c), Some(first));
+        assert_eq!(host.sheathed, [(vec![1], 0.0)]);
     }
 
     // `CCObject::MeleeRingSpot` (0x0069A0E0) as `ApproachMelee` (0x007AA560, sub-action 4 of `Commands::UseObjectStart`
