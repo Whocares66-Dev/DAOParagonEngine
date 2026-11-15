@@ -13,6 +13,12 @@ pub const NEVER_SEEN: u8 = 0;
 pub const IN_VIEW: u8 = 1;
 pub const SEEN_BEFORE: u8 = 2;
 
+/// `CCPlaceable::IsRoomInView` (0x0074CA70), a placeable's slot 0x1A4: its rooms' state (+0x6E4) is [`IN_VIEW`]. A room
+/// seen before but out of view now is not.
+pub fn is_room_in_view(state: u8) -> bool {
+    state == IN_VIEW
+}
+
 /// A room's darkness once seen before (0xB58750) and the time it takes to fade (0xAFFFAC).
 pub const DARK_SEEN_BEFORE: f32 = 0.7;
 pub const FADE_SECONDS: f32 = 0.7;
@@ -457,6 +463,32 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// 0x0074CA70: `CMP [ECX+0x6E4], 1 / SETZ AL`, true for the state in view.
+    #[test]
+    fn ccplaceable_is_room_in_view_0x0074ca70_in_view_is_true() {
+        assert!(is_room_in_view(IN_VIEW));
+    }
+
+    /// Every other state is false: never seen, and seen before but out of view now.
+    #[test]
+    fn ccplaceable_is_room_in_view_0x0074ca70_other_states_are_false() {
+        assert!(!is_room_in_view(NEVER_SEEN));
+        assert!(!is_room_in_view(SEEN_BEFORE));
+    }
+
+    /// A room the area holds as seen before, read through `state_of` in an engaged area, is not in view; one in view is.
+    #[test]
+    fn ccplaceable_is_room_in_view_0x0074ca70_reads_the_areas_room_state() {
+        let mut vis = RoomVisibility {
+            engaged: true,
+            ..Default::default()
+        };
+        vis.state.insert(3, SEEN_BEFORE);
+        vis.state.insert(4, IN_VIEW);
+        assert_eq!(vis.state_of(3).map(is_room_in_view), Some(false));
+        assert_eq!(vis.state_of(4).map(is_room_in_view), Some(true));
+    }
 
     /// `CExteriorChunk`'s darkness slot (vtable 0x00AFFEF4 + 0x6C, `Stub::ReturnZeroFloat` 0x0083A430): the layout chunk
     /// `IAreaLayout::RoomAt` (0x005D1E00) falls back to is never dark, where a room's is its fade's.

@@ -844,7 +844,7 @@ pub fn placeable_in_view(
     let in_view = |room: i32| {
         rooms
             .state_of(room)
-            .is_none_or(|s| s == paragon_core::room_rules::IN_VIEW)
+            .is_none_or(paragon_core::room_rules::is_room_in_view)
     };
     let ids = [paragon_core::room_rules::ROOM_1, paragon_core::room_rules::ROOM_2]
         .map(|k| o.state.get(k).copied().unwrap_or(-1));
