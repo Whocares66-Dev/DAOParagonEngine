@@ -72,12 +72,19 @@ pub const FLIP_SIDE_ANGLE: f32 = 90.0;
 /// the steering's heading is in, [`steering::STEERING_WRAP_MIN`] and [`steering::STEERING_WRAP_MAX`]). Where its plain
 /// difference from the heading, not wrapped again, is more than [`FLIP_SIDE_ANGLE`] (so 350 and 10 are 340 apart), the
 /// party's formation changes its side (`CCParty::FlipFormationSide` 0x0062EB50, rate-limited as
-/// [`crate::party::follow::flip_sides`] is). Then the head of the command list (+0x2DC: the command under way, else the
-/// first queued) is asked. Where it is a drive (0x21, 0x006ADD64), the drive sub-action it holds (type 0x10 with its data,
-/// 0x006ADD94) is refreshed in place: floats 0 to 2 the heading, facing and yaw, flag 1 the run, flag 2 set (0x006ADDBD to
-/// 0x006ADE05). A drive that holds none (a queued one not yet begun, or one that has finished and waits to be ended) takes
-/// nothing, and the steering of that frame is lost, as the exe's is (0x006ADDB5). Where the head is not a drive, a new
-/// drive is queued at the back with the table's hard clear (`QueueDriveCommand` 0x006A21C0, 0x006ADE33).
+/// [`crate::party::follow::flip_sides`] is). Then the command begun is asked: the record at +0x2DC, which holds the command
+/// `StartNextCommand` (0x0073C7D0) popped off the queue (+0x2CC) and its sub-actions (+0xC), and is null with none begun,
+/// whatever is queued (`StepCommands` 0x0073D35A). Where it is a drive (0x21, 0x006ADD64), the drive sub-action it holds
+/// (type 0x10 with its data, 0x006ADD94) is refreshed in place: floats 0 to 2 the heading, facing and yaw, flag 1 the run,
+/// flag 2 set (0x006ADDBD to 0x006ADE05). A drive begun that holds none (one that has finished and waits to be ended) takes
+/// nothing, and the steering of that frame is lost, as the exe's is (0x006ADDB5). Where no command is begun or the one begun
+/// is not a drive (0x006ADD5E, 0x006ADD68), a new drive is queued at the back with the table's hard clear
+/// (`QueueDriveCommand` 0x006A21C0, 0x006ADE33): a drive queued and not yet begun is cleared by it and replaced.
+///
+/// Left out: the sub-action list's walk for the first type-0x10 entry (0x006ADDA7), as `DriveStart` (0x00745870) adds
+/// exactly one and the command's own data stands for it here (the module doc); and `GetParty`'s null (0x005D57C6), as the
+/// one caller (`PlayerSteering::ApplySteering` 0x007636A0) steers the controlled creature, which a game without a party
+/// does not have.
 pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: Steer) {
     let facing = crate::math::angle::wrap_degrees(
         creature_facing,
@@ -89,9 +96,6 @@ pub fn steer_drive(world: &mut World, object: u32, creature_facing: f32, steer: 
     }
     let finished = world.finished(object);
     let Some(o) = world.get_mut(object) else { return };
-    if o.current.is_none() && o.commands.front().is_some_and(|c| c.kind == DRIVE) {
-        return;
-    }
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == DRIVE) {
         if !finished {
             c.floats = vec![steer.heading, steer.facing, steer.yaw];
@@ -370,11 +374,10 @@ mod tests {
         let mut world = World::default();
         let a = creature(&mut world);
         steer_drive(&mut world, a, 0.0, steer(10.0, false));
-        let queued = world.get(a).unwrap().commands[0].clone();
         steer_drive(&mut world, a, 0.0, steer(20.0, true));
-        // Still queued, not begun: the head is a drive with no sub-action yet, so the second asks nothing (0x006ADDB5).
+        // Still queued, not begun: the second hard-cleared the first and took its place (0x006ADD5E to 0x006ADE33).
         assert_eq!(world.get(a).unwrap().commands.len(), 1);
-        assert_eq!(world.get(a).unwrap().commands[0], queued);
+        assert_eq!(world.get(a).unwrap().commands[0].floats[0], 20.0);
         assert!(world.get(a).unwrap().commands[0].player_issued, "a player's command");
         started(&mut world, a);
         steer_drive(&mut world, a, 0.0, steer(30.0, false));
@@ -566,19 +569,32 @@ mod tests {
         assert!(c.flag(FLAG_STARTED), "flag 0 is not touched");
     }
 
-    /// 0x006ADD87..0x006ADDB5: a drive at the head with no drive sub-action (queued and not begun, or finished and waiting
-    /// to be ended) takes nothing, and nothing is queued.
+    /// 0x006ADD5E: the command begun is the record at +0x2DC, null with none begun whatever is queued (+0x2CC). A drive
+    /// queued and not yet begun is so not refreshed: `QueueDriveCommand` (0x006ADE33) hard-clears it and queues the new one,
+    /// alone, with the new steering.
     #[test]
-    fn steer_drive_leaves_a_drive_that_holds_no_sub_action() {
+    fn steer_drive_replaces_a_drive_queued_and_not_yet_begun() {
         let mut world = World::default();
         let a = creature(&mut world);
         steer_drive(&mut world, a, 0.0, steer(10.0, false));
-        let before = world.get(a).unwrap().commands.clone();
+        let first = world.get(a).unwrap().commands[0].id;
         steer_drive(&mut world, a, 0.0, steer(20.0, true));
         let o = world.get(a).unwrap();
         assert!(o.current.is_none());
-        assert_eq!(o.commands, before);
+        assert_eq!(o.commands.len(), 1);
+        let c = &o.commands[0];
+        assert_ne!(c.id, first, "a new command, not the first refreshed");
+        assert_eq!(c.kind, DRIVE);
+        assert_eq!(c.floats, [20.0, 20.0, 0.0]);
+        assert!(c.flag(FLAG_RUN));
+        assert!(!c.flag(FLAG_STARTED) && !c.flag(FLAG_REFRESHED));
+        assert!(c.player_issued);
+    }
 
+    /// 0x006ADD87..0x006ADDB5: a drive begun that holds no drive sub-action (finished and waiting to be ended) takes
+    /// nothing, and nothing is queued.
+    #[test]
+    fn steer_drive_leaves_a_drive_that_holds_no_sub_action() {
         let mut world = World::default();
         let a = creature(&mut world);
         steer_drive(&mut world, a, 0.0, steer(10.0, false));
@@ -617,10 +633,11 @@ mod tests {
         assert!(c.player_issued);
     }
 
-    /// 0x006ADD64..0x006ADE33: a head that is not a drive gets a new drive behind the table's hard clear
-    /// ([`ADD_BEHAVIOUR`]): what the creature was doing is cleared, and the drive is all that is left queued.
+    /// 0x006ADD68..0x006ADE33: a command begun that is not a drive gets a new drive behind the table's hard clear
+    /// ([`ADD_BEHAVIOUR`]): what the creature had queued is cleared, and the drive is all that is left queued; the command
+    /// begun is not refreshed as a drive would be.
     #[test]
-    fn steer_drive_hard_clears_a_head_that_is_not_a_drive() {
+    fn steer_drive_hard_clears_a_command_begun_that_is_not_a_drive() {
         let mut world = World::default();
         let a = creature(&mut world);
         let wait = CommandData {
@@ -630,11 +647,20 @@ mod tests {
         let o = world.get_mut(a).unwrap();
         o.commands.push_back(wait.clone());
         o.commands.push_back(wait);
-        steer_drive(&mut world, a, 0.0, steer(10.0, false));
+        started(&mut world, a);
+        assert_eq!(world.get(a).unwrap().current.as_ref().unwrap().kind, crate::WAIT);
+        steer_drive(&mut world, a, 0.0, steer(10.0, true));
         let o = world.get(a).unwrap();
         assert_eq!(o.commands.len(), 1);
         assert_eq!(o.commands[0].kind, DRIVE);
         assert_eq!(o.commands[0].floats[0], 10.0);
+        assert!(o.commands[0].flag(FLAG_RUN));
+        assert!(
+            o.current
+                .as_ref()
+                .is_none_or(|c| c.kind == crate::WAIT && c.floats.is_empty() && !c.flag(FLAG_REFRESHED)),
+            "the wait takes none of the steering"
+        );
     }
 
     #[test]
