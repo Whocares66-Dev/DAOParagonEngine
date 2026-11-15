@@ -4358,3 +4358,64 @@ fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifi
     assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
     assert_eq!(death_effects(&w, c), 0);
 }
+
+/// `CCCreature::SetCurrentHealth` (0x006A7DD0) as Paragon runs it: `CCCreatureStats::SetCurrent(7, value, flag)` (0x006A7DEF
+/// `PUSH 0x7`, 0x006A7DFA), which is `Functions::set_property` of the health's current, with its flag 1.
+fn set_current_health(w: &mut World, o: u32, value: i32) {
+    Functions::new(w).set_property(o, HEALTH, crate::world::properties::CURRENT, value as f32);
+}
+
+/// `SetCurrentHealth` (0x006A7DD0) writes the int value, made a float (FILD at 0x006A7DE6), as property 7's current; the base
+/// stays as it is, and a creature still above 0 gets no death effect.
+#[test]
+fn set_current_health_0x006a7dd0_writes_the_current_health() {
+    use crate::world::properties::BASE;
+    let (mut w, c) = set_modifier_world();
+    set_current_health(&mut w, c, 30);
+    assert_eq!(current(&mut w, c, HEALTH), 30.0);
+    assert_eq!(w.health_of(c), 30);
+    assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(death_effects(&w, c), 0);
+}
+
+/// `SetCurrent` (0x0071B320) hands the health from before the write to `NotifyPropertyChanged` (0x0071B35B) with the caller's
+/// flag: a living creature set to 0 with the flag 1 (`death_hold`, 0x006BE769 `PUSH 0x1; PUSH 0x0`) gets its death effect.
+#[test]
+fn set_current_health_0x006a7dd0_to_0_kills_a_living_creature() {
+    let (mut w, c) = set_modifier_world();
+    set_current_health(&mut w, c, 0);
+    assert_eq!(w.health_of(c), 0);
+    assert!(w.creature_dead(c));
+    assert_eq!(death_effects(&w, c), 1);
+    assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(1)]);
+}
+
+/// The notification compares the health from before the write (0x0071B332 `GetCurrent` before 0x0071B346 `SetCurrent`): a
+/// creature already at 0 set to 0 again is no new death and gets no second death effect; set above 0 with the flag 1 it is
+/// revived and its death effect removed.
+#[test]
+fn set_current_health_0x006a7dd0_notifies_with_the_health_from_before() {
+    let (mut w, c) = set_modifier_world();
+    set_current_health(&mut w, c, 0);
+    assert_eq!(death_effects(&w, c), 1);
+    set_current_health(&mut w, c, 0);
+    assert_eq!(death_effects(&w, c), 1, "dead before the write: no death again");
+    set_current_health(&mut w, c, 20);
+    assert_eq!(w.health_of(c), 20);
+    assert!(!w.creature_dead(c));
+    assert_eq!(
+        death_effects(&w, c),
+        0,
+        "revived with the flag 1: the death effect removed"
+    );
+}
+
+/// No stats (`SmartData::Attribute::Get` 0, `JZ` at 0x006A7DE0): nothing is written and nothing notified. An object that is
+/// not there writes nothing, and the creature beside it keeps its health.
+#[test]
+fn set_current_health_0x006a7dd0_without_stats_does_nothing() {
+    let (mut w, c) = set_modifier_world();
+    set_current_health(&mut w, OBJECT_INVALID, 0);
+    assert_eq!(w.health_of(c), 50);
+    assert_eq!(death_effects(&w, c), 0);
+}
