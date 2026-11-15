@@ -958,7 +958,19 @@ impl Functions<'_> {
         if self.world.inventory_flags & NO_MERGE != 0 {
             return None;
         }
-        for onto in self.world.backpack(to).to_vec() {
+        // The walk is the location's own iterator (`ItemIteratorHandle` 0x007641D0 on `this` at 0x007623F9): in an `Inventory`
+        // the list of the item's kind alone (`Inventory::FindLocationFor` 0x0073F710 picks the location `Add` runs on), so an
+        // item never merges onto a plot item's stack, nor a plot item onto a backpack one's.
+        let entries = ListItemLocation::of(
+            ItemRecords {
+                world: self.world,
+                data: self.data,
+            },
+            to,
+            item,
+        )
+        .entries;
+        for onto in entries {
             // `Add`'s walk of the location's iterator skips the stack whose index is the item's own slot attribute
             // (+4, 0x00762240's loop): an item already in the list is never merged onto itself. `CanStack`
             // (0x00755CB0) has no such test, so it is here, where the exe has it; the item is its own cell.
@@ -2838,6 +2850,88 @@ mod tests {
         w.get_mut(first).unwrap().item.as_mut().unwrap().stack = STACK_SIZE - 1;
         assert!(merge(&mut w, chest, arriving));
         assert_eq!((size(&w, first), size(&w, second)), (STACK_SIZE, 3));
+    }
+
+    /// `ItemLocation::Add` (0x00762240) of a loose item into `to`, as a move reaches it, with bitm_base given and the global
+    /// flags `bits` (and 0x10, so no room test refuses it) held.
+    fn add_to(w: &mut World, to: u32, item: u32, bits: u32) {
+        let mut f = Functions::new(w);
+        f.data = Some(&Stacks);
+        assert!(f.with_flags(bits | NO_CAN_ADD, |f| f.move_into(item, to)));
+    }
+
+    /// A stack the arriving item fits on takes it whole (`MergeStack` true at 0x00762343): the item is destroyed (slot 0x198
+    /// with 0, 0x00762354) and the list keeps its one entry.
+    #[test]
+    fn item_location_add_0x00762240_an_item_merged_whole_is_destroyed() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 4);
+        add_to(&mut w, chest, arriving, 0);
+        assert!(w.get(arriving).is_none(), "used up");
+        assert_eq!(size(&w, held), 7);
+        assert_eq!(w.get(chest).unwrap().inventory, [held]);
+    }
+
+    /// `MergeStack` fills a stack to its maximum only (JZ at 0x0076248B back to the walk): what no stack takes is placed as
+    /// the item's own entry, with what is left.
+    #[test]
+    fn item_location_add_0x00762240_places_what_the_stacks_do_not_take() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, STACK_SIZE - 2);
+        let arriving = loose_stack(&mut w, 5);
+        add_to(&mut w, chest, arriving, 0);
+        assert_eq!(size(&w, held), STACK_SIZE);
+        assert_eq!(size(&w, arriving), 3);
+        assert!(
+            w.get(chest).unwrap().inventory.contains(&arriving),
+            "the rest is its own entry"
+        );
+        assert_eq!(w.get(chest).unwrap().inventory.len(), 2);
+    }
+
+    /// Bit 0 of the global item flags ([`NO_MERGE`], the test at 0x0076231D) skips both merges: the item is its own entry,
+    /// beside the stack it could have joined, both sizes as they were.
+    #[test]
+    fn item_location_add_0x00762240_flag_bit_0_places_the_item_unmerged() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        let arriving = loose_stack(&mut w, 4);
+        add_to(&mut w, chest, arriving, NO_MERGE);
+        assert_eq!((size(&w, held), size(&w, arriving)), (3, 4));
+        assert_eq!(w.get(chest).unwrap().inventory.len(), 2);
+    }
+
+    /// The walk skips the entry whose index is the arriving item's own id (0x0076246B): an item already in the list,
+    /// with room, is not merged onto itself.
+    #[test]
+    fn item_location_add_0x00762240_never_merges_an_item_onto_itself() {
+        let (mut w, chest) = chest();
+        let held = held_stack(&mut w, chest, 3);
+        assert!(!merge(&mut w, chest, held));
+        assert_eq!(size(&w, held), 3);
+        assert_eq!(w.get(chest).unwrap().inventory, [held]);
+    }
+
+    /// The merge walks the iterator of the location the add runs on (0x007623F9): in a creature's `Inventory` the list of
+    /// the item's kind (`Inventory::FindLocationFor` 0x0073F710), so a plain stack never merges onto a plot item's, nor a plot
+    /// item onto a plain one's.
+    #[test]
+    fn item_location_add_0x00762240_merges_within_the_items_own_inventory_list() {
+        let (mut w, chest) = chest();
+        let area = w.get(chest).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let plot = held_stack(&mut w, c, 3);
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        let plain = loose_stack(&mut w, 4);
+        add_to(&mut w, c, plain, 0);
+        assert!(w.get(plain).is_some(), "not merged onto the plot stack");
+        assert_eq!(size(&w, plot), 3);
+        let plot_arriving = loose_stack(&mut w, 2);
+        w.get_mut(plot_arriving).unwrap().item.as_mut().unwrap().plot = true;
+        add_to(&mut w, c, plot_arriving, 0);
+        assert!(w.get(plot_arriving).is_none(), "merged onto the plot stack");
+        assert_eq!((size(&w, plot), size(&w, plain)), (5, 4), "the plain stack untouched");
     }
 
     /// `CCItem::CopyFrom` (0x007589D0) of `source`, through [`Functions::copy_from`], with bitm_base given.
