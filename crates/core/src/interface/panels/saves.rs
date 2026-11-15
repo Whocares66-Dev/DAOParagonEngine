@@ -634,34 +634,63 @@ mod tests {
         assert!(story_listed(2) && !story_listed(1) && !story_listed(0));
     }
 
-    /// `GetModuleListWithCurrent` (0x0062A3B0): the module played is added once, after a separator where the list lacks one; a list
-    /// that already holds the name (anywhere in it) is answered as it is, and an empty one gives the name alone.
+    /// `GetModuleListWithCurrent` (0x0062A3B0): a list that already contains the name, even inside a longer name (`find` at
+    /// 0x0062A427), is answered as it is and is left unchanged.
     #[test]
-    fn get_module_list_with_current_0x0062a3b0_adds_the_module_once() {
-        let mut list = String::new();
-        assert_eq!(
-            get_module_list_with_current(&mut list, "single player"),
-            "single player;"
-        );
-        let mut list = "dao_prc_ep_1;".to_owned();
-        assert_eq!(
-            get_module_list_with_current(&mut list, "single player"),
-            "dao_prc_ep_1;single player;"
-        );
-        let mut list = "dao_prc_ep_1".to_owned();
-        assert_eq!(
-            get_module_list_with_current(&mut list, "single player"),
-            "dao_prc_ep_1;single player;"
-        );
-        assert_eq!(
-            list, "dao_prc_ep_1;",
-            "the separator is stored back into the hero's list"
-        );
+    fn get_module_list_with_current_0x0062a3b0_answers_a_list_holding_the_name_as_it_is() {
         let mut list = "single player;".to_owned();
         assert_eq!(
             get_module_list_with_current(&mut list, "single player"),
             "single player;"
         );
+        assert_eq!(list, "single player;");
+        let mut list = "abc_module".to_owned();
+        assert_eq!(get_module_list_with_current(&mut list, "c_mod"), "abc_module");
+        assert_eq!(list, "abc_module", "a list holding the name is not given a separator");
+    }
+
+    /// 0x0062A3B0: an empty list gives the name and a separator (0x00B055B0) and is left empty.
+    #[test]
+    fn get_module_list_with_current_0x0062a3b0_empty_list_gives_the_name_alone() {
+        let mut list = String::new();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "single player"),
+            format!("single player{MODULE_LIST_SEPARATOR}")
+        );
+        assert_eq!(list, "");
+    }
+
+    /// 0x0062A3B0: a list that ends in the separator gets the name and a separator, and is left unchanged.
+    #[test]
+    fn get_module_list_with_current_0x0062a3b0_list_ending_in_separator_is_appended() {
+        let mut list = format!("a{MODULE_LIST_SEPARATOR}");
+        assert_eq!(
+            get_module_list_with_current(&mut list, "b"),
+            format!("a{MODULE_LIST_SEPARATOR}b{MODULE_LIST_SEPARATOR}")
+        );
+        assert_eq!(list, format!("a{MODULE_LIST_SEPARATOR}"));
+    }
+
+    /// 0x0062A3B0: a list that does not end in the separator gets one before the name, and that separator is written
+    /// back into the stored list (0x0062A4B7).
+    #[test]
+    fn get_module_list_with_current_0x0062a3b0_stores_the_missing_separator_back() {
+        let mut list = "a".to_owned();
+        assert_eq!(
+            get_module_list_with_current(&mut list, "b"),
+            format!("a{MODULE_LIST_SEPARATOR}b{MODULE_LIST_SEPARATOR}")
+        );
+        assert_eq!(list, format!("a{MODULE_LIST_SEPARATOR}"));
+    }
+
+    /// 0x0062A3B0: an empty name is found at position 0 by `find`, so the list is answered as it is.
+    #[test]
+    fn get_module_list_with_current_0x0062a3b0_empty_name_is_found() {
+        let mut list = "a".to_owned();
+        assert_eq!(get_module_list_with_current(&mut list, ""), "a");
+        assert_eq!(list, "a");
+        let mut list = String::new();
+        assert_eq!(get_module_list_with_current(&mut list, ""), "");
     }
 
     /// `GetModuleOverrideListWithCurrent` (0x0062A560): a module with no tag answers the stored list as it is; with a tag, the tag and
