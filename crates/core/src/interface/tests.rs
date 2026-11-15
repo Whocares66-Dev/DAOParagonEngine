@@ -1818,17 +1818,18 @@ fn conversations_and_modes_share_one_stack() {
 #[test]
 fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
     use crate::combat::tests::call;
-    use Value::{Int as I, Object as O, Resource as R};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+    // The fourth and fifth arguments are arrays (StackPopArray at 0x0066D336 and 0x0066D34A), here empty.
     call(
         &mut w,
         c,
         LOAD_CUTSCENE,
-        &[R(Arc::from("bhmcs_intro.cut")), O(c), I(1), I(0), I(0), I(0)],
+        &load_cutscene_args("bhmcs_intro.cut", c, 1, &[], &[], 0),
     );
     assert_eq!(w.cutscenes_asked.len(), 1, "the cut is asked for");
     assert_eq!(w.cutscenes_asked[0].0, "bhmcs_intro.cut");
+    assert!(w.cutscenes_asked[0].1.is_empty(), "no tag, no binding (0x0066D491)");
 }
 
 /// LoadCutscene's arguments in the exe's pop order: a resource (0x0066D2A3), an object (0x0066D2E3), an int
