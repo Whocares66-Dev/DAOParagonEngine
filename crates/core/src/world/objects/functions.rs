@@ -6401,7 +6401,7 @@ mod get_max_health_tests {
 mod get_m2da_rows_tests {
     use crate::effects::TYPE_VISUAL_EFFECT;
     use crate::math::Vec3;
-    use crate::script_commands::GET_M2DA_ROWS;
+    use crate::script_commands::{GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS};
     use crate::test_support::{creature, world};
     use crate::{Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
     use std::cell::RefCell;
@@ -6526,6 +6526,138 @@ mod get_m2da_rows_tests {
         let (answer, stack) = get_m2da_rows(None, &[Value::Int(5)]);
         assert!(answer);
         assert_eq!(stack, [Value::Int(9), Value::Int(0)]);
+    }
+
+    /// A host whose table 5 has the rows of IDs 10, 20 and 30 and whose table named "named" (number -1) has 7 and 8; no
+    /// other. Each row asked for is written down: (table, index, file).
+    #[derive(Default)]
+    struct RowIds {
+        asked: RefCell<Vec<(i32, i32, String)>>,
+    }
+
+    impl crate::Data for RowIds {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+            self.asked.borrow_mut().push((table, index, file.to_owned()));
+            let rows: &[i32] = match (table, file) {
+                (5, _) => &[10, 20, 30],
+                (-1, "named") => &[7, 8],
+                _ => return None,
+            };
+            rows.get(usize::try_from(index).ok()?).copied()
+        }
+    }
+
+    /// A script that pushes 9, then calls GetM2DARowIdFromRowIndex with `args` (the first popped first) over `host`, or no
+    /// tables: whether it ran to its end, and the stack it leaves.
+    fn get_m2da_row_id(host: Option<&RowIds>, args: &[Value]) -> (bool, Vec<Value>) {
+        let mut ops = vec![Op::Const(Value::Int(9))];
+        ops.extend(args.iter().rev().cloned().map(Op::Const));
+        ops.push(Op::Action {
+            command: GET_M2DA_ROW_ID_FROM_ROW_INDEX,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        let mut f = Functions::new(&mut world);
+        if let Some(host) = host {
+            f.data = Some(host);
+        }
+        let answer = machine.run(&script, &mut f).is_ok();
+        (answer, machine.stack().to_vec())
+    }
+
+    /// GETM2DAROWIDFROMROWINDEX 0x006543B0 pops the table (0x006543F1), the row index (0x0065440D), then for more than 2
+    /// arguments the file name (0x00654439, `CMP argc,2 / JLE` at 0x0065441F); a call of 2 has the empty name. One int is
+    /// pushed (0x006544AD), the value beneath kept. A failed pop of the index is the command's error (0x00654414), no
+    /// table asked and nothing pushed.
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_pops_table_index_then_the_name_for_more_than_two() {
+        let host = RowIds::default();
+        let (answer, three) = get_m2da_row_id(Some(&host), &[Value::Int(5), Value::Int(1), text("file")]);
+        assert!(answer);
+        assert_eq!(three, [Value::Int(9), Value::Int(20)]);
+        let (answer, two) = get_m2da_row_id(Some(&host), &[Value::Int(5), Value::Int(2)]);
+        assert!(answer);
+        assert_eq!(two, [Value::Int(9), Value::Int(30)]);
+        assert_eq!(*host.asked.borrow(), [(5, 1, "file".to_owned()), (5, 2, String::new())]);
+        let host = RowIds::default();
+        let (answer, stack) = get_m2da_row_id(Some(&host), &[Value::Int(5), text("1"), text("file")]);
+        assert!(!answer);
+        assert!(host.asked.borrow().is_empty());
+        assert!(!stack.contains(&Value::Int(20)), "{stack:?}");
+    }
+
+    /// 0x0065445A-0x00654468: a table number other than -1 is found by its number (FindTable 0x004DF580), the name then
+    /// unused.
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_finds_other_numbers_by_number() {
+        let host = RowIds::default();
+        for name in ["named", "other", ""] {
+            let (answer, stack) = get_m2da_row_id(Some(&host), &[Value::Int(5), Value::Int(0), text(name)]);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(10)], "{name}");
+        }
+    }
+
+    /// 0x0065446F-0x0065447D: table -1 is the one named by the file (FindTableByName 0x004E0590).
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_finds_minus_one_by_name() {
+        let host = RowIds::default();
+        let (answer, stack) = get_m2da_row_id(Some(&host), &[Value::Int(-1), Value::Int(1), text("named")]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(8)]);
+    }
+
+    /// 0x0065448A-0x006544A0: the table's getter is asked the "ID" column (hash 0x66FBC936) of the row at the index: index
+    /// i, from 0, is the i-th row's ID.
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_pushes_the_id_of_the_row_at_the_index() {
+        let host = RowIds::default();
+        for (index, id) in [(0, 10), (1, 20), (2, 30)] {
+            let (answer, stack) = get_m2da_row_id(Some(&host), &[Value::Int(5), Value::Int(index), text("")]);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(id)], "{index}");
+        }
+    }
+
+    /// 0x00654484, 0x00654488: the answer starts at -1 and no table skips the getter, so no table (by number or name, or no
+    /// tables at all) pushes -1.
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_pushes_minus_one_for_no_table() {
+        let host = RowIds::default();
+        for args in [
+            [Value::Int(6), Value::Int(0), text("")],
+            [Value::Int(-1), Value::Int(0), text("other")],
+        ] {
+            let (answer, stack) = get_m2da_row_id(Some(&host), &args);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(-1)], "{args:?}");
+        }
+        let (answer, stack) = get_m2da_row_id(None, &[Value::Int(5), Value::Int(0), text("")]);
+        assert!(answer);
+        assert_eq!(stack, [Value::Int(9), Value::Int(-1)]);
+    }
+
+    /// 0x00654484: an index before the first row or past the last leaves the getter's answer at its -1.
+    #[test]
+    fn get_m2da_row_id_from_row_index_0x006543b0_pushes_minus_one_for_no_such_row() {
+        let host = RowIds::default();
+        for index in [-1, 3, 100] {
+            let (answer, stack) = get_m2da_row_id(Some(&host), &[Value::Int(5), Value::Int(index), text("")]);
+            assert!(answer);
+            assert_eq!(stack, [Value::Int(9), Value::Int(-1)], "{index}");
+        }
     }
 
     /// SetPlotGiver(`args`) run over `7` as a script calls it, the arguments pushed last first: whether the run

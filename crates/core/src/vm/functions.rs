@@ -43,6 +43,7 @@ use crate::vm::commands::{
     GET_M2DA_FLOAT,
     GET_M2DA_INT,
     GET_M2DA_RESOURCE,
+    GET_M2DA_ROW_ID_FROM_ROW_INDEX,
     GET_M2DA_ROWS,
     GET_M2DA_STRING,
     GET_MODULE,
@@ -423,7 +424,8 @@ impl Host for Functions<'_> {
         // default: GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4
         // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
         // (0x00653EF0), GetM2DAResource (0x00654150), GetM2DAFloat (0x006547C0) and GetM2DAInt (0x006544F0) with more than 3
-        // (the empty name), of GetM2DARows (0x006549D0) with more than 1, and SpawnBodyBag's bForce with more than 1
+        // (the empty name), of GetM2DARows (0x006549D0) with more than 1, of GetM2DARowIdFromRowIndex (0x006543B0) with
+        // more than 2, and SpawnBodyBag's bForce with more than 1
         // (0x0065E3D6), BeginTrainingStep's event argument with more than 2 (0x006637A2) and HighlightGuiElement's with more than 1
         // (0x00663D5E). A shorter call has the default put under its arguments here, so the handlers pop as for a full one.
         let default = match command {
@@ -456,6 +458,9 @@ impl Host for Functions<'_> {
             REMOVE_ITEM if args < 2 => Some(Value::Int(-1)),
             // GetM2DARows 11: the string is popped only for more than 1 argument (0x00654A46).
             GET_M2DA_ROWS if args < 2 => Some(Value::String(Arc::from(""))),
+            // GETM2DAROWIDFROMROWINDEX 0x006543B0: the file name is popped for more than 2 arguments alone (`0065441f CMP
+            // argc,0x2 / JLE`), else it stays the empty name (constructed at 0x0065441A).
+            GET_M2DA_ROW_ID_FROM_ROW_INDEX if args <= 2 => Some(Value::String(Arc::from(""))),
             // ApplyEffectOnObject (handler 0x0065CA20): `5 < argc` before the ability's pop (0x0065CAB5);
             // a call with fewer leaves the ability 0. (The creator is popped for every call.)
             ENGINE_APPLY_EFFECT_ON_OBJECT if args < 6 => Some(Value::Int(0)),
