@@ -4657,6 +4657,82 @@ fn show_area_unlocked_notification_pushes_nothing() {
     assert_eq!(world.interface.alert_requests.len(), 1);
 }
 
+/// SetGameCompletionPercentage run over the given cells with one argument: the result and the stack left.
+fn set_completion(world: &mut World, pushed: Vec<Op>) -> (Result<(), String>, Vec<Value>) {
+    let mut ops = pushed;
+    ops.push(Op::Action {
+        command: SET_GAME_COMPLETION_PERCENTAGE,
+        args: 1,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    let mut functions = Functions::new(world);
+    let result = machine.run(&script, &mut functions).map_err(|e| format!("{e:?}"));
+    (result, machine.stack().to_vec())
+}
+
+fn float(x: f32) -> Op {
+    Op::Const(Value::Float(x))
+}
+
+/// SetGameCompletionPercentage (0x00663CD0): a cell that is no float, or an empty stack, fails StackPopFloat (`JNZ` at
+/// 0x00663CE7 not taken): -639, and the completion stored before stays.
+#[test]
+fn set_game_completion_percentage_fails_on_a_cell_that_is_no_float() {
+    for pushed in [vec![int(50)], vec![s("50")], vec![]] {
+        let mut world = World::default();
+        world.interface.completion = 30.0;
+        let (result, _) = set_completion(&mut world, pushed);
+        assert!(result.is_err());
+        assert_eq!(world.interface.completion, 30.0);
+    }
+}
+
+/// SetGameCompletionPercentage (0x00663CD0 over 0x0073BF80): a value between 0 and 100 is stored as given.
+#[test]
+fn set_game_completion_percentage_keeps_a_value_inside_0_to_100() {
+    let mut world = World::default();
+    for x in [0.5, 42.25, 99.75] {
+        set_completion(&mut world, vec![float(x)]).0.unwrap();
+        assert_eq!(world.interface.completion, x);
+    }
+}
+
+/// ForScript_SetGameCompletionPercentage (0x0073BF80): 0 or less and a NaN (the unordered compare, `TEST AH,0x41` at
+/// 0x0073BF8A) are stored as 0.
+#[test]
+fn set_game_completion_percentage_stores_0_for_0_or_less_and_nan() {
+    let mut world = World::default();
+    for x in [-0.0, -5.0, f32::NEG_INFINITY, f32::NAN] {
+        world.interface.completion = 30.0;
+        set_completion(&mut world, vec![float(x)]).0.unwrap();
+        assert_eq!(world.interface.completion, 0.0, "{x}");
+        assert!(!world.interface.completion.is_nan());
+    }
+}
+
+/// ForScript_SetGameCompletionPercentage (0x0073BF80): 100 or more is stored as 100 (`JP` at 0x0073BFAC, the constant
+/// at 0x00AE752C).
+#[test]
+fn set_game_completion_percentage_stores_100_for_100_or_more() {
+    let mut world = World::default();
+    for x in [100.0, 100.5, 1e9, f32::INFINITY] {
+        set_completion(&mut world, vec![float(x)]).0.unwrap();
+        assert_eq!(world.interface.completion, 100.0, "{x}");
+    }
+}
+
+/// SetGameCompletionPercentage (0x00663CD0) answers 0 (`XOR EAX,EAX` at 0x00663D1D) and pushes nothing: the cell under the
+/// float is all that is left.
+#[test]
+fn set_game_completion_percentage_pushes_nothing() {
+    let mut world = World::default();
+    let (result, stack) = set_completion(&mut world, vec![int(7), float(40.0)]);
+    result.unwrap();
+    assert_eq!(stack, [Value::Int(7)]);
+}
+
 /// ShowSpecUnlockedNotification (0x00663B80) answers 0 (`XOR EAX,EAX` at 0x00663BBF) and pushes nothing: the cell under the
 /// class is left as it was, and one notification is queued for one call, even with no tables.
 #[test]
