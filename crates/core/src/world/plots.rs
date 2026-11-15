@@ -918,6 +918,28 @@ pub fn load_plot_resources<'a>(
     journal.codex.sort_codex_entries();
 }
 
+/// `PlotManager::Load` (0x0075E300), the codex's part, after the save's stored words were put back (the map's 0x4011 list,
+/// [`crate::World::restore_plot`]). `plots`: the plots the resources gave (an entry with a resource, its +0x24 not -1,
+/// 0x0075E636); `codex_types`: plottypes' IsCodex rows (`Plots::IsCodexType` 0x0075BCB0); `saved_unread`: the save's unread
+/// list (0x4089). Each plot of a codex type has every stored flag 0 to 127 set in its words (`Plots::GetStoredFlag` 0x0075BC70,
+/// the loop 0x0075E730 to 0x0075E7B1) replayed with its journal text, none for a flag the plot does not define
+/// (`Plots::GetFlagJournalText` 0x0075C720 gives an empty LocString then, and the call is still made), through
+/// [`crate::Codex::load_plot`]. A plot the save does not name keeps the words its file gives.
+pub fn plot_manager_load<'a>(
+    world: &mut crate::World,
+    codex_types: &[i32],
+    plots: impl IntoIterator<Item = &'a Arc<PlotData>>,
+    saved_unread: &[String],
+) {
+    for p in plots.into_iter().filter(|p| codex_types.contains(&p.entry_type)) {
+        let words = world.plot_words(&p.guid.to_ascii_lowercase(), p.stored);
+        let set = (0..FIRST_DEFINED)
+            .filter(|&flag| stored(&words, flag))
+            .map(|flag| (flag as usize, p.flag(flag).map_or(u32::MAX, |f| f.journal)));
+        world.journal.codex.load_plot(&p.resref, set, saved_unread);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -936,6 +958,166 @@ mod tests {
     use std::sync::Arc;
 
     const GUID: &str = "7F0D8B7B630644D3BB8DC50023550AB7";
+
+    /// `PlotManager::Load` (0x0075E300): the save's stored words back by GUID, then each codex plot's set stored flags
+    /// replayed into its entry.
+    mod plot_manager_load {
+        use super::*;
+        use crate::world::codex::Codex;
+
+        const CODEX: i32 = 4;
+        const QUEST: i32 = 1;
+
+        /// A plot of `entry_type` whose resref is `resref`, its GUID `guid`, defining flags (id, journal text).
+        fn plot(guid: &str, resref: &str, entry_type: i32, flags: &[(i32, u32)]) -> Arc<PlotData> {
+            Arc::new(PlotData {
+                guid: guid.into(),
+                resref: resref.into(),
+                entry_type,
+                flags: flags
+                    .iter()
+                    .map(|&(id, journal)| PlotFlagData {
+                        id,
+                        journal,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        }
+
+        /// A world whose codex has group CODEX holding an entry for each resref.
+        fn world(resrefs: &[&str]) -> World {
+            let mut w = World::default();
+            w.journal.codex = Codex::with_groups([CODEX]);
+            for r in resrefs {
+                w.journal.codex.add_codex_entry(CODEX, r, 1);
+            }
+            w
+        }
+
+        fn entry<'a>(w: &'a World, resref: &str) -> &'a crate::world::codex::CodexEntry {
+            w.journal.codex.groups[0]
+                .entries
+                .iter()
+                .find(|e| e.resref == resref)
+                .unwrap()
+        }
+
+        /// 0x0075E413 to 0x0075E530: each saved plot's four words go back under its GUID; a plot already held has its words
+        /// replaced, not a second entry.
+        #[test]
+        fn plot_manager_load_0x0075e300_restores_each_saved_plots_words_by_guid() {
+            let mut w = World::default();
+            w.restore_plot("AB", [1, 2, 3, 4]);
+            w.restore_plot("CD", [5, 0, 0, 0]);
+            w.restore_plot("ab", [9, 8, 7, 6]);
+            assert_eq!(w.plot_words("ab", [0; 4]), [9, 8, 7, 6]);
+            assert_eq!(w.plot_words("cd", [0; 4]), [5, 0, 0, 0]);
+            assert_eq!(w.plots_stored().len(), 2);
+        }
+
+        /// The loop 0x0075E730 to 0x0075E7B1: every set stored flag is replayed with its journal text at its index, unlocking
+        /// the entry; flag 127, the last stored one, too.
+        #[test]
+        fn plot_manager_load_0x0075e300_replays_each_set_stored_flag_with_its_text() {
+            let mut w = world(&["cod_a"]);
+            let p = plot(GUID, "cod_a", CODEX, &[(0, 10), (2, 12), (127, 99)]);
+            w.restore_plot(GUID, [0b101, 0, 0, 1 << 31]);
+            plot_manager_load(&mut w, &[CODEX], [&p], &[]);
+            let e = entry(&w, "cod_a");
+            assert!(!e.locked);
+            assert_eq!(e.descriptions.len(), FIRST_DEFINED as usize);
+            assert_eq!(&e.descriptions[..3], [10, u32::MAX, 12]);
+            assert_eq!(e.descriptions[127], 99);
+        }
+
+        /// GetFlagJournalText (0x0075C720) gives an empty LocString for a flag the plot does not define, and
+        /// UpdateCodexEntry is called with it all the same (0x0075E78F): that flag alone unlocks the entry.
+        #[test]
+        fn plot_manager_load_0x0075e300_replays_an_undefined_set_flag_without_text() {
+            let mut w = world(&["cod_a"]);
+            let p = plot(GUID, "cod_a", CODEX, &[(0, 10)]);
+            w.restore_plot(GUID, [0b1000, 0, 0, 0]);
+            plot_manager_load(&mut w, &[CODEX], [&p], &[]);
+            let e = entry(&w, "cod_a");
+            assert!(!e.locked);
+            assert_eq!(e.descriptions, [u32::MAX; 4]);
+        }
+
+        /// GetStoredFlag false (`JZ 0x0075e7a8` at 0x0075E73E): a flag not set is not replayed, defined or not; with none set
+        /// the entry stays locked.
+        #[test]
+        fn plot_manager_load_0x0075e300_replays_no_flag_that_is_not_set() {
+            let mut w = world(&["cod_a"]);
+            let p = plot(GUID, "cod_a", CODEX, &[(0, 10), (1, 11)]);
+            w.restore_plot(GUID, [0, 0, 0, 0]);
+            plot_manager_load(&mut w, &[CODEX], [&p], &[]);
+            let e = entry(&w, "cod_a");
+            assert!(e.locked);
+            assert!(e.descriptions.is_empty());
+        }
+
+        /// StringList::Contains (CALL 0x0075E76A): Updated exactly where the unread list names the resref, exactly; another
+        /// entry is unlocked but not Updated.
+        #[test]
+        fn plot_manager_load_0x0075e300_marks_updated_only_the_listed_entries() {
+            let mut w = world(&["cod_a", "cod_b", "cod_c"]);
+            let a = plot("A", "cod_a", CODEX, &[(0, 10)]);
+            let b = plot("B", "cod_b", CODEX, &[(0, 11)]);
+            let c = plot("C", "cod_c", CODEX, &[(0, 12)]);
+            for g in ["A", "B", "C"] {
+                w.restore_plot(g, [1, 0, 0, 0]);
+            }
+            let unread = ["cod_a".to_owned(), "COD_C".to_owned()];
+            plot_manager_load(&mut w, &[CODEX], [&a, &b, &c], &unread);
+            assert!(entry(&w, "cod_a").updated);
+            assert!(!entry(&w, "cod_b").updated && !entry(&w, "cod_b").locked);
+            assert!(!entry(&w, "cod_c").updated && !entry(&w, "cod_c").locked);
+            assert_eq!(w.journal.codex.get_unread_codex_entry_names(), ["cod_a"]);
+            assert!(w.journal.codex.updated && w.journal.codex.groups[0].updated);
+        }
+
+        /// Notify and uber pushed false (PUSH EBX at 0x0075E76F and 0x0075E778): the replay asks for no alert.
+        #[test]
+        fn plot_manager_load_0x0075e300_raises_no_alert() {
+            let mut w = world(&["cod_a"]);
+            let p = plot(GUID, "cod_a", CODEX, &[(0, 10)]);
+            w.restore_plot(GUID, [1, 0, 0, 0]);
+            plot_manager_load(&mut w, &[CODEX], [&p], &["cod_a".to_owned()]);
+            assert!(w.journal.codex.pending.is_empty());
+        }
+
+        /// IsCodexType false (`JZ 0x0075e7cb` at 0x0075E6D3): a plot not of a codex type has nothing replayed, even into an
+        /// entry of its resref.
+        #[test]
+        fn plot_manager_load_0x0075e300_skips_a_plot_not_of_a_codex_type() {
+            let mut w = world(&["cod_a"]);
+            let p = plot(GUID, "cod_a", QUEST, &[(0, 10)]);
+            w.restore_plot(GUID, [1, 0, 0, 0]);
+            plot_manager_load(&mut w, &[CODEX], [&p], &[]);
+            assert!(entry(&w, "cod_a").locked);
+        }
+
+        /// A plot's map entry the save does not name keeps the flags its file gave it (LoadPlotResources 0x0075DB80), and
+        /// those are replayed; a saved plot's words replace its file's.
+        #[test]
+        fn plot_manager_load_0x0075e300_replays_the_file_words_of_a_plot_the_save_does_not_name() {
+            let mut w = world(&["cod_a", "cod_b"]);
+            let a = Arc::new(PlotData {
+                stored: [0b10, 0, 0, 0],
+                ..(*plot("A", "cod_a", CODEX, &[(0, 10), (1, 11)])).clone()
+            });
+            let b = Arc::new(PlotData {
+                stored: [0b10, 0, 0, 0],
+                ..(*plot("B", "cod_b", CODEX, &[(0, 20), (1, 21)])).clone()
+            });
+            w.restore_plot("B", [0b01, 0, 0, 0]);
+            plot_manager_load(&mut w, &[CODEX], [&a, &b], &[]);
+            assert_eq!(entry(&w, "cod_a").descriptions, [u32::MAX, 11]);
+            assert_eq!(entry(&w, "cod_b").descriptions, [20]);
+        }
+    }
 
     /// `PlotManager::FindPlot` (0x0075E850) over a manager keyed by GUID as the files give it.
     mod find {

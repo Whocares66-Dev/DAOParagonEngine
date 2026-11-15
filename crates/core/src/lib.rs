@@ -412,7 +412,7 @@ pub use world::plots::read_from_save as read_journal_from_save;
 pub use world::plots::stored as plot_stored;
 pub use world::plots::{
     FIRST_DEFINED, GET_PLOT, PLOT_COMPLETED, PLOT_RESOURCE_EXTENSION, PlotData, PlotFlagData, SET_PLOT, find_plot,
-    load_plot_resources, load_plot_resources_takes, root_plot_of, sorted,
+    load_plot_resources, load_plot_resources_takes, plot_manager_load, root_plot_of, sorted,
 };
 pub use world::properties::TreeOrder;
 pub use world::properties::{

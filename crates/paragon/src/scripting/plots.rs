@@ -159,19 +159,10 @@ pub(crate) fn fill_journal(world: &mut paragon_core::World, install: &daolib_sys
 }
 
 /// A load's codex (`PlotManager::Load` 0x0075E300): each codex plot's stored flags 0 to 127 replayed with their journal texts,
-/// Updated exactly where the save's unread list (PLMR 0x4089) names the entry (`Codex::load_plot`).
+/// Updated exactly where the save's unread list (PLMR 0x4089) names the entry (core's `plot_manager_load`).
 pub(crate) fn load_codex(world: &mut paragon_core::World, install: &daolib_sys::Index, saved_unread: &[String]) {
     let types = codex_rows(install);
-    for p in all(install).iter().filter(|p| types.contains(&p.entry_type)) {
-        let words = world.plot_words(&p.guid.to_ascii_lowercase(), p.stored);
-        let stored: Vec<(usize, u32)> = p
-            .flags
-            .iter()
-            .filter(|f| (0..paragon_core::FIRST_DEFINED).contains(&f.id) && paragon_core::plot_stored(&words, f.id))
-            .map(|f| (f.id as usize, f.journal))
-            .collect();
-        world.journal.codex.load_plot(&p.resref, stored, saved_unread);
-    }
+    paragon_core::plot_manager_load(world, &types, all(install), saved_unread);
 }
 
 /// The rows of plottypes that are codex types (IsCodex, `Plots::IsCodexType` 0x0075BCB0).
