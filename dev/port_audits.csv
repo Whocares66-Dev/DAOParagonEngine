@@ -1337,6 +1337,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006882C0,CCArea::ReadFromSave,cannot,False,,b4-1114-210318-44076,1.91,3.0
 0x0068B1B0,CCArea::Load,changed,True,,b2-1115-080024-49640,5.63,10.4
 0x0068CC30,GameModeDialog::IsParticipant,changed,True,,b11-1115-062743-49640,2.57,6.7
+0x0068CEE0,GameModeDialogData::Create,changed,False,,b9-1115-122620-40452,1.0,1.9
 0x0068D260,ConversationData::HandleMessage_SelectResponseMessage,same,False,,b3-1115-103231-49640,0.28,0.8
 0x0068D840,Conversation::GetLine,same,False,,b3-1115-103231-49640,0.17,0.6
 0x0068F420,GameModeDialog::ResetConversationState,changed,False,,b3-1115-103231-49640,0.77,1.9
@@ -1648,6 +1649,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A6FF0,CCCreature::UpdateCoarseSelectionActor,same,False,,by-hand-1114,0.0,0.0
 0x006A70E0,CCCreature::HandleMessage_AcquireItemMessage,changed,False,,b1-1114-210552-44076,0.84,1.9
 0x006A72E0,CCCreature::HandleMessage_DropItemMessage,changed,False,,b1-1114-210552-44076,1.22,2.6
+0x006A73E0,CCCreature::HandleMessage_DisplayFloatyMessage,same,False,,b9-1115-122620-40452,0.48,1.9
 0x006A74B0,CCCreature::HandleMessage_SetQuickslotMessage,changed,True,,b6-1115-001317-44076,1.39,3.4
 0x006A7520,CCCreature::UpdateTerrainTilt,changed,True,False,b4-1112-174614-48028,8.16,24.5
 0x006A7AE0,CCCreature::UpdateBodyTilt,changed,True,False,b4-1114-101609-26000,3.47,5.4
@@ -1924,6 +1926,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006FDCF0,ArmyControl::ReadFromSave,changed,True,,b8-1115-013117-44076,2.04,4.3
 0x006FFB00,ScriptBackend::ForScript_SetWorldMapGuiStatus,changed,False,,b5-1115-114226-49640,0.4,1.0
 0x006FFB20,WorldMap::IsTravelInProgress,changed,False,,b5-1115-114226-49640,0.23,0.7
+0x007000A0,ScriptBackend::ForScript_OpenFadeMap,changed,False,,b9-1115-122620-40452,0.56,1.4
 0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
 0x00701240,WorldMap::HandleMessage_WorldMapSwapMapsMessage,changed,False,,b11-1114-213817-44076,0.16,0.8
 0x00702930,ScriptVariableKey::GetName,changed,False,True,b1-1115-101455-49640,0.7,2.4
@@ -1948,6 +1951,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00709C30,GUI::GUIPopupLayer::GUIPopupLayer,changed,True,True,b4-1112-213158-10424,4.38,6.2
 0x0070A9B0,Rect::ContainsPointWithMargin,changed,True,False,b1-1112-204903-10424,14.67,11.5
 0x0070B540,GameModeExplore::vfunction17,changed,False,,b6-1115-034521-33612,0.27,1.1
+0x0070BA30,GameModeExplore::BeginTargeting,changed,True,,b9-1115-122620-40452,1.47,3.4
 0x0070BD70,GameModeExplore::HandleMessage_CameraZoomInMessage,changed,False,,b8-1115-084108-49640,1.21,2.4
 0x0070BD90,GameModeExplore::HandleMessage_CameraZoomOutMessage,changed,False,,b1-1115-092735-49640,0.32,1.8
 0x0070BE60,GameModeExplore::UpdatePlayerSteering,changed,True,,b10-1115-040749-33612,1.18,3.9
@@ -1994,6 +1998,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00717530,GUI::GUIBookback::RegisterMessageHandlers,changed,False,True,b6-1112-171641-48472,1.14,4.6
 0x00717560,GUI::GUIBookback::RegisterClass,changed,False,True,b6-1112-171641-48472,0.63,3.0
 0x007178B0,GUI::GUIBookback::GUIBookback,changed,False,True,b6-1112-221915-10424,1.34,3.9
+0x00717BA0,GameModeGUI::SetFinished,changed,False,,b9-1115-122620-40452,0.44,1.6
 0x00718210,GameModeGUI::HandleMessage_GiftItemMessage,changed,False,,b5-1115-040701-33612,0.46,1.5
 0x007183A0,GameModeExplore::HandleMessage_ShowPartyPickerMessage,changed,False,,b1-1115-090630-49640,0.45,0.9
 0x007188C0,GameModeGUI::Leave,changed,True,,b1-1115-101455-49640,1.46,4.9

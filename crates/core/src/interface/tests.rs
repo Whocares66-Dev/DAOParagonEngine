@@ -1707,6 +1707,48 @@ fn a_conversation_interrupts_the_gui_mode() {
     assert_eq!(told(&mut world), [(change, GameMode::Explore, vec![GameMode::Dialog])]);
 }
 
+/// `GameModeGUI::SetFinished` (0x00717BA0) only marks the mode finished: the controller's take goes to the standing base
+/// slot (+0x8C), so the screen entered from combat goes back to combat and one entered from explore to explore.
+#[test]
+fn set_finished_0x00717ba0_leaves_for_the_standing_base_mode() {
+    for base in [GameMode::Explore, GameMode::Combat] {
+        let mut world = World::default();
+        world.switch_mode(base, true);
+        world.enter_gui_mode(false);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        world.leave_gui_mode();
+        assert_eq!(world.interface.game_mode, base);
+    }
+}
+
+/// A base request filed under the screen (`SetGameMode` of combat into the base slot while GameModeGUI, not finished,
+/// holds it) is what the finish leaves for: SetFinished chooses no mode of its own.
+#[test]
+fn set_finished_0x00717ba0_takes_a_base_filed_under_the_screen() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    world.enter_gui_mode(false);
+    world.switch_mode(GameMode::Combat, false);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Gui,
+        "the base waits under the screen"
+    );
+    world.leave_gui_mode();
+    assert_eq!(world.interface.game_mode, GameMode::Combat);
+}
+
+/// The finish is the GUI mode's: once a cutscene took mode 3 away there is no GUI mode to finish, and the cutscene stays.
+#[test]
+fn set_finished_0x00717ba0_finishes_nothing_once_the_gui_mode_is_gone() {
+    let mut world = World::default();
+    world.enter_gui_mode(false);
+    world.switch_mode(GameMode::Cutscene, true);
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+    assert!(!world.leave_gui_mode());
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+}
+
 /// A script's cutscene takes no request while it plays (GameModeCutscene's slots 10 and 12 false, 11 only once ended:
 /// DAOLib dev/CUTSCENES.md "Who takes it"): a conversation asked during it waits on the stack, the world stays held, and
 /// the cut's end takes it before the base slot, cutscene to dialogue with no explore between (event 60: 4, 5). A base
