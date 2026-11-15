@@ -465,6 +465,56 @@ mod tests {
         }
     }
 
+    /// Fixture: an area's object id.
+    const AREA: u32 = 0x40;
+    /// Fixture: the scene the area shows.
+    const AREA_SCENE: u32 = 7;
+
+    /// `CCArea::SEffectsHolder_CreateVisual` (0x0067C070) writes the area's own id into the request's +4 (0x0067C09E), which
+    /// `CreateEffect` (0x0079E8A0) keeps as the owner: the area's removal ends the effect. The area is no object
+    /// `GetObjectById` finds (CCArea slot 6, 0x004137B0), so no model answers for it.
+    #[test]
+    fn s_effects_holder_create_visual_0x0067c070_makes_the_area_the_owner() {
+        for crust in [false, true] {
+            let e = EffectObjects::create(AREA, crust, None);
+            assert_eq!(e.owner, Some(AREA), "crust {crust}");
+            assert!(e.is_of(AREA), "crust {crust}");
+        }
+    }
+
+    /// 0x0067C070: an area's visual has no crust target, a crust row's or any other's, so only the area's own removal ends
+    /// it, not another object's.
+    #[test]
+    fn s_effects_holder_create_visual_0x0067c070_gives_no_crust_target() {
+        for crust in [false, true] {
+            let e = EffectObjects::create(AREA, crust, None);
+            assert_eq!(e.crust_target, None, "crust {crust}");
+            assert!(!e.is_of(OTHER), "crust {crust}");
+            assert!(!e.is_of(WEARER), "crust {crust}");
+        }
+    }
+
+    /// 0x0067C070 into `AddEffectToScene` (0x0079D410): a crust row the area places has no target to be made over, whose
+    /// scene is none, so the effect is added to no scene and draws nothing (0x0079D9F0 removes it).
+    #[test]
+    fn s_effects_holder_create_visual_0x0067c070_a_crust_row_draws_nothing() {
+        let target_scene: Option<Option<u32>> = Some(None);
+        assert_eq!(
+            crate::scene_object::add_effect_to_scene(Some(AREA_SCENE), target_scene, None),
+            None
+        );
+    }
+
+    /// 0x0067C070 into `AddEffectToScene` (0x0079D410): any other row the area places keeps the scene shown, the area being
+    /// no game object drawn by a model (0x0079D45A).
+    #[test]
+    fn s_effects_holder_create_visual_0x0067c070_other_rows_are_in_the_scene_shown() {
+        assert_eq!(
+            crate::scene_object::add_effect_to_scene(Some(AREA_SCENE), None, None),
+            Some(AREA_SCENE)
+        );
+    }
+
     /// An effect no game object placed is no object's: no removal matches it by id.
     #[test]
     fn an_effect_of_no_object_is_none_of_theirs() {
