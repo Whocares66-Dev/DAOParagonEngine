@@ -295,7 +295,9 @@ impl Functions<'_> {
                     // sin 0x0064EC90: the float is loaded onto the x87 (`FLD float` at 0x0064ECB1), `_CIsin` takes its
                     // sine in double, and the result is rounded once to a float (`FSTP float` at 0x0064ECB9).
                     SIN => d.sin() as f32,
-                    TAN => f.tan(),
+                    // tan 0x0064ECF0: the float is loaded onto the x87 (`FLD float` at 0x0064ED11), `_CItan` takes its
+                    // tangent in double, and the result is rounded once to a float (`FSTP float` at 0x0064ED19).
+                    TAN => d.tan() as f32,
                     ACOS => f.acos(),
                     ASIN => (f64::from((d * k) as f32)).asin() as f32,
                     ATAN => (f64::from((d * k) as f32)).atan() as f32,
@@ -1302,6 +1304,65 @@ mod tests {
     #[test]
     fn sin_0x0064ec90_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
         let ops = vec![Op::Const(Value::Int(0)), Op::Action { command: SIN, args: 1 }, Op::Retn];
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+        assert!(!machine.stack().iter().any(|v| matches!(v, Value::Float(_))));
+    }
+
+    /// `ScriptCommand::TAN` (0x0064ECF0) run on one float, with a string below it: the whole stack it leaves.
+    fn tan_stack(x: f32) -> Vec<Value> {
+        run(vec![
+            s("below"),
+            Op::Const(Value::Float(x)),
+            Op::Action { command: TAN, args: 1 },
+            Op::Retn,
+        ])
+    }
+
+    /// `ScriptCommand::TAN` (0x0064ECF0) run on one float: what it pushes.
+    fn tan(x: f32) -> f32 {
+        match tan_stack(x).as_slice() {
+            [_, Value::Float(f)] => *f,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Tan pops one float (StackPopFloat at 0x0064ECFD) and pushes one float (StackPushFloat at 0x0064ED2B): its
+    /// tangent in radians, with no degree conversion. The cell below the argument is left as it was.
+    #[test]
+    fn tan_0x0064ecf0_pushes_the_tangent_in_radians() {
+        assert_eq!(tan_stack(0.0), [text("below"), Value::Float(0.0)]);
+        assert!((tan(std::f32::consts::FRAC_PI_4) - 1.0).abs() < 1e-6);
+        // 45 taken as degrees would be 1; as radians it is tan(45) = 1.619...
+        assert!((tan(45.0) - 1.619_775_2).abs() < 1e-5);
+        assert!((tan(1.0) - 1.557_407_7).abs() < 1e-6);
+    }
+
+    /// The float is loaded onto the x87 (`FLD float` at 0x0064ED11), `_CItan` takes the tangent in double and the
+    /// result is rounded once to a float (`FSTP float` at 0x0064ED19).
+    #[test]
+    fn tan_0x0064ecf0_is_the_double_tangent_rounded_to_a_float() {
+        for x in [0.1f32, 0.5, 1.0, 1.234_567, 1.57, 2.5, 3.0, 10.0, -7.77, 1234.5] {
+            let expected = f64::from(x).tan() as f32;
+            assert_eq!(tan(x).to_bits(), expected.to_bits(), "tan({x})");
+        }
+    }
+
+    /// Tangent is odd: Tan(-x) is -Tan(x), bit for bit.
+    #[test]
+    fn tan_0x0064ecf0_of_a_negated_argument_is_negated() {
+        for x in [0.3f32, 1.0, 2.0, 4.5, 60.0] {
+            assert_eq!(tan(-x).to_bits(), (-tan(x)).to_bits(), "tan(-{x})");
+        }
+    }
+
+    /// A top cell that is not a float fails StackPopFloat (0x0064ECFD): the command fails (-0x27F at 0x0064ED06) and
+    /// pushes nothing.
+    #[test]
+    fn tan_0x0064ecf0_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
+        let ops = vec![Op::Const(Value::Int(0)), Op::Action { command: TAN, args: 1 }, Op::Retn];
         let mut world = World::default();
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
