@@ -1429,6 +1429,111 @@ fn restore_party_inventory_0x00639070_restores_the_inventory_flags() {
     assert_eq!(w.inventory_flags & NO_WRAPPER_CHECK, 0);
 }
 
+/// The follower of `store_follower_fixture` with its equipment stored by StoreFollowerInventory into the chest.
+fn restore_follower_fixture(data: &Tables) -> (World, u32, u32, u32, u32) {
+    let (mut w, c, chest, worn, stored, _) = store_follower_fixture(data);
+    call(&mut w, data, c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    (w, c, chest, worn, stored)
+}
+
+/// The handler (0x00665E50) calls 0x00639290 only for a creature (GetCreatureById 0x005D58C0, JZ at 0x00665ECC) and a
+/// placeable (GetPlaceableById 0x005D5B40, JZ at 0x00665ED0).
+#[test]
+fn restore_follower_inventory_0x00639290_does_nothing_without_a_creature_and_a_placeable() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, _) = restore_follower_fixture(&data);
+    let other = creature(&mut w);
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(chest), O(chest)]);
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(other)]);
+    assert!(w.backpack(chest).contains(&worn));
+    assert!(w.get(c).unwrap().equipped.is_empty());
+    assert!(w.party_state.stored_items.contains_key(&worn));
+}
+
+/// Each item noted with the follower (CMP at 0x006393D4) goes back by MoveItemTo (0x00762990, CALL at 0x006394C8) to the
+/// note's slot and set (0x00639492..0x006394BE): the worn one to its live slot, the other set's to that set.
+#[test]
+fn restore_follower_inventory_0x00639290_puts_each_item_back_in_its_slot_and_set() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, stored) = restore_follower_fixture(&data);
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    let o = w.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_MAIN), Some(&worn));
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_OFFHAND)), Some(&stored));
+    assert!(w.backpack(chest).is_empty());
+}
+
+/// An item with no note (JZ at 0x00639398) or one noted with another owner, the party (JNZ at 0x006393D6), stays in the
+/// chest with its note.
+#[test]
+fn restore_follower_inventory_0x00639290_leaves_unnoted_and_other_owners_items() {
+    use crate::party::selection::StoredItem;
+    let data = Tables::new();
+    let (mut w, c, chest, _, _) = restore_follower_fixture(&data);
+    let added = give(&mut w, &data, chest, "shield");
+    let partys = give(&mut w, &data, chest, "sword");
+    let party = w.party();
+    let note = StoredItem {
+        owner: party,
+        slot: 0,
+        weapon_set: 0,
+    };
+    w.party_state.stored_items.insert(partys, note);
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    let mut held = w.backpack(chest).to_vec();
+    held.sort_unstable();
+    let mut want = vec![added, partys];
+    want.sort_unstable();
+    assert_eq!(held, want);
+    assert_eq!(w.party_state.stored_items.get(&partys), Some(&note));
+    assert!(!w.party_state.stored_items.contains_key(&added));
+}
+
+/// MoveItemTo's removal from the chest is `CCPlaceable::OnItemRemoved` (0x0074FC60), which forgets the note
+/// (ForgetStoredItem 0x00636250): no note is left for what went back.
+#[test]
+fn restore_follower_inventory_0x00639290_forgets_each_restored_items_note() {
+    let data = Tables::new();
+    let (mut w, c, chest, worn, stored) = restore_follower_fixture(&data);
+    assert!(w.party_state.stored_items.contains_key(&worn) && w.party_state.stored_items.contains_key(&stored));
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert!(w.party_state.stored_items.is_empty());
+}
+
+/// g_inventoryFlags | 0x100 around the moves (0x00639423..0x00639431) makes `CanAddChecked` (0x007611A0) answer true: an
+/// item whose base item fits no slot still goes back to the slot noted; the flags are then put back (0x006394FB).
+#[test]
+fn restore_follower_inventory_0x00639290_puts_back_an_item_the_slot_would_refuse() {
+    use crate::party::selection::StoredItem;
+    let data = Tables::new();
+    let (mut w, c, chest, worn, _) = restore_follower_fixture(&data);
+    let set = w.party_state.stored_items[&worn].weapon_set;
+    // Back where the sword was, an item of a base item no table row gives a slot.
+    let odd = made(&mut w, 999);
+    {
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(
+            f.can_equip_item_in_slot(c, odd, SLOT_MAIN),
+            crate::items::equipment::EQUIP_NO
+        );
+        f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(odd, chest));
+    }
+    w.party_state.stored_items.remove(&worn);
+    w.party_state.stored_items.insert(
+        odd,
+        StoredItem {
+            owner: c,
+            slot: SLOT_MAIN as u32,
+            weapon_set: set,
+        },
+    );
+    w.inventory_flags = NO_ALERT;
+    call(&mut w, &data, c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
+    assert_eq!(w.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&odd));
+    assert_eq!(w.inventory_flags, NO_ALERT);
+}
+
 #[test]
 fn loaded_from_a_template() {
     let data = Tables::new();
