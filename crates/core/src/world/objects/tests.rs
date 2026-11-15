@@ -6351,3 +6351,77 @@ fn get_placeable_treasure_rank_0x0065f220_anything_not_a_placeable_answers_0() {
     assert_eq!(get_placeable_treasure_rank(&mut world, module), [Value::Int(0)]);
     assert_eq!(get_placeable_treasure_rank(&mut world, OBJECT_INVALID), [Value::Int(0)]);
 }
+
+/// GetPlaceableTreasureCategory(oPlaceable) run: what it left on the stack.
+fn get_placeable_treasure_category(world: &mut World, o: u32) -> Vec<Value> {
+    run(
+        world,
+        0,
+        vec![
+            object(o),
+            Op::Action {
+                command: crate::vm::commands::GET_PLACEABLE_TREASURE_CATEGORY,
+                args: 1,
+            },
+        ],
+    )
+}
+
+/// GetPlaceableTreasureCategory (0x0065F280) pops one object and pushes one int (0x0065F28F, 0x0065F2C3): the
+/// placeable's dword at +0x6C0 as stored (0x0065F2B6), the whole int.
+#[test]
+fn get_placeable_treasure_category_0x0065f280_pops_an_object_and_pushes_the_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    world.get_mut(p).unwrap().state.insert("treasure_category", 70_000);
+    assert_eq!(get_placeable_treasure_category(&mut world, p), [Value::Int(70_000)]);
+}
+
+/// A template's TreasureCategory, read by `CCPlaceable::ReadFields` (0x00750370) as a whole int into +0x6C0, is what is
+/// answered, and the Rank beside it is not.
+#[test]
+fn get_placeable_treasure_category_0x0065f280_answers_the_templates_field() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let fields = super::placeables::read_fields(&|label| match label {
+        "TreasureCategory" => Some(40_000),
+        "Rank" => Some(3),
+        "Health" => Some(1),
+        _ => None,
+    });
+    let o = world.get_mut(p).unwrap();
+    for (key, value) in fields {
+        o.state.insert(key, value);
+    }
+    assert_eq!(get_placeable_treasure_category(&mut world, p), [Value::Int(40_000)]);
+}
+
+/// A new placeable answers 0: `CCPlaceable::InitFields` (0x0074EA90) leaves +0x6C0 at 0.
+#[test]
+fn get_placeable_treasure_category_0x0065f280_a_new_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    assert_eq!(get_placeable_treasure_category(&mut world, p), [Value::Int(0)]);
+}
+
+/// GetPlaceableById (0x005D5B40, the `JZ` at 0x0065F2B4 past ESI's 0 at 0x0065F28D): anything not a placeable answers 0,
+/// a creature or an area carrying the state too, as do the module and no object.
+#[test]
+fn get_placeable_treasure_category_0x0065f280_anything_not_a_placeable_answers_0() {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+    world.get_mut(c).unwrap().state.insert("treasure_category", 3);
+    assert_eq!(get_placeable_treasure_category(&mut world, c), [Value::Int(0)]);
+    world.get_mut(area).unwrap().state.insert("treasure_category", 3);
+    assert_eq!(get_placeable_treasure_category(&mut world, area), [Value::Int(0)]);
+    let module = world.module();
+    assert_eq!(get_placeable_treasure_category(&mut world, module), [Value::Int(0)]);
+    assert_eq!(
+        get_placeable_treasure_category(&mut world, OBJECT_INVALID),
+        [Value::Int(0)]
+    );
+}
