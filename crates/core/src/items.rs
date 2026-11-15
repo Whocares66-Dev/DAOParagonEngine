@@ -2067,29 +2067,106 @@ mod items_tests {
         assert_eq!(looks.heraldry.iter().flatten().count(), 1);
     }
 
-    /// `SetItemStackSize` (0x0066A8A0, command 301): the size is clamped to 0..StackSize and a size equal to the item's own does
-    /// nothing (`0066a94b CMP size,[+0x5F0] / JZ`), so an item already at 0 asked for 0 is not destroyed; a different size is
-    /// stored, and a clamped size of 0 destroys the item (`0066a95a`).
+    /// An item's stack, `None` once it is gone.
+    fn stack_of(w: &World, i: u32) -> Option<i32> {
+        w.get(i).and_then(|o| o.item.as_ref()).map(|i| i.stack)
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0, command 301): a size equal to the item's own does nothing
+    /// (`0066a94b CMP size,[+0x5F0] / JZ`), so an item already at 0 asked for 0 or less is not destroyed.
     #[test]
     fn set_item_stack_size_0x0066a8a0_does_nothing_for_the_same_size() {
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
-        let stack = |w: &World, i: u32| w.get(i).and_then(|o| o.item.as_ref()).map(|i| i.stack);
-
         let empty = r.item(ARROWS);
         r.w.get_mut(empty).unwrap().item.as_mut().unwrap().stack = 0;
         r.call(c, SET_ITEM_STACK_SIZE, &[O(empty), I(0)]);
         assert_eq!(
-            stack(&r.w, empty),
+            stack_of(&r.w, empty),
             Some(0),
             "0066a94b: the same size leaves the item alone"
         );
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(empty), I(-3)]);
+        assert_eq!(stack_of(&r.w, empty), Some(0), "0066a91e: -3 clamps to 0, its own size");
 
+        let full = r.item(ARROWS);
+        r.w.get_mut(full).unwrap().item.as_mut().unwrap().stack = 99;
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(full), I(500)]);
+        assert_eq!(stack_of(&r.w, full), Some(99));
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0): an item that does not stack (`IsStackable` 0x00753C60 false at 0x0066A8FD: StackSize
+    /// 1, or made ammunition) and an object that is not an item (`GetItemById` null, 0x0066A8F2) are left as they are, even
+    /// asked for 0.
+    #[test]
+    fn set_item_stack_size_0x0066a8a0_leaves_what_does_not_stack() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(sword), I(5)]);
+        assert_eq!(stack_of(&r.w, sword), Some(1));
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(sword), I(0)]);
+        assert_eq!(stack_of(&r.w, sword), Some(1), "0066a8fd: not stackable, not destroyed");
+
+        let made = r.item(ARROWS);
+        r.w.get_mut(made).unwrap().item.as_mut().unwrap().made = true;
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(made), I(0)]);
+        assert_eq!(stack_of(&r.w, made), Some(1), "made ammunition does not stack");
+
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(c), I(0)]);
+        assert!(r.w.get(c).is_some(), "0066a8f2: not an item, nothing done");
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0): a size above StackSize is stored as StackSize (0x0066A90C-0x0066A938).
+    #[test]
+    fn set_item_stack_size_0x0066a8a0_clamps_to_stack_size() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let arrows = r.item(ARROWS);
         r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(500)]);
-        assert_eq!(stack(&r.w, arrows), Some(99), "0066a90c: at most StackSize");
-        r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(-4)]);
-        assert!(r.w.get(arrows).is_none(), "0066a95a: a clamped size of 0 destroys it");
+        assert_eq!(stack_of(&r.w, arrows), Some(99), "0066a90c: at most StackSize");
+        let exact = r.item(ARROWS);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(exact), I(99)]);
+        assert_eq!(stack_of(&r.w, exact), Some(99));
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0): a size from 1 to StackSize is stored as given and the item kept (0x0066A92F,
+    /// 0x0066A95F `JG`).
+    #[test]
+    fn set_item_stack_size_0x0066a8a0_stores_a_size_in_range() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let arrows = r.item(ARROWS);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(40)]);
+        assert_eq!(stack_of(&r.w, arrows), Some(40));
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(arrows), I(1)]);
+        assert_eq!(
+            stack_of(&r.w, arrows),
+            Some(1),
+            "0066a95f: 1 is above 0, the item stays"
+        );
+    }
+
+    /// `SetItemStackSize` (0x0066A8A0): a size of 0 or less, unlike the item's own, is stored as 0 and the item is then
+    /// taken from its holder and destroyed (0x0066A91E, slot 0x198 at 0x0066A96D). The test at 0x0066A95A reads the
+    /// clamped size, so -4 destroys as 0 does.
+    #[test]
+    fn set_item_stack_size_0x0066a8a0_destroys_at_zero_or_less() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let loose = r.item(ARROWS);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(loose), I(0)]);
+        assert!(r.w.get(loose).is_none(), "0066a96d: 0 destroys it");
+
+        let held = r.item(ARROWS);
+        r.w.get_mut(held).unwrap().item.as_mut().unwrap().owner = c;
+        r.w.get_mut(c).unwrap().inventory.push(held);
+        r.call(c, SET_ITEM_STACK_SIZE, &[O(held), I(-4)]);
+        assert!(r.w.get(held).is_none(), "0066a95a: a clamped size of 0 destroys it");
+        assert!(
+            !r.w.get(c).unwrap().inventory.contains(&held),
+            "taken out of its holder"
+        );
     }
 
     /// `CCCreature::OnItemAdded` (0x006A2EE0, slot 7 of the possessor): an item added to a creature outside the party, or with
