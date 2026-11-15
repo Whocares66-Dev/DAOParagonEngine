@@ -6249,7 +6249,7 @@ mod tests {
     #[test]
     fn get_nearest_objects_pops_source_argument_type_then_count() {
         let (mut w, _, me, [near, mid, far]) = nearest_scene();
-        let creature = ObjectType::Creature.bit() as i32;
+        let creature = ObjectType::Creature.bit();
         let args = [O(me), I(4), I(creature), I(5), I(0), I(0), I(0)];
         assert_eq!(
             nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_GROUP, &args)),
@@ -6328,7 +6328,7 @@ mod tests {
         w.add(ObjectType::Placeable, "p", "", area, at);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", elsewhere, at);
-        let creature = ObjectType::Creature.bit() as i32;
+        let creature = ObjectType::Creature.bit();
         let mut to_location = |count: i32| {
             let l = place(&mut w, area, at);
             nearest_ids(call(
@@ -6435,7 +6435,7 @@ mod tests {
     fn get_nearest_objects_defaults_any_group_and_hostility_off() {
         let (mut w, _, me, [near, mid, far]) = nearest_scene();
         w.set_hostile(0, 4, true);
-        let creature = ObjectType::Creature.bit() as i32;
+        let creature = ObjectType::Creature.bit();
         let got = call(
             &mut w,
             me,
