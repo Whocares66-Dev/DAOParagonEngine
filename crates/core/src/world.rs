@@ -1810,7 +1810,7 @@ pub struct World {
     /// pause and a resume of one frame leave the look-at as the later one does. Disabled (`LookAt::Disable` 0x006C9E60): an idle
     /// twitch queued a twitch for the creature (called at 0x006AB8D7 by `UpdateIdleTwitch`) or its animation was paused
     /// (`CCCreature::SetAnimationPaused` 0x0069F590, at 0x0069F5AC). Enabled (`LookAt::Enable` 0x006CAB00): its animation was
-    /// resumed (0x0069F5B6). The host does each to the creature's look-at ([`crate::animation::look_at::Aim::disable`],
+    /// resumed (0x0069F5B6), or it was revived (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690, at 0x006B369D). The host does each to the creature's look-at ([`crate::animation::look_at::Aim::disable`],
     /// [`crate::animation::look_at::Aim::enable`]).
     pub look_at_switches: Vec<(u32, bool)>,
     /// The creatures a play call has just resumed the look-at of (`CCObject::Play`'s slot 0x114, `CCCreature::ClearByte_0x250`

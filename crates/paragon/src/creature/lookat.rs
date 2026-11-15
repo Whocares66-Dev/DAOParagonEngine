@@ -557,7 +557,8 @@ pub(crate) fn look_at(
             (true, _) => Mode::Automatic,
         };
         // An idle twitch queued a twitch for it, or its animation was paused: the look-at is disabled (`LookAt::Disable`
-        // 0x006C9E60 at 0x006AB8D7, at 0x0069F5AC). Its animation resumed: enabled (`LookAt::Enable` 0x006CAB00 at 0x0069F5B6).
+        // 0x006C9E60 at 0x006AB8D7, at 0x0069F5AC). Its animation resumed, or it was revived: enabled (`LookAt::Enable`
+        // 0x006CAB00 at 0x0069F5B6, at 0x006B369D).
         // Each in the order it was called, so a pause and a resume of one frame end as the later one.
         if let Some(object) = object {
             for &(_, on) in world.0.look_at_switches.iter().filter(|(who, _)| *who == object) {
