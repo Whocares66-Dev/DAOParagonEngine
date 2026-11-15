@@ -595,11 +595,18 @@ impl Functions<'_> {
         0
     }
 
-    /// The end of an area of effect's effect (EFFECT_TYPE_AOE's remove handler 0x007A0520, DAOLib
-    /// dev/script_commands/aoe.md): +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60: `DestroyObject(0)`,
-    /// nothing where one is pending), whose event then ends it ([`update_areas_of_effect`]).
-    pub(crate) fn area_of_effect_effect_removed(&mut self, aoe: u32) {
-        area_of_effect_effect_ended(self.world, aoe);
+    /// `EffectsManager::RemoveAreaOfEffect` (0x007A0520), EFFECT_TYPE_AOE's remove handler (DAOLib
+    /// dev/script_commands/aoe.md): the area of effect the effect's object 0 names (+0x78; one that is not an area of effect,
+    /// slot 0xC null, is left alone, 0x007A0568) has its +0x49C set to -1 and its destroy asked (slot +0x198, 0x00696A60:
+    /// `DestroyObject(0)`, nothing where one is pending), whose event then ends it ([`update_areas_of_effect`]); then,
+    /// whatever object 0 named, the effect's object 0 is -1 (`SetObject(0, -1)` at 0x007A058F, with +0x78 at 0x007A0588), so
+    /// an effect kept and applied again makes a new area of effect. Its visual's stop (`RemoveVisualEffect` 0x007A0150, CALL
+    /// at 0x007A0598) is its callers' (`VISUAL_REMOVE_HANDLER_TYPES`).
+    pub(crate) fn remove_area_of_effect(&mut self, e: &mut EffectData) {
+        if let Some(o) = e.objects.first_mut() {
+            area_of_effect_effect_ended(self.world, *o);
+            *o = OBJECT_INVALID;
+        }
     }
 
     /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
@@ -632,7 +639,7 @@ impl Functions<'_> {
 
     /// Its destroy event (AI event 11). With its effect still on (+0x49C not -1), the handler 0x007E4A50 removes that
     /// effect from its owner (0x007A1740, the removal by id 0x007A0C90; an area or an object) and goes no further: the
-    /// effect's remove asks for the destroy again ([`Self::area_of_effect_effect_removed`]), whose event ends it; where
+    /// effect's remove asks for the destroy again ([`Self::remove_area_of_effect`]), whose event ends it; where
     /// the owner holds no such effect it stays. Else `CCObject`'s handler: destroyed where destroyable
     /// ([`Self::destroy_area_of_effect`]), its destroy otherwise pending for ever, as `world::destroy::deliver` keeps it.
     fn area_of_effect_destroy_event(&mut self, aoe: u32) {
@@ -672,17 +679,17 @@ fn remove_from_area(f: &mut Functions<'_>, aoe: u32) {
     }
 }
 
-/// [`Functions::area_of_effect_effect_removed`] on the world alone: the removal of EFFECT_TYPE_AOE's native handler
-/// (0x007A0520) raises no script event, so a holder destroyed (`World::destroy`: its effects ended with the script events off,
-/// 0x007A16F0) ends it the same way.
+/// The area of effect's part of [`Functions::remove_area_of_effect`] on the world alone: the removal of EFFECT_TYPE_AOE's
+/// native handler (0x007A0520) raises no script event, so a holder destroyed (`World::destroy`: its effects ended with the
+/// script events off, 0x007A16F0) ends it the same way. Only an area of effect (slot 0xC, 0x007A0564; none for any other
+/// object or an id no object has) is touched.
 pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
     let now = world.now;
-    if let Some(o) = world.get_mut(aoe)
-        && let Some(a) = o.aoe.as_mut()
-    {
-        a.effect = -1;
-    }
-    crate::world::destroy::queue(world, aoe, now);
+    let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) else {
+        return;
+    };
+    a.effect = -1; // 0x007A056C
+    crate::world::destroy::queue(world, aoe, now); // slot 0x198 at 0x007A0580
 }
 
 /// What the enter and exit scan (0x007E5950) starts short of the least x by, beside the radius.
@@ -1860,6 +1867,109 @@ mod tests {
         assert_eq!(apply_handler(&mut w, area, &mut e), 3);
         assert_eq!(areas_of_effect(&w), 1);
         assert_eq!(e.objects, first);
+    }
+
+    /// `RemoveAreaOfEffect` (0x007A0520) on `e`.
+    fn remove_handler(w: &mut World, e: &mut EffectData) {
+        Functions::new(w).remove_area_of_effect(e);
+    }
+
+    /// An area holding an area of effect made by `aoe_effect(1)`: (world, area, the effect, the area of effect).
+    fn made_at_area() -> (World, u32, EffectData, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut e = aoe_effect(1);
+        assert_eq!(apply_handler(&mut w, area, &mut e), 0);
+        let aoe = e.objects[0];
+        (w, area, e, aoe)
+    }
+
+    /// 0x007A056C: the area of effect's +0x49C is -1.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_clears_the_area_of_effects_effect_id() {
+        let (mut w, _, mut e, aoe) = made_at_area();
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, 41);
+        remove_handler(&mut w, &mut e);
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
+    }
+
+    /// Slot 0x198 (`DestroyObject(0)`, 0x007A0580): asked, not done; the area of effect goes with its next update.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_asks_the_area_of_effects_destroy() {
+        let (mut w, _, mut e, aoe) = made_at_area();
+        remove_handler(&mut w, &mut e);
+        assert!(w.get(aoe).is_some(), "only asked");
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
+    }
+
+    /// Slot 0xC null (0x007A0568): an object 0 naming a creature, or no object, destroys and changes nothing.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_leaves_an_object_that_is_not_an_area_of_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.set_dead_for_test(c, false);
+        for named in [c, 0xBEEF] {
+            let mut e = aoe_effect(1);
+            e.objects = vec![named];
+            remove_handler(&mut w, &mut e);
+        }
+        frame(&mut w, 16);
+        frame(&mut w, 16);
+        let o = w.get(c).expect("the creature is not destroyed");
+        assert_eq!(o.kind, ObjectType::Creature);
+    }
+
+    /// `SetObject(0, -1)` at 0x007A058F: object 0 is -1 afterwards, whatever it named.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_puts_object_0_back_to_none() {
+        let (mut w, area, mut e, _) = made_at_area();
+        remove_handler(&mut w, &mut e);
+        assert_eq!(e.objects, [OBJECT_INVALID]);
+        let mut other = aoe_effect(1);
+        other.objects = vec![area];
+        remove_handler(&mut w, &mut other);
+        assert_eq!(other.objects, [OBJECT_INVALID]);
+    }
+
+    /// `RemoveAllEffects` (0x007A1710, `RemoveEffectKeep`): the effect stays listed with object 0 -1, so its next apply
+    /// (+0x78 -1 at 0x007A0334) makes a new area of effect.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_lets_a_kept_effect_make_a_new_one() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 1, 2, 30.0);
+        let first = the_aoe(&w).unwrap();
+        Functions::new(&mut w).remove_all_effects_keep(plate);
+        let mut kept = w.get(plate).unwrap().effects[0].clone();
+        assert_eq!(kept.objects, [OBJECT_INVALID]);
+        frame(&mut w, 16);
+        assert!(w.get(first).is_none());
+        assert_eq!(apply_handler(&mut w, plate, &mut kept), 0);
+        let second = the_aoe(&w).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(kept.objects, [second]);
+    }
+
+    /// `EndEffect` (0x007A0A90) through `RemoveEffect`'s handler table (type 5, 0x007A0520): the effect off its holder, its area
+    /// of effect gone with its next update.
+    #[test]
+    fn remove_area_of_effect_0x007a0520_ends_the_area_of_effect_of_a_removed_effect() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
+        w.get_mut(plate).unwrap().state.insert("health", 1);
+        apply_on(&mut w, plate, plate, 1, 2, 30.0);
+        let aoe = the_aoe(&w).unwrap();
+        let id = w.get(plate).unwrap().effects[0].id;
+        Functions::new(&mut w).remove_effect(plate, id);
+        assert!(w.get(plate).unwrap().effects.is_empty());
+        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
+        frame(&mut w, 16);
+        assert!(w.get(aoe).is_none());
     }
 
     /// The answer 0 where it is made (0x007A04E3): the effect stays valid on its holder's list.

@@ -806,10 +806,8 @@ impl Functions<'_> {
         }
         // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
         // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
-        if e.kind == TYPE_AOE
-            && let Some(&aoe) = e.objects.first()
-        {
-            self.area_of_effect_effect_removed(aoe);
+        if e.kind == TYPE_AOE {
+            self.remove_area_of_effect(&mut e);
         }
     }
 

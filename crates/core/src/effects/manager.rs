@@ -221,10 +221,16 @@ impl Functions<'_> {
         if e.kind == super::TYPE_DEATH {
             self.restart_innate_visuals(holder, events);
         }
-        if e.kind == super::TYPE_AOE
-            && let Some(&aoe) = e.objects.first()
-        {
-            self.area_of_effect_effect_removed(aoe);
+        // `RemoveAreaOfEffect` (0x007A0520): its area of effect ended and the kept effect's object 0 put back to -1.
+        if e.kind == super::TYPE_AOE {
+            self.remove_area_of_effect(&mut e);
+            if let Some(listed) = self
+                .world
+                .get_mut(holder)
+                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+            {
+                listed.objects.clone_from(&e.objects);
+            }
         }
     }
 
