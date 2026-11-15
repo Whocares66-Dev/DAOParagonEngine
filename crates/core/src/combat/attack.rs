@@ -2267,6 +2267,41 @@ mod tests {
         (stop.expect("stopped"), arrow, drawn)
     }
 
+    /// The stop of an arrow flown from the origin toward (10, 0, 0) whose ray meets a wall of `surface` at (3, 0, 0).
+    fn wall_stop(surface: Option<i32>) -> ArrowStop {
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
+        arrow.flown = 2.0;
+        let (stop, _) = arrow.update(
+            &ARROW,
+            5.0 / 60.0,
+            Vec3::new(10.0, 0.0, 0.0),
+            CASTER_SPACE + ARROW_SWEEP_BEYOND_SPACE,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| Some((Vec3::new(3.0, 0.0, 0.0), Struck::Wall { surface })),
+        );
+        stop.expect("stopped by the wall")
+    }
+
+    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0): a wall whose shape mask has 0x1000 (hit +0x24, 0x007E6825) plays
+    /// nothing; the ray gives it no surface, and the arrow's stop carries none for the host to sound.
+    #[test]
+    fn play_surface_hit_sound_0x007e67f0_a_0x1000_shape_carries_no_surface() {
+        let stop = wall_stop(None);
+        assert_eq!(stop.surface, None);
+        assert_eq!(stop.object, None);
+    }
+
+    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0): a wall's surface row (hit +0x28, 0x007E6827) is sounded at the hit
+    /// point (the hit passed as the position, 0x007E682A): the stop carries both.
+    #[test]
+    fn play_surface_hit_sound_0x007e67f0_the_surface_rides_the_stop_at_the_hit_point() {
+        let stop = wall_stop(Some(5));
+        assert_eq!(stop.surface, Some(5));
+        assert_eq!(stop.point, Vec3::new(3.0, 0.0, 0.0));
+    }
+
     /// `CProjectile::ComputeStuckPosition` (0x007E6A80): the hit point plus the forward axis times the depth, on x, y and z.
     #[test]
     fn compute_stuck_position_is_the_hit_point_moved_along_the_forward_axis_by_the_depth() {

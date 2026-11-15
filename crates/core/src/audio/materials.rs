@@ -812,6 +812,32 @@ mod tests {
         assert_eq!(impact_on(&t, 30), None);
     }
 
+    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0): a projectile whose prj_base row has no SoundMatType cell
+    /// (`CRules::GetInt` false, 0x007E6818) plays nothing, where the same wall sounds for one that has it.
+    #[test]
+    fn play_surface_hit_sound_0x007e67f0_no_sound_mat_type_plays_nothing() {
+        let t = tables().text("sound_geometry_mat_types", 5, "Label", "Armor-Chain");
+        assert_eq!(wall_impact(&t, None, 5), None);
+        assert_eq!(wall_impact(&t, Some(1), 5).as_deref(), Some("hits/sword/chain"));
+    }
+
+    /// `CProjectile::PlaySurfaceHitSound` (0x007E67F0) hands `PlayWeaponHitSound` (0x005BCAB0) the SoundMatType as the row
+    /// of sound_weapon_hits and the surface, whose sound_geometry_mat_types Label names the column (0x007E682F, 0x007E6830).
+    #[test]
+    fn play_surface_hit_sound_0x007e67f0_the_material_is_the_row_and_the_surface_the_column() {
+        let t = Cells::default()
+            .text("sound_geometry_mat_types", 3, "Label", "Stone")
+            .text("sound_geometry_mat_types", 4, "Label", "Wood")
+            .text("sound_weapon_hits", 1, "Stone", "arrow/stone")
+            .text("sound_weapon_hits", 1, "Wood", "arrow/wood")
+            .text("sound_weapon_hits", 2, "Stone", "bolt/stone")
+            .text("sound_weapon_hits", 2, "Wood", "bolt/wood");
+        assert_eq!(wall_impact(&t, Some(1), 3).as_deref(), Some("arrow/stone"));
+        assert_eq!(wall_impact(&t, Some(1), 4).as_deref(), Some("arrow/wood"));
+        assert_eq!(wall_impact(&t, Some(2), 3).as_deref(), Some("bolt/stone"));
+        assert_eq!(wall_impact(&t, Some(2), 4).as_deref(), Some("bolt/wood"));
+    }
+
     /// 0x005BCAB0: the surface's label names the column; empty or INVALID is "Unknown"; a label of only blanks plays
     /// nothing; no material or no surface row plays nothing.
     #[test]
