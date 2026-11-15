@@ -183,6 +183,19 @@ pub fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
     moved
 }
 
+/// `CameraControllerExplore::GetViewBlend(true)` (0x0076EAB0) at the eased zoom `zoom` (-1 to 1): under
+/// [`CLOSE_VIEW_ZOOM`], 1 - |zoom - (-1)| / |-1 - 0.5| (0x0076EB40..0x0076EB86, -1 the controller's tactical end +0x64),
+/// the quotient and the difference from 1 taken wide and rounded once to a float; 0 at and above it, or for a NaN
+/// (0x0076EB3E).
+pub fn get_view_blend(zoom: f32) -> f32 {
+    if zoom < CLOSE_VIEW_ZOOM {
+        let span = (-1.0 - CLOSE_VIEW_ZOOM).abs();
+        (1.0 - f64::from((zoom + 1.0).abs()) / f64::from(span)) as f32
+    } else {
+        0.0
+    }
+}
+
 /// `UpdateViewSwitch` (0x0076FBF0) on the eased zoom `zc` and the setting: the setting and the view flag after, and whether
 /// the pitch is kept (once: it keeps only over none). Under 0.5 with the setting under 0.5 too and the flag not yet set, the
 /// setting snaps to -1 (0.5 at 0x00C0DFFC); under 0.5 with the flag set and the setting off -1, it comes up to at least 0.5.
@@ -768,7 +781,7 @@ impl Camera {
     /// How far into the tactical blend: 0 in the close view, 1 at the tactical view (`GetViewBlend(true)` 0x0076EAB0; its
     /// other way, toward the close view, only scales the sideways term `UpdateFocus` multiplies by the unwritten zero).
     pub fn toward_tactical(&self) -> f32 {
-        (1.0 - self.scene() / CLOSE_FROM).clamp(0.0, 1.0)
+        get_view_blend(self.zoom)
     }
 
     /// `ClearPan` (0x0076EC00): no pan. It writes the drag offset (+0xF0..+0xF8) and the pan (+0x100..+0x108) and nothing
@@ -969,7 +982,8 @@ impl Camera {
         match self.pitch_kept.filter(|_| was > -1.0) {
             Some(kept) => {
                 self.pitch_lock = false;
-                let t = ((CLOSE_VIEW_ZOOM - was) / (CLOSE_VIEW_ZOOM + 1.0)).clamp(0.0, 1.0);
+                // `GetViewBlend(true)` (0x0076F22C) of the zoom before this frame's ease, which the controller reads.
+                let t = get_view_blend(was);
                 // 0x0076F23F to 0x0076F261: the two pitches blended in degrees, then made radians for `SetPitch`.
                 self.pitch = degrees_to_radians((1.0 - t) * kept + TACTICAL_PITCH * t);
                 self.far_pitch = self.pitch;
@@ -2795,6 +2809,179 @@ mod tests {
         };
         game.update_pitch(0.37, 0.0);
         assert!((game.pitch.to_degrees() - 75.0).abs() < 1e-3);
+    }
+
+    /// A camera with every field `UpdatePitch` touches set apart from its default.
+    fn pitched() -> Camera {
+        Camera {
+            zoom: 0.8,
+            pitch: 1.0,
+            far_pitch: 0.7,
+            pitch_kept: Some(60.0),
+            close_pitch: 50.0,
+            pitch_lock: true,
+            ..Camera::default()
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F1C3..0x0076F1FF): at or above `s_closeViewZoom` it writes only the rig's pitch limits; the
+    /// pitch, the far pitch, the kept pitch, the close pitch and the lock stay.
+    #[test]
+    fn update_pitch_0x0076f1b0_leaves_the_close_view_alone() {
+        for was in [CLOSE_VIEW_ZOOM, 0.9, 1.0] {
+            let mut cam = pitched();
+            cam.update_pitch(was, 0.1);
+            assert_eq!(
+                (
+                    cam.pitch,
+                    cam.far_pitch,
+                    cam.pitch_kept,
+                    cam.close_pitch,
+                    cam.pitch_lock
+                ),
+                (1.0, 0.7, Some(60.0), 50.0, true),
+                "was {was}"
+            );
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F239..0x0076F26C): under 0.5 and above -1 with a pitch kept, `SetPitch` of
+    /// (1 - t) kept + 45 t degrees, t `GetViewBlend(true)` of the zoom the controller read (before the ease), which is
+    /// both the pitch and the far pitch.
+    #[test]
+    fn update_pitch_0x0076f1b0_blends_the_kept_pitch_to_the_tactical_one() {
+        for (was, want) in [(-0.25, 52.5), (0.2, 57.0), (-0.999, 45.01)] {
+            let mut cam = Camera { zoom: 0.4, ..pitched() };
+            cam.update_pitch(was, 0.1);
+            assert!(
+                (cam.pitch - degrees_to_radians(want)).abs() < 1e-5,
+                "was {was}: {}",
+                cam.pitch
+            );
+            assert_eq!(cam.far_pitch, cam.pitch, "was {was}");
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F225): the kept branch clears the mouse's pitch lock and keeps the kept pitch and the close
+    /// pitch.
+    #[test]
+    fn update_pitch_0x0076f1b0_the_kept_branch_lets_the_lock_go() {
+        let mut cam = pitched();
+        cam.update_pitch(0.0, 0.1);
+        assert!(!cam.pitch_lock);
+        assert_eq!(cam.pitch_kept, Some(60.0));
+        assert_eq!(cam.close_pitch, 50.0);
+    }
+
+    /// `GetViewBlend(true)` (0x0076EB40..0x0076EB86): 1 - |z + 1| / 1.5 under 0.5; 0 at or above it and for a NaN.
+    #[test]
+    fn get_view_blend_0x0076eab0_is_one_less_the_way_from_the_end_over_the_band() {
+        for z in [CLOSE_VIEW_ZOOM, 0.8, 1.0, f32::NAN] {
+            assert_eq!(get_view_blend(z), 0.0, "z {z}");
+        }
+        assert_eq!(get_view_blend(-1.0), 1.0);
+        for (z, want) in [(-0.25, 0.5), (0.2, 0.2), (0.0, 1.0 / 3.0)] {
+            assert!((get_view_blend(z) - want).abs() < 1e-6, "z {z}: {}", get_view_blend(z));
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F278..0x0076F370): at the far end, with no pitch kept, or for a NaN zoom, the kept pitch is
+    /// cleared and `SetPitch(45)` makes the far pitch 45.
+    #[test]
+    fn update_pitch_0x0076f1b0_otherwise_clears_the_kept_pitch_and_sets_45() {
+        for (was, kept) in [(-1.0, Some(60.0)), (0.0, None), (f32::NAN, Some(60.0))] {
+            let mut cam = Camera {
+                pitch_kept: kept,
+                ..pitched()
+            };
+            cam.update_pitch(was, 0.1);
+            assert_eq!(cam.pitch_kept, None, "was {was}");
+            assert_eq!(cam.far_pitch, degrees_to_radians(TACTICAL_PITCH), "was {was}");
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F278..0x0076F333): the close pitch eases toward `s_closeViewPitchDegrees`, or toward
+    /// `s_tacticalPitchDegrees` while the tactical view is blocked, by min(gap / 0.1 x dt, gap): never past the goal.
+    #[test]
+    fn update_pitch_0x0076f1b0_eases_the_close_pitch_to_its_goal() {
+        let eased = |close: f32, blocked: bool, dt: f32| {
+            let mut cam = Camera {
+                zoom: -1.0,
+                pitch_kept: None,
+                close_pitch: close,
+                view_blocked: blocked,
+                ..Camera::default()
+            };
+            cam.update_pitch(-1.0, dt);
+            cam.close_pitch
+        };
+        let step = |gap: f32, dt: f32| gap / CLOSE_PITCH_EASE * dt;
+        assert!((eased(45.0, false, 0.01) - (45.0 + step(40.0, 0.01))).abs() < 1e-4);
+        assert!((eased(RESET_PITCH, true, 0.01) - (RESET_PITCH - step(40.0, 0.01))).abs() < 1e-4);
+        assert_eq!(eased(45.0, false, 1.0), RESET_PITCH);
+        assert_eq!(eased(RESET_PITCH, true, 1.0), TACTICAL_PITCH);
+    }
+
+    /// `UpdatePitch` (0x0076F2EC..0x0076F337): a gap under 1e-6 puts the close pitch at its goal, whatever the step.
+    #[test]
+    fn update_pitch_0x0076f1b0_a_close_pitch_at_its_goal_stays() {
+        for (close, blocked) in [(RESET_PITCH, false), (TACTICAL_PITCH, true)] {
+            for dt in [0.0, 0.01, 1.0] {
+                let mut cam = Camera {
+                    pitch_kept: None,
+                    close_pitch: close,
+                    view_blocked: blocked,
+                    ..Camera::default()
+                };
+                cam.update_pitch(-1.0, dt);
+                assert_eq!(cam.close_pitch, close, "dt {dt}");
+            }
+        }
+    }
+
+    /// `UpdatePitch` (0x0076F310..0x0076F333): above its goal the close pitch steps down, below it up.
+    #[test]
+    fn update_pitch_0x0076f1b0_eases_down_from_above_and_up_from_below() {
+        let eased = |close: f32| {
+            let mut cam = Camera {
+                pitch_kept: None,
+                close_pitch: close,
+                ..Camera::default()
+            };
+            cam.update_pitch(-1.0, 0.01);
+            cam.close_pitch
+        };
+        assert!((eased(100.0) - (100.0 - 15.0 / CLOSE_PITCH_EASE * 0.01)).abs() < 1e-4);
+        assert!((eased(50.0) - (50.0 + 35.0 / CLOSE_PITCH_EASE * 0.01)).abs() < 1e-4);
+    }
+
+    /// `UpdatePitch` (0x0076F351) hands the close pitch to the orbit's +0x20, whose mode-1 blend shows
+    /// 45 + (close - 45) s by the scene's zoom after the ease, not the zoom the controller read.
+    #[test]
+    fn update_pitch_0x0076f1b0_the_orbit_blends_45_to_the_close_pitch() {
+        let mut cam = Camera {
+            zoom: 0.0,
+            pitch_kept: None,
+            close_pitch: RESET_PITCH,
+            ..Camera::default()
+        };
+        cam.update_pitch(-1.0, 0.1);
+        let want = TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * 0.5;
+        assert!((cam.pitch - degrees_to_radians(want)).abs() < 1e-5, "{}", cam.pitch);
+    }
+
+    /// `UpdatePitch` (0x0076F209): the kept branch is strictly above -1; a kept pitch at the end is cleared, the lock
+    /// left, and just above it the kept pitch stays.
+    #[test]
+    fn update_pitch_0x0076f1b0_the_kept_branch_is_strictly_above_the_end() {
+        let mut end = pitched();
+        end.update_pitch(-1.0, 0.1);
+        assert_eq!(end.pitch_kept, None);
+        assert!(end.pitch_lock);
+        let mut above = pitched();
+        above.update_pitch(-0.999, 0.1);
+        assert_eq!(above.pitch_kept, Some(60.0));
+        assert!(!above.pitch_lock);
     }
 
     /// The orbit's zoom ease (0x006C2DB5): it reaches the setting, and doesn't overshoot.
