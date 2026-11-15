@@ -6970,6 +6970,200 @@ mod tests {
         assert_eq!(out.len(), 1, "no extra pop: {out:?}");
     }
 
+    /// An item in a new world, the engine's made ammunition where `made`.
+    fn equip_item(w: &mut World, made: bool) -> u32 {
+        let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
+        w.get_mut(i).unwrap().item = Some(crate::items::ItemData {
+            made,
+            ..crate::items::ItemData::of(&Default::default())
+        });
+        i
+    }
+
+    /// GetItemInEquipSlot (401) of `slot` on `o` in `set`.
+    fn in_equip_slot(w: &mut World, o: u32, slot: i32, set: i32) -> Vec<Value> {
+        call(w, o, GET_ITEM_IN_EQUIP_SLOT, &[I(slot), O(o), I(set)])
+    }
+
+    /// `GETITEMINEQUIPSLOT` (0x00669C70): one object pushed, the item in the slot (`GetItemAt` 0x00761260 at 0x00669D99).
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_answers_the_item_in_the_slot() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let boots = equip_item(&mut w, false);
+        w.get_mut(c).unwrap().equipped.insert(6, boots);
+        assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(boots)]);
+    }
+
+    /// With 2 arguments the set is -1 (`OR ESI,-1` at 0x00669CAF, the pop skipped at 0x00669CBB), the active set, as is a
+    /// set number not below the count.
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_set_minus_one_is_the_active_set() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, worn);
+        w.get_mut(c)
+            .unwrap()
+            .weapon_sets
+            .insert((1, crate::items::SLOT_MAIN), stowed);
+        assert_eq!(
+            call(&mut w, c, GET_ITEM_IN_EQUIP_SLOT, &[I(crate::items::SLOT_MAIN), O(c)]),
+            [O(worn)]
+        );
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, -1), [O(worn)]);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, 5), [O(worn)]);
+    }
+
+    /// A stowed set's number answers that set's weapon slot, not the active set's.
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_a_stowed_set_answers_its_own_item() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (worn, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_OFFHAND, worn);
+        w.get_mut(c)
+            .unwrap()
+            .weapon_sets
+            .insert((1, crate::items::SLOT_OFFHAND), stowed);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_OFFHAND, 1), [O(stowed)]);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_OFFHAND, 0), [O(worn)]);
+    }
+
+    /// For slot 0 the bite (slot 13, set -1, the key at 0x00669D43) answers first, the main hand held or not, the set
+    /// asked for not counted.
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_the_bite_answers_for_the_main_hand() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (bite, sword, stowed) = (
+            equip_item(&mut w, false),
+            equip_item(&mut w, false),
+            equip_item(&mut w, false),
+        );
+        let o = w.get_mut(c).unwrap();
+        o.equipped.insert(crate::items::SLOT_BITE, bite);
+        o.equipped.insert(crate::items::SLOT_MAIN, sword);
+        o.weapon_sets.insert((1, crate::items::SLOT_MAIN), stowed);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, -1), [O(bite)]);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, 1), [O(bite)]);
+    }
+
+    /// For slot 0 with no bite the main hand of the set asked for answers (the fall-through at 0x00669D6B).
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_no_bite_answers_the_main_hand() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (sword, stowed) = (equip_item(&mut w, false), equip_item(&mut w, false));
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, sword);
+        w.get_mut(c)
+            .unwrap()
+            .weapon_sets
+            .insert((1, crate::items::SLOT_MAIN), stowed);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, -1), [O(sword)]);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, 1), [O(stowed)]);
+    }
+
+    /// The bite is asked for slot 0 alone (`JNZ` at 0x00669D38): another slot answers its own item, a bite held.
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_the_bite_is_asked_for_slot_0_alone() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (bite, shield) = (equip_item(&mut w, false), equip_item(&mut w, false));
+        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_BITE, bite);
+        w.get_mut(c)
+            .unwrap()
+            .equipped
+            .insert(crate::items::SLOT_OFFHAND, shield);
+        assert_eq!(in_equip_slot(&mut w, c, crate::items::SLOT_OFFHAND, -1), [O(shield)]);
+        assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(crate::OBJECT_INVALID)]);
+    }
+
+    /// An empty slot answers OBJECT_INVALID (`JZ` at 0x00669DA2), slot 0 with neither bite nor main hand too.
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_an_empty_slot_is_invalid() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        assert_eq!(in_equip_slot(&mut w, c, 6, -1), [O(crate::OBJECT_INVALID)]);
+        assert_eq!(
+            in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, -1),
+            [O(crate::OBJECT_INVALID)]
+        );
+    }
+
+    /// Made ammunition (+0x5D0, 0x00669DAA) answers OBJECT_INVALID; a made bite answers it for slot 0 without falling
+    /// through to the main hand (0x00669D6B jumps past the second lookup).
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_made_ammunition_is_invalid() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let (ammo, bite, sword) = (
+            equip_item(&mut w, true),
+            equip_item(&mut w, true),
+            equip_item(&mut w, false),
+        );
+        let o = w.get_mut(c).unwrap();
+        o.equipped.insert(crate::items::SLOT_RANGEDAMMO, ammo);
+        o.equipped.insert(crate::items::SLOT_BITE, bite);
+        o.equipped.insert(crate::items::SLOT_MAIN, sword);
+        assert_eq!(
+            in_equip_slot(&mut w, c, crate::items::SLOT_RANGEDAMMO, -1),
+            [O(crate::OBJECT_INVALID)]
+        );
+        assert_eq!(
+            in_equip_slot(&mut w, c, crate::items::SLOT_MAIN, -1),
+            [O(crate::OBJECT_INVALID)]
+        );
+    }
+
+    /// An id naming nothing, or an object no creature, answers OBJECT_INVALID (0x00669D04, 0x00669D17).
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_no_creature_is_invalid() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        let c = stranger(&mut w);
+        assert_eq!(in_equip_slot(&mut w, p, 6, -1), [O(crate::OBJECT_INVALID)]);
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                GET_ITEM_IN_EQUIP_SLOT,
+                &[I(6), O(crate::OBJECT_INVALID), I(-1)]
+            ),
+            [O(crate::OBJECT_INVALID)]
+        );
+    }
+
+    /// A failed pop of the slot (0x00669C8D), the object (0x00669CAC) or a given set (0x00669CCF) fails the command
+    /// (0xFFFFFD81).
+    #[test]
+    fn get_item_in_equip_slot_0x00669c70_a_failed_pop_fails() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        for args in [
+            vec![Value::Float(0.0), O(c), I(-1)],
+            vec![I(0), I(5), I(-1)],
+            vec![I(0), O(c), Value::Float(1.0)],
+        ] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: GET_ITEM_IN_EQUIP_SLOT,
+                args: args.len() as u8,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err(),
+                "{args:?}"
+            );
+        }
+    }
+
     /// `GetNearestObjects` (0x006849C0, command 433): objects at one distance come back in the scan's order, the list sorted by
     /// x walked outward from the source +1, -1, -2, +2, +3 ... (0x00684D71-0x00684DA3) and a tie going after the equal
     /// (0x00684D2F), not by id: of two at the same distance, the one the walk reaches first comes first. The list's own order
