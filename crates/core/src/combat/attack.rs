@@ -70,6 +70,24 @@ pub enum Struck {
     Object(u32),
 }
 
+/// The group bit of a shape whose wall plays no surface sound (the record's +0x24, tested by 0x007E67F0).
+pub const SILENT_SURFACE: u32 = 0x1000;
+
+/// What an arrow's static ray (0x007E8C10) makes of the shape it met, `bits0` its groups, `owner` its object's id and
+/// `sound` its surface row: `World::ClassifyHit` (0x00648B70, [`crate::input::pick::classify`]) kinds it, an object (kind
+/// 2) is struck as that object, the ground (kind 1) is a wall, and a hit of neither kind is no stop: SweepCollision takes
+/// only kinds 1 and 2. A wall's surface is none for a shape with [`SILENT_SURFACE`].
+pub fn struck_by_static_ray(bits0: u32, owner: Option<u32>, sound: i32) -> Option<Struck> {
+    use crate::input::pick::{Met, classify};
+    match classify(bits0, owner, [0.0; 3]) {
+        Met::Object(id) => Some(Struck::Object(id)),
+        Met::Ground { .. } => Some(Struck::Wall {
+            surface: (bits0 & SILENT_SURFACE == 0).then_some(sound),
+        }),
+        Met::Other => None,
+    }
+}
+
 /// Where an arrow stopped, the game's coordinates, and what it stuck in: the host draws it there for `ImpactTimeout` (3 s).
 /// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]). `surface` is the wall's
 /// sound row when it plays one ([`Struck::Wall`]).
@@ -2033,6 +2051,26 @@ mod tests {
     use crate::vm::events::Scripts;
     use crate::vm::machine::{Op, Script};
     use crate::world::ObjectType;
+
+    /// An arrow's static ray (0x007E8C10) over `World::ClassifyHit` (0x00648B70): a placeable with an owner is struck as
+    /// that object; static geometry is a wall sounding its surface, none with [`SILENT_SURFACE`]; a placeable with no
+    /// owner, or a shape of neither kind (0x1000 alone), is no stop, since SweepCollision takes only kinds 1 and 2.
+    #[test]
+    fn classify_hit_0x00648b70_the_arrow_ray_stops_only_on_its_kinds() {
+        assert_eq!(struck_by_static_ray(0x4, Some(7), 3), Some(Struck::Object(7)));
+        assert_eq!(
+            struck_by_static_ray(0x20, None, 3),
+            Some(Struck::Wall { surface: Some(3) })
+        );
+        assert_eq!(
+            struck_by_static_ray(0x20 | SILENT_SURFACE, None, 3),
+            Some(Struck::Wall { surface: None })
+        );
+        assert_eq!(struck_by_static_ray(0x4, None, 3), None);
+        assert_eq!(struck_by_static_ray(0x4 | 0x20, None, 3), None);
+        assert_eq!(struck_by_static_ray(SILENT_SURFACE, None, 3), None);
+        assert_eq!(struck_by_static_ray(SILENT_SURFACE, Some(7), 3), None);
+    }
 
     /// `GetOffHandAttackRecord` (0x006A0170) is `AttackRecordList::Get(1)`, `GetMainHandAttackRecord` (0x006A0160)
     /// `Get(0)`: two records apart, so writing one hand's leaves the other's as it was.

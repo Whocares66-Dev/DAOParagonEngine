@@ -624,24 +624,14 @@ impl Ground {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }
 
-    /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, classified as the engine's
-    /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall. A wall's surface is
-    /// the level actor record's sound (0x0081C4F0), none for a shape whose mask has 0x1000 (0x007E67F0 plays nothing there).
+    /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, what it struck as
+    /// [`paragon_core::struck_by_static_ray`] classifies it (0x00648B70); none where it meets nothing or a hit of neither
+    /// kind. A wall's surface is the level actor record's sound (0x0081C4F0).
     /// A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.
     pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_core::Struck)> {
         let hit = self.first_cast(from, to, mask)?;
-        let owner = hit.prop.filter(|_| hit.bits0 & 0x4 != 0).and_then(|p| {
-            self.0
-                .owners
-                .lock()
-                .ok()
-                .and_then(|o| o.get(&p).map(|(owner, _)| *owner))
-        });
-        let surface = (hit.bits0 & 0x1000 == 0).then_some(hit.sound);
-        Some((
-            hit.point,
-            owner.map_or(paragon_core::Struck::Wall { surface }, paragon_core::Struck::Object),
-        ))
+        let owner = self.owner_of(&hit).map(|(owner, _)| owner);
+        paragon_core::struck_by_static_ray(hit.bits0, owner, hit.sound).map(|struck| (hit.point, struck))
     }
 
     #[cfg(feature = "remote")]

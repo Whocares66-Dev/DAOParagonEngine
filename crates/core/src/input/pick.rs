@@ -165,17 +165,71 @@ mod tests {
         assert_eq!(pick(&[], true, seen, take), Picked::Nothing);
     }
 
-    /// The classifier (0x00648B70): an object's groups with an owner are the object, with none neither; static
-    /// geometry is the ground, walkable unless Nonwalkable.
+    /// World::ClassifyHit (0x00648B70): Items 0x1, Creatures 0x2, Placeables 0x4 or the selection group with an owner
+    /// is the object, kind 2, with the owner's id.
     #[test]
-    fn the_classifier_kinds_a_hit_by_its_groups() {
+    fn classify_hit_0x00648b70_an_object_group_with_an_owner_is_that_object() {
         let at = [0.0; 3];
-        assert_eq!(classify(0x8100_0004, Some(7), at), Met::Object(7));
-        // An open door's leaf (SetCollisionBlocking's mask 1).
-        assert_eq!(classify(0x1, Some(7), at), Met::Object(7));
-        assert_eq!(classify(0x8100_0004, None, at), Met::Other);
-        assert_eq!(classify(0x8200_2020, None, at), Met::Ground { walkable: true, at });
-        assert_eq!(classify(0x8100_2020, None, at), Met::Ground { walkable: false, at });
-        assert_eq!(classify(0x200, None, at), Met::Other);
+        for groups in [0x1, 0x2, 0x4, SELECTION] {
+            assert_eq!(classify(groups, Some(7), at), Met::Object(7), "groups {groups:#x}");
+        }
+        // An object's group with static geometry too: the object test comes first.
+        assert_eq!(classify(0x4 | 0x20, Some(7), at), Met::Object(7));
+    }
+
+    /// An object's group with no owner (+0x28 is -1) gets no kind, even with the ground's groups beside it: that branch
+    /// writes nothing (0x00648BAF).
+    #[test]
+    fn classify_hit_0x00648b70_an_object_group_with_no_owner_is_neither_not_the_ground() {
+        let at = [0.0; 3];
+        for groups in [0x1, 0x2, 0x4, SELECTION, 0x4 | 0x20, 0x1 | 0x8] {
+            assert_eq!(classify(groups, None, at), Met::Other, "groups {groups:#x}");
+        }
+    }
+
+    /// With no object's group, static geometry 0x20 or a trigger's 0x8 is the ground, kind 1, at the point met; its
+    /// owner is not read.
+    #[test]
+    fn classify_hit_0x00648b70_static_geometry_or_a_trigger_is_the_ground() {
+        let at = [1.0, 2.0, 3.0];
+        for groups in [0x20, 0x8, 0x28] {
+            assert_eq!(
+                classify(groups, None, at),
+                Met::Ground { walkable: true, at },
+                "groups {groups:#x}"
+            );
+            assert_eq!(
+                classify(groups, Some(7), at),
+                Met::Ground { walkable: true, at },
+                "groups {groups:#x}"
+            );
+        }
+    }
+
+    /// With neither an object's group nor the ground's, the hit gets no kind (0x00648B9B).
+    #[test]
+    fn classify_hit_0x00648b70_any_other_group_is_neither() {
+        let at = [0.0; 3];
+        for groups in [0, 0x10, 0x200, 0x1000, 0x8000_0000] {
+            assert_eq!(classify(groups, None, at), Met::Other, "groups {groups:#x}");
+            assert_eq!(classify(groups, Some(7), at), Met::Other, "groups {groups:#x}");
+        }
+    }
+
+    /// Bits outside the six the classifier tests do not change the kind: Nonwalkable, 0x1000 and the high bits.
+    #[test]
+    fn classify_hit_0x00648b70_other_bits_do_not_change_the_kind() {
+        let at = [0.0; 3];
+        let extra = NONWALKABLE | 0x1000 | 0x8200_0000;
+        assert_eq!(classify(0x4 | extra, Some(7), at), Met::Object(7));
+        assert_eq!(classify(0x4 | extra, None, at), Met::Other);
+        assert!(matches!(classify(0x20 | extra, None, at), Met::Ground { .. }));
+        assert_eq!(classify(extra, Some(7), at), Met::Other);
+        // Walkability is Raycast's (0x0064992B), not the kind's: the ground stays the ground either way.
+        assert_eq!(classify(0x20, None, at), Met::Ground { walkable: true, at });
+        assert_eq!(
+            classify(0x20 | NONWALKABLE, None, at),
+            Met::Ground { walkable: false, at }
+        );
     }
 }
