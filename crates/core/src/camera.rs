@@ -1559,6 +1559,9 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
             if d <= BACK_FAR {
                 let seconds = (FOCUS_EASE_SECONDS * (1.0 - d / BACK_FAR)).max(FOCUS_EASE_MIN_SECONDS);
                 game.easing = Some((focus, 0.0, seconds));
+                // `VectorEase::Start` (0x0076EE00) with a length above 0 puts the ease's place (+0x160) at its start
+                // (0x0076EE34): where `BeginFocusEase` (0x007707D0) takes over from before the ease's first step.
+                game.eased_at = Some(focus);
             }
             game.clear_pan();
         }
@@ -3494,6 +3497,26 @@ mod tests {
         let focus = Vec3::new(2.0, -3.0, 1.0);
         let (from, done, _) = eased_back(focus).easing.unwrap();
         assert_eq!((from, done), (focus, 0.0));
+    }
+
+    /// `VectorEase::Start` (0x0076EE34) from `EaseFocusBackToTarget`: the ease's place (+0x160) is the focus it starts
+    /// from; with no ease started (past 60 m) it is not written.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_puts_the_eases_place_at_the_focus() {
+        let focus = Vec3::new(2.0, -3.0, 1.0);
+        assert_eq!(eased_back(focus).eased_at, Some(focus));
+        assert_eq!(eased_back(Vec3::new(0.0, 0.0, 61.0)).eased_at, None);
+    }
+
+    /// `BeginFocusEase` (0x007707D0) before the ease's first step takes over from the ease's place, the focus the ease
+    /// back started at (0x0076EE34), not from the old creature: 3 m from the new creature it eases, though the old
+    /// creature is 99 m off.
+    #[test]
+    fn ease_focus_back_to_target_0x0076f470_a_switch_of_control_takes_over_from_the_focus() {
+        let focus = Vec3::new(4.0, 0.0, 0.0);
+        let mut game = eased_back(focus);
+        game.target_switched(Vec3::new(100.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(game.easing.map(|ease| ease.0), Some(focus));
     }
 
     /// `EaseFocusBackToTarget` (0x0076F4E5..0x0076F4EB): the length is (1 - d / 60) x 0.6 s, linear in the distance.
