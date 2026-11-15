@@ -691,11 +691,18 @@ fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> 
 /// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
 /// holder's vtable slot 0x8 at 0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which finds it a new place,
 /// with the global flags or'd with 0x46 = no events, no alert, no new mark ([`NO_EVENTS`], [`NO_ALERT`], [`NO_NEW_MARK`]) and put
-/// back after. Called by `SetItemMaterialType` (0x007566D8).
+/// back after (0x007CA7ED). The add is the Backpack's, which sets the flags' bit 3 around itself (`OR EAX, 0x8` at 0x0076197E,
+/// [`ADD_ITEM_TO`]) and goes to the location's `Add` (0x00762240), so an item that stacks merges onto an entry that takes it.
+/// Both moves' records (`ItemMove`) are destroyed unread (0x007CA7D2, 0x007CA7E8) and nothing is answered (`RET 0x4`).
+/// The holder's slot 0x28, called by [`Functions::notify_holder`] (0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE).
+///
+/// Left: `add_item` begins with `Inventory::Add`'s (0x00740950) recipe and copper branches, which `Backpack::AddItem` does not
+/// pass through. Neither is reached here: a recipe or copper not plot is never an entry of an Inventory's backpack, because
+/// the add that would have put it there consumed it.
 pub(crate) fn re_add_item(f: &mut Functions<'_>, item: u32, owner: u32) {
     f.with_flags(NO_EVENTS | NO_ALERT | NO_NEW_MARK, |f| {
         f.take_item(item);
-        f.add_item(item, owner);
+        super::add_item_to(f, item, owner); // 0x007CA7DF
     });
 }
 
@@ -1822,6 +1829,62 @@ mod re_add_item_tests {
             w.party_state.stored_items.contains_key(&a),
             "only the item re-added is forgotten"
         );
+    }
+
+    /// Fixture: a base item that stacks.
+    const STACKING: i32 = 27;
+    /// Fixture: its bitm_base StackSize.
+    const STACK_SIZE: i32 = 10;
+
+    /// bitm_base with the one stacking base item.
+    struct StackSizes;
+
+    impl Data for StackSizes {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize") && row == STACKING).then_some(STACK_SIZE)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The add is the location's `Add` (0x00762240) and 0x46 has no bit 0, so its merges run: an item that stacks and that an
+    /// entry now takes (`CanStack` 0x00755CB0, `MergeStack` 0x00755D10) goes onto that entry's stack and is itself destroyed
+    /// (its slot 0x198, 0x007624A9), still with no event.
+    #[test]
+    fn re_add_item_0x007ca770_merges_a_stacking_item_onto_the_entry_that_now_takes_it() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let [a, b] = [(MATERIAL, 3), (OTHER_MATERIAL, 4)].map(|(material, stack)| {
+            let item = held_item(&mut w, chest, material);
+            let data = w.get_mut(item).unwrap().item.as_mut().unwrap();
+            data.base_item = STACKING;
+            data.stack = stack;
+            item
+        });
+        let stack_sizes = StackSizes;
+        // Unlike in material, the two stay apart.
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&stack_sizes);
+            re_add_item(&mut f, b, chest);
+        }
+        assert_eq!(w.get(chest).unwrap().inventory, [a, b]);
+        // Alike, B goes onto A.
+        set_material(&mut w, b, MATERIAL);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&stack_sizes);
+            re_add_item(&mut f, b, chest);
+        }
+        assert_eq!(w.get(chest).unwrap().inventory, [a]);
+        assert_eq!(w.get(a).unwrap().item.as_ref().unwrap().stack, 7);
+        assert!(w.get(b).is_none(), "the merged item is destroyed");
+        assert!(inventory_events(&w).is_empty());
     }
 }
 
