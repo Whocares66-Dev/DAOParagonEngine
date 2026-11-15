@@ -2374,16 +2374,110 @@ mod items_tests {
         assert_eq!(none.sound_row, None);
     }
 
-    /// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0): an id that is no item (`GetItemById` 0, 0x006A732A) is not
-    /// answered done; an item is destroyed and answered done.
+    /// `CCCreature::HandleMessage_DropItemMessage` (0x006A72E0): an id that is no item (`GetItemById` 0, 0x006A732A) does
+    /// nothing and is not answered done (AL = 0, 0x006A73BD): the creature's pack is left as it is.
     #[test]
-    fn drop_item_0x006a72e0_destroys_an_item_and_refuses_an_id_that_is_none() {
+    fn drop_item_0x006a72e0_refuses_an_id_that_is_no_item() {
         let mut r = Rig::new();
         let hero = r.w.hero();
         let sword = r.item(SWORD);
+        assert!(r.with(|f| f.add_item(sword, hero)));
         assert!(!r.with(|f| crate::drop_item_gui(f, hero, 99_999)).done);
+        assert!(r.w.get(sword).is_some());
+        assert!(r.w.backpack(hero).contains(&sword));
+    }
+
+    /// 0x006A735B, 0x006A738F: an item in the creature's pack is taken out of it (`ForScript_RemoveItem(item, -1)`) and
+    /// deleted (the moved item's slot 0 with 1); the drop answers done (AL = 1, 0x006A73A5).
+    #[test]
+    fn drop_item_0x006a72e0_destroys_an_item_in_the_pack() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| f.add_item(sword, hero)));
         assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
         assert!(r.w.get(sword).is_none());
+        assert!(!r.w.backpack(hero).contains(&sword));
+    }
+
+    /// 0x006A735B: an equipped item is taken out of its slot and deleted; the drop answers done.
+    #[test]
+    fn drop_item_0x006a72e0_destroys_an_equipped_item() {
+        let mut r = Rig::new();
+        let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
+        let sword = r.item(SWORD);
+        assert!(r.equip(c, sword, 0));
+        assert!(r.with(|f| crate::drop_item_gui(f, c, sword)).done);
+        assert_eq!(r.slot(c, 0), None);
+        assert!(r.w.get(sword).is_none());
+    }
+
+    /// `ForScript_RemoveItem` (0x00762100) answers success for an item with no holder (0x007621B6): it is deleted all the
+    /// same and the drop answers done.
+    #[test]
+    fn drop_item_0x006a72e0_destroys_an_item_with_no_holder() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert!(r.w.get(sword).is_none());
+    }
+
+    /// 0x006A7338: the removal runs under the flag 0x400, so the holder's INVENTORY_REMOVED is delivered during the drop and
+    /// none is left queued, where a plain removal queues one.
+    #[test]
+    fn drop_item_0x006a72e0_delivers_the_removal_at_once() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let (plain, dropped) = (r.item(SWORD), r.item(SWORD));
+        assert!(r.with(|f| f.add_item(plain, hero) && f.add_item(dropped, hero)));
+        events(&mut r.w);
+        let removed = |r: &mut Rig| {
+            events(&mut r.w)
+                .into_iter()
+                .filter(|e| e.1 == EVENT_INVENTORY_REMOVED)
+                .count()
+        };
+        r.with(|f| f.take_item(plain));
+        assert_eq!(removed(&mut r), 1, "fixture: a plain removal queues its event");
+        assert!(r.with(|f| crate::drop_item_gui(f, hero, dropped)).done);
+        assert_eq!(removed(&mut r), 0);
+    }
+
+    /// 0x006A739F: the global inventory flags are put back as they were before the drop: a flag already set is kept, and
+    /// 0x400 (`DELIVER_NOW`) is not left set.
+    #[test]
+    fn drop_item_0x006a72e0_restores_the_inventory_flags() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| f.add_item(sword, hero)));
+        r.w.inventory_flags = super::NO_NEW_MARK;
+        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert_eq!(r.w.inventory_flags, super::NO_NEW_MARK);
+        assert_eq!(r.w.inventory_flags & super::DELIVER_NOW, 0);
+    }
+
+    /// 0x006A737C: after the removal the creature's quickbar takes one `UpdateQuickbarUsable` step, its cursor moved on; a
+    /// drop of an id that is no item makes no step.
+    #[test]
+    fn drop_item_0x006a72e0_steps_the_quickbar() {
+        let mut r = Rig::new();
+        let hero = r.w.hero();
+        crate::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::Quickbar::default();
+        for n in 0..3 {
+            bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
+        }
+        r.w.interface.quickbars.insert(hero, bar);
+        crate::rebuild_movie_quick_slots(&mut r.w, hero);
+        let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
+        assert!(!r.with(|f| crate::drop_item_gui(f, hero, 99_999)).done);
+        assert_eq!(cursor(&r), 0, "no item, no step");
+        let sword = r.item(SWORD);
+        assert!(r.with(|f| f.add_item(sword, hero)));
+        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert_eq!(cursor(&r), 1);
     }
 
     /// `CCCreature::CanEquipItemInSlot` (0x006AF630): a base item with no `EquippableSlots` cell reads as mask 0, so no slot takes
