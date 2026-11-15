@@ -6711,6 +6711,72 @@ mod tests {
         assert_eq!(above_total(HEALTH_REGEN), 100.0);
     }
 
+    /// Fixture: the EngineLink whose function is `Formula_Attack` (0x0079CB30, entry 1 of the table at 0x00C0F604).
+    const ATTACK_LINK: i32 = 1;
+    /// Fixture: a derived property linked to the attack formula.
+    const ATTACK: i32 = 50;
+
+    /// The total of `ATTACK` (its base 0, no modifier, limits wide enough) for a creature whose attributes 1 (STR) and
+    /// 2 (DEX) have the bases in `attributes`; an attribute left out of `attributes` has no row at all.
+    fn attack_share(attributes: &[(i32, f32)]) -> f32 {
+        let mut rows: Rows = rows()
+            .into_iter()
+            .filter(|(id, _)| ![1, 2].contains(id) || attributes.iter().any(|(a, _)| a == id))
+            .collect();
+        rows.insert(
+            ATTACK,
+            Row {
+                kind: Kind::Derived,
+                min: -1000.0,
+                max: 1000.0,
+                link: ATTACK_LINK,
+                regen: 0,
+                regen_combat: 0,
+            },
+        );
+        let mut w = World {
+            property_rows: Some(Arc::new(rows)),
+            ..Default::default()
+        };
+        let c = creature(&mut w);
+        for &(a, base) in attributes {
+            restore_property(&mut w, c, a, base, 0.0, None);
+        }
+        property_total(&w, c, ATTACK)
+    }
+
+    /// `DerivedFunctionality::Formula_Attack` (0x0079CB30): half of STR's total above 10 plus half of DEX's (the doubles 10
+    /// at 0x00AE7D48 and 0.5 at 0x00AE70F8, summed at 0x0079CC7A).
+    #[test]
+    fn formula_attack_0x0079cb30_halves_str_and_dex_above_ten() {
+        assert_eq!(attack_share(&[(1, 14.0), (2, 20.0)]), 7.0);
+        assert_eq!(attack_share(&[(1, 10.0), (2, 10.0)]), 0.0);
+    }
+
+    /// `DerivedFunctionality::Formula_Attack` (0x0079CB30): an attribute at or below 10 adds 0, not a negative half
+    /// (`FLDZ; FCOM; TEST AH, 0x5; JP` at 0x0079CB80 and 0x0079CC23), so it takes nothing from the other's.
+    #[test]
+    fn formula_attack_0x0079cb30_floors_each_term_at_zero() {
+        assert_eq!(attack_share(&[(1, 4.0), (2, 16.0)]), 3.0);
+        assert_eq!(attack_share(&[(1, 18.0), (2, 0.0)]), 4.0);
+    }
+
+    /// `DerivedFunctionality::Formula_Attack` (0x0079CB30): an attribute the creature holds no property for reads as 0
+    /// (FLDZ at 0x0079CB6A, 0x0079CC0D), so it adds nothing.
+    #[test]
+    fn formula_attack_0x0079cb30_reads_a_missing_attribute_as_zero() {
+        assert_eq!(attack_share(&[(1, 14.0)]), 2.0);
+        assert_eq!(attack_share(&[(2, 16.0)]), 3.0);
+        assert_eq!(attack_share(&[]), 0.0);
+    }
+
+    /// `DerivedFunctionality::Formula_Attack` (0x0079CB30): the terms keep their fractions; only the sum is rounded to a
+    /// float (FSTP at 0x0079CC7F), never to an integer.
+    #[test]
+    fn formula_attack_0x0079cb30_keeps_a_fraction() {
+        assert_eq!(attack_share(&[(1, 11.0), (2, 12.5)]), 1.75);
+    }
+
     /// `CCCreatureStats::RegenerateAll` (0x00795BA0) steps every property of the array in one call: health and mana or
     /// stamina both gain their own regeneration's total, each current kept within its total (AddCurrent 0x0079C4A0 through
     /// SetCurrent 0x0079C8D0).
