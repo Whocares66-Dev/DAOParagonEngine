@@ -4403,15 +4403,134 @@ fn add_modifier_0x0071b2d0_of_a_non_creature_notifies_nothing() {
 
 /// `UpdateCreatureProperty` (0x006699C0) calls `AddModifier` only for kind 4 and `AddToCurrent` only for kind 3; any other
 /// kind returns at 0x00669A57 without a write or a notification. A creature at 0.5 health is not killed by an update of its
-/// base, and the base does not move.
+/// base, its total or a kind past 4, and nothing moves.
 #[test]
 fn update_creature_property_0x006699c0_of_another_kind_neither_writes_nor_notifies() {
-    use crate::world::properties::{BASE, CURRENT};
+    use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
     let (mut w, c) = set_modifier_world();
     w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.5);
-    Functions::new(&mut w).update_property_flagged(c, HEALTH, BASE, -10.0, true);
-    assert_eq!(Functions::new(&mut w).property(c, HEALTH, BASE), Some(50.0));
+    for kind in [BASE, TOTAL, 0, 5] {
+        call(
+            &mut w,
+            c,
+            UPDATE_CREATURE_PROPERTY,
+            &[O(c), I(HEALTH), F(-10.0), I(kind)],
+        );
+    }
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+    assert_eq!(current(&mut w, c, HEALTH), 0.5);
     assert_eq!(death_effects(&w, c), 0);
+}
+
+/// Kind 3 (`AddToCurrent` 0x0071B370, at 0x00669A97) adds the delta to the current; the base and modifier stay.
+#[test]
+fn update_creature_property_0x006699c0_kind_current_adds_to_the_current() {
+    use crate::world::properties::{BASE, CURRENT, MODIFIER};
+    let (mut w, c) = set_modifier_world();
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-20.0), I(CURRENT)],
+    );
+    assert_eq!(current(&mut w, c, HEALTH), 30.0);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(f.property(c, HEALTH, MODIFIER).unwrap_or(0.0), 0.0);
+}
+
+/// Kind 4 (`AddModifier` 0x0071B2D0, at 0x00669A71) adds the delta to the modifier: two updates sum, and the total falls.
+#[test]
+fn update_creature_property_0x006699c0_kind_modifier_adds_to_the_modifier() {
+    use crate::world::properties::{BASE, MODIFIER, TOTAL};
+    let (mut w, c) = set_modifier_world();
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-5.0), I(MODIFIER)],
+    );
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-10.0), I(MODIFIER)],
+    );
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.property(c, HEALTH, MODIFIER), Some(-15.0));
+    assert_eq!(f.property(c, HEALTH, BASE), Some(50.0));
+    assert_eq!(f.property(c, HEALTH, TOTAL), Some(35.0));
+}
+
+/// Both updates notify with the flag 1 (`PUSH 1` at 0x00669A61 and 0x00669A87): a health taken to 0 is a death, its death
+/// effect applied, by the current and by the modifier alike.
+#[test]
+fn update_creature_property_0x006699c0_notifies_with_the_flag_so_a_health_at_0_dies() {
+    use crate::world::properties::{CURRENT, MODIFIER};
+    let (mut w, c) = set_modifier_world();
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-50.0), I(CURRENT)],
+    );
+    assert_eq!(current(&mut w, c, HEALTH), 0.0);
+    assert_eq!(death_effects(&w, c), 1);
+    let (mut w, c) = set_modifier_world();
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(HEALTH), F(-50.0), I(MODIFIER)],
+    );
+    assert_eq!(current(&mut w, c, HEALTH), 0.0);
+    assert_eq!(death_effects(&w, c), 1);
+}
+
+/// Anything not a creature (`GetCreatureById` 0x005D58C0 null, 0x00669A37) is not updated, by either kind.
+#[test]
+fn update_creature_property_0x006699c0_leaves_anything_not_a_creature_alone() {
+    use crate::world::properties::{BASE, CURRENT, MODIFIER};
+    let (mut w, c) = set_modifier_world();
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    let props = &mut w.get_mut(p).unwrap().properties;
+    props.insert((HEALTH, BASE), 50.0);
+    props.insert((HEALTH, CURRENT), 50.0);
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(p), I(HEALTH), F(-20.0), I(CURRENT)],
+    );
+    call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(p), I(HEALTH), F(-20.0), I(MODIFIER)],
+    );
+    let props = &w.get(p).unwrap().properties;
+    assert_eq!(props.get(&(HEALTH, CURRENT)), Some(&50.0));
+    assert_eq!(props.get(&(HEALTH, MODIFIER)), None);
+}
+
+/// The pops are object, property, delta, kind (0x006699CE to 0x00669A1C), and nothing is pushed (0x00669A9D): the property
+/// named second is the one changed, by the float third, and the stack is left empty.
+#[test]
+fn update_creature_property_0x006699c0_pops_its_four_arguments_in_order_and_pushes_nothing() {
+    use crate::world::properties::CURRENT;
+    let (mut w, c) = set_modifier_world();
+    let stack = call(
+        &mut w,
+        c,
+        UPDATE_CREATURE_PROPERTY,
+        &[O(c), I(MANA_STAMINA), F(-7.0), I(CURRENT)],
+    );
+    assert!(stack.is_empty());
+    assert_eq!(current(&mut w, c, MANA_STAMINA), 23.0);
+    assert_eq!(current(&mut w, c, HEALTH), 50.0);
 }
 
 /// `CCCreature::SetCurrentHealth` (0x006A7DD0) as Paragon runs it: `CCCreatureStats::SetCurrent(7, value, flag)` (0x006A7DEF

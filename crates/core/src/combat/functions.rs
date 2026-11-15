@@ -119,13 +119,17 @@ impl Functions<'_> {
                 }
             }
             UPDATE_CREATURE_PROPERTY => {
-                // UpdateCreatureProperty: adds to a current or a modifier; the others are not
-                // updated (its doc comment).
+                // UpdateCreatureProperty (0x006699C0): pops the object, the property, the delta, then the value kind;
+                // on a creature, kind 3 adds to the current and kind 4 to the modifier, each notified with the flag 1
+                // ([`Self::update_property_flagged`]); any other kind is not updated.
                 let o = m.pop_object()?;
                 let p = m.pop_int()?;
                 let delta = m.pop_float()?;
                 let kind = m.pop_int()?;
-                self.update_property_flagged(o, p, kind, delta, true);
+                // `GetCreatureById` (0x005D58C0, called at 0x00669A30): anything not a creature is not updated.
+                if self.is_creature(o) {
+                    self.update_property_flagged(o, p, kind, delta, true);
+                }
             }
             // GetCreatureAttribute 0x0066D0E0: handler (DAOLib dev/script_commands)
             GET_CREATURE_ATTRIBUTE => {
