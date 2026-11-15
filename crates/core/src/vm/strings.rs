@@ -1283,6 +1283,47 @@ mod tests {
         assert_eq!(r.encode_utf16().count(), 4);
     }
 
+    /// StackPopString (0x0064FE87) takes the one string and StackPushString (0x0064FECA) puts back one: the cells below
+    /// are left as they were.
+    #[test]
+    fn upper_case_pops_one_string_and_pushes_one() {
+        let stack = run(vec![
+            Op::Const(Value::Int(9)),
+            s("below"),
+            s("ab"),
+            Op::Action {
+                command: STRING_UPPER_CASE,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        assert_eq!(stack, [Value::Int(9), text("below"), text("AB")]);
+    }
+
+    /// A top cell that is not a string, or an empty stack, fails StackPopString (0x0064FE87): the command fails
+    /// (-0x27F at 0x0064FEAE) and pushes no string.
+    #[test]
+    fn upper_case_of_a_cell_that_is_not_a_string_fails_and_pushes_nothing() {
+        for pushed in [
+            vec![Op::Const(Value::Int(7))],
+            vec![Op::Const(Value::Float(1.0))],
+            vec![],
+        ] {
+            let mut ops = pushed;
+            ops.push(Op::Action {
+                command: STRING_UPPER_CASE,
+                args: 1,
+            });
+            ops.push(Op::Retn);
+            let mut world = World::default();
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            assert!(machine.run(&script, &mut Functions::new(&mut world)).is_err());
+            let stack = machine.stack();
+            assert!(!stack.iter().any(|v| matches!(v, Value::String(_))), "{stack:?}");
+        }
+    }
+
     /// StringLowerCase run as a script runs it (COMMAND_STRINGLOWERCASE 0x0064FF30, its rule 0x004C3A50).
     fn lower(s_: &str) -> Value {
         match &run(vec![
