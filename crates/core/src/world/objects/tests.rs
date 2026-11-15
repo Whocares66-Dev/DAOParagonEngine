@@ -720,6 +720,48 @@ fn create_object_from_template_0x00686232_makes_a_placeable_from_its_utp() {
     );
 }
 
+/// A placeable template `lever.utp` with its own tag, script, state and appearance.
+struct LeverTemplate;
+
+impl crate::world::game::Data for LeverTemplate {
+    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+        None
+    }
+    fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+        None
+    }
+    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+        None
+    }
+    fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        (resref == "lever.utp").then(|| crate::world::game::ObjectTemplate {
+            tag: "the_lever".into(),
+            script: "lever_script".into(),
+            state: vec![("plot", 1)],
+            appearance: 12,
+            ..Default::default()
+        })
+    }
+}
+
+/// `CCPlaceable::InitFromTemplate` (0x0074BB30, 0x0074BB60): a template that loads answers 1 and the placeable is made
+/// with the template's fields, its tag, script, state and appearance.
+#[test]
+fn init_from_template_0x0074bb60_makes_the_placeable_with_its_templates_fields() {
+    let mut w = World::default();
+    let area = area_with(&mut w);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&LeverTemplate);
+    let id = f.create_object(PLACEABLE_TYPE, "lever", here(area), "", true, NO_PERM_DEATH_CLEAR);
+    let o = f.world.get(id).expect("made");
+    assert_eq!(o.kind, ObjectType::Placeable);
+    assert_eq!(
+        (o.tag.as_str(), o.script.as_str(), o.appearance),
+        ("the_lever", "lever_script", 12)
+    );
+    assert_eq!(o.state.get("plot"), Some(&1));
+}
+
 /// `CCArea::CreateObjectFromTemplate` (0x006861F0, 0x0068622C): a type other than 6 or 10 makes nothing and answers null.
 #[test]
 fn create_object_from_template_0x0068622c_makes_only_creatures_and_placeables() {
