@@ -3139,6 +3139,114 @@ mod tests {
         assert_eq!(centre, Vec3::new(50.0, 0.0, 0.0));
     }
 
+    /// Appearance row 7: ring 0 of `PerSpace` 0.5 (radius 1.8), ring 1 (`meleering1`, node 40) of `Radius` 3.0 (radius 4.3)
+    /// and ring 2 (`meleering2`, node 41) of `Radius` 0.5 (radius 1.8), none disabled.
+    struct EdgeTables;
+
+    impl crate::world::game::Data for EdgeTables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (125, "CrustID", 7) => Some(40),
+                (126, "CrustID", 7) => Some(41),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (2, "PerSpace", 7) => Some(0.5),
+                (125, "Radius", 7) => Some(3.0),
+                (126, "Radius", 7) => Some(0.5),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
+            matches!(table, 125 | 126).then_some(8)
+        }
+    }
+
+    /// The ring `NearestUsableRing` (0x007CC1A0) takes from `from` by the keys `MeleeRings::BuildEdgeDistanceKeys` (0x007CBCA0)
+    /// builds, for a creature of [`EdgeTables`] standing far off (its ring 0 out of the running) with rings 1 and 2 on the
+    /// nodes given: the chosen ring's centre and radius.
+    fn nearest_edge(ring1: Vec3, ring2: Vec3, from: Vec3) -> (Vec3, f32) {
+        let mut world = World::default();
+        let t = creature(&mut world, Vec3::new(500.0, 500.0, 0.0));
+        world.get_mut(t).unwrap().appearance = 7;
+        world.get_mut(t).unwrap().creature.crust_nodes = vec![(40, ring1), (41, ring2)];
+        let tables = EdgeTables;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        nearest_usable_ring(&f, t, from).unwrap()
+    }
+
+    /// 0x007CBCCB, 0x007CBCF2: one key per ring, key i ring i's: the ring chosen answers its own centre and its own radius,
+    /// whichever index it is, ring 0 included.
+    #[test]
+    fn edge_keys_are_one_per_ring_each_its_own() {
+        let (a, b) = (Vec3::new(-10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 0.0));
+        let ring1 = ring_radius(3.0);
+        let ring2 = ring_radius(0.5);
+        assert_eq!(nearest_edge(a, b, Vec3::new(-9.0, 0.0, 0.0)), (a, ring1));
+        assert_eq!(nearest_edge(a, b, Vec3::new(9.0, 0.0, 0.0)), (b, ring2));
+        // Ring 0 is a key too: from beside the creature itself its ring wins.
+        assert_eq!(
+            nearest_edge(a, b, Vec3::new(500.0, 500.0, 0.0)),
+            (Vec3::new(500.0, 500.0, 0.0), ring_radius(0.5))
+        );
+    }
+
+    /// 0x007CBD13..0x007CBD54: the distance is to the stored centre in three dimensions, z counting. Ring 1 (4.3) at 8 m
+    /// straight up is 3.7 from its edge; ring 2 (1.8) 5 m along x is 3.2, and is taken, though in plan ring 1 holds the point.
+    #[test]
+    fn edge_keys_count_the_height() {
+        let up = Vec3::new(0.0, 0.0, 8.0);
+        let side = Vec3::new(5.0, 0.0, 0.0);
+        assert_eq!(nearest_edge(up, side, Vec3::ZERO).0, side);
+    }
+
+    /// 0x007CBDB1: the radius is taken off unclamped, so a point inside a ring has a key below 0 and one deeper inside a
+    /// smaller ring wins: on ring 2's centre its key is -1.8, below ring 1's 3 - 4.3 = -1.3, though ring 1 is the lower.
+    #[test]
+    fn edge_keys_go_below_zero_inside_a_ring() {
+        let (ring1, ring2) = (Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO);
+        assert_eq!(nearest_edge(ring1, ring2, Vec3::ZERO).0, ring2);
+        // On ring 2's circle its key is 0, below ring 1's 4.8 - 4.3 = 0.5.
+        assert_eq!(
+            nearest_edge(ring1, ring2, Vec3::new(-ring_radius(0.5), 0.0, 0.0)).0,
+            ring2
+        );
+    }
+
+    /// 0x007CBD5E then 0x007CBDB1: the key is the distance less the radius, not the squared distance less the squared radius:
+    /// ring 1 (4.3) 6 m off is 1.7 from its edge and is taken over ring 2 (1.8) 3.6 m off at 1.8, which squared (9.72 against
+    /// 17.51) would win.
+    #[test]
+    fn edge_keys_are_distance_less_radius_not_squared() {
+        let (ring1, ring2) = (Vec3::new(-6.0, 0.0, 0.0), Vec3::new(3.6, 0.0, 0.0));
+        assert_eq!(nearest_edge(ring1, ring2, Vec3::ZERO).0, ring1);
+    }
+
+    /// The distance (0x007CBD32..0x007CBD63): the difference in floats (`SUBPS`), the squares summed unrounded on the x87
+    /// stack, the sum stored as a float, its square root stored as a float; `Vec3::distance` is that, and the key is it less
+    /// the radius in floats.
+    #[test]
+    fn edge_key_distance_rounds_the_sum_then_the_root() {
+        let centre = Vec3::new(1.1, -2.3, 0.7);
+        for from in [
+            Vec3::new(3.3, 4.4, 5.5),
+            Vec3::new(-0.1, 1e-3, 7.25),
+            Vec3::new(1e4, -3e3, 0.333),
+        ] {
+            let d = from - centre;
+            let (x, y, z) = (f64::from(d.x), f64::from(d.y), f64::from(d.z));
+            let sum = (x * x + y * y + z * z) as f32;
+            let exe = f64::from(sum).sqrt() as f32;
+            assert_eq!(from.distance(centre).to_bits(), exe.to_bits(), "{from:?}");
+        }
+    }
+
     /// `GetBodiesInArc` (0x007CC530, then `CeilToPlace` 0x007CAE80) takes ceil(ArcLength / 9) places from the start's: an arc
     /// from 350 to 10 goes round through place 0 (38, 39, 0), one from -10 to 10 too, and 80 to 100 holds place 10.
     #[test]
