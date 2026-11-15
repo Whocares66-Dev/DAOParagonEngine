@@ -656,6 +656,22 @@ mod tests {
         );
     }
 
+    /// 0x0051B370: the name is copied into the caller's own string (0x0051B387, 0x004C2510): reading it leaves the
+    /// module's name as it was, and a later rename does not reach an answer already taken.
+    #[test]
+    fn get_current_module_name_answers_a_copy() {
+        let mut w = crate::World::default();
+        w.module_name = "single player".into();
+        let first = gui_external_get_current_module_name(&w);
+        assert_eq!(w.module_name, "single player");
+        w.module_name = "another module".into();
+        assert_eq!(first, Some("single player".to_owned()));
+        assert_eq!(
+            gui_external_get_current_module_name(&w),
+            Some("another module".to_owned())
+        );
+    }
+
     /// 0x00521320: "<table> <row ID> <column name>", the cell by the row's ID and the column's name as it stands.
     #[test]
     fn get_2da_value_by_column_name_0x00521320_reads_table_row_and_name() {
