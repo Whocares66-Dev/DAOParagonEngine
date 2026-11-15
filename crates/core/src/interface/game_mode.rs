@@ -795,46 +795,57 @@ mod game_modes_tests {
         assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
     }
 
-    /// `GameModePartyPicker::IsFinished` 0x0076AAB0 (`MOV AL, [ECX + 0x98]`) is the picker's slot 11, and its slots 10 and 12 are the false
-    /// stub: a request filed while the picker is up (a script's SetGameMode, 0x0065E511) waits on the stack, and once the closing step has
-    /// set the byte the controller's take serves the stack before the base slot (0x00640C60).
-    /// Fixture: the second frame's time, in seconds.
-    const SECOND_FRAME: f64 = 2.0;
-
-    /// Fixture: the third frame's time, in seconds.
-    const THIRD_FRAME: f64 = 3.0;
-
+    /// `GameModePartyPicker::IsFinished` 0x0076AAB0 (`MOV AL, [ECX + 0x98]`, slot 11) answers false while +0x98 is clear, as the
+    /// mode is entered; its slots 10 and 12 are the false stub, so a request filed while the picker is up (a script's
+    /// SetGameMode, 0x0065E511) waits and the mode stays the picker (`TakeRequest` 0x00640C60).
     #[test]
-    fn party_picker_is_finished_0x0076aab0_holds_requests_until_the_closing_step_ends() {
+    fn party_picker_is_finished_0x0076aab0_clear_byte_holds_requests() {
         let mut world = World::default();
         world.interface.set_game_mode(GameMode::PartyPicker, false);
         world.tick(1.0);
         assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
-        assert!(!world.interface.picker_finished, "the constructor clears +0x98");
+        assert!(!world.interface.picker_finished, "the mode is entered with +0x98 clear");
+        assert!(!world.interface.takes_request_now(), "nothing waits yet");
         world.interface.set_game_mode(GameMode::Gui, false);
-        world.tick(SECOND_FRAME);
-        assert_eq!(
-            world.interface.game_mode,
-            GameMode::PartyPicker,
-            "+0x98 clear: the take waits"
-        );
+        assert!(!world.interface.takes_request_now(), "+0x98 clear: IsFinished false");
+        world.tick(2.0);
+        world.tick(3.0);
+        assert_eq!(world.interface.game_mode, GameMode::PartyPicker, "the take waits");
         assert!(world.mode_request_waits(GameMode::Gui));
+    }
+
+    /// Once the closing step has set +0x98 (`GameModePartyPicker::Update` 0x0076C720), `IsFinished` 0x0076AAB0 answers true and
+    /// the controller's take (0x00640C60) leaves the picker: a waiting stack request is taken before the base slot, and with
+    /// nothing on the stack the base slot's standing explore is taken back.
+    #[test]
+    fn party_picker_is_finished_0x0076aab0_set_byte_takes_the_stack_then_the_base() {
+        let mut world = World::default();
+        world.interface.set_game_mode(GameMode::PartyPicker, false);
+        world.tick(1.0);
+        world.interface.set_game_mode(GameMode::Gui, false);
+        world.tick(2.0);
+        assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
         world.interface.finish_party_picker();
         assert!(world.interface.picker_finished);
-        world.tick(THIRD_FRAME);
+        assert!(world.interface.takes_request_now(), "+0x98 set: IsFinished true");
+        world.tick(3.0);
         assert_eq!(
             world.interface.game_mode,
             GameMode::Gui,
             "the stack's request is taken before the base slot's explore"
         );
         assert!(!world.mode_request_waits(GameMode::Gui));
-        // With nothing on the stack the finished picker falls back to the base slot.
+
         let mut world = World::default();
         world.interface.set_game_mode(GameMode::PartyPicker, false);
         world.tick(1.0);
         world.interface.finish_party_picker();
-        world.tick(SECOND_FRAME);
-        assert_eq!(world.interface.game_mode, GameMode::Explore);
+        world.tick(2.0);
+        assert_eq!(
+            world.interface.game_mode,
+            GameMode::Explore,
+            "an empty stack falls back to the base slot"
+        );
     }
 
     /// `GameModeMovie::Finish` 0x006DC040 clears +0x84 (0x006DC0F9) before `ReturnToStartMenu(0)` files GM_PREGAME (0x005DD51F): a
