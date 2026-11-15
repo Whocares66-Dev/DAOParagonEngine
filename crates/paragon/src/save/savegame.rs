@@ -3541,9 +3541,16 @@ mod tests {
         }
         assert!(paragon_core::party_properties_saved(&world).contains(&(1, 1589.0)));
         // Written back by capture for the hero only.
-        let again =
-            crate::save::capture::capture(&world, None, &SaveTree::default(), &Default::default(), &|_, _| None)
-                .expect("capture");
+        let again = crate::save::capture::capture(
+            &world,
+            None,
+            &SaveTree::default(),
+            &Default::default(),
+            &|_, _| None,
+            paragon_core::screens::SAVE_KIND_MANUAL,
+            None,
+        )
+        .expect("capture");
         assert!(
             again
                 .hero

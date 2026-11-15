@@ -701,7 +701,7 @@ mod tests {
         );
     }
 
-    /// 0x005FED7E: a save of another kind does not read the table.
+    /// 0x005FED7E: a save of another kind jumps past the table (`JNZ 0x005fedc9`), its names the list's and the area's.
     #[test]
     fn module_write_to_save_0x005fed7e_another_kind_keeps_the_lists_and_areas_names() {
         let (w, _, _) = entry_world(false);
@@ -740,7 +740,7 @@ mod tests {
     }
 
     /// 0x005FEC91, 0x005FECA8, 0x005FECD6, 0x005FEE3F: no current list, no controlled creature, or one in no area, is the
-    /// module's own entry: none here, and the table is not read.
+    /// module's own entry (each `JZ 0x005fee3f`, past the table's code): none here, whatever the table holds.
     #[test]
     fn module_write_to_save_0x005fee3f_no_list_or_no_controlled_creature_is_the_modules_entry() {
         let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
