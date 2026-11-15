@@ -810,7 +810,7 @@ impl AudioNow {
 
 /// The game as it is, written as a save: the area the party is in from the script world, every other area the
 /// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
-/// from.
+/// from. A manual save's ([`capture_of_kind`]).
 pub fn capture(
     world: &World,
     base: Option<&Save>,
@@ -818,9 +818,38 @@ pub fn capture(
     fixtures: &crate::world::area::Fixtures,
     live: Live<'_>,
 ) -> Result<Save, String> {
+    capture_of_kind(
+        world,
+        base,
+        tree,
+        fixtures,
+        live,
+        paragon_core::screens::SAVE_KIND_MANUAL,
+        None,
+    )
+}
+
+/// [`capture`] for a save of the proxy's kind `save_kind`, `data` the install's tables (a post-campaign save's entry is the
+/// table's: `paragon_core::transition::module_write_to_save_entry`).
+pub fn capture_of_kind(
+    world: &World,
+    base: Option<&Save>,
+    tree: &savegame::SaveTree,
+    fixtures: &crate::world::area::Fixtures,
+    live: Live<'_>,
+    save_kind: i32,
+    data: Option<&dyn paragon_core::Data>,
+) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
-    let lead = world.get(paragon_core::controlled(world)).unwrap_or(h);
+    // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry; with no list or no controlled
+    // creature in an area, the module's own (the save's it was loaded from), at the place of the creature led.
+    let entry = paragon_core::transition::module_write_to_save_entry(world, save_kind, data);
+    let lead = entry
+        .as_ref()
+        .and_then(|e| world.get(e.creature))
+        .or_else(|| world.get(paragon_core::controlled(world)))
+        .unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct; the base's others kept.
     let mut areas: Vec<SavedArea> = Vec::new();
@@ -865,8 +894,11 @@ pub fn capture(
             // Only the changed ones, as for every object (`script_variable_table_write_to_save`).
             .map(|m| script_variable_table_write_to_save(&m.locals)) // CALL 0x005FEF26
             .unwrap_or_default(),
-        entry_area: here,
-        entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
+        entry_area: entry.as_ref().map_or(here, |e| e.area.clone()),
+        entry_area_list: match &entry {
+            Some(e) => e.area_list.clone(),
+            None => base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
+        },
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
         // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the player's
@@ -1342,11 +1374,14 @@ pub fn read(path: &Path) -> Result<Save, String> {
 /// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, `screens::save_allowed`: the
 /// handler 0x006D1C60 gates the message, and the write runs later in the loading mode, whose flag is off).
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    capture_any(world)
+    capture_any(world, paragon_core::screens::SAVE_KIND_MANUAL)
 }
 
-/// The running game as a save, whatever the mode (the gate is `saving::ask`'s).
-pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+/// The running game as a save of the proxy's kind `save_kind`, whatever the mode (the gate is `saving::ask`'s).
+pub fn capture_any(
+    world: &bevy::ecs::world::World,
+    save_kind: i32,
+) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let fixtures = world
@@ -1355,7 +1390,17 @@ pub fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std:
         .unwrap_or_default();
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let live = crate::scripting::commands::live_of(world);
-    let mut save = capture(&script.0, base.as_deref(), &tree, &fixtures, &live)?;
+    let install = world.get_resource::<crate::world::level::Install>();
+    let data = install.map(|i| crate::scripting::install_data::InstallData::new(&i.0, None));
+    let mut save = capture_of_kind(
+        &script.0,
+        base.as_deref(),
+        &tree,
+        &fixtures,
+        &live,
+        save_kind,
+        data.as_ref().map(|d| d as &dyn paragon_core::Data),
+    )?;
     // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in memory are
     // their loads', and those of other lists the tree's).
     if let Some(audio) = AudioNow::of(world) {
@@ -1418,9 +1463,10 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     write_named(&save, name)
 }
 
-/// The running game saved under `name` whatever the mode (an autosave: [`capture_any`]); its path.
-pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
-    let (save, _) = capture_any(world)?;
+/// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]); its
+/// path.
+pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
+    let (save, _) = capture_any(world, save_kind)?;
     write_named(&save, name)
 }
 

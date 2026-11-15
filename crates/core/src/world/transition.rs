@@ -331,6 +331,67 @@ pub fn place_party(
     plays
 }
 
+/// The save kind of the post-campaign save (`SaveGamePostCampaign`'s `SaveGameMessage` kind 3), which `CCModule::WriteToSave`
+/// tests in the loading mode's data (`CMP dword ptr [EAX + 0xc], 0x3` at 0x005FED7A).
+pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
+
+/// The m2da_base table a post-campaign save's entry names are read from (`PUSH 0x120` at 0x005FED89).
+pub const POST_CAMPAIGN_ENTRY_TABLE: i32 = 0x120;
+
+/// The row of [`POST_CAMPAIGN_ENTRY_TABLE`] read (`PUSH 0x1` at 0x005FEDAB and 0x005FEDC3).
+pub const POST_CAMPAIGN_ENTRY_ROW: i32 = 1;
+
+/// The hash of the column naming a post-campaign save's entry list (`PUSH 0x64210c1b` at 0x005FEDA6).
+pub const POST_CAMPAIGN_LIST_HASH: u32 = 0x6421_0C1B;
+
+/// The hash of the column naming a post-campaign save's entry area (`PUSH 0x4f978e51` at 0x005FEDBE).
+pub const POST_CAMPAIGN_AREA_HASH: u32 = 0x4F97_8E51;
+
+/// The entry the module writes into the campaign struct: the area list (field 0x42CC) and the area (0x42CD) the game comes
+/// back to, and the place in it (0x42CE, 0x42CF) of `creature`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedEntry {
+    pub area_list: String,
+    pub area: String,
+    /// The creature whose position (+0x120) and orientation (+0x130) are the entry place.
+    pub creature: u32,
+}
+
+/// `CCModule::WriteToSave` (0x005FEC00)'s entry: with a current area list (module +0x2CC, `JZ` at 0x005FEC91) and a
+/// controlled creature (0x005FECA8) in an area (slot 0xA0, 0x005FECD6), the list's name (its +0x68 resref, 0x005FECDC to
+/// 0x005FED02) and the creature's area's tag (0x005FED07 to 0x005FED34), and the creature's own place (0x005FEDF5,
+/// 0x005FEE0A). A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`]) takes each name the table
+/// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] instead (the string getter, slot +0x20, at
+/// 0x005FEDAF and 0x005FEDC7, which leaves a name as it was where the cell is not there); `data` is the install's tables, none
+/// where the install has no such table (`JZ` at 0x005FED97). None: the other branch (0x005FEE3F), where the module writes the
+/// entry it holds, the one the game was loaded with.
+///
+/// Left: the test that the game is in the loading mode (`GameModeController::IsLoading` 0x00640070 at 0x005FED51), which
+/// always holds: the one caller is the loading mode's worker (`GameModeLoading::Worker` 0x006C6520, its state 2). The
+/// creature's game object (its slot 0x10, 0x005FECBC), which every creature has.
+pub fn module_write_to_save_entry(world: &World, save_kind: i32, data: Option<&dyn crate::Data>) -> Option<SavedEntry> {
+    let area_list = world.current_list()?.to_owned();
+    let creature = crate::party::controlled(world);
+    let area = world.get(world.get(creature)?.area)?.tag.clone();
+    let mut entry = SavedEntry {
+        area_list,
+        area,
+        creature,
+    };
+    if save_kind == SAVE_KIND_POST_CAMPAIGN
+        && let Some(data) = data
+    {
+        let cell = |hash: u32| data.m2da_string_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW);
+        if let Some(list) = cell(POST_CAMPAIGN_LIST_HASH) {
+            entry.area_list = list;
+        }
+        if let Some(area) = cell(POST_CAMPAIGN_AREA_HASH) {
+            entry.area = area;
+        }
+    }
+    Some(entry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,6 +599,161 @@ mod tests {
         });
         assert_eq!(world.get(hero).unwrap().position, Vec3::new(13.0, 20.0, 0.5));
         assert!(world.placed.contains(&hero), "the app moves the drawn hero to it");
+    }
+
+    /// The tests' tables: the post-campaign entry table's cells by (table, column hash, row).
+    #[derive(Default)]
+    struct Cells(std::collections::HashMap<(i32, u32, i32), String>);
+
+    impl crate::Data for Cells {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
+            self.0.get(&(table, column_hash as u32, row)).cloned()
+        }
+    }
+
+    /// The post-campaign table with its list cell and its area cell, each where given.
+    fn post_campaign_cells(list: Option<&str>, area: Option<&str>) -> Cells {
+        let mut cells = Cells::default();
+        for (hash, value) in [(POST_CAMPAIGN_LIST_HASH, list), (POST_CAMPAIGN_AREA_HASH, area)] {
+            if let Some(v) = value {
+                cells
+                    .0
+                    .insert((POST_CAMPAIGN_ENTRY_TABLE, hash, POST_CAMPAIGN_ENTRY_ROW), v.to_owned());
+            }
+        }
+        cells
+    }
+
+    /// A save's kind that is not the post-campaign one (a manual save).
+    const MANUAL: i32 = 0;
+
+    /// A world of the list "l" holding areas a and b, the party entered into a; the hero in a, a follower in b; the
+    /// follower controlled where `follower_controlled`. Answers the world, the hero and the follower.
+    fn entry_world(follower_controlled: bool) -> (World, u32, u32) {
+        let mut w = World::default();
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        w.list_order = ListOrder(vec![ListEntry::read("a", "l", None), ListEntry::read("b", "l", None)]);
+        w.set_area_lists([("a", "l"), ("b", "l")].map(|(a, l)| (a.to_string(), l.to_string())));
+        w.enter(a);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", a, Vec3::new(1.0, 2.0, 0.0));
+        let follower = w.add(
+            ObjectType::Creature,
+            "follower",
+            "follower",
+            b,
+            Vec3::new(5.0, 6.0, 0.0),
+        );
+        w.party_state.selection = vec![if follower_controlled { follower } else { hero }];
+        (w, hero, follower)
+    }
+
+    /// 0x005FECDC-0x005FED02: the entry list is the current list's name (+0x68 of module +0x2CC).
+    #[test]
+    fn module_write_to_save_0x005fecdc_the_entry_list_is_the_current_lists_name() {
+        let (w, _, _) = entry_world(false);
+        let entry = module_write_to_save_entry(&w, MANUAL, None).expect("the list branch");
+        assert_eq!(entry.area_list, "l");
+    }
+
+    /// 0x005FED07-0x005FED34: the entry area is the controlled creature's area (slot 0xA0), not the hero's.
+    #[test]
+    fn module_write_to_save_0x005fed07_the_entry_area_is_the_controlled_creatures() {
+        let (w, _, _) = entry_world(true);
+        let entry = module_write_to_save_entry(&w, MANUAL, None).expect("the list branch");
+        assert_eq!(entry.area, "b", "the follower's area, not the hero's a");
+        let (w, _, _) = entry_world(false);
+        assert_eq!(module_write_to_save_entry(&w, MANUAL, None).unwrap().area, "a");
+    }
+
+    /// 0x005FEDF5, 0x005FEE0A: the entry place is the controlled creature's position (+0x120) and orientation (+0x130).
+    #[test]
+    fn module_write_to_save_0x005fedf5_the_entry_place_is_the_controlled_creatures() {
+        let (w, _, follower) = entry_world(true);
+        assert_eq!(module_write_to_save_entry(&w, MANUAL, None).unwrap().creature, follower);
+        let (w, hero, _) = entry_world(false);
+        assert_eq!(module_write_to_save_entry(&w, MANUAL, None).unwrap().creature, hero);
+    }
+
+    /// 0x005FED7A-0x005FEDC7: a post-campaign save takes the list and the area from table 0x120's row 1.
+    #[test]
+    fn module_write_to_save_0x005fed7a_a_post_campaign_save_takes_the_tables_names() {
+        let (w, _, _) = entry_world(false);
+        let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
+        let entry = module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        assert_eq!(
+            (entry.area_list.as_str(), entry.area.as_str()),
+            ("post_list", "post_area")
+        );
+    }
+
+    /// 0x005FED7E: a save of another kind does not read the table.
+    #[test]
+    fn module_write_to_save_0x005fed7e_another_kind_keeps_the_lists_and_areas_names() {
+        let (w, _, _) = entry_world(false);
+        let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
+        for kind in [0, 1, 2] {
+            let entry = module_write_to_save_entry(&w, kind, Some(&cells)).unwrap();
+            assert_eq!(
+                (entry.area_list.as_str(), entry.area.as_str()),
+                ("l", "a"),
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// 0x005FEDAF, 0x005FEDC7: the getter writes only a cell that is there; with no table (0x005FED97) both names stay.
+    #[test]
+    fn module_write_to_save_0x005fedaf_a_missing_cell_leaves_its_name() {
+        let (w, _, _) = entry_world(false);
+        let only_area = post_campaign_cells(None, Some("post_area"));
+        let entry = module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&only_area)).unwrap();
+        assert_eq!((entry.area_list.as_str(), entry.area.as_str()), ("l", "post_area"));
+        let only_list = post_campaign_cells(Some("post_list"), None);
+        let entry = module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&only_list)).unwrap();
+        assert_eq!((entry.area_list.as_str(), entry.area.as_str()), ("post_list", "a"));
+        let entry = module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, None).unwrap();
+        assert_eq!((entry.area_list.as_str(), entry.area.as_str()), ("l", "a"));
+    }
+
+    /// 0x005FEDF5-0x005FEE1A: the post-campaign names change nothing of the place, still the controlled creature's.
+    #[test]
+    fn module_write_to_save_0x005fedf5_a_post_campaign_save_keeps_the_controlled_creatures_place() {
+        let (w, _, follower) = entry_world(true);
+        let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
+        let entry = module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        assert_eq!(entry.creature, follower);
+    }
+
+    /// 0x005FEC91, 0x005FECA8, 0x005FEE3F: no current list, or no controlled creature, is the module's own entry: none here,
+    /// and the table is not read.
+    #[test]
+    fn module_write_to_save_0x005fee3f_no_list_or_no_controlled_creature_is_the_modules_entry() {
+        let cells = post_campaign_cells(Some("post_list"), Some("post_area"));
+        let (mut w, _, _) = entry_world(false);
+        w.party_state.selection.clear();
+        assert_eq!(
+            module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
+            None
+        );
+        let mut w = World::default();
+        let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", a, Vec3::ZERO);
+        w.party_state.selection = vec![hero];
+        assert_eq!(w.current_list(), None);
+        assert_eq!(
+            module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
+            None
+        );
     }
 }
 

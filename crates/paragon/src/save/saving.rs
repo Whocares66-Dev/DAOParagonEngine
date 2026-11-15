@@ -245,7 +245,7 @@ fn write(world: &mut World, run: &Run) {
 /// the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
 fn write_das(world: &mut World, run: &Run) {
     let what = &run.what;
-    match crate::save::savewrite::save_own(world, &what.file, what.name.trim(), what.kind == 1) {
+    match crate::save::savewrite::save_own(world, &what.file, what.name.trim(), what.kind) {
         Ok(made) => {
             #[cfg(feature = "gui")]
             {
@@ -269,11 +269,8 @@ fn write_das(world: &mut World, run: &Run) {
 /// A save of Paragon's older JSON format.
 fn write_json(world: &mut World, run: &Run) {
     let what = &run.what;
-    let written = match what.kind {
-        // An autosave is not gated by the proxy's +0x5C (GM_DEAD's).
-        1 => crate::save::capture::save_game_any(world, &what.file),
-        _ => crate::save::capture::save_game(world, &what.file),
-    };
+    // An autosave is not gated by the proxy's +0x5C (GM_DEAD's); the kind is the module's to write (0x005FED7A).
+    let written = crate::save::capture::save_game_any(world, &what.file, what.kind);
     match written {
         Ok(path) => {
             #[cfg(feature = "gui")]
