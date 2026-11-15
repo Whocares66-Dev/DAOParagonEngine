@@ -849,6 +849,56 @@ mod tests {
         assert_eq!(f.item_properties(item), [(12, 1)]);
     }
 
+    /// `CCItem::RemoveProperty` 0x007562E0: an id the property list (+0x680) lacks fails Contains (the JZ at 0x0075631F)
+    /// and none of the four lists is touched.
+    #[test]
+    fn remove_property_0x007562e0_of_an_id_the_item_lacks_touches_no_list() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 1), (12, 2)]);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().property_vfx.effects = vec![200, 201];
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(!f.remove_item_property(item, 14));
+        let i = f.item(item).unwrap();
+        assert_eq!(i.props.properties, [13, 12]);
+        assert_eq!(i.props.powers, [1, 2]);
+        assert_eq!(i.props.property_effects, [100, 101]);
+        assert_eq!(i.property_vfx.effects, [200, 201]);
+    }
+
+    /// `CCItem::RemoveProperty` 0x007562E0: IndexOf (0x0075633A) gives the first entry with the id; the later ones move up
+    /// and a second entry of the id stays with its own power and effect id.
+    #[test]
+    fn remove_property_0x007562e0_removes_only_the_first_entry_with_the_id() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (13, 3)]);
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.remove_item_property(item, 13));
+        assert_eq!(f.item_properties(item), [(12, 2), (13, 3)]);
+        assert_eq!(f.item(item).unwrap().props.property_effects, [101, 102]);
+    }
+
+    /// `CCItem::RemoveProperty` 0x007562E0: the one index comes out of the ids (+0x680, 0x00756354), the powers (+0x69C,
+    /// 0x00756373) and both effect-id lists (+0x6B8 at 0x00756388, +0x6C8 at 0x00756394), so they stay aligned.
+    #[test]
+    fn remove_property_0x007562e0_removes_the_index_from_all_four_lists() {
+        let mut w = World::default();
+        let (_, item) = unworn(&mut w, &[(13, 1), (12, 2), (14, 3)]);
+        w.get_mut(item).unwrap().item.as_mut().unwrap().property_vfx.effects = vec![200, 201, 202];
+        let data = Tables;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.remove_item_property(item, 12));
+        let i = f.item(item).unwrap();
+        assert_eq!(i.props.properties, [13, 14]);
+        assert_eq!(i.props.powers, [1, 3]);
+        assert_eq!(i.props.property_effects, [100, 102]);
+        assert_eq!(i.property_vfx.effects, [200, 202]);
+    }
+
     /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
     /// visual id (-1, -1); a property whose row makes neither keeps both at -1 after the apply.
     #[test]
