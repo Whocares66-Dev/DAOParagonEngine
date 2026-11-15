@@ -1684,6 +1684,66 @@ fn move_item_to_0x00762990_refuses_a_missing_destination_under_the_no_limit_flag
     assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
 }
 
+/// Two chests (placeables: a plain repository, nothing exempt from the limit), the first holding one sword, the second
+/// with room for `room` entries.
+fn two_chests(w: &mut World, room: i32) -> (u32, u32, u32) {
+    let from = w.add(ObjectType::Placeable, "from", "", w.module(), Vec3::ZERO);
+    let to = w.add(ObjectType::Placeable, "to", "", w.module(), Vec3::ZERO);
+    let sword = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    w.get_mut(sword).unwrap().item = Some(ItemData::of(&ItemTemplate {
+        base_item: 2,
+        stack: 1,
+        ..ItemTemplate::default()
+    }));
+    {
+        let mut f = Functions::new(w);
+        assert!(f.move_into(sword, from));
+    }
+    w.get_mut(to).unwrap().state.insert(crate::world::MAX_SLOTS, room);
+    (from, to, sword)
+}
+
+/// `CanAddChecked` (0x007611A0) answers true while the global inventory flags hold 0x100 (0x007611A0..0x007611AE), before
+/// the destination's own `CanAdd` is asked: a sword goes into a chest with no room under that flag alone.
+#[test]
+fn can_add_checked_0x007611a0_lets_any_add_through_under_the_flag_0x100() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    let mut f = Functions::new(&mut w);
+    assert_eq!(f.world.inventory_flags & NO_CAN_ADD, 0);
+    assert!(f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(sword, to)));
+    assert_eq!(f.world.get(to).unwrap().inventory, [sword]);
+    assert!(!f.world.get(from).unwrap().inventory.contains(&sword));
+}
+
+/// With 0x100 clear, no item is refused (`TEST EAX,EAX / JZ` at 0x007611B5 to `XOR EAX,EAX`): nothing goes in, even into a
+/// chest with room.
+#[test]
+fn can_add_checked_0x007611a0_refuses_no_item() {
+    let mut w = World::default();
+    let (_, to, _) = two_chests(&mut w, 5);
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(OBJECT_INVALID, to));
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+}
+
+/// With 0x100 clear and an item, the answer is the destination's own `CanAdd` (the slot +0x30 call at 0x007611C5): a
+/// chest with no room refuses the sword, which stays in the chest it was in; one with room takes it.
+#[test]
+fn can_add_checked_0x007611a0_answers_the_destinations_own_can_add() {
+    let mut w = World::default();
+    let (from, to, sword) = two_chests(&mut w, 0);
+    let mut f = Functions::new(&mut w);
+    assert!(!f.move_into(sword, to));
+    assert!(f.world.get(to).unwrap().inventory.is_empty());
+    assert_eq!(f.world.get(from).unwrap().inventory, [sword]);
+    assert_eq!(f.item(sword).unwrap().owner, from);
+    f.world.get_mut(to).unwrap().state.insert(crate::world::MAX_SLOTS, 1);
+    assert!(f.move_into(sword, to));
+    assert_eq!(f.world.get(to).unwrap().inventory, [sword]);
+    assert!(f.world.get(from).unwrap().inventory.is_empty());
+}
+
 /// MakeAmmunition (0x006A0750) makes nothing under the global flag 0x200 (0x006A0795), the flag a weapon-set switch holds:
 /// the launcher's slot 2 stays empty.
 #[test]
