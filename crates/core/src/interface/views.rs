@@ -1111,37 +1111,14 @@ pub fn command_strings(
 /// (`GdaStore::FindTable(5)`).
 pub const RACES_TABLE: i32 = 5;
 
-/// The hash of the name of the races' `Name` column, the immediate `CCCreatureStats::SetRacialType` hands the table's int
-/// getter (`PUSH 0xb22d0123` at 0x00719F0A).
-pub const RACE_NAME_HASH: u32 = 0xB22D_0123;
-
 /// What `CCCreatureStats::SetRacialType` (0x00719EB0, CALL from `CCCreature::SetRacialType` at 0x006A7D74) gives the stats'
-/// `RaceName` once it has stored the race (the variable at +0xB0, its slot +0x54 at 0x00719EEB). With the races' table
-/// ([`RACES_TABLE`], `GdaStore::FindTable(5)` at 0x00719EF7) in the install, the table's int getter by row ID and column
-/// hash (its slot +0x28, `CALL EDX` at 0x00719F12) is asked for the race's row's `Name` ([`RACE_NAME_HASH`]): the id it
-/// writes becomes the LocString's string id (+4, 0x00719F29), shown as that string's text (empty where the talk table has
-/// none); where it answers false (no such row or cell, `JZ` at 0x00719F16) the LocString is given the text
-/// [`FAILED_RACE_NAME`] (`LocString::AssignText` 0x004D1C30). `None` where the install has no such table (`JZ` at
-/// 0x00719EFE): `RaceName` is not touched and stays as it was.
-/// `has_table`: whether the install has the races' table; `name`: that int getter, by table, row ID and column hash;
-/// `string`: the talk table's text of an id.
-///
-/// Left: the exe keeps the id in the LocString for the interface to resolve (and has it refresh, slot +0x24 at
-/// 0x00719F75), where the view holds the text itself. The SEH frame, the security cookie and the temporary wstring
-/// (0x004C2480, 0x004C0DB0) are the compiler's.
-pub fn race_name(
-    race: i32,
-    has_table: bool,
-    name: impl Fn(i32, i32, u32) -> Option<u32>,
-    string: impl Fn(u32) -> Option<String>,
-) -> Option<String> {
-    if !has_table {
-        return None;
-    }
-    Some(match name(RACES_TABLE, race, RACE_NAME_HASH) {
-        Some(strref) => string(strref).unwrap_or_default(),
+/// `RaceName`: the race's row's `Name` (column hash 0xB22D0123) as the string id of the LocString, shown as its text; where
+/// the row or cell is missing, the LocString is given the text "Failed race name lookup!".
+pub fn race_name(name: Option<f64>, string: impl Fn(u32) -> Option<String>) -> String {
+    match name {
+        Some(strref) => string(strref as u32).unwrap_or_default(),
         None => FAILED_RACE_NAME.to_owned(),
-    })
+    }
 }
 
 /// The text `SetRacialType` (0x00719EB0) gives `RaceName` when the races table has no name for the race (the wstring it
@@ -2975,80 +2952,21 @@ mod tests {
         assert_eq!(fill_of(300.0, 200.0), 1.0);
     }
 
-    use super::{COMMANDS_TABLE, FAILED_RACE_NAME, RACE_NAME_HASH, RACES_TABLE, command_strings, race_name};
+    use super::{COMMANDS_TABLE, FAILED_RACE_NAME, command_strings, race_name};
     use std::collections::HashMap;
 
-    /// A races' table whose row ID 2 names string 500 and row ID 3 names string 501, as its int getter by row ID and
-    /// column hash answers.
-    fn race_names(table: i32, row: i32, column: u32) -> Option<u32> {
-        match (table == RACES_TABLE && column == RACE_NAME_HASH, row) {
-            (true, 2) => Some(500),
-            (true, 3) => Some(501),
-            _ => None,
-        }
-    }
-
-    /// A talk table that has string 500, "Dwarf", and not 501.
-    fn race_talk(id: u32) -> Option<String> {
-        (id == 500).then(|| "Dwarf".to_owned())
-    }
-
-    /// `CCCreatureStats::SetRacialType` (0x00719EB0) asks the races' table (5, 0x00719EF5) once, for the row whose ID is
-    /// the race (`PUSH EDI` at 0x00719F0F) in the `Name` column (0xB22D0123, 0x00719F0A).
+    /// `CCCreatureStats::SetRacialType` (0x00719EB0): the race's `Name` string id gives `RaceName` its text (empty where the
+    /// talk table has none); a race with no row or cell gives the text "Failed race name lookup!".
     #[test]
-    fn set_racial_type_0x00719eb0_asks_the_races_name_column_for_the_race() {
-        assert_eq!((RACES_TABLE, RACE_NAME_HASH), (5, 0xB22D_0123));
-        let asked = std::cell::RefCell::new(Vec::new());
-        race_name(
-            7,
-            true,
-            |table, row, column| {
-                asked.borrow_mut().push((table, row, column));
-                None
-            },
-            race_talk,
-        );
-        assert_eq!(*asked.borrow(), [(5, 7, 0xB22D_0123)]);
-    }
-
-    /// The id the getter writes becomes `RaceName`'s string (0x00719F29), shown as its text: empty where the talk table
-    /// has no such string. Each race reads its own row.
-    #[test]
-    fn set_racial_type_0x00719eb0_names_the_race_by_its_rows_string() {
-        assert_eq!(race_name(2, true, race_names, race_talk).as_deref(), Some("Dwarf"));
-        assert_eq!(race_name(3, true, race_names, race_talk).as_deref(), Some(""));
-    }
-
-    /// No such row or cell (the getter answers false, `JZ` at 0x00719F16): `RaceName` is given "Failed race name lookup!".
-    #[test]
-    fn set_racial_type_0x00719eb0_says_the_lookup_failed_without_a_row() {
-        assert_eq!(FAILED_RACE_NAME, "Failed race name lookup!");
-        assert_eq!(
-            race_name(9, true, race_names, race_talk).as_deref(),
-            Some(FAILED_RACE_NAME)
-        );
-        assert_eq!(
-            race_name(-1, true, race_names, race_talk).as_deref(),
-            Some(FAILED_RACE_NAME)
-        );
-    }
-
-    /// No races' table in the install (`JZ` at 0x00719EFE): nothing is asked and `RaceName` is left as it was, not given
-    /// the failure text.
-    #[test]
-    fn set_racial_type_0x00719eb0_leaves_the_name_without_the_table() {
-        let asked = std::cell::Cell::new(false);
-        let got = race_name(
-            2,
-            false,
-            |t, r, c| {
-                asked.set(true);
-                race_names(t, r, c)
-            },
-            race_talk,
-        );
-        assert_eq!(got, None);
-        assert!(!asked.get());
+    fn set_racial_type_0x00719eb0_names_the_race_or_says_the_lookup_failed() {
+        /// Fixture: a string id the races table names.
+        const STRREF: f64 = 238_343.0;
+        /// Fixture: its text.
+        const DWARF: &str = "Dwarf";
+        let talk = |id: u32| (f64::from(id) == STRREF).then(|| DWARF.to_owned());
+        assert_eq!(race_name(Some(STRREF), talk), DWARF);
+        assert_eq!(race_name(Some(0.0), talk), "");
+        assert_eq!(race_name(None, talk), FAILED_RACE_NAME);
     }
 
     type Cell = (Option<f64>, Option<&'static str>);
