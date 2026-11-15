@@ -3412,4 +3412,94 @@ mod codex_flag_tests {
         assert_eq!(c.pending.len(), 1);
         assert_eq!(c.pending[0].alert, Some(crate::world::codex::CodexAlert::Banner));
     }
+
+    /// `Plots::SetStoredFlag` (0x0075BC40), reached as `PlotManager::SetPlotFlag` (0x0075F7E0) reaches it: flag n is bit n % 32 of
+    /// word n / 32 (`AND ECX,0x1f / SHL EDX,CL` and `SHR EAX,0x5`), OR'd in for TRUE (0x0075BC5E), AND'd out for FALSE (0x0075BC64).
+    mod set_stored_flag {
+        use super::*;
+
+        /// One plot, "words", of no script, defining every stored flag, its file's words those given.
+        struct Words([u32; 4]);
+
+        impl Data for Words {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                (plot == "words").then(|| {
+                    Arc::new(PlotData {
+                        guid: "words".into(),
+                        resref: "words".into(),
+                        name: u32::MAX,
+                        stored: self.0,
+                        flags: (0..FIRST_DEFINED)
+                            .map(|id| PlotFlagData {
+                                id,
+                                name: format!("F{id}"),
+                                journal: u32::MAX,
+                                ..PlotFlagData::default()
+                            })
+                            .collect(),
+                        ..PlotData::default()
+                    })
+                })
+            }
+        }
+
+        /// The plot's four words after setting each (flag, value) in turn, starting from `file`.
+        fn after(file: [u32; 4], sets: &[(i32, bool)]) -> [u32; 4] {
+            let data = Words(file);
+            let mut world = World::default();
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&data);
+            for &(flag, value) in sets {
+                f.set_plot_flag("words", flag, value, OBJECT_INVALID, false);
+            }
+            world.plot_words("words", [0xDEAD; 4])
+        }
+
+        #[test]
+        fn true_sets_bit_flag_mod_32_of_word_flag_div_32() {
+            assert_eq!(after([0; 4], &[(37, true)]), [0, 1 << 5, 0, 0]);
+            assert_eq!(after([0; 4], &[(0, true)]), [1, 0, 0, 0]);
+            assert_eq!(after([0; 4], &[(FIRST_DEFINED - 1, true)]), [0, 0, 0, 1 << 31]);
+        }
+
+        #[test]
+        fn false_clears_bit_flag_mod_32_of_word_flag_div_32() {
+            assert_eq!(
+                after([u32::MAX; 4], &[(FIRST_DEFINED - 1, false)]),
+                [u32::MAX, u32::MAX, u32::MAX, !(1 << 31)]
+            );
+            assert_eq!(after([u32::MAX; 4], &[(64, false)]), [u32::MAX, u32::MAX, !1, u32::MAX]);
+        }
+
+        #[test]
+        fn only_the_flags_own_bit_changes() {
+            let file = [0x1234_5678, 0x9ABC_DEF0, 0x0F0F_0F0F, 0xF0F0_F0F0];
+            // Flag 40 is bit 8 of word 1, clear in 0x9ABCDEF0; flag 66 is bit 2 of word 2, set in 0x0F0F0F0F.
+            assert_eq!(
+                after(file, &[(40, true)]),
+                [0x1234_5678, 0x9ABC_DFF0, 0x0F0F_0F0F, 0xF0F0_F0F0]
+            );
+            assert_eq!(
+                after(file, &[(66, false)]),
+                [0x1234_5678, 0x9ABC_DEF0, 0x0F0F_0F0B, 0xF0F0_F0F0]
+            );
+        }
+
+        #[test]
+        fn setting_a_bit_to_what_it_is_changes_nothing() {
+            let file = [0x1234_5678, 0x9ABC_DEF0, 0x0F0F_0F0F, 0xF0F0_F0F0];
+            // Flag 3 is set in 0x12345678; flag 96 is clear in 0xF0F0F0F0.
+            assert_eq!(after(file, &[(3, true), (3, true)]), file);
+            assert_eq!(after(file, &[(96, false), (96, false)]), file);
+        }
+    }
 }
