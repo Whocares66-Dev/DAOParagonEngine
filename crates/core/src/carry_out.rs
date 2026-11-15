@@ -2254,6 +2254,59 @@ mod tests {
         assert_eq!(ends(&mut w, c), [(WAIT, SUCCESSFUL)]);
     }
 
+    /// A live creature with a PlayAnimation of the tree "t" and `kind` queued.
+    fn tree_playing(kind: i32) -> (World, u32) {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(c, tree_play("t", kind));
+        events(&mut w);
+        (w, c)
+    }
+
+    /// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110): for a creature, with flag 0 clear (`PlayAnimationStart`
+    /// 0x00744870 sets none), the tree named by string 0 is applied with int 1 as its kind (`ApplyAnimationTree` 0x006B5B30 at
+    /// 0x007A21BE), its flag 1 false: the order is the name and the kind and nothing else.
+    #[test]
+    fn remove_temporary_trees_0x007a2110_applies_the_named_tree_with_the_data_s_kind() {
+        use crate::animation::trees::{APPLY, APPLY_FIRST};
+        use crate::world::properties::TreeOrder;
+        for kind in [APPLY, APPLY_FIRST] {
+            let (mut w, c) = tree_playing(kind);
+            step(&mut w, &mut Bare::default(), c, 0.0);
+            assert_eq!(
+                w.get(c).unwrap().creature.tree_orders,
+                [TreeOrder::Apply { kind, name: "t".into() }],
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110) answers 1 (`MOV EAX,1` at 0x007A21DD), so the runner (0x0073CB60)
+    /// goes on to the play (sub-action 37) in the same run: in the step that starts the command the tree is on and the clip
+    /// begins.
+    #[test]
+    fn remove_temporary_trees_0x007a2110_is_done_and_the_clip_begins_in_the_same_step() {
+        let (mut w, c) = tree_playing(crate::animation::trees::APPLY_FIRST);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(w.get(c).unwrap().creature.tree_orders.len(), 1);
+        assert!(host.carrying.animation.is_some(), "the clip begins");
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(PLAY_ANIMATION));
+        assert!(!w.finished(c), "the command goes on with its clip");
+    }
+
+    /// `CSSubActionHandler::RemoveTemporaryTrees` (0x007A2110) linked at the back (kind 2, `PUSH 0` at 0x00744A17) runs only
+    /// once the play before it answers 1: nothing comes off as the command starts.
+    #[test]
+    fn remove_temporary_trees_0x007a2110_at_the_back_waits_for_the_clip() {
+        let (mut w, c) = tree_playing(crate::animation::trees::REMOVE);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(host.carrying.animation.is_some(), "the clip plays first");
+        assert!(w.get(c).unwrap().creature.tree_orders.is_empty());
+    }
+
     /// `CSSubActionHandler::Wait` (0x007A20C0): a wait of no milliseconds (`RemainingMs` 0x007A1AE0 answering 0 for a Length
     /// not above 0) is done on its first run, which `StepCommands` (0x0073D320) makes in the step that starts it.
     #[test]
