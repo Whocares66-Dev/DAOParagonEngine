@@ -3436,6 +3436,85 @@ mod root_tests {
             assert_eq!(root(&plots, "sub"), (2, "quest".to_owned()));
         }
     }
+
+    /// `PlotManager::GetRootPlotResRef` (0x0075F160): the resref (field 3) of the topmost plot up the parent chain that is not a
+    /// plot group, "" where there is none. Plots here are found by GUID, as the journal's destinations name them, so the answer
+    /// being the resref and not the GUID shows.
+    mod get_root_plot_res_ref_0x0075f160 {
+        use super::*;
+
+        /// A plot of GUID `guid_<resref>` whose parent is named by GUID too.
+        fn g(resref: &str, parent: &str, entry_type: i32) -> PlotData {
+            PlotData {
+                guid: format!("guid_{resref}"),
+                ..p(
+                    resref,
+                    &if parent.is_empty() {
+                        String::new()
+                    } else {
+                        format!("guid_{parent}")
+                    },
+                    entry_type,
+                    0,
+                )
+            }
+        }
+
+        /// The root resref of `key` among `plots`, each found by its GUID exactly as `FindPlot` finds it.
+        fn resref(plots: &[PlotData], key: &str) -> String {
+            let find = |n: &str| plots.iter().find(|p| p.guid == n).cloned().map(Arc::new);
+            root_plot_of(&find, key).1
+        }
+
+        #[test]
+        fn a_plot_not_found_gives_the_empty_resref() {
+            assert_eq!(resref(&[g("quest", "", 1)], "guid_nowhere"), "");
+        }
+
+        /// A plot `FindPlot` hands back with resource index -1 (0x0075F207) is one with no data here: the walk stops below it.
+        #[test]
+        fn a_plot_without_its_resource_stops_the_walk() {
+            let plots = [g("sub", "unloaded", 1)];
+            assert_eq!(resref(&plots, "guid_sub"), "sub");
+            assert_eq!(resref(&plots, "guid_unloaded"), "");
+        }
+
+        #[test]
+        fn a_plot_with_no_parent_gives_its_own_resref_not_its_guid() {
+            assert_eq!(resref(&[g("quest", "", 1)], "guid_quest"), "quest");
+        }
+
+        #[test]
+        fn a_lone_plot_group_gives_no_resref() {
+            assert_eq!(resref(&[g("group", "", PLOT_GROUP_TYPE)], "guid_group"), "");
+        }
+
+        #[test]
+        fn the_topmost_plot_that_is_not_a_group_gives_the_resref() {
+            let plots = [g("leaf", "mid", 1), g("mid", "top", 1), g("top", "", 3)];
+            assert_eq!(resref(&plots, "guid_leaf"), "top");
+            assert_eq!(resref(&plots, "guid_mid"), "top");
+        }
+
+        /// The group's entry type skips only the assign (0x0075F2A2); its parent is still walked (0x0075F2EC).
+        #[test]
+        fn a_group_above_a_plot_leaves_its_resref_and_a_plot_above_the_group_takes_it() {
+            let plots = [g("quest", "group", 1), g("group", "", PLOT_GROUP_TYPE)];
+            assert_eq!(resref(&plots, "guid_quest"), "quest");
+            let plots = [
+                g("quest", "group", 1),
+                g("group", "act", PLOT_GROUP_TYPE),
+                g("act", "", 1),
+            ];
+            assert_eq!(resref(&plots, "guid_quest"), "act");
+        }
+
+        #[test]
+        fn a_parent_not_found_ends_the_walk_with_the_answer_as_it_stands() {
+            let plots = [g("quest", "gone", 1), g("sub", "quest", 1)];
+            assert_eq!(resref(&plots, "guid_sub"), "quest");
+        }
+    }
 }
 
 #[cfg(test)]
