@@ -652,6 +652,243 @@ mod tests {
         assert_eq!(world.get(c).unwrap().creature.modal, [BEAR, OTHER, PLAIN]);
     }
 
+    /// abi_base's integer columns as `(column, row, value)`, every row's BlendTree `t<row>`; a row or column not listed is
+    /// a miss.
+    struct Columns(&'static [(&'static str, i32, i32)]);
+
+    impl crate::world::game::Data for Columns {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == TABLE_ABILITIES)
+                .then(|| {
+                    self.0
+                        .iter()
+                        .find(|&&(c, r, _)| c == column && r == row)
+                        .map(|&(_, _, v)| v)
+                })
+                .flatten()
+        }
+        fn model_takes_appearance(&self, _: i32, _: i32) -> Option<bool> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == TABLE_ABILITIES && column == BLEND_TREE).then(|| format!("t{row}"))
+        }
+    }
+
+    /// A creature switched on in `modes`, whose script answers nothing (the modes stay on), with a command at its head so
+    /// that each switch-off (0x006B9970) takes its mode's tree `t<mode>` off at once.
+    fn idle_scene(modes: &[i32]) -> (World, Table, u32) {
+        let (mut world, mut scripts, c) = scene(modes);
+        script_of(&mut scripts, Vec::new());
+        world.add_command(c, waiting());
+        (world, scripts, c)
+    }
+
+    /// `0x0071DEE0(auto_cancel, ability, shapechange)` on `c`: the modes it switched off, in order, read from their trees.
+    fn asked_off(
+        world: &mut World,
+        scripts: &mut Table,
+        data: &Columns,
+        c: u32,
+        auto_cancel: bool,
+        ability: i32,
+        shapechange: bool,
+    ) -> Vec<i32> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        f.data = Some(data);
+        f.check_modal_abilities(c, auto_cancel, ability, shapechange);
+        std::mem::take(&mut world.get_mut(c).unwrap().creature.blend_tree_changes)
+            .into_iter()
+            .map(|t| t.tree[1..].parse().unwrap())
+            .collect()
+    }
+
+    fn shapechange(ability: i32) -> EffectData {
+        EffectData {
+            kind: TYPE_SHAPECHANGE,
+            ability,
+            duration_type: 3,
+            ..EffectData::default()
+        }
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_auto_cancel_switches_off_the_modes_with_bit_0() {
+        // 0x0071E026..0x0071E049: AutoCancel (0x56625C69) & 1, read only with auto_cancel set.
+        static ROWS: Columns = Columns(&[("AutoCancel", 1, 1), ("AutoCancel", 2, 2), ("AutoCancel", 3, 3)]);
+        let (mut world, mut scripts, c) = idle_scene(&[1, 2, 3]);
+        assert_eq!(asked_off(&mut world, &mut scripts, &ROWS, c, true, 0, false), [1, 3]);
+        assert!(asked_off(&mut world, &mut scripts, &ROWS, c, false, 0, false).is_empty());
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_switches_off_the_modes_of_the_abilitys_condition_group() {
+        // 0x0071DF15 and 0x0071E054..0x0071E07B: the ability's Condition_Group (0xE443ACF6), when not 0, against each mode's.
+        static ROWS: Columns = Columns(&[
+            ("Condition_Group", 10, 7),
+            ("Condition_Group", 11, 8),
+            ("Condition_Group", 12, 7),
+            ("Condition_Group", 13, 0),
+            ("Condition_Group", 14, 7),
+        ]);
+        let (mut world, mut scripts, c) = idle_scene(&[10, 11, 12, 13]);
+        // The asked ability goes too where it is on.
+        assert_eq!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 10, false),
+            [10, 12]
+        );
+        assert_eq!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 14, false),
+            [10, 12]
+        );
+        // No ability, an ability of group 0, an ability with no row: no group, nothing off.
+        for ability in [0, 13, 99] {
+            assert!(
+                asked_off(&mut world, &mut scripts, &ROWS, c, false, ability, false).is_empty(),
+                "{ability}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_a_held_shapechange_switches_off_every_mode_but_its_own() {
+        // 0x0071E086..0x0071E097: shapechange set, a shape found and the mode not its ability.
+        static ROWS: Columns = Columns(&[]);
+        let (mut world, mut scripts, c) = idle_scene(&[21, 20, 22]);
+        assert!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 0, true).is_empty(),
+            "no shape held"
+        );
+        world.get_mut(c).unwrap().effects.push(shapechange(20));
+        assert_eq!(asked_off(&mut world, &mut scripts, &ROWS, c, false, 0, true), [21, 22]);
+        assert!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 0, false).is_empty(),
+            "shapechange clear"
+        );
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_spares_the_first_shapechange_get_ability_effects_keeps() {
+        // GetAbilityEffects (0x00A64FA0, CollectEffects 0x00A64D80) passes over an ability of 0, a duration type of 1, 5 or 6
+        // and an invalid effect; the first type 1004 left is the shape (the break at 0x0071DFA9).
+        static ROWS: Columns = Columns(&[]);
+        let (mut world, mut scripts, c) = idle_scene(&[30, 31, 32, 33, 34, 35]);
+        let o = world.get_mut(c).unwrap();
+        o.effects.push(shapechange(0));
+        for (ability, duration) in [
+            (30, DURATION_INSTANT),
+            (31, crate::effects::DURATION_INNATE),
+            (32, crate::effects::DURATION_DEATH),
+        ] {
+            o.effects.push(EffectData {
+                duration_type: duration,
+                ..shapechange(ability)
+            });
+        }
+        o.effects.push(EffectData {
+            invalid: true,
+            ..shapechange(33)
+        });
+        o.effects.push(shapechange(34));
+        o.effects.push(shapechange(35));
+        assert_eq!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 0, true),
+            [30, 31, 32, 33, 35]
+        );
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_switches_off_through_the_creatures_script() {
+        // The call is SwitchModalAbilityOff (0x0071E0A1): the creature's script deactivates the mode, or it stays on.
+        let (mut world, mut scripts, c) = scene(&[PLAIN]);
+        script_of(&mut scripts, Vec::new());
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        f.check_modal_abilities(c, true, 0, false);
+        assert_eq!(modes(&world, c), [PLAIN]);
+        let (mut world, mut scripts, c) = scene(&[PLAIN]);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        f.check_modal_abilities(c, true, 0, false);
+        assert!(modes(&world, c).is_empty());
+        assert_eq!(world.get(c).unwrap().locals.ints.get("i1"), Some(&PLAIN));
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_walks_by_index_so_a_removal_passes_over_the_next() {
+        // The size read again each step (0x0071E0AB): 1 goes, 2 moves to index 0 and the walk is at 1.
+        static ROWS: Columns = Columns(&[("AutoCancel", 1, 1), ("AutoCancel", 2, 1), ("AutoCancel", 3, 0)]);
+        let (mut world, mut scripts, c) = scene(&[1, 2, 3]);
+        let run = |world: &mut World, scripts: &mut Table| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            f.data = Some(&ROWS);
+            f.check_modal_abilities(c, true, 0, false);
+        };
+        run(&mut world, &mut scripts);
+        assert_eq!(world.get(c).unwrap().creature.modal, [2, 3]);
+        run(&mut world, &mut scripts);
+        assert_eq!(world.get(c).unwrap().creature.modal, [3]);
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_switches_a_mode_off_once_whichever_tests_hold() {
+        // The first test that holds jumps to the call (0x0071E052, 0x0071E084): one switch-off for a mode all three would take.
+        static ROWS: Columns = Columns(&[
+            ("AutoCancel", 40, 1),
+            ("Condition_Group", 40, 7),
+            ("Condition_Group", 41, 7),
+        ]);
+        let (mut world, mut scripts, c) = idle_scene(&[40]);
+        world.get_mut(c).unwrap().effects.push(shapechange(42));
+        assert_eq!(asked_off(&mut world, &mut scripts, &ROWS, c, true, 41, true), [40]);
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_keeps_the_last_column_value_for_a_row_the_table_lacks() {
+        // AutoCancel and the mode's Condition_Group start at 0 (0x0071DFEC, 0x0071DFF0) and a miss writes nothing: a row
+        // missing takes the previous mode's value.
+        static ROWS: Columns = Columns(&[
+            ("AutoCancel", 51, 1),
+            ("AutoCancel", 53, 0),
+            ("Condition_Group", 60, 7),
+            ("Condition_Group", 61, 7),
+            ("Condition_Group", 63, 8),
+        ]);
+        let (mut world, mut scripts, c) = idle_scene(&[50, 51, 52, 53, 54]);
+        assert_eq!(asked_off(&mut world, &mut scripts, &ROWS, c, true, 0, false), [51, 52]);
+        let (mut world, mut scripts, c) = idle_scene(&[62, 61, 64, 63, 65]);
+        assert_eq!(
+            asked_off(&mut world, &mut scripts, &ROWS, c, false, 60, false),
+            [61, 64]
+        );
+    }
+
+    #[test]
+    fn check_modal_abilities_0x0071dee0_checks_nothing_but_a_creature() {
+        // The stats are a creature's: an object of another kind with modes listed is not walked.
+        static ROWS: Columns = Columns(&[("AutoCancel", 1, 1)]);
+        let (mut world, mut scripts, _) = scene(&[]);
+        let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
+        let o = world.get_mut(p).unwrap();
+        o.script = "form_core".into();
+        o.creature.modal.push(1);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&ROWS);
+        f.check_modal_abilities(p, true, 0, false);
+        let o = world.get(p).unwrap();
+        assert_eq!(o.creature.modal, [1]);
+        assert!(o.locals.ints.is_empty());
+        assert!(o.commands.is_empty() && o.creature.blend_tree_changes.is_empty());
+    }
+
     #[test]
     fn a_players_ability_order_switches_off_its_group_before_the_order_call_returns() {
         // QueueCommand 0x0073CD10 runs the check inside the queueing (0x0073CEF3): no dispatch between.
