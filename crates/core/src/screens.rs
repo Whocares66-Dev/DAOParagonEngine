@@ -749,6 +749,162 @@ mod tests {
         assert!(!chosen.contains(&leliana) && chosen.contains(&alistair));
     }
 
+    fn tags(t: &[&str]) -> Vec<String> {
+        t.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    /// 0x00766E64 and 0x00766EB0: an entry left available has its follower set AVAILABLE and DROPPED queued with it as object 0.
+    #[test]
+    fn apply_party_changes_0x00766c10_drops_an_entry_left_available() {
+        let (mut w, hero, [alistair, morrigan, _, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        let offered = picker_offered(&w, &tags(&["morrigan"]));
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(follower_state(&w, morrigan), AVAILABLE);
+        assert_eq!(
+            events(&mut w),
+            [
+                (PARTYMEMBER_DROPPED, vec![morrigan]),
+                (PARTYMEMBER_ADDED, vec![hero]),
+                (PARTYPICKER_CLOSED, vec![]),
+            ]
+        );
+        assert_eq!(chosen, [hero, alistair]);
+    }
+
+    /// 0x00766F2B: each chosen entry, the hero too, has ADDED with it as object 0, and its follower state is not changed.
+    #[test]
+    fn apply_party_changes_0x00766c10_adds_each_chosen_entry_without_setting_its_state() {
+        let (mut w, hero, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        let offered = picker_offered(&w, &tags(&["morrigan", "leliana"]));
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert_eq!(
+            events(&mut w),
+            [
+                (PARTYMEMBER_ADDED, vec![hero]),
+                (PARTYMEMBER_ADDED, vec![morrigan]),
+                (PARTYMEMBER_ADDED, vec![leliana]),
+                (PARTYPICKER_CLOSED, vec![]),
+            ]
+        );
+    }
+
+    /// The slot array at 0x00766F35 and the loop at 0x00766FBD: the ADDED go in slot order whatever the entries' order, and a
+    /// free slot queues nothing.
+    #[test]
+    fn apply_party_changes_0x00766c10_adds_in_slot_order_skipping_a_free_slot() {
+        let order = tags(&["leliana", "sten", "morrigan"]);
+        let added = |w: &mut World| -> Vec<(i32, Vec<u32>)> {
+            events(w).into_iter().filter(|e| e.0 == PARTYMEMBER_ADDED).collect()
+        };
+        // Slots [hero, alistair, sten, leliana], though the entries list Leliana before Sten.
+        let (mut w, hero, [_, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, sten));
+        assert_eq!(chosen[2..], [sten, leliana]);
+        let offered = picker_offered(&w, &order);
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(
+            added(&mut w),
+            [
+                (PARTYMEMBER_ADDED, vec![hero]),
+                (PARTYMEMBER_ADDED, vec![sten]),
+                (PARTYMEMBER_ADDED, vec![leliana]),
+            ]
+        );
+
+        // Slot 2 free: [hero, alistair, free, leliana] adds the hero and Leliana alone.
+        let (mut w, hero, [_, morrigan, leliana, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        assert_eq!(chosen[2], PICKER_FREE);
+        let offered = picker_offered(&w, &order);
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(
+            added(&mut w),
+            [(PARTYMEMBER_ADDED, vec![hero]), (PARTYMEMBER_ADDED, vec![leliana])]
+        );
+    }
+
+    /// DROPPED are queued during the walk, in the entries' order, and the ADDED only after it: every DROPPED comes first.
+    #[test]
+    fn apply_party_changes_0x00766c10_drops_in_entry_order_before_any_add() {
+        let (mut w, hero, [_, morrigan, leliana, sten, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        let offered = picker_offered(&w, &tags(&["sten", "leliana", "morrigan"]));
+        assert_eq!(offered, [sten, leliana, morrigan]);
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(
+            events(&mut w),
+            [
+                (PARTYMEMBER_DROPPED, vec![sten]),
+                (PARTYMEMBER_DROPPED, vec![leliana]),
+                (PARTYMEMBER_DROPPED, vec![morrigan]),
+                (PARTYMEMBER_ADDED, vec![hero]),
+                (PARTYPICKER_CLOSED, vec![]),
+            ]
+        );
+    }
+
+    /// 0x00767014: PARTYPICKER_CLOSED last, with no object, also where nothing is dropped or added.
+    #[test]
+    fn apply_party_changes_0x00766c10_closes_last_even_with_nothing_to_change() {
+        let (mut w, _, _) = scene();
+        picker_submit(&mut w, &[], &[]);
+        assert_eq!(events(&mut w), [(PARTYPICKER_CLOSED, vec![])]);
+    }
+
+    /// The JNZ at 0x00766E20: an entry in another state (locked 7, 3, 5) raises nothing and keeps its follower state.
+    #[test]
+    fn apply_party_changes_0x00766c10_leaves_other_states_alone() {
+        let (mut w, hero, [alistair, morrigan, _, _, jowan]) = scene();
+        let suspended = follower(&mut w, "zevran", 5);
+        let (chosen, _) = picker_start(&w);
+        assert_eq!(chosen, [hero, alistair, morrigan]);
+        let offered = picker_offered(&w, &tags(&["alistair", "jowan", "zevran", "morrigan"]));
+        picker_submit(&mut w, &offered, &chosen);
+        assert_eq!(follower_state(&w, alistair), LOCKED_ACTIVE);
+        assert_eq!(follower_state(&w, jowan), 3);
+        assert_eq!(follower_state(&w, suspended), 5);
+        assert_eq!(
+            events(&mut w),
+            [
+                (PARTYMEMBER_ADDED, vec![hero]),
+                (PARTYMEMBER_ADDED, vec![morrigan]),
+                (PARTYPICKER_CLOSED, vec![]),
+            ]
+        );
+    }
+
+    /// `AddEventDeltaTime(0, 0, module, module, 10, event)` (0x00766EC7, 0x00766FDA, 0x00767033): every event the module's,
+    /// creator and target, queued due now and not run inside the call.
+    #[test]
+    fn apply_party_changes_0x00766c10_queues_the_modules_events_due_now() {
+        let (mut w, _, [_, morrigan, _, _, _]) = scene();
+        let (mut chosen, _) = picker_start(&w);
+        assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, morrigan));
+        let offered = picker_offered(&w, &tags(&["morrigan"]));
+        picker_submit(&mut w, &offered, &chosen);
+        let module = w.module();
+        let now = w.now;
+        let queued = w.pending_events();
+        assert_eq!(queued.len(), 3);
+        for (_, q) in queued {
+            assert_eq!((q.event.creator, q.event.target), (module, module));
+            assert_eq!(q.at, now);
+        }
+    }
+
     #[test]
     fn accept_drops_then_adds_in_slot_order_then_closes() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
