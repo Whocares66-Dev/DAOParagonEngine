@@ -114,17 +114,6 @@ impl GameCamera {
     }
 }
 
-/// The camera's flat forward: from the pivot away from the camera, the horizontal direction it looks along (the rule is
-/// core's).
-pub(crate) fn flat_forward(yaw: f32) -> Vec2 {
-    paragon_core::camera::flat_forward(yaw).glam()
-}
-
-/// The camera's flat right, the horizontal direction to its right.
-pub(crate) fn flat_right(yaw: f32) -> Vec2 {
-    paragon_core::camera::flat_right(yaw).glam()
-}
-
 /// What the player's controlled creature did to the camera's target, sent by the follow (`mark_controlled`) and the double
 /// click: `SetTarget` with the reset flag (+0x25) and `SnapToTarget` (0x0076FCE0). `place` takes them in the order they
 /// were sent.

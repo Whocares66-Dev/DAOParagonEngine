@@ -9,7 +9,7 @@
 
 use super::orbit::hold_cursor;
 use super::tactical::ground_under;
-use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under, flat_forward, flat_right};
+use super::{CameraPose, CameraReset, CameraTarget, GameCamera, bone_under};
 use crate::coords::to_bevy;
 use crate::input::KeyMessage;
 use crate::scripting::install_data::InstallData;
@@ -20,7 +20,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use paragon_core::camera::{
-    FOV_CLOSE, FOV_TACTICAL, PAN_SPEED, View, Watched, ZoomInput, read_input_edge_pan, read_input_pan, read_input_rate,
+    FOV_CLOSE, FOV_TACTICAL, View, Watched, ZoomInput, read_input_edge_pan, read_input_pan, read_input_rate,
     read_input_tilt, read_input_zoom, tactical_step, wheel_notch,
 };
 use paragon_core::input::tables::NumberedInput;
@@ -155,7 +155,6 @@ pub(super) fn controls(
         game.grab = None;
         return;
     }
-    let (forward, right) = (flat_forward(game.yaw), flat_right(game.yaw));
     let arrows = read_input_pan(
         inputs.is_down(NumberedInput::ControlCameraLeft),
         inputs.is_down(NumberedInput::ControlCameraRight),
@@ -164,7 +163,9 @@ pub(super) fn controls(
     );
     let middle = mode_allows && mouse.pressed(MouseButton::Middle);
     let at = pointer.position();
-    game.pan_cursor = at.map(Into::into);
+    // The cursor's pixel as `PlayerPan` reads it (`AxisPair` of input 43, 0x00770546 and 0x0077076C).
+    let (x, y) = inputs.axis_pair(NumberedInput::CursorPosition);
+    game.pan_cursor = [x, y];
     let cursor = match (at, windows.single()) {
         (Some(at), Ok(window)) => Some((
             (at * window.scale_factor()).into(),
@@ -182,31 +183,31 @@ pub(super) fn controls(
         game.grab = None;
         return;
     }
-    if way != Vec2::ZERO || middle {
-        game.pan_wanted = Some(game.pan);
-    }
+    // An arrows' or an edge's pan leaves a grab as it is (`PlayerPan` 0x007704AC: neither +0xE0 nor +0xF0 is written).
     if way != Vec2::ZERO {
-        game.grab = None;
-        game.pan_wanted = Some((game.pan.glam() + (right * way.x + forward * way.y) * PAN_SPEED * dt).core());
+        game.player_pan_arrows(way.into(), dt);
         return;
     }
-    if !(middle && orbit.latched) {
+    // With no pan `TacticalStep` goes to `KeepInView` (0x00770BB0), which ends the grab (0x00770C10).
+    if !middle {
         game.grab = None;
         return;
     }
-    let (Some(at), Some((camera, eye)), Some(focus)) =
-        (at, cameras.iter().find(|(c, _)| c.is_active), game.focus.glam())
-    else {
+    let (Some((camera, eye)), Some(focus)) = (cameras.iter().find(|(c, _)| c.is_active), game.focus.glam()) else {
+        game.pan_wanted = Some(game.pan);
         return;
     };
-    // The mouse's movement as the inputs 17 and 18 read it (whole pixels, input/bindings.rs), over the window's pixels per
-    // cursor point.
-    let moved = motion.delta.as_ivec2();
-    let scale = windows.single().map_or(1.0, |w| w.scale_factor());
+    // The mouse's movement as the inputs 17 and 18 read it (the device's ints, input/bindings.rs), which ReadInput hands
+    // the pan only once the button's hold is latched (0x007EDF58..0x007EE098): before that the pan is (0, 0).
+    let moved = if orbit.latched {
+        motion.delta.as_ivec2()
+    } else {
+        IVec2::ZERO
+    };
     // Both points unprojected by the camera as it stands: the pan moved since the press moves both alike, so their
-    // difference is the grab's whole offset from where the press found the pan.
-    game.player_pan_drag(at.into(), [moved.x, moved.y], scale, |p| {
-        ground_under(camera, eye, Vec2::from(p), focus.z).map(|g| g.core())
+    // difference is the grab's whole offset from the pan it holds.
+    game.player_pan_drag([x, y], [moved.x, moved.y], |[x, y]| {
+        ground_under(camera, eye, pointer.logical(x, y), focus.z).map(|g| g.core())
     });
 }
 

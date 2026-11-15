@@ -16,6 +16,7 @@
 
 pub mod look_latch;
 
+use crate::input::bindings::NO_CURSOR_POINT;
 use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
 use crate::math::{Vec2, Vec3, legacy};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
@@ -93,6 +94,7 @@ const RELEASE_BAND: f32 = 30.0;
 const PARTY_MARGIN: f32 = 0.25 * 20.0 * FRAC_1_SQRT_2;
 /// ScreenEdgePanningPixels (DebugOptions' default, 0x006F9140).
 const EDGE_PIXELS: f32 = 1.0;
+/// `s_arrowPanSpeed` (0x00C0E020): the arrows' and the screen's edge's pan, m/s (`PlayerPan` 0x007704AC).
 pub const PAN_SPEED: f32 = 20.0;
 /// `0x00770230`'s margin past a member's radius toward the focus (0x00C0E024).
 const MEMBER_MARGIN: f32 = 0.5;
@@ -642,12 +644,16 @@ pub struct Camera {
     pub turn_ramp: f32,
     /// The window's cursor is hidden and held for the orbit (PlatformWin32's +0x5A).
     pub cursor_held: bool,
-    /// The middle button's grab of the tactical view: its anchor pixel (+0xE0, +0xE4) and the pan without the drag then
-    /// (+0x100).
-    pub grab: Option<([f32; 2], Vec2)>,
-    /// The cursor's pixel this frame (input 43, `CursorPosition`), which `PlayerPan` (0x007703F0) reads to start the grab
-    /// again where a pan is refused (0x0077075A..0x0077078F); none without a cursor.
-    pub pan_cursor: Option<[f32; 2]>,
+    /// The middle button's grab of the tactical view: its anchor, a pixel of the window as the cursor's input gives them
+    /// (the ints +0xE0, +0xE4), and the pan without the drag (+0x100); none is the controller's no-drag point.
+    pub grab: Option<([i32; 2], Vec2)>,
+    /// The cursor's pixel this frame (`Input::AxisPair` 0x00892670 of input 43, `CursorPosition`), which `PlayerPan`
+    /// (0x007703F0) reads to start the grab again where a pan is refused (0x0077075A..0x0077078F):
+    /// [`NO_CURSOR_POINT`] without a cursor.
+    pub pan_cursor: [i32; 2],
+    /// The frame's asked pan ([`Camera::pan_wanted`]) is the arrows' or the screen's edge's, not the middle button's drag:
+    /// the byte +8 of the pan `TacticalStep` (0x00771060) hands `PlayerPan` (0x007703F0, tested at 0x007704A2).
+    pub pan_arrows: bool,
     /// #34: the ease to the newly controlled creature: from where, how far through and how long.
     pub easing: Option<(Vec3, f32, f32)>,
     /// The ease's place as last stepped (the controller's +0x160): where a new ease begins while one runs
@@ -771,7 +777,8 @@ impl Default for Camera {
             turn_ramp: 0.0,
             cursor_held: false,
             grab: None,
-            pan_cursor: None,
+            pan_cursor: NO_CURSOR_POINT.into(),
+            pan_arrows: false,
             easing: None,
             eased_at: None,
             height_ramp: None,
@@ -825,28 +832,49 @@ impl Camera {
         }
     }
 
-    /// `PlayerPan` (0x007703F0), the middle button's drag (0x00770534..0x007706B0): the asked pan for this frame, the
-    /// cursor at `cursor` and the mouse moved `mouse` (the movement's whole pixels, inputs 17 and 18; `ReadInput`
-    /// 0x007EDC60 hands the pan their negation) over `scale` of them to a cursor pixel. `ground` is the point of the plane
-    /// through the last focus under a pixel (`IntersectSegment` 0x004D4300 of the camera's ray).
+    /// `CameraControllerExplore::PlayerPan` (0x007703F0), the arrows' and the screen's edge's pan (the pan's byte +8 set,
+    /// 0x007704AC..0x0077052C): the asked pan for this frame, `way` along the camera's flat right (x) and forward (y)
+    /// (+0x120, +0x110, which `TacticalStep` 0x00771060 makes of the rig's turn) at [`PAN_SPEED`] for `dt`. Each of
+    /// `way` is scaled by the speed's step first, so a diagonal is not normalised, and the right's share is summed
+    /// before the forward's, then the pan (`ADDPS` 0x00770524, 0x0077052C).
     ///
-    /// - With the mouse still the drag is left as it was (0x0077049C): the asked pan is the pan.
-    /// - A grab not yet anchored is anchored at the cursor less the pan's input, the cursor plus the movement
-    ///   (0x007705BD..0x007705D0), so its first frame already drags.
-    /// - The drag is the ground under the anchor less the ground under the cursor (0x0077069E), on the pan as it stood
-    ///   when the grab was anchored.
-    pub fn player_pan_drag(
-        &mut self,
-        cursor: [f32; 2],
-        mouse: [i32; 2],
-        scale: f32,
-        ground: impl Fn([f32; 2]) -> Option<Vec2>,
-    ) {
+    /// The move is the pan's own (+0x100): a grab's anchor (+0xE0) and drag (+0xF0) are not touched, so a middle button
+    /// held through the arrows drags on from where it was anchored ([`tactical_step`] gives the grab's pan the move).
+    ///
+    /// Left: the sum is of [`Camera::pan`], the drag folded in, where the exe adds the drag last (0x00770701), which can
+    /// round the last bit differently while a grab is on.
+    pub fn player_pan_arrows(&mut self, way: [f32; 2], dt: f32) {
+        let (forward, right) = (flat_forward(self.yaw), flat_right(self.yaw));
+        let step = PAN_SPEED * dt;
+        let (x, y) = (way[0] * step, step * way[1]);
+        self.pan_arrows = true;
+        self.pan_wanted = Some(right * x + forward * y + self.pan);
+    }
+
+    /// `CameraControllerExplore::PlayerPan` (0x007703F0), the middle button's drag (the pan's byte +8 clear,
+    /// 0x00770534..0x007706B0): the asked pan for this frame, the cursor at the window's pixel `cursor` (input 43) and the
+    /// mouse moved `mouse`, the movement's ints (inputs 17 and 18, whose negation `ReadInput` 0x007EDC60 hands the pan
+    /// once the button's hold is latched, and nothing before). `ground` is the point of the plane through the last focus
+    /// (+0x70, its normal up) under a pixel: `IntersectSegment` (0x004D4300) of the scene camera's ray there (its slot
+    /// +0x44).
+    ///
+    /// - With the mouse still (both 0, 0x00770497..0x0077049C) the drag and the anchor are left as they were: the asked pan
+    ///   is the pan.
+    /// - A grab not yet anchored (+0xE0 and +0xE4 the no-drag point) is anchored at the cursor less the pan's input, which
+    ///   is the cursor plus the movement (0x007705BD..0x007705D0), so its first frame already drags.
+    /// - The drag is the ground under the anchor less the ground under the cursor (0x0077069E..0x007706AD), on the pan the
+    ///   grab holds.
+    ///
+    /// Left: `IntersectSegment`'s points start at zero (0x00770620), so a ray that does not meet the plane counts as the
+    /// origin; here `ground` answers none and the pan is asked as it is. The tactical view looks down at
+    /// [`TACTICAL_PITCH`], which keeps a pixel's ray off the horizontal.
+    pub fn player_pan_drag(&mut self, cursor: [i32; 2], mouse: [i32; 2], ground: impl Fn([i32; 2]) -> Option<Vec2>) {
+        self.pan_arrows = false;
         self.pan_wanted = Some(self.pan);
         if mouse == [0, 0] {
             return;
         }
-        let start = [cursor[0] + mouse[0] as f32 / scale, cursor[1] + mouse[1] as f32 / scale];
+        let start = [cursor[0] + mouse[0], cursor[1] + mouse[1]];
         let (anchor, from) = *self.grab.get_or_insert((start, self.pan));
         if let (Some(a), Some(b)) = (ground(anchor), ground(cursor)) {
             self.pan_wanted = Some(from + (a - b));
@@ -1617,7 +1645,12 @@ impl View {
 ///   sight (`KeepInView` 0x00770BE6 folds it only in sight), which `Camera::pan` folds at once.
 /// - only while a member is on the screen (`PartyInView` 0x00770230): `PlayerPan` (0x007703F0) when the player pans, which
 ///   holds the view against the creature's move and keeps the result when the moved camera still shows a member, or drops
-///   the frame's pan and starts a grab again at the cursor; otherwise `KeepInView` (0x00770BB0, [`View::keeps_still`]).
+///   the frame's pan and starts a grab again at the cursor ([`Camera::pan_cursor`]); otherwise `KeepInView` (0x00770BB0,
+///   [`View::keeps_still`]). Left of `PlayerPan`: the no-drag point's value (the ints at 0x00BF4D84 and 0x00BF4D88) is
+///   data its code does not give, so a refused pan with no cursor (the device's -1, -1) leaves no grab here, and an
+///   anchor that happened to equal the point is not told from none; the scene camera being null (0x0077044B), which
+///   the area's camera never is while `TacticalStep` runs; and the w lanes (+0xFC, +0x10C) the `MOVAPS` at 0x0077072F
+///   and 0x0077073B also write, which nothing reads.
 ///   Then the pan is no longer than the creature's distance from where the focus was (0x00770DDB), so a creature walking
 ///   toward a panned focus leaves the view where it is.
 ///
@@ -1630,6 +1663,7 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
     let at = view.at.xy();
     // What the player asked of the pan this frame, and the pan as the last step kept it (what the asking moved from).
     let wanted = game.pan_wanted.take();
+    let arrows = std::mem::take(&mut game.pan_arrows);
     let kept = game.pan;
     if game.easing.is_some() {
         return;
@@ -1714,13 +1748,20 @@ pub fn tactical_step(game: &mut Camera, view: &View, watched: &Watched, scene: O
                 };
             if kept_pan {
                 game.pan = trial;
+                // The pan's own lanes (+0x100, 0x0077073B) take the creature's move, and the arrows' with it
+                // (0x0077052C); a drag's is the grab's (+0xF0, 0x0077072F).
                 if let Some(grab) = &mut game.grab {
                     grab.1 += moved;
+                    if arrows {
+                        grab.1 += wanted - kept;
+                    }
                 }
             } else {
-                // Refused (0x0077075A..0x007707B2): the drag is folded into the pan (+0x100 += +0xF0, the drag zeroed),
-                // which `Camera::pan` already holds, and the grab is anchored again at the cursor as it is now.
-                game.grab = game.pan_cursor.map(|cursor| (cursor, game.pan));
+                // Refused (0x0077075A..0x007707B2), an arrows' pan as a drag's: the drag is folded into the pan
+                // (+0x100 += +0xF0, the drag zeroed), which `Camera::pan` already holds, and the grab is anchored again
+                // at the cursor as it is now.
+                let cursor = game.pan_cursor;
+                game.grab = (cursor != <[i32; 2]>::from(NO_CURSOR_POINT)).then_some((cursor, game.pan));
             }
         } else {
             if view.keeps_in_view(last, moved, watched) {
@@ -2215,7 +2256,7 @@ mod tests {
     /// Fixture: a pan the player asked for.
     const PAN_ASKED: Vec2 = Vec2::new(5.0, 6.0);
     /// Fixture: the pixel a grab began at.
-    const GRAB_PIXEL: [f32; 2] = [10.0, 20.0];
+    const GRAB_PIXEL: [i32; 2] = [10, 20];
     /// Fixture: a member for the pull (the focus is `OFF_SCREEN`, the creature at the origin): 3 m off the focus's x, 55 m
     /// from it in y and 90 m below it.
     const MEMBER_BELOW: (Vec3, bool) = (Vec3::new(3.0, 5.0, -90.0), true);
@@ -3558,7 +3599,7 @@ mod tests {
     }
 
     /// Fixture: the cursor's pixel in a pan's frame.
-    const PAN_CURSOR: [f32; 2] = [7.0, 8.0];
+    const PAN_CURSOR: [i32; 2] = [7, 8];
 
     /// A tactical step asking the pan from `held` to `wanted`, the camera last placed at (0, -10, 20), a grab running and
     /// the cursor at `PAN_CURSOR`, in a level of rooms or not: the camera after it.
@@ -3574,8 +3615,8 @@ mod tests {
             placed: Some(Vec3::new(0.0, -10.0, 20.0)),
             pan: held,
             pan_wanted: Some(wanted),
-            grab: Some(([0.0, 0.0], held)),
-            pan_cursor: Some(PAN_CURSOR),
+            grab: Some(([0, 0], held)),
+            pan_cursor: PAN_CURSOR,
             room_level,
             ..tactical_camera()
         };
@@ -3624,7 +3665,7 @@ mod tests {
         assert_eq!(met.grab, Some((PAN_CURSOR, held)));
         let clear = panned(Some(&Probe::new(true, true)), false, held, Vec2::new(1.0, 3.0));
         assert_eq!(clear.pan, Vec2::new(1.0, 3.0));
-        assert_eq!(clear.grab, Some(([0.0, 0.0], held)));
+        assert_eq!(clear.grab, Some(([0, 0], held)));
     }
 
     /// `IsSphereClear` (0x006C28CA) with no world answers clear: the pan is kept.
@@ -3634,65 +3675,121 @@ mod tests {
         assert_eq!(game.pan, Vec2::new(0.0, 3.0));
     }
 
-    /// Fixture: the ground under a pixel, a tenth of a metre a pixel, y down the screen being -y on the ground.
-    fn ground_of(p: [f32; 2]) -> Option<Vec2> {
-        Some(Vec2::new(p[0] * 0.1, -p[1] * 0.1))
+    /// Fixture: the ground under a pixel, an eighth of a metre a pixel, y down the screen being -y on the ground.
+    fn ground_of(p: [i32; 2]) -> Option<Vec2> {
+        Some(Vec2::new(p[0] as f32 * 0.125, -(p[1] as f32) * 0.125))
     }
 
-    /// `PlayerPan` 0x007703F0 (0x0077049C): with the mouse still the asked pan is the pan, and the grab (anchored or not)
-    /// is left as it was.
+    /// `PlayerPan` 0x007703F0 (0x00770497..0x0077049C): with the mouse still the asked pan is the pan, and the grab
+    /// (anchored or not) is left as it was.
     #[test]
     fn player_pan_0x007703f0_a_still_mouse_leaves_the_drag() {
-        let anchored = Some(([50.0, 50.0], Vec2::new(1.0, 1.0)));
+        let anchored = Some(([50, 50], Vec2::new(1.0, 1.0)));
         for grab in [None, anchored] {
             let mut game = Camera {
                 pan: PAN_HELD,
                 grab,
                 ..tactical_camera()
             };
-            game.player_pan_drag([60.0, 40.0], [0, 0], 1.0, ground_of);
+            game.player_pan_drag([60, 40], [0, 0], ground_of);
             assert_eq!(game.pan_wanted, Some(PAN_HELD));
             assert_eq!(game.grab, grab);
         }
     }
 
-    /// `PlayerPan` (0x007705A1..0x007705D0): a grab not yet anchored is anchored at the cursor plus the mouse's movement (in
-    /// cursor pixels), on the pan as it stands, and its first frame already drags.
+    /// `PlayerPan` (0x007704AC..0x0077052C): the arrows move the pan by each axis times 20 m/s (0x00C0E020) times the
+    /// frame, x along the camera's flat right and y along its flat forward; a diagonal is not normalised.
     #[test]
-    fn player_pan_0x007703f0_anchors_a_new_grab_past_the_cursor_by_the_movement() {
-        let cursor = [100.0, 100.0];
-        let start = |scale: f32| {
+    fn player_pan_0x007703f0_the_arrows_pan_each_axis_at_the_pan_speed() {
+        let dt = 0.25;
+        let step = PAN_SPEED * dt;
+        let asked = |way: [f32; 2]| {
             let mut game = Camera {
                 pan: PAN_HELD,
                 ..tactical_camera()
             };
-            game.player_pan_drag(cursor, [4, -2], scale, ground_of);
-            game
+            game.player_pan_arrows(way, dt);
+            game.pan_wanted.unwrap() - PAN_HELD
         };
-        let game = start(1.0);
-        let anchor = [104.0, 98.0];
+        // The yaw 0: the camera looks along -x, its right is +y.
+        assert_eq!(asked([1.0, 0.0]), Vec2::new(0.0, step));
+        assert_eq!(asked([0.0, 1.0]), Vec2::new(-step, 0.0));
+        assert_eq!(asked([-1.0, -1.0]), Vec2::new(step, -step));
+        assert_eq!(asked([1.0, 1.0]), Vec2::new(-step, step));
+        assert_eq!(PAN_SPEED, 20.0);
+    }
+
+    /// `PlayerPan` (0x007704AC..0x0077052F, 0x0077073B): an arrows' pan during a grab leaves the anchor and the drag; kept,
+    /// its move is the pan's own, which the grab holds.
+    #[test]
+    fn player_pan_0x007703f0_the_arrows_leave_a_grab_and_move_its_pan() {
+        let view = tactical_view(Vec3::ZERO);
+        let (held, from) = (Vec2::new(1.0, 0.0), Vec2::new(0.5, 0.0));
+        let mut game = Camera {
+            focus: Some(Vec3::ZERO),
+            pan: held,
+            grab: Some((GRAB_PIXEL, from)),
+            ..tactical_camera()
+        };
+        let dt = 0.125;
+        game.player_pan_arrows([1.0, 0.0], dt);
+        assert_eq!(game.grab, Some((GRAB_PIXEL, from)));
+        tactical_step(&mut game, &view, &alone(), None, dt);
+        let by = Vec2::new(0.0, PAN_SPEED * dt);
+        assert_eq!(game.pan, held + by);
+        assert_eq!(game.grab, Some((GRAB_PIXEL, from + by)));
+    }
+
+    /// `PlayerPan` (0x007705A1..0x007705D0): a grab not yet anchored is anchored at the cursor less the pan's input, the
+    /// cursor plus the mouse's movement, on the pan as it stands, and its first frame already drags.
+    #[test]
+    fn player_pan_0x007703f0_anchors_a_new_grab_past_the_cursor_by_the_movement() {
+        let cursor = [100, 100];
+        let mut game = Camera {
+            pan: PAN_HELD,
+            ..tactical_camera()
+        };
+        game.player_pan_drag(cursor, [4, -2], ground_of);
+        let anchor = [104, 98];
         assert_eq!(game.grab, Some((anchor, PAN_HELD)));
         let drag = ground_of(anchor).unwrap() - ground_of(cursor).unwrap();
+        assert_eq!(drag, Vec2::new(0.5, 0.25));
         assert_eq!(game.pan_wanted, Some(PAN_HELD + drag));
-        assert_ne!(drag, Vec2::ZERO);
-        assert_eq!(start(2.0).grab, Some(([102.0, 99.0], PAN_HELD)));
     }
 
     /// `PlayerPan` (0x007705D6..0x007706B0): with a grab anchored, the drag is the ground under the anchor less the ground
-    /// under the cursor, on the pan the grab began from; the anchor stays.
+    /// under the cursor, on the pan the grab holds, in place of the drag before; the anchor stays.
     #[test]
     fn player_pan_0x007703f0_drags_from_the_anchor_on_the_grabs_pan() {
         let from = Vec2::new(1.0, 1.0);
-        let grab = Some(([50.0, 50.0], from));
+        let grab = Some(([50, 50], from));
         let mut game = Camera {
             pan: PAN_HELD,
             grab,
             ..tactical_camera()
         };
-        game.player_pan_drag([60.0, 40.0], [1, 1], 1.0, ground_of);
-        let drag = ground_of([50.0, 50.0]).unwrap() - ground_of([60.0, 40.0]).unwrap();
-        assert_eq!(game.pan_wanted, Some(from + drag));
+        game.player_pan_drag([58, 42], [1, 1], ground_of);
+        assert_eq!(game.pan_wanted, Some(from + Vec2::new(-1.0, -1.0)));
         assert_eq!(game.grab, grab);
+    }
+
+    /// `PlayerPan` (0x0077072A..0x0077073B): a trial that passes both tests is stored, the drag and the pan: the focus
+    /// offset is the dragged pan, and the grab keeps its anchor and the pan it holds.
+    #[test]
+    fn player_pan_0x007703f0_a_kept_drag_is_the_pan_and_the_grab_stays() {
+        let view = tactical_view(Vec3::ZERO);
+        let held = Vec2::new(1.0, 0.0);
+        let mut game = Camera {
+            focus: Some(Vec3::ZERO),
+            pan: held,
+            grab: Some(([50, 50], held)),
+            ..tactical_camera()
+        };
+        game.player_pan_drag([58, 42], [1, 1], ground_of);
+        tactical_step(&mut game, &view, &alone(), None, FRAME);
+        assert_eq!(game.pan, Vec2::new(0.0, -1.0));
+        assert_eq!(game.grab, Some(([50, 50], held)));
+        assert_eq!(game.pan_wanted, None);
     }
 
     /// `PlayerPan` (0x007706CC..0x0077073B): the trial is the asked pan plus the creature's move since last frame
@@ -3706,13 +3803,13 @@ mod tests {
             focus: Some(Vec3::ZERO),
             pan: held,
             pan_wanted: Some(Vec2::new(1.0, 3.0)),
-            grab: Some(([0.0, 0.0], held)),
+            grab: Some(([0, 0], held)),
             target_was: Some(was),
             ..tactical_camera()
         };
         tactical_step(&mut game, &view, &alone(), None, FRAME);
         assert_eq!(game.pan, Vec2::new(1.0, 3.0) + was);
-        assert_eq!(game.grab, Some(([0.0, 0.0], held + was)));
+        assert_eq!(game.grab, Some(([0, 0], held + was)));
     }
 
     /// `PlayerPan` (0x00770711..0x00770728): `PanClearsLevel` is asked only for a trial that shows the party; one that
@@ -3727,24 +3824,46 @@ mod tests {
         assert_eq!(scene.spheres.borrow().len(), 1);
     }
 
-    /// `PlayerPan` (0x0077075A..0x007707B2): a refused trial leaves the pan and anchors the grab again at the cursor as it
-    /// is now, on that pan, whether or not a grab ran.
+    /// A tactical step refusing a pan asked 200 m off (no member on the screen there), the pan `PAN_HELD`, the cursor at
+    /// `PAN_CURSOR` and the creature moved half a metre since last frame: the camera after it.
+    fn refused(grab: Option<([i32; 2], Vec2)>, pan_arrows: bool) -> Camera {
+        let mut game = Camera {
+            focus: Some(Vec3::ZERO),
+            pan: PAN_HELD,
+            pan_wanted: Some(Vec2::new(0.0, 200.0)),
+            pan_arrows,
+            pan_cursor: PAN_CURSOR,
+            target_was: Some(Vec2::new(0.5, 0.0)),
+            grab,
+            ..tactical_camera()
+        };
+        tactical_step(&mut game, &tactical_view(Vec3::ZERO), &alone(), None, FRAME);
+        game
+    }
+
+    /// `PlayerPan` (0x0077075A..0x007707B2): a refused trial, an arrows' as a drag's, drops the frame's pan and the
+    /// creature's move, folds the drag into the pan (the focus offset as it was) and anchors the grab at the cursor as it
+    /// is now, whether or not a grab ran.
     #[test]
     fn player_pan_0x007703f0_a_refused_pan_anchors_the_grab_at_the_cursor() {
-        let view = tactical_view(Vec3::ZERO);
-        for grab in [None, Some(([1.0, 2.0], Vec2::ZERO))] {
-            let mut game = Camera {
-                focus: Some(Vec3::ZERO),
-                pan: PAN_HELD,
-                pan_wanted: Some(Vec2::new(0.0, 200.0)),
-                pan_cursor: Some(PAN_CURSOR),
-                grab,
-                ..tactical_camera()
-            };
-            tactical_step(&mut game, &view, &alone(), None, FRAME);
-            assert_eq!(game.pan, PAN_HELD);
-            assert_eq!(game.grab, Some((PAN_CURSOR, PAN_HELD)));
+        for grab in [None, Some(([1, 2], Vec2::ZERO))] {
+            for arrows in [false, true] {
+                let game = refused(grab, arrows);
+                assert_eq!(game.pan, PAN_HELD);
+                assert_eq!(game.grab, Some((PAN_CURSOR, PAN_HELD)));
+            }
         }
+    }
+
+    /// `PlayerPan` (0x0077078F, then 0x007705A1..0x007706B0 the frame after): the anchor a refused pan left is a grab's, so
+    /// the next drag measures from the refused frame's cursor on the folded pan, not from an anchor of its own.
+    #[test]
+    fn player_pan_0x007703f0_the_next_drag_is_from_the_refused_frames_cursor() {
+        let mut game = refused(Some(([1, 2], Vec2::ZERO)), false);
+        game.player_pan_drag([15, 16], [3, 3], ground_of);
+        assert_eq!(game.grab, Some((PAN_CURSOR, PAN_HELD)));
+        // 8 pixels each way from (7, 8): a metre of ground back in x, a metre up in y.
+        assert_eq!(game.pan_wanted, Some(PAN_HELD + Vec2::new(-1.0, 1.0)));
     }
 
     /// `KeepInView` (0x00770BB0): with no hostile target on the screen a creature on the screen is followed (the pan stays),
