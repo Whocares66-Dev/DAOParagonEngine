@@ -1038,6 +1038,87 @@ mod tests {
         assert_eq!(state.weapons, Some((true, false)));
     }
 
+    /// `ActionSetFog::Update` (0x007CE6F0): a live SetFog whose flag (+0x28) is set passes its own record to
+    /// `SetFogOverride` (the PUSH at 0x007CE722), so the override is that action's fog.
+    #[test]
+    fn action_set_fog_update_0x007ce6f0_puts_its_fog_on_while_its_flag_is_set() {
+        let mut fog = action(ActionKind::SetFog, 60, 0.0, 2.0);
+        fog.fog = true;
+        let actors = [actor(7, vec![action(ActionKind::SpeakLine, 60, 0.0, 2.0), fog])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        assert_eq!(player.fog, Some((0, 1)));
+    }
+
+    /// `ActionSetFog::Update` (0x007CE6F0): with the flag clear the pointer is masked to null (NEG/SBB/AND at
+    /// 0x007CE70A..0x007CE720), and `SetFogOverride(null)` clears the override: a fog already on is taken off.
+    #[test]
+    fn action_set_fog_update_0x007ce6f0_clears_the_override_while_its_flag_is_clear() {
+        let actors = [actor(7, vec![action(ActionKind::SetFog, 60, 0.0, 2.0)])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let mut state = ActorState::default();
+        let mut player = PlayerState {
+            fog: Some((3, 0)),
+            ..PlayerState::default()
+        };
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        assert_eq!(player.fog, None);
+    }
+
+    /// `ActionSetFog::Update` (0x007CE6F0) calls `SetFogOverride` afresh each live update, so the last live SetFog in the
+    /// list's order decides it: a later one with its flag clear takes off an earlier one's fog, a later one set replaces it.
+    #[test]
+    fn action_set_fog_update_0x007ce6f0_the_last_live_set_fog_decides_the_override() {
+        let mut on = action(ActionKind::SetFog, 60, 0.0, 2.0);
+        on.fog = true;
+        let off = action(ActionKind::SetFog, 60, 0.0, 2.0);
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(
+            &[actor(7, vec![on.clone(), off.clone()])],
+            &host,
+            1.0,
+            &mut state,
+            &mut player,
+        );
+        assert_eq!(player.fog, None, "the later clear one nulls it");
+        run(
+            &[actor(7, vec![off, on.clone(), on])],
+            &host,
+            1.0,
+            &mut state,
+            &mut player,
+        );
+        assert_eq!(player.fog, Some((0, 2)), "the later set one's record");
+    }
+
+    /// Only a live SetFog is updated (`Advance` 0x007DA1E0's liveness test); past its stop no call is made, so the fog it
+    /// put on stays (only `ActionSetFog::Reset` 0x007CD3F0 passes null at the teardown).
+    #[test]
+    fn a_set_fog_past_its_stop_leaves_its_fog_on() {
+        let mut fog = action(ActionKind::SetFog, 60, 0.0, 2.0);
+        fog.fog = true;
+        let actors = [actor(7, vec![fog])];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        run(&actors, &host, 5.0, &mut state, &mut player);
+        assert_eq!(player.fog, Some((0, 0)));
+    }
+
     /// 0x007DB400 and 0x007D6080: a live clip with PlayGad adds its key to a placed actor and records the clip; once
     /// its window no longer covers the time the next animation's update drops the record.
     #[test]
