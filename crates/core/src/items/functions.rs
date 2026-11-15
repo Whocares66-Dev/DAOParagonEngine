@@ -191,22 +191,27 @@ impl Functions<'_> {
                 // SetItemHeraldry 0x0065D7D0.
                 } else if command == SET_ITEM_HERALDRY {
                     // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
-                    // then, for a wearer with an appearance, the slot of the item's own equippable-slots mask
+                    // then, for a holder with an appearance, the slot of the item's own equippable-slots mask
                     // (`GetEquippableSlots` 0x00A66440, `MaskToSlot` 0x00A66490, `SlotOfInventorySlot` 0x007480D0) given the
-                    // byte (`SetSlotHeraldry` 0x00747D90), and the model rebuilt (`SetAppearance` 0x006C1400).
+                    // byte (`SetSlotHeraldry` 0x00747D90), and the model rebuilt (`SetAppearance` 0x006C1400). The creature is
+                    // the item's holder (+0x448, `GetCreatureById` at 0x0065D834), not its wearer (+0x4A8): an item held in the
+                    // backpack writes its slot's heraldry too.
                     let heraldry = v & 0xFF;
-                    if let Some(i) = self.item_mut(item) {
-                        i.heraldry = heraldry;
-                    }
-                    if let Some(wearer) = self.wearer(item) {
+                    let holder = self.item_mut(item).map(|i| {
+                        i.heraldry = heraldry; // 0x0065D820
+                        i.owner // 0x0065D826
+                    });
+                    // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at 0x0065D83D).
+                    let holder = holder.filter(|&h| self.world.get(h).is_some_and(|o| o.kind == ObjectType::Creature));
+                    if let Some(holder) = holder {
                         let mask = self.base_column(item, "EquippableSlots").unwrap_or(0) as u32;
                         let masked = crate::animation::character::mask_to_slot(mask); // call at 0x0065D854
                         let slot = crate::animation::character::slot_of_inventory_slot(i32::from(masked)); // 0x0065D85A
-                        if let Some(o) = self.world.get_mut(wearer) {
+                        if let Some(o) = self.world.get_mut(holder) {
                             o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                         }
-                        // `SetAppearance` with the wearer's own appearance: `BuildModel` (0x006BDC70) unchanged.
-                        crate::items::equipment::build_model(self, wearer, false);
+                        // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
+                        crate::items::equipment::build_model(self, holder, false);
                     }
                 } else {
                     // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).

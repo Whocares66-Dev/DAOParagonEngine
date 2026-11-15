@@ -9171,3 +9171,214 @@ fn find_item_by_tag_0x006a2e60_never_finds_the_moneys_copper() {
     w.get_mut(copper).unwrap().item.as_mut().unwrap().plot = true;
     assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(copper)]);
 }
+
+/// Fixture: the base item row SetItemHeraldry's tests give their item.
+const HERALDRY_BASE: i32 = 300;
+
+/// An item of base item [`HERALDRY_BASE`], made with no holder, whose `EquippableSlots` is `mask`; and a creature.
+fn heraldry_fixture(mask: u32) -> (Tables, World, u32, u32) {
+    let mut data = Tables::new();
+    data.ints
+        .insert((BITM_BASE, "equippableslots".into(), HERALDRY_BASE), mask as i32);
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let item = made(&mut w, HERALDRY_BASE);
+    (data, w, c, item)
+}
+
+fn held_by(w: &mut World, item: u32, holder: u32) {
+    w.get_mut(item).unwrap().item.as_mut().unwrap().owner = holder;
+}
+
+fn heraldry_of(w: &World, item: u32) -> i32 {
+    w.get(item).unwrap().item.as_ref().unwrap().heraldry
+}
+
+fn slot_heraldry(w: &World, c: u32) -> [Option<u8>; crate::animation::character::APPEARANCE_SLOTS] {
+    w.get(c).unwrap().creature.slot_looks.heraldry
+}
+
+/// A placeable: a holder that is no creature.
+fn placeable(w: &mut World) -> u32 {
+    w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, Vec3::ZERO)
+}
+
+/// SetItemHeraldry (0x0065D7D0) run on a stack holding only `args`: whether the machine ran it without an error.
+fn run_heraldry(w: &mut World, data: &Tables, c: u32, args: &[Value]) -> bool {
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command: SET_ITEM_HERALDRY,
+        args: 2,
+    });
+    ops.push(Op::Retn);
+    let script = Arc::new(Script::assemble("test", ops));
+    let mut machine = Machine::default();
+    machine.caller = c;
+    let mut f = Functions::new(w);
+    f.data = Some(data);
+    machine.run(&script, &mut f).is_ok()
+}
+
+/// SetItemHeraldry (0x0065D7D0) pops the object, then the int; a failed pop of either fails the command (0xFFFFFD81 at
+/// 0x0065D7E7, from 0x0065D7E5 and 0x0065D803) before any item is touched.
+#[test]
+fn set_item_heraldry_0x0065d7d0_fails_on_a_failed_pop_and_touches_nothing() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    held_by(&mut w, item, c);
+    let before = heraldry_of(&w, item);
+    assert!(!run_heraldry(&mut w, &data, c, &[]));
+    assert!(!run_heraldry(&mut w, &data, c, &[O(item)]));
+    assert_eq!(heraldry_of(&w, item), before);
+    assert_eq!(
+        slot_heraldry(&w, c),
+        [None; crate::animation::character::APPEARANCE_SLOTS]
+    );
+    assert!(run_heraldry(&mut w, &data, c, &[O(item), I(4)]));
+    assert_eq!(heraldry_of(&w, item), 4);
+}
+
+/// An object that is no item (GetItemById null, JZ at 0x0065D81A) changes nothing, and the command succeeds (0x0065D88B).
+#[test]
+fn set_item_heraldry_0x0065d7d0_an_object_that_is_no_item_changes_nothing() {
+    let (data, mut w, c, _) = heraldry_fixture(1 << SLOT_CHEST);
+    let before = w.get(c).unwrap().creature.slot_looks;
+    assert!(run_heraldry(&mut w, &data, c, &[O(c), I(4)]));
+    assert!(run_heraldry(&mut w, &data, c, &[O(OBJECT_INVALID), I(4)]));
+    assert_eq!(w.get(c).unwrap().creature.slot_looks, before);
+}
+
+/// The item keeps the int's low byte (MOV AL / MOV byte [EDI+0x46C], 0x0065D81C to 0x0065D820), any value, no range check.
+#[test]
+fn set_item_heraldry_0x0065d7d0_keeps_the_low_byte() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    for (value, want) in [
+        (0x105, 5),
+        (0xFF, 0xFF),
+        (-1, 0xFF),
+        (0, 0),
+        (0x1234_5678, 0x78),
+        (200, 200),
+    ] {
+        call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(value)]);
+        assert_eq!(heraldry_of(&w, item), want, "value {value:#x}");
+    }
+}
+
+/// The creature is the item's holder (+0x448 at 0x0065D826, GetCreatureById at 0x0065D834), not its wearer (+0x4A8): an
+/// item a creature holds unequipped writes the creature's slot heraldry.
+#[test]
+fn set_item_heraldry_0x0065d7d0_writes_the_holders_slot_worn_or_not() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    held_by(&mut w, item, c);
+    assert!(!w.get(c).unwrap().equipped.values().any(|i| *i == item));
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(9)]);
+    assert_eq!(slot_heraldry(&w, c)[0], Some(9)); // the chest's appearance slot
+}
+
+/// A holder that is no creature, or none (JZ at 0x0065D83D): the item keeps the byte and no creature's slot is written.
+#[test]
+fn set_item_heraldry_0x0065d7d0_a_holder_that_is_no_creature_writes_only_the_item() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(9)]);
+    assert_eq!(heraldry_of(&w, item), 9);
+    let holder = placeable(&mut w);
+    held_by(&mut w, item, holder);
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(7)]);
+    assert_eq!(heraldry_of(&w, item), 7);
+    assert_eq!(
+        slot_heraldry(&w, c),
+        [None; crate::animation::character::APPEARANCE_SLOTS]
+    );
+}
+
+/// The slot written is SlotOfInventorySlot(MaskToSlot(EquippableSlots)) (0x0065D84E, 0x0065D854, 0x0065D85A), and that
+/// slot alone: the chest's appearance slot 0, the main hand's 3, a mask's lowest bit first.
+#[test]
+fn set_item_heraldry_0x0065d7d0_writes_the_slot_of_the_items_mask_alone() {
+    for (mask, slot) in [
+        (1u32 << SLOT_CHEST, 0usize),
+        (1 << SLOT_MAIN, 3),
+        ((1 << 5) | (1 << SLOT_CHEST), 0),
+    ] {
+        let (data, mut w, c, item) = heraldry_fixture(mask);
+        held_by(&mut w, item, c);
+        call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(6)]);
+        let mut want = [None; crate::animation::character::APPEARANCE_SLOTS];
+        want[slot] = Some(6);
+        assert_eq!(slot_heraldry(&w, c), want, "mask {mask:#x}");
+    }
+}
+
+/// A combat humanoid (row 1) wearing a sword with a ghost visual, whose hand items' effects a rebuild applies again
+/// (0x006BDD7E); the tables give [`HERALDRY_BASE`] the mask.
+fn heraldry_humanoid(mask: u32) -> (Tables, World, u32, u32) {
+    let mut data = Tables::new();
+    data.strings.insert(
+        (TABLE_APPEARANCE, "combatmodeltree".into(), 1),
+        "combat_humanoid.anb".into(),
+    );
+    data.ints
+        .insert((BITM_BASE, "equippableslots".into(), HERALDRY_BASE), mask as i32);
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    w.get_mut(c).unwrap().appearance = 1;
+    Functions::new(&mut w).apply_ghost_vfx_to_item(sword);
+    (data, w, c, sword)
+}
+
+/// A mask that maps to no appearance slot (none, or an inventory slot not drawn) keeps nothing (CMP AL,7 / JNC at
+/// 0x00747D94), and the model is rebuilt all the same (CALL 0x006C1400 at 0x0065D885): the hand items' effects are applied
+/// again.
+#[test]
+fn set_item_heraldry_0x0065d7d0_a_mask_with_no_drawn_slot_writes_nothing_and_still_rebuilds() {
+    for mask in [0u32, 1 << 3, 1 << 9] {
+        let (data, mut w, c, sword) = heraldry_humanoid(mask);
+        let looks = w.get(c).unwrap().creature.slot_looks;
+        let item = made(&mut w, HERALDRY_BASE);
+        held_by(&mut w, item, c);
+        w.applied_visuals.clear();
+        call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(6)]);
+        assert_eq!(w.get(c).unwrap().creature.slot_looks, looks, "mask {mask:#x}");
+        assert_eq!(heraldry_of(&w, item), 6);
+        assert_eq!(w.applied_visuals.len(), 1, "mask {mask:#x}");
+        assert_eq!(w.applied_visuals[0].0, sword);
+    }
+}
+
+/// The rebuild of an item held, not worn, goes to `BuildModel` unchanged as a worn one's does (PUSH 0x1 at 0x0065D87E, JZ
+/// at 0x006C1492): the hand items' effects applied again, no style chosen, no LOD class, no sound set, no visuals stopped,
+/// no projectiles let go. A holder that is no creature rebuilds no one.
+#[test]
+fn set_item_heraldry_0x0065d7d0_an_unworn_items_rebuild_is_unchanged() {
+    let (data, mut w, c, sword) = heraldry_humanoid(1 << SLOT_CHEST);
+    shown_visual(&mut w, c, 77);
+    crate::world::creature::set_sound_set(&mut w, c, "ss_scripted", false);
+    let item = made(&mut w, HERALDRY_BASE);
+    let holder = placeable(&mut w);
+    held_by(&mut w, item, holder);
+    w.applied_visuals.clear();
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(2)]);
+    assert!(w.applied_visuals.is_empty(), "no creature holds it");
+    held_by(&mut w, item, c);
+    stale(&mut w, c);
+    w.pictures.stops.clear();
+    w.get_mut(c).unwrap().lod_class = crate::world::LOD_CLASS_PARTY;
+    call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(2)]);
+    assert_eq!(w.applied_visuals.len(), 1);
+    assert_eq!(w.applied_visuals[0].0, sword);
+    assert_eq!(record_and_style(&w, c), (Some(-1), Some(0)));
+    assert_eq!(lod_class(&w, c), crate::world::LOD_CLASS_PARTY);
+    assert_eq!(crate::world::creature::sound_set(&w, c), "ss_scripted");
+    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+    assert!(!w.unstuck.contains(&c));
+}
+
+/// The command pushes nothing (no push before the RET 0x8 at 0x0065D891), whatever path it takes.
+#[test]
+fn set_item_heraldry_0x0065d7d0_pushes_nothing() {
+    let (data, mut w, c, item) = heraldry_fixture(1 << SLOT_CHEST);
+    assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(1)]).is_empty());
+    held_by(&mut w, item, c);
+    assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(item), I(1)]).is_empty());
+    assert!(call(&mut w, &data, c, SET_ITEM_HERALDRY, &[O(OBJECT_INVALID), I(1)]).is_empty());
+}
