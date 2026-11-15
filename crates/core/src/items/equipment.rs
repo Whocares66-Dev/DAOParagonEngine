@@ -838,7 +838,10 @@ impl Functions<'_> {
     /// once; in another set it waits there, with no stats and no EQUIP: the Equipment add callback
     /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
     /// item's location otherwise (DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)").
-    /// A set of -1 (or any not below the set count) is the active one (`0x00797AA0`).
+    /// A set of -1 (or any not below the set count) is the active one (`Equipment::AddAt` `0x00797AA0`, which sends the
+    /// active set's add to the live slots and any other to that set's storage). A stowed set has the three weapon slots
+    /// alone, so an item asked into another slot of it leaves its place and ends in no slot, the move done, with what
+    /// the live slot holds left there.
     /// False where the creature or the item is not (the callers' lookups), or the slot does not take the item.
     ///
     /// The order is `CCCreature::Equip`'s (0x006BC7F0), under the global flags 0x52 for the whole call (no inventory events,
@@ -907,8 +910,15 @@ impl Functions<'_> {
             }
             (slot, set)
         };
+        // `Equipment::AddAt` (0x00797AA0) hands an add whose set is not the active one to that set's own storage
+        // (0x00797B20..0x00797B63), and an `EquipmentSet` has the three weapon slots alone (its constructor 0x0080D390): for any
+        // other slot its lookup answers no item (`SlotItemLocation::GetItemAt` 0x007F5170, the slot not below its slot count)
+        // and its placement writes nothing (`SlotItemLocation::SetItemAt` 0x007F5200, the slot not in its map). So such a
+        // move is never one already there (`Equipment::SameKey` 0x007973A0: the sets differ), puts nothing out of the live
+        // slot, and leaves the item out of its old place and in no slot, the move done.
+        let no_slot = set != active && !WEAPON_SLOTS.contains(&slot);
         // Already there: the move is done with nothing moved (0x00762A62).
-        if in_slot(self.world, creature, slot, set) == Some(item) {
+        if !no_slot && in_slot(self.world, creature, slot, set) == Some(item) {
             return Some(slot);
         }
         // `Equipment::CanAdd` (0x007970D0) asks `CanEquipItemInSlot` (0x006AF630, with the creature's use test) of the slot
@@ -925,10 +935,15 @@ impl Functions<'_> {
         }
         // Out of the party's pack: its OnItemRemoved takes the item's ability from the members.
         super::inventory::forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
+        if no_slot {
+            // Nothing holds the item; the add's callback still runs its ammunition step for the set (0x00797D7E).
+            self.equipment_on_item_added_ammunition(creature, item, set);
+            return Some(slot);
+        }
         if let Some(old) = in_slot(self.world, creature, slot, set) {
             self.displace(old);
         }
-        let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
+        let in_active = set == active;
         let o = self.world.get_mut(creature)?;
         if in_active {
             o.equipped.insert(slot, item);

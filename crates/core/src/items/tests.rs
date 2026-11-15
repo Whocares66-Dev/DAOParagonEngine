@@ -3906,6 +3906,124 @@ fn an_equip_into_another_set_has_no_stats_and_no_event_and_minus_one_is_the_acti
     assert_eq!(sent(&f.log, 11, c), 1);
 }
 
+/// `Equipment::AddAt` (0x00797AA0): a set number not below the set count is replaced by the active set (0x00797AB9..0x00797AC3),
+/// whichever set is active, so the item goes to the live slot with its EQUIP.
+#[test]
+fn add_at_0x00797aa0_a_set_not_below_the_count_is_the_active_set() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (first, second) = (made(&mut w, LONGSWORD), made(&mut w, LONGSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, first, SLOT_MAIN, 7));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&first));
+    assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
+    assert_eq!(sent(&f.log, 11, c), 1);
+    // With set 1 active, 2 (the count) is set 1's live slots too.
+    f.take_item(first);
+    f.switch_weapon_set(c, 1);
+    f.log.clear();
+    assert!(f.equip(c, second, SLOT_MAIN, 2));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&second));
+    assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
+    assert_eq!(sent(&f.log, 11, c), 1);
+}
+
+/// `Equipment::AddAt` (0x00797AA0): the active set's own number sends the add to the live slots (+0x24, 0x00797AE4 not
+/// taken), as -1 does: with set 1 active, an item asked into set 1 is worn at once.
+#[test]
+fn add_at_0x00797aa0_the_active_sets_number_goes_to_the_live_slots() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, 1);
+    assert!(f.equip(c, sword, SLOT_MAIN, 1));
+    assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+    assert!(f.world.get(c).unwrap().weapon_sets.is_empty());
+    assert_eq!(sent(&f.log, 11, c), 1);
+}
+
+/// `Equipment::AddAt` (0x00797AA0): a set below the count that is not the active one sends the add to that set's own
+/// storage (0x00797B20..0x00797B63): with set 1 active, an item asked into set 0 waits there, not worn, with no EQUIP.
+#[test]
+fn add_at_0x00797aa0_another_set_keeps_the_item_in_its_own_storage() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let sword = made(&mut w, LONGSWORD);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    f.switch_weapon_set(c, 1);
+    assert!(f.equip(c, sword, SLOT_MAIN, 0));
+    let o = f.world.get(c).unwrap();
+    assert!(o.equipped.is_empty());
+    assert_eq!(o.weapon_sets.get(&(0, SLOT_MAIN)), Some(&sword));
+    assert_eq!(sent(&f.log, 11, c), 0);
+    assert!(f.item(sword).unwrap().applied.is_empty());
+}
+
+/// `Equipment::AddAt` (0x00797AA0): the record's slot (+0x8, 0x00797ACD) is handed on unchanged to whichever storage the
+/// set chooses: an off hand item is the off hand's in the live slots and in a stowed set alike.
+#[test]
+fn add_at_0x00797aa0_the_slot_asked_is_the_slot_of_either_storage() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (live, stowed) = (made(&mut w, LONGSWORD), made(&mut w, LONGSWORD));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, live, SLOT_OFFHAND, -1));
+    assert!(f.equip(c, stowed, SLOT_OFFHAND, 1));
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&SLOT_OFFHAND), Some(&live));
+    assert_eq!(o.equipped.len(), 1);
+    assert_eq!(o.weapon_sets.get(&(1, SLOT_OFFHAND)), Some(&stowed));
+    assert_eq!(o.weapon_sets.len(), 1);
+}
+
+/// `Equipment::AddAt` (0x00797AA0) sends a slot outside the three weapon slots, asked into a set not active, to that set's
+/// storage all the same (0x00797B20), and an `EquipmentSet` has slots 0, 1 and 2 alone (0x0080D390): its lookup finds no
+/// occupant (0x007F5170) and its placement writes nothing (0x007F5200). The boots worn stay worn, the new pair is in no
+/// slot and no backpack, no EQUIP runs, and the move answers done.
+#[test]
+fn add_at_0x00797aa0_a_stowed_set_has_no_slot_for_armour_so_the_item_ends_in_no_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let (worn, new) = (made(&mut w, LIGHT_BOOTS), made(&mut w, LIGHT_BOOTS));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, worn, 6, -1));
+    f.log.clear();
+    assert!(f.equip(c, new, 6, 1));
+    let o = f.world.get(c).unwrap();
+    assert_eq!(o.equipped.get(&6), Some(&worn), "nothing is put out of the live slot");
+    assert!(o.equipped.values().all(|&i| i != new));
+    assert!(o.weapon_sets.is_empty());
+    assert!(!f.world.backpack(c).contains(&new) && !f.world.backpack(c).contains(&worn));
+    assert_eq!(sent(&f.log, 11, c), 0);
+    assert_eq!(sent(&f.log, 12, c), 0);
+    assert!(f.item(new).unwrap().applied.is_empty());
+}
+
+/// The move into a stowed set's armour slot is never one already there (`Equipment::SameKey` 0x007973A0: the sets differ),
+/// so the boots worn, asked into set 1, are taken out of the live slot (UNEQUIP) and `Equipment::AddAt` (0x00797AA0) hands
+/// them to the set's storage, which has no such slot: they end in no slot.
+#[test]
+fn add_at_0x00797aa0_worn_armour_asked_into_a_stowed_set_leaves_its_slot() {
+    let data = Tables::new();
+    let (mut w, c) = rigged(&data);
+    let boots = made(&mut w, LIGHT_BOOTS);
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.equip(c, boots, 6, -1));
+    f.log.clear();
+    assert!(f.equip(c, boots, 6, 1));
+    let o = f.world.get(c).unwrap();
+    assert!(o.equipped.is_empty() && o.weapon_sets.is_empty());
+    assert_eq!(sent(&f.log, 12, c), 1);
+    assert_eq!(sent(&f.log, 11, c), 0);
+}
+
 #[test]
 fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
     // StoreFollowerInventory (0x00638EB0) sets flag 0x100 alone: REMOVED and ADDED are raised per item
