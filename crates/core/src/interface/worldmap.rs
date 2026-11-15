@@ -1828,6 +1828,83 @@ mod tests {
         assert_eq!(w.interface.world_map.secondary, map);
     }
 
+    /// A world with "wm_wow" as the secondary map and an empty "wm_und" as the primary.
+    fn swappable() -> (World, u32, u32, u32, u32) {
+        let (mut w, map, camp, lothering) = world();
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), Vec3::ZERO);
+        w.interface.world_map.maps.insert(
+            other,
+            Map {
+                tag: "wm_und".into(),
+                ..Map::default()
+            },
+        );
+        w.interface.world_map.primary = other;
+        w.interface.world_map.secondary = map;
+        (w, map, other, camp, lothering)
+    }
+
+    /// 0x00700E48 and 0x00700E50: both setters run the pins' refresh (0x00700A90), so after the swap each map's player pin is
+    /// its first pin in the current area; a map with no such pin keeps its own.
+    #[test]
+    fn a_swap_refreshes_each_maps_player_pin() {
+        let (mut w, map, other, camp, lothering) = swappable();
+        let area = w.add(
+            ObjectType::Area,
+            "lot100ar_lothering",
+            "lot100ar_lothering",
+            w.module(),
+            Vec3::ZERO,
+        );
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        w.interface.world_map.maps.get_mut(&other).unwrap().player = OBJECT_INVALID;
+        assert!(w.world_map_swap_maps());
+        let wm = &w.interface.world_map;
+        assert_eq!((wm.primary, wm.secondary), (map, other));
+        assert_eq!(wm.maps[&map].player, lothering);
+        assert_eq!(wm.maps[&other].player, OBJECT_INVALID);
+    }
+
+    /// 0x00700E45-0x00700E50 twice: the second swap puts both maps back.
+    #[test]
+    fn swapping_twice_restores_the_maps() {
+        let (mut w, map, other, ..) = swappable();
+        assert!(w.world_map_swap_maps());
+        assert!(w.world_map_swap_maps());
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, map)
+        );
+    }
+
+    /// The toggle button's message (`WorldMap.WorldMapSwapMaps`, handled by 0x00701240) swaps the maps and is handled even
+    /// where there is nothing to swap.
+    #[test]
+    fn the_swap_message_swaps_the_maps() {
+        let (mut w, map, other, ..) = swappable();
+        let (mut t, mut log) = (crate::interface::tree::Tree::default(), Vec::new());
+        assert!(crate::interface::panels::map::message(
+            "WorldMap.WorldMapSwapMaps",
+            &mut t,
+            &mut w,
+            &mut log
+        ));
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (map, other)
+        );
+        w.interface.world_map.secondary = OBJECT_INVALID;
+        assert!(crate::interface::panels::map::message(
+            "WorldMap.WorldMapSwapMaps",
+            &mut t,
+            &mut w,
+            &mut log
+        ));
+        assert_eq!(w.interface.world_map.primary, map);
+    }
+
     /// A save's secondary map comes back (16782 into +0x78, #295): Denerim's city map with the wide map behind it, so the
     /// toggle swaps to it; "" or a tag of no map leaves none.
     #[test]
