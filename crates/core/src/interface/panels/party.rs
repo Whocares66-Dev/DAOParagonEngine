@@ -190,6 +190,20 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
 /// frame has in force (the app's: the area's frame effects and its colour grade), `previous` the area kept, some while the
 /// stage is current. The stage is made current once per opening: the area kept is the one played, never the stage itself.
 /// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
+///
+/// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB) is
+/// [`crate::World::stage_area`], which the host sets while the stage is switched to.
+///
+/// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with no
+/// room darkness and no room of its own in the area's rules):
+/// - `SetFocusObject` (0x0067F5C0, the CALL at 0x0070708B) of the room at the origin (`RoomAt` 0x0067B3A0 of (0, 0, 0)): the
+///   scene's focus room (`ISceneInstance::SetFocusObject` 0x00537F70) and `SelectFrameBufferEffects` (0x0067E350), which
+///   takes that room's own list (`CRoom` +0x260) where it has entries and eases to it over 2 s, and otherwise the stage's
+///   list (+0x5F4): the one `SetSceneActive` put in force the call before, so nothing is eased (the compare at 0x0067E381)
+///   and the list in force is the one given here. No area's rooms' own lists are read yet (0x0067F5C0 has no port).
+/// - The loop over the stage's rooms (+0x658, 0x00707090 to 0x007070D9): each `CRoom::SetSeen` (0x005D2210, slot +0x58)
+///   in view and not at once, so each room's darkness fades from the level it had (1 from the constructor, 0x005D36DF) to
+///   none over [`crate::room_rules::FADE_SECONDS`]. The set is drawn at no darkness, where that fade ends; the fade is not run.
 pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut Option<T>, current: &mut T) {
     match (up, previous.take(), stage) {
         (true, None, Some(stage)) => *previous = Some(std::mem::replace(current, stage.clone())),
@@ -655,6 +669,49 @@ mod tests {
             crate::frame_effects::set_current_frame_effects_curve(frame.1),
             Some("cc_camp")
         );
+    }
+
+    /// 0x00707040 keeps the controlled creature's area at the stage's +0x6E8 (the store at 0x0070705C) before
+    /// `SetSceneActive` makes the stage current: what is kept at the opening is what the frame had in force, whole.
+    #[test]
+    fn activate_saving_previous_0x00707040_keeps_the_area_played_at_the_opening() {
+        let stage: Frame = (vec!["da_hsvmatrix"], None);
+        let mut frame: Frame = (vec!["da_bloom", "da_dof"], Some("cc_camp"));
+        let mut previous = None;
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(previous, Some((vec!["da_bloom", "da_dof"], Some("cc_camp"))));
+    }
+
+    /// `SetCurrentFrameEffects` 0x0067B1B0, as 0x00707040's `SetSceneActive(true)` reaches it: the stage's list (+0x5F4) and,
+    /// where the stage has a curve (+0x6CC not 0), that curve (0x0067B1DA), not the default's and not the area played's.
+    #[test]
+    fn activate_saving_previous_0x00707040_puts_the_stages_list_and_its_own_curve_in_force() {
+        let stage: Frame = (vec!["da_hsvmatrix"], Some("cc_stage"));
+        let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut previous = None;
+        make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame, stage);
+    }
+
+    /// The area kept at +0x6E8 is the one played: while the stage stays current, frame after frame, it is not replaced by the
+    /// stage, the frame keeps the stage's, and the close (`RestorePreviousActive` 0x00707020) still gives the area played back.
+    #[test]
+    fn activate_saving_previous_0x00707040_never_keeps_the_stage_itself() {
+        let stage: Frame = (vec!["da_hsvmatrix"], None);
+        let played: Frame = (vec!["da_bloom"], Some("cc_camp"));
+        let mut frame = played.clone();
+        let mut previous = None;
+        for _ in 0..3 {
+            make_stage_current(true, Some(&stage), &mut previous, &mut frame);
+            assert_eq!(previous.as_ref(), Some(&played));
+            assert_eq!(frame, stage);
+        }
+        make_stage_current(false, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame, played);
+        // A close with nothing kept (the stage never made current) leaves the frame alone.
+        make_stage_current(false, Some(&stage), &mut previous, &mut frame);
+        assert_eq!(frame, played);
+        assert!(previous.is_none());
     }
 
     /// Until the stage's set is made there is no stage to make current: the area played stays in force, and none is kept.
