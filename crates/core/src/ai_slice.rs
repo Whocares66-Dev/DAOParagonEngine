@@ -729,6 +729,37 @@ mod tests {
     /// Fixture: the creature ids of a level's list.
     const FIXTURE_IDS: [u32; 3] = [10, 11, 12];
 
+    /// `LevelList::NextObject` (0x0064AC10): a list with no entries (0x0064AC19, 0x0064AC23) gives none and its cursor
+    /// (+0x10) stays where it was.
+    #[test]
+    fn level_list_next_object_gives_none_for_an_empty_list_and_keeps_the_cursor() {
+        let mut s = AiSlice::default();
+        s.cursors[2] = 1;
+        assert_eq!(s.next_object(2, &[], &|_| true), None);
+        assert_eq!(s.cursors[2], 1, "the cursor is not moved");
+    }
+
+    /// `LevelList::NextObject` (0x0064AC10): the cursor steps first, then is read (0x0064AC25), so from a fresh cursor of 0
+    /// the calls give the second entry, the third, then wrap to the first (the JL at 0x0064AC2C), round-robin.
+    #[test]
+    fn level_list_next_object_steps_through_the_list_in_order_and_wraps() {
+        let mut s = AiSlice::default();
+        let list = FIXTURE_IDS;
+        let got: Vec<Option<u32>> = (0..4).map(|_| s.next_object(1, &list, &|_| true)).collect();
+        assert_eq!(
+            got,
+            vec![
+                Some(FIXTURE_IDS[1]),
+                Some(FIXTURE_IDS[2]),
+                Some(FIXTURE_IDS[0]),
+                Some(FIXTURE_IDS[1])
+            ]
+        );
+        assert_eq!(s.cursors[0], 0, "another level's cursor is its own");
+    }
+
+    /// `LevelList::NextObject` (0x0064AC10): a cursor at or past the length goes back to 0, by a compare (0x0064AC2C), not a
+    /// remainder: a cursor of 4 on a list of 3 gives the first entry, not the second (4 % 3 = 1).
     #[test]
     fn level_list_next_object_restarts_at_the_first_when_the_cursor_is_past_the_length() {
         let mut s = AiSlice::default();
@@ -738,12 +769,16 @@ mod tests {
         assert_eq!(s.next_object(1, &list, &|_| true), Some(FIXTURE_IDS[1]));
     }
 
+    /// `LevelList::NextObject` (0x0064AC10): an id without an object (`GetGameObjectById` null, 0x0064AC5D) gives none, but
+    /// the cursor has stepped onto it, so the next call goes on from the entry after it.
     #[test]
     fn level_list_next_object_ends_the_pass_for_an_id_without_an_object() {
         let mut s = AiSlice::default();
-        let list = [FIXTURE_IDS[0], FIXTURE_IDS[1]];
-        assert_eq!(s.next_object(1, &list, &|id| id != FIXTURE_IDS[1]), None);
+        let list = FIXTURE_IDS;
+        let exists = |id: u32| id != FIXTURE_IDS[1];
+        assert_eq!(s.next_object(1, &list, &exists), None);
         assert_eq!(s.cursors[1], 1, "the cursor has stepped on");
+        assert_eq!(s.next_object(1, &list, &exists), Some(FIXTURE_IDS[2]));
     }
 
     #[test]
