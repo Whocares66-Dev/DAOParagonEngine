@@ -186,6 +186,17 @@ impl Functions<'_> {
             .unwrap_or(0)
     }
 
+    /// How far along its hold node's z an attack's projectile is held (+0x4F0, read by `CProjectile::AttachToHoldNode`
+    /// 0x007E6F70 at 0x007E7006): bitm_base's `ProjectileOffset` (column 0xFA66B18D, DAOLib dev/gda_schema.csv) of the base
+    /// item of the main hand's item of the active set (`CRules::GetFloat` on table 6, the column pushed at 0x006B6FE4, in
+    /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60); 0 with no item there or no such cell, the 0.0 the local is
+    /// given first (0x006B6F99).
+    pub(crate) fn weapon_projectile_offset(&self, creature: u32) -> f32 {
+        in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))
+            .and_then(|main| self.base_float(main, "ProjectileOffset"))
+            .unwrap_or(0.0)
+    }
+
     /// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
     /// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
     pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::combat::ability::AbilityRow) -> i32 {

@@ -172,6 +172,9 @@ pub(crate) mod recorded {
         pub lunges: Vec<Vec3>,
         pub placed: Vec<(i32, f32, crate::sync::Placement)>,
         pub held: Vec<u32>,
+        /// Where each held arrow hangs in its hold node's frame, and its crust effect
+        /// (the attack host's `arrow_held`).
+        pub held_at: Vec<(Vec3, i32)>,
         pub launched: Vec<(Vec3, Vec3)>,
         pub away: Vec<crate::swing::ArrowAway>,
     }

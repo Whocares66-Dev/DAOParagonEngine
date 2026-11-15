@@ -1,7 +1,7 @@
 //! A ranged attack's arrow drawn as the engine's `CProjectile` draws it (DAOLib dev/EFFECTS.md, "5. A projectile at
 //! impact"; dev/COMBAT.md, "An arrow's flight"): prj_base's ModelName (`w_arr_la01a_0` for row 1, the arrow) made at the
-//! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, 0 for
-//! the bows), detached at ProjectileFire (0x007E80E0), then moved each update and turned along its velocity (0x007E9170),
+//! shot's ProjectileLoad and held at the shooter's Prop01 (0x007E6F70, at (0, 0, ProjectileOffset) in the node, the main
+//! hand's bitm_base cell, with the ammunition's crust effect placed on it), detached at ProjectileFire (0x007E80E0), then moved each update and turned along its velocity (0x007E9170),
 //! where scripting/attack.rs's `Shot` flies it. At the arrival (0x007E90B0) it is made a child of the object it ends on at that
 //! object's aim hook (0x007E79D0), or left where it stopped; it stays prj_base's ImpactTimeout and fades with AlphaFade
 //! (render/vfx/projectile.rs's `Landed`, states 3 and 4), then is deleted. Its sounds are creature_sound.rs's (`ProjectileSound`).
@@ -37,8 +37,9 @@ pub struct ArrowSeen {
 
 #[derive(Clone, Copy, Debug)]
 pub enum ArrowPhase {
-    /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves.
-    Held,
+    /// Made and held at the shooter's Prop01 (state 1), each frame until it leaves: at `at` in the node's frame, its crust
+    /// effect `crust` (+0x4AC, 0 for none) placed on it (`paragon_core::attach_to_hold_node`, 0x007E6F70).
+    Held { at: Vec3, crust: i32 },
     /// In flight at `at` (the game's space), its velocity's way `heading`.
     Flying { at: Vec3, heading: Vec3 },
     /// Arrived at `at`. `target` is the object it ends on (the creature it hit, or an object that stopped it), none for a
@@ -65,6 +66,8 @@ struct Drawn {
     landed: bool,
     /// The creature or object it is stuck in: made a child of its model at its arrival (the exe's +0x441, +0x4C0 the target).
     stuck_in: Option<u32>,
+    /// Its crust effect has been asked for, the frame after its model is made (as a script projectile's, `Fired`).
+    crust_placed: bool,
 }
 
 pub struct ArrowsPlugin;
@@ -154,14 +157,23 @@ fn draw_arrows(
                 .and_then(|e| globals.get(*e).ok())
                 .map_or(Vec3::ZERO, |g| to_level.transform_point3(g.translation()));
             match ev.phase {
-                ArrowPhase::Held => {
+                ArrowPhase::Held { at, crust } => {
                     if let Some(entity) = found {
                         if let Ok((_, mut d, _)) = drawn.get_mut(entity) {
                             d.seen = now;
+                            // Its crust effect placed on it at scale 1 (0x007E7062), once its model's nodes are drawn.
+                            if !d.crust_placed {
+                                d.crust_placed = true;
+                                if crust != 0 {
+                                    commands
+                                        .entity(entity)
+                                        .insert(crate::render::vfx::PlacedEffect(i64::from(crust)));
+                                }
+                            }
                         }
                         continue;
                     }
-                    // Held at Prop01 at (0, 0, ProjectileOffset): the bows' offset is 0 (bitm_base rows 19, 20).
+                    // Held at Prop01 at (0, 0, ProjectileOffset) in the node's frame (core's `attach_to_hold_node`).
                     let (Some(model), Some(hand)) = (
                         model(),
                         entities
@@ -188,8 +200,9 @@ fn draw_arrows(
                                 flying: false,
                                 landed: false,
                                 stuck_in: None,
+                                crust_placed: false,
                             },
-                            Transform::IDENTITY,
+                            Transform::from_translation(at),
                             if hidden {
                                 Visibility::Hidden
                             } else {
@@ -235,6 +248,7 @@ fn draw_arrows(
                                         flying: true,
                                         landed: false,
                                         stuck_in: None,
+                                        crust_placed: false,
                                     },
                                     place,
                                     Visibility::default(),
@@ -527,6 +541,7 @@ mod tests {
             flying: true,
             landed: true,
             stuck_in,
+            crust_placed: false,
         }
     }
 
@@ -542,6 +557,7 @@ mod tests {
             flying: false,
             landed: false,
             stuck_in: None,
+            crust_placed: false,
         };
         /// Fixture: the shooter whose command ends.
         const SHOOTER: u32 = 1;

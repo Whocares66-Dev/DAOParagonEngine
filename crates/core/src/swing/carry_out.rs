@@ -64,8 +64,9 @@ pub trait AttackHost: CarrierHost {
     fn placed(&mut self, object: u32, row: i32, seconds: f32, placement: Placement);
     /// A hand's miss reached its AttackImpactReaction: `target` may evade (`PlayMissEvadeReaction` 0x006AAE20).
     fn evade(&mut self, target: u32);
-    /// The shot's arrow, made, shows held at the shooter's hand this frame.
-    fn arrow_held(&mut self, shooter: u32, key: u32, row: i32);
+    /// The shot's arrow, made, shows held at the shooter's hand this frame: a child of its Prop01 at `at` in that node's
+    /// frame, its crust effect `crust` (0 for none) placed on it (`CProjectile::AttachToHoldNode` 0x007E6F70).
+    fn arrow_held(&mut self, shooter: u32, key: u32, row: i32, at: Vec3, crust: i32);
     /// The arrow let go, for its sound: from where to where it is heard to fly, and for how long.
     fn arrow_launched(&mut self, shooter: u32, target: u32, row: i32, from: Vec3, to: Vec3, seconds: f32);
     /// The arrow is its own object from here ([`super::fly_arrows`] flies it), whatever becomes of the command.
@@ -201,6 +202,10 @@ impl AttackState {
                     o.creature.attack.hands[0] = crate::Hand::RESET;
                     o.creature.loaded.on_anim_event_projectile_load(shot.key);
                 }
+                // What the load writes for the hold: the main hand's `ProjectileOffset` (+0x4F0, 0x006B70DD) and the
+                // ammunition's `ITEM_CRUST` (+0x4AC, 0x006B7101).
+                shot.offset = f.weapon_projectile_offset(object);
+                shot.crust = f.weapon_projectile_crust(object);
                 // The load's end (`CProjectileManager::StartProjectile` 0x00679B10): the hook it will stick to, by the
                 // attack's result (`PickTargetHook` 0x006797D0, the C runtime's rand). An attack has no cast record's hook.
                 let result = s.swing.hands[0].result;
@@ -210,7 +215,8 @@ impl AttackState {
                 });
             }
             shot.held = true;
-            host.arrow_held(object, shot.key, shot.row);
+            let at = crate::effects::projectiles::attach_to_hold_node(shot.offset);
+            host.arrow_held(object, shot.key, shot.row, at, shot.crust);
         }
         if s.shot
             .as_ref()
@@ -692,6 +698,8 @@ impl AttackState {
                 miss: None,
                 load_at,
                 held: false,
+                offset: 0.0,
+                crust: 0,
                 hook: None,
             }),
         });
@@ -743,8 +751,9 @@ mod tests {
         fn evade(&mut self, target: u32) {
             self.evaded.push(target);
         }
-        fn arrow_held(&mut self, _shooter: u32, key: u32, _row: i32) {
+        fn arrow_held(&mut self, _shooter: u32, key: u32, _row: i32, at: Vec3, crust: i32) {
             self.held.push(key);
+            self.held_at.push((at, crust));
         }
         fn arrow_launched(&mut self, _shooter: u32, _target: u32, _row: i32, from: Vec3, to: Vec3, _seconds: f32) {
             self.launched.push((from, to));
@@ -1069,6 +1078,8 @@ mod tests {
             miss: None,
             load_at: Some(1.0),
             held: false,
+            offset: 0.0,
+            crust: 0,
             hook: None,
         });
         state.swing = Some(shot);
@@ -1082,6 +1093,9 @@ mod tests {
         let state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
         assert_eq!(host.held, [9, 9], "shown held each frame");
         assert!(state.swing.as_ref().unwrap().shot.as_ref().unwrap().held);
+        // No main hand item and no ammunition: the offset +0x4F0 is the 0.0 the load starts with (0x006B6F99), so the arrow
+        // hangs at the hold node's origin, and a crust +0x4AC of 0 places nothing (the JZ at 0x007E706C).
+        assert_eq!(host.held_at, [(Vec3::ZERO, 0); 2]);
         host.now = 2.1;
         let state = state.carry_out(&mut f, &mut host, attacker).expect("Fire plays on");
         assert!(state.swing.as_ref().unwrap().shot.is_none());
@@ -1099,6 +1113,73 @@ mod tests {
         host.now = 2.5;
         assert!(state.carry_out(&mut f, &mut host, attacker).is_none());
         assert_eq!(host.away.len(), 1, "the arrow flies on after the command");
+    }
+
+    /// `CProjectile::AttachToHoldNode` (0x007E6F70) with what the load wrote (`OnAnimEventProjectileLoad` 0x006B6F60): the
+    /// arrow hangs on the hold node at the unit z scaled by its offset +0x4F0 (0x007E7006..0x007E701B), the main hand's
+    /// bitm_base `ProjectileOffset` (column 0xFA66B18D, the store at 0x006B70DD), and its crust +0x4AC, the ammunition's
+    /// `ITEM_CRUST` (0x006B7101), is the effect placed on it (0x007E7062). Both are read once, at the load.
+    #[test]
+    fn a_held_arrow_hangs_at_its_weapons_offset_with_its_ammunitions_crust() {
+        /// Fixture: the bow's base item and its ProjectileOffset.
+        const BOW: i32 = 19;
+        const OFFSET: f32 = 0.25;
+        /// Fixture: the arrows' base item and their crust effect.
+        const ARROWS: i32 = 27;
+        const CRUST: i32 = 12;
+        struct Bows;
+        impl crate::world::game::Data for Bows {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+                (table == crate::items::BITM_BASE && column == "ProjectileOffset" && row == BOW).then_some(OFFSET)
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut world = World::default();
+        let (attacker, target, mut state) = attacking(&mut world, 0);
+        let mut item = |base: i32, slot: i32| {
+            let id = world.add(ObjectType::Item, "i", "i", crate::OBJECT_INVALID, Vec3::ZERO);
+            world.get_mut(id).unwrap().item = Some(crate::ItemData::of(&crate::ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..Default::default()
+            }));
+            world.get_mut(attacker).unwrap().equipped.insert(slot, id);
+            id
+        };
+        item(BOW, crate::items::SLOT_MAIN);
+        let arrows = item(ARROWS, crate::items::SLOT_RANGEDAMMO);
+        world
+            .get_mut(arrows)
+            .unwrap()
+            .locals
+            .ints
+            .insert("ITEM_CRUST".into(), CRUST);
+        state.swing = Some(shooting(target, 1));
+        let data = Bows;
+        let mut host = Recorded { now: 1.2, ..host() };
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&data);
+            state = state.carry_out(&mut f, &mut host, attacker).expect("the aim goes on");
+        }
+        assert_eq!(host.held_at, [(Vec3::new(0.0, 0.0, OFFSET), CRUST)]);
+        // The projectile keeps what its load wrote: the ammunition's crust changed afterwards is not read again.
+        world
+            .get_mut(arrows)
+            .unwrap()
+            .locals
+            .ints
+            .insert("ITEM_CRUST".into(), 0);
+        host.now = 1.4;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&data);
+        assert!(state.carry_out(&mut f, &mut host, attacker).is_some());
+        assert_eq!(host.held_at, [(Vec3::new(0.0, 0.0, OFFSET), CRUST); 2]);
     }
 
     /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7, key 9) loaded at 1 s and launched
@@ -1129,6 +1210,8 @@ mod tests {
             miss: None,
             load_at: Some(1.0),
             held: false,
+            offset: 0.0,
+            crust: 0,
             hook: None,
         });
         shot

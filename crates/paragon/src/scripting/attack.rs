@@ -386,12 +386,12 @@ impl AttackHost for Host<'_, '_, Shown<'_>> {
         performer.evade_for = Some(target);
     }
 
-    fn arrow_held(&mut self, shooter: u32, key: u32, row: i32) {
+    fn arrow_held(&mut self, shooter: u32, key: u32, row: i32, at: paragon_core::math::Vec3, crust: i32) {
         self.own.arrows.push(crate::render::arrows::ArrowSeen {
             shooter,
             key,
             row,
-            phase: crate::render::arrows::ArrowPhase::Held,
+            phase: crate::render::arrows::ArrowPhase::Held { at: at.glam(), crust },
         });
     }
 

@@ -426,6 +426,11 @@ pub struct Shot {
     /// drawn from then (arrows.rs).
     pub load_at: Option<f32>,
     pub held: bool,
+    /// What its load writes for its hold (`OnAnimEventProjectileLoad` 0x006B6F60), 0 each before: how far along Prop01's z
+    /// it is held (+0x4F0, `Functions::weapon_projectile_offset`) and the effect row placed on it (+0x4AC, the ammunition's
+    /// `ITEM_CRUST`), both read by `AttachToHoldNode` (0x007E6F70).
+    pub offset: f32,
+    pub crust: i32,
     /// The target's hook it sticks to (+0x4A8), picked as its load ends (`projectile_manager::start_hook`, 0x00679B10); none
     /// before, or with no target.
     pub hook: Option<u32>,

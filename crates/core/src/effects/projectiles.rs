@@ -116,6 +116,28 @@ impl Functions<'_> {
     }
 }
 
+/// `CProjectile::AttachToHoldNode` (0x007E6F70), where a started projectile's model is put. With its owner (+0x4BC), the
+/// owner's model and its hold node (`GetCasterHoldNode` 0x007E6DA0: the owner's crust hook +0x4B4 where that is not 0,
+/// else its `Prop01`) it is made that node's child at this place in the node's frame: the unit z (`Math::Vector4f::UnitZW`
+/// 0x0053DD30) scaled by the projectile's offset +0x4F0 (`ScaledXYZ` 0x00462010 at 0x007E701B), so (0, 0, `offset`). The
+/// offset is an attack's main hand's `ProjectileOffset` (`Functions::weapon_projectile_offset`) and 0 for every other
+/// projectile (the constructor's, which an ability's load and a placeable's leave).
+///
+/// The rest of the function is where its state is kept. With no owner, model or node the projectile is put at its source
+/// instead (+0x4D0, `SetPosition` at 0x007E705D): a script's, which has no owner and is made at its source
+/// (`Functions::add_projectile`). Its crust effect +0x4AC, where not 0, is then placed on it at scale 1 and kept at +0x480
+/// (0x007E7062..0x007E70A7): the host's, from [`Projectile::crust`] and an attack's `Shot::crust`. Last, the state +0x448
+/// goes from 0 to 1, held (0x007E70BA..0x007E70C2): `Shot::held`, and a script's projectile, made at 2, keeps its 2.
+///
+/// Left, each with its load. An ability's projectile (command type 0x19) is drawn only from its launch (the app's
+/// scripting/abilities.rs makes it there, released from the hold node's place), so it is not shown held and the
+/// ammunition's crust an archer's ability gives it (`ITEM_CRUST`, 0x006B7087) is not placed: its making at the load is
+/// `OnAnimEventProjectileLoad`'s (0x006B6F60). A placeable's is not drawn held on its owner: nothing raises the event
+/// that makes it ([`Functions::placeable_on_anim_event_projectile_load`]).
+pub fn attach_to_hold_node(offset: f32) -> Vec3 {
+    Vec3::Z * offset
+}
+
 /// A projectile a script fired, as the `CProjectile` (0x007E8410) keeps what the script handler
 /// writes (DAOLib dev/script_commands/objects.md): its prj_base row (+0x4A4), the target point
 /// (+0x4E0) and object (+0x4C0, none for FireProjectile), the crust effect (+0x4AC, the effect the start 0x007E7062
@@ -491,6 +513,61 @@ mod tests {
         spawn: Vec3::new(5.0, 2.0, 1.0),
         impact: Vec3::new(4.0, 2.0, 1.0),
     };
+
+    /// `AttachToHoldNode` (0x007E6F70): the model is made the hold node's child at `UnitZW` (0, 0, 1) scaled by the offset
+    /// +0x4F0 (0x007E7006..0x007E701B, `ScaledXYZ` 0x00462010), in the node's frame: along its z alone, either way, and at
+    /// the node's own origin for the 0 every projectile but an attack's has.
+    #[test]
+    fn attach_to_hold_node_0x007e6f70_is_the_unit_z_scaled_by_the_offset() {
+        assert_eq!(attach_to_hold_node(0.5), Vec3::new(0.0, 0.0, 0.5));
+        assert_eq!(attach_to_hold_node(-2.0), Vec3::new(0.0, 0.0, -2.0));
+        assert_eq!(attach_to_hold_node(0.0), Vec3::ZERO);
+    }
+
+    /// `AttachToHoldNode` (0x007E6F70) for a script's projectile (FireProjectile, 0x00661C70): it has no owner (+0x4BC -1, so
+    /// `GetObjectById` answers none, the JZ at 0x007E6FB2), and is put at its source +0x4D0 (`SetPosition` at 0x007E705D);
+    /// its crust +0x4AC is kept for the effect placed on it (0x007E7062); and its state +0x448, made 2 by the handler
+    /// (0x00661E22), is not 0 and stays flying (the JNZ at 0x007E70C0).
+    #[test]
+    fn a_scripts_projectile_sits_at_its_source_with_its_crust_and_stays_flying() {
+        use crate::{Machine, Op, Script, Value};
+        /// Fixture: the prj_base row and the crust effect the script asks for.
+        const ROW: i32 = 3;
+        const CRUST: i32 = 1043;
+        let source = Vec3::new(1.0, 2.0, 0.5);
+        let point = Vec3::new(6.0, 2.0, 0.5);
+        let mut world = World::default();
+        // The compiler pushes the last argument first, a vector as its three floats, x first.
+        let mut ops = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(CRUST)),
+        ];
+        for v in [point, source] {
+            ops.extend(v.to_array().map(|f| Op::Const(Value::Float(f))));
+        }
+        ops.extend([
+            Op::Const(Value::Int(ROW)),
+            Op::Action {
+                command: crate::script_commands::FIRE_PROJECTILE,
+                args: 6,
+            },
+            Op::Retn,
+        ]);
+        let script = std::sync::Arc::new(Script::assemble("fire", ops));
+        let mut machine = Machine::default();
+        machine
+            .run(&script, &mut Functions::new(&mut world))
+            .expect("FireProjectile runs");
+        let id = match machine.stack().last() {
+            Some(Value::Object(id)) => *id,
+            other => panic!("FireProjectile answered {other:?}"),
+        };
+        let o = world.get(id).expect("the projectile");
+        assert_eq!(o.position, source);
+        let p = o.projectile.as_ref().expect("a projectile");
+        assert_eq!((p.owner, p.crust, p.launched), (OBJECT_INVALID, CRUST, true));
+    }
 
     /// 0x007E7B1D/0x007E7B28: without both nodes the arrow is put at the hook's origin, unturned, whatever the result.
     #[test]
