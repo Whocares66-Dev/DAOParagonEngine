@@ -2429,14 +2429,16 @@ fn start_char_gen_0x0066b0e0_skips_creation_in_a_runcutscene_launch() {
     assert_eq!(w.interface.start_chargen, None);
     assert!(!w.interface.chargen_import_enabled);
     assert!(w.interface.mode_requests.is_empty());
-    let (_, _) = start_char_gen_run(&mut w, Some(&RunCutscene), &[O(hero), I(1), I(0)]);
+    let (result, _) = start_char_gen_run(&mut w, Some(&RunCutscene), &[O(hero), I(1), I(0)]);
+    assert!(result.is_ok());
     assert_eq!(w.interface.start_chargen, Some((hero, 1)));
     assert!(w.interface.chargen.level_up);
     assert!(!w.interface.mode_requests.is_empty());
     // Without the launch option creation goes ahead.
     let mut w = World::default();
     let hero = w.hero();
-    start_char_gen_run(&mut w, Some(&AddIns), &[O(hero), I(0), I(1)]);
+    let (result, _) = start_char_gen_run(&mut w, Some(&AddIns), &[O(hero), I(0), I(1)]);
+    assert!(result.is_ok());
     assert_eq!(w.interface.start_chargen, Some((hero, 0)));
 }
 
