@@ -8878,23 +8878,51 @@ mod object_rule_tests {
         assert_eq!(o.orientation, Vec3::new(0.0, 1.0, 0.0));
     }
 
-    /// `CAppearance::SetGore` (0x00747C40): a creature's gore is kept within 0 and 1, a NaN taken as 1.0; anything but a creature
-    /// takes none. The script's `SetCreatureGoreLevel` and a cut's SetGore action and its reset go through it.
+    /// `CAppearance::SetGore` (0x00747C40) belongs to a creature's appearance. Anything but a creature has none and takes no gore,
+    /// so its gore stays 0.
     #[test]
-    fn appearance_set_gore_0x00747c40_clamps_a_creatures_gore() {
-        /// Fixture: a gore past the top.
-        const PAST_THE_TOP: f32 = 2.0;
+    fn appearance_set_gore_0x00747c40_a_non_creature_takes_none() {
         let (mut w, area) = world();
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.get_mut(c).unwrap().set_gore(PAST_THE_TOP);
-        assert_eq!(w.get(c).unwrap().gore, 1.0);
-        w.get_mut(c).unwrap().set_gore(-1.0);
-        assert_eq!(w.get(c).unwrap().gore, 0.0);
-        w.get_mut(c).unwrap().set_gore(f32::NAN);
-        assert_eq!(w.get(c).unwrap().gore, 1.0);
         w.get_mut(p).unwrap().set_gore(1.0);
         assert_eq!(w.get(p).unwrap().gore, 0.0, "a placeable has no appearance to take it");
+    }
+
+    /// A creature's gore after `CAppearance::SetGore` (0x00747C40) is given `gore`.
+    fn gore_after(gore: f32) -> f32 {
+        let (mut w, area) = world();
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        w.get_mut(c).unwrap().set_gore(gore);
+        w.get(c).unwrap().gore
+    }
+
+    /// `CAppearance::SetGore` (0x00747C40): a gore within 0 and 1 is kept as given (0x00747C93), and -0.0 stays -0.0: it compares
+    /// equal to 0.0 at 0x00747C61, so it is never replaced.
+    #[test]
+    fn appearance_set_gore_0x00747c40_keeps_a_gore_within_0_and_1() {
+        assert_eq!([0.0, 0.25, 0.5, 0.999].map(gore_after), [0.0, 0.25, 0.5, 0.999]);
+        let neg_zero = gore_after(-0.0);
+        assert_eq!(neg_zero, 0.0);
+        assert!(neg_zero.is_sign_negative());
+    }
+
+    /// `CAppearance::SetGore` (0x00747C40): a gore of 1 or more is stored as 1.0 (the `JP` at 0x00747C4D, the store at 0x00747C89).
+    #[test]
+    fn appearance_set_gore_0x00747c40_makes_1_and_above_1() {
+        assert_eq!([1.0, 1.5, 2.0, f32::INFINITY].map(gore_after), [1.0; 4]);
+    }
+
+    /// `CAppearance::SetGore` (0x00747C40): a gore below 0 is stored as 0.0 (the FLDZ at 0x00747C72).
+    #[test]
+    fn appearance_set_gore_0x00747c40_makes_below_0_zero() {
+        assert_eq!([-0.001, -1.0, f32::NEG_INFINITY].map(gore_after), [0.0; 3]);
+    }
+
+    /// `CAppearance::SetGore` (0x00747C40): a NaN is stored as 1.0. Its unordered compare with 1 takes the `JP` at 0x00747C4D
+    /// and fails the `JNP` at 0x00747C85.
+    #[test]
+    fn appearance_set_gore_0x00747c40_makes_a_nan_1() {
+        assert_eq!(gore_after(f32::NAN), 1.0);
     }
 }
 
