@@ -700,6 +700,99 @@ mod tests {
         assert_eq!(vis.rooms_seen(&[3], &[]), Some(vec![3]));
     }
 
+    fn two_rooms() -> RoomVisibility {
+        let mut vis = RoomVisibility::for_level(
+            "lvl".into(),
+            HashMap::from([(1, vec![]), (2, vec![])]),
+            HashMap::new(),
+            vec![],
+        );
+        vis.rooms_seen(&[1], &[]);
+        vis.advance_fades(0.0);
+        vis
+    }
+
+    /// `CCArea::Update` 0x0068AFA5-0x0068AFD0: a party in other rooms than the list kept (+0x60C) sets +0x608, the new list
+    /// is kept, and RoomsSeen runs on it at once.
+    #[test]
+    fn update_0x0068af30_a_change_of_the_partys_rooms_runs_rooms_seen() {
+        let mut vis = two_rooms();
+        assert!(!vis.dirty);
+        assert_eq!(vis.rooms_seen(&[2], &[]), Some(vec![2]));
+        assert_eq!(vis.last_party, vec![2]);
+        assert_eq!((vis.state[&1], vis.state[&2]), (SEEN_BEFORE, IN_VIEW));
+        assert_eq!(vis.rooms_seen(&[2], &[]), None, "the new list is the one kept");
+    }
+
+    /// FUN_00633160 compares the ordered lists: the same rooms in another member order are a change.
+    #[test]
+    fn update_0x0068af30_the_member_order_of_the_rooms_is_a_change() {
+        let mut vis = two_rooms();
+        assert_eq!(vis.rooms_seen(&[1, 2], &[]), Some(vec![1, 2]));
+        assert_eq!(vis.rooms_seen(&[2, 1], &[]), Some(vec![2, 1]));
+        assert_eq!(vis.last_party, vec![2, 1]);
+    }
+
+    /// 0x0068AFC5: the same rooms and +0x608 clear: RoomsSeen does not run, and no state or fade is touched.
+    #[test]
+    fn update_0x0068af30_an_unchanged_party_with_the_flag_clear_does_nothing() {
+        let mut vis = two_rooms();
+        vis.state.insert(2, SEEN_BEFORE);
+        let fade = vis.dark[&1];
+        assert_eq!(vis.rooms_seen(&[1], &[]), None);
+        assert_eq!(vis.state[&2], SEEN_BEFORE);
+        let now = vis.dark[&1];
+        assert_eq!(
+            (now.from, now.to, now.elapsed, now.level),
+            (fade.from, fade.to, fade.elapsed, fade.level)
+        );
+    }
+
+    /// 0x0068AFBD: +0x608 set (a door's change) runs RoomsSeen for the same party.
+    #[test]
+    fn update_0x0068af30_the_changed_flag_runs_rooms_seen_for_the_same_party() {
+        let mut vis = two_rooms();
+        vis.note_doors(&[Door {
+            pair: (1, 2),
+            blocks: true,
+        }]);
+        assert!(vis.dirty);
+        assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1]));
+        assert!(!vis.dirty);
+        // The same doors again: no change, no run.
+        vis.note_doors(&[Door {
+            pair: (1, 2),
+            blocks: true,
+        }]);
+        assert_eq!(vis.rooms_seen(&[1], &[]), None);
+    }
+
+    /// 0x0068AF6F: suspended for a cut (+0x3FC clear), the update skips the rooms; the suspend set +0x608, so the first
+    /// update after the cut works them out again for the same party.
+    #[test]
+    fn update_0x0068af30_a_cut_skips_the_rooms_and_its_end_works_them_out_again() {
+        let mut vis = two_rooms();
+        assert!(vis.suspended_for_cut(true), "skipped while the cut lasts");
+        assert_eq!(vis.state[&2], IN_VIEW, "the suspend's every room in view");
+        assert!(!vis.suspended_for_cut(false));
+        assert_eq!(vis.rooms_seen(&[1], &[]), Some(vec![1]));
+        assert_eq!((vis.state[&1], vis.state[&2]), (IN_VIEW, NEVER_SEEN));
+    }
+
+    /// 0x0068AFF5-0x0068B023: each room's fade advances by the frame's seconds, after RoomsSeen started it that frame.
+    #[test]
+    fn update_0x0068af30_the_rooms_fades_advance_after_rooms_seen() {
+        let mut vis = two_rooms();
+        assert_eq!(vis.rooms_seen(&[2], &[]), Some(vec![2]));
+        assert_eq!(vis.dark_of(2), 1.0, "started, not yet advanced");
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        assert!((vis.dark_of(2) - 0.5).abs() < 1e-6);
+        assert!((vis.dark_of(1) - DARK_SEEN_BEFORE / 2.0).abs() < 1e-6);
+        vis.advance_fades(FADE_SECONDS / 2.0);
+        assert!((vis.dark_of(1) - DARK_SEEN_BEFORE).abs() < 1e-6);
+        assert!(vis.dark_of(2).abs() < 1e-6);
+    }
+
     /// 0x0068871D/0x00688724: an area with no rooms (`GetRoomCount` 0x0067B4B0 of 0) is left as it is: no state, no seen
     /// list, and +0x608 stays set.
     #[test]
