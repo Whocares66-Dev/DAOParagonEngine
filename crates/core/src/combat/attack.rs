@@ -2544,6 +2544,104 @@ mod tests {
         }
     }
 
+    /// A world with a creature of appearance `appearance` (the caster) and a placeable.
+    fn caster_world(appearance: i32) -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let caster = world.add(ObjectType::Creature, "caster", "caster", area, Vec3::ZERO);
+        world.get_mut(caster).unwrap().appearance = appearance;
+        let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
+        (world, caster, door)
+    }
+
+    /// The caster's skip as `IsInsideCasterSpace` (0x007E6A10) answers it over [`Appearances`].
+    fn skip_of(world: &mut World, caster: u32) -> f32 {
+        let mut f = Functions::new(world);
+        f.data = Some(&Appearances);
+        arrow_sweep_skip(&f, caster)
+    }
+
+    /// Whether one update of an arrow under `flight` that has flown `flown`, 1 m a step toward 10 m off, asks the sweep.
+    fn sweeps(flight: &Flight, flown: f32, skip: f32) -> bool {
+        let aim = Vec3::new(10.0, 0.0, 0.0);
+        let mut arrow = launched(Vec3::ZERO, flight, aim);
+        arrow.flown = flown;
+        let mut asked = false;
+        arrow.update(flight, 1.0 / 60.0, aim, skip, 1, 2, &mut || 0, &mut |_, _, _| {
+            asked = true;
+            None
+        });
+        asked
+    }
+
+    /// A Simulation row (+0x3A non-zero, `JNZ` at 0x007E6A29) is never inside its caster's space: its first step is swept
+    /// although a live creature caster's space plus 1.2 m is far over the distance flown.
+    #[test]
+    fn is_inside_caster_space_0x007e6a10_a_simulation_row_is_never_inside() {
+        let (mut world, caster, _) = caster_world(7);
+        let skip = skip_of(&mut world, caster);
+        assert!(skip > 1.0);
+        let simulation = Flight {
+            simulation: true,
+            mass: 1.0,
+            ..ARROW
+        };
+        assert!(sweeps(&simulation, 0.0, skip));
+        // The same caster's arrow on a row without the flag is inside there.
+        assert!(!sweeps(&ARROW, 0.0, skip));
+    }
+
+    /// The caster id names no creature (`GetCreatureById` null, `JZ` at 0x007E6A3F): gone or a placeable, not inside, so the
+    /// sweep runs from the first step.
+    #[test]
+    fn is_inside_caster_space_0x007e6a10_without_a_creature_caster_is_not_inside() {
+        let (mut world, _, door) = caster_world(7);
+        for id in [door, 999, OBJECT_INVALID] {
+            let skip = skip_of(&mut world, id);
+            assert_eq!(skip, 0.0, "{id}");
+            assert!(sweeps(&ARROW, 0.0, skip), "{id}");
+        }
+    }
+
+    /// Inside while the caster's `PerSpace` (slot 0x9C) plus 1.2 m (the double at 0xAFEBC0) is over the distance flown: the
+    /// sweep is skipped just under it.
+    #[test]
+    fn is_inside_caster_space_0x007e6a10_is_inside_under_per_space_and_1_2() {
+        let (mut world, caster, _) = caster_world(7);
+        let skip = skip_of(&mut world, caster);
+        assert_eq!(skip, 0.7 + ARROW_SWEEP_BEYOND_SPACE);
+        assert!(!sweeps(&ARROW, 0.0, skip));
+        assert!(!sweeps(&ARROW, skip - 0.01, skip));
+        assert!(sweeps(&ARROW, skip + 0.01, skip));
+    }
+
+    /// A tie is outside (`FCOMPP`, `TEST AH, 0x41` / `JNZ` at 0x007E6A61 to 0x007E6A68): flown exactly the space plus 1.2 m,
+    /// the sweep runs.
+    #[test]
+    fn is_inside_caster_space_0x007e6a10_a_tie_is_outside() {
+        let (mut world, caster, _) = caster_world(1);
+        let skip = skip_of(&mut world, caster);
+        assert_eq!(skip, 0.35 + ARROW_SWEEP_BEYOND_SPACE);
+        assert!(sweeps(&ARROW, skip, skip));
+    }
+
+    /// The caster's space is asked at each call (the virtual call at 0x007E6A4B): its appearance changed, the next skip is the
+    /// new radius's.
+    #[test]
+    fn is_inside_caster_space_0x007e6a10_reads_the_space_at_each_call() {
+        let (mut world, caster, _) = caster_world(1);
+        let before = skip_of(&mut world, caster);
+        world.get_mut(caster).unwrap().appearance = 7;
+        let after = skip_of(&mut world, caster);
+        assert_eq!(
+            (before, after),
+            (0.35 + ARROW_SWEEP_BEYOND_SPACE, 0.7 + ARROW_SWEEP_BEYOND_SPACE)
+        );
+        // Flown between the two: inside under the new space, not under the old.
+        assert!(sweeps(&ARROW, 1.7, before));
+        assert!(!sweeps(&ARROW, 1.7, after));
+    }
+
     #[test]
     fn a_ballistic_flight_falls_by_its_mass_and_is_swept_from_its_first_step() {
         let aim = Vec3::new(30.0, 0.0, 0.0);
