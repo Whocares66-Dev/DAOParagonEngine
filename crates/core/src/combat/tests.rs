@@ -7089,6 +7089,67 @@ fn set_creature_mana_or_stamina_0x0066cd00_leaves_anything_not_a_creature() {
     assert!(call(&mut w, c, SET_CREATURE_STAMINA, &[O(OBJECT_INVALID), I(5)]).is_empty());
 }
 
+/// GetCreatureMaxManaOrStamina (0x0066CDC0) answers property 8's total (slot +0xC, `GetTotal`, 0x0066CE4C): the base and
+/// the modifier, whatever the current.
+#[test]
+fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_the_total_not_the_current() {
+    let (mut w, c) = mana_world(true);
+    call(&mut w, c, SET_CREATURE_MANA, &[O(c), I(4)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
+    call(
+        &mut w,
+        c,
+        SET_CREATURE_PROPERTY,
+        &[O(c), I(MANA_STAMINA), F(6.0), I(crate::world::properties::MODIFIER)],
+    );
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(36)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MANA, &[O(c)]), [I(4)]);
+}
+
+/// The total is truncated toward zero (`_ftol2_sse` at 0x0066CE5A): 30.7 answers 30.
+#[test]
+fn get_creature_max_mana_or_stamina_0x0066cdc0_truncates_the_total() {
+    let (mut w, c) = mana_world(true);
+    w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), 30.7);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]), [I(30)]);
+    assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]), [I(30)]);
+}
+
+/// GetCreatureMaxMana and GetCreatureMaxStamina are one handler: both answer property 8's total, a warrior's and a
+/// mage's alike.
+#[test]
+fn get_creature_max_mana_or_stamina_0x0066cdc0_is_one_property_whatever_the_class() {
+    for class in [1.0, 2.0] {
+        let (mut w, c) = mana_world(true);
+        w.get_mut(c).unwrap().properties.insert((27, BASE), class);
+        call(&mut w, c, SET_CREATURE_MAX_STAMINA, &[O(c), I(25)]);
+        assert_eq!(
+            call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(c)]),
+            [I(25)],
+            "class {class}"
+        );
+        assert_eq!(
+            call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(c)]),
+            [I(25)],
+            "class {class}"
+        );
+    }
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers -1 (EDI's `OR -1` at 0x0066CDEE), a placeable
+/// with a property 8 of its own too.
+#[test]
+fn get_creature_max_mana_or_stamina_0x0066cdc0_answers_minus_1_for_anything_not_a_creature() {
+    let (mut w, c) = mana_world(true);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().properties.insert((MANA_STAMINA, BASE), 30.0);
+    for o in [p, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, c, GET_CREATURE_MAX_MANA, &[O(o)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, GET_CREATURE_MAX_STAMINA, &[O(o)]), [I(-1)]);
+    }
+}
+
 /// The death-duration effects `o` holds.
 fn death_effects(w: &World, o: u32) -> usize {
     w.get(o)
