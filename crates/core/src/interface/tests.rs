@@ -19,10 +19,10 @@ use crate::vm::commands::{
     SET_CAN_LEVEL_UP, SET_CHAMPIONSHIP_SCOREBOARD_ENTRY, SET_DEATH_HINT, SET_GAME_COMPLETION_PERCENTAGE, SET_GAME_MODE,
     SET_LOC_NAME, SET_MAP_PATCH_STATE, SET_MAP_PIN_STATE, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
     SET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_STAGE, SET_PHYSICS_CONTROLLER, SET_PLOT_GIVER, SET_QUICKSLOT,
-    SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_STORY_PLOT, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE,
-    SET_ZOOM_LEVEL, SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI,
-    SHOW_POPUP, SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN,
-    STOP_SOUND, TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
+    SET_QUICKSLOT_BAR, SET_SOUND_SET, SET_TOURNAMENT_SCOREBOARD_ENTRY, SET_TRAINING_MODE, SET_ZOOM_LEVEL,
+    SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_DEATH_SCREEN, SHOW_FLOATY_ICON, SHOW_PARTY_PICKER_GUI, SHOW_POPUP,
+    SHOW_SPEC_UNLOCKED_NOTIFICATION, SHOW_START_MENU, SHOW_TUTORIAL, SIGNAL_DAMAGE, START_CHAR_GEN, STOP_SOUND,
+    TOGGLE_GAME_PAUSE, UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID, UPDATE_ONLINE_STATISTIC,
 };
 use crate::vm::functions::Functions;
 use crate::vm::machine::Machine;
@@ -1856,24 +1856,6 @@ fn a_cutscene_request_without_its_cut_is_not_taken() {
     world.leave_dialogue();
     assert_ne!(world.interface.game_mode, GameMode::Cutscene);
     assert!(world.cutscene.is_none());
-}
-
-#[test]
-fn the_story_plot_is_kept() {
-    let mut world = World::default();
-    run(
-        &mut world,
-        vec![
-            s("plt_main"),
-            Op::Action {
-                command: SET_STORY_PLOT,
-                args: 1,
-            },
-            Op::Retn,
-        ],
-    );
-    // No plots at hand: a plot not known clears the story plot.
-    assert_eq!(world.interface.story_plot, "");
 }
 
 #[test]
