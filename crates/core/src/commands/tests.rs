@@ -10,10 +10,11 @@ use crate::vm::commands::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_ATTACK, COMMAND_EQUIP_ITEM, COMMAND_FLY, COMMAND_JUMP_TO_LOCATION,
     COMMAND_MOVE_TO_MULTI_LOCATIONS, COMMAND_MOVE_TO_OBJECT, COMMAND_PLAY_ANIMATION, COMMAND_SHEATHE_WEAPONS,
     COMMAND_START_CONVERSATION, COMMAND_UNEQUIP_ITEM, COMMAND_UNSHEATHE_WEAPONS, COMMAND_WAIT, GET_COMMAND_BY_INDEX,
-    GET_CURRENT_COMMAND, GET_EVENT_LOCATION, GET_EVENT_RESOURCE, GET_FACING, GET_FACING_FROM_LOCATION, GET_LOCATION,
-    GET_ORIENTATION_FROM_LOCATION, GET_PREVIOUS_COMMAND, INTERACT_WITH_OBJECT, IS_LOCATION_VALID, REMOVE_COMMAND,
-    REMOVE_COMMAND_BY_INDEX, SET_COMMAND_FLOAT, SET_COMMAND_INT, SET_EVENT_LOCATION, SET_EVENT_RESOURCE,
-    SET_EVENT_SCRIPT, SET_FACING, SET_LOCATION, SET_LOCATION_AREA, SET_LOCATION_FACING, SET_LOCATION_ORIENTATION,
+    GET_COMMAND_QUEUE_SIZE, GET_CURRENT_COMMAND, GET_EVENT_LOCATION, GET_EVENT_RESOURCE, GET_FACING,
+    GET_FACING_FROM_LOCATION, GET_LOCATION, GET_ORIENTATION_FROM_LOCATION, GET_PREVIOUS_COMMAND, INTERACT_WITH_OBJECT,
+    IS_LOCATION_VALID, REMOVE_COMMAND, REMOVE_COMMAND_BY_INDEX, SET_COMMAND_FLOAT, SET_COMMAND_INT, SET_EVENT_LOCATION,
+    SET_EVENT_RESOURCE, SET_EVENT_SCRIPT, SET_FACING, SET_LOCATION, SET_LOCATION_AREA, SET_LOCATION_FACING,
+    SET_LOCATION_ORIENTATION,
 };
 use crate::vm::events::EventData;
 use crate::vm::functions::Functions;
@@ -6235,4 +6236,104 @@ fn command_attack_0x0066e710_makes_a_new_command_each_call() {
     assert_ne!(a.id, 0);
     assert_ne!(b.id, 0);
     assert_ne!(a.id, b.id);
+}
+
+/// A command of `kind` with nothing else set.
+fn of_kind(kind: i32) -> CommandData {
+    CommandData {
+        kind,
+        ..CommandData::default()
+    }
+}
+
+/// GetCommandQueueSize (0x0066D1C0): the size of the object's queue (+0x2CC, its count read at 0x0066D1FC), each
+/// command added counted, so it grows one at a time.
+#[test]
+fn get_command_queue_size_0x0066d1c0_counts_the_queued_commands() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for n in 1..=3 {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+        assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(n)]);
+    }
+    let _ = completions(&mut w);
+}
+
+/// GetCommandQueueSize (0x0066D1C0): the command under way, popped off the queue by `StartNextCommand` (0x0073C7D0)
+/// into +0x2DC, is not in the queue and not counted.
+#[test]
+fn get_command_queue_size_0x0066d1c0_does_not_count_the_command_under_way() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    for _ in 0..2 {
+        let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+    }
+    w.start_next(c);
+    assert!(w.get(c).unwrap().current.is_some());
+    assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(1)]);
+    let _ = completions(&mut w);
+}
+
+/// GetCommandQueueSize (0x0066D1C0): an object with nothing queued answers 0.
+#[test]
+fn get_command_queue_size_0x0066d1c0_is_0_for_an_empty_queue() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(0)]);
+}
+
+/// GetCommandQueueSize (0x0066D1C0): an id `GetObjectById` (0x005D5BE0 at 0x0066D1ED) does not find answers the 0 ESI
+/// is cleared to (0x0066D1CD, `JZ` at 0x0066D1F4).
+#[test]
+fn get_command_queue_size_0x0066d1c0_is_0_for_an_id_not_found() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    w.get_mut(c).unwrap().commands.push_back(of_kind(WAIT));
+    for id in [OBJECT_INVALID, 0x0012_3456] {
+        assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(id)]), [I(0)], "{id}");
+    }
+}
+
+/// GetCommandQueueSize (0x0066D1C0): `GetObjectById` (0x005D5BE0) finds no module, area or party, so each answers 0
+/// whatever its record holds queued; a creature's same queue is counted.
+#[test]
+fn get_command_queue_size_0x0066d1c0_is_0_for_the_module_an_area_or_the_party() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for id in [area, w.module(), w.party(), c] {
+        if let Some(o) = w.get_mut(id) {
+            o.commands.push_back(of_kind(WAIT));
+            o.commands.push_back(of_kind(WAIT));
+        }
+    }
+    for id in [area, w.module(), w.party()] {
+        assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(id)]), [I(0)], "{id}");
+    }
+    assert_eq!(call(&mut w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(2)]);
+}
+
+/// GetCommandQueueSize (0x0066D1C0): one object popped (0x0066D1CF), one int pushed (0x0066D20A), and the value
+/// under the argument left as it was.
+#[test]
+fn get_command_queue_size_0x0066d1c0_pops_one_object_and_pushes_one_int() {
+    use crate::vm::machine::{Op, Script};
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ops = vec![
+        Op::Const(I(7)),
+        Op::Const(O(c)),
+        Op::Action {
+            command: GET_COMMAND_QUEUE_SIZE,
+            args: 1,
+        },
+        Op::Retn,
+    ];
+    let script = std::sync::Arc::new(Script::assemble("test", ops));
+    let mut m = Machine::default();
+    m.caller = c;
+    m.run(&script, &mut Functions::new(&mut w)).unwrap();
+    assert_eq!(m.stack(), [I(7), I(0)]);
 }

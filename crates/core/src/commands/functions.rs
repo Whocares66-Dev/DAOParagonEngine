@@ -310,11 +310,15 @@ impl Functions<'_> {
                 }
                 m.push(Value::Int(exists.into()));
             }
-            // GetCommandQueueSize 0x0066D1C0: handler (DAOLib dev/script_commands)
+            // GetCommandQueueSize 0x0066D1C0: handler (DAOLib dev/script_commands). The size (the list's count, its +0x8 read
+            // at 0x0066D1FC) of the object's queue (+0x2CC), the commands waiting, not the one under way (`current`). The
+            // object is `GetObjectById`'s (0x005D5BE0 at 0x0066D1ED, `World::object`): an id not found, or the module's, an
+            // area's or the party's, answers 0 (ESI cleared at 0x0066D1CD).
+            // Left: the -0x27E of a push out of memory (0x0066D20A): `Machine::push` cannot fail.
             GET_COMMAND_QUEUE_SIZE => {
                 let object = m.pop_object()?;
                 m.push(Value::Int(
-                    self.world.get(object).map_or(0, |o| o.commands.len() as i32),
+                    self.world.object(object).map_or(0, |o| o.commands.len() as i32),
                 ));
             }
             // GetCurrentCommand 0x0065BEF0: handler (DAOLib dev/script_commands)
