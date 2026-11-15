@@ -1381,10 +1381,17 @@ impl World {
             {
                 continue;
             }
-            if let Some(o) = self.objects.get_mut(&id) {
-                for e in o.effects.iter_mut().filter(|e| e.kind == TYPE_2_EFFECT && !e.invalid) {
-                    e.visual_stopped = true;
-                }
+            let matching: Vec<i32> = self.objects.get(&id).map_or_else(Vec::new, |o| {
+                o.effects
+                    .iter()
+                    .filter(|e| e.kind == TYPE_2_EFFECT && !e.invalid)
+                    .map(|e| e.id)
+                    .collect()
+            });
+            for effect in matching {
+                // `StopEffectVisualsMatching` (0x007A07F0, CALL at 0x007F30E3) walks with `RemoveVisualEffectKeep` (0x007A0210):
+                // `RemoveVisualEffect` 0x007A0150, so only a visual made is stopped, and the host is handed its stop.
+                crate::effects::apply::remove_visual_effect(self, id, effect);
             }
         }
     }

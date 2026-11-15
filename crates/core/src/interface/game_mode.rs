@@ -569,6 +569,11 @@ mod game_modes_tests {
         let effect = |invalid| EffectData {
             kind: 2,
             invalid,
+            // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): only a made one is stopped (0x007A0162).
+            engine: crate::effects::EngineArguments {
+                ints: vec![0, 0, 77],
+                ..Default::default()
+            },
             ..EffectData::default()
         };
         let live = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);

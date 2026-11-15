@@ -2802,12 +2802,18 @@ fn a_conversations_start_stops_the_type_2_visuals_of_the_area() {
     let creature = creature(&mut world, "");
     let area = world.get(creature).unwrap().area;
     let c = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    let two = held(2, DURATION_TEMPORARY, 0, c, 1);
-    let crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
-    world.get_mut(c).unwrap().effects = vec![two, crust];
+    // Each visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0), but the last type 2's.
+    let mut two = held(2, DURATION_TEMPORARY, 0, c, 1);
+    two.engine.ints = vec![0, 0, 77];
+    let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
+    crust.engine.ints = vec![0, 0, 77];
+    let unmade = held(2, DURATION_TEMPORARY, 0, c, 3);
+    world.get_mut(c).unwrap().effects = vec![two, crust, unmade];
     world.clear_type2_effect_visuals_in_area(area);
     let stopped: Vec<_> = world.get(c).unwrap().effects.iter().map(|e| e.visual_stopped).collect();
-    assert_eq!(stopped, [true, false]);
+    // `RemoveVisualEffect` (0x007A0150, through 0x007A07F0): the made type 2 visual alone, its stop the host's, not immediate.
+    assert_eq!(stopped, [true, false, false]);
+    assert_eq!(world.pictures.stops, [(c, 1, false)]);
 }
 
 /// `StopEffectVisualsMatching` (0x007F30E3, from `ClearType2EffectVisualsInArea` 0x007F2FF0) adds `InvalidWordIs` to the matchers:
@@ -2819,9 +2825,11 @@ fn a_conversations_start_leaves_an_invalid_type_2_effect_alone() {
     let area = world.get(c).unwrap().area;
     let mut stale = held(2, DURATION_TEMPORARY, 0, c, 1);
     stale.invalid = true;
+    stale.engine.ints = vec![0, 0, 77]; // its visual made
     world.get_mut(c).unwrap().effects = vec![stale];
     world.clear_type2_effect_visuals_in_area(area);
     assert!(!world.get(c).unwrap().effects[0].visual_stopped);
+    assert!(world.pictures.stops.is_empty());
 }
 
 /// `SEffectsHolder::RemoveEffectById` (0x007A1740): includeProtected false (0x007A179C), so an equipped, innate or death
