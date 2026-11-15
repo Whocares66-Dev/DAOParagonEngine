@@ -235,7 +235,8 @@ pub(in crate::scripting) fn effect_poses(
         // `s_effects_holder_on_sync_effect_removed`), whatever the pose is doing, in order: the lent tree taken off
         // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
         // pause (kind 2's tail, 0x006B5C3F to 0x006B5C77), and the look-at's part clips begun again (0x006B5CD8); then the
-        // pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is at blend -2.0, over a fifth of the clip's length.
+        // pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is core's `animation::play::play` at speed 1.0 and the
+        // blend code -2.0, a fade over a fifth of the clip's length.
         for done in removed.iter().filter(|r| r.holder == object.0) {
             let mut again = Vec::new();
             if let Some(name) = &done.tree {
@@ -244,11 +245,11 @@ pub(in crate::scripting) fn effect_poses(
                     let from_lent = performer.borrowed_clips.contains_key(&playing);
                     performer.borrowed = None;
                     performer.borrowed_clips.clear();
-                    again.extend(paragon_core::performing::lent_tree_replay(
-                        Some(playing),
-                        from_lent,
-                        looping,
-                    ));
+                    if let Some(row) = paragon_core::performing::lent_tree_replay(Some(playing), from_lent, looping) {
+                        // The replay's fourth argument (`PUSH 0x1` at 0x006B5C4F) lets go of the pair (0x006AA820).
+                        paragon_core::animation::sync_align::after_play(&mut world.0, object.0, row, true);
+                        again.push(row);
+                    }
                 }
                 if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name) {
                     for (of, mut look) in &mut figures {
@@ -274,17 +275,36 @@ pub(in crate::scripting) fn effect_poses(
                 ) else {
                     continue;
                 };
-                let fade = Duration::from_millis(
-                    u64::try_from(paragon_core::performing::blend_length(
-                        // 0x006B5C70, 0x006B942A
-                        (length * paragon_core::ai_slice::MS_PER_SECOND) as i32,
-                        paragon_core::performing::BLEND_CODE_FIFTH,
-                    ))
-                    .unwrap_or(0),
-                );
+                // Slot 0xB0 (0x006B5C70, 0x006B944C) is `CCObject::Play` (0x0069B3D0) beneath `CCCreature::Play`: the fade from
+                // the blend code, the pause's speed moved, the look-at resumed.
+                let step_ms = (length * paragon_core::ai_slice::MS_PER_SECOND) as i32;
+                let Some(played) = paragon_core::animation::play::play(
+                    &mut world.0,
+                    &data,
+                    object.0,
+                    row,
+                    1.0,
+                    paragon_core::performing::BLEND_CODE_FIFTH,
+                    &paragon_core::animation::play::Animation {
+                        base: true,
+                        has: &|r| r == row,
+                        step_ms: &|_| step_ms,
+                    },
+                ) else {
+                    continue;
+                };
+                // The blend is a rate per second (1000 over the fade's milliseconds).
+                let fade = if played.blend > 0.0 {
+                    Duration::from_secs_f32(1.0 / played.blend)
+                } else {
+                    Duration::ZERO
+                };
                 let play = transitions.play(&mut player, row, node, fade);
                 if looping(row) {
                     play.repeat();
+                }
+                if let Some(active) = player.animation_mut(node) {
+                    active.set_speed(played.speed);
                 }
             }
         }
