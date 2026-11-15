@@ -817,7 +817,9 @@ fn clip_sounds(
             if new.is_empty() {
                 return false;
             }
-            attached.extend(new.iter().map(|&v| (ev.clip.clone(), v)));
+            for &v in &new {
+                paragon_core::audio::keep_clip_event_handle(attached, &ev.clip, v);
+            }
             *slot = new;
             true
         };
