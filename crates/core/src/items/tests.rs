@@ -9406,6 +9406,51 @@ fn inventory_remove_by_tag_0x00740430_has_the_partys_whole_move_destroyed_when_s
     assert_eq!(left, [plot], "the split-off part is destroyed too");
 }
 
+/// `ItemPossessor::TakeItemsByTag` 0x00763070, a placeable's and a store's: the one list's remove-by-tag (slot +0xc, CALL at
+/// 0x007630A6) returns its move as it is, so with the list short of the count every match is taken and destroyed, not
+/// dropped as a creature's Backpack move is; an item of another tag stays.
+#[test]
+fn take_items_by_tag_0x00763070_hands_a_placeables_and_a_stores_move_on_whole() {
+    let data = Tables::new();
+    for kind in [ObjectType::Placeable, ObjectType::Store] {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let holder = w.add(kind, "h", "h", w.module(), Vec3::ZERO);
+        let a = packed_item(&mut w, &data, holder, 2, "x");
+        let b = packed_item(&mut w, &data, holder, 2, "x");
+        let other = packed_item(&mut w, &data, holder, 2, "y");
+        assert!(
+            w.get(holder).unwrap().inventory.contains(&a),
+            "fixture: the {kind:?} holds it"
+        );
+        call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(holder), s("x"), I(5)]);
+        assert!(gone(&w, a) && gone(&w, b), "{kind:?}: every match destroyed");
+        assert!(
+            !w.get(holder).unwrap().inventory.contains(&a),
+            "{kind:?}: out of the list"
+        );
+        assert!(!gone(&w, other), "{kind:?}: another tag stays");
+        assert!(w.get(holder).unwrap().inventory.contains(&other));
+    }
+}
+
+/// `ItemPossessor::TakeItemsByTag` 0x00763070 for a possessor with no inventory holding the tag: the empty `ItemMove`
+/// (0x007617F0, at 0x007630B5) is returned, so nothing is taken and nothing destroyed, an item of the tag held elsewhere
+/// included.
+#[test]
+fn take_items_by_tag_0x00763070_takes_nothing_for_a_possessor_holding_none() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let empty = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    let party = w.party();
+    let elsewhere = packed_item(&mut w, &data, party, 2, "x");
+    call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(empty), s("x"), I(-1)]);
+    assert!(!gone(&w, elsewhere), "an item another holds is left");
+    assert!(w.get(party).unwrap().inventory.contains(&elsewhere));
+    assert!(w.get(empty).unwrap().inventory.is_empty());
+}
+
 /// REMOVEITEMSBYTAG (0x006660C0) hands its move to `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0, at 0x006661AF):
 /// each item's slot 0x198 with 0, so a placeable's match short of the count is out of the chest at once, destroy-pending
 /// with its event 0xB due now, and gone only when that event is delivered.
