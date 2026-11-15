@@ -2166,6 +2166,75 @@ mod tests {
         assert_eq!(ends(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
     }
 
+    // `Commands::JumpToLocationStart` (0x00742770): sub-action 33 (`PUSH 0x21` at 0x007427CD, JumpToLocation 0x007A4100)
+    // added with a copy of the command's data (`CDataArrays_copy` 0x00A5B4A0 of command+4), and 1 answered.
+
+    /// A live creature at the origin with a jump queued to `position` facing `orientation` in its own area (or in `area` where
+    /// given): the world and the creature.
+    fn jumping_to_location(position: Vec3, orientation: Vec3, area: Option<u32>) -> (World, u32) {
+        let (mut w, own) = world();
+        let c = creature(&mut w, own, 0, Vec3::ZERO);
+        set_health(&mut w, c, 10.0);
+        w.add_command(
+            c,
+            CommandData {
+                kind: JUMP_TO_LOCATION,
+                location: Some(crate::Location {
+                    area: area.unwrap_or(own),
+                    position,
+                    facing: 0.0,
+                    orientation: Some(orientation),
+                }),
+                ..CommandData::default()
+            },
+        );
+        events(&mut w);
+        (w, c)
+    }
+
+    /// 0x007427CD..0x007427D9: the start adds sub-action 33, the jump: the creature is put at the location (no walk grid to
+    /// ask for a safe spot) without walking, and the command ends in success.
+    #[test]
+    fn jump_to_location_start_0x00742770_adds_the_jump_sub_action() {
+        let there = Vec3::new(3.0, 4.0, 0.0);
+        let (mut w, c) = jumping_to_location(there, Vec3::X, None);
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert_eq!(w.get(c).unwrap().position, there);
+        assert!(host.carrying.searching.is_none(), "a jump does not walk");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// 0x007427B3..0x007427BD: the sub-action's data is a copy of the command's, so the jump lands on the command's location
+    /// and takes its orientation vector as it is.
+    #[test]
+    fn jump_to_location_start_0x00742770_jumps_to_the_commands_location_and_orientation() {
+        let (there, way) = (Vec3::new(-2.0, 5.0, 0.0), Vec3::Y);
+        let (mut w, c) = jumping_to_location(there, way, None);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.position, there);
+        assert_eq!(o.orientation, way);
+    }
+
+    /// 0x007427DE `MOV EAX, 0x1`: the start itself ends nothing; the jump ends the command, and its own refusals are its: a
+    /// location in no area (`GetAreaById` null, 0x007A41AD) fails it, the creature left where it stood.
+    #[test]
+    fn jump_to_location_start_0x00742770_answers_1_and_only_the_jump_fails_it() {
+        let (mut w, c) = jumping_to_location(Vec3::new(1.0, 1.0, 0.0), Vec3::X, None);
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
+
+        let (mut w, c) = jumping_to_location(Vec3::new(1.0, 1.0, 0.0), Vec3::X, Some(crate::OBJECT_INVALID));
+        step(&mut w, &mut Bare::default(), c, 0.0);
+        w.advance_step();
+        assert_eq!(ends(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
+        assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
+    }
+
     // `CSSubActionHandler::SwitchWeaponSet` (0x007A1ED0), sub-action 22 of `CommandSwitchWeaponSets`: the command's int 0 to
     // `CCCreature::ForScript_SwitchWeaponSet` (0x006A8FA0), then 1, the command done.
 
