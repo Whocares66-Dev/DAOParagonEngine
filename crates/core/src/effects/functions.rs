@@ -1163,6 +1163,198 @@ mod tests {
         }
     }
 
+    /// `ScriptCommand::SetEffectValue` (0x00651430): SetEffectInteger, Float, Object and String.
+    mod set_effect_value {
+        use super::super::{EFFECT, null_effect};
+        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
+        use crate::script_commands::{SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING};
+        use crate::test_support::{call, world};
+        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+
+        /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
+        fn effect(w: &mut World) -> Value {
+            let e = EffectData {
+                kind: 1000,
+                ints: vec![5, 6],
+                floats: vec![1.5, 2.5],
+                objects: vec![7, 8],
+                strings: vec!["a".into(), "b".into()],
+                ..EffectData::default()
+            };
+            let id = w.keep(EngineData::Effect(e));
+            E(Engine { kind: EFFECT, id })
+        }
+
+        /// The effect a handle stands for.
+        fn read(w: &World, v: &Value) -> EffectData {
+            let E(Engine { kind: EFFECT, id }) = v else {
+                panic!("an effect handle wanted, {v:?} found")
+            };
+            match w.engine(*id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => panic!("no effect kept for {id}"),
+            }
+        }
+
+        /// The command run on `effect` with `index` and `value`; the one value it pushes.
+        fn set(w: &mut World, command: u16, effect: Value, index: i32, value: Value) -> Value {
+            let hero = w.hero();
+            let mut out = call(w, hero, command, &[effect, I(index), value]);
+            assert_eq!(out.len(), 1, "one value pushed");
+            out.remove(0)
+        }
+
+        fn s(v: &str) -> Value {
+            Value::String(v.into())
+        }
+
+        /// 0x00651473, 0x0065148B, then the value: the effect, the index, the value, in that order; one effect pushed
+        /// back (0x006515CA).
+        #[test]
+        fn set_effect_value_0x00651430_pops_the_effect_the_index_then_the_value() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_INTEGER, e, 1, I(9));
+            assert_eq!(read(&w, &out).ints, [5, 9]);
+        }
+
+        /// 0x006514D1 (`CDataArrays::SetInteger` 0x00A5B710): the int at the index.
+        #[test]
+        fn set_effect_value_0x00651430_sets_the_int_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_INTEGER, e, 0, I(-3));
+            assert_eq!(read(&w, &out).ints, [-3, 6]);
+        }
+
+        /// 0x00651513 (`CDataArrays::SetFloat` 0x00A5B7D0): the float at the index.
+        #[test]
+        fn set_effect_value_0x00651430_sets_the_float_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_FLOAT, e, 1, F(4.25));
+            assert_eq!(read(&w, &out).floats, [1.5, 4.25]);
+        }
+
+        /// 0x0065154A (`CDataArrays::SetObject` 0x00A5B950): the object at the index.
+        #[test]
+        fn set_effect_value_0x00651430_sets_the_object_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_OBJECT, e, 0, O(42));
+            assert_eq!(read(&w, &out).objects, [42, 8]);
+        }
+
+        /// 0x006515A7 (`CDataArrays::SetString` 0x00A5BA10): the string at the index.
+        #[test]
+        fn set_effect_value_0x00651430_sets_the_string_at_the_index() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_STRING, e, 1, s("z"));
+            assert_eq!(read(&w, &out).strings, ["a", "z"]);
+        }
+
+        /// The resize to index + 1 (0x00A5B84F): past the end the array grows, the entries between zeroed, those there kept.
+        #[test]
+        fn set_effect_value_0x00651430_past_the_end_grows_the_array_with_zeros() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 4, I(1));
+            assert_eq!(read(&w, &out).ints, [5, 6, 0, 0, 1]);
+            let out = set(&mut w, SET_EFFECT_FLOAT, e.clone(), 3, F(1.0));
+            assert_eq!(read(&w, &out).floats, [1.5, 2.5, 0.0, 1.0]);
+            let out = set(&mut w, SET_EFFECT_OBJECT, e.clone(), 3, O(1));
+            assert_eq!(read(&w, &out).objects, [7, 8, OBJECT_INVALID, 1]);
+            let out = set(&mut w, SET_EFFECT_STRING, e, 3, s("d"));
+            assert_eq!(read(&w, &out).strings, ["a", "b", "", "d"]);
+        }
+
+        /// An index inside the array (the JC at 0x00A5B849 skips the resize) replaces that entry alone.
+        #[test]
+        fn set_effect_value_0x00651430_inside_replaces_one_entry_and_keeps_the_length() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let out = read(&w, &set(&mut w, SET_EFFECT_OBJECT, e, 1, O(3)));
+            assert_eq!(out.objects, [7, 3]);
+        }
+
+        /// An index of -1: the resize to 0 empties the array; the value goes to the shared default slot (0x00A5B86F).
+        #[test]
+        fn set_effect_value_0x00651430_minus_one_empties_the_array() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            assert!(
+                read(&w, &set(&mut w, SET_EFFECT_INTEGER, e.clone(), -1, I(9)))
+                    .ints
+                    .is_empty()
+            );
+            assert!(
+                read(&w, &set(&mut w, SET_EFFECT_FLOAT, e.clone(), -1, F(9.0)))
+                    .floats
+                    .is_empty()
+            );
+            assert!(
+                read(&w, &set(&mut w, SET_EFFECT_OBJECT, e.clone(), -1, O(9)))
+                    .objects
+                    .is_empty()
+            );
+            assert!(
+                read(&w, &set(&mut w, SET_EFFECT_STRING, e, -1, s("x")))
+                    .strings
+                    .is_empty()
+            );
+        }
+
+        /// The null effect: the value popped, nothing written (the JZ to 0x006515BD), the null pushed back (0x006515CA).
+        #[test]
+        fn set_effect_value_0x00651430_null_effect_pops_the_value_and_pushes_the_null() {
+            let (mut w, _) = world();
+            assert_eq!(set(&mut w, SET_EFFECT_INTEGER, null_effect(), 0, I(1)), null_effect());
+            assert_eq!(set(&mut w, SET_EFFECT_FLOAT, null_effect(), 0, F(1.0)), null_effect());
+            assert_eq!(set(&mut w, SET_EFFECT_OBJECT, null_effect(), 0, O(1)), null_effect());
+            assert_eq!(set(&mut w, SET_EFFECT_STRING, null_effect(), 0, s("x")), null_effect());
+        }
+
+        /// Each command writes its own array alone.
+        #[test]
+        fn set_effect_value_0x00651430_writes_only_its_own_array() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let before = read(&w, &e);
+            let out = read(&w, &set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(0)));
+            assert_eq!(
+                (&out.floats, &out.objects, &out.strings),
+                (&before.floats, &before.objects, &before.strings)
+            );
+            let out = read(&w, &set(&mut w, SET_EFFECT_FLOAT, e.clone(), 0, F(0.0)));
+            assert_eq!(
+                (&out.ints, &out.objects, &out.strings),
+                (&before.ints, &before.objects, &before.strings)
+            );
+            let out = read(&w, &set(&mut w, SET_EFFECT_OBJECT, e.clone(), 0, O(0)));
+            assert_eq!(
+                (&out.ints, &out.floats, &out.strings),
+                (&before.ints, &before.floats, &before.strings)
+            );
+            let out = read(&w, &set(&mut w, SET_EFFECT_STRING, e, 0, s("")));
+            assert_eq!(
+                (&out.ints, &out.floats, &out.objects),
+                (&before.ints, &before.floats, &before.objects)
+            );
+        }
+
+        /// The exe writes StackPopEngineStructure's copy and pushes that: the handle given still reads as it was.
+        #[test]
+        fn set_effect_value_0x00651430_leaves_the_given_effect_as_it_was() {
+            let (mut w, _) = world();
+            let e = effect(&mut w);
+            let before = read(&w, &e);
+            let out = set(&mut w, SET_EFFECT_INTEGER, e.clone(), 0, I(77));
+            assert_eq!(read(&w, &e), before);
+            assert_eq!(read(&w, &out).ints, [77, 6]);
+        }
+    }
+
     mod remove_effects_by_parameters {
         use crate::math::Vec3;
         /// The command's creator argument of -1 (`CMP EAX,-1` at 0x00673A5C) is the only one that adds no `CreatorIs`.
