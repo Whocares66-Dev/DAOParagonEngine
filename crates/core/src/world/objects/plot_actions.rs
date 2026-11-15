@@ -283,17 +283,110 @@ mod tests {
         a
     }
 
-    /// A cooldown starts full, only for an action the control has and a time that is not negative
-    /// (ForScript_SETPLOTACTIONCOOLDOWN 0x006FCF40).
+    /// 0x006FCF77: an id the list lacks (`FindArmyInfoById` null) sets nothing.
     #[test]
-    fn a_cooldown_starts_full_for_a_known_action_only() {
+    fn set_plot_action_cooldown_0x006fcf40_an_unknown_action_sets_nothing() {
         let mut a = actions();
         a.set_plot_action_cooldown(9, 5.0, 7, 0, 0, "");
+        assert!(a.cooldowns.is_empty());
+    }
+
+    /// 0x006FCF7F-0x006FCF88: a negative time sets nothing and leaves a cooldown under way as it was; 0 is taken.
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_a_negative_time_sets_nothing() {
+        let mut a = actions();
         a.set_plot_action_cooldown(1, -1.0, 7, 0, 0, "");
         assert!(a.cooldowns.is_empty());
+        a.set_plot_action_cooldown(1, 5.0, 7, 1, 2, "s");
+        let before = a.cooldowns[&1].clone();
+        a.set_plot_action_cooldown(1, -0.5, 8, 3, 4, "t");
+        assert_eq!(a.cooldowns[&1], before);
+        a.set_plot_action_cooldown(2, 0.0, 7, 0, 0, "");
+        assert_eq!(a.cooldowns[&2].total, 0.0, "0 is taken");
+    }
+
+    /// 0x006FCF90-0x006FCFBA: the time is the total and the time left, and the percent left is 1.
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_starts_full() {
+        let mut a = actions();
         a.set_plot_action_cooldown(1, 5.0, 7, 0, 0, "");
-        assert_eq!(a.cooldowns[&1].percent, 1.0);
+        let c = &a.cooldowns[&1];
+        assert_eq!(c.total, 5.0);
+        assert_eq!(c.remaining, 5.0);
+        assert_eq!(c.percent, 1.0);
+    }
+
+    /// 0x006FCFC8-0x006FCFE5: the event type, caller, target and script are kept as given.
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_keeps_the_event_caller_target_and_script() {
+        let mut a = actions();
+        a.set_plot_action_cooldown(1, 5.0, 1001, 11, 12, "named");
+        let c = &a.cooldowns[&1];
+        assert_eq!(
+            (c.event, c.caller, c.target, c.script.as_str()),
+            (1001, 11, 12, "named")
+        );
+    }
+
+    /// A second call overwrites the whole cooldown, one still running too.
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_a_second_call_starts_it_again() {
+        let (mut w, _, target) = army();
+        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 1, target, "a");
+        Functions::new(&mut w).update_army_cooldowns(1.0);
+        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
+        w.plot_actions.set_plot_action_cooldown(1, 10.0, 8, 2, target + 1, "");
+        assert_eq!(
+            w.plot_actions.cooldowns[&1],
+            Cooldown {
+                total: 10.0,
+                remaining: 10.0,
+                percent: 1.0,
+                event: 8,
+                caller: 2,
+                target: target + 1,
+                script: String::new(),
+            }
+        );
+    }
+
+    /// `FindArmyInfoById` (0x006FCA50) keeps the last match: with a repeated id in the table the call still takes it.
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_takes_a_repeated_id() {
+        let mut a = PlotActions::default();
+        a.load_table([(1, 1), (2, 1), (1, 2)]);
+        assert_eq!(a.find_army_info_by_id(1), Some(2));
+        a.set_plot_action_cooldown(1, 5.0, 7, 0, 0, "");
         assert_eq!(a.cooldowns[&1].remaining, 5.0);
+    }
+
+    /// `ScriptCommand::SETPLOTACTIONCOOLDOWN` (0x00665B20) passes the command's caller (its +8) as the cooldown's +0xC4 and
+    /// the popped object as its target (+0xC8).
+    #[test]
+    fn set_plot_action_cooldown_0x006fcf40_the_caller_is_the_scripts() {
+        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::vm::machine::{Op, Script};
+        let (mut w, hero, target) = army();
+        let ops = vec![
+            Op::Const(S("named".into())),
+            Op::Const(O(target)),
+            Op::Const(I(1001)),
+            Op::Const(F(5.0)),
+            Op::Const(I(1)),
+            Op::Action {
+                command: crate::script_commands::SET_PLOT_ACTION_COOLDOWN,
+                args: 5,
+            },
+            Op::Retn,
+        ];
+        let script = std::sync::Arc::new(Script::assemble("caller", ops));
+        let mut machine = crate::Machine::default();
+        machine.caller = hero;
+        let mut f = Functions::new(&mut w);
+        machine.run(&script, &mut f).unwrap();
+        let c = &w.plot_actions.cooldowns[&1];
+        assert_eq!((c.caller, c.target, c.event, c.total), (hero, target, 1001, 5.0));
+        assert_eq!(c.script, "named");
     }
 
     /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and the
