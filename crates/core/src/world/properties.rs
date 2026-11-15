@@ -2902,8 +2902,10 @@ mod tests {
     /// death effect the flag asks for (`OnHealthChanged` 0x006BC4B0). Taking one off adds with the same flag.
     #[test]
     fn apply_passive_0x0071b600_kills_with_a_health_it_takes_to_zero() {
-        let mut w = World::default();
-        w.property_rows = Some(health_from_zero());
+        let mut w = World {
+            property_rows: Some(health_from_zero()),
+            ..Default::default()
+        };
         let rows = health_from_zero();
         // TRAIT_FRAGILE's health -20 on a health of 20.
         let c = passive_synced(&mut w, 150001, NO_CONDITION, |o| {
