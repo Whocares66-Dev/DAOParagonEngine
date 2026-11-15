@@ -57,6 +57,7 @@ fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)>
         trap_detection: f.trap_detection,
         trap_disarm: f.trap_disarm,
         is_selectable: f.is_selectable,
+        trackable: f.trackable,
         useable: f.useable,
         team: f.team,
         rank: f.rank,
@@ -358,8 +359,20 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     let kind = template.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
     match kind.as_str() {
         "utc" => {
-            let file = install.read(template).and_then(|b| Creature::parse(&b)).ok()?;
-            Some(creature_script(&file))
+            let bytes = install.read(template).ok()?;
+            let mut script = creature_script(&Creature::parse(&bytes).ok()?);
+            // NoPermDeath and IsSelectable, which the typed view does not carry (0x006C0A0E, 0x006C0A63): by the generic
+            // reading of the same file, core's rule over them.
+            if let Ok(file) = daolib_sys::Gff3::parse(&bytes) {
+                let byte = |label: &str| file.int(label).map(|v| v as u8);
+                script.state.extend(paragon_core::area_rules::creature_template_state(
+                    &paragon_core::area_rules::CreatureTemplateBytes {
+                        no_perm_death: byte("NoPermDeath"),
+                        is_selectable: byte("IsSelectable"),
+                    },
+                ));
+            }
+            Some(script)
         }
         "uti" => {
             // An item's template carries a VarTable and nothing else of what the script world takes.

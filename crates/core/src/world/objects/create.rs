@@ -119,10 +119,7 @@ impl Functions<'_> {
                     if let Some(range) = t.perception_range {
                         o.creature.perception_range = range;
                     }
-                    if !t.dialog.is_empty() {
-                        o.strings.insert("dialog", t.dialog);
-                        o.state.insert("has_conversation", 1);
-                    }
+                    crate::world::area::load_template_dialog(o, &t.dialog);
                 }
                 if !script.is_empty() {
                     o.script = script.to_string();

@@ -2477,6 +2477,14 @@ impl crate::world::game::Data for Templates {
         None
     }
     fn object_template(&self, resref: &str) -> Option<crate::world::game::ObjectTemplate> {
+        // A template whose DialogResRef the file spells with capitals.
+        if resref == "talker.utc" {
+            return Some(crate::world::game::ObjectTemplate {
+                tag: "talker".into(),
+                dialog: "PRE100_Talker_Main".into(),
+                ..Default::default()
+            });
+        }
         (resref == "bhm600cr_demon.utc").then(|| {
             let mut locals = crate::world::Locals::default();
             locals.ints.insert("CREATURE_SPAWNED".into(), 0);
@@ -2527,6 +2535,34 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
         panic!("{:?}", machine.stack())
     };
     made
+}
+
+/// The template read of a made creature is `CCCreature::ReadFields` (0x006C06F0) too: its DialogResRef is copied in lower
+/// case (`CResRef::CopyLowered`, 0x006C0B87) and HasConversation is 1 (0x006C0B98); one without a dialog has neither.
+#[test]
+fn read_fields_0x006c06f0_a_made_creature_keeps_its_templates_dialog_in_lower_case() {
+    let mut world = World::default();
+    let area = area_with(&mut world);
+    let talker = create(&mut world, area, "talker.utc", "", 1);
+    let o = world.get(talker).unwrap();
+    assert_eq!(o.strings.get("dialog").map(String::as_str), Some("pre100_talker_main"));
+    assert_eq!(o.state.get("has_conversation"), Some(&1));
+}
+
+/// 0x006C083B: the template's GroupId goes through the creature's SetGroupId (slot +0x170), which caches whether the
+/// party's group is hostile to it (`OnGroupChanged` 0x006B8250) as the matrix stands at the load.
+#[test]
+fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
+    let cached = |hostile: bool| {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        // The demon's template is of group 3.
+        world.set_hostile(crate::party::PARTY_GROUP, 3, hostile);
+        let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
+        world.get(demon).unwrap().state.get("is_hostile").copied()
+    };
+    assert_eq!(cached(true), Some(1));
+    assert_eq!(cached(false), Some(0));
 }
 
 #[test]

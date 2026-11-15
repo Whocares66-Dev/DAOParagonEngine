@@ -1018,10 +1018,7 @@ pub fn world_from_save(
                 o.script = template.script;
                 o.locals = template.locals;
                 o.state.extend(template.state);
-                if !template.dialog.is_empty() {
-                    o.strings.insert("dialog", template.dialog);
-                    o.state.insert("has_conversation", 1);
-                }
+                paragon_core::area_rules::load_template_dialog(o, &template.dialog);
             }
             // Joining the pool first, so that its items go where a pool member's go.
             // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.

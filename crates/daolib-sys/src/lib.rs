@@ -5915,7 +5915,8 @@ impl Area {
 
 /// A GFF3 file, its fields by a path of labels ("Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef"). The
 /// templates with a typed view in core (`Creature`, `Item`, `Placeable`, `Store`, `Trigger`) are read through them;
-/// this is the comparison tests' generic reading, and the worn items' body tints are read through it (creature/character.rs).
+/// this is the comparison tests' generic reading, and the worn items' body tints (creature/character.rs) and a creature
+/// template's NoPermDeath and IsSelectable (world/area.rs's `template_script`), which no typed view carries, are read through it.
 impl Gff3 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Gff3::parse");

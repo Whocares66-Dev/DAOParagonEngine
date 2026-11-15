@@ -7203,15 +7203,11 @@ fn make_area_contents(
                     .extend(crate::scripting::install_data::body_states(&install.0, a));
             }
             if let Some(t) = template {
-                if !t.dialog.is_empty() {
-                    // sf-creatures (#18): kept with the object, as CreateObject keeps a made
-                    // one's, so that it is drawn with it in another area (draw_made): the camp's
-                    // recruits in the Wilds, where pre200pt_dying_soldier's UT_Talk(oJory, oPC)
-                    // found none.
-                    o.strings.insert("dialog", t.dialog.clone());
-                    // sf-creatures: HasConversation's answer, as a placeable's.
-                    o.state.insert("has_conversation", 1);
-                }
+                // sf-creatures (#18): kept with the object, as CreateObject keeps a made one's, so that it is drawn
+                // with it in another area (draw_made): the camp's recruits in the Wilds, where
+                // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
+                // placeable's, and in lower case (0x006C0B87).
+                paragon_core::area_rules::load_template_dialog(o, &t.dialog);
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);

@@ -55,9 +55,56 @@ pub struct InstanceValues {
     pub trap_detection: Option<i32>,
     pub trap_disarm: Option<i32>,
     pub is_selectable: Option<bool>,
+    /// A creature's Trackable (+0xB94), the int as the file has it.
+    pub trackable: Option<i32>,
     pub useable: Option<bool>,
     pub team: Option<i32>,
     pub rank: Option<i32>,
+}
+
+/// The byte fields `CCCreature::ReadFields` (0x006C06F0) reads of a creature's template (`.utc`) which the typed view of
+/// the template does not carry: none where the template lacks the field, which then keeps the creature's own value (each
+/// is read with the current value as the default, `CResGFF::ReadFieldBYTE` 0x00A36E90).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CreatureTemplateBytes {
+    /// NoPermDeath (the string 0x00B1071C, read at 0x006C0A0E).
+    pub no_perm_death: Option<u8>,
+    /// IsSelectable (the string 0x00B10700, read at 0x006C0A63).
+    pub is_selectable: Option<u8>,
+}
+
+/// A creature template's byte fields as script states (`CCCreature::ReadFields` 0x006C06F0), to be set with the template's
+/// others: NoPermDeath widened as it is into +0xBD8 (`MOVZX EDX, AL` at 0x006C0A13, the store at 0x006C0A26), the state
+/// `no_perm_death` the decay reads (`CanCorpseDecay` 0x006A3AD0); IsSelectable as whether it is not 0 (`TEST AL, AL` and
+/// `SETNZ AL`, 0x006C0A68) through `CCObject::SetObjectInteractive` (0x0069BA70, the call at 0x006C0A70), the state
+/// `interactive`. A field the template lacks gives no state.
+///
+/// Not read here, as no template of the install carries them (DAOLib dev/COMBAT.md, "Templates and monsters": of 7,235
+/// readable .utc files only `aluviandarkstar.utc` has StealthMode, and it is 0, the creature's own value; none has
+/// StealthRadius or Trackable): StealthMode (0x006C0B08, `SetStealthEnabled` 0x006A2400), StealthRadius (0x006C0B2F, +0x7F4)
+/// and the template's Trackable (0x006C0AB5, +0xB94; an `.are` instance's is `instance_state`'s).
+pub fn creature_template_state(f: &CreatureTemplateBytes) -> Vec<(&'static str, i32)> {
+    [
+        ("no_perm_death", f.no_perm_death.map(i32::from)),
+        ("interactive", f.is_selectable.map(|v| i32::from(v != 0))),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| value.map(|v| (key, v)))
+    .collect()
+}
+
+/// A template's conversation as its load keeps it: a creature's DialogResRef (`CCCreature::ReadFields` 0x006C06F0, read at
+/// 0x006C0B69) and a placeable's Conversation (`CCObject::ReadFields` 0x0069AAD0), each copied in lower case
+/// (`CResRef::CopyLowered` 0x00A2A090, the calls at 0x006C0B87 and 0x0069B21F) into the object's dialog (+0x3D8), with
+/// HasConversation's answer whether the name is set (`ForScript_HasConversation` 0x00A29F60 into +0x860, 0x006C0B98).
+/// `dialog` is empty for a template without the field or with an empty one, which on an object just made are the same:
+/// no dialog and no conversation.
+pub fn load_template_dialog(o: &mut crate::world::Object, dialog: &str) {
+    if dialog.is_empty() {
+        return;
+    }
+    o.strings.insert("dialog", dialog.to_ascii_lowercase());
+    o.state.insert("has_conversation", 1);
 }
 
 /// The state key of an object's last hostile actor (`CCObject` +0x3B4): its object id, absent until one is read or set.
@@ -174,7 +221,9 @@ impl crate::world::World {
 /// has replaces the template's and one it lacks leaves it. The states are the getters' (objects.rs FIELDS and creature.rs STATES):
 /// PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's, TreasureCategory a placeable's 817's and a creature's 315's,
 /// IsSelectable the interactive flag (SetObjectInteractive, getter 677), Useable a placeable's interactive flag (the same), TeamId
-/// and Rank GetTeam's (807) and GetCreatureRank's (183). InteractRadius and Trackable have no reader in Paragon yet.
+/// and Rank GetTeam's (807) and GetCreatureRank's (183), Trackable a creature's +0xB94 as the int the instance holds
+/// (0x006C0AB5, the store at 0x006C0AC0), which the party's tracking and GetCreatureCanBeTracked (765) read. InteractRadius is the
+/// host's (the object's own interaction radius).
 pub fn instance_state(f: &InstanceValues) -> Vec<(&'static str, i32)> {
     [
         ("treasure_category", f.treasure_category),
@@ -182,6 +231,7 @@ pub fn instance_state(f: &InstanceValues) -> Vec<(&'static str, i32)> {
         ("trap_detection_difficulty", f.trap_detection),
         ("trap_disarm_difficulty", f.trap_disarm),
         ("interactive", f.is_selectable.map(i32::from)),
+        ("can_be_tracked", f.trackable),
         ("interactive", f.useable.map(i32::from)),
         ("team", f.team),
         ("rank", f.rank),
@@ -914,6 +964,108 @@ mod tests {
             instance_state(&f),
             vec![("pick_lock_level", 30), ("interactive", 0), ("team", 4)]
         );
+    }
+
+    /// 0x006C0A13 (`MOVZX EDX, AL`) and 0x006C0A26: the template's NoPermDeath byte is +0xBD8 as it is, widened.
+    #[test]
+    fn read_fields_0x006c06f0_no_perm_death_is_the_templates_byte_widened() {
+        let state = |v: u8| {
+            creature_template_state(&CreatureTemplateBytes {
+                no_perm_death: Some(v),
+                ..Default::default()
+            })
+        };
+        assert_eq!(state(1), [("no_perm_death", 1)]);
+        assert_eq!(state(0), [("no_perm_death", 0)]);
+        assert_eq!(state(200), [("no_perm_death", 200)], "the byte, not its truth");
+    }
+
+    /// 0x006C0A68 (`TEST AL, AL`, `SETNZ AL`) and 0x006C0A70: SetObjectInteractive is given whether IsSelectable is not 0.
+    #[test]
+    fn read_fields_0x006c06f0_is_selectable_sets_interactive_to_its_truth() {
+        let state = |v: u8| {
+            creature_template_state(&CreatureTemplateBytes {
+                is_selectable: Some(v),
+                ..Default::default()
+            })
+        };
+        assert_eq!(state(1), [("interactive", 1)]);
+        assert_eq!(state(7), [("interactive", 1)]);
+        assert_eq!(state(0), [("interactive", 0)]);
+    }
+
+    /// Each byte is read with the creature's own as its default (0x006C09FA, 0x006C0A46): a template without the field
+    /// writes nothing of it, and the one it has does not write the other.
+    #[test]
+    fn read_fields_0x006c06f0_a_template_without_a_byte_leaves_the_creatures_own() {
+        assert!(creature_template_state(&CreatureTemplateBytes::default()).is_empty());
+        let mut state: std::collections::HashMap<&str, i32> = [("no_perm_death", 1), ("interactive", 0)].into();
+        state.extend(creature_template_state(&CreatureTemplateBytes {
+            is_selectable: Some(1),
+            ..Default::default()
+        }));
+        assert_eq!((state["no_perm_death"], state["interactive"]), (1, 1));
+        state.extend(creature_template_state(&CreatureTemplateBytes {
+            no_perm_death: Some(0),
+            ..Default::default()
+        }));
+        assert_eq!((state["no_perm_death"], state["interactive"]), (0, 1));
+    }
+
+    /// 0x006C0AB5 and 0x006C0AC0: the instance's Trackable is +0xB94 as the int it holds; an instance without it writes
+    /// nothing.
+    #[test]
+    fn read_fields_0x006c06f0_an_instances_trackable_is_stored_as_its_int() {
+        let state = |trackable| {
+            instance_state(&InstanceValues {
+                trackable,
+                ..Default::default()
+            })
+        };
+        assert_eq!(state(Some(0)), [("can_be_tracked", 0)]);
+        assert_eq!(state(Some(1)), [("can_be_tracked", 1)]);
+        assert_eq!(state(Some(-3)), [("can_be_tracked", -3)]);
+        assert!(state(None).is_empty());
+    }
+
+    /// The instance's read follows the template's with the flag as it then stands for its default (0x006C0A46): its
+    /// IsSelectable stands over the template's, and an instance without one leaves the template's.
+    #[test]
+    fn read_fields_0x006c06f0_an_instances_is_selectable_stands_over_its_templates() {
+        let template = creature_template_state(&CreatureTemplateBytes {
+            is_selectable: Some(1),
+            ..Default::default()
+        });
+        let mut state: std::collections::HashMap<&str, i32> = template.iter().copied().collect();
+        state.extend(instance_state(&InstanceValues {
+            is_selectable: Some(false),
+            ..Default::default()
+        }));
+        assert_eq!(state["interactive"], 0);
+        let mut state: std::collections::HashMap<&str, i32> = template.into_iter().collect();
+        state.extend(instance_state(&InstanceValues::default()));
+        assert_eq!(state["interactive"], 1);
+    }
+
+    /// 0x006C0B87 (`CResRef::CopyLowered`) and 0x006C0B98: a found DialogResRef is the creature's dialog in lower case, and
+    /// HasConversation is then 1.
+    #[test]
+    fn read_fields_0x006c06f0_the_dialog_is_kept_in_lower_case_with_has_conversation() {
+        let (mut world, id) = listened();
+        load_template_dialog(world.get_mut(id).unwrap(), "PRE100_Duncan_Talk");
+        let o = world.get(id).unwrap();
+        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("pre100_duncan_talk"));
+        assert_eq!(o.state.get("has_conversation"), Some(&1));
+    }
+
+    /// 0x006C0B6E: with no DialogResRef the copy and the HasConversation byte are both jumped past.
+    #[test]
+    fn read_fields_0x006c06f0_no_dialog_writes_neither_the_name_nor_has_conversation() {
+        let (mut world, id) = listened();
+        load_template_dialog(world.get_mut(id).unwrap(), "");
+        let o = world.get(id).unwrap();
+        assert!(!o.strings.contains_key("dialog"));
+        assert!(!o.state.contains_key("has_conversation"));
     }
 
     #[test]
