@@ -886,11 +886,15 @@ impl Functions<'_> {
                 }
             }
             // SetWorldMapLocationLocName 0x006651C0: the pin's name attribute set to the string id, unchecked against the talk table.
+            // The object is popped first, the int second; a failed pop fails the script (-639). The pin is taken by id as a map
+            // location (`GetMapLocationById` 0x005D5A50: a type 17 object, else none and nothing is set, `JZ` at 0x00665232); no
+            // module check. The id goes into a `LocString` as its bits (`LocString::LocString` 0x004D1C70 takes a uint): a
+            // negative int is that id, not a refusal.
             SET_WORLD_MAP_LOCATION_LOC_NAME => {
                 let pin = m.pop_object()?;
                 let id = m.pop_int()?;
                 if let Some(p) = self.world.interface.world_map.pins.get_mut(&pin) {
-                    p.name = u32::try_from(id).unwrap_or(NO_STRING);
+                    p.name = id as u32;
                 }
             }
             // WorldMapStartTravelling 0x00665060: the area and waypoint strings, then the source pin (-1 when the call has two
@@ -2156,6 +2160,101 @@ mod tests {
         assert_eq!(w.interface.world_map.travel.state, TRAVEL_STATE_EVENT);
         assert!(!w.interface.world_map.travel.started);
         assert!(w.interface.world_map.open);
+    }
+
+    /// Runs `SetWorldMapLocationLocName` over `cells`, given bottom first (the last is the one popped first), and gives the
+    /// stack the script leaves, or its error.
+    fn set_loc_name(w: &mut World, cells: Vec<Value>) -> Result<Vec<Value>, String> {
+        let mut ops: Vec<Op> = cells.into_iter().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command: SET_WORLD_MAP_LOCATION_LOC_NAME,
+            args: 2,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(w);
+        let mut m = Machine::default();
+        m.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(m.stack().to_vec())
+    }
+
+    /// 0x006651C0: the object is popped first (0x006651FA), the int second (0x00665215); a cell of the wrong kind at either
+    /// fails the script (-639 at 0x00665203) and no name is set.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_fails_on_a_wrong_cell() {
+        let (mut w, _, _, lothering) = world();
+        let before = w.interface.world_map.pins[&lothering].name;
+        for cells in [
+            // The first popped is no object.
+            vec![Value::Object(lothering), Value::Int(500)],
+            vec![Value::Int(500), Value::Int(lothering as i32)],
+            // The object is right, the int is not.
+            vec![Value::Float(500.0), Value::Object(lothering)],
+            vec![Value::String("500".into()), Value::Object(lothering)],
+        ] {
+            assert!(set_loc_name(&mut w, cells.clone()).is_err(), "{cells:?}");
+            assert_eq!(w.interface.world_map.pins[&lothering].name, before, "{cells:?}");
+        }
+    }
+
+    /// 0x006651C0 → SetLocName 0x00652600: a map location takes the id as its name, unchecked against the talk table; the
+    /// other pins keep theirs.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_names_the_pin() {
+        let (mut w, _, camp, lothering) = world();
+        let camp_name = w.interface.world_map.pins[&camp].name;
+        assert!(set_loc_name(&mut w, vec![Value::Int(377_123), Value::Object(lothering)]).is_ok());
+        assert_eq!(w.interface.world_map.pins[&lothering].name, 377_123);
+        assert_eq!(w.interface.world_map.pins[&camp].name, camp_name);
+        // Set again, the last id is kept; 0 too.
+        assert!(set_loc_name(&mut w, vec![Value::Int(0), Value::Object(lothering)]).is_ok());
+        assert_eq!(w.interface.world_map.pins[&lothering].name, 0);
+    }
+
+    /// 0x004D1C70: the LocString takes the id as a uint, so a negative int is kept as its bits.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_keeps_a_negative_ids_bits() {
+        let (mut w, _, _, lothering) = world();
+        for (id, bits) in [(-5, 0xFFFF_FFFB_u32), (-1, 0xFFFF_FFFF), (i32::MIN, 0x8000_0000)] {
+            assert!(set_loc_name(&mut w, vec![Value::Int(id), Value::Object(lothering)]).is_ok());
+            assert_eq!(w.interface.world_map.pins[&lothering].name, bits, "{id}");
+        }
+    }
+
+    /// 0x005D5A50: an id that is no map location (a map, the module, no object, none) gives null (JZ 0x00665232): no pin's
+    /// name changes and the command succeeds.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_does_nothing_for_an_id_that_is_no_pin() {
+        let (mut w, map, ..) = world();
+        let names = |w: &World| w.interface.world_map.pins.values().map(|p| p.name).collect::<Vec<_>>();
+        let before = names(&w);
+        for id in [map, w.module(), 12345, OBJECT_INVALID] {
+            assert!(
+                set_loc_name(&mut w, vec![Value::Int(500), Value::Object(id)]).is_ok(),
+                "{id}"
+            );
+            assert_eq!(names(&w), before, "{id}");
+        }
+    }
+
+    /// 0x006651C0: no module or world map is asked for: with the module gone the pin is named all the same.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_has_no_module_check() {
+        let (mut w, _, _, lothering) = world();
+        let module = w.module();
+        w.destroy(module);
+        assert!(set_loc_name(&mut w, vec![Value::Int(500), Value::Object(lothering)]).is_ok());
+        assert_eq!(w.interface.world_map.pins[&lothering].name, 500);
+    }
+
+    /// 0x006651C0: success returns 0 (0x00665267) with both popped and nothing pushed; so does a call that names nothing.
+    #[test]
+    fn set_world_map_location_loc_name_0x006651c0_pushes_nothing() {
+        let (mut w, map, _, lothering) = world();
+        for id in [lothering, map] {
+            let stack = set_loc_name(&mut w, vec![Value::Int(9), Value::Int(500), Value::Object(id)]).unwrap();
+            assert_eq!(stack, [Value::Int(9)], "{id}");
+        }
     }
 
     /// 0x00700DB0: the -1 path refreshes too (0x00700DF4): with the secondary cleared, the primary's player pin is still
