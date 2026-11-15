@@ -255,52 +255,42 @@ fn clones(
         }
         ids
     };
-    // The figures go to their marks in the order of 0x0076AE90's sort: by the table row's ID, stably.
-    let ids: Vec<u32> = {
-        let mut keyed: Vec<(u32, i32)> = ids
-            .into_iter()
-            .map(|id| {
-                let key = world.0.get(id).map_or(paragon_core::STAGE_NO_ROW_KEY, |o| {
-                    row(&install.0, &o.tag.to_ascii_lowercase()).id
-                });
-                (id, key)
-            })
-            .collect();
-        paragon_core::order_stage_entries(&mut keyed);
-        keyed.into_iter().map(|e| e.0).collect()
-    };
+    // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
+    // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.
+    use paragon_core::panels::party::{StageEntry, StageMark, StageMarks, sort_and_place_entries};
+    let mut entries: Vec<StageEntry> = ids
+        .into_iter()
+        .map(|id| {
+            let tag = world
+                .0
+                .get(id)
+                .filter(|o| o.kind == paragon_core::ObjectType::Creature)
+                .map_or_else(String::new, |o| o.tag.clone());
+            let row = world.0.get(id).map(|o| row(&install.0, &o.tag.to_ascii_lowercase()));
+            StageEntry {
+                creature: id,
+                key: row.as_ref().map_or(paragon_core::STAGE_NO_ROW_KEY, |r| r.id),
+                tag,
+                stature: row.map_or(1, |r| r.stature),
+            }
+        })
+        .collect();
     stage.made = true;
     let area = crate::world::area::Area::read(&install.0, "char_stage").ok();
-    let marks: Vec<&crate::world::area::Placed> = area.iter().flat_map(|a| a.waypoints.iter()).collect();
-    let mut used: Vec<usize> = Vec::new();
-    for id in ids {
+    let marks = StageMarks::gather(area.iter().flat_map(|a| a.waypoints.iter()).map(|m| StageMark {
+        tag: m.tag.clone(),
+        place: m.at.core(),
+        facing: m.turn.core().y_axis(),
+    }));
+    let placed = sort_and_place_entries(&mut entries, &marks);
+    for (entry, (at, forward)) in entries.iter().zip(placed) {
+        let id = entry.creature;
         let Some(object) = world.0.get(id) else { continue };
         let tag = object.tag.to_ascii_lowercase();
-        let named = format!("char_{tag}");
-        let by_name = marks.iter().position(|m| m.tag.eq_ignore_ascii_case(&named));
-        let prefix = match row(&install.0, &tag).stature {
-            0 => "char_short",
-            2 => "char_tall",
-            _ => "char_med",
-        };
-        let mark = by_name.or_else(|| {
-            marks
-                .iter()
-                .enumerate()
-                .position(|(i, m)| !used.contains(&i) && m.tag.to_ascii_lowercase().starts_with(prefix))
-        });
-        // The entry's clone takes the mark's place and its orientation vector as it is (`SortAndPlaceEntries` 0x0076AE90:
-        // `SetPosition` and `CCObject::SetOrientation` at 0x0076B3A0 with the waypoint's +0x120 and +0x130, the loaded
-        // quaternion's y axis), (0, 0, 0) with no mark; the model turns by its yaw alone (0x00A5CBE0) and the camera
-        // (0x007672C0) reads the hero's vector.
-        let (at, forward) = match mark {
-            Some(i) => {
-                used.push(i);
-                let q = marks[i].turn;
-                (marks[i].at, q.core().y_axis().glam())
-            }
-            None => (Vec3::ZERO, Vec3::ZERO),
-        };
+        // The entry's clone takes the mark's place and its orientation vector as it is (`SetPosition` and
+        // `CCObject::SetOrientation` at 0x0076B3A0); the model turns by its yaw alone (0x00A5CBE0) and the camera (0x007672C0)
+        // reads the hero's vector.
+        let (at, forward) = (at.glam(), forward.glam());
         let yaw = f32::atan2(-forward.x, forward.y);
         if id == world.0.hero() {
             stage.hero = Some((at, forward));
