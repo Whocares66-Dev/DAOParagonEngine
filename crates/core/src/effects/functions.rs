@@ -885,6 +885,122 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
 
+    /// `ScriptCommand::EFFECTDAMAGE` (0x00662870): EffectDamage (fAmount, nType, nFlags, nImpact).
+    mod effect_damage {
+        use super::super::super::{EffectData, TYPE_DAMAGE};
+        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::math::Vec3;
+        use crate::script_commands::EFFECT_DAMAGE;
+        use crate::test_support::{call, world};
+        use crate::vm::functions::Functions;
+        use crate::vm::machine::{Machine, Op, Script};
+        use crate::world::EngineData;
+        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use std::sync::Arc;
+
+        fn made(w: &mut World, caller: u32) -> EffectData {
+            let stack = call(w, caller, EFFECT_DAMAGE, &[F(12.5), I(3), I(4), I(5)]);
+            assert_eq!(stack.len(), 1);
+            let Value::Engine(e) = &stack[0] else {
+                panic!("{stack:?}")
+            };
+            let Some(EngineData::Effect(e)) = w.engine(e.id) else {
+                panic!("no effect")
+            };
+            e.clone()
+        }
+
+        /// CGameEffect(0x3F5) at 0x0066292D: a damage effect, a new id each call.
+        #[test]
+        fn effectdamage_0x00662870_pushes_a_new_damage_effect() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let a = made(&mut w, hero);
+            let b = made(&mut w, hero);
+            assert_eq!((a.kind, b.kind), (TYPE_DAMAGE, TYPE_DAMAGE));
+            assert_ne!(a.id, 0);
+            assert_ne!(a.id, b.id);
+        }
+
+        /// SetFloat(0) at 0x0066294B: the amount in float 0 alone.
+        #[test]
+        fn effectdamage_0x00662870_keeps_the_amount_in_float_0() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            assert_eq!(made(&mut w, hero).floats, [12.5]);
+        }
+
+        /// SetInteger(0), (1), (2) at 0x00662958, 0x00662966, 0x00662974: the ints in the order popped.
+        #[test]
+        fn effectdamage_0x00662870_keeps_the_ints_in_pop_order() {
+            let (mut w, _) = world();
+            let hero = w.hero();
+            let e = made(&mut w, hero);
+            assert_eq!(e.ints, [3, 4, 5]);
+            assert!(e.objects.is_empty() && e.strings.is_empty());
+        }
+
+        /// GetGameObject (0x0066298E) found: SetCreatorFromObjectId (0x006629A6) stores the caller's id, an area's and the
+        /// module's too.
+        #[test]
+        fn effectdamage_0x00662870_the_creator_is_a_found_caller() {
+            let (mut w, area) = world();
+            let hero = w.hero();
+            let module = w.module();
+            let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            for caller in [hero, other, area, module] {
+                assert_eq!(made(&mut w, caller).creator, caller);
+            }
+        }
+
+        /// SetCreatorFromObjectId (0x0079F43E): an area of effect stands for its own creator (+0x4AC).
+        #[test]
+        fn effectdamage_0x00662870_an_area_of_effect_gives_its_own_creator() {
+            let (mut w, area) = world();
+            let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+            let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
+            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+                creator: owner,
+                ..crate::AoeData::default()
+            });
+            assert_eq!(made(&mut w, aoe).creator, owner);
+        }
+
+        /// `JNZ` at 0x00662999: no object, so the constructor's -1.
+        #[test]
+        fn effectdamage_0x00662870_no_object_leaves_the_creator_invalid() {
+            let (mut w, _) = world();
+            for caller in [9999, OBJECT_INVALID] {
+                assert_eq!(made(&mut w, caller).creator, OBJECT_INVALID);
+            }
+        }
+
+        /// 0x006628BA: any of the four pops of the wrong type fails the command, no effect pushed.
+        #[test]
+        fn effectdamage_0x00662870_a_failed_pop_fails_the_command() {
+            for args in [
+                [I(1), I(3), I(4), I(5)],
+                [F(1.0), F(3.0), I(4), I(5)],
+                [F(1.0), I(3), O(4), I(5)],
+                [F(1.0), I(3), I(4), F(5.0)],
+            ] {
+                let (mut w, _) = world();
+                let hero = w.hero();
+                let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+                ops.push(Op::Action {
+                    command: EFFECT_DAMAGE,
+                    args: 4,
+                });
+                ops.push(Op::Retn);
+                let script = Arc::new(Script::assemble("test", ops));
+                let mut machine = Machine::default();
+                machine.caller = hero;
+                assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err());
+                assert!(!machine.stack().iter().any(|v| matches!(v, Value::Engine(_))));
+            }
+        }
+    }
+
     /// `ScriptCommand::EFFECTAREAOFEFFECT` (0x00662610): EffectAreaOfEffect (nId, rScript, nVfx).
     mod effect_area_of_effect {
         use super::super::super::{EffectData, TYPE_AOE};
