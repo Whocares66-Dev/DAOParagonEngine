@@ -4907,6 +4907,93 @@ mod tests {
         assert_eq!(fade.value, 0.0);
     }
 
+    /// `UpdateRoofFade` (0x0076F5BD-0x0076F5F0): with the state clear and the camera now above the cutoff, the fade is
+    /// started toward 0 from the value it has, not jumped, and the state is set.
+    #[test]
+    fn update_roof_fade_rising_above_starts_a_fade_toward_0() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, 0.0);
+        assert!(fade.above);
+        assert_eq!(fade.value, 1.0);
+        fade.follow(true, false, ROOF_FADE);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// `UpdateRoofFade` (0x0076F5FD-0x0076F633): with the state set and the camera no longer above, the fade is started
+    /// toward 1 from the value it has, and the state is cleared.
+    #[test]
+    fn update_roof_fade_dropping_below_starts_a_fade_toward_1() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        fade.follow(false, false, 0.0);
+        assert!(!fade.above);
+        assert_eq!(fade.value, 0.0);
+        fade.follow(false, false, ROOF_FADE);
+        assert_eq!(fade.value, 1.0);
+    }
+
+    /// `UpdateRoofFade` (0x0076F5C8, 0x0076F608, 0x0076F615): not immediate and the answer as the state already holds,
+    /// `SetRoofFade` is not called; the value is left where it stands.
+    #[test]
+    fn update_roof_fade_with_the_answer_unchanged_starts_nothing() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        fade.value = 0.4;
+        fade.follow(true, false, 0.1);
+        assert!(fade.above);
+        assert_eq!(fade.value, 0.4);
+
+        let mut fade = RoofFade::default();
+        fade.value = 0.4;
+        fade.follow(false, false, 0.1);
+        assert!(!fade.above);
+        assert_eq!(fade.value, 0.4);
+    }
+
+    /// `UpdateRoofFade` immediate (0x0076F5B5-0x0076F5B9, 0x0076F5C6): above the cutoff, whatever the state, the value is
+    /// 0 at once and the state set.
+    #[test]
+    fn update_roof_fade_immediate_above_lands_on_0_whatever_the_state() {
+        for was_above in [false, true] {
+            let mut fade = RoofFade::default();
+            if was_above {
+                fade.follow(true, true, 0.0);
+            }
+            fade.value = 0.5;
+            fade.follow(true, true, 0.0);
+            assert!(fade.above, "was above {was_above}");
+            assert_eq!(fade.value, 0.0, "was above {was_above}");
+        }
+    }
+
+    /// `UpdateRoofFade` immediate (0x0076F606, 0x0076F617-0x0076F633): not above, whatever the state, the value is 1 at
+    /// once and the state cleared.
+    #[test]
+    fn update_roof_fade_immediate_below_lands_on_1_whatever_the_state() {
+        for was_above in [false, true] {
+            let mut fade = RoofFade::default();
+            if was_above {
+                fade.follow(true, true, 0.0);
+            }
+            fade.value = 0.5;
+            fade.follow(false, true, 0.0);
+            assert!(!fade.above, "was above {was_above}");
+            assert_eq!(fade.value, 1.0, "was above {was_above}");
+        }
+    }
+
+    /// `UpdateRoofFade` (0x0076F5A1): a fade started without immediate runs the 0.2 s at 0x00C0E040, its end reached at
+    /// that length and not before.
+    #[test]
+    fn update_roof_fade_runs_over_roof_fade() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, 0.0);
+        fade.follow(true, false, ROOF_FADE * 0.9);
+        assert!(fade.value > 0.0, "{}", fade.value);
+        fade.follow(true, false, ROOF_FADE);
+        assert_eq!(fade.value, 0.0);
+    }
+
     /// `SineFade::Advance`: once the elapsed time has reached the length, a further advance changes nothing.
     #[test]
     fn a_finished_fade_does_not_advance_again() {
