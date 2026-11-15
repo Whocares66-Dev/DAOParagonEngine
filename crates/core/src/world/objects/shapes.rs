@@ -140,16 +140,23 @@ pub fn in_cone_2d(q: Vec3, space: f32, apex: Vec3, orientation: Vec3, angle: f32
     touches_edge(p, left, q, space) || touches_edge(p, right, q, space)
 }
 
-/// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
-/// or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius` from it.
-fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
-    let r2 = radius * radius;
-    let (wx, wy) = (q.x - p.x, q.y - p.y);
-    if wx * wx + wy * wy < r2 || end.xy().distance_squared(q.xy()) < r2 {
+/// `Geometry::SegmentMeetsCircle` (0x004EB240): whether a circle of `radius` at `q` touches the segment from `p` to `end`,
+/// on the ground: either end strictly inside it, or the foot of `q` on the segment ([`foot_on_segment`]) at most `radius`
+/// from it. Each end's squared distance from `q` is taken on the x87 stack, the products exact, and stored as a float
+/// (0x004EB28C, 0x004EB2AF), against the square of `radius` stored as a float (0x004EB2A1); the foot's squared distance is
+/// held against that square kept as a double (0x004EB29D, `FCOMP double` 0x004EB30A). A NaN meets nothing.
+pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
+    let wide = f64::from(radius) * f64::from(radius);
+    let r2 = wide as f32;
+    let squared = |e: Vec3| {
+        let [x, y] = [e.x - q.x, e.y - q.y].map(f64::from);
+        (y * y + x * x) as f32
+    };
+    if squared(p) < r2 || squared(end) < r2 {
         return true;
     }
     let (within, squared) = foot_on_segment(q, p, end);
-    within && squared <= r2
+    within && f64::from(squared) <= wide
 }
 
 /// `Geometry::FootOnSegment` (0x004EAF10): the foot of `q` on the line from `p` to `end`, as whether it lies on the segment

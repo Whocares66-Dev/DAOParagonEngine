@@ -60,6 +60,7 @@
 //! approach otherwise").
 
 use crate::math::{Quat, Vec2, Vec3};
+use crate::world::objects::shapes::touches_edge;
 use std::collections::HashMap;
 
 use crate::combat::attack::{MELEE_REACH, per_space};
@@ -672,16 +673,23 @@ pub fn width_in_places(radius: f32, width: f32) -> u32 {
 }
 
 /// `MeleeRing::PlaceCoveredByCircle` (0x007CB790): the circle of `width` about `point` meets an edge of the triangle of the ring's
-/// centre and the place's two vertices (the points on the radius at the place's two ends, 0x004EB240: an end strictly inside the
-/// circle or the nearest point of the segment at most `width` away), or the point lies in that triangle
-/// (`Geometry::PointInTriangle`, `point_in_triangle`).
+/// centre and the place's two vertices, or the point lies in that triangle. The vertices are the ring's own (`BuildPlaces`
+/// 0x007CB400: `place` and the next, the last place's second being vertex 0), each the unit direction times the ring's stored
+/// `radius`, added to the `centre` (`Math::Vector4f::Add` 0x00A38A20, CALL 0x007CB7BC and 0x007CB7DE). The edges are tried in
+/// turn, centre to the first vertex, the first to the second, the second back to the centre (`Geometry::SegmentMeetsCircle`
+/// 0x004EB240, CALL 0x007CB7F4, 0x007CB81C and 0x007CB836, [`touches_edge`]), then the triangle
+/// (`Geometry::PointInTriangle` 0x004EB070, CALL 0x007CB84E, [`point_in_triangle`]).
 pub fn place_covered_by_circle(centre: Vec2, radius: f32, place: usize, point: Vec2, width: f32) -> bool {
-    let on = |a: f32| centre + vertex_direction(a) * radius;
-    let low = place as f32 * STEP;
-    let (e0, e1) = (on(low), on(low + STEP));
-    [(centre, e0), (e0, e1), (e1, centre)]
-        .iter()
-        .any(|(a, b)| segment_distance(point, *a, *b) <= width)
+    let vertex = |i: usize| centre + vertex_direction(i as f32 * STEP) * radius;
+    let (e0, e1) = (vertex(place), vertex((place + 1) % PLACES));
+    let (c, q) = (centre.extend(0.0), point.extend(0.0));
+    [
+        (c, e0.extend(0.0)),
+        (e0.extend(0.0), e1.extend(0.0)),
+        (e1.extend(0.0), c),
+    ]
+    .iter()
+    .any(|&(a, b)| touches_edge(a, b, q, width))
         || point_in_triangle(point, centre, e0, e1)
 }
 
@@ -847,18 +855,6 @@ fn point_fits(centre: Vec3, p: Vec2, fits: &dyn Fn(Vec2) -> Option<f32>) -> Opti
     // `Vector3::Normalized` (0x00451A30) gives (1, 0, 0), level, for a vector within a millimetre.
     let slope = Vec3::new(p.x - cx, p.y - cy, z - cz).normalized().elevation();
     (slope.abs() <= SLOPE_DEGREES).then_some(Vec3::new(p.x, p.y, z))
-}
-
-/// The distance from `p` to the segment `a`-`b`.
-fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let (ab, ap) = ([b.x - a.x, b.y - a.y], [p.x - a.x, p.y - a.y]);
-    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
-    let t = if len2 > 0.0 {
-        ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    (p.x - (a.x + ab[0] * t)).hypot(p.y - (a.y + ab[1] * t))
 }
 
 /// `Geometry::PointInTriangle` (0x004EB070), in x and y: `u.cross(v) = u.x v.y - u.y v.x` and the point is in when `(p - a).cross(/// b - a)`, `(p - b).cross(c - b)` and `(p - c).cross(a - c)` are all at least 0 (the edges count as inside; only one winding
@@ -1490,6 +1486,120 @@ mod tests {
         assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 9, inside, 0.001));
         assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 11, inside, 0.001));
         assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 9, at_bearing(85.5), 0.001));
+    }
+
+    /// `PlaceCoveredByCircle` (0x007CB790, `PointInTriangle` CALL 0x007CB84E): a circle of no width whose centre lies inside the
+    /// triangle of the ring's centre and place 0's two vertices reaches no edge, and still covers the place.
+    #[test]
+    fn place_covered_by_circle_a_point_inside_the_triangle_needs_no_width() {
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, at_bearing(4.5), 0.0));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 1, at_bearing(4.5), 0.0));
+    }
+
+    /// 0x007CB7F4, 0x007CB81C, 0x007CB836: each of the triangle's three edges on its own lets an outside circle cover place 0
+    /// (vertices at bearings 0 and 9, radius 10): the spoke to vertex 0 (x = 0), the chord on the radius, and the spoke back
+    /// from vertex 1. Each point is 1 from its edge alone and more than 1.5 from the other two.
+    #[test]
+    fn place_covered_by_circle_any_one_edge_in_reach_covers() {
+        let (s, c) = 9f32.to_radians().sin_cos();
+        let by_spoke_0 = Vec2::new(-1.0, 5.0);
+        let by_chord = at_bearing(4.5) * (11.0 / 5.0);
+        let by_spoke_1 = Vec2::new(5.0 * s + c, 5.0 * c - s);
+        for p in [by_spoke_0, by_chord, by_spoke_1] {
+            assert!(!point_in_triangle(
+                p,
+                Vec2::ZERO,
+                vertex_direction(0.0) * 10.0,
+                vertex_direction(STEP) * 10.0
+            ));
+            assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, p, 1.1), "{p:?}");
+            assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, p, 0.8), "{p:?}");
+        }
+    }
+
+    /// `SegmentMeetsCircle` (0x004EB240, 0x004EB2C1 and 0x004EB2D4): an end of an edge meets the circle only strictly inside
+    /// it. A point 1 below the ring's centre, where no edge's foot falls on its segment, is exactly 1 from the centre: a width
+    /// of 1 does not cover place 0, one just over does.
+    #[test]
+    fn place_covered_by_circle_an_end_must_be_strictly_inside() {
+        let below = Vec2::new(0.0, -1.0);
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, below, 1.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, below, 1.0001));
+    }
+
+    /// `FootOnSegment` (0x004EAF10) then `FCOMP` 0x004EB30A with `TEST AH, 0x41` / `JNP`: the foot on an edge counts at a
+    /// distance of exactly the width. (-1, 5) has its foot (0, 5) on the spoke to vertex 0, exactly 1 away.
+    #[test]
+    fn place_covered_by_circle_the_foot_at_exactly_the_width_counts() {
+        let p = Vec2::new(-1.0, 5.0);
+        assert_eq!(vertex_direction(0.0) * 10.0, Vec2::new(0.0, 10.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, p, 1.0));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, p, 0.999));
+    }
+
+    /// The false return through 0x007CB84E: an outside circle that reaches none of the edges does not cover the place, however
+    /// near the place it lies.
+    #[test]
+    fn place_covered_by_circle_no_edge_and_outside_is_not_covered() {
+        for p in [Vec2::new(-3.0, 5.0), at_bearing(4.5) * 3.0, Vec2::new(0.0, -2.0)] {
+            assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 0, p, 1.0), "{p:?}");
+        }
+    }
+
+    /// 0x007CB79E and 0x007CB7C1: a place's vertices come from the ring's list (`BuildPlaces` 0x007CB400), place p spanning
+    /// vertices p and p + 1 and place 39 ending on vertex 0, at bearing 0. A circle of no width on a vertex is in the triangle
+    /// (`PointInTriangle` 0x004EB070 holds the edges), so vertex 0 is covered by places 39 and 0 both, vertex 39 by 38 and 39.
+    #[test]
+    fn place_covered_by_circle_the_last_place_ends_on_vertex_0() {
+        let v0 = vertex_direction(0.0) * 10.0;
+        let v39 = vertex_direction((PLACES - 1) as f32 * STEP) * 10.0;
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 1, v0, 0.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, v0, 0.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 1, v39, 0.0));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, PLACES - 2, v39, 0.0));
+        assert!(!place_covered_by_circle(Vec2::ZERO, 10.0, 1, v0, 0.0));
+    }
+
+    /// `Math::Vector4f::Add` (0x00A38A20): the vertices are the ring's centre plus the radius along each direction, so the
+    /// answers move with the ring.
+    #[test]
+    fn place_covered_by_circle_moves_with_the_ring() {
+        let cases = [
+            (at_bearing(4.5), 0.0, true),
+            (Vec2::new(-1.0, 5.0), 1.1, true),
+            (Vec2::new(-1.0, 5.0), 0.8, false),
+            (at_bearing(4.5) * 3.0, 1.0, false),
+        ];
+        for centre in [Vec2::ZERO, Vec2::new(100.0, -50.0), Vec2::new(-7.5, 3.25)] {
+            for (p, width, covered) in cases {
+                assert_eq!(
+                    place_covered_by_circle(centre, 10.0, 0, centre + p, width),
+                    covered,
+                    "{centre:?} {p:?}"
+                );
+            }
+        }
+    }
+
+    /// Every compare of `SegmentMeetsCircle` (0x004EB240) is false on unordered, so a NaN width meets no edge; the triangle
+    /// takes no width, so a point inside it is still covered.
+    #[test]
+    fn place_covered_by_circle_a_nan_width_covers_by_the_triangle_alone() {
+        assert!(!place_covered_by_circle(
+            Vec2::ZERO,
+            10.0,
+            0,
+            Vec2::new(-1.0, 5.0),
+            f32::NAN
+        ));
+        assert!(!place_covered_by_circle(
+            Vec2::ZERO,
+            10.0,
+            0,
+            Vec2::new(0.0, -0.5),
+            f32::NAN
+        ));
+        assert!(place_covered_by_circle(Vec2::ZERO, 10.0, 0, at_bearing(4.5), f32::NAN));
     }
     use crate::commands::CommandData;
     use crate::world::ObjectType;
