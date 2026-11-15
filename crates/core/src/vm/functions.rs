@@ -687,8 +687,18 @@ impl Host for Functions<'_> {
                 m.pop_int()?;
                 self.log.push(s.to_string());
             }
-            // PrintToLog 0x00668820 (writes to the Script channel, off in a stock install); PrintToLogAndFlush 0x0064E250 (pops, writes nothing).
-            PRINT_TO_LOG | PRINT_TO_LOG_AND_FLUSH => {
+            // `ScriptCommand::PRINTTOLOG` 0x00668820: the string peeked (`StackPeekString` 0x00A2D1E0, called at 0x0066882E; a
+            // cell that is no string fails the command, -639 at 0x00668837, the stack untouched, as `pop_string`'s `Err`
+            // leaves it), written on the Script channel ([`SCRIPT_LOG_CHANNEL`], `PUSH 0x14` at 0x00668869; `ECLog::LogNoFlush`
+            // at 0x0066887B), then its cell popped (`StackPopCells(1)` at 0x0066888B). The line is Paragon's trace's own form,
+            // as LogTrace's: the exe's file line (format 0x00B03AB0, source 0x00B082F8 and line 0x1025) is `ECLog`'s to shape.
+            PRINT_TO_LOG => {
+                let s = m.pop_string()?;
+                self.log
+                    .push(format!("[{}] {s}", crate::world::game::SCRIPT_LOG_CHANNEL));
+            }
+            // PrintToLogAndFlush 0x0064E250 (pops, writes nothing; the log line here is Paragon's trace).
+            PRINT_TO_LOG_AND_FLUSH => {
                 let s = m.pop_string()?;
                 self.log.push(s.to_string());
             }
@@ -8283,6 +8293,59 @@ mod tests {
         )
         .unwrap();
         assert!(machine.stack().is_empty());
+    }
+
+    /// PrintToLog run on `stack` (the last cell on top) with one argument: its answer, the stack it leaves and its log.
+    fn print_to_log(stack: &[Value]) -> (Result<(), String>, Vec<Value>, Vec<String>) {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        for v in stack {
+            machine.push(v.clone());
+        }
+        let mut f = Functions::new(&mut world);
+        let answer = Host::call(&mut f, &mut machine, crate::vm::commands::PRINT_TO_LOG, 1);
+        (answer, machine.stack().to_vec(), f.log)
+    }
+
+    /// `ScriptCommand::PRINTTOLOG` (0x00668820): with a string on top, that one cell is popped (`StackPopCells(1)` at
+    /// 0x0066888B) and nothing is pushed (0x00668890); the cell beneath stays.
+    #[test]
+    fn print_to_log_0x00668820_pops_one_cell_and_pushes_nothing() {
+        let (answer, stack, _) = print_to_log(&[I(7), Value::String(Arc::from("hello"))]);
+        assert!(answer.is_ok());
+        assert_eq!(stack, [I(7)]);
+    }
+
+    /// 0x00668869, 0x0066887B: the string is written once, as given, on the Script channel ([`SCRIPT_LOG_CHANNEL`]).
+    #[test]
+    fn print_to_log_0x00668820_writes_the_string_on_the_script_channel() {
+        use crate::world::game::SCRIPT_LOG_CHANNEL;
+        let (_, _, log) = print_to_log(&[Value::String(Arc::from("hello"))]);
+        assert_eq!(log, [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
+    }
+
+    /// 0x0066882E-0x00668837: a top cell that is no string fails the command (-639) before anything is written, the stack
+    /// as it was.
+    #[test]
+    fn print_to_log_0x00668820_fails_without_a_string_and_writes_nothing() {
+        let (answer, stack, log) = print_to_log(&[I(7), I(3)]);
+        assert!(answer.is_err());
+        assert_eq!(stack, [I(7), I(3)]);
+        assert!(log.is_empty(), "{log:?}");
+    }
+
+    /// PrintToLog writes on the Script channel; PrintToLogAndFlush (0x0064E250) is another command, whose line is not
+    /// PrintToLog's.
+    #[test]
+    fn print_to_log_0x00668820_is_not_print_to_log_and_flush() {
+        use crate::world::game::SCRIPT_LOG_CHANNEL;
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(Value::String(Arc::from("hello")));
+        let mut f = Functions::new(&mut world);
+        Host::call(&mut f, &mut machine, crate::vm::commands::PRINT_TO_LOG_AND_FLUSH, 1).unwrap();
+        assert!(machine.stack().is_empty());
+        assert_ne!(f.log, [format!("[{SCRIPT_LOG_CHANNEL}] hello")]);
     }
 
     /// ExecuteCommand (0x0064DD6F-0x0064DD87): a number whose handler slot is empty (649, 650, 729) answers -642 before
