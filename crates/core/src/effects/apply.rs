@@ -33,9 +33,14 @@ fn start_visual(e: &mut EffectData, holder: u32) {
 
 /// Whether an effect's visual is made, the exe's visual handle (+0x74) not -1: the visual's start writes the row into the effect's
 /// engine int 2 (`ApplyVisualEffect` 0x007A00A0, `CDataArrays::SetInteger(2, row)`), and its stop (`RemoveVisualEffect` 0x007A0150)
-/// puts the handle back to -1, which [`EffectData::visual_stopped`] is here. The handle itself is the host's.
+/// puts the handle back to -1, which [`EffectData::visual_stopped`] is here. The handle itself is the host's. Only the two makers
+/// of the handle write it: `ApplyVisualEffect` (types 2 and 4, [`VISUAL_HANDLER_TYPES`]) and `StartEffectVisual` (0x0079FC10, the
+/// types whose apply reaches it, [`EffectData::reaches_start_effect_visual`]); any other type's engine int 2 (a script's, as a
+/// movement rate's SLOW_VFX) leaves +0x74 at -1.
 fn visual_started(e: &EffectData) -> bool {
-    !e.visual_stopped && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
+    !e.visual_stopped
+        && (VISUAL_HANDLER_TYPES.contains(&e.kind) || e.reaches_start_effect_visual())
+        && e.engine.ints.get(ENGINE_INT_VFX).copied().unwrap_or(0) > 0
 }
 
 /// `EffectsManager::RemoveVisualEffect` (0x007A0150): an effect whose visual is made (+0x74 not -1, 0x007A0162; [`visual_started`])
@@ -73,17 +78,19 @@ pub(super) fn keeping(f: &mut Functions<'_>, holder: u32, walk: impl FnOnce(&mut
 }
 
 /// `SEffectsHolder::StopAllEffectVisuals` (0x007A0750, the part of `CCObject::RemoveVisualEffects` 0x006978C0 that is the holder's, CALL
-/// at 0x006978C6): over the holder's effects not marked invalid (the matcher `InvalidWordIs` 0), `RemoveVisualEffectKeep`
-/// (0x007A0210: `RemoveVisualEffect` 0x007A0150, then the answer 3, so the effect stays listed and valid), which kills a visual
-/// made. It stops those of the types whose start `ApplyVisualEffect` makes again ([`VISUAL_HANDLER_TYPES`]); the held visuals of the
-/// other types (`StartEffectVisual` 0x0079FC10) are drawn by the host only for an active object (render/vfx/start.rs), and
-/// `ResumeEffects` (0x006978F0) starts them with the object's activation.
+/// at 0x006978C6): with the effects manager there (`EffectsManager::Get` 0x0079F480, JZ at 0x007A0780), `ForEachMatchingEffect`
+/// (0x0079F5D0, CALL at 0x007A07CD) over the holder's effects not marked invalid (the one matcher `InvalidWordIs` 0x006953E0 with
+/// 0, pushed at 0x007A079E..0x007A07B3) with `RemoveVisualEffectKeep` (PUSH 0x7A0210 at 0x007A07B8: `RemoveVisualEffect` 0x007A0150,
+/// then the answer 3, so the effect stays listed and valid), which kills the visual made of an effect of any type (+0x74 not -1,
+/// [`visual_started`]). `ResumeEffects` (0x006978F0) makes them again with the object's activation: `ApplyVisualEffect` for types
+/// 2 and 4, `StartEffectVisual` (0x0079FC10) for the rest.
 pub(crate) fn stop_all_effect_visuals(world: &mut World, holder: u32) {
     let Some(o) = world.get(holder) else { return };
+    let filter = EffectFilter::default().require(Test::Invalid(false));
     let ids: Vec<i32> = o
         .effects
         .iter()
-        .filter(|e| !e.invalid && VISUAL_HANDLER_TYPES.contains(&e.kind))
+        .filter(|e| filter.matches_all(e))
         .map(|e| e.id)
         .collect();
     for id in ids {

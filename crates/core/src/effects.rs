@@ -202,7 +202,8 @@ pub struct EffectData {
     /// A visual effect's visual stopped while the effect stays listed and valid: +0x74's handle killed by the type-4
     /// remove handler (0x007A0150), which the death effect's apply runs on the innate ones through the walker's callback
     /// 0x007A0C50 (it returns 3: kept). The host draws nothing of a stopped effect ([`Self::visual_row`] is `None`); the
-    /// death effect's removal (0x007A1410) starts it again.
+    /// death effect's removal (0x007A1410) starts it again. The holder's `StopAllEffectVisuals` (0x007A0750) stops the visual of
+    /// any type so, and `StartEffectVisual` (0x0079FC10, [`Self::start_effect_visual`]) makes it again.
     pub visual_stopped: bool,
     /// Whether its visual's length has been fitted to it (+0x50: cleared where the visual is made, 0x007A00A0, set by its
     /// first age, 0x007A0B71). The host does the fit, having the clips (vfx.rs, FitDurationToVisual 0x0079FA70).
@@ -284,10 +285,13 @@ impl EffectData {
     /// `EffectsManager::StartEffectVisual` (0x0079FC10), the refusal half: the row an effect's visual is made of, else engine int 2
     /// written 0 (`CDataArrays::SetInteger(2, 0)` at 0x0079FCD5, reached by the jumps at 0x0079FC4B for a row of 0 or less, at 0x0079FC55
     /// for an invalid effect and at 0x0079FC67 for `ShouldStartEffectVisual`'s refusal, `refused`), so a later read of the effect's
-    /// engine int 2 answers 0. The host makes the picture from the row ([`Self::visual_row`]).
+    /// engine int 2 answers 0. The host makes the picture from the row ([`Self::visual_row`]). A visual made writes its new handle
+    /// at +0x74 (the holder's slot 0x40's answer), whatever handle was there (no test of +0x74 first), so a visual stopped
+    /// (`RemoveVisualEffect` 0x007A0150, as `StopAllEffectVisuals` 0x007A0750 runs it) is made again: [`Self::visual_stopped`] cleared.
     pub fn start_effect_visual(&mut self, refused: bool) -> Option<i32> {
         let row = self.engine.ints.get(START_VISUAL_INT).copied().unwrap_or(0);
         if row > 0 && !self.invalid && !refused {
+            self.visual_stopped = false;
             return Some(row);
         }
         put(&mut self.engine.ints, START_VISUAL_INT, 0, 0);

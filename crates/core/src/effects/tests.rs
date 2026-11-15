@@ -5299,6 +5299,103 @@ fn stop_all_effect_visuals_0x007a0750_hands_each_stop_once() {
     assert_eq!(world.pictures.stops, [(c, 1, false)]);
 }
 
+/// Fixture: a scripted effect type (above the native ones), whose apply reaches `StartEffectVisual` (0x0079FC10).
+const SCRIPTED_TYPE: i32 = 1017;
+
+/// Lists on `holder` a permanent effect of `kind` whose visual `StartEffectVisual` made of [`START_ROW`] (engine int 2).
+fn hold_started_visual(world: &mut World, holder: u32, kind: i32, id: i32) {
+    let mut e = held(kind, DURATION_PERMANENT, 0, holder, id);
+    e.engine.ints = vec![0, 0, START_ROW];
+    world.get_mut(holder).unwrap().effects.push(e);
+}
+
+/// `StopAllEffectVisuals` (0x007A0750): the walk (CALL 0x0079F5D0 at 0x007A07CD) gives each valid effect to `RemoveVisualEffectKeep`
+/// (0x007A0210): each made visual stopped and handed to the host once, in list order; the callback answers 3 (0x007A021F), so
+/// every effect stays listed and valid.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_stops_each_valid_visual_and_keeps_every_effect() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_visual(&mut world, c, FIRST_ID);
+    hold_visual(&mut world, c, SECOND_ID);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false), (c, SECOND_ID, false)]);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 2);
+    assert!(effects.iter().all(|e| e.visual_stopped && !e.invalid));
+}
+
+/// `RemoveVisualEffect` (0x007A0150) tests only the handle (+0x74, 0x007A0162), not the type: a scripted type's visual made by
+/// `StartEffectVisual` (0x0079FC10) is stopped as a visual effect's is.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_stops_a_scripted_types_visual_too() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
+    let e = &world.get(c).unwrap().effects[0];
+    assert!(e.visual_stopped && !e.invalid);
+}
+
+/// The one matcher is `InvalidWordIs` with 0 (0x007A079E..0x007A07B3): an effect marked invalid is not given to the callback, so
+/// its visual is neither stopped nor handed.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_passes_over_an_invalid_effect() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, SECOND_ID);
+    world.get_mut(c).unwrap().effects[0].invalid = true;
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert_eq!(world.pictures.stops, [(c, SECOND_ID, false)]);
+    let effects = &world.get(c).unwrap().effects;
+    assert!(!effects[0].visual_stopped && effects[1].visual_stopped);
+}
+
+/// No visual made (+0x74 -1, JZ at 0x007A0162) is left alone: a movement rate (type 9, whose apply never makes a handle) carrying
+/// an engine int 2, and a visual effect not started yet. Nothing is handed to the host.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_leaves_an_effect_with_no_visual_made() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_started_visual(&mut world, c, super::manager::TYPE_MOVEMENT_RATE, FIRST_ID);
+    let mut unmade = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, SECOND_ID);
+    unmade.ints = vec![VISUAL_ROW];
+    world.get_mut(c).unwrap().effects.push(unmade);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    assert!(world.pictures.stops.is_empty());
+    assert!(world.get(c).unwrap().effects.iter().all(|e| !e.visual_stopped));
+}
+
+/// The stop is immediate as the holder's keep byte (+5) is set (`RemoveVisualEffect` 0x007A0169, handed to slot 0x44).
+#[test]
+fn stop_all_effect_visuals_0x007a0750_is_immediate_under_the_keep_byte() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    let mut f = Functions::new(&mut world);
+    super::apply::keeping(&mut f, c, |f| super::apply::stop_all_effect_visuals(f.world, c));
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID, true)]);
+}
+
+/// A scripted type's visual stopped here is made again by `ResumeEffects` (0x006978F0): its apply reaches `StartEffectVisual`
+/// (0x0079FC10), which makes a new visual through the holder's slot 0x40 with no test of the old handle (+0x74 read at 0x0079FC9B
+/// only to pass it on), so the row is handed to the host.
+#[test]
+fn stop_all_effect_visuals_0x007a0750_a_scripted_visual_is_made_again_by_resume_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    hold_started_visual(&mut world, c, SCRIPTED_TYPE, FIRST_ID);
+    super::apply::stop_all_effect_visuals(&mut world, c);
+    world.applied_visuals.clear();
+    super::request_resume_effects(&mut world, c);
+    drain(&mut world);
+    assert_eq!(world.applied_visuals, [(c, FIRST_ID, START_ROW)]);
+    let e = &world.get(c).unwrap().effects[0];
+    assert!(!e.visual_stopped && !e.invalid);
+}
+
 /// `CCObject::RemoveVisualEffects` (0x006978C0, the deactivation's slot 0x8C): `StopAllEffectVisuals` (0x007A0750, CALL at
 /// 0x006978C6) stops the visual of each valid effect once, and the effects stay listed and valid. An effect marked invalid is
 /// passed over.
