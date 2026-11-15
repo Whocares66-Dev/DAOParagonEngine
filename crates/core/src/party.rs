@@ -10814,9 +10814,9 @@ mod remove_from_party_pool_tests {
 // `MovementController::ReleaseAnimController` (0x00A630C0), reached only from `~CCCreature` through
 // `CCCreature::ReleaseAnimationState` (0x006A06B0, its JMP at 0x006A0706): the anim controller held (+0x70) is deleted and
 // no longer held, and the byte +0x74 ("drawn", what `CCCreature::SetVisible` stores) is cleared whether one was held or not.
-// In Paragon the anim controller's state is the creature's `Walker`, gone with it, and "drawn" is [`super::drawn`].
+// In Paragon the anim controller's state is the creature's `Walker`, gone with it, and "drawn" is [`super::controller_drawn`].
 mod release_anim_controller_tests {
-    use super::{drawn, set_visible};
+    use super::{controller_drawn, set_visible};
     use crate::ObjectType;
     use crate::math::Vec3;
     use crate::test_support::world;
