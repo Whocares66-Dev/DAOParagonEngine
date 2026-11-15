@@ -5123,6 +5123,62 @@ mod tests {
         assert_eq!(held_by(&world, target, OBJECT_INVALID, |r| r.body).len(), PLACES - 2);
     }
 
+    /// `MeleeRings::ClearBody` (0x007CBC50, 0x007CBC64 to 0x007CBC97): the id comes off every ring of the owner, the last
+    /// included, bodies and guard marks both.
+    #[test]
+    fn melee_rings_clear_body_clears_every_ring_of_the_owner() {
+        let (target, who) = (1, 7);
+        let rings: Vec<Ring> = (0..3)
+            .map(|i| {
+                let mut ring = Ring::default();
+                ring.body[i] = who;
+                ring.body_distance[i] = 1.5;
+                ring.guard[10 + i] = who;
+                ring
+            })
+            .collect();
+        let mut world = World::default();
+        world.melee.by_target.insert(target, rings);
+        clear_body(&mut world, target, who);
+        for (i, ring) in world.melee.by_target.get(&target).unwrap().iter().enumerate() {
+            assert!(!ring.body.contains(&who), "ring {i}");
+            assert!(!ring.guard.contains(&who), "ring {i}");
+            assert_eq!(ring.body_distance, Ring::default().body_distance, "ring {i}");
+        }
+    }
+
+    /// 0x007CBC52: the loop is over the owner's own container; another creature's rings keep the id's bodies and guards.
+    #[test]
+    fn melee_rings_clear_body_leaves_another_owners_rings() {
+        let (owner, other_owner, who) = (1, 2, 7);
+        let mut ring = Ring::default();
+        ring.body[4] = who;
+        ring.body_distance[4] = 1.5;
+        ring.guard[6] = who;
+        let mut world = with_ring(owner, ring.clone());
+        world.melee.by_target.insert(other_owner, vec![ring]);
+        clear_body(&mut world, owner, who);
+        assert!(held_by(&world, owner, who, |r| r.body).is_empty());
+        assert_eq!(held_by(&world, other_owner, who, |r| r.body), [4]);
+        assert_eq!(held_by(&world, other_owner, who, |r| r.guard), [6]);
+        assert_eq!(
+            world.melee.by_target.get(&other_owner).unwrap()[0].body_distance[4],
+            1.5
+        );
+    }
+
+    /// 0x007CBC5D: an owner with no rings is left as it is; nothing is made for it and no other ring is touched.
+    #[test]
+    fn melee_rings_clear_body_on_an_owner_with_no_rings_does_nothing() {
+        let (owner, other_owner, who) = (1, 2, 7);
+        let mut ring = Ring::default();
+        ring.body[4] = who;
+        let mut world = with_ring(other_owner, ring);
+        clear_body(&mut world, owner, who);
+        assert!(!world.melee.by_target.contains_key(&owner));
+        assert_eq!(held_by(&world, other_owner, who, |r| r.body), [4]);
+    }
+
     /// `MeleeRing::ClearNearOnly` 0x007CB1A0 reads no disabled byte (0x007CB1A7..0x007CB1B9): a place the arc closes loses its
     /// mark too, where the wall pass would have let it keep it. [`Tables`]' row 2 closes places 8 to 32 facing +Y and 28 to
     /// 12 facing -Y; marked under both facings, the clear ring then takes every mark off, those inside the arc included.
