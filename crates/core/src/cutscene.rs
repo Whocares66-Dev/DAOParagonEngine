@@ -771,40 +771,6 @@ pub fn heading_degrees(velocity: Vec2) -> f32 {
 /// blanks alone skipped, a sign, the base from the prefix, as far as the digits go, 0 for none, the type's end on overflow.
 pub use crate::vm::strings::wcstol as string_to_int;
 
-/// A party member named by a mapping tag (`Conversation::ResolveObjectTag` 0x007F2D80): tags of ten UTF-16 units or more that
-/// begin `HENCH` (exact in case), `HENCH:<tag>` the member of `party` after its first whose tag is the rest (`tag_of` gives a
-/// member's tag), none if no such member; any other `HENCH...` the member at `index` of `party`, which is the digits from the
-/// tenth character read by [`string_to_int`] when no `index` is given (0), none where it is past the end (a negative one is a
-/// huge unsigned one) or the member is `owner` (0x007F2F66, which answers -1). `Some(None)` for a tag of this kind that names no
-/// one, `None` for any other tag.
-pub fn party_member_of(
-    party: &[u32],
-    tag_of: impl Fn(u32) -> Option<String>,
-    tag: &str,
-    owner: Option<u32>,
-    index: usize,
-) -> Option<Option<u32>> {
-    if tag.encode_utf16().count() < 10 || !tag.starts_with("HENCH") {
-        return None;
-    }
-    if let Some(name) = tag[5..].strip_prefix(':') {
-        return Some(
-            party
-                .iter()
-                .skip(1)
-                .copied()
-                .find(|&m| tag_of(m).is_some_and(|t| t == name)),
-        );
-    }
-    let index = if index == 0 {
-        let digits: String = tag.chars().skip(9).collect();
-        string_to_int(&digits) as u32 as usize
-    } else {
-        index
-    };
-    Some(party.get(index).copied().filter(|m| Some(*m) != owner))
-}
-
 /// The seconds the conversation's camera offset fades over at the start of a line's cut (`UpdateBetweenCategories`
 /// 0x007D8816..0x007D8904: `1 - t / 3` while `t <= 3`).
 pub const OFFSET_FADE: f32 = 3.0;
@@ -1848,23 +1814,6 @@ mod tests {
         assert_eq!(slope_at(&v, 0.0), 3.0 * first * first / span);
         // A NaN time is not past the curve: it raises the lower end each step, to the same parameter as the end.
         assert_eq!(slope_at(&v, f32::NAN), 3.0 * last * last / span);
-    }
-
-    /// `HENCH:<tag>` names the member after the hero by tag; `HENCH...N` the Nth of the party but never the owner.
-    #[test]
-    fn henchman_tags_name_party_members() {
-        let party = [10, 11, 12];
-        let tags = |m: u32| Some(format!("member{m}"));
-        assert_eq!(party_member_of(&party, tags, "OTHER", None, 0), None);
-        assert_eq!(party_member_of(&party, tags, "HENCH:member12", None, 0), Some(Some(12)));
-        assert_eq!(
-            party_member_of(&party, tags, "HENCH:member10", None, 0),
-            Some(None),
-            "the hero's place is skipped"
-        );
-        assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", None, 0), Some(Some(11)));
-        assert_eq!(party_member_of(&party, tags, "HENCHMAN_1", Some(11), 0), Some(None));
-        assert_eq!(party_member_of(&party, tags, "HENCHMAN_9", None, 0), Some(None));
     }
 
     /// Clips that blend share the actor's turn by their weights, and a lone one applies whole (ApplyBlendGads 0x007D8240); a

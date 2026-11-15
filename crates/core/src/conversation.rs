@@ -279,8 +279,23 @@ pub const PLAYER_TAG: &str = "PLAYER";
 /// - anything else: the nearest object of the tag to the owner, a creature (`GetCreatureById`), else to the leader
 ///   ([`find_nearest_by_tag`]), none where neither is one.
 ///
-/// None is the engine's -1.
+/// None is the engine's -1. This is the resolver as a conversation's line asks it, with no index
+/// ([`resolve_object_tag_at`] with 0).
 pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive: bool) -> Option<u32> {
+    resolve_object_tag_at(world, tag, owner, include_inactive, 0)
+}
+
+/// `Conversation::ResolveObjectTag` (0x007F2D80) with its `index` argument (the fourth, `[ESP + 0x58]` at 0x007F2F11), which
+/// a cut's player alone gives ([`crate::cutscene::player::resolve_tag`], 0x007CD0A0): for a tag of ten units or more
+/// beginning `HENCH` with no `:` after it, a non-zero `index` is the party member's place and the tag's digits are not read
+/// (`TEST EDI, EDI; JNZ` at 0x007F2F15); 0 reads them. No other branch looks at it.
+pub fn resolve_object_tag_at(
+    world: &World,
+    tag: &str,
+    owner: u32,
+    include_inactive: bool,
+    index: usize,
+) -> Option<u32> {
     if tag == "OWNER" {
         return Some(owner);
     }
@@ -300,11 +315,15 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
                 .copied()
                 .find(|&id| world.get(id).is_some_and(|o| o.tag == wanted));
         }
-        // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit).
-        let index = string_to_int(&String::from_utf16_lossy(&units[9..]));
+        // ResolveObjectTag 0x007F2D80: 0x007F2F1B `push 9` (substr from the tenth unit), only where no index was given
+        // (0x007F2F15); the place is compared unsigned (`JBE` at 0x007F2F58), so a negative number is past the end.
+        let index = if index == 0 {
+            usize::try_from(string_to_int(&String::from_utf16_lossy(&units[9..]))).ok()
+        } else {
+            Some(index)
+        };
         // 0x007F2F66 compares the member with the owner and answers -1 for it.
-        return usize::try_from(index)
-            .ok()
+        return index
             .and_then(|i| party.get(i).copied())
             .filter(|&member| member != owner);
     }
@@ -1984,6 +2003,27 @@ mod tests {
             resolve_object_tag(&world, "HENCH:follower", owner, false),
             Some(follower)
         );
+    }
+
+    /// The resolver's index (0x007F2F11): non-zero, it is the member's place and the tag's digits are not read (0x007F2F15);
+    /// 0, as a conversation's line gives it, reads them. The `:` form and an ordinary tag do not look at it.
+    #[test]
+    fn resolve_object_tag_0x007f2d80_takes_a_non_zero_index_over_the_tags_digits() {
+        let (world, owner, follower, decoys) = starts_with_world(&["guard"]);
+        assert_eq!(
+            resolve_object_tag_at(&world, "HENCHMAN_7", owner, false, 1),
+            Some(follower)
+        );
+        assert_eq!(resolve_object_tag_at(&world, "HENCHMAN_7", owner, false, 0), None);
+        assert_eq!(resolve_object_tag(&world, "HENCHMAN_7", owner, false), None);
+        // Past the party's end (the hero and the follower), and the owner at the place.
+        assert_eq!(resolve_object_tag_at(&world, "HENCHMAN_1", owner, false, 2), None);
+        assert_eq!(resolve_object_tag_at(&world, "HENCHMAN_7", follower, false, 1), None);
+        assert_eq!(
+            resolve_object_tag_at(&world, "HENCH:follower", owner, false, 5),
+            Some(follower)
+        );
+        assert_eq!(resolve_object_tag_at(&world, "guard", owner, false, 1), Some(decoys[0]));
     }
 
     /// StartsWith (0x004C2E50): one unit of the first n differing answers false (the compare's result not zero, 0x004C2F38),
