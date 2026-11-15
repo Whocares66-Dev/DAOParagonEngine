@@ -356,9 +356,14 @@ impl Flight {
         })
     }
 
-    /// One frame's speed from the running one: `|v| + Acceleration × dt`, then the floor, then the top (0x007E9170).
+    /// One frame's speed from the running one: `|v| + Acceleration × dt`, then the floor, then the top (0x007E9170). The
+    /// sum is worked by the float unit wide and rounded to a float once (`FMUL` 0x007E923B, `FADD` 0x007E924A, `FSTP`
+    /// 0x007E924E); the floor is taken where the sum is not above it or not a number (`TEST AH,0x5 / JNP` 0x007E9265,
+    /// 0x007E92C1), the top where it is not under the floored speed or that is not a number (`TEST AH,0x41 / JNZ`
+    /// 0x007E92AC): `max` then `min`, as Rust's own leave a NaN.
     pub fn step(&self, speed: f32, dt: f32) -> f32 {
-        (speed.abs() + self.acceleration * dt).max(self.min).min(self.top)
+        let raw = (f64::from(speed.abs()) + f64::from(self.acceleration) * f64::from(dt)) as f32;
+        raw.max(self.min).min(self.top)
     }
 
     /// The speed after `t` seconds of frames (the launch frame's `InitialSpeed` before the first).

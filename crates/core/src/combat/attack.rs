@@ -332,11 +332,14 @@ impl Flying {
             let speed = flight.step(self.speed(), dt);
             self.velocity = toward(self.at) * speed;
         }
-        let delta = self.velocity * dt;
-        let to = if self.at.distance(aim) < Vec3::ZERO.distance(delta) {
+        // The step is v x dt added to the position (`ADDPS` 0x007E93A6) and its length taken back off it (`SUBPS`
+        // 0x007E93AE); the step's end is the aim where the aim is nearer than that (`FCOMPP` 0x007E9438, `JNZ` 0x007E943F
+        // keeping the step on a tie or a NaN).
+        let stepped = self.at + self.velocity * dt;
+        let to = if self.at.distance(aim) < stepped.distance(self.at) {
             aim
         } else {
-            self.at + delta
+            stepped
         };
         let sweep = flight
             .static_collisions
@@ -389,7 +392,9 @@ impl Flying {
 
     /// The position moved to `to`, the step's old to new position swept once the distance flown before it has reached the
     /// skip (0x007E8C10, the ray under [`ARROW_MASK`]); a stop that counts ([`arrow_stopped_by`]) leaves it at the hit point
-    /// moved forward by [`stuck_depth`] of the model's `length` (0x007E9474). Answers the stop and the length moved.
+    /// moved forward by [`stuck_depth`] of the model's `length` (0x007E9474). The distance flown gains the length from the old
+    /// position to the new one, wherever it was set, a stuck one too (`SUBPS` 0x007E94C7 after `SetPosition` 0x007E94BA,
+    /// added at 0x007E9512). Answers the stop and that length.
     fn travel(
         &mut self,
         to: Vec3,
@@ -413,7 +418,9 @@ impl Flying {
             };
             let depth = stuck_depth(length, roll());
             let stuck = point + forward * depth;
+            let moved = stuck.distance(self.at);
             self.at = stuck;
+            self.flown += moved;
             let (object, surface) = match struck {
                 Struck::Wall { surface } => (None, surface),
                 Struck::Object(id) => (Some(id), None),
@@ -2495,6 +2502,215 @@ mod tests {
             &mut |_, _, _| None,
         );
         assert!(arrived && bolt.at == Vec3::new(0.0, 10.0, 0.0));
+    }
+
+    /// A straight row at `speed` m/s, neither accelerating nor swept.
+    fn straight_at(speed: f32) -> Flight {
+        Flight {
+            initial: speed,
+            min: speed,
+            top: speed,
+            static_collisions: false,
+            ..ARROW
+        }
+    }
+
+    /// The first update of a projectile not yet launched (+0x440 clear) is `Launch` (0x007E918A): the velocity is the
+    /// initial speed along the launch turn, nothing moves, nothing is swept and the flight goes on.
+    #[test]
+    fn update_flying_0x007e9170_launches_on_the_first_update_and_moves_nothing() {
+        let mut arrow = Flying::new(Vec3::new(1.0, 2.0, 3.0));
+        let got = arrow.update(
+            &ARROW,
+            0.5,
+            Vec3::new(11.0, 2.0, 3.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| panic!("swept"),
+        );
+        assert_eq!(got, (None, false));
+        assert_eq!((arrow.at, arrow.flown), (Vec3::new(1.0, 2.0, 3.0), 0.0));
+        assert_near(arrow.velocity, Vec3::new(ARROW.initial, 0.0, 0.0), ARROW.initial);
+    }
+
+    /// A straight row's speed is |v| + Acceleration x dt, floored at MinSpeed, then cut to TopSpeed (0x007E9216 to
+    /// 0x007E92E1), and the velocity is that speed along the way from the old position to the destination (0x007E92EF).
+    #[test]
+    fn update_flying_0x007e9170_a_straight_row_flies_its_stepped_speed_at_the_destination() {
+        let flight = Flight {
+            initial: 5.0,
+            acceleration: 10.0,
+            min: 15.0,
+            top: 100.0,
+            static_collisions: false,
+            ..ARROW
+        };
+        let aim = Vec3::new(100.0, 0.0, 0.0);
+        let mut bolt = launched(Vec3::ZERO, &flight, aim);
+        bolt.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+        assert_eq!(bolt.velocity, Vec3::new(15.0, 0.0, 0.0));
+        assert_eq!(bolt.at, Vec3::new(1.5, 0.0, 0.0));
+        // Cut to the top, and the top taken even where the floor is above it.
+        assert_eq!(flight.step(150.0, 0.1), 100.0);
+        assert_eq!(
+            Flight {
+                min: 20.0,
+                top: 10.0,
+                ..flight
+            }
+            .step(0.0, 0.1),
+            10.0
+        );
+    }
+
+    /// The floor lifts the running speed once and the acceleration is added on top of it frame after frame (the speed is
+    /// the velocity's length, kept from the last update: 0x007E91F6): InitialSpeed 5, MinSpeed 15, Acceleration 10 flies
+    /// 15, 16, 17, not max(15, 5 + 10 t).
+    #[test]
+    fn update_flying_0x007e9170_the_floor_lifts_the_speed_once_and_the_acceleration_adds_to_it() {
+        let flight = Flight {
+            initial: 5.0,
+            acceleration: 10.0,
+            min: 15.0,
+            top: 100.0,
+            static_collisions: false,
+            ..ARROW
+        };
+        let aim = Vec3::new(100.0, 0.0, 0.0);
+        let mut bolt = launched(Vec3::ZERO, &flight, aim);
+        for want in [15.0, 16.0, 17.0] {
+            bolt.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+            assert!((bolt.speed() - want).abs() < 1e-4, "{} {want}", bolt.speed());
+        }
+    }
+
+    /// |v| + Acceleration x dt is summed by the float unit wide and rounded to a float once (0x007E923B to 0x007E924E): a
+    /// product a float would round down onto half a unit of 1 leaves the sum over it, so it rounds up.
+    #[test]
+    fn update_flying_0x007e9170_the_speed_step_is_rounded_once() {
+        let flight = Flight {
+            acceleration: 1.0 + 2f32.powi(-9),
+            min: 0.0,
+            top: 10.0,
+            ..ARROW
+        };
+        // Acceleration x dt is 2^-24 x (1 + 2^-27): a float's product is 2^-24, the tie that rounds 1 + 2^-24 to 1.
+        let dt = (1.0 - 2f32.powi(-9) + 2f32.powi(-18)) * 2f32.powi(-24);
+        assert_eq!(flight.step(1.0, dt), 1.0 + f32::EPSILON);
+    }
+
+    /// A ballistic row's velocity gains (0, 0, -9.81) x Mass x dt (0x007E9321 to 0x007E937E) and is not re-aimed: a
+    /// destination moved aside leaves its level components as they were.
+    #[test]
+    fn update_flying_0x007e9170_a_ballistic_row_gains_the_fall_and_is_not_re_aimed() {
+        let flight = trap();
+        let mut shot = launched(Vec3::ZERO, &flight, Vec3::new(20.0, 0.0, 0.0));
+        let before = shot.velocity;
+        shot.update(
+            &flight,
+            0.1,
+            Vec3::new(0.0, 20.0, 0.0),
+            0.0,
+            1,
+            2,
+            &mut || 0,
+            &mut |_, _, _| None,
+        );
+        assert_eq!(shot.velocity, before + GRAVITY * flight.mass * 0.1);
+        assert_eq!((shot.velocity.x, shot.velocity.y), (before.x, before.y));
+    }
+
+    /// The step's end is the old position + v x dt, or the destination where that is strictly nearer than the step
+    /// (0x007E93A6 to 0x007E9446), for a ballistic row too; a tie keeps the step's end. A ballistic row put on its
+    /// destination flies on: no nearness ends it (the test at 0x007E954B is a straight row's alone).
+    #[test]
+    fn update_flying_0x007e9170_the_step_ends_on_a_nearer_destination_and_a_tie_keeps_it() {
+        let weightless = Flight { mass: 0.0, ..trap() };
+        let fly = |aim: Vec3| {
+            let mut shot = launched(Vec3::ZERO, &trap(), Vec3::new(20.0, 0.0, 0.0));
+            shot.velocity = Vec3::new(10.0, 0.0, 0.0);
+            let got = shot.update(&weightless, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| None);
+            (got, shot.at)
+        };
+        assert_eq!(fly(Vec3::new(0.0, 0.5, 0.0)), ((None, false), Vec3::new(0.0, 0.5, 0.0)));
+        assert_eq!(fly(Vec3::new(0.0, 1.0, 0.0)), ((None, false), Vec3::new(1.0, 0.0, 0.0)));
+    }
+
+    /// The distance flown (+0x468) gains the length from the old position to the new one wherever `SetPosition` put it, the
+    /// stuck position of a stop included (0x007E94BF to 0x007E9516).
+    #[test]
+    fn update_flying_0x007e9170_a_stop_adds_the_way_to_where_it_sticks_to_the_distance_flown() {
+        let (stop, arrow, _) = stopped_at(0.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0), 0);
+        assert_eq!(stop.stuck, Vec3::new(3.0, 0.0, 0.0));
+        assert_eq!((arrow.at, arrow.flown), (Vec3::new(3.0, 0.0, 0.0), 5.0));
+    }
+
+    /// A swept stop (0x007E946F) puts the projectile at the hit point moved on along the heading it had going into the step
+    /// by `ComputeStuckPosition`'s depth (0x007E9488), and the stop turns the attack BLOCKED unless it is a miss (0x007E94AB).
+    #[test]
+    fn update_flying_0x007e9170_a_stop_sticks_along_the_heading_and_blocks_all_but_a_miss() {
+        let aim = Vec3::new(10.0, 0.0, 0.0);
+        let (stop, arrow, drawn) = stopped_at(2.0, aim, Vec3::new(3.0, 0.0, 0.0), 0);
+        let heading = arrow.heading();
+        assert_eq!(drawn, 1);
+        assert_eq!(stop.point, Vec3::new(3.0, 0.0, 0.0));
+        assert_eq!(stop.stuck, Vec3::new(3.0, 0.0, 0.0) + heading * stuck_depth(2.0, 0));
+        assert_eq!(arrow.at, stop.stuck);
+        let mut hit = swing_of(1);
+        block_arrow(&mut hit);
+        assert_eq!(hit.hands[0].result, RESULT_BLOCKED);
+        let mut miss = swing_of(RESULT_MISS);
+        block_arrow(&mut miss);
+        assert_eq!(miss.hands[0].result, RESULT_MISS);
+    }
+
+    /// A move shorter than 1e-6 m ends the flight (0x007E9530 to 0x007E9546), where the destination is still far.
+    #[test]
+    fn update_flying_0x007e9170_a_step_under_a_micron_ends_the_flight() {
+        let crawl = Flight {
+            initial: SHORTEST_STEP,
+            min: 0.0,
+            top: SHORTEST_STEP,
+            static_collisions: false,
+            ..ARROW
+        };
+        let aim = Vec3::new(10.0, 0.0, 0.0);
+        let mut shot = launched(Vec3::ZERO, &crawl, aim);
+        assert_eq!(
+            shot.update(&crawl, 0.5, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept")),
+            (None, true)
+        );
+        assert!(shot.at.x > 0.0);
+    }
+
+    /// A straight row ends within 0.01 m of its destination (0x007E954B to 0x007E95B2) without being put on it; 2 cm short
+    /// flies on.
+    #[test]
+    fn update_flying_0x007e9170_a_straight_row_ends_within_a_centimetre_of_its_destination() {
+        let flight = straight_at(10.0);
+        for (aim_x, ends) in [(1.005, true), (1.02, false)] {
+            let aim = Vec3::new(aim_x, 0.0, 0.0);
+            let mut bolt = launched(Vec3::ZERO, &flight, aim);
+            let got = bolt.update(&flight, 0.1, aim, 0.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+            assert_eq!(got, (None, ends), "{aim_x}");
+            assert!(bolt.at.x < aim_x && aim.distance(bolt.at) > 0.0);
+            assert_eq!(aim.distance(bolt.at) < ARRIVED_WITHIN, ends);
+        }
+    }
+
+    /// Only a step that ends nothing turns the model along the velocity (0x007E95C8 to 0x007E9609); an arriving one goes to
+    /// `Arrive` (0x007E961E) and leaves the heading it had.
+    #[test]
+    fn update_flying_0x007e9170_an_arriving_step_keeps_the_heading() {
+        let mut arrow = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
+        let before = arrow.heading();
+        let aim = Vec3::new(0.0, 0.5, 0.0);
+        let got = arrow.update(&ARROW, 0.1, aim, 100.0, 1, 2, &mut || 0, &mut |_, _, _| panic!("swept"));
+        assert_eq!((got, arrow.at), ((None, true), aim));
+        assert_eq!(arrow.heading(), before);
+        assert!(arrow.velocity.y > 59.0, "{:?}", arrow.velocity);
     }
 
     fn trap() -> Flight {
