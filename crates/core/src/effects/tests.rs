@@ -4379,6 +4379,59 @@ fn stop_all_effect_visuals_0x007a0750_hands_each_stop_once() {
     assert_eq!(world.pictures.stops, [(c, 1)]);
 }
 
+/// `CCObject::RemoveVisualEffects` (0x006978C0, the deactivation's slot 0x8C): `StopAllEffectVisuals` (0x007A0750, CALL at
+/// 0x006978C6) stops the visual of each valid effect once, and the effects stay listed and valid. An effect marked invalid is
+/// passed over.
+#[test]
+fn remove_visual_effects_0x006978c0_stops_each_valid_visual_once_and_keeps_the_effects() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    for id in [FIRST_ID, SECOND_ID] {
+        let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, id);
+        vfx.ints = vec![VISUAL_ROW];
+        Functions::new(&mut world).hold_effect(c, vfx);
+    }
+    world.get_mut(c).unwrap().effects[1].invalid = true;
+    world.set_active(c, false);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    let effects = &world.get(c).unwrap().effects;
+    assert_eq!(effects.len(), 2);
+    assert!(effects[0].visual_stopped && !effects[0].invalid);
+    assert!(!effects[1].visual_stopped);
+}
+
+/// `CCObject::RemoveVisualEffects` (0x006978C0): `RemoveEffectsOfObject(id, 0)` (0x0079EC20, PUSH 0x0 at 0x006978D3) ends the
+/// object's client effects at once, with no cessation. The host is handed the object's change to inactive, not the graceful
+/// removal a destroyed object's effects get (0x0069A440, `vfx_removals`). The effects of another object are left alone.
+#[test]
+fn remove_visual_effects_0x006978c0_ends_the_objects_client_effects_not_gracefully() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let other = creature(&mut world, "");
+    world.set_active(c, false);
+    assert_eq!(world.pictures.activity, [(c, false)]);
+    assert!(world.vfx_removals.is_empty());
+    assert!(!world.pictures.activity.iter().any(|&(o, _)| o == other));
+}
+
+/// `CCObject::RemoveVisualEffects` (0x006978C0) runs from `SetActive` (0x00698CD0, slot 0x8C at 0x00698E35) only for a change to
+/// inactive. Within it, the holder's stop (0x006978C6) comes before the manager's removal (0x006978DD), and the deactivation's
+/// `ClearAllCommands` follows. A second deactivation changes nothing, so it hands neither a stop nor a removal.
+#[test]
+fn remove_visual_effects_0x006978c0_runs_once_per_deactivation() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let mut vfx = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, FIRST_ID);
+    vfx.ints = vec![VISUAL_ROW];
+    Functions::new(&mut world).hold_effect(c, vfx);
+    world.set_active(c, false);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    assert_eq!(world.pictures.activity, [(c, false)]);
+    world.set_active(c, false);
+    assert_eq!(world.pictures.stops, [(c, FIRST_ID)]);
+    assert_eq!(world.pictures.activity, [(c, false)]);
+}
+
 /// `CCObject::SetActive` (0x00698CD0): a change of an object's activity is handed to the host (its pictures off, or made again
 /// by `ResumeEffects` 0x006978F0); setting it to what it is hands nothing.
 #[test]
