@@ -5172,3 +5172,112 @@ fn get_hand_items_0x006a2b40_hand_1_is_the_main_hand_and_any_other_the_off() {
     }
     assert_eq!(hand_base_damage(&mut w, &data, c, 1), [I(0)]);
 }
+
+/// One of `template`, tagged `tag`, into `c`'s backpack (CreateItemOnObject).
+fn tagged(w: &mut World, data: &Tables, c: u32, template: &str, tag: &str) -> u32 {
+    let v = call(
+        w,
+        data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r(template), O(c), I(1), s(tag), I(0), I(1)],
+    );
+    let [O(item)] = v[..] else { panic!("{v:?}") };
+    item
+}
+
+/// GetItemPossessedBy on a creature, `CCCreature::FindItemByTag` 0x006A2E60.
+fn find_by_tag(w: &mut World, data: &Tables, c: u32, tag: &str) -> Vec<Value> {
+    call(w, data, c, GET_ITEM_POSSESSED_BY, &[O(c), s(tag)])
+}
+
+/// `CCCreature::FindItemByTag` 0x006A2E60: a backpack item of the tag is found (the backpack's `FindByTag` at 0x006A2E76).
+#[test]
+fn find_item_by_tag_0x006a2e60_finds_a_backpack_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    tagged(&mut w, &data, c, "shield", "other");
+    let sword = tagged(&mut w, &data, c, "sword", "x");
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(sword)]);
+}
+
+/// `Backpack::FindByTag` 0x007613A0 answers its first match (0x0076140F): of two backpack items of the tag, the earlier.
+#[test]
+fn find_item_by_tag_0x006a2e60_answers_the_first_in_the_backpack() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = tagged(&mut w, &data, c, "sword", "x");
+    tagged(&mut w, &data, c, "shield", "x");
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(first)]);
+}
+
+/// The backpack is searched first (0x006A2E7D skips the equipment on a find): a worn item of the tag loses to a carried one,
+/// even one made after it.
+#[test]
+fn find_item_by_tag_0x006a2e60_searches_the_backpack_before_the_equipment() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = tagged(&mut w, &data, c, "sword", "x");
+    equip_into(&mut w, &data, c, worn, SLOT_MAIN, -1);
+    let carried = tagged(&mut w, &data, c, "shield", "x");
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(carried)]);
+}
+
+/// With no backpack match, the equipment's item of the tag (0x006A2E7F-0x006A2E8D).
+#[test]
+fn find_item_by_tag_0x006a2e60_falls_back_to_the_equipment() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = tagged(&mut w, &data, c, "sword", "x");
+    equip_into(&mut w, &data, c, worn, SLOT_MAIN, -1);
+    tagged(&mut w, &data, c, "shield", "other");
+    assert!(!w.get(c).unwrap().inventory.contains(&worn));
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(worn)]);
+}
+
+/// The tag is compared exactly (`std::operator==` at 0x00761408): a tag differing only in case is not found, in the backpack
+/// or the equipment.
+#[test]
+fn find_item_by_tag_0x006a2e60_compares_the_tag_case_sensitively() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let worn = tagged(&mut w, &data, c, "sword", "Key");
+    equip_into(&mut w, &data, c, worn, SLOT_MAIN, -1);
+    tagged(&mut w, &data, c, "shield", "Key");
+    assert_eq!(find_by_tag(&mut w, &data, c, "key"), [O(OBJECT_INVALID)]);
+    assert_eq!(find_by_tag(&mut w, &data, c, "KEY"), [O(OBJECT_INVALID)]);
+}
+
+/// Plot items are searched too (`FindByTag` filters nothing, 0x007613D9-0x00761420), but after every other backpack item: the
+/// Inventory's iterator (`ItemIteratorHandle` 0x007641D0, `Inventory::CreateIterator` 0x00740530) walks the Backpack, then
+/// the PlotItems.
+#[test]
+fn find_item_by_tag_0x006a2e60_finds_plot_items_after_the_rest() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let plot = tagged(&mut w, &data, c, "sword", "x");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(plot)]);
+    let plain = tagged(&mut w, &data, c, "shield", "x");
+    assert_eq!(w.get(c).unwrap().inventory, [plot, plain]);
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(plain)]);
+}
+
+/// No item of the tag in the backpack or the equipment: nothing, OBJECT_INVALID to the script (FindByTag's 0, 0x0076145A).
+#[test]
+fn find_item_by_tag_0x006a2e60_answers_nothing_without_a_match() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(OBJECT_INVALID)]);
+    let worn = tagged(&mut w, &data, c, "sword", "y");
+    equip_into(&mut w, &data, c, worn, SLOT_MAIN, -1);
+    tagged(&mut w, &data, c, "shield", "z");
+    assert_eq!(find_by_tag(&mut w, &data, c, "x"), [O(OBJECT_INVALID)]);
+}

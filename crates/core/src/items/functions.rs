@@ -423,9 +423,17 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 // The match is exact and case-sensitive: `Backpack::FindByTag` tests `std::operator==` of the item's tag
-                // (+0xB8) with the string (0x0065CC62), where `held_by_tag_in` ignores case.
-                let first = self
-                    .held_by_tag_in(o, &tag, OPTION_BACKPACK)
+                // (+0xB8) with the string (0x0065CC62), where `held_by_tag_in` ignores case. A creature's search
+                // (`CCCreature::FindItemByTag` 0x006A2E60) walks its Inventory (+0x7B0) by the Inventory's iterator
+                // (`ItemIteratorHandle` 0x007641D0, slot +0x5C, `Inventory::CreateIterator` 0x00740530): the Backpack's items,
+                // then the PlotItems', so a plot item is found after every other; only then its equipment (+0x7A0, 0x006A2E7F).
+                let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
+                let backpack = if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+                    self.backpack_then_plot(backpack)
+                } else {
+                    backpack
+                };
+                let first = backpack
                     .into_iter()
                     .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
                     .find(|&i| self.world.get(i).is_some_and(|i| *i.tag == *tag));
