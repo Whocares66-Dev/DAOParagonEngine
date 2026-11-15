@@ -942,6 +942,99 @@ mod tests {
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), bag), None);
     }
 
+    /// A creature (dead as `dead` says) whose body bag is the scene's chest, linked both ways, the bag's state 0
+    /// (the test controller's use) and the bag empty.
+    fn corpse_with_bag(s: &mut Scene, dead: bool) -> (u32, u32) {
+        let bag = s.chest;
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        s.world.set_dead_for_test(corpse, dead);
+        (corpse, bag)
+    }
+
+    /// `HasLootableBodyBag` (0x006AB100): a living creature (vtable +0x1D0 answering 0, 0x006AB10F) has none, though it has
+    /// money and its bag holds an item.
+    #[test]
+    fn has_lootable_body_bag_0x006ab100_none_for_the_living() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_with_bag(&mut s, false);
+        s.world.set_money(corpse, 5);
+        s.give(bag, "sword", 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        s.world.set_dead_for_test(corpse, true);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+    }
+
+    /// `HasLootableBodyBag` (0x006AB100): a corpse whose +0x790 names no placeable (none recorded, the bag gone, or an
+    /// object of another kind) has none (`GetPlaceableById` null, 0x006AB12C), loot or not.
+    #[test]
+    fn has_lootable_body_bag_0x006ab100_none_without_a_placeable_bag() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_with_bag(&mut s, true);
+        s.world.set_money(corpse, 5);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+        // A creature recorded as the bag.
+        let hero = s.hero;
+        s.world.get_mut(corpse).unwrap().state.insert("body_bag", hero as i32);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        // None recorded.
+        s.world.get_mut(corpse).unwrap().state.remove("body_bag");
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        // The bag recorded but gone.
+        s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        s.world.destroy(bag);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+    }
+
+    /// `HasLootableBodyBag` (0x006AB100): a bag whose vtable +0x100(0) (`CCPlaceable::GetAction` 0x0074C720) answers 0 offers
+    /// nothing (0x006AB13F), with loot on the corpse and an item in the bag.
+    #[test]
+    fn has_lootable_body_bag_0x006ab100_none_where_the_bags_state_offers_no_action() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_with_bag(&mut s, true);
+        s.world.set_money(corpse, 5);
+        s.give(bag, "sword", 1);
+        // The test controller's state 1 has no Action0.
+        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+    }
+
+    /// `HasLootableBodyBag` (0x006AB100): the corpse's own loot (`HasLootableItems` 0x006A90D0, money or a droppable item)
+    /// makes the bag lootable with the bag empty (0x006AB14F).
+    #[test]
+    fn has_lootable_body_bag_0x006ab100_the_corpses_loot_with_an_empty_bag() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_with_bag(&mut s, true);
+        assert!(s.world.get(bag).unwrap().inventory.is_empty());
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        s.world.set_money(corpse, 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+        s.world.set_money(corpse, 0);
+        let sword = s.give(corpse, "sword", 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+        // Not droppable: no loot of its own.
+        s.world.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+    }
+
+    /// `HasLootableBodyBag` (0x006AB100): with no loot on the corpse, the bag's own inventory (+0x678, `GetItemCount`
+    /// 0x006AB165) decides: an item in it is lootable, an empty one is not.
+    #[test]
+    fn has_lootable_body_bag_0x006ab100_the_bags_own_items_without_loot() {
+        let mut s = scene();
+        let (corpse, bag) = corpse_with_bag(&mut s, true);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
+        let sword = s.give(bag, "sword", 1);
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+        // An undroppable item counts too: the bag's count asks no predicate.
+        s.world.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
+        assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
+    }
+
     /// 0x006A205B: a container or receiver that holds no items is a failed move, so the overlay flashes.
     #[test]
     fn acquire_all_items_0x006a1fd0_flashes_for_a_missing_possessor() {
