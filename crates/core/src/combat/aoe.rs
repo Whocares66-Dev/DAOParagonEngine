@@ -1101,6 +1101,96 @@ mod tests {
         assert_eq!(regions_at(&w, c), [trigger]);
     }
 
+    /// Every event queued, in order: (to whom, the event).
+    fn queued(w: &mut World) -> Vec<(u32, EventData)> {
+        std::iter::from_fn(|| w.next_due_to())
+            .map(|(to, q)| (to, q.event))
+            .collect()
+    }
+
+    /// The event `CCObject::RaiseEnterOrExitEvent` (0x00698850) builds for a trigger: its creator and target the
+    /// creature, int 0 0, object 0 the trigger.
+    fn trigger_event(w: &mut World, trigger: u32, c: u32, kind: i32) {
+        let due = queued(w);
+        assert_eq!(due.len(), 1);
+        let (to, e) = &due[0];
+        assert_eq!(
+            (*to, e.kind, e.creator, e.target, e.ints.clone(), e.objects.clone()),
+            (trigger, kind, c, c, vec![0], vec![trigger])
+        );
+    }
+
+    /// 0x00799850's CALL 0x00698850 with entering 1: ENTER to the trigger, the creature its creator and target.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_raises_enter_to_the_trigger() {
+        let (mut w, c, trigger, _) = regions_world();
+        enter_regions(&mut w, c, vec![trigger]);
+        trigger_event(&mut w, trigger, c, ENTER);
+    }
+
+    /// 0x00799850's CALL 0x00698850 with entering 0: EXIT to the trigger, with the same creator, target and arguments.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_raises_exit_to_the_trigger() {
+        let (mut w, c, trigger, _) = regions_world();
+        w.get_mut(c).unwrap().creature.regions = vec![trigger];
+        enter_regions(&mut w, c, Vec::new());
+        trigger_event(&mut w, trigger, c, EXIT);
+    }
+
+    /// The base's gate (0x00698490 on +0x28C): a trigger that switched EXIT off is sent none.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_sends_nothing_where_the_type_is_switched_off() {
+        let (mut w, c, trigger, _) = regions_world();
+        w.get_mut(trigger).unwrap().disabled_events.insert(EXIT);
+        w.get_mut(c).unwrap().creature.regions = vec![trigger];
+        enter_regions(&mut w, c, Vec::new());
+        assert!(queued(&mut w).is_empty());
+    }
+
+    /// Nothing in 0x00799850 or 0x00698850 asks whether the trigger is active: an inactive one is sent ENTER.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_does_not_ask_whether_the_trigger_is_active() {
+        let (mut w, c, trigger, _) = regions_world();
+        w.get_mut(trigger).unwrap().active = false;
+        enter_regions(&mut w, c, vec![trigger]);
+        trigger_event(&mut w, trigger, c, ENTER);
+    }
+
+    /// A script trigger's slots +0x1E4 and +0x1E8 are `Stub::NoOp_4` (0x00455850): an enter and a leave queue the one
+    /// event each and nothing else, and touch no other object.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_does_nothing_more_for_a_script_trigger() {
+        let (mut w, c, trigger, aoe) = regions_world();
+        let state = |w: &World| {
+            let o = w.get(aoe).unwrap();
+            (o.position, o.area, o.active)
+        };
+        let before = state(&w);
+        enter_regions(&mut w, c, vec![trigger]);
+        trigger_event(&mut w, trigger, c, ENTER);
+        assert_eq!(regions(&w, c), [trigger]);
+        enter_regions(&mut w, c, Vec::new());
+        trigger_event(&mut w, trigger, c, EXIT);
+        assert!(regions(&w, c).is_empty());
+        assert_eq!(state(&w), before);
+    }
+
+    /// The reverb trigger's slots (0x0079B3D0, 0x0079AB70) take IsControlled's answer (0x006A7D30, 0x00799891): a creature
+    /// not controlled changes no preset and leaves the list; the controlled one sets the region's and enters it.
+    #[test]
+    fn raise_enter_or_exit_event_0x00799850_moves_the_reverb_only_for_the_controlled_creature() {
+        let mut r = crate::audio::ListenerReverb::default();
+        assert_eq!(r.enter(7, "cave", false), None);
+        assert!(r.regions().is_empty());
+        let order = r.enter(7, "cave", true).unwrap();
+        assert_eq!(order.preset, "cave");
+        assert_eq!(r.regions(), [7]);
+        assert_eq!(r.leave(7, false, |_| None, Some("area")), None);
+        assert_eq!(r.regions(), [7]);
+        assert_eq!(r.leave(7, true, |_| None, Some("area")).unwrap().preset, "area");
+        assert!(r.regions().is_empty());
+    }
+
     /// Slot +0x17C with 0 at 0x006AE1C2: a region left is sent EXIT, the creature its target, and the set is stored.
     #[test]
     fn update_trigger_set_0x006ae100_sends_exit_to_a_region_left() {
