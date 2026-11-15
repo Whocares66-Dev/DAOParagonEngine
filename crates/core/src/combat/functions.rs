@@ -164,8 +164,13 @@ impl Functions<'_> {
             // The threat table.
             // GetThreatTableSize 0x0066CBA0: handler (DAOLib dev/script_commands)
             GET_THREAT_TABLE_SIZE => {
+                // The table's entries (+0xC60's vector at +0x10..+0x14, 0xC bytes each, 0x0066CBEF); 0 for anything
+                // `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066CBD9) finds no creature for, and for an empty table.
                 let o = m.pop_object()?;
-                let n = self.creature_data(o).map_or(0, |c| c.threat.len());
+                let n = self
+                    .creature_data(o)
+                    .filter(|_| self.is_creature(o))
+                    .map_or(0, |c| c.threat.len());
                 m.push(Value::Int(n as i32));
             }
             // GetThreatEnemy 0x0065A000 (ForScript_GetThreatEnemy 0x00740CC0: entry `index` of the table, 0xC bytes each, its object; -1 out of range)

@@ -2036,6 +2036,65 @@ fn a_cleared_threat_table_grows_again_from_empty() {
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(4.0)]);
 }
 
+/// GetThreatTableSize (0x0066CBA0) counts the table's entries ((end - begin) / 0xC, 0x0066CBEF): one per enemy, a second
+/// update of the same enemy adding none.
+#[test]
+fn get_threat_table_size_0x0066cba0_counts_one_entry_per_enemy() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(2.0)]);
+    assert_eq!(
+        call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]),
+        [I(1)],
+        "the same enemy again"
+    );
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(1.0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(2)]);
+}
+
+/// A creature whose table was never filled answers 0 (the null begin at 0x0066CBE9), as one emptied by ClearThreatTable.
+#[test]
+fn get_threat_table_size_0x0066cba0_answers_0_for_an_empty_table() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
+}
+
+/// Anything `GetCreatureById` (0x005D58C0) finds no creature for answers 0 (the `JZ` at 0x0066CBD9 keeps ESI's 0): a
+/// placeable even with entries of its own, no object, an id naming nothing.
+#[test]
+fn get_threat_table_size_0x0066cba0_answers_0_for_anything_not_a_creature() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    w.get_mut(p).unwrap().creature.threat.push((c, 5.0, 0.0));
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(p)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(OBJECT_INVALID)]), [I(0)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(p + 1000)]), [I(0)]);
+}
+
+/// An enemy ClearEnemyThreat erased is no longer counted: the size falls by one.
+#[test]
+fn get_threat_table_size_0x0066cba0_drops_an_enemy_cleared() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
+    let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
+    call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(b), F(3.0)]);
+    call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(a)]);
+    assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(1)]);
+}
+
 /// A cooldown is kept only for an ability the creature has: `CooldownManager::SetCooldown` (0x0071D630) acts on the entry
 /// `AddAbility` made (0x0071EAC0) and does nothing without one, so an AI's or a script's SetCooldown for an ability the
 /// creature lacks leaves GetRemainingCooldown at 0.
