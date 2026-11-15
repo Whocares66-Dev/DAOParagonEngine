@@ -453,10 +453,11 @@ fn impact_event(id: u32, p: &Projectile, area: u32, at: Vec3, struck: Option<&[u
         Some(ids) => e.objects.extend(ids),
         None => e.objects.push(OBJECT_INVALID),
     }
-    // A script projectile writes none of the attack record, which is born {0, -1, -1}
-    // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
-    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). FireProjectile (0x00661C70) writes none of it, read.
-    e.ints = vec![0, -1, 0];
+    // No maker of a `Projectile` writes the attack record, which is born {0, -1, -1}
+    // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1) (0x007E8848-0x007E885C). FireProjectile (0x00661C70)
+    // writes none of it, read. Int 2 is the projectile's base item +0x4B0 (0x007E8861): the constructor's 0 for a
+    // script's, the item's for a placeable's (0x00751540).
+    e.ints = vec![0, -1, p.base_item];
     // Location 0 is where it is (+0x120), location 1 the model's Y axis (`GetYAxis` 0x004CBD30 of `GetModelRotation`
     // 0x007E6D80): the flight's direction.
     let heading = p.flying.heading();
@@ -485,8 +486,9 @@ fn impact_event(id: u32, p: &Projectile, area: u32, at: Vec3, struck: Option<&[u
 /// projectile, nothing added to it. The default is EVENT_TYPE_ATTACK_IMPACT (29, 0x007E87C0):
 /// creator the projectile, object 0 the event target, ints 0 to 2 the attack record's result and
 /// damage effect and the projectile's +0x4B0, location 0 where it is and location 1 an
-/// orientation. A script projectile has no attack record, so object 0 stands alone and the ints are [0, -1, 0] (the
-/// record's born values, 0x00697254; FireProjectile's handler leaves the record alone), int 2 being 0 for it, not nType;
+/// orientation. A script projectile has no attack record, so object 0 stands alone and ints 0 and 1 are 0 and -1 (the
+/// record's born values, 0x00697254; FireProjectile's handler leaves the record alone), int 2 being its base item (+0x4B0,
+/// 0x007E8861: 0 for a script's, not nType; a placeable's item's);
 /// location 1's orientation is the model's Y axis, the flight's direction (0x007E6D80). A result of 0 (COMBAT_RESULT_INVALID),
 /// 3 or 5 sends it to no one else.
 /// Both are queued due now, as `AIMaster::AddEventDeltaTime(0, 0, ...)` queues them.
@@ -922,6 +924,128 @@ mod tests {
         });
         let p = constructed_projectile(&world, id);
         assert_eq!((p.owner, p.crust, p.target), (9, 2, OBJECT_INVALID));
+    }
+
+    /// A world with an area, a creature in it as the event target, and a projectile there at (1, 2, 3) of base item
+    /// `base_item` aimed at it: (world, projectile, event target, area).
+    fn impacting(base_item: i32) -> (World, u32, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let receiver = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let id = Functions::new(&mut world).add_projectile(3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
+            p.event_target = receiver;
+            p.base_item = base_item;
+        });
+        (world, id, receiver, area)
+    }
+
+    fn impact_of(world: &World, id: u32, struck: Option<&[u32]>) -> EventData {
+        let o = world.get(id).expect("the projectile");
+        let p = o.projectile.as_ref().expect("a projectile");
+        impact_event(id, p, o.area, o.position, struck)
+    }
+
+    /// `CProjectile::RaiseAttackImpact` (0x007E87C0): the event is EVENT_TYPE_ATTACK_IMPACT (0x1D at 0x007E8829), its creator
+    /// the projectile's own id (+0x24, 0x007E8830..0x007E8835).
+    #[test]
+    fn raise_attack_impact_0x007e87c0_is_an_attack_impact_from_the_projectile() {
+        let (world, id, _, _) = impacting(0);
+        let e = impact_of(&world, id, None);
+        assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, id));
+    }
+
+    /// 0x007E87C0: object 0 is the event target +0x4C4 (0x007E8838..0x007E8843), with a hit list or without.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_object_0_is_the_event_target() {
+        let (world, id, receiver, _) = impacting(0);
+        assert_eq!(impact_of(&world, id, None).objects[0], receiver);
+        assert_eq!(impact_of(&world, id, Some(&[40, 41])).objects[0], receiver);
+    }
+
+    /// 0x007E87C0: ints 0 and 1 are the attack record's [0] and [2] (0x007E8848..0x007E885C), a record no maker writes
+    /// for a script's or placeable's projectile: its born 0 and -1.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_ints_0_and_1_are_the_records_born_values() {
+        let (world, id, _, _) = impacting(0);
+        assert_eq!(impact_of(&world, id, None).ints[..2], [0, -1]);
+    }
+
+    /// 0x007E87C0: int 2 is the projectile's base item +0x4B0 (0x007E8861..0x007E886C): a placeable's item's, and 0, the
+    /// constructor's, for a script's; there are three ints, no more.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_int_2_is_the_projectiles_base_item() {
+        let (world, id, _, _) = impacting(7);
+        assert_eq!(impact_of(&world, id, None).ints, [0, -1, 7]);
+        let (world, id, _, _) = impacting(0);
+        assert_eq!(impact_of(&world, id, None).ints, [0, -1, 0]);
+    }
+
+    /// 0x007E87C0: location 0 is the projectile's position +0x120 (0x007E8871..0x007E887C), in its area.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_location_0_is_where_the_projectile_is() {
+        let (world, id, _, area) = impacting(0);
+        let l = &impact_of(&world, id, None).locations[0];
+        assert_eq!((l.area, l.position), (area, Vec3::new(1.0, 2.0, 3.0)));
+    }
+
+    /// 0x007E87C0: location 1 is the Y axis of the model's rotation (`GetModelRotation` 0x007E6D80, `GetYAxis`
+    /// 0x004CBD30, at 0x007E889E): the flight's heading.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_location_1_is_the_flights_heading() {
+        let (world, id, _, _) = impacting(0);
+        let heading = world
+            .get(id)
+            .and_then(|o| o.projectile.as_ref())
+            .expect("a projectile")
+            .flying
+            .heading();
+        assert_eq!(impact_of(&world, id, None).locations[1].orientation, Some(heading));
+    }
+
+    /// 0x007E87C0: with a hit list, objects 1 and up are its ids in order, one each (the loop 0x007E88BD..0x007E8906).
+    #[test]
+    fn raise_attack_impact_0x007e87c0_objects_1_up_are_the_hit_list_in_order() {
+        let (world, id, receiver, _) = impacting(0);
+        assert_eq!(
+            impact_of(&world, id, Some(&[42, 40, 41])).objects,
+            [receiver, 42, 40, 41]
+        );
+    }
+
+    /// 0x007E87C0: with no hit list (the JNZ at 0x007E88A8 not taken), object 1 is the attack record's target (+4,
+    /// 0x007E88AA), its born -1, and it is the one object after the event target.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_without_a_hit_list_object_1_is_the_records_target() {
+        let (world, id, receiver, _) = impacting(0);
+        assert_eq!(impact_of(&world, id, None).objects, [receiver, OBJECT_INVALID]);
+    }
+
+    /// 0x007E87C0: the event is queued to the receiver its caller looked up (+0x4C4), due now (`AddEventDeltaTime(0, 0,
+    /// ...)` at 0x007E8935).
+    #[test]
+    fn raise_attack_impact_0x007e87c0_is_queued_to_the_event_target_due_now() {
+        let (mut world, id, receiver, _) = impacting(0);
+        world.now = 5.0;
+        raise_impact(&mut world, id, &[40]);
+        let mut found = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            if q.event.kind == ATTACK_IMPACT {
+                found.push((to, q.at, q.event.objects));
+            }
+        }
+        assert_eq!(found, [(receiver, 5.0, vec![receiver, 40])]);
+    }
+
+    /// 0x007E87C0: the receiver is looked up by its caller (`GetObjectById` at 0x007E8A16, the JZ at 0x007E8A1F): with no
+    /// object at +0x4C4 nothing is queued.
+    #[test]
+    fn raise_attack_impact_0x007e87c0_is_not_raised_without_an_event_target() {
+        let (mut world, id, receiver, _) = impacting(0);
+        world.destroy(receiver);
+        raise_impact(&mut world, id, &[40]);
+        while let Some((_, q)) = world.next_due_to() {
+            assert_ne!(q.event.kind, ATTACK_IMPACT, "{:?}", q.event);
+        }
     }
 
     /// 0x007E7B1D/0x007E7B28: without both nodes the arrow is put at the hook's origin, unturned, whatever the result.
