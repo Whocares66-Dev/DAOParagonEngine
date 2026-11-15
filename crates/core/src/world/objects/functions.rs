@@ -1150,9 +1150,15 @@ impl Functions<'_> {
             GET_PLOT_GUID => {
                 // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
-                // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FEFF): a GUID, or a resref in another case, answers "".
+                // ForScript_GetPlotGUID (0x0075CB30, called at 0x0065FF01): a GUID, or a resref in another case, answers ""
+                // (the `JNZ` at 0x0065FF08 falling to the "" assigned at 0x0065FF26).
                 // It is asked only where the client has a party (`CClientExoApp::GetParty` 0x005D57C0 at 0x0065FEE2, the
                 // `JZ` at 0x0065FEE9); with none, the empty string constructed at 0x0065FED2 is pushed.
+                // Left: the party's plot manager null (+0x210, the `JZ` at 0x0065FEF3): Paragon's plots are the host's
+                // `Data` (`Functions::plot`) and their state the world's, so a party never lacks them. Left too: the
+                // error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here, and -638 for a
+                // failed push (0x0065FF6C), which `Machine::push` cannot give. The wide strings' constructors,
+                // assignment and destructors (0x004C0D90, 0x004C4140, 0x004C2AB0, 0x004C0DB0) are the `Arc<str>`'s.
                 let guid = crate::party::get_party(self.world)
                     .and_then(|_| self.for_script_get_plot_guid(&plot))
                     .unwrap_or_default();
