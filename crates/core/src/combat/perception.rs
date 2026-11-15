@@ -572,11 +572,10 @@ pub(crate) fn group(world: &World, id: u32) -> i32 {
     world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(-1)
 }
 
-/// Queues `other` on `perceiver`'s pending list, once.
+/// Queues `other` on `perceiver`'s pending list (+0xC28, a `std::vector`): `push_back` with no contains check
+/// (`CCCreature::OnGroupChanged` 0x006B8326, 0x006B841A), so an id already on it is queued, and announced, again.
 fn put_pending(world: &mut World, perceiver: u32, other: u32) {
-    if let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature)
-        && !c.pending.contains(&other)
-    {
+    if let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature) {
         c.pending.push(other);
     }
 }
@@ -662,28 +661,37 @@ pub(crate) const IS_HOSTILE: &str = "is_hostile";
 /// creature it perceives whose groups' hostility to `old` and to the new group differ, and each
 /// creature in its area that perceives it and to whose group the two differ queues it. By the
 /// groups' matrix alone, overrides not consulted.
+///
+/// Its own set (+0xC18, a `std::set`) is walked in ascending id (0x006B82B7, 0x006B8336), each id that is still a creature
+/// (`GetCreatureById`, 0x006B82E1), so its queue takes them in that order. The others are its area's (`GetArea`, slot 0xA0,
+/// 0x006B834E; none for a creature in no area, 0x006B8352), each of the area's creatures that perceives it (0x006B83D5)
+/// queueing it on its own list: one push a list, so their order does not matter and the world's creatures of the area
+/// stand for the area's member vector (+0x680).
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
     let Some(me) = world.get(creature) else { return };
     let (area, new) = (me.area, group(world, creature));
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
-    let mine: Vec<u32> = me
+    let mut mine: Vec<u32> = me
         .creature
         .perceived
         .iter()
         .copied()
-        .filter(|&p| differs(group(world, p)))
+        .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && differs(group(world, p)))
         .collect();
+    mine.sort_unstable();
+    let in_area = world.area(creature).is_some();
     let theirs: Vec<u32> = world
         .ids()
         .into_iter()
         .filter(|&id| {
-            world.get(id).is_some_and(|o| {
-                o.kind == ObjectType::Creature
-                    && o.area == area
-                    && o.creature.perceived.contains(&creature)
-                    && differs(group(world, id))
-            })
+            in_area
+                && world.get(id).is_some_and(|o| {
+                    o.kind == ObjectType::Creature
+                        && o.area == area
+                        && o.creature.perceived.contains(&creature)
+                        && differs(group(world, id))
+                })
         })
         .collect();
     for p in mine {
@@ -1483,6 +1491,117 @@ mod tests {
 
     fn pending(w: &World, id: u32) -> Vec<u32> {
         w.get(id).unwrap().creature.pending.clone()
+    }
+
+    /// `SetGroupId` (0x006B8450) of `id` to `group`, which calls `OnGroupChanged` (0x006B8466) with the old and new groups.
+    fn set_group(w: &mut World, id: u32, group: i32) {
+        call(w, id, SET_GROUP_ID, &[O(id), I(group)]);
+    }
+
+    /// `CCCreature::OnGroupChanged` (0x006B8250) caches IsHostile (+0x4E8) as the party's group's hostility to the new
+    /// group (0x006B827E-0x006B82A1): group 1 is hostile to the party's by the default matrix, group 0 is the party's own.
+    #[test]
+    fn on_group_changed_0x006b8250_caches_the_partys_hostility_to_the_new_group() {
+        let (mut w, _, _, other, _) = perceiving(0);
+        set_group(&mut w, other, 1);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
+        set_group(&mut w, other, crate::party::PARTY_GROUP);
+        assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&0));
+    }
+
+    /// From group 0 to 1 (0x006B82F1-0x006B830D): of those it perceives, one of group 0 (not hostile to 0, hostile to 1)
+    /// is queued on its own list; one of group 5 (hostile to neither) is not.
+    #[test]
+    fn on_group_changed_0x006b8250_queues_those_it_perceives_whose_hostility_changes() {
+        let (mut w, _, me, other, _) = perceiving(0);
+        set_group(&mut w, other, 1);
+        assert_eq!(pending(&w, other), [me]);
+    }
+
+    /// Its own set is a `std::set` walked in ascending id (0x006B82B7, 0x006B8336): two queued go in id order, whatever the
+    /// order they were perceived in.
+    #[test]
+    fn on_group_changed_0x006b8250_queues_its_own_in_ascending_id() {
+        let (mut w, _, me, other, third) = perceiving(0);
+        // Group 2, like group 0, is hostile to 1 and not to 0: both change.
+        w.get_mut(third).unwrap().state.insert("group", 2);
+        w.get_mut(other).unwrap().creature.perceived = vec![third, me];
+        assert!(me < third, "fixture: me's id is the lower");
+        set_group(&mut w, other, 1);
+        assert_eq!(pending(&w, other), [me, third]);
+    }
+
+    /// An id in its set that is no creature (`GetCreatureById` null, 0x006B82E1) is not queued, though its group's
+    /// hostility would change.
+    #[test]
+    fn on_group_changed_0x006b8250_queues_no_object_that_is_no_creature() {
+        let (mut w, area, me, other, _) = perceiving(0);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(chest).unwrap().state.insert("group", 0);
+        w.get_mut(other).unwrap().creature.perceived = vec![me, chest];
+        set_group(&mut w, other, 1);
+        assert_eq!(pending(&w, other), [me]);
+    }
+
+    /// The area's creatures that perceive it (0x006B83D5) and to whose group the change matters (0x006B83E5-0x006B8401)
+    /// queue it on their own lists (0x006B841A): group 0 does; group 5 does not, though it perceives it; a creature of
+    /// group 0 that does not perceive it does not.
+    #[test]
+    fn on_group_changed_0x006b8250_queues_it_on_those_of_its_area_that_perceive_it() {
+        let (mut w, area, me, other, third) = perceiving(0);
+        let blind = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(1.0, 1.0, 0.0));
+        w.get_mut(blind).unwrap().state.insert("group", 0);
+        set_group(&mut w, other, 1);
+        assert_eq!(pending(&w, me), [other]);
+        assert!(pending(&w, third).is_empty());
+        assert!(pending(&w, blind).is_empty());
+    }
+
+    /// Only its own area's creatures are visited (`GetArea` slot 0xA0, 0x006B834E): one elsewhere that perceives it queues
+    /// nothing; and a creature in no area (0x006B8352) is queued by no one, though it still queues its own.
+    #[test]
+    fn on_group_changed_0x006b8250_visits_its_own_area_alone() {
+        let (mut w, _, _, other, _) = perceiving(0);
+        let elsewhere = w.add(ObjectType::Area, "e", "e", w.module(), Vec3::ZERO);
+        let far = w.add(ObjectType::Creature, "f", "f", elsewhere, Vec3::ZERO);
+        w.get_mut(far).unwrap().state.insert("group", 0);
+        w.get_mut(far).unwrap().creature.perceived = vec![other];
+        set_group(&mut w, other, 1);
+        assert!(pending(&w, far).is_empty());
+        // Both in no area, sharing the id: the area pass is not made.
+        let (mut w, _, me2, other2, _) = perceiving(0);
+        for c in [me2, other2] {
+            w.get_mut(c).unwrap().area = crate::vm::value::OBJECT_INVALID;
+        }
+        set_group(&mut w, other2, 1);
+        assert!(pending(&w, me2).is_empty());
+        assert_eq!(pending(&w, other2), [me2]);
+    }
+
+    /// The pending list is a `std::vector` filled by `push_back` with no contains check (0x006B8326, 0x006B841A): two
+    /// changes before an update queue the same id twice on each side.
+    #[test]
+    fn on_group_changed_0x006b8250_queues_again_what_is_already_pending() {
+        let (mut w, _, me, other, _) = perceiving(0);
+        set_group(&mut w, other, 1);
+        set_group(&mut w, other, 0);
+        assert_eq!(pending(&w, other), [me, me]);
+        assert_eq!(pending(&w, me), [other, other]);
+    }
+
+    /// Who is queued is the groups' matrix alone (`GetGroupHostility` 0x0064B9A0): from group 0 to 5, neither hostile to
+    /// 0, nothing is queued, though a reaction override of 1 makes the two hostile.
+    #[test]
+    fn on_group_changed_0x006b8250_asks_the_matrix_not_the_overrides() {
+        let (mut w, _, me, other, _) = perceiving(0);
+        w.get_mut(me).unwrap().state.insert("reaction_override", 1);
+        set_group(&mut w, other, 5);
+        assert!(
+            crate::combat::hostile_to(&w, me, other),
+            "fixture: the override makes them hostile"
+        );
+        assert!(pending(&w, other).is_empty());
+        assert!(pending(&w, me).is_empty());
     }
 
     /// `RefreshPerceptionForGroupChange` (0x0064B750) does nothing when no creature is controlled (JZ at 0x0064B75D).
