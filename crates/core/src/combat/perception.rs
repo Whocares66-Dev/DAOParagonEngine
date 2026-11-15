@@ -1980,6 +1980,115 @@ mod tests {
         assert_eq!((leaf_ids(left), leaf_ids(right)), (vec![1, 2], vec![3]));
     }
 
+    /// `BuildCreatureTreeNode` 0x00685D20: a working list of one is its member's leaf, its place and kept flags with it
+    /// (0x00685D42).
+    #[test]
+    fn build_creature_tree_node_makes_one_member_a_leaf() {
+        let tree = KdTree::build(vec![(7, Vec3::new(1.0, 2.0, 3.0), false)], 0, &|_| RoomMask::ALL).unwrap();
+        let KdTree::Leaf(id, at, live) = tree else { panic!() };
+        assert_eq!((id, at, live), (7, Vec3::new(1.0, 2.0, 3.0), false));
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: an empty working list is no node (JBE 0x00685E3A).
+    #[test]
+    fn build_creature_tree_node_makes_no_node_of_none() {
+        assert!(KdTree::build(Vec::new(), 0, &|_| RoomMask::ALL).is_none());
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): the working list is the x list on axis 0, the y list
+    /// otherwise (0x00685D34 to 0x00685D38).
+    #[test]
+    fn build_creature_tree_node_works_the_axiss_own_list() {
+        let (on_y, on_x) = ((1, Vec3::new(0.0, 0.0, 0.0), true), (2, Vec3::new(1.0, 1.0, 0.0), true));
+        let all = |_: u32| RoomMask::ALL;
+        let x = KdTree::build_creature_tree_node(vec![on_y], vec![on_x], 0, &all).unwrap();
+        assert!(matches!(x, KdTree::Leaf(2, _, _)));
+        let y = KdTree::build_creature_tree_node(vec![on_y], vec![on_x], 1, &all).unwrap();
+        assert!(matches!(y, KdTree::Leaf(1, _, _)));
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: the split is the left tail's coordinate (0x00685D63 to 0x00685D80), not the
+    /// middle: 0, 2, 10 split at 2, though the middle is 5.
+    #[test]
+    fn build_creature_tree_node_splits_at_the_left_tails_coordinate() {
+        let (_, split, _, _) = root_split(&[0.0, 2.0, 10.0]);
+        assert_eq!(split, 2.0);
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: the branch keeps its axis, the left set as its left child and the right set as
+    /// its right (`KDCreatureBranch::Set` 0x0067F960 at 0x00685E2B).
+    #[test]
+    fn build_creature_tree_node_sets_the_left_set_left_and_its_axis() {
+        let (axis, _, left, right) = root_split(&[0.0, 2.0, 10.0]);
+        assert_eq!(axis, 0);
+        assert_eq!((left, right), (vec![1, 2], vec![3]));
+        let items: Vec<Member> = vec![
+            (1, Vec3::new(0.0, 0.0, 0.0), true),
+            (2, Vec3::new(0.0, 10.0, 0.0), true),
+        ];
+        let tree = KdTree::build(items, 1, &|_| RoomMask::ALL).unwrap();
+        let KdTree::Branch { axis, left, right, .. } = &tree else {
+            panic!()
+        };
+        assert_eq!(*axis, 1);
+        assert_eq!((leaf_ids(left), leaf_ids(right)), (vec![1], vec![2]));
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: the children of an x branch split on y, theirs on x again (PUSH 1 at
+    /// 0x00685DE8 and 0x00685DFA, PUSH 0 at 0x00685D9E and 0x00685DB0).
+    #[test]
+    fn build_creature_tree_node_splits_the_children_on_the_other_axis() {
+        let items: Vec<Member> = (0..8u32)
+            .map(|i| (i + 1, Vec3::new(i as f32, (i * 5 % 8) as f32, 0.0), true))
+            .collect();
+        let tree = KdTree::build(items, 0, &|_| RoomMask::ALL).unwrap();
+        fn axes(tree: &KdTree, want: usize) {
+            if let KdTree::Branch { axis, left, right, .. } = tree {
+                assert_eq!(*axis, want);
+                axes(left, 1 - want);
+                axes(right, 1 - want);
+            }
+        }
+        axes(&tree, 0);
+        let KdTree::Branch { left, right, .. } = &tree else {
+            panic!()
+        };
+        assert!(matches!(**left, KdTree::Branch { axis: 1, .. }));
+        assert!(matches!(**right, KdTree::Branch { axis: 1, .. }));
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: a branch's mask is its children's ORed (`KDCreatureBranch::Set` 0x0067F960,
+    /// 0x0067F99D to 0x0067F9D2), a leaf's its creature's room's as the build finds it.
+    #[test]
+    fn build_creature_tree_node_masks_a_branch_with_its_childrens_rooms() {
+        let items: Vec<Member> = vec![
+            (1, Vec3::new(0.0, 0.0, 0.0), true),
+            (2, Vec3::new(1.0, 1.0, 0.0), true),
+            (3, Vec3::new(10.0, 2.0, 0.0), true),
+        ];
+        let tree = KdTree::build(items, 0, &|id| RoomMask(1 << id)).unwrap();
+        let KdTree::Branch { rooms, left, .. } = &tree else {
+            panic!()
+        };
+        assert_eq!(rooms.0, 0b1110);
+        let KdTree::Branch { rooms, .. } = &**left else {
+            panic!()
+        };
+        assert_eq!(rooms.0, 0b0110);
+    }
+
+    /// `BuildCreatureTreeNode` 0x00685D20: with no two members tied on an axis, every member ends in one leaf, past the
+    /// insertion sort's 32 too. (Ties can make the two lists of a child differ: see
+    /// `partition_at_gives_the_other_list_its_own_first_nodes_on_a_tie`.)
+    #[test]
+    fn build_creature_tree_node_leaves_every_member_once() {
+        let items: Vec<Member> = (0..40u32)
+            .map(|i| (i, Vec3::new(((i * 13) % 40) as f32, ((i * 17) % 40) as f32, 0.0), true))
+            .collect();
+        let tree = KdTree::build(items, 0, &|_| RoomMask::ALL).unwrap();
+        assert_eq!(leaf_ids(&tree), (0..40).collect::<Vec<u32>>());
+    }
+
     fn leaf(id: u32, x: f32, y: f32) -> KdTree {
         KdTree::Leaf(id, Vec3::new(x, y, 0.0), true)
     }
