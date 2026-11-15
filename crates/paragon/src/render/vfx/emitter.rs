@@ -13,7 +13,7 @@ use crate::render::vfx::emitter::fill::{QuadBudget, fill};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;
 use crate::render::vfx::emitter::splats::draw_splats;
 use crate::render::vfx::materials::VfxMaterial;
-use crate::render::vfx::playing::{MOST_STEP, VisualEffect, node_of};
+use crate::render::vfx::playing::{VisualEffect, node_of};
 use crate::render::vfx::start::BoundShape;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToCore;
@@ -470,8 +470,7 @@ pub(crate) fn simulate_emitters(
                 .copied()
                 .unwrap_or_default();
             let state = &mut sim.sim;
-            state.fade.update_distance_fade(real_step.min(MOST_STEP));
-            state.bounds.turn_fade(&mut state.fade, eye.at, reach);
+            state.bounds.update_emitters(&mut state.fade, real_step, eye.at, reach);
             let opacity = effect.opacity * sim.fade.amount * cut;
             draw_splats(sim, emitter, meshes, writes, &mut visibility);
             if let Some(VfxMaterial::Mesh(chunks, base)) = material {

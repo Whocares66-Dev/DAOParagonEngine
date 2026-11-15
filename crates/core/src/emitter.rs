@@ -386,6 +386,10 @@ pub const FADING_IN: f32 = 1.0;
 /// The fade's direction while it fades out (the float at 0x00AE2E00, stored by FadeOut at 0x0053DCC5).
 pub const FADING_OUT: f32 = -1.0;
 
+/// The longest step, in seconds, an emitter's distance fade moves by in one frame (the double at 0x00AE7D70, compared at
+/// 0x004673BA in `Renderer::EclipseUmbraScene::UpdateEmitters`).
+pub const MOST_FADE_STEP: f32 = 0.1;
+
 /// The fade at its full (the `FLD1` at 0x0053F0A6), which is also its start (0x00542010).
 pub const FULL_FADE: f32 = 1.0;
 
@@ -549,6 +553,15 @@ impl EmitterBounds {
         self.splats = vertices.into_iter().fold(self.splats, EmitterBox::grown);
         self.bounds = self.splats;
         self.boxed = true;
+    }
+
+    /// `Renderer::EclipseUmbraScene::UpdateEmitters` (0x00467380) for one emitter: the frame's `step` in seconds, cut to
+    /// [`MOST_FADE_STEP`] when greater (0x004673BA-0x004673C9), moves the fade the way it was turned (`UpdateDistanceFade`
+    /// at 0x00467420); then it is turned (`turn_fade`).
+    pub fn update_emitters(&mut self, fade: &mut DistanceFade, step: f32, eye: Vec3, reach: f32) {
+        let step = if step > MOST_FADE_STEP { MOST_FADE_STEP } else { step };
+        fade.update_distance_fade(step);
+        self.turn_fade(fade, eye, reach);
     }
 
     /// `Renderer::EclipseUmbraScene::UpdateEmitters` (0x00467380) for one emitter, after its fade has moved by the frame
@@ -1714,6 +1727,78 @@ mod tests {
             assert_eq!(fade, fade_at(0.5, FADING_IN));
             assert!(bounds.umbra_bit_7);
         }
+    }
+
+    /// UpdateEmitters 0x00467380, 0x004673B4-0x004673C9: a frame's step over [`MOST_FADE_STEP`] moves the fade by
+    /// `MOST_FADE_STEP`; one at or under it moves the fade by itself.
+    #[test]
+    fn the_fade_step_is_cut_to_the_most_only_past_it() {
+        let near = Vec3::new(0.5, 0.5, 0.5);
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.update_emitters(&mut fade, 0.25, near, 10.0);
+        assert_eq!(fade, fade_at(0.5 + MOST_FADE_STEP, FADING_IN));
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.update_emitters(&mut fade, MOST_FADE_STEP, near, 10.0);
+        assert_eq!(fade, fade_at(0.5 + MOST_FADE_STEP, FADING_IN));
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.update_emitters(&mut fade, 0.0625, near, 10.0);
+        assert_eq!(fade, fade_at(0.5625, FADING_IN));
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467420 before 0x00467576: the fade moves the way the frame before turned it, and
+    /// only then is it turned for the next frame; an emitter that has just gone past its reach still gains this frame.
+    #[test]
+    fn the_fade_moves_before_it_is_turned() {
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.update_emitters(&mut fade, 0.0625, Vec3::new(100.0, 0.0, 0.0), 10.0);
+        assert_eq!(fade, fade_at(0.5625, FADING_OUT));
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467486 to 0x00467576: a boxed emitter with bit 7 clear past its reach is turned
+    /// out and bit 7 stays clear (no `Umbra::Object::set` on that path).
+    #[test]
+    fn an_emitter_past_its_reach_is_turned_out_and_keeps_bit_7() {
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.turn_fade(&mut fade, Vec3::new(50.0, 0.5, 0.5), 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_OUT));
+        assert!(!bounds.umbra_bit_7);
+    }
+
+    /// UpdateEmitters 0x00467380, `FCOMPP` at 0x0046747F and `JNZ` on C0|C3 at 0x00467486: an unordered compare (a NaN
+    /// distance or reach) turns the emitter out.
+    #[test]
+    fn a_nan_distance_or_reach_turns_the_emitter_out() {
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.turn_fade(&mut fade, Vec3::new(f32::NAN, 0.5, 0.5), 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_OUT));
+        let mut fade = fade_at(0.5, FADING_IN);
+        bounds.turn_fade(&mut fade, Vec3::new(0.5, 0.5, 0.5), f32::NAN);
+        assert_eq!(fade, fade_at(0.5, FADING_OUT));
+    }
+
+    /// UpdateEmitters 0x00467380, 0x00467466-0x00467473: the reach is squared before it is compared with the squared
+    /// distance: 2.5 m past the box (6.25 squared) is within a reach of 3 m (9).
+    #[test]
+    fn the_reach_is_squared_against_the_squared_distance() {
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]), false);
+        let mut fade = fade_at(0.5, FADING_OUT);
+        bounds.turn_fade(&mut fade, Vec3::new(3.5, 0.5, 0.5), 3.0);
+        assert_eq!(fade, fade_at(0.5, FADING_IN));
+    }
+
+    /// UpdateEmitters 0x00467380, `Vector3::NotEquals` 0x004D4EF0 at 0x004674A1: corners that differ in one component
+    /// only are unequal, so bit 7 is cleared.
+    #[test]
+    fn a_box_flat_on_two_axes_clears_bit_7() {
+        let mut bounds = boxed(box_of([0.0, 0.0, 0.0], [0.0, 0.0, 1.0]), true);
+        let mut fade = fade_at(0.5, FADING_OUT);
+        bounds.turn_fade(&mut fade, Vec3::new(100.0, 0.0, 0.0), 10.0);
+        assert_eq!(fade, fade_at(0.5, FADING_IN));
+        assert!(!bounds.umbra_bit_7);
     }
 
     #[test]
