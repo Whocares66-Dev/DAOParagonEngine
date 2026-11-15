@@ -6874,3 +6874,106 @@ fn for_script_get_remaining_cooldown_0x0071ce60_is_the_script_command_s_answer()
     );
     assert_eq!(call(&mut w, c, GET_REMAINING_COOLDOWN, &[O(c), I(10), s("")]), [F(0.0)]);
 }
+
+/// `ScriptBackend::ForScript_IsObjectHostile` (0x0064BB40): both ids resolved by `GetCreatureById` (0x005D58C0, a
+/// creature only), then `IsCreatureHostile` (0x0064B900), as [`crate::combat::hostile_to`] answers it.
+mod for_script_is_object_hostile_tests {
+    use crate::combat::hostile_to;
+    use crate::math::Vec3;
+    use crate::test_support::{call, creature, world};
+    use crate::vm::commands::{RESET_REACTION, SET_REACTION_OVERRIDE};
+    use crate::vm::value::{OBJECT_INVALID, Value};
+    use crate::world::{ObjectType, World};
+
+    fn set_override(w: &mut World, c: u32, v: i32) {
+        let hero = w.hero();
+        call(w, hero, SET_REACTION_OVERRIDE, &[Value::Object(c), Value::Int(v)]);
+    }
+
+    /// `GetCreatureById` answers null for an id not held or an object whose type byte is not 6 (0x005D58C0), and
+    /// `IsCreatureHostile` answers 0 for a null on either side (0x0064B90C, 0x0064B914), even against a hostile group.
+    #[test]
+    fn for_script_is_object_hostile_0x0064bb40_is_false_unless_both_are_creatures() {
+        let (mut w, area) = world();
+        w.set_hostile(5, 6, true);
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.get_mut(p).unwrap().state.insert("group", 6);
+        set_override(&mut w, a, 1);
+        let module = w.module();
+        for other in [p, area, module, OBJECT_INVALID, 0x7777] {
+            assert!(!hostile_to(&w, a, other), "{other:#x}");
+            assert!(!hostile_to(&w, other, a), "{other:#x}");
+        }
+    }
+
+    /// One group: `CMP ESI, EDI` at 0x0064B948 skips the override branch, and the table holds no group hostile to itself.
+    #[test]
+    fn for_script_is_object_hostile_0x0064bb40_is_false_within_one_group() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 5, Vec3::ZERO);
+        assert!(!hostile_to(&w, a, b));
+        set_override(&mut w, a, 1);
+        set_override(&mut w, b, 1);
+        assert!(!hostile_to(&w, a, b), "the overrides are not read within one group");
+    }
+
+    /// 0x0064B938..0x0064B95F: different groups and either side overridden (+0x3B8 == 1): hostile only where either's
+    /// value (+0x3BC) is 1, whatever the groups' table says.
+    #[test]
+    fn for_script_is_object_hostile_0x0064bb40_lets_either_override_decide_between_groups() {
+        let (mut w, area) = world();
+        w.set_hostile(5, 6, true);
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 6, Vec3::ZERO);
+        let friend = creature(&mut w, area, 7, Vec3::ZERO);
+        set_override(&mut w, b, 0);
+        assert!(!hostile_to(&w, a, b), "an override of 0 beats hostile groups");
+        set_override(&mut w, a, 1);
+        assert!(hostile_to(&w, a, b), "either side's 1");
+        assert!(hostile_to(&w, a, friend), "a 1 against a friendly group");
+        assert!(hostile_to(&w, friend, a), "the override on the second side");
+        set_override(&mut w, a, 2);
+        assert!(!hostile_to(&w, a, friend), "only 1 exactly is hostile");
+    }
+
+    /// 0x0064B966..0x0064B980: no override on either side, the higher group's row asked of the lower; a reset override
+    /// (ResetReaction) gives the table back.
+    #[test]
+    fn for_script_is_object_hostile_0x0064bb40_reads_the_groups_table_without_overrides() {
+        let (mut w, area) = world();
+        let a = creature(&mut w, area, 5, Vec3::ZERO);
+        let b = creature(&mut w, area, 6, Vec3::ZERO);
+        assert!(!hostile_to(&w, a, b));
+        w.set_hostile(5, 6, true);
+        assert!(hostile_to(&w, a, b));
+        set_override(&mut w, b, 0);
+        assert!(!hostile_to(&w, a, b));
+        let hero = w.hero();
+        call(&mut w, hero, RESET_REACTION, &[Value::Object(b)]);
+        assert!(hostile_to(&w, a, b), "the table again once the override is reset");
+        w.set_hostile(6, 5, false);
+        assert!(
+            !hostile_to(&w, a, b),
+            "the pair is one entry whichever group is named first"
+        );
+    }
+
+    /// The groups are sorted before the lookup (0x0064B922..0x0064B930) and the override tests are symmetric: either
+    /// order of the two ids gives one answer.
+    #[test]
+    fn for_script_is_object_hostile_0x0064bb40_answers_the_same_either_way_round() {
+        let (mut w, area) = world();
+        w.set_hostile(3, 9, true);
+        let a = creature(&mut w, area, 9, Vec3::ZERO);
+        let b = creature(&mut w, area, 3, Vec3::ZERO);
+        let c = creature(&mut w, area, 4, Vec3::ZERO);
+        set_override(&mut w, c, 1);
+        for (x, y) in [(a, b), (a, c), (b, c)] {
+            assert_eq!(hostile_to(&w, x, y), hostile_to(&w, y, x), "{x} {y}");
+        }
+        assert!(hostile_to(&w, a, b));
+        assert!(hostile_to(&w, b, a));
+    }
+}
