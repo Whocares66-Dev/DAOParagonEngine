@@ -6441,6 +6441,42 @@ fn set_appearance_0x006c1400_a_heraldry_change_goes_straight_to_the_rebuild() {
     assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
 }
 
+/// The equip handlers give `SetAppearance` its third argument 1 for slots 0, 1 and 2 alone (`OnItemEquipped` 0x006C1817 to
+/// 0x006C1829, `OnItemUnequipped` 0x006C1A9A to 0x006C1AAC), which goes straight to `BuildModel`; any other slot passes 0 with
+/// the creature's own appearance, so the creature is filed under LOD class 1 (0x006C1551) and, unchanged, loses no
+/// projectile and no visual (JZ at 0x006C1575).
+#[test]
+fn set_appearance_0x006c1400_an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let (c, sword) = built(&mut w, &data);
+    let made = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!("{made:?}") };
+    shown_visual(&mut w, c, 77);
+    w.pictures.stops.clear();
+    let party = crate::world::LOD_CLASS_PARTY;
+    let each = |w: &mut World, command: u16, args: &[Value]| {
+        w.get_mut(c).unwrap().lod_class = party;
+        assert_eq!(call(w, &data, c, command, args), [I(1)], "command {command}");
+        lod_class(w, c)
+    };
+    // The main hand, slot 0: off and on again.
+    assert_eq!(each(&mut w, UNEQUIP_ITEM, &[O(c), O(sword)]), party);
+    assert_eq!(each(&mut w, EQUIP_ITEM, &[O(c), O(sword), I(0), I(-1)]), party);
+    // The boots, slot 6: on and off.
+    let left = crate::world::LOD_CLASS_LEFT;
+    assert_eq!(each(&mut w, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]), left);
+    assert_eq!(each(&mut w, UNEQUIP_ITEM, &[O(c), O(boots)]), left);
+    assert!(!w.unstuck.contains(&c));
+    assert!(!w.pictures.stops.iter().any(|s| s.0 == c));
+}
+
 /// A creature holding a test-table longsword (`sword`: base 2, BaseDamage 7, CombatRating 2.0) in its pack, for the hands of
 /// `CCCreature::GetHandItems` (0x006A2B40).
 fn with_sword(data: &Tables) -> (World, u32, u32) {

@@ -59,8 +59,10 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// [`crate::animation::trees::built_trees`]). Not reached: the creature that may not build its model (+0x7B4) or has no
 /// animation base (0x006C1452), which the script world does not hold; the forced call and the kept copy (their callers,
 /// `ForScript_LoadItemsFromTemplate` 0x006C1E30, `ForScript_PreloadCharGen` 0x007C0480 and the binds of a cut and a dialogue,
-/// are not this path); a third argument set (`SetItemHeraldry` 0x0065D7D0 and the equip handlers), which goes straight to
-/// `BuildModel` (0x006C1693) and is [`build_model`] alone where they call it.
+/// are not this path). A third argument set (`SetItemHeraldry` 0x0065D7D0, PUSH 0x1 at 0x0065D87E, and the equip handlers
+/// `OnItemEquipped` 0x006C16E0 and `OnItemUnequipped` 0x006C19F0 for the weapon slots 0, 1 and 2) goes straight to
+/// `BuildModel` (JZ at 0x006C1492 to 0x006C1693) and is [`build_model`] alone where they call it; the equip handlers' other
+/// slots pass 0 with the creature's own appearance and call this, unchanged.
 pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool) {
     let Some(c) = f.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) else {
         return;
@@ -545,7 +547,14 @@ impl Functions<'_> {
             let stored = self.weapon_record(creature);
             self.recompute_weapon_style(creature);
             self.apply_equip_trees(kind, creature, item, stored);
-            build_model(self, creature, false); // SetAppearance's CALL 0x006C16B8 of BuildModel, with its appearance as it is
+            // `SetAppearance` with the creature's own appearance (unchanged), its third argument 1 for the weapon slots 0, 1
+            // and 2 (0x006C1817 to 0x006C1829, 0x006C1A9A to 0x006C1AAC), which goes straight to `BuildModel` (0x006C1693),
+            // and 0 for every other slot, which takes the whole of it.
+            if matches!(slot, SLOT_MAIN | SLOT_OFFHAND | SLOT_RANGEDAMMO) {
+                build_model(self, creature, false); // CALL 0x006BDC70 at 0x006C16B8
+            } else {
+                set_appearance(self, creature, false); // CALL 0x006C1400 at 0x006C1841, 0x006C1ABF
+            }
             // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
             if let Some(o) = self.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
                 crate::world::creature::refresh_wielded_weapons(o, slot);
