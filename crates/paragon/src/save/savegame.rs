@@ -450,9 +450,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
         // `restore_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
+        // The sub-state goes through `ForScript_SetFollowerSubState` (CALL 0x00632880 at 0x006BEC1B), after this borrow.
         for (key, value) in [
             ("follower_locked", i32::from(c.follower_locked)),
-            ("follower_substate", c.follower_substate),
             ("follow_party_leader", i32::from(c.follower_follow)),
         ] {
             o.state.insert(key, value);
@@ -512,6 +512,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
     }
+    // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
+    // gave it a follower-map entry.
+    paragon_core::for_script_set_follower_sub_state(f.world, id, c.follower_substate); // CALL 0x00632880 at 0x006BEC1B
     // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has the
     // field or not: one saved uncontrollable is deselected as a script's call leaves it.
     paragon_core::for_script_set_controllable(f.world, id, *controllable); // CALL 0x006BEEA1
@@ -2246,10 +2249,13 @@ mod tests {
         assert!(world.creature_dead(id));
     }
 
-    /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the follower's.
+    /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the follower's, a
+    /// creature its restored follower state (0x006BEAA1) put in the pool, whose follower-map entry ForScript_SetFollowerSubState
+    /// (0x00632880) writes.
     #[test]
     fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_back() {
         let (mut world, id, _) = creature_in_area();
+        paragon_core::set_follower_state(&mut world, id, 2); // AVAILABLE, as the caller restores it first
         let saved = SavedCreature {
             follower_substate: 4,
             follower_locked: true,
@@ -2266,6 +2272,19 @@ mod tests {
             ),
             (Some(&4), Some(&1), Some(&1))
         );
+    }
+
+    /// 0x006BEC1B: a creature outside the pool has no follower-map entry, so ForScript_SetFollowerSubState (0x00632880) keeps
+    /// none of its saved sub-state (0x006328C3).
+    #[test]
+    fn load_from_struct_0x006be980_a_creature_outside_the_pool_keeps_no_sub_state() {
+        let (mut world, id, _) = creature_in_area();
+        let saved = SavedCreature {
+            follower_substate: 4,
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        assert_eq!(world.get(id).unwrap().state.get("follower_substate"), None);
     }
 
     /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored as
