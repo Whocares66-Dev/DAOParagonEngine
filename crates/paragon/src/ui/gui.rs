@@ -4009,7 +4009,13 @@ fn chargen_message(
                             .get(w.hero())
                             .and_then(|h| h.strings.get("name").cloned())
                             .unwrap_or_default();
-                        paragon_core::panels::saves::hero_folder(&name)
+                        // The save's folder name emptied (0x006D1A00), `CreateCharacterFolder` (0x00645FC0, the call at
+                        // 0x006D1A11) names an unused one (`MakeNewHeroFolderName` 0x00645A60, 0x00645FFC): the one the
+                        // save writer gives the hero's first save, which makes the folder itself (savewrite.rs).
+                        crate::save::savewrite::make_new_hero_folder_name(
+                            &daolib_sys::save::own_characters_dir(),
+                            &name,
+                        )
                     })
                 },
             );

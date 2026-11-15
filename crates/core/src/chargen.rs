@@ -4317,59 +4317,6 @@ mod tests {
         assert_eq!(w.get(hero).unwrap().script, "player_core");
     }
 
-    /// `ImportHeroFromSave` (0x006D1850): the hero chosen becomes the current one (0x006D1891 and 0x006D18DE not taken;
-    /// an index past the list, taken, leaves it) and its saves are listed again when asked (0x006D190A); an empty save
-    /// list (0x006D1925, 0x006D192F) or an index past it (0x006D194E) loads nothing; a failed load or import answers false
-    /// (0x006D19C5, 0x006D19D0, 0x006D19EB taken), a done one makes the folder it answers the current hero (0x006D1A2C).
-    #[test]
-    fn an_import_from_the_lists_takes_the_chosen_hero_and_save() {
-        use crate::views::{HeroEntry, SaveEntry, SaveView};
-        let hero = |name: &str| HeroEntry {
-            name: name.into(),
-            folder: name.into(),
-            ..Default::default()
-        };
-        let mut v = SaveView {
-            heroes: vec![hero("Aeducan"), hero("Surana")],
-            ..Default::default()
-        };
-        assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
-        assert_eq!(v.hero, "Aeducan");
-        assert!(!v.import_hero_from_save(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
-        assert_eq!(v.hero, "Aeducan", "an index past the hero list leaves the current hero");
-        let mut listed = false;
-        let found = v.import_hero_from_save(
-            1,
-            0,
-            true,
-            |v| {
-                listed = true;
-                v.files = vec![SaveEntry {
-                    load: format!("{}/Slot_1", v.hero),
-                    ..Default::default()
-                }];
-            },
-            |_| None,
-        );
-        assert!(listed);
-        assert!(!found, "the import failed");
-        assert_eq!(v.hero, "Surana", "the chosen hero is current even so");
-        let mut asked = None;
-        assert!(!v.import_hero_from_save(1, 3, false, |_| {}, |_| unreachable!("no save 3")));
-        assert!(v.import_hero_from_save(
-            1,
-            0,
-            false,
-            |_| {},
-            |e| {
-                asked = Some(e.load.clone());
-                Some("Surana_1".into())
-            }
-        ));
-        assert_eq!(asked.as_deref(), Some("Surana/Slot_1"));
-        assert_eq!(v.hero, "Surana_1");
-    }
-
     fn seeded_file(name: &str, race: u32) -> CharFields {
         CharFields {
             gender: 1,
@@ -4697,7 +4644,7 @@ mod chargen_tests {
     use crate::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
     use crate::math::Vec3;
     use crate::script_commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
-    use crate::views::{HeroEntry, SaveEntry, SaveView};
+    use crate::views::{HeroEntry, SaveView};
     use crate::{ObjectType, World, party_members, restore_follower_state};
 
     /// `FOLLOWER_STATE_AVAILABLE` (script.ldf): in the pool, not in the active party.
@@ -4857,67 +4804,6 @@ mod chargen_tests {
         v.heroes.clear();
         v.reset_for_pregame();
         assert_eq!(v.hero, "", "an empty list leaves no hero chosen");
-    }
-
-    /// `SaveLoadProxy::ImportHeroFromSave` (0x006D1850; its import at 0x006D19E4): the hero chosen becomes the current one
-    /// (0x006D1891 and 0x006D18DE not taken; an index past the list, taken, leaves it); its saves are listed again when asked
-    /// (0x006D190A); an empty save list (0x006D1925, 0x006D192F) or an index past it (0x006D194E) loads nothing; a failed load
-    /// or import answers false (0x006D19C5, 0x006D19D0, 0x006D19EB), a done one makes the folder it answers the current hero
-    /// (0x006D1A2C).
-    #[test]
-    fn import_hero_from_save_0x006d1850_takes_the_chosen_hero_and_save() {
-        let hero = |name: &str| HeroEntry {
-            name: name.into(),
-            folder: name.into(),
-            ..Default::default()
-        };
-        let mut v = SaveView {
-            heroes: vec![hero("Aeducan"), hero("Surana")],
-            ..Default::default()
-        };
-        assert!(!v.import_hero_from_save(0, 0, false, |_| {}, |_| unreachable!("no saves listed")));
-        assert_eq!(v.hero, "Aeducan");
-        assert!(!v.import_hero_from_save(5, 0, false, |_| {}, |_| unreachable!("no saves listed")));
-        assert_eq!(v.hero, "Aeducan", "an index past the hero list leaves the current hero");
-
-        let mut listed = false;
-        let found = v.import_hero_from_save(
-            1,
-            0,
-            true,
-            |v| {
-                listed = true;
-                v.files = vec![SaveEntry {
-                    load: format!("{}/Slot_1", v.hero),
-                    ..Default::default()
-                }];
-            },
-            |_| None,
-        );
-        assert!(listed, "the hero's saves are listed again when asked");
-        assert!(!found, "the import failed");
-        assert_eq!(v.hero, "Surana", "the chosen hero is current even so");
-
-        assert!(
-            !v.import_hero_from_save(1, 3, false, |_| {}, |_| unreachable!("no save 3")),
-            "an index past the saves loads nothing"
-        );
-        let mut asked = None;
-        assert!(v.import_hero_from_save(
-            1,
-            0,
-            false,
-            |_| {},
-            |e| {
-                asked = Some(e.load.clone());
-                Some("Surana_1".into())
-            }
-        ));
-        assert_eq!(asked.as_deref(), Some("Surana/Slot_1"));
-        assert_eq!(
-            v.hero, "Surana_1",
-            "the folder the import answers becomes the current hero"
-        );
     }
 
     /// GUIPaperdoll::GetNoseShapeCount 0x007FE610: the Nose slider runs to 6, 4, 6, 6, 5, 6 shapes for the race and gender

@@ -554,6 +554,16 @@ impl SaveView {
     ///   0x006488A0 and `CreateHeroFromChargen` 0x0069DF10, the call at 0x006D19E4, each failing at 0x006D19C5,
     ///   0x006D19D0, 0x006D19EB); `import` answers the folder the imported hero is given (`CreateCharacterFolder` 0x00645FC0 on the save's emptied folder
     ///   name, 0x006D1A00), which becomes the current hero (0x006D1A2C), or none where it failed.
+    ///
+    /// Not carried:
+    /// - CurrentHero's own string (+0xC8, assigned at 0x006D18B4 with the Name attribute's word beside it, 0x006D18C7) keeps
+    ///   the listed hero's Name after a done import, while CurrentHeroDir is the new folder; [`SaveView::current_hero`]
+    ///   answers by the folder, so the new folder's name there. Nothing reads it so: the load and save screen, whose movie
+    ///   reads `SaveLoad.CurrentHero`, opens through `SetMode` (0x006D1A50), whose `ChooseHero` (0x006CBF10) writes both
+    ///   again (0x006CBF74, 0x006CC016) with a hero listed or a party's hero, and creation has the party's hero.
+    /// - The two bytes at +0x180 and +0x181 (0x006D1957, 0x006D1960) say which import runs and are cleared before the
+    ///   return (0x006D1A37, 0x006D1A3E): they hold nothing once the call is over.
+    /// - The client's `SaveGame` (+0x14C, the test at 0x006D197A) is made with the client and is never null here.
     pub fn import_hero_from_save(
         &mut self,
         hero: usize,
@@ -2631,16 +2641,26 @@ mod tests {
     }
 
     /// `ImportHeroFromSave` (0x006D1850): a done import makes the folder made for the imported hero (`CreateCharacterFolder`
-    /// 0x00645FC0) CurrentHeroDir (0x006D1A2C) and answers true (0x006D1A2E).
+    /// 0x00645FC0) CurrentHeroDir (0x006D1A2C) and answers true (0x006D1A2E). The save's folder name is emptied first
+    /// (0x006D1A00), so the folder is an unused one (`MakeNewHeroFolderName` 0x00645A60, the call at 0x00645FFC): not the
+    /// folder of the hero imported from, which has its saves.
     #[test]
     fn import_hero_from_save_0x006d1850_a_done_import_makes_its_folder_current() {
+        use crate::panels::saves::make_new_hero_folder_name;
         let mut v = SaveView {
             heroes: vec![listed("Surana", "Surana")],
             files: vec![save_at("Surana/Slot_1")],
             ..Default::default()
         };
-        assert!(v.import_hero_from_save(0, 0, false, |_| {}, |_| Some("Surana_1".into())));
-        assert_eq!(v.hero, "Surana_1");
+        let made = v.import_hero_from_save(
+            0,
+            0,
+            false,
+            |_| {},
+            |_| Some(make_new_hero_folder_name("Surana", |name| name == "Surana")),
+        );
+        assert!(made);
+        assert_eq!(v.hero, "Surana1", "CurrentHeroDir is the new folder");
     }
 
     /// `ResetForPregame` (0x006D0720) with no hero listed: CurrentHero and CurrentHeroDir are both set empty (0x006D077C,
