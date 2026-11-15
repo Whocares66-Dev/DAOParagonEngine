@@ -4061,6 +4061,39 @@ fn columned_tables() -> Tables {
     data
 }
 
+/// `ScriptCommand::GETITEMMATERIALTYPE` 0x00669F20: an item answers its material, the attribute at +0x4FC (0x00669F64):
+/// the one it was made with, then the one SetItemMaterialType gave it.
+#[test]
+fn script_command_getitemmaterialtype_0x00669f20_answers_the_items_material() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let made = call(
+        &mut w,
+        &data,
+        c,
+        CREATE_ITEM_ON_OBJECT,
+        &[r("scaling_boots"), O(c), I(1), s(""), I(0), I(1)],
+    );
+    let [O(boots)] = made[..] else { panic!() };
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(60)]);
+    call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(boots), I(82)]);
+    assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)]), [I(82)]);
+}
+
+/// `ScriptCommand::GETITEMMATERIALTYPE` 0x00669F20: an object `GetItemById` 0x005D5870 does not answer (a creature, an area,
+/// OBJECT_INVALID) gives the 0 ESI was set to at 0x00669F35 (JZ at 0x00669F5C), one int pushed (0x00669F72).
+#[test]
+fn script_command_getitemmaterialtype_0x00669f20_answers_0_for_what_is_no_item() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    for o in [c, area, OBJECT_INVALID] {
+        assert_eq!(call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(o)]), [I(0)]);
+    }
+}
+
 fn material_of(w: &mut World, data: &Tables, c: u32, item: u32) -> i32 {
     let [I(m)] = call(w, data, c, GET_ITEM_MATERIAL_TYPE, &[O(item)])[..] else {
         panic!()
