@@ -2569,6 +2569,24 @@ fn events_locations_resources_and_scripts() {
     assert_eq!(read(&mut w, &ev, 2), [Value::Resource("".into())]);
     assert_eq!(read(&mut w, &ev, 3), [Value::Resource("x.utc".into())]);
     assert_eq!(event(&w, &ev).resources[1], "rules_core");
+    // Index -1 (0x0069CF90): the resize to index + 1 wraps to 0, so every resource goes and the name is not kept.
+    let cleared = call(
+        &mut w,
+        c,
+        SET_EVENT_RESOURCE,
+        &[ev.clone(), I(-1), Value::Resource("x.utc".into())],
+    )
+    .remove(0);
+    assert!(event(&w, &cleared).resources.is_empty());
+    // Any other negative index changes nothing.
+    let kept = call(
+        &mut w,
+        c,
+        SET_EVENT_RESOURCE,
+        &[ev.clone(), I(-2), Value::Resource("y.utc".into())],
+    )
+    .remove(0);
+    assert_eq!(event(&w, &kept).resources.len(), 4);
     // SetEventScript.
     call(
         &mut w,

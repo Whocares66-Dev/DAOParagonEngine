@@ -934,7 +934,8 @@ impl Functions<'_> {
                 // resizes by index + 1 and stores at data + index x 16 with no bounds check, events.md, [C] by the
                 // arithmetic); Paragon keeps "nothing changes".
                 let mut e = self.pop_event(m)?;
-                let i = usize::try_from(m.pop_int()?).ok();
+                let index = m.pop_int()?;
+                let i = usize::try_from(index).ok();
                 if command == SET_EVENT_LOCATION {
                     let l = self.pop_location(m)?;
                     let kept = Location {
@@ -956,8 +957,15 @@ impl Functions<'_> {
                     }
                 } else {
                     let r = m.stack_pop_resource()?.to_string(); // StackPopResource, 0x0065925F
-                    if let Some(i) = i {
-                        put(&mut e.resources, i, String::new(), r);
+                    match i {
+                        Some(i) => put(&mut e.resources, i, String::new(), r),
+                        // -1 is past the count as unsigned (JC at 0x0069D01A), so the list is resized to index + 1,
+                        // which wraps to 0 (`std::vector::resize` 0x0069CC70 at 0x0069D020): the list is cleared. The
+                        // name then goes to what `ECDynArray::GetOrDefault` (0x0069BD60) answers out of range, the
+                        // shared default string at 0xC35388, not to the event; that write into the shared default is
+                        // not kept. Any other negative index asks the resize for some four billion names.
+                        None if index == -1 => e.resources.clear(),
+                        None => {}
                     }
                 }
                 let v = self.event_value(e);
