@@ -806,7 +806,8 @@ impl ItemRecords<'_> {
         let Some(a) = self.item(item) else {
             return false;
         };
-        self.can_merge_with(item, onto) && a.stack < self.max_stack(item)
+        // `this` asks it of `arg` (`MOV ECX, EBX` this, `PUSH ESI` arg, 0x00755CE8-0x00755CEB).
+        self.can_merge_with(this, arg) && a.stack < self.max_stack(item)
     }
 
     /// `CCItem::CanMergeWith` (0x00755A70, `this` the arriving `item`, the argument `other`): the tag (+0xB8, an ordinal,
@@ -1560,8 +1561,8 @@ mod recalculate_cost_tests {
 
 #[cfg(test)]
 mod merge_tests {
-    use super::same_properties;
-    use crate::items::ItemProps;
+    use super::*;
+    use crate::items::ItemTemplate;
 
     /// Fixture: one property id.
     const PROP_A: i32 = 4;
@@ -1569,26 +1570,217 @@ mod merge_tests {
     const PROP_B: i32 = 9;
     /// Fixture: a property's power.
     const POWER: i32 = 3;
+    /// Fixture: a base item that stacks.
+    const STACKING: i32 = 2;
+    /// Fixture: `STACKING`'s bitm_base StackSize.
+    const STACK_SIZE: i32 = 99;
 
-    fn props(properties: &[i32], powers: &[i32]) -> ItemProps {
-        ItemProps {
-            properties: properties.to_vec(),
-            powers: powers.to_vec(),
-            ..ItemProps::default()
+    /// bitm_base where `STACKING` alone stacks.
+    struct Stacks;
+
+    impl Data for Stacks {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == BITM_BASE && column.eq_ignore_ascii_case("StackSize")).then_some(if row == STACKING {
+                STACK_SIZE
+            } else {
+                1
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
         }
     }
 
-    /// `CCItem::CanMergeWith` (0x00755A70) walks `this`'s ids and looks each up in `other`'s (0x00755C1F): with a repeated id on
-    /// one side the answer is not symmetric. A power past the end of its list reads as the default element, 0 (0x00755C36).
+    /// A world with two items alike from the same template, both tagged "gem": (world, this, other).
+    fn pair() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let [a, b] = [0; 2].map(|_| {
+            let i = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
+            w.get_mut(i).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+            i
+        });
+        (w, a, b)
+    }
+
+    fn data(w: &mut World, i: u32) -> &mut ItemData {
+        w.get_mut(i).unwrap().item.as_mut().unwrap()
+    }
+
+    fn set_props(w: &mut World, i: u32, properties: &[i32], powers: &[i32]) {
+        let props = &mut data(w, i).props;
+        props.properties = properties.to_vec();
+        props.powers = powers.to_vec();
+    }
+
+    fn merges(w: &World, this: u32, other: u32) -> bool {
+        ItemRecords { world: w, data: None }.can_merge_with(this, other)
+    }
+
+    /// Items alike in every compared field, with no properties, merge: the answer is 1 from 0x00755BA5 and the walk does
+    /// not run (0x00755BE3).
     #[test]
-    fn can_merge_with_0x00755a70_walks_this_and_reads_a_missing_power_as_the_default() {
-        let this = props(&[PROP_A, PROP_A], &[POWER, POWER]);
-        let other = props(&[PROP_A, PROP_B], &[POWER, POWER]);
-        assert!(same_properties(&this, &other));
-        assert!(!same_properties(&other, &this));
-        let short = props(&[PROP_A], &[]);
-        let zero = props(&[PROP_A], &[super::DEFAULT_POWER]);
-        assert!(same_properties(&short, &zero));
+    fn can_merge_with_0x00755a70_merges_alike_items_with_no_properties() {
+        let (w, a, b) = pair();
+        assert!(merges(&w, a, b));
+        assert!(merges(&w, b, a));
+    }
+
+    /// The tags are compared exactly, case and all (the wstring `operator==` at 0x00755A89).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_tag_case_and_all() {
+        let (mut w, a, b) = pair();
+        w.get_mut(b).unwrap().tag = "Gem".into();
+        assert!(!merges(&w, a, b));
+        w.get_mut(b).unwrap().tag = "ring".into();
+        assert!(!merges(&w, a, b));
+    }
+
+    /// MaterialType (+0x4FC) must be the same (0x00755AAE).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_material() {
+        let (mut w, a, b) = pair();
+        data(&mut w, b).material += 1;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The ability (+0x660) must be the same (0x00755ACE).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_ability() {
+        let (mut w, a, b) = pair();
+        data(&mut w, b).ability += 1;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The trade state (+0x5C0) must be the same (0x00755AEA).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_trade_state() {
+        let (mut w, a, b) = pair();
+        data(&mut w, b).trade += 1;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The damaged state (+0x5E0) must be the same (0x00755B06).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_damaged_state() {
+        let (mut w, a, b) = pair();
+        let d = data(&mut w, b);
+        d.damaged = !d.damaged;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The indestructible flag (+0x640) must be the same (0x00755B22).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_indestructible_flag() {
+        let (mut w, a, b) = pair();
+        let d = data(&mut w, b);
+        d.indestructible = !d.indestructible;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The irremovable flag (+0x630) must be the same (0x00755B3E).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_the_same_irremovable_flag() {
+        let (mut w, a, b) = pair();
+        let d = data(&mut w, b);
+        d.irremovable = !d.irremovable;
+        assert!(!merges(&w, a, b));
+    }
+
+    /// Property lists of different lengths do not merge (0x00755B99), even where every id of the shorter is in the longer.
+    #[test]
+    fn can_merge_with_0x00755a70_needs_property_lists_of_the_same_length() {
+        let (mut w, a, b) = pair();
+        set_props(&mut w, a, &[PROP_A], &[POWER]);
+        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
+        assert!(!merges(&w, a, b));
+        assert!(!merges(&w, b, a));
+    }
+
+    /// An id of `this`'s not in `other`'s list fails the merge (`IndexOf` -1, 0x00755C1F); the same ids in another order,
+    /// each with its power, merge.
+    #[test]
+    fn can_merge_with_0x00755a70_finds_each_id_in_the_others_list_in_any_order() {
+        let (mut w, a, b) = pair();
+        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER + 1]);
+        set_props(&mut w, b, &[PROP_B, PROP_A], &[POWER + 1, POWER]);
+        assert!(merges(&w, a, b));
+        set_props(&mut w, b, &[PROP_B, PROP_B], &[POWER + 1, POWER + 1]);
+        assert!(!merges(&w, a, b));
+    }
+
+    /// An id found must have the same power: `this`'s at its own index, `other`'s at the index found (0x00755C66).
+    #[test]
+    fn can_merge_with_0x00755a70_needs_each_found_id_to_have_the_same_power() {
+        let (mut w, a, b) = pair();
+        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER]);
+        set_props(&mut w, b, &[PROP_B, PROP_A], &[POWER, POWER + 1]);
+        assert!(!merges(&w, a, b));
+    }
+
+    /// The walk is over `this`'s ids, each looked up at its first place in `other`'s (0x00755C15): with an id repeated on
+    /// one side the answer depends on which item asks.
+    #[test]
+    fn can_merge_with_0x00755a70_walks_this_and_looks_up_the_first_match_in_other() {
+        let (mut w, a, b) = pair();
+        set_props(&mut w, a, &[PROP_A, PROP_A], &[POWER, POWER]);
+        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
+        assert!(merges(&w, a, b));
+        assert!(!merges(&w, b, a));
+        // The first A in `other`'s list decides: a later A with `this`'s power does not help.
+        set_props(&mut w, a, &[PROP_A, PROP_B], &[POWER, POWER]);
+        set_props(&mut w, b, &[PROP_A, PROP_A], &[POWER + 1, POWER]);
+        assert!(!merges(&w, a, b));
+    }
+
+    /// A power past the end of its list reads as the default element, 0 (`s_default` 0x00C1D204, read at 0x00755C3F and
+    /// 0x00755C5F): it matches a stored 0 and nothing else.
+    #[test]
+    fn can_merge_with_0x00755a70_reads_a_missing_power_as_the_default() {
+        let (mut w, a, b) = pair();
+        set_props(&mut w, a, &[PROP_A], &[]);
+        set_props(&mut w, b, &[PROP_A], &[DEFAULT_POWER]);
+        assert!(merges(&w, a, b));
+        assert!(merges(&w, b, a));
+        set_props(&mut w, b, &[PROP_A], &[POWER]);
+        assert!(!merges(&w, a, b));
+        assert!(!merges(&w, b, a));
+    }
+
+    /// Items alike in all seven fields whose property lists match id for id and power for power merge (0x00755C89).
+    #[test]
+    fn can_merge_with_0x00755a70_merges_items_whose_properties_match() {
+        let (mut w, a, b) = pair();
+        for i in [a, b] {
+            set_props(&mut w, i, &[PROP_A, PROP_B], &[POWER, POWER + 1]);
+            let d = data(&mut w, i);
+            d.material = 5;
+            d.damaged = true;
+        }
+        assert!(merges(&w, a, b));
+    }
+
+    /// `CanStack` (0x00755CB0) asks `CanMergeWith` of `this` with `arg` pushed (`MOV ECX, EBX`, `PUSH ESI` at
+    /// 0x00755CE8): where the merge is not symmetric, `this` decides.
+    #[test]
+    fn can_stack_0x00755cb0_asks_can_merge_with_of_this_with_arg() {
+        let (mut w, a, b) = pair();
+        for i in [a, b] {
+            let d = data(&mut w, i);
+            d.base_item = STACKING;
+            d.stack = 1;
+        }
+        set_props(&mut w, a, &[PROP_A, PROP_A], &[POWER, POWER]);
+        set_props(&mut w, b, &[PROP_A, PROP_B], &[POWER, POWER]);
+        let r = ItemRecords {
+            world: &w,
+            data: Some(&Stacks),
+        };
+        assert!(r.can_stack(a, b));
+        assert!(!r.can_stack(b, a));
     }
 }
 
