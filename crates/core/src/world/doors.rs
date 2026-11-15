@@ -102,12 +102,15 @@ pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> 
 /// and `SetCurrentHealth` (0x0074E8E0) takes such a placeable's patch out. The active byte (+0x2C5) is read, not `IsActive`:
 /// a deactivation with an animation keeps the byte set until the clip ends and SetActive(0) is called. The host stamps and
 /// lifts the patch to match the answer. It also tests whether the appearance stamps at all ([`stamps_with`]) and whether the
-/// state has a patch ([`patch_index`]).
+/// state has a patch ([`patch_index`]). A placeable in no area has none: `CCPlaceable::RemoveFromArea` (0x00750A60, its class's
+/// slot 0xFC, which `CCObject::SetLocation` 0x00696F90 calls) takes the current state's patch out of the area it leaves
+/// (`ApplyWalkPatch(+0x658, 1)` at 0x00750AB9) before `CCObject::RemoveFromArea` (0x00697060) leaves it in none.
 pub fn walk_patch_stamp(
     o: &Object,
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Option<crate::movement::walkgrid::PlaceableStamp> {
-    (o.active && !patch_lost_dead(o, removed_when_dead)).then(|| crate::movement::walkgrid::PlaceableStamp {
+    let in_area = o.area != crate::OBJECT_INVALID;
+    (in_area && o.active && !patch_lost_dead(o, removed_when_dead)).then(|| crate::movement::walkgrid::PlaceableStamp {
         appearance: o.appearance,
         state: o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0),
         at: Vec2::new(o.position.x, o.position.y),
@@ -367,6 +370,134 @@ mod tests {
         assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
         world.get_mut(id).unwrap().state.insert("health", 1);
         assert!(walk_patch_stamp(world.get(id).unwrap(), || true).is_some());
+    }
+
+    /// An active, living placeable at (3, 4) in state 2, in an area of its own; the area's id is returned with it.
+    fn placeable_in_area(world: &mut crate::World) -> (u32, u32) {
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let id = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(3.0, 4.0, 1.0));
+        let o = world.get_mut(id).unwrap();
+        o.appearance = 9;
+        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert("health", 5);
+        world.set_active(id, true);
+        (id, area)
+    }
+
+    /// SetLocation (0x00696F90) with `area` and `mode`, which takes the object out of its area through its class's slot 0xFC.
+    fn set_location(world: &mut crate::World, id: u32, area: u32, mode: i32) {
+        crate::commands::functions::set_location(
+            &mut crate::vm::functions::Functions::new(world),
+            id,
+            area,
+            Vec3::new(3.0, 4.0, 1.0),
+            mode,
+        );
+    }
+
+    /// `CCPlaceable::RemoveFromArea` (0x00750A60): a placeable taken out of the area it is in has its patch taken off that
+    /// area's grid (`ApplyWalkPatch(+0x658, 1)` at 0x00750AB9).
+    #[test]
+    fn remove_from_area_0x00750a60_takes_the_placeables_patch_out() {
+        let mut world = crate::World::default();
+        let (id, _) = placeable_in_area(&mut world);
+        assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
+        set_location(
+            &mut world,
+            id,
+            crate::OBJECT_INVALID,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
+    }
+
+    /// `CCPlaceable::RemoveFromArea` (0x00750A60): the patch it deals with is the current state's (+0x658, read at 0x00750AAD),
+    /// a state set after the placeable was put down included.
+    #[test]
+    fn remove_from_area_0x00750a60_deals_with_the_current_states_patch() {
+        let mut world = crate::World::default();
+        let (id, _) = placeable_in_area(&mut world);
+        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 3);
+        assert_eq!(
+            walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
+            Some(3)
+        );
+        set_location(
+            &mut world,
+            id,
+            crate::OBJECT_INVALID,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
+    }
+
+    /// `CCPlaceable::RemoveFromArea` (0x00750A60): only the area's being there guards the lift (`JZ` at 0x00750A6E): a
+    /// placeable still active and alive, of a type that stays when dead, has no patch once out of its area.
+    #[test]
+    fn remove_from_area_0x00750a60_lifts_an_active_living_placeables_patch() {
+        let mut world = crate::World::default();
+        let (id, _) = placeable_in_area(&mut world);
+        set_location(
+            &mut world,
+            id,
+            crate::OBJECT_INVALID,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        let o = world.get(id).unwrap();
+        assert!(o.active);
+        assert_eq!(o.state.get("health").copied(), Some(5));
+        assert_eq!(walk_patch_stamp(o, || false), None);
+    }
+
+    /// `CCPlaceable::RemoveFromArea` (0x00750A60) ends in `CCObject::RemoveFromArea` (`JMP 0x00697060` at 0x00750AD6), which
+    /// leaves the placeable in no area.
+    #[test]
+    fn remove_from_area_0x00750a60_leaves_the_placeable_in_no_area() {
+        let mut world = crate::World::default();
+        let (id, _) = placeable_in_area(&mut world);
+        set_location(
+            &mut world,
+            id,
+            crate::OBJECT_INVALID,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        assert_eq!(world.get(id).unwrap().area, crate::OBJECT_INVALID);
+    }
+
+    /// `CCPlaceable::RemoveFromArea` (0x00750A60) with no area (`CCObject::Area` null, `JZ` at 0x00750A6E): nothing of the
+    /// area's is done; the placeable stays in none, with no patch.
+    #[test]
+    fn remove_from_area_0x00750a60_leaves_a_placeable_in_no_area_as_it_is() {
+        let mut world = crate::World::default();
+        let (id, _) = placeable_in_area(&mut world);
+        world.get_mut(id).unwrap().area = crate::OBJECT_INVALID;
+        set_location(
+            &mut world,
+            id,
+            crate::OBJECT_INVALID,
+            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+        );
+        let o = world.get(id).unwrap();
+        assert_eq!(o.area, crate::OBJECT_INVALID);
+        assert_eq!(walk_patch_stamp(o, || false), None);
+    }
+
+    /// SetLocation mode 1 in the placeable's own area: `CCPlaceable::RemoveFromArea` (0x00750A60) lifts the patch and the add
+    /// (0x00750B10, `ApplyWalkPatch(+0x658, 0)`) stamps it again, at the place given.
+    #[test]
+    fn remove_from_area_0x00750a60_then_the_add_stamps_the_patch_again() {
+        let mut world = crate::World::default();
+        let (id, area) = placeable_in_area(&mut world);
+        set_location(
+            &mut world,
+            id,
+            area,
+            crate::commands::functions::SET_LOCATION_MODE_READD,
+        );
+        let o = world.get(id).unwrap();
+        assert_eq!(o.area, area);
+        let stamp = walk_patch_stamp(o, || false).unwrap();
+        assert_eq!((stamp.state, stamp.at), (2, Vec2::new(3.0, 4.0)));
     }
 
     /// `CCPlaceable::SetActive(1)` (0x0074F200) through ApplyWalkPatch's guard (0x0074DBB3-0x0074DBC1): bit 0 (Items) of a
