@@ -1738,6 +1738,96 @@ fn set_vector_replaces_inside_the_array() {
     );
 }
 
+/// SetEventScript (0x00658AA0) on `object` with the resource `name`: what the call leaves on the stack.
+fn set_event_script(w: &mut World, caller: u32, object: u32, name: &str) -> Vec<Value> {
+    call(w, caller, SET_EVENT_SCRIPT, &[O(object), Value::Resource(name.into())])
+}
+
+/// SetEventScript (0x00658AA0): a CCObject's script (+0x26C, 0x00658BBF) is the name cut at its first '.' (find at
+/// 0x00658B55, Left at 0x00658B64), and nothing is pushed.
+#[test]
+fn set_event_script_0x00658aa0_cuts_the_name_at_its_first_dot() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    assert_eq!(set_event_script(&mut w, c, c, "creature_core.ncs"), []);
+    assert_eq!(w.get(c).unwrap().script, "creature_core");
+    set_event_script(&mut w, c, c, "a.b.ncs");
+    assert_eq!(w.get(c).unwrap().script, "a");
+}
+
+/// SetEventScript (0x00658AA0): a name with no '.' is kept whole (Left of npos), and an empty one clears the script.
+#[test]
+fn set_event_script_0x00658aa0_keeps_a_name_without_a_dot_and_clears_on_empty() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    set_event_script(&mut w, c, c, "my_script");
+    assert_eq!(w.get(c).unwrap().script, "my_script");
+    set_event_script(&mut w, c, c, "");
+    assert_eq!(w.get(c).unwrap().script, "");
+}
+
+/// SetEventScript (0x00658AA0): an area (type byte 4, +0x38C at 0x00658BE2) and the module (type byte 3, +0x1F8 at
+/// 0x00658BFC) take the script the same way.
+#[test]
+fn set_event_script_0x00658aa0_sets_an_areas_and_the_modules_script() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    set_event_script(&mut w, c, area, "area_core.ncs");
+    set_event_script(&mut w, c, module, "module_core.ncs");
+    assert_eq!(w.get(area).unwrap().script, "area_core");
+    assert_eq!(w.get(module).unwrap().script, "module_core");
+}
+
+/// SetEventScript (0x00658AA0): the party, a world map and a pin are neither a CCObject nor an area or the module
+/// (0x00658BEC `JNZ` past the stores), so their script is kept; an id not found changes nothing (`JZ` at 0x00658B9A).
+#[test]
+fn set_event_script_0x00658aa0_changes_nothing_on_the_party_a_map_or_a_pin() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let party = w.party();
+    let map = w.add(ObjectType::Map, "m", "m", area, Vec3::ZERO);
+    let pin = w.add(ObjectType::MapPatch, "p", "p", area, Vec3::ZERO);
+    for o in [party, map, pin] {
+        if let Some(o) = w.get_mut(o) {
+            o.script = "kept".into();
+        }
+    }
+    for o in [party, map, pin] {
+        assert_eq!(set_event_script(&mut w, c, o, "other.ncs"), []);
+        if let Some(object) = w.get(o) {
+            assert_eq!(object.script, "kept", "{:?}", object.kind);
+        }
+    }
+    let before = w.get(c).unwrap().script.clone();
+    assert_eq!(set_event_script(&mut w, c, 0x0012_3456, "other.ncs"), []);
+    assert_eq!(w.get(c).unwrap().script, before);
+}
+
+/// SetEventScript (0x00658AA0): the name is not checked to exist, and an event already queued with no script of its own
+/// runs the object's script as it is when delivered (`RunEventScript` 0x00698960 reads +0x26C then), the new one.
+#[test]
+fn set_event_script_0x00658aa0_is_what_a_queued_event_runs() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let ev = vectorless_event(&mut w, c);
+    call(
+        &mut w,
+        c,
+        crate::vm::commands::DELAY_EVENT,
+        &[F(0.0), O(c), ev, Value::String("".into())],
+    );
+    set_event_script(&mut w, c, c, "no_such_script.ncs");
+    let queued = w.next_due().expect("the event is queued");
+    let own = queued.script.as_deref();
+    assert_eq!(
+        crate::vm::events::event_script(&w, None, c, queued.event.kind, own),
+        "no_such_script"
+    );
+}
+
 /// SetEventLocation (0x006585F0): only x, y and z of the location are copied (0x0065864E-0x0065866B); its area and
 /// orientation are not kept, so GetEventLocation answers the creator's area and the empty orientation.
 #[test]

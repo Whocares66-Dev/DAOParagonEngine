@@ -863,11 +863,14 @@ impl Functions<'_> {
             SET_EVENT_SCRIPT => {
                 // SetEventScript (0x00658AA0, events.md): the name cut at its first `.`
                 // (R"x.ncs" is x); empty clears the script, so its events then run nothing. Not
-                // checked to exist; events already queued run the new one.
+                // checked to exist; events already queued run the new one. The object is `GetGameObjectById`'s
+                // (0x005D5840 at 0x00658B91) and the script is stored only where it has one: a `CCObject` by its cast
+                // (slot +0x18, +0x26C at 0x00658BB9), an area or the module by its type byte (+0x14, 0x00658BD0 and
+                // 0x00658BEA); the party, a world map or a pin keeps nothing (`ObjectType::has_script_state`).
                 let object = m.pop_object()?;
                 let script = m.stack_pop_resource()?; // StackPopResource, 0x00658B16
                 let stem = script.split('.').next().unwrap_or_default().to_owned();
-                if let Some(o) = self.world.get_mut(object) {
+                if let Some(o) = self.world.get_mut(object).filter(|o| o.kind.has_script_state()) {
                     o.script = stem;
                 }
             }
