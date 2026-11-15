@@ -1703,17 +1703,13 @@ impl WalkGrid {
 
     /// A cell as the second level's place byte holds it (0x00A4A8E0, lib-agent-2's pf3 section 1b): in sixteenths of
     /// the super block `block`, the column the high nibble and the row the low, truncated; read back (0x00A49F70) as
-    /// the block's corner plus the side times the nibble over 16. (The engine truncates real coordinates; the cell's
-    /// own are used here: a cell is a fraction of a nibble's width at most.)
-    fn super_place(&self, block: u32, cell: (i32, i32)) -> (i32, i32) {
-        let Some(second) = self.levels.get(1) else {
+    /// the block's corner plus the side times the nibble over 16. The corner and side are [`Self::super_block_corner`]'s,
+    /// as both functions take them. (The engine truncates real coordinates; the cell's own are used here: a cell is a
+    /// fraction of a nibble's width at most.)
+    pub fn super_place(&self, block: u32, cell: (i32, i32)) -> (i32, i32) {
+        let Some((top, left, side)) = self.super_block_corner(block) else {
             return cell;
         };
-        let side = second.block_cells;
-        let (left, top) = (
-            (block as i32 % second.columns) * side,
-            (block as i32 / second.columns) * side,
-        );
         // 0x00A4A9D8 `AND BL, 0xf` and 0x00A4A9DB `SHL AL, 0x4`: each nibble is the truncated sixteenth's low four bits, so a
         // cell off its block wraps round it (no clamp; the bounds test at 0x00A4A9CD is the byte's index alone).
         let nibble = |v: i32| (16 * v / side) & NIBBLE_MASK;
@@ -1727,6 +1723,35 @@ impl WalkGrid {
     /// level's (`MOV EAX, [ECX]` / `ADD EAX, EAX`); 0 on a grid with no coarse level.
     pub fn super_block_cells(&self) -> i32 {
         self.levels.first().map_or(0, |first| first.block_cells * 2)
+    }
+
+    /// A super block's top row, left column and side in cells, as `SuperEntranceCell` (0x00A49F70) and
+    /// `OverrideSuperEntrancePlace` (0x00A4A8E0) take them. The super blocks are as wide as the first level's columns
+    /// halved, rounding up (0x00A49FB1-0x00A49FC5, `ADD 1` then a signed halving), not the second level's own columns.
+    /// The corner is the block's column and row there, times [`Self::super_block_cells`] (0x00A4A03D-0x00A4A070).
+    /// None on a grid of one level.
+    pub fn super_block_corner(&self, block: u32) -> Option<(i32, i32, i32)> {
+        let [first, _, ..] = self.levels.as_slice() else {
+            return None;
+        };
+        let (wide, side) = ((first.columns + 1) / 2, self.super_block_cells());
+        let block = block as i32;
+        Some((block / wide * side, block % wide * side, side))
+    }
+
+    /// `Pathfinding::MapAbstraction::SuperEntranceCell` (0x00A49F70): the place of entrance `k` of super block
+    /// `block`, as (row, column); the exe's first out is the column and its second the row. The exe decodes the
+    /// entrance's place byte: the column's sixteenth in the high nibble and the row's in the low (0x00A49FEE-0x00A4A030),
+    /// each as the super block's corner plus [`Self::super_block_cells`] times the nibble over 16, truncated
+    /// (0x00A4A042-0x00A4A079). DAOLib's grid reader decodes the same way when it reads the file, so a second-level
+    /// entrance's cell already is that place. A block past the second level's (its index in the block offsets at or
+    /// past their count, 0x00A49F7A-0x00A49F96, so every block on a grid of one level) gives (0, 0).
+    /// Left: an entrance its block does not have, where the exe reads whatever byte lies there; here it is (0, 0).
+    pub fn super_entrance_cell(&self, block: u32, k: u8) -> (i32, i32) {
+        self.levels
+            .get(1)
+            .and_then(|second| second.blocks.get(block as usize)?.get(k as usize))
+            .map_or((0, 0), |e| (e.row, e.column))
     }
 
     /// `Pathfinding::MapSuperAbstractionSearchEnvironment::Cost` (0x00A45670): the second level's cost of a step between two
@@ -1770,8 +1795,7 @@ impl WalkGrid {
             } else if n == to {
                 goal
             } else {
-                let e = &second.blocks[n.0 as usize][n.1 as usize];
-                (e.row, e.column)
+                self.super_entrance_cell(n.0, n.1)
             }
         };
         coarse_astar(
@@ -6702,6 +6726,107 @@ pub(crate) mod tests {
         );
         let mask = HashMap::from([(0, 1)]);
         assert_eq!(g.get_successors((0, 0), Some(&mask)), vec![(5, 0), (1, 0), (4, 0)]);
+    }
+
+    /// A 32 by 32 grid of two levels: the first `columns` by 2 blocks of `block_cells` cells, the second
+    /// `second_columns` by 1 blocks of `second_cells`, each second-level block with the entrances at `places`
+    /// ((column, row) each) and none in the others.
+    fn super_grid(
+        columns: i32,
+        block_cells: i32,
+        second_columns: i32,
+        second_cells: i32,
+        places: &[&[(i32, i32)]],
+    ) -> WalkGrid {
+        let mut g = make(vec![0u8; 32 * 32], 32);
+        let entrance = |(column, row): (i32, i32)| Entrance {
+            column,
+            row,
+            edges: Vec::new(),
+            parent: -1,
+        };
+        g.levels = Arc::new(vec![
+            GridLevel {
+                block_cells,
+                columns,
+                rows: 2,
+                blocks: vec![Vec::new(); (columns * 2) as usize],
+            },
+            GridLevel {
+                block_cells: second_cells,
+                columns: second_columns,
+                rows: 1,
+                blocks: places
+                    .iter()
+                    .map(|ps| ps.iter().copied().map(entrance).collect())
+                    .collect(),
+            },
+        ]);
+        g
+    }
+
+    /// `SuperEntranceCell` (0x00A49FEE-0x00A4A079): the entrance's place, the column its first out and the row its
+    /// second, here (row, column); and the place is the super block's corner plus the sixteenths along each axis, the
+    /// column from the high nibble and the row from the low (block 3 of a 2-wide level: its corner row 8, column 8).
+    #[test]
+    fn super_entrance_cell_0x00a49f70_answers_the_entrances_place() {
+        let g = super_grid(4, 4, 2, 8, &[&[], &[(11, 2), (13, 5)]]);
+        assert_eq!(g.super_entrance_cell(1, 0), (2, 11));
+        assert_eq!(g.super_entrance_cell(1, 1), (5, 13));
+        assert_eq!(g.super_block_corner(3), Some((8, 8, 8)));
+        assert_eq!(g.super_place(3, (13, 10)), (13, 10));
+        assert_eq!(g.super_place(3, (10, 13)), (10, 13));
+    }
+
+    /// 0x00A49FB1-0x00A49FC5 and the IDIV at 0x00A4A02A: the super blocks are (first columns + 1) / 2 wide, 2 for 3
+    /// columns, not the second level's own count (here 1): block 1 is the top row's second, block 2 the next row's
+    /// first.
+    #[test]
+    fn super_entrance_cell_0x00a49f70_width_is_the_first_levels_columns_halved_up() {
+        let g = super_grid(3, 4, 1, 8, &[&[]]);
+        assert_eq!(g.super_block_corner(1), Some((0, 8, 8)));
+        assert_eq!(g.super_block_corner(2), Some((8, 0, 8)));
+    }
+
+    /// 0x00A4A03D-0x00A4A070: the side is `SuperBlockCells` (0x00A49CB0), twice the first level's block cells (5 here,
+    /// so 10), not the second level's own (7).
+    #[test]
+    fn super_entrance_cell_0x00a49f70_side_is_super_block_cells() {
+        let g = super_grid(4, 5, 2, 7, &[&[]]);
+        assert_eq!(g.super_block_cells(), 10);
+        assert_eq!(g.super_block_corner(1), Some((0, 10, 10)));
+    }
+
+    /// 0x00A4A045-0x00A4A04B and 0x00A4A062-0x00A4A068: side times nibble over 16, truncated. On a side of 10, a cell 3
+    /// in is the sixteenth 4, read back as 40 / 16 = 2; one 9 in is 14, 140 / 16 = 8, short of where it was.
+    #[test]
+    fn super_entrance_cell_0x00a49f70_truncates_the_sixteenths() {
+        let g = super_grid(4, 5, 2, 10, &[&[]]);
+        assert_eq!(g.super_place(0, (3, 3)), (2, 2));
+        assert_eq!(g.super_place(0, (9, 9)), (8, 8));
+    }
+
+    /// 0x00A49F7A-0x00A49FAD: a block whose index past the first level's is at or past the offsets' count gives (0, 0):
+    /// one past the second level, and every block on a grid of one level.
+    #[test]
+    fn super_entrance_cell_0x00a49f70_block_past_the_level_is_zero() {
+        let mut g = super_grid(4, 4, 2, 8, &[&[(3, 4)], &[(11, 2)]]);
+        assert_eq!(g.super_entrance_cell(2, 0), (0, 0));
+        assert_eq!(g.super_entrance_cell(0, 0), (4, 3));
+        g.levels = Arc::new(vec![g.levels[0].clone()]);
+        assert_eq!(g.super_entrance_cell(0, 0), (0, 0));
+    }
+
+    /// `MapSuperAbstractionSearchEnvironment::Cost` (0x00A45670) takes the `to` node's place from `SuperEntranceCell`:
+    /// the column its first out and the row its second, so the cell its penalty reads is (row 2, column 11), not the
+    /// transposed (11, 2). A kind 8 there adds twice `SuperBlockCells` to the 8 cells' straight step.
+    #[test]
+    fn super_entrance_cell_0x00a49f70_is_the_place_cost_reads() {
+        let mut g = super_grid(4, 4, 2, 8, &[&[], &[(11, 2)]]);
+        g.bytes[2 * 32 + 11] = 8;
+        let to = g.super_entrance_cell(1, 0);
+        let side = (g.super_block_cells() * 2) as f32;
+        assert_eq!(g.map_super_abstraction_cost((2, 3), to, false), 8.0 + side);
     }
 
     /// `ParentEntrance` (0x00A49F2A-0x00A49F54): on a grid of two levels, an entrance's parent byte, the index of the
