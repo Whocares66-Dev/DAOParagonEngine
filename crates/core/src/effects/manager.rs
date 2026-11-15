@@ -192,6 +192,19 @@ impl Functions<'_> {
             return;
         };
         self.raise_remove_effect(holder, &e, events);
+        // The holder's slot 0x74 (0x007A0983) for a type with no handler, `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) on a
+        // creature: the flags it clears are the kept effect's.
+        let mut e = e;
+        if !super::apply::has_handler(e.kind) {
+            super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
+            if let Some(listed) = self
+                .world
+                .get_mut(holder)
+                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+            {
+                listed.marks.clone_from(&e.marks);
+            }
+        }
         self.world.remove_native_numbers(holder, &e);
         // The remove handlers of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, the table's entries 2 and 4 at 0x007A1820): the visual made is stopped and its handle
         // (+0x74) put back to -1, while the effect stays listed and valid.

@@ -213,10 +213,13 @@ pub(in crate::scripting) fn effect_poses(
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     bodies: Query<(&ScriptObject, &crate::world::level::ClipTree), With<Performer>>,
+    mut figures: Query<(&crate::creature::figure::FigureOf, &mut crate::creature::lookat::LookAt)>,
 ) {
     use paragon_core::Data;
     let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
+    // Taken whole: a holder with no figure has nothing to show, and its part is dropped.
+    let removed = std::mem::take(&mut world.0.sync_effects_removed);
     let asked: std::collections::HashSet<u32> = std::mem::take(&mut world.0.effect_poses)
         .into_iter()
         .map(|(o, ..)| o)
@@ -228,6 +231,63 @@ pub(in crate::scripting) fn effect_poses(
         &mut creatures
     {
         bodied.insert(object.0);
+        // What its sync effects' removals left to do (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, core's
+        // `s_effects_holder_on_sync_effect_removed`), whatever the pose is doing, in order: the lent tree taken off
+        // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
+        // pause (kind 2's tail, 0x006B5C3F to 0x006B5C77), and the look-at's part clips begun again (0x006B5CD8); then the
+        // pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is at blend -2.0, over a fifth of the clip's length.
+        for done in removed.iter().filter(|r| r.holder == object.0) {
+            let mut again = Vec::new();
+            if let Some(name) = &done.tree {
+                if performer.borrowed.as_deref() == Some(name.as_str()) {
+                    let playing = transitions.row();
+                    let from_lent = performer.borrowed_clips.contains_key(&playing);
+                    performer.borrowed = None;
+                    performer.borrowed_clips.clear();
+                    again.extend(paragon_core::performing::lent_tree_replay(
+                        Some(playing),
+                        from_lent,
+                        looping,
+                    ));
+                }
+                if paragon_core::animation::trees::apply_animation_tree_restarts_look_at(name) {
+                    for (of, mut look) in &mut figures {
+                        if of.0 == entity {
+                            look.start_part_clips(); // StartPartClips CALL 0x006C9EF0 at 0x006B5CD8
+                        }
+                    }
+                }
+            }
+            if done.pause {
+                again.push(paragon_core::performing::PAUSE_ROW); // 0x006B944C
+            }
+            for row in again {
+                let Some((node, length)) = load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    &mut performer,
+                    row,
+                ) else {
+                    continue;
+                };
+                let fade = Duration::from_millis(
+                    u64::try_from(paragon_core::performing::blend_length(
+                        // 0x006B5C70, 0x006B942A
+                        (length * paragon_core::ai_slice::MS_PER_SECOND) as i32,
+                        paragon_core::performing::BLEND_CODE_FIFTH,
+                    ))
+                    .unwrap_or(0),
+                );
+                let play = transitions.play(&mut player, row, node, fade);
+                if looping(row) {
+                    play.repeat();
+                }
+            }
+        }
         // The update's own 32 for a standing effect and the death's hold are the creature's update's
         // (`paragon_core::pending_effect`, in the world pass), and a 32 in front is begun by its step
         // ([`begin_effect_command`]).
@@ -262,40 +322,6 @@ pub(in crate::scripting) fn effect_poses(
         // from it.
         let top = top_effect(&world.0, object.0); // CALL FillCastRecordFromEffect at 0x007AB171
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
-        // The effect is removed: the lent tree goes (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330 at 0x006B93B1: `ApplyAnimationTree`
-        // kind 2 with the partner's tree name, whatever the pose is doing), and a clip playing from it is played again, its row
-        // if it loops, else the pause, at blend -2.0 (kind 2's tail, 0x006B5C69 to 0x006B5C77).
-        if top.is_none() && performer.borrowed.is_some() {
-            let playing = Some(transitions.row());
-            let from_lent = playing.is_some_and(|r| performer.borrowed_clips.contains_key(&r));
-            performer.borrowed = None;
-            performer.borrowed_clips.clear();
-            if let Some(row) = paragon_core::performing::lent_tree_replay(playing, from_lent, looping) // 0x006B93B1
-                && let Some((node, length)) = load_row(
-                    &install.0,
-                    &mut graphs,
-                    &mut clip_assets,
-                    graph,
-                    rest,
-                    tree,
-                    &mut performer,
-                    row,
-                )
-            {
-                let fade = Duration::from_millis(
-                    u64::try_from(paragon_core::performing::blend_length(
-                        // 0x006B5C70
-                        (length * paragon_core::ai_slice::MS_PER_SECOND) as i32,
-                        paragon_core::performing::BLEND_CODE_FIFTH,
-                    ))
-                    .unwrap_or(0),
-                );
-                let play = transitions.play(&mut player, row, node, fade);
-                if looping(row) {
-                    play.repeat();
-                }
-            }
-        }
         match (top, shown) {
             // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
             (Some((kind, ..)), Some((shown, row, Some(end), None))) if kind == shown && now >= end => {
@@ -367,8 +393,9 @@ pub(in crate::scripting) fn effect_poses(
                 // creature other than the holder, once per effect: the effect's flag 1) and `CCCreature::vfunction29` 0x006B9170
                 // answer the name with `GetSyncTreeName` (0x006A51C0: the appearance record's OverrideTree 0xD56E6E09 at +0x60 of
                 // the cache entry `AppearanceCache::AppearanceEntry` 0x007483E0) and `ApplyAnimationTree` (0x006B5B30) kind 1 loads
-                // it into this creature's trees at position 0. It is released when the effect is removed, below
-                // (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330).
+                // it into this creature's trees at position 0. Only a tree lent by the apply whose flag 1 no sub-action took is
+                // released by the effect's removal (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, above); one the sub-action
+                // took stays lent until another pose lends another.
                 let lent = (creator != object.0)
                     .then(|| {
                         bodies.iter().find(|(o, _)| o.0 == creator).and_then(|(_, t)| {
@@ -380,6 +407,11 @@ pub(in crate::scripting) fn effect_poses(
                 if performer.borrowed != lent {
                     performer.borrowed_clips.clear();
                     performer.borrowed = lent;
+                }
+                // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal gives
+                // back only the rest; not the paralysis's branch, which reaches none of them.
+                if kind != EFFECT_PARALYZE {
+                    paragon_core::execute_effect_takes_sync_flags(&mut world.0, object.0, kind, looping(animation));
                 }
                 // The commands wait and begin again after the pose.
                 let p = &mut *performer;

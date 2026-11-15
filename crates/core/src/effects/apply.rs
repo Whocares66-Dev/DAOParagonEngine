@@ -674,6 +674,11 @@ impl Functions<'_> {
         // (0x007A1410) raises REMOVE_EFFECT itself, first. Any other type, type 3 included, has the event raised
         // (RaiseRemoveEffect 0x007A0840, at 0x007A0975).
         self.raise_remove_effect(holder, &e, events);
+        // The holder's slot 0x74 after the event (0x007A0983), for a type with no handler whatever the events byte:
+        // `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) on a creature.
+        if !has_handler(e.kind) {
+            super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
+        }
         self.world.remove_native_numbers(holder, &e);
         if let Some(o) = self.world.get_mut(holder) {
             while let Some(at) = o.effects.iter().position(|x| x.id == id) {

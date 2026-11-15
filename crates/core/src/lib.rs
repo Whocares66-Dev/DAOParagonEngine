@@ -196,8 +196,8 @@ pub use effects::animation::{
     pose_end_row, shows_an_effect, top_effect,
 };
 pub use effects::animation::{
-    SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, animation_priority, top_animation_effect,
-    try_start_effect_animation, update_execute_effect,
+    SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, SyncEffectRemoved, animation_priority,
+    execute_effect_takes_sync_flags, top_animation_effect, try_start_effect_animation, update_execute_effect,
 };
 pub use effects::death::has_simulate_death;
 pub use effects::death::{

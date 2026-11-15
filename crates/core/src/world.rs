@@ -1819,6 +1819,10 @@ pub struct World {
     /// The creatures a pooled creature's reset has played the idle row on (`ResetPooledCreature`'s slot 0xB0 call
     /// `Play(1, 1.0, -1.0, 1)`, 0x006ABA30): the host plays row 1 on each at the blend code -1.0 and drains the list.
     pub idle_plays: Vec<u32>,
+    /// What the removals of sync effects left the host's animation of their holders to do, in order
+    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::effects::animation::SyncEffectRemoved`]): drained by the
+    /// effects' poses, dropped for a holder with no figure.
+    pub sync_effects_removed: Vec<crate::effects::animation::SyncEffectRemoved>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::set_is_statue`]).
@@ -1994,6 +1998,7 @@ impl Default for World {
             look_at_switches: Vec::new(),
             look_resumes: Vec::new(),
             idle_plays: Vec::new(),
+            sync_effects_removed: Vec::new(),
             statues: Vec::new(),
             animation_requests: std::collections::HashMap::new(),
             queued_abilities: Vec::new(),

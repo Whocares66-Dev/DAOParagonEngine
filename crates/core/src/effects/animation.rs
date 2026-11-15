@@ -130,6 +130,102 @@ pub(crate) fn s_effects_holder_on_sync_effect_applied(
     }
 }
 
+/// What `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) leaves the host's animation of a creature to do, the tree first,
+/// as the function calls them ([`World::sync_effects_removed`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncEffectRemoved {
+    pub holder: u32,
+    /// The lent tree taken off: `ApplyAnimationTree(2, name, 0)` (CALL 0x006B5B30 at 0x006B93BF) with the creator's sync
+    /// tree name. The host takes it off, plays again a clip playing from it ([`crate::performing::lent_tree_replay`], kind 2's
+    /// tail 0x006B5C3F..0x006B5C77) and begins the look-at's part clips again (0x006B5CD8).
+    pub tree: Option<String>,
+    /// The pause played: the creature's slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` (CALL at 0x006B944C), over a fifth of
+    /// the clip's length.
+    pub pause: bool,
+}
+
+/// `CCCreature::SEffectsHolder_OnSyncEffectRemoved` (0x006B9330), the holder's slot 0x74, which `EffectsManager::RemoveEffect`
+/// (0x007A08E0) calls after `RaiseRemoveEffect` for an effect of a type with no handler of its own (CALL at 0x007A0983). It
+/// gives back what [`s_effects_holder_on_sync_effect_applied`] took and no sub-action 51 took over
+/// ([`execute_effect_takes_sync_flags`]), each flag cleared as it is read:
+/// - flag 1 (`GetFlag(1) == 1`, 0x006B9373): the tree the creator lent is taken off, where the creator (`GetCreatureById`
+///   of the effect's +0x40, 0x006B9382) is a creature still and names a sync tree (`GetSyncTreeName` 0x006A51C0 at 0x006B93AA:
+///   apr_base's OverrideTree, not empty); the flag is cleared whether or not (`SetFlag(1, 0)` at 0x006B93CA);
+/// - flag 2 (0x006B93E9): the controller counted in again (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006B9400)
+///   and the manual placement ended (slot 0x178, `EndManualPlacement` 0x006BA870, at 0x006B940F);
+/// - flag 0 (0x006B941A): the pause played, slot 0xB0's `Play(1, 1.0, -2.0, 1)` (0x006B944C): its fourth argument lets go of
+///   the pair ([`crate::animation::sync_align::after_play`]); the clip is the host's.
+///
+/// The host's part is pushed to [`World::sync_effects_removed`]. A holder that is no creature has another slot 0x74.
+pub(crate) fn s_effects_holder_on_sync_effect_removed(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    holder: u32,
+    e: &mut EffectData,
+) {
+    if !world.get(holder).is_some_and(|o| o.kind == ObjectType::Creature) {
+        return;
+    }
+    let set = |e: &EffectData, flag: usize| e.marks.get(flag) == Some(&1);
+    let mut removed = SyncEffectRemoved {
+        holder,
+        tree: None,
+        pause: false,
+    };
+    if set(e, SYNC_FLAG_TREE_ADDED) {
+        removed.tree = world
+            .get(e.creator)
+            .filter(|c| c.kind == ObjectType::Creature)
+            .and_then(|c| data?.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", c.appearance, ""))
+            .filter(|name| !name.is_empty());
+        super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 0); // 0x006B93CA
+    }
+    if set(e, SYNC_FLAG_UNCOLLIDED) {
+        super::put(&mut e.marks, SYNC_FLAG_UNCOLLIDED, 0, 0); // 0x006B93F4
+        crate::movement::set_controller_interaction_count(world, holder, 1); // CALL 0x0069EBB0 at 0x006B9400
+        world.end_manual_placement(holder); // slot 0x178 at 0x006B940F
+    }
+    if set(e, SYNC_FLAG_STARTED) {
+        super::put(&mut e.marks, SYNC_FLAG_STARTED, 0, 0); // 0x006B9425
+        removed.pause = true;
+        crate::animation::sync_align::after_play(world, holder, crate::performing::PAUSE_ROW, true); // 0x006B944C
+    }
+    if removed.tree.is_some() || removed.pause {
+        world.sync_effects_removed.push(removed);
+    }
+}
+
+/// What sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) takes of the flags [`s_effects_holder_on_sync_effect_applied`]
+/// left on the effect of `kind` it begins to show on a creature, so the effect's removal
+/// ([`s_effects_holder_on_sync_effect_removed`]) finds only what it did not take:
+/// - flag 1 set is cleared, the tree being lent already (`GetFlag(1) == 1` at 0x007AB0BF, `SetFlag(1, 0)` at 0x007AB169; with it
+///   clear the sub-action lends the tree itself and sets no flag);
+/// - for an animation that does not loop (`IsAnimationLooping` 0x00695390, `JNZ` at 0x007AB19A), flag 0 not 0 is cleared
+///   (0x007AB1A5, `SetFlag(0, 0)` at 0x007AB252) and flag 2 at 1 (0x007AB276, `SetFlag(2, 0)` at 0x007AB2C7): the sub-action
+///   takes the uncollided creature over (its own flag 5) until the 32's end gives it back (`ExecuteEffectEnd` 0x00747250).
+///
+/// A looping animation leaves flags 0 and 2 to the removal.
+pub fn execute_effect_takes_sync_flags(world: &mut World, holder: u32, kind: i32, looping: bool) {
+    let Some(o) = world.get_mut(holder).filter(|o| o.kind == ObjectType::Creature) else {
+        return;
+    };
+    let Some(e) = o.effects.iter_mut().find(|e| e.kind == kind && !e.invalid) else {
+        return;
+    };
+    if e.marks.get(SYNC_FLAG_TREE_ADDED) == Some(&1) {
+        super::put(&mut e.marks, SYNC_FLAG_TREE_ADDED, 0, 0); // 0x007AB169
+    }
+    if looping {
+        return;
+    }
+    if e.marks.get(SYNC_FLAG_STARTED).is_some_and(|&f| f != 0) {
+        super::put(&mut e.marks, SYNC_FLAG_STARTED, 0, 0); // 0x007AB252
+    }
+    if e.marks.get(SYNC_FLAG_UNCOLLIDED) == Some(&1) {
+        super::put(&mut e.marks, SYNC_FLAG_UNCOLLIDED, 0, 0); // 0x007AB2C7
+    }
+}
+
 /// The creature's top effect as its `EffectList` keeps it (at creature +0x158, 0x004621C0): the effect of the highest
 /// animation priority above 0, the latest of equals (`EffectList::FindTopAnimationEffect` 0x00A64640 scans from the back and
 /// keeps the first it met; a new effect takes the top at a priority no lower). Every effect `EffectsManager::AddEffect` (0x007A1920) is given is on the list (`EffectList::AddEffect` 0x00A64900, called
@@ -1246,5 +1342,294 @@ mod tests {
         world.set_dead_for_test(other, false);
         world.get_mut(other).unwrap().effects.push(effect(2, 1027, 271));
         assert!(!death_hold(&mut world, other, &Rows, Some(LOOP_ROW)));
+    }
+
+    /// Fixture: a scripted effect type, which has no handler in the manager's table (types 1, 2 and 4 to 11 do).
+    const SCRIPTED_KIND: i32 = crate::effects::LAST_NATIVE + 1;
+
+    /// An effect made by `creator` with its flags 0, 1 and 2 as given.
+    fn flagged_sync(creator: u32, flags: [i32; 3]) -> EffectData {
+        EffectData {
+            id: 7,
+            kind: SCRIPTED_KIND,
+            creator,
+            marks: flags.to_vec(),
+            ..EffectData::default()
+        }
+    }
+
+    /// A holder whose controller is out of the sweeps (count 0) and placed plainly (+0x420), as the apply leaves it.
+    fn uncollided_holder(w: &mut World) -> u32 {
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        crate::movement::set_controller_interaction_count(w, holder, 0);
+        w.get_mut(holder)
+            .unwrap()
+            .state
+            .insert(crate::movement::MANUAL_PLACEMENT, 1);
+        holder
+    }
+
+    /// A holder with a running sync rate (its record bound to a partner).
+    fn paired_holder(w: &mut World) -> u32 {
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let partner = w.add(ObjectType::Creature, "p", "", 0, Vec3::ZERO);
+        let r = w.sync_align_mut(holder).record_mut();
+        r.creature = Some(partner);
+        r.a = Some(1);
+        r.b = Some(2);
+        crate::animation::sync_align::set_rate(w, holder, 0.5);
+        assert!(w.sync_rate_runs(holder));
+        holder
+    }
+
+    /// `OnSyncEffectRemoved` 0x006B9373..0x006B93CA: flag 1 at 1 and the creator a creature naming a sync tree: the tree is
+    /// released (`ApplyAnimationTree(2, name, 0)` at 0x006B93BF) and flag 1 cleared.
+    #[test]
+    fn on_sync_effect_removed_0x006b93bf_releases_the_creators_sync_tree() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        w.get_mut(creator).unwrap().appearance = TREE_ROW;
+        let mut e = flagged_sync(creator, [0, 1, 0]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert_eq!(
+            w.sync_effects_removed,
+            [SyncEffectRemoved {
+                holder,
+                tree: Some("sync_tree".to_owned()),
+                pause: false,
+            }]
+        );
+        assert!(!mark(&e, SYNC_FLAG_TREE_ADDED));
+    }
+
+    /// 0x006B93A1 (no creature by the creator's id) and 0x006B93B1 (`GetSyncTreeName` false: an empty OverrideTree): no tree is
+    /// released, and flag 1 is cleared all the same (0x006B93CA).
+    #[test]
+    fn on_sync_effect_removed_0x006b93ca_clears_flag_1_with_no_tree_to_release() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
+        w.get_mut(door).unwrap().appearance = TREE_ROW;
+        let empty = w.add(ObjectType::Creature, "e", "", 0, Vec3::ZERO);
+        w.get_mut(empty).unwrap().appearance = EMPTY_TREE_ROW;
+        let gone = 999;
+        for creator in [door, empty, gone] {
+            let mut e = flagged_sync(creator, [0, 1, 0]);
+            s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+            assert!(!mark(&e, SYNC_FLAG_TREE_ADDED), "creator {creator}");
+        }
+        assert!(w.sync_effects_removed.is_empty());
+    }
+
+    /// `JNZ` at 0x006B9376: flag 1 clear, nothing is released even where the creator names a sync tree.
+    #[test]
+    fn on_sync_effect_removed_0x006b9376_releases_nothing_with_flag_1_clear() {
+        let mut w = World::default();
+        let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        w.get_mut(creator).unwrap().appearance = TREE_ROW;
+        let mut e = flagged_sync(creator, [0, 0, 0]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert!(w.sync_effects_removed.is_empty());
+    }
+
+    /// 0x006B93EC..0x006B940F: flag 2 at 1 is cleared, the controller counted in again (`SetControllerInteractionCount(1)` at
+    /// 0x006B9400) and the manual placement ended (slot 0x178 at 0x006B940F); nothing is left for the host.
+    #[test]
+    fn on_sync_effect_removed_0x006b9400_gives_the_controller_back_with_flag_2() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        let mut e = flagged_sync(holder, [0, 0, 1]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED));
+        let o = w.get(holder).unwrap();
+        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
+        assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert!(w.sync_effects_removed.is_empty());
+    }
+
+    /// `JNZ` at 0x006B93EC: flag 2 clear leaves the count at 0 and the placement plain.
+    #[test]
+    fn on_sync_effect_removed_0x006b93ec_leaves_the_controller_with_flag_2_clear() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        let mut e = flagged_sync(holder, [0, 0, 0]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        let o = w.get(holder).unwrap();
+        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&0));
+        assert_eq!(o.state.get(crate::movement::MANUAL_PLACEMENT), Some(&1));
+    }
+
+    /// 0x006B941D..0x006B944C: flag 0 at 1 is cleared and the pause played (`Play(1, 1.0, -2.0, 1)`), whose fourth argument lets
+    /// go of the pair: the rate stops.
+    #[test]
+    fn on_sync_effect_removed_0x006b944c_plays_the_pause_and_lets_go_with_flag_0() {
+        let mut w = World::default();
+        let holder = paired_holder(&mut w);
+        let mut e = flagged_sync(holder, [1, 0, 0]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert!(!mark(&e, SYNC_FLAG_STARTED));
+        assert_eq!(
+            w.sync_effects_removed,
+            [SyncEffectRemoved {
+                holder,
+                tree: None,
+                pause: true,
+            }]
+        );
+        assert!(!w.sync_rate_runs(holder));
+    }
+
+    /// `JNZ` at 0x006B941D: flag 0 clear plays nothing and the pair's rate runs on.
+    #[test]
+    fn on_sync_effect_removed_0x006b941d_plays_nothing_with_flag_0_clear() {
+        let mut w = World::default();
+        let holder = paired_holder(&mut w);
+        let mut e = flagged_sync(holder, [0, 0, 0]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert!(w.sync_effects_removed.is_empty());
+        assert!(w.sync_rate_runs(holder));
+    }
+
+    /// The three in the function's order (0x006B93BF, 0x006B9400, 0x006B944C): all flags set, the controller is given back and
+    /// one entry asks the tree's release and then the pause, every flag cleared.
+    #[test]
+    fn on_sync_effect_removed_0x006b9330_does_the_tree_then_the_controller_then_the_pause() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        w.get_mut(creator).unwrap().appearance = TREE_ROW;
+        let mut e = flagged_sync(creator, [1, 1, 1]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert_eq!(
+            w.sync_effects_removed,
+            [SyncEffectRemoved {
+                holder,
+                tree: Some("sync_tree".to_owned()),
+                pause: true,
+            }]
+        );
+        assert_eq!(e.marks, [0, 0, 0]);
+        assert_eq!(
+            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            Some(&1)
+        );
+    }
+
+    /// `CMP EAX, 0x1` at 0x006B9376, 0x006B93EC and 0x006B941D: a flag at 2 is not 1, so nothing is done and it stays 2.
+    #[test]
+    fn on_sync_effect_removed_0x006b941d_does_nothing_for_a_flag_other_than_1() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        w.get_mut(creator).unwrap().appearance = TREE_ROW;
+        let mut e = flagged_sync(creator, [2, 2, 2]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
+        assert_eq!(e.marks, [2, 2, 2]);
+        assert!(w.sync_effects_removed.is_empty());
+        assert_eq!(
+            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            Some(&0)
+        );
+    }
+
+    /// The function is `CCCreature`'s slot 0x74 (`this - 0x70` the creature): a holder that is no creature does none of it.
+    #[test]
+    fn on_sync_effect_removed_0x006b9330_is_a_creatures_alone() {
+        let mut w = World::default();
+        let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
+        let mut e = flagged_sync(door, [1, 0, 1]);
+        s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), door, &mut e);
+        assert_eq!(e.marks, [1, 0, 1]);
+        assert!(w.sync_effects_removed.is_empty());
+    }
+
+    /// `EffectsManager::RemoveEffect` (0x007A08E0) calls slot 0x74 after the event (0x007A0983) for a type with no handler,
+    /// the events byte off too: the removal gives the controller back and plays the pause. A type with a handler (4, the visual
+    /// effect's, 0x007A096A) returns before it.
+    #[test]
+    fn remove_effect_0x007a0983_calls_on_sync_effect_removed_for_a_type_with_no_handler() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        w.get_mut(holder).unwrap().effects.push(flagged_sync(holder, [1, 0, 1]));
+        Functions::new(&mut w).end_effect(holder, 7, false);
+        assert_eq!(
+            w.sync_effects_removed,
+            [SyncEffectRemoved {
+                holder,
+                tree: None,
+                pause: true,
+            }]
+        );
+        assert_eq!(
+            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            Some(&1)
+        );
+
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        let mut visual = flagged_sync(holder, [1, 0, 1]);
+        visual.kind = crate::effects::TYPE_VISUAL_EFFECT;
+        w.get_mut(holder).unwrap().effects.push(visual);
+        Functions::new(&mut w).end_effect(holder, 7, false);
+        assert!(w.sync_effects_removed.is_empty());
+        assert_eq!(
+            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            Some(&0)
+        );
+    }
+
+    /// `RemoveAllEffectsKeep`'s walk (0x007A0C50) runs the same `RemoveEffect` on an effect that stays listed: the flags slot
+    /// 0x74 cleared are the listed effect's, so a second walk does nothing more.
+    #[test]
+    fn remove_effect_keep_0x007a0c50_leaves_the_listed_effects_flags_cleared() {
+        let mut w = World::default();
+        let holder = uncollided_holder(&mut w);
+        w.get_mut(holder).unwrap().effects.push(flagged_sync(holder, [1, 0, 1]));
+        Functions::new(&mut w).remove_all_effects_keep(holder);
+        assert_eq!(w.get(holder).unwrap().effects[0].marks, [0, 0, 0]);
+        assert_eq!(w.sync_effects_removed.len(), 1);
+        w.sync_effects_removed.clear();
+        Functions::new(&mut w).remove_all_effects_keep(holder);
+        assert!(w.sync_effects_removed.is_empty());
+    }
+
+    /// Sub-action 51 takes flag 1 (0x007AB169) and, for a one-shot, flags 0 and 2 (0x007AB252, 0x007AB2C7) as it shows the
+    /// effect, so its removal then gives back nothing; a looping animation leaves flags 0 and 2, and the removal plays the pause
+    /// and gives the controller back.
+    #[test]
+    fn on_sync_effect_removed_0x006b9330_finds_only_what_sub_action_51_left() {
+        for (looping, left) in [(false, false), (true, true)] {
+            let mut w = World::default();
+            let holder = uncollided_holder(&mut w);
+            let creator = w.add(ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+            w.get_mut(creator).unwrap().appearance = TREE_ROW;
+            w.get_mut(holder)
+                .unwrap()
+                .effects
+                .push(flagged_sync(creator, [1, 1, 1]));
+            execute_effect_takes_sync_flags(&mut w, holder, SCRIPTED_KIND, looping);
+            assert!(!mark(&w.get(holder).unwrap().effects[0], SYNC_FLAG_TREE_ADDED));
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&SyncRows);
+            f.end_effect(holder, 7, false);
+            let expected: Vec<SyncEffectRemoved> = left
+                .then_some(SyncEffectRemoved {
+                    holder,
+                    tree: None,
+                    pause: true,
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(w.sync_effects_removed, expected, "looping {looping}");
+            let count = w
+                .get(holder)
+                .unwrap()
+                .state
+                .get(crate::movement::INTERACTION_COUNT)
+                .copied();
+            assert_eq!(count, Some(if left { 1 } else { 0 }), "looping {looping}");
+        }
     }
 }
