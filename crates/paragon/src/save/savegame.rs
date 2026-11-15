@@ -2063,6 +2063,121 @@ mod tests {
         }
     }
 
+    /// A saved waypoint made and loaded as the area's load does it: `add_waypoint`, its note set, then its record applied
+    /// (`CCWayPoint::Load` 0x007C4520 from `CCArea::ReadWaypointList` 0x0067DE40).
+    fn waypoint_loaded(saved: SavedWaypoint) -> (World, u32) {
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
+        let id = paragon_core::area_rules::add_waypoint(
+            &mut world,
+            area,
+            Some(saved.id),
+            &saved.tag,
+            "",
+            paragon_core::math::Vec3::from_array(saved.position),
+            saved.active,
+            paragon_core::math::Quat::IDENTITY,
+        );
+        crate::ui::fog::set_map_note(world.get_mut(id).unwrap(), saved.map_note);
+        apply_saved(&mut Functions::new(&mut world), id, &SavedObject::Waypoint(saved));
+        (world, id)
+    }
+
+    fn note(enabled: bool) -> daolib_sys::MapNote {
+        daolib_sys::MapNote {
+            enabled,
+            kind: 4,
+            text: 1234,
+        }
+    }
+
+    /// `CCWayPoint::Load` (0x007C4520): HasMapNote (0x4146) set, the note's enabled byte (0x4147), its type (0x4149) and its
+    /// text (0x414A) are the waypoint's.
+    #[test]
+    fn load_0x007c4520_a_saved_map_note_is_the_waypoints() {
+        let (world, id) = waypoint_loaded(SavedWaypoint {
+            id: 300,
+            tag: "wp".into(),
+            active: true,
+            map_note: Some(note(true)),
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert_eq!(o.state.get("has_map_note"), Some(&1));
+        assert_eq!(o.state.get("map_note_enabled"), Some(&1));
+        assert_eq!(o.state.get("map_note_type"), Some(&4));
+        assert_eq!(o.state.get("map_note_text"), Some(&1234));
+    }
+
+    /// 0x007C46FD `MOVZX EDX, AL` stored at 0x007C470C: a note saved disabled is loaded disabled.
+    #[test]
+    fn load_0x007c4520_a_note_saved_disabled_stays_disabled() {
+        let (world, id) = waypoint_loaded(SavedWaypoint {
+            id: 300,
+            tag: "wp".into(),
+            map_note: Some(note(false)),
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert_eq!(o.state.get("has_map_note"), Some(&1));
+        assert_eq!(o.state.get("map_note_enabled"), Some(&0));
+        assert_eq!(crate::ui::fog::map_note_of(o), Some(note(false)));
+    }
+
+    /// 0x007C46E1 `JZ 0x007c483a`: HasMapNote zero is no note, the rest unread.
+    #[test]
+    fn load_0x007c4520_no_map_note_leaves_none() {
+        let (world, id) = waypoint_loaded(SavedWaypoint {
+            id: 300,
+            tag: "wp".into(),
+            map_note: None,
+            ..Default::default()
+        });
+        let o = world.get(id).unwrap();
+        assert_eq!(crate::ui::fog::map_note_of(o), None);
+        for key in ["has_map_note", "map_note_enabled", "map_note_type", "map_note_text"] {
+            assert_eq!(o.state.get(key), None, "{key}");
+        }
+    }
+
+    /// SaveToStruct (0x007C3C30) writes +0x440, +0x444, +0x448 and the text, Load reads them back: a note a script disabled
+    /// comes back disabled after a save and a load.
+    #[test]
+    fn load_0x007c4520_a_note_comes_back_as_it_was_left() {
+        let (mut world, id) = waypoint_loaded(SavedWaypoint {
+            id: 300,
+            tag: "wp".into(),
+            map_note: Some(note(true)),
+            ..Default::default()
+        });
+        // SetMapPinState's change of the enabled flag (+0x444).
+        world.get_mut(id).unwrap().state.insert("map_note_enabled", 0);
+        let kept = crate::ui::fog::map_note_of(world.get(id).unwrap());
+        assert_eq!(kept, Some(note(false)));
+        let (world, id) = waypoint_loaded(SavedWaypoint {
+            id: 300,
+            tag: "wp".into(),
+            map_note: kept,
+            ..Default::default()
+        });
+        assert_eq!(crate::ui::fog::map_note_of(world.get(id).unwrap()), Some(note(false)));
+    }
+
+    /// SetNamedSlot (0x00602650 at 0x007C4859), with a note or without: the loaded waypoint is found by its tag.
+    #[test]
+    fn load_0x007c4520_the_waypoint_is_found_by_its_tag() {
+        for map_note in [None, Some(note(true))] {
+            let (world, id) = waypoint_loaded(SavedWaypoint {
+                id: 300,
+                tag: "wp_dest".into(),
+                map_note,
+                ..Default::default()
+            });
+            assert_eq!(world.by_tag("wp_dest", 0), Some(id));
+        }
+    }
+
     /// A world with one active placeable in the module, the object a save's placeable record is restored onto.
     fn placeable_in_world() -> (World, u32) {
         let mut world = World::default();
