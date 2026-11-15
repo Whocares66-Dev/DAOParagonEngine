@@ -1119,11 +1119,23 @@ impl Functions<'_> {
                 }
             }
             HAS_ABILITY => {
-                // The abilities a creature has as scripts gave them (its template's and its
-                // package's are not given it yet).
+                // HasAbility (0x00669AB0, case 252): 0 for an ability not above 0, an object no creature
+                // (`GetCreatureById` 0x005D58C0) or an ability with no abi_base row (`CRules::GetInt(1, ability,
+                // AbilityType)`, the tests at 0x00669B57..0x00669B67, then 0 pushed at 0x00669C4D); else
+                // `CCCreatureStats::HasAbility(ability, type)` (0x0071BEC0 at 0x00669C34), whether the ability is in
+                // its type's vector, which the one list in the order given holds (abilities.rs). With no tables at
+                // hand the row is not asked for (as AddAbility).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let has = self.world.get(o).is_some_and(|o| o.abilities.contains(&ability));
+                let row = self
+                    .data
+                    .is_none_or(|d| d.m2da_int(1, "AbilityType", ability, "").is_some());
+                let has = ability > 0
+                    && row
+                    && self
+                        .world
+                        .get(o)
+                        .is_some_and(|c| c.kind == ObjectType::Creature && c.abilities.contains(&ability));
                 m.push(Value::Int(has.into()));
             }
             // Engine_SetModalAbilityGUI 0x00669E80: handler (DAOLib dev/script_commands)
@@ -1775,7 +1787,8 @@ mod tests {
     }
 
     /// abi_base (table 1) and guitypes (table 111) for `AddAbility`: 10 a talent and 11 a spell, both of GUIType 5, whose
-    /// BlendTree is "tree_a"; 12 of AbilityType 0; 100051 to 100054 the Survival ranks, skills.
+    /// BlendTree is "tree_a"; 12 of AbilityType 0; 13 an item's ability (type 4); 100051 to 100054 the Survival ranks,
+    /// skills. Any other ability has no row.
     struct AddRows;
 
     impl crate::world::game::Data for AddRows {
@@ -1787,6 +1800,7 @@ mod tests {
                 (10, "AbilityType") => Some(1),
                 (11, "AbilityType") => Some(2),
                 (12, "AbilityType") => Some(0),
+                (13, "AbilityType") => Some(crate::combat::abilities::ITEM),
                 (100_051..=100_054, "AbilityType") => Some(3),
                 (10 | 11, "GUIType") => Some(5),
                 _ => None,
@@ -1818,6 +1832,183 @@ mod tests {
         let mut f = crate::vm::functions::Functions::new(w);
         f.data = Some(&AddRows);
         Machine::default().run(&script, &mut f).unwrap();
+    }
+
+    /// One of the abilities' script commands (HasAbility 252, AddAbility 253, RemoveAbility 254: the native 0x00669AB0)
+    /// run with `args` and [`AddRows`]; what it left on the stack, or its failure.
+    fn ability_command(w: &mut World, command: u16, args: &[Value]) -> Result<Vec<Value>, String> {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("t", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = crate::vm::functions::Functions::new(w);
+        f.data = Some(&AddRows);
+        machine.run(&script, &mut f).map_err(|e| format!("{e:?}"))?;
+        Ok(machine.stack().to_vec())
+    }
+
+    /// HasAbility (252) of `ability` on `o`, the one int it pushes.
+    fn has(w: &mut World, o: u32, ability: i32) -> Vec<Value> {
+        ability_command(w, crate::vm::commands::HAS_ABILITY, &[O(o), I(ability)]).unwrap()
+    }
+
+    /// `ability` put straight in `o`'s list, past every command's gate.
+    fn give(w: &mut World, o: u32, ability: i32) {
+        w.get_mut(o).unwrap().abilities.add_ability(ability);
+    }
+
+    /// HasAbility (0x00669C21..0x00669C4F): one int pushed, 1 for an ability the creature holds (`HasAbility` 0x0071BEC0),
+    /// 0 for one it does not.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_has_ability_pushes_one_int() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        assert_eq!(has(&mut w, c, 10), [I(1)]);
+        assert_eq!(has(&mut w, c, 11), [I(0)]);
+    }
+
+    /// HasAbility pushes 0 for an ability not above 0 (`JLE` at 0x00669B57), though the creature's list holds it.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_has_ability_is_0_for_an_ability_not_above_0() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        for ability in [0, -5] {
+            give(&mut w, c, ability);
+            assert_eq!(has(&mut w, c, ability), [I(0)], "{ability}");
+        }
+    }
+
+    /// HasAbility pushes 0 for an object no creature (`GetCreatureById` 0x005D58C0 null, `JZ` at 0x00669B5F), whatever
+    /// its list holds, and for an id naming nothing.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_has_ability_is_0_for_no_creature() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        give(&mut w, p, 10);
+        assert_eq!(has(&mut w, p, 10), [I(0)]);
+        assert_eq!(has(&mut w, crate::OBJECT_INVALID, 10), [I(0)]);
+    }
+
+    /// HasAbility pushes 0 for an ability with no abi_base row (`CRules::GetInt` failing, `JZ` at 0x00669B67), though the
+    /// creature's list holds it.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_has_ability_is_0_without_a_row() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        give(&mut w, c, 99);
+        assert_eq!(has(&mut w, c, 99), [I(0)]);
+    }
+
+    /// AddAbility (`AddAbility` 0x0071EAC0 at 0x00669BCB) gives a creature an ability with a row, not an item's: HasAbility
+    /// answers 1 after, and a second add keeps one entry.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_add_ability_gives_the_ability() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        assert_eq!(has(&mut w, c, 11), [I(0)]);
+        add(&mut w, c, 11);
+        add(&mut w, c, 11);
+        assert_eq!(has(&mut w, c, 11), [I(1)]);
+        assert_eq!(held(&w, c), [11]);
+    }
+
+    /// AddAbility refuses silently an ability not above 0, one with no row, an item's (type 4, `JZ` at 0x00669BB8) and any
+    /// object no creature: nothing is added, no banner, the third argument set.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_add_ability_refuses_what_it_may_not_give() {
+        let mut w = World::default();
+        let hero = w.hero();
+        for ability in [0, -3, 99, 13] {
+            ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(ability), I(1)]).unwrap();
+            assert!(!held(&w, hero).contains(&ability), "{ability}");
+        }
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(p), I(10), I(1)]).unwrap();
+        assert!(held(&w, p).is_empty());
+        assert!(crate::take_alert_requests(&mut w).is_empty());
+    }
+
+    /// AddAbility raises `AddUberAbilityAlert(creature, type, ability)` (0x006291C0 at 0x00669C12) only with its third
+    /// argument set (0x00669BD0) and the creature in the party's pool (`IsInPartyPool` 0x006316F0 at 0x00669BE9), after the
+    /// add, an ability already held raising it again.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_add_ability_banners_a_pool_member_when_asked() {
+        use crate::AlertRequest::UberAbility;
+        let mut w = World::default();
+        let hero = w.hero();
+        add(&mut w, hero, 10);
+        assert!(
+            crate::take_alert_requests(&mut w).is_empty(),
+            "no banner without the flag"
+        );
+        let s = stranger(&mut w);
+        ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(s), I(11), I(1)]).unwrap();
+        assert!(crate::take_alert_requests(&mut w).is_empty(), "none outside the pool");
+        assert!(held(&w, s).contains(&11), "given all the same");
+        for _ in 0..2 {
+            ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(hero), I(11), I(1)]).unwrap();
+            let banners = crate::take_alert_requests(&mut w);
+            assert!(
+                matches!(banners[..], [UberAbility { creature, ability: 11, kind: 2, .. }] if creature == hero),
+                "{banners:?}"
+            );
+        }
+    }
+
+    /// RemoveAbility (`RemoveAbility` 0x0071EF00 at 0x00669BA2, mode 3) takes a held ability away, HasAbility answering 0
+    /// after; an item's (type 4, 0x00669B8D), one with no row, one not above 0 and a non-creature's stay.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_remove_ability_takes_only_what_it_may() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        add(&mut w, c, 10);
+        remove(&mut w, c, 10);
+        assert_eq!(has(&mut w, c, 10), [I(0)]);
+        for ability in [13, 99, 0, -2] {
+            give(&mut w, c, ability);
+            remove(&mut w, c, ability);
+            assert!(held(&w, c).contains(&ability), "{ability}");
+        }
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+        give(&mut w, p, 10);
+        remove(&mut w, p, 10);
+        assert_eq!(held(&w, p), [10]);
+    }
+
+    /// A failed pop of the object (0x00669ACD), the ability (0x00669AF4) or AddAbility's third int (0x00669B17) fails
+    /// the command (0xFFFFFD81, 0x00669ACF) and gives nothing.
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_a_failed_pop_fails_and_changes_nothing() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        for args in [
+            [I(1), I(10), I(0)],
+            [O(c), Value::Float(10.0), I(0)],
+            [O(c), I(10), Value::Float(0.0)],
+        ] {
+            assert!(ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &args).is_err());
+            assert!(held(&w, c).is_empty());
+        }
+        assert!(ability_command(&mut w, crate::vm::commands::HAS_ABILITY, &[O(c), Value::Float(10.0)]).is_err());
+    }
+
+    /// AddAbility and RemoveAbility push nothing (0x00669BA7 returns without `StackPushInteger`).
+    #[test]
+    fn has_add_or_remove_ability_0x00669ab0_add_and_remove_push_nothing() {
+        let mut w = World::default();
+        let c = stranger(&mut w);
+        let added = ability_command(&mut w, crate::vm::commands::ADD_ABILITY, &[O(c), I(10), I(0)]).unwrap();
+        assert!(added.is_empty(), "{added:?}");
+        let removed = ability_command(&mut w, crate::vm::commands::REMOVE_ABILITY, &[O(c), I(10)]).unwrap();
+        assert!(removed.is_empty(), "{removed:?}");
+        assert!(held(&w, c).is_empty());
     }
 
     /// A creature outside the party, in the hero's area.
