@@ -1501,13 +1501,15 @@ impl RoofFade {
         }
     }
 
-    /// 0x00640250: toward 0 (`above`) or 1 over `length`, at once for none.
+    /// `GameModeController::SetRoofFade` (0x00640250): from the value now toward 0 (`above`) or 1 over `length`, the
+    /// elapsed time 0. A length not above 0, NaN included, lands on the end at once and runs nothing (the clip test
+    /// `TEST AH,0x5` / `JP` at 0x006402A4 sends the unordered compare the way of 0 and under).
     pub fn start(&mut self, above: bool, length: f32) {
         self.from = self.value;
         self.to = if above { 0.0 } else { 1.0 };
         self.length = length;
         self.time = 0.0;
-        if length <= 0.0 {
+        if length.is_nan() || length <= 0.0 {
             self.value = self.to;
         }
     }
@@ -3105,17 +3107,87 @@ mod tests {
     /// `SineFade::Advance` (0x005CC4D0): a length of 0 or under, or NaN, never moves the fade.
     #[test]
     fn a_fade_without_a_length_does_not_advance() {
-        for length in [0.0, -1.0] {
+        for length in [0.0, -1.0, f32::NAN] {
             let mut fade = RoofFade::default();
             fade.start(true, length);
             fade.value = 0.5;
             fade.step(0.1);
-            assert_eq!(fade.value, 0.5);
+            assert_eq!(fade.value, 0.5, "length {length}");
         }
+    }
+
+    /// `GameModeController::SetRoofFade` (0x00640250): a length above 0 leaves the value where it is and runs the fade
+    /// (0x006402A9-0x006402BB); the first step moves it toward the end.
+    #[test]
+    fn set_roof_fade_with_a_length_keeps_the_value_and_runs() {
         let mut fade = RoofFade::default();
-        fade.start(true, f32::NAN);
-        fade.step(0.1);
+        fade.start(true, ROOF_FADE);
         assert_eq!(fade.value, 1.0);
+        fade.step(ROOF_FADE / 2.0);
+        assert!(fade.value > 0.0 && fade.value < 1.0, "{}", fade.value);
+    }
+
+    /// `SetRoofFade`: `on` heads for 0 (0x00640266), off for 1 (0x00640288).
+    #[test]
+    fn set_roof_fade_heads_for_0_on_and_1_off() {
+        let mut fade = RoofFade::default();
+        fade.start(true, ROOF_FADE);
+        fade.step(ROOF_FADE);
+        assert_eq!(fade.value, 0.0);
+        fade.start(false, ROOF_FADE);
+        fade.step(ROOF_FADE);
+        assert_eq!(fade.value, 1.0);
+    }
+
+    /// `SetRoofFade` starts from the value it has now (+0xB0 = +0xBC, 0x0064025C): a fade turned round midway eases
+    /// from where it stood, not from the far end.
+    #[test]
+    fn set_roof_fade_starts_from_the_value_now() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 1.0);
+        fade.step(0.5);
+        let midway = fade.value;
+        assert!((midway - 0.5).abs() < 1e-6, "{midway}");
+        fade.start(false, 1.0);
+        fade.step(0.0);
+        assert!((fade.value - midway).abs() < 1e-6, "{}", fade.value);
+        fade.step(0.5);
+        assert!((fade.value - 0.75).abs() < 1e-6, "{}", fade.value);
+    }
+
+    /// `SetRoofFade` sets the elapsed time back to 0 (+0xC4, 0x00640278 and 0x0064029A): a fade started again after it
+    /// ended runs its whole length again.
+    #[test]
+    fn set_roof_fade_restarts_the_elapsed_time() {
+        let mut fade = RoofFade::default();
+        fade.start(true, 1.0);
+        fade.step(1.0);
+        assert_eq!(fade.value, 0.0);
+        fade.start(false, 1.0);
+        fade.step(0.5);
+        assert!((fade.value - 0.5).abs() < 1e-6, "{}", fade.value);
+    }
+
+    /// `SetRoofFade`: a length of 0, a negative one or NaN lands the value on the end at once (0x006402CB-0x006402D1;
+    /// the NaN's unordered compare takes the same `JP` at 0x006402A7).
+    #[test]
+    fn set_roof_fade_without_a_length_lands_on_the_end_at_once() {
+        for length in [0.0, -1.0, f32::NAN] {
+            let mut fade = RoofFade::default();
+            fade.start(true, length);
+            assert_eq!(fade.value, 0.0, "on, length {length}");
+            fade.start(false, length);
+            assert_eq!(fade.value, 1.0, "off, length {length}");
+        }
+    }
+
+    /// The caller `UpdateRoofFade` (0x0076F5A0) passes a length of 0 when immediate: on a reset the fade is on its end in
+    /// the same update, even with no time passed.
+    #[test]
+    fn update_roof_fade_on_a_reset_lands_at_once() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
     }
 
     /// `SineFade::Advance`: once the elapsed time has reached the length, a further advance changes nothing.
