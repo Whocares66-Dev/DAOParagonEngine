@@ -506,6 +506,52 @@ mod tests {
         );
     }
 
+    /// `CodexEntry::CodexEntry` (0x006F2810): the resref (+0x58, 0x006F286F) is the one given, exactly, case kept.
+    #[test]
+    fn codex_entry_0x006f2810_keeps_the_resref_given() {
+        assert_eq!(CodexEntry::new("Cod_Mixed_Case", 1).resref, "Cod_Mixed_Case");
+    }
+
+    /// `CodexEntry::CodexEntry` (0x006F2810): the name (the TlkString at +0x80, 0x006F2884) is the string id given.
+    #[test]
+    fn codex_entry_0x006f2810_keeps_the_name_given() {
+        assert_eq!(CodexEntry::new("cod_a", 12345).name, 12345);
+    }
+
+    /// `CodexEntry::CodexEntry` (0x006F2810): a new entry is Locked (+0xC4 = 1, 0x006F28AD).
+    #[test]
+    fn codex_entry_0x006f2810_starts_locked() {
+        assert!(CodexEntry::new("cod_a", 1).locked);
+    }
+
+    /// `CodexEntry::CodexEntry` (0x006F2810): a new entry is not Updated (+0xD4 = 0, 0x006F28C1), so one just added
+    /// (`Journal::AddCodexEntry` 0x006F4150) is not among the unread names.
+    #[test]
+    fn codex_entry_0x006f2810_starts_not_updated() {
+        assert!(!CodexEntry::new("cod_a", 1).updated);
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_a", 1);
+        assert!(c.get_unread_codex_entry_names().is_empty());
+        assert!(!c.groups[0].updated);
+    }
+
+    /// `CodexEntry::CodexEntry` (0x006F2810): Index (+0xB4) starts 0 (0x006F2898), until a sort numbers it from 1.
+    #[test]
+    fn codex_entry_0x006f2810_starts_at_index_0() {
+        assert_eq!(CodexEntry::new("cod_a", 1).index, 0);
+        let mut c = codex();
+        c.add_codex_entry(1, "cod_a", 1);
+        assert_eq!(c.groups[0].entries[0].index, 0);
+        c.sort_codex_entries();
+        assert_eq!(c.groups[0].entries[0].index, 1);
+    }
+
+    /// `CodexEntry::CodexEntry` (0x006F2810): no descriptions (an empty DynArray at +0xE4, 0x006F28E1).
+    #[test]
+    fn codex_entry_0x006f2810_starts_with_no_descriptions() {
+        assert!(CodexEntry::new("cod_a", 1).descriptions.is_empty());
+    }
+
     /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0) only reads: the entries', groups' and journal's Updated stand after it.
     #[test]
     fn get_unread_codex_entry_names_0x006f1ee0_changes_nothing() {
