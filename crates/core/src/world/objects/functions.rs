@@ -858,9 +858,11 @@ impl Functions<'_> {
                 // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
                 // start makes its holder: an area gives the effect's vectors 0 and 1 as position and
                 // orientation (applied at a location, 0x00664768 to 0x00664786), any other object its
-                // +0x120 and +0x130 as they are and its area (0x006647AD to 0x006647BB). Anything else, an
-                // effect never applied, or a holder gone (or in no area, 0x006647C3): the default
-                // location (`CScriptLocation` 0x007ABD00: area none, both vectors zero).
+                // +0x120 and +0x130 as they are and its area id +0x254 (0x006647AD to 0x006647BB), the -1 of
+                // one in no area included: only an area id of 0 is refused (`TEST ESI, ESI` at 0x006647C1).
+                // Anything else, an effect never applied, a holder gone, or the module or the party (slot 0x18,
+                // AsCCObject, null at 0x006647AB: `World::object`): the default location (`CScriptLocation`
+                // 0x007ABD00: area none, both vectors zero).
                 let e = match m.pop()? {
                     Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
                         Some(EngineData::Effect(e)) => e.clone(),
@@ -878,8 +880,10 @@ impl Functions<'_> {
                         ..Location::default()
                     }
                     .with_vector(e.vectors.get(1).copied().unwrap_or_default()),
-                    Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location::of(o),
-                    _ => none,
+                    _ => match self.world.object(holder) {
+                        Some(o) if o.area != 0 => Location::of(o), // TEST ESI, ESI at 0x006647C1
+                        _ => none,
+                    },
                 };
                 let v = self.keep_location(l);
                 m.push(v);
@@ -6623,6 +6627,176 @@ mod get_m2da_rows_tests {
             plot_summary_of("Ära 😀 <summary>Zwölf 😀 Ölfässer</summary> é"),
             "Zwölf 😀 Ölfässer"
         );
+    }
+
+    /// A visual effect (type 4) held by `objects` with `vectors`, as its handle.
+    fn visual_effect(w: &mut World, kind: i32, objects: Vec<u32>, vectors: Vec<Vec3>) -> Value {
+        let id = w.keep(crate::world::EngineData::Effect(crate::effects::EffectData {
+            kind,
+            objects,
+            vectors,
+            ..crate::effects::EffectData::default()
+        }));
+        Value::Engine(crate::vm::value::Engine {
+            kind: crate::effects::EFFECT,
+            id,
+        })
+    }
+
+    /// GetVisualEffectLocation(`arg`) run over `7` as a script calls it: whether the run succeeded, and the stack it leaves.
+    fn get_visual_effect_location_run(w: &mut World, arg: Value) -> (bool, Vec<Value>) {
+        let ops = vec![
+            Op::Const(Value::Int(7)),
+            Op::Const(arg),
+            Op::Action {
+                command: crate::script_commands::GET_VISUAL_EFFECT_LOCATION,
+                args: 1,
+            },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut f = Functions::new(w);
+        let ok = machine.run(&script, &mut f).is_ok();
+        (ok, machine.stack().to_vec())
+    }
+
+    /// The location GetVisualEffectLocation answers for `effect`.
+    fn visual_effect_location(w: &mut World, effect: Value) -> crate::commands::Location {
+        let (ok, stack) = get_visual_effect_location_run(w, effect);
+        assert!(ok);
+        match &stack[..] {
+            [Value::Int(7), Value::Engine(crate::vm::value::Engine { id, .. })] => match w.engine(*id) {
+                Some(crate::world::EngineData::Location(l)) => *l,
+                d => panic!("{d:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 0x006647AD to 0x006647CC: an object's +0x120, +0x130 as it is (a tilt kept) and its area +0x254.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_an_objects_place_area_and_raw_orientation() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
+        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let l = visual_effect_location(&mut w, e);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, Vec3::new(1.0, 2.0, 3.0), Some(Vec3::new(0.0, 0.6, 0.8)))
+        );
+    }
+
+    /// 0x00664766 to 0x00664786: an area holder gives the area, vector 0 as the position and vector 1 as the orientation.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_an_area_gives_the_effects_vectors() {
+        let (mut w, area) = world();
+        let e = visual_effect(
+            &mut w,
+            crate::effects::TYPE_VISUAL_EFFECT,
+            vec![area],
+            vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
+        );
+        let l = visual_effect_location(&mut w, e);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (area, Vec3::new(3.0, 4.0, 5.0), Some(Vec3::new(0.0, 0.6, 0.8)))
+        );
+    }
+
+    /// 0x00664749: an effect of any type but 4 gives the default location (0x007ABD00).
+    #[test]
+    fn get_visual_effect_location_0x006646b0_another_effect_type_is_the_default() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        for kind in [0, 1, 3, 5, 1013] {
+            let e = visual_effect(&mut w, kind, vec![c], vec![]);
+            assert_eq!(
+                visual_effect_location(&mut w, e),
+                crate::commands::Location::empty(),
+                "{kind}"
+            );
+        }
+    }
+
+    /// 0x0066479E: a holder no longer there gives the default location.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_a_holder_gone_is_the_default() {
+        let (mut w, _) = world();
+        let e = visual_effect(
+            &mut w,
+            crate::effects::TYPE_VISUAL_EFFECT,
+            vec![987_654],
+            vec![Vec3::new(1.0, 1.0, 1.0)],
+        );
+        assert_eq!(visual_effect_location(&mut w, e), crate::commands::Location::empty());
+    }
+
+    /// 0x006647AB: AsCCObject (slot 0x18) is null for the module and the party: the default location.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_the_module_and_the_party_are_the_default() {
+        let (mut w, _) = world();
+        for o in [w.module(), w.party()] {
+            let e = visual_effect(
+                &mut w,
+                crate::effects::TYPE_VISUAL_EFFECT,
+                vec![o],
+                vec![Vec3::new(1.0, 1.0, 1.0); 2],
+            );
+            assert_eq!(
+                visual_effect_location(&mut w, e),
+                crate::commands::Location::empty(),
+                "{o}"
+            );
+        }
+    }
+
+    /// 0x006647C1 `TEST ESI, ESI`: only an area id of 0 is refused, so an object in no area (+0x254 = -1, 0x00697079)
+    /// still gives its position and orientation, the area OBJECT_INVALID.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_an_object_in_no_area_keeps_its_place() {
+        let (mut w, _) = world();
+        let o = w.add(
+            ObjectType::Placeable,
+            "p",
+            "p",
+            OBJECT_INVALID,
+            Vec3::new(4.0, 5.0, 6.0),
+        );
+        w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
+        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
+        let l = visual_effect_location(&mut w, e);
+        assert_eq!(
+            (l.area, l.position, l.orientation),
+            (OBJECT_INVALID, Vec3::new(4.0, 5.0, 6.0), Some(Vec3::new(0.0, 1.0, 0.0)))
+        );
+    }
+
+    /// 0x00664751 then 0x0066479E: an effect with no object 0 finds no holder: the default location.
+    #[test]
+    fn get_visual_effect_location_0x006646b0_an_effect_never_applied_is_the_default() {
+        let (mut w, _) = world();
+        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![], vec![]);
+        assert_eq!(visual_effect_location(&mut w, e), crate::commands::Location::empty());
+    }
+
+    /// 0x00664717 and 0x006647D8: the effect is popped and one location pushed, the stack below kept; anything else on top
+    /// fails the pop and the call (0x0066471E).
+    #[test]
+    fn get_visual_effect_location_0x006646b0_pops_an_effect_and_pushes_one_location() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let (ok, stack) = get_visual_effect_location_run(&mut w, e);
+        assert!(ok);
+        assert!(matches!(
+            &stack[..],
+            [Value::Int(7), Value::Engine(crate::vm::value::Engine { kind, .. })] if *kind == crate::commands::LOCATION
+        ));
+        let (ok, _) = get_visual_effect_location_run(&mut w, Value::Int(1));
+        assert!(!ok);
     }
 
     /// 0x00663E9D then 0x00663EBC: the object is popped first, then the integer; either pop failing is the error
