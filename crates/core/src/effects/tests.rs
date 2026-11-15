@@ -1,6 +1,8 @@
 //! Tests of effects: their script functions, applying and removing them, their animations, death and projectiles.
 
-use super::animation::{TYPE_PARALYZE, animation_priority, effect_start_row, update_execute_effect};
+use super::animation::{
+    PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE, animation_priority, effect_start_row, update_execute_effect,
+};
 use super::apply::{ALL_ATTRIBUTES, EVENT_APPLY, EVENT_REMOVE};
 use super::death::{SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH, death_shown, play_death};
 use super::functions::null_effect;
@@ -6448,6 +6450,80 @@ fn a_paralysis_above_level_2_has_its_engine_int_2_cleared_only_when_instant() {
     };
     assert_eq!(listed(DURATION_INSTANT), (0, vec![]));
     assert_eq!(listed(DURATION_TEMPORARY), (START_ROW, vec![START_ROW]));
+}
+
+/// A paralysis held as `hold_effect` (`EffectsManager::AddEffect` 0x007A1920) lists it, after the handler's apply.
+fn held_paralysis(e: EffectData) -> (World, u32) {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    Functions::new(&mut world).hold_effect(c, e);
+    (world, c)
+}
+
+/// `ApplyParalyze` (0x007A05B0) writes the effect's flags (+0x3C) as 0xFF (0x007A05C9) over whatever it carried.
+#[test]
+fn apply_paralyze_0x007a05b0_sets_the_flags_to_0xff() {
+    for flags in [0, 1, 0x100] {
+        let mut e = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID);
+        e.flags = flags;
+        e.duration = 5.0;
+        let (world, c) = held_paralysis(e);
+        assert_eq!(world.get(c).unwrap().effects[0].flags, PARALYZE_FLAGS, "flags {flags}");
+    }
+}
+
+/// `ApplyParalyze` (0x007A05B0) writes the effect's priority (+0x38) as 998 (0x007A05D0) over whatever it carried, so it is the
+/// creature's top effect over one of lower priority.
+#[test]
+fn apply_paralyze_0x007a05b0_sets_the_priority_to_998() {
+    for priority in [0, 5, 999] {
+        let mut e = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID);
+        e.priority = priority;
+        e.duration = 5.0;
+        let (world, c) = held_paralysis(e);
+        let listed = &world.get(c).unwrap().effects[0];
+        assert_eq!(listed.priority, PARALYZE_PRIORITY, "priority {priority}");
+        assert_eq!(animation_priority(listed), PARALYZE_PRIORITY);
+    }
+}
+
+/// `ApplyParalyze` (0x007A05B0) ends in the holder's slot 0x1C (CALL EDX at 0x007A05E4), after the priority is written: a
+/// paralysis that came with priority 0 queues its ExecuteEffect all the same.
+#[test]
+fn apply_paralyze_0x007a05b0_queues_its_execute_effect_with_the_priority_it_wrote() {
+    let mut e = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, 0, FIRST_ID);
+    e.duration = 5.0;
+    let (world, c) = held_paralysis(e);
+    assert!(execute_effect_queued(&world, c));
+    assert_eq!(execute_effects(&world, c), 1);
+}
+
+/// The handler's answer ends the apply (JMP 0x007A12C0 after the table call at 0x007A0F18): an INSTANT paralysis with an
+/// animation is not made TEMPORARY by the apply's clip step (0x007A11DC..0x007A1225), which a type without a handler takes.
+#[test]
+fn apply_paralyze_0x007a05b0_skips_the_applys_clip_step() {
+    let mut e = held(TYPE_PARALYZE, DURATION_INSTANT, 0, 0, FIRST_ID);
+    e.animation = 148;
+    let (world, c) = held_paralysis(e);
+    let listed = &world.get(c).unwrap().effects[0];
+    assert_eq!(listed.duration_type, DURATION_INSTANT);
+    assert_eq!(listed.duration, 0.0);
+}
+
+/// `ApplyParalyze` (0x007A05B0) answers 0 (0x007A05E7), so `AddEffect` (0x007A1920) lists it valid, its end time set from its
+/// duration; the handler raises no APPLY_EFFECT (a native type's handler stands for the event).
+#[test]
+fn apply_paralyze_0x007a05b0_answers_0_and_the_paralysis_stands() {
+    let mut world = World::default();
+    world.now = 2.0;
+    let c = creature(&mut world, "keeper");
+    let mut e = held(TYPE_PARALYZE, DURATION_TEMPORARY, 0, c, FIRST_ID);
+    e.duration = 5.0;
+    let log = hold_logged(&mut world, c, e, None);
+    assert!(!log.contains(&EVENT_APPLY.to_string()), "{log:?}");
+    let listed = &world.get(c).unwrap().effects[0];
+    assert!(!listed.invalid);
+    assert_eq!(listed.ends, Some(7.0));
 }
 
 /// A scripted effect left invalid by its APPLY_EFFECT still reaches `StartEffectVisual` (0x007A0078 follows the event whatever
