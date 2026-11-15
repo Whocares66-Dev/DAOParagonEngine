@@ -506,6 +506,156 @@ fn removed_by_its_number_the_current_cleared_unless_static() {
     assert!(completions(&mut w).is_empty());
 }
 
+/// The sequence numbers of the commands left in the creature's queue, front first.
+fn queue_ids(w: &World, c: u32) -> Vec<u64> {
+    w.get(c).unwrap().commands.iter().map(|q| q.id).collect()
+}
+
+/// `CCObject::ForScript_RemoveCommand` (0x0073C9E0): a match with the command under way (0x0073CA00) clears it
+/// (`ClearCurrentCommand(-2, 0, 1, 0)` at 0x0073CA0D) and returns, the queue not looked at: a copy with the same number
+/// waiting there stays.
+#[test]
+fn removecommand_0x0066eb20_the_current_matched_is_cleared_and_the_queue_left() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let id = command(&w, &wait).id;
+    add(&mut w, c, &wait);
+    add(&mut w, c, &wait);
+    w.start_next(c);
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.id), Some(id));
+    completions(&mut w);
+    call(&mut w, c, REMOVE_COMMAND, &[O(c), wait]);
+    assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+    assert_eq!(queue_ids(&w, c), [id]);
+}
+
+/// ForScript_RemoveCommand (0x0073C9E0): a static command under way with the number is not ended by the clear
+/// (0x0073C759), and the handler returns after it all the same: the copy waiting with that number stays queued.
+#[test]
+fn removecommand_0x0066eb20_a_static_current_stays_and_the_queue_is_left() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let id = command(&w, &wait).id;
+    for _ in 0..2 {
+        call(&mut w, c, ADD_COMMAND, &[O(c), wait.clone(), I(0), I(1), I(0)]);
+    }
+    w.start_next(c);
+    completions(&mut w);
+    let stack = call(&mut w, c, REMOVE_COMMAND, &[O(c), wait]);
+    assert!(stack.is_empty(), "{stack:?}");
+    assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.id), Some(id));
+    assert_eq!(queue_ids(&w, c), [id]);
+    assert!(completions(&mut w).is_empty());
+}
+
+/// ForScript_RemoveCommand (0x0073C9E0): with no match under way, the queue (+0x2CC) is walked from its front
+/// (0x0073CA36) and the first entry with the number alone is taken out (0x0073CA65), silently, the others in order.
+#[test]
+fn removecommand_0x0066eb20_the_first_queued_match_is_taken_out_silently() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let a = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let b = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    let d = call(&mut w, c, COMMAND_WAIT, &[F(3.0)]).remove(0);
+    let (ia, ib, id) = (command(&w, &a).id, command(&w, &b).id, command(&w, &d).id);
+    for v in [&a, &b, &a, &d] {
+        add(&mut w, c, v);
+    }
+    completions(&mut w);
+    let before = w.get(c).unwrap().previous.clone();
+    call(&mut w, c, REMOVE_COMMAND, &[O(c), a]);
+    assert_eq!(queue_ids(&w, c), [ib, ia, id]);
+    call(&mut w, c, REMOVE_COMMAND, &[O(c), d]);
+    assert_eq!(queue_ids(&w, c), [ib, ia]);
+    assert!(completions(&mut w).is_empty());
+    assert!(w.get(c).unwrap().current.is_none());
+    assert_eq!(w.get(c).unwrap().previous, before);
+}
+
+/// ForScript_RemoveCommand (0x0073C9E0): a number neither under way nor queued changes nothing.
+#[test]
+fn removecommand_0x0066eb20_a_number_matching_nothing_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let second = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    add(&mut w, c, &first);
+    add(&mut w, c, &second);
+    w.start_next(c);
+    let other = call(&mut w, c, COMMAND_WAIT, &[F(3.0)]).remove(0);
+    completions(&mut w);
+    call(&mut w, c, REMOVE_COMMAND, &[O(c), other]);
+    assert_eq!(
+        w.get(c).unwrap().current.as_ref().map(|q| q.id),
+        Some(command(&w, &first).id)
+    );
+    assert_eq!(queue_ids(&w, c), [command(&w, &second).id]);
+    assert!(completions(&mut w).is_empty());
+}
+
+/// REMOVECOMMAND (0x0066EB20): the object is `GetObjectById`'s (0x005D5BE0 at 0x0066EB67). An id it does not answer (an
+/// area's, the module's, the party's, OBJECT_INVALID, one not there) is changed in nothing (`JZ` at 0x0066EB6E), even with
+/// the command under way or queued on that game object's record.
+#[test]
+fn removecommand_0x0066eb20_an_id_getobjectbyid_does_not_find_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let area = w.get(c).unwrap().area;
+    let module = w.module();
+    let party = w.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let queued = command(&w, &wait);
+    for o in [area, module, party] {
+        let r = w.get_mut(o).unwrap();
+        r.commands.push_back(queued.clone());
+        r.current = Some(queued.clone());
+    }
+    completions(&mut w);
+    for o in [area, module, party, OBJECT_INVALID, 0x7FFF_0000] {
+        let stack = call(&mut w, c, REMOVE_COMMAND, &[O(o), wait.clone()]);
+        assert!(stack.is_empty(), "object {o:#x}: {stack:?}");
+    }
+    for o in [area, module, party] {
+        let r = w.get(o).unwrap();
+        assert_eq!(r.commands.len(), 1, "object {o:#x}");
+        assert_eq!(r.current.as_ref().map(|q| q.id), Some(queued.id), "object {o:#x}");
+    }
+    assert!(completions(&mut w).is_empty());
+}
+
+/// REMOVECOMMAND (0x0066EB20): the object is popped first (0x0066EB31), then the command (0x0066EB53), and nothing is
+/// pushed (0x0066EB8B returns 0): the stack is left empty.
+#[test]
+fn removecommand_0x0066eb20_pops_the_object_then_the_command_and_pushes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let first = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    let second = call(&mut w, c, COMMAND_WAIT, &[F(2.0)]).remove(0);
+    add(&mut w, c, &first);
+    add(&mut w, c, &second);
+    let stack = call(&mut w, c, REMOVE_COMMAND, &[O(c), second]);
+    assert!(stack.is_empty(), "{stack:?}");
+    assert_eq!(queue_ids(&w, c), [command(&w, &first).id]);
+}
+
+/// REMOVECOMMAND (0x0066EB20): a null command with an id `GetObjectById` does not find never reaches the read of its
+/// number (`JZ` at 0x0066EB6E), and the release (0x0066E3A0) skips a null pointer (0x0066E3A7): nothing changes.
+#[test]
+fn removecommand_0x0066eb20_a_null_command_for_an_id_not_found_changes_nothing() {
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    add(&mut w, c, &wait);
+    let null = Value::Engine(Engine { kind: COMMAND, id: 0 });
+    for o in [OBJECT_INVALID, 0x7FFF_0000] {
+        let stack = call(&mut w, c, REMOVE_COMMAND, &[O(o), null.clone()]);
+        assert!(stack.is_empty(), "object {o:#x}: {stack:?}");
+    }
+    assert_eq!(queue_ids(&w, c), [command(&w, &wait).id]);
+}
+
 #[test]
 fn queue_indices_are_their_low_16_bits() {
     let mut w = World::default();

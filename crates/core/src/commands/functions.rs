@@ -283,10 +283,14 @@ impl Functions<'_> {
                 // command under way with it is cleared (COMMAND_COMPLETE with -2) unless static;
                 // else the first queued with it is taken out silently. The exe faults on a null
                 // command with a valid object (it reads its number through a null pointer); here
-                // nothing is done.
+                // nothing is done. Both pops come first (0x0066EB31, 0x0066EB53), then the object,
+                // `GetObjectById`'s (0x005D5BE0 at 0x0066EB67, `World::object`): an id not found, or the
+                // module's, an area's or the party's, is changed in nothing (`JZ` at 0x0066EB6E). The
+                // command is released either way (`CommandPool::ReleaseCommand` 0x0066E3A0 at 0x0066EB86,
+                // the drop here) and nothing is pushed (0x0066EB8B returns 0).
                 let object = m.pop_object()?;
                 let c = self.pop_command(m)?;
-                if c.id == 0 {
+                if c.id == 0 || self.world.object(object).is_none() {
                     return Ok(());
                 }
                 self.world.for_script_remove_command(object, c.id); // CALL 0x0073C9E0 at 0x0066EB7A
