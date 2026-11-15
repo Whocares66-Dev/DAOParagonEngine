@@ -493,7 +493,8 @@ fn fit(
                 let mut cast = false;
                 for (sphere, nodes) in &marked {
                     let sphere = *sphere;
-                    // The light's camera reports only what it meets (the stand-in for Umbra's query).
+                    // Only an object the light camera's query reports is marked (`MarkObjectInPartition` 0x00454BD0 is the
+                    // query's callback): here, one whose sphere the camera meets.
                     if sphere.is_some_and(|(centre, radius)| !camera.meets_sphere(centre.core(), radius)) {
                         continue;
                     }
