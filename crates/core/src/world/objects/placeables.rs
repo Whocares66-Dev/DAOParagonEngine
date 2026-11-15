@@ -1333,9 +1333,11 @@ mod rules {
             covers_at(&w, row, FAR_END + Vec2::new(0.4, 0.0)),
             "inside the half-cell margin"
         );
+        // `PointInPolygon2D` (0x004EB100) sums unsigned angles, so a point close outside is still taken for inside; a metre
+        // past the grown end the 1 m end subtends well under a quarter turn, and the sum is under a half turn.
         assert!(
-            !covers_at(&w, row, FAR_END + Vec2::new(0.6, 0.0)),
-            "past the half-cell margin"
+            !covers_at(&w, row, FAR_END + Vec2::new(1.5, 0.0)),
+            "a metre past the half-cell margin"
         );
         assert!(!covers_at(&w, row, Vec2::new(5.25, 8.25)));
         assert!(!covers_at(&w, row, Vec2::new(-4.0, 0.25)), "back past the base");

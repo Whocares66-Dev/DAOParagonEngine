@@ -533,6 +533,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00632640,CCParty::GetFollowerWouldBeLocation,changed,False,,b4-1114-124831-26884,0.67,1.7
 0x006326C0,CCParty::CatchUpMembers,changed,False,,b8-1114-130401-29620,0.64,1.7
 0x00632BB0,CCParty::GetFollowerFormationPositionForControlled,changed,False,,b4-1114-124831-26884,0.46,1.3
+0x00633E10,CCParty::UpdateHostileIndicators,changed,False,,b9-1114-210631-44076,0.51,1.5
 0x006343A0,CCParty::WriteToSave,changed,True,,b3-1114-144947-32464,5.09,8.4
 0x006355A0,CCParty::AppendToSelection,same,False,,by-hand-1114,0.0,0.0
 0x00635860,CCParty::SelectAllControllable,same,False,,by-hand-1114,0.0,0.0
@@ -640,6 +641,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0067A000,Math::Vector4f::Distance2D,changed,True,False,b4-1112-190824-48028,5.16,10.1
 0x0067A270,KDCreatureNode::LinkSorted,failed,False,True,b4-1112-151136-22880,1.84,3.7
 0x0067A2F0,KDCreatureNode::SetCreature,changed,False,,b11-1114-143050-32464,0.55,1.3
+0x0067A370,CCArea::HandleMessage_OnMinimapScaleChangedMessage,changed,True,,b9-1114-210631-44076,0.69,1.9
 0x0067A670,CCPlaceable::BlocksSight,changed,True,True,b3-1114-113533-26000,0.95,2.7
 0x0067B430,CCArea::GetRoomById,changed,True,True,b1-1112-143457-41864,1.59,3.1
 0x0067C700,Combat::LineOfSightToPoint,changed,False,True,b3-1114-113533-26000,0.82,2.4
@@ -917,6 +919,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006A9140,CCCreature::GetDeathblowAttackAnimationId,changed,False,True,b5-1114-091713-38240,0.86,3.0
 0x006A91E0,CCCreature::ForScript_SpawnBodyBag,changed,True,False,b4-1114-114510-26000,2.5,5.3
 0x006A9430,CCCreature::StopMovement,changed,False,,b2-1114-122057-26884,0.75,1.9
+0x006A9480,CCCreature::UpdateMapIconPosition,changed,True,,b9-1114-210631-44076,1.98,4.7
 0x006A95D0,MovementController::GetPathPointCount,same,False,,b3-1114-124957-26884,0.74,1.7
 0x006A9600,CCItem::GetReservationCount,changed,False,True,b2-1114-091713-38240,0.6,2.0
 0x006AA440,CCCreature::PlaceInPartyFormation,changed,True,False,b4-1114-105008-26000,5.48,11.7
@@ -1026,6 +1029,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006F1CF0,Journal::AddEntry,same,False,,by-hand-1114,0.0,0.0
 0x006F1DF0,Journal::AddPlotGroup,changed,False,,b7-1114-160827-32464,0.29,1.0
 0x006F1FE0,Journal::RebuildPlotGivers,same,False,,by-hand-1114,0.0,0.0
+0x006F20E0,Journal::RebuildPlotDestinations,changed,True,,b9-1114-210631-44076,2.18,4.5
 0x006F2580,Journal::ClearChanterBoard,changed,True,True,b3-1114-110546-26000,0.92,2.0
 0x006F25E0,Journal::AddConversationLine,changed,False,,b7-1114-160827-32464,0.42,1.2
 0x006F26B0,Journal::AddPlayerConversationLine,changed,False,,b7-1114-160827-32464,0.3,1.0
@@ -1038,6 +1042,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006F6350,Journal::Journal,changed,True,,b7-1114-162159-32464,3.55,5.7
 0x006F7290,Journal::ReadFromSave,changed,True,,b7-1114-162159-32464,4.21,5.9
 0x006FCA50,ArmyControl::FindArmyInfoById,same,False,,by-hand-1114,0.0,0.0
+0x00700E00,WorldMap::SwapMaps,changed,False,,b9-1114-210631-44076,0.62,1.3
 0x00706290,EventListener::ReadFromGff3,changed,False,True,b5-1112-163542-48472,1.9,6.5
 0x007072E0,SharedCharacterStage::SharedCharacterStage,changed,False,True,b3-1112-232147-10424,1.45,4.3
 0x00707CB0,GUI::GUIJournal::Close,changed,False,True,b2-1112-204701-10424,1.0,4.0
@@ -1248,9 +1253,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00749B10,TintFile::LoadTintOverride,changed,True,True,b6-1113-031341-28440,0.78,2.8
 0x00749BE0,CAppearance::LoadSlotTints,same,False,,by-hand-1114,0.0,0.0
 0x0074A7C0,CAppearance::GetHeadMorph,same,False,,by-hand-1114,0.0,0.0
+0x0074BB10,CCPlaceable::SetFacingAngle,changed,False,,b8-1114-210644-44076,0.3,0.7
 0x0074BBC0,Geometry::SegmentIntersection2D,changed,True,False,b1-1113-030040-28440,4.18,13.0
 0x0074BCC0,CCPlaceable::DoorBlocks,same,False,,by-hand-1114,0.0,0.0
 0x0074BD70,CCPlaceable::SetIsBodyBag,changed,False,,b11-1114-154540-32464,0.46,1.3
+0x0074BE00,CCPlaceable::OnItemAdded,changed,False,,b8-1114-210644-44076,0.46,1.5
 0x0074C2B0,CCPlaceable::PlayOpenContainerSound,changed,False,,b11-1114-154540-32464,1.01,1.9
 0x0074C760,CCPlaceable::RefreshActionLabels,changed,False,,b11-1114-154540-32464,0.48,1.5
 0x0074CB30,CCPlaceable::CacheBodyBagAppearanceType,same,False,,by-hand-1114,0.0,0.0
@@ -1258,8 +1265,11 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0074CC80,CCPlaceable::GetModelTopHeight,changed,True,False,b2-1112-231527-10424,2.35,7.4
 0x0074CE50,CCPlaceable::UpdateTurn,changed,True,,b11-1114-154540-32464,1.99,3.7
 0x0074D1B0,CCPlaceable::IsRemovedWhenDead,same,False,,by-hand-1114,0.0,0.0
+0x0074D200,CCPlaceable::OnAnimEventAnimationDone,changed,False,,b8-1114-210644-44076,0.66,1.5
 0x0074D250,CCPlaceable::HasLosMask,changed,False,,b8-1114-161014-32464,0.4,1.1
+0x0074D600,CCPlaceable::SaveToStruct,cannot,False,,b8-1114-210644-44076,0.94,1.6
 0x0074DBA0,CCPlaceable::ApplyWalkPatch,same,False,,by-hand-1114,0.0,0.0
+0x0074DC40,CCPlaceable::Covers,changed,True,,b8-1114-210644-44076,3.35,6.6
 0x0074DFB0,CCPlaceable::GetPatchUseSpot,changed,True,,b1-1114-122057-26884,3.5,6.4
 0x0074E5E0,CCPlaceable::StampTrapPatch,changed,False,,b1-1114-141648-32464,3.95,2.0
 0x0074E640,CCPlaceable::UnstampTrapPatch,changed,False,,b1-1114-122057-26884,0.86,1.6
