@@ -285,15 +285,15 @@ impl TeamMaps {
         }
     }
 
-    /// Takes the object off the team; a team left empty is dropped.
+    /// `CCArea::RemoveObjectFromTeam` (0x00687A50): team -1 is none and nothing is done (0x00687A55); else every entry of the
+    /// object on its type's team goes (`VectorRemoveValue` 0x004E9640, a `std::remove` and erase), and a team left empty is
+    /// dropped (0x00687A9D, 0x00680DE0). A team the map lacks is left as it is (0x00687A7A).
     pub fn remove(&mut self, kind: u8, team: i32, id: u32) {
         if team == -1 {
             return;
         }
         if let Some(list) = self.teams.get_mut(&(kind, team)) {
-            if let Some(i) = list.iter().position(|&o| o == id) {
-                list.remove(i);
-            }
+            list.retain(|&o| o != id);
             if list.is_empty() {
                 self.teams.remove(&(kind, team));
             }
@@ -661,6 +661,61 @@ mod tests {
         assert_eq!(t.members(5, 2), &[2]);
         t.remove(5, 2, 2);
         assert!(t.teams.is_empty());
+    }
+
+    /// `CCArea::RemoveObjectFromTeam` (0x00687A50, 0x00687A55): team -1 is none, and a removal from it changes nothing.
+    #[test]
+    fn remove_object_from_team_0x00687a55_does_nothing_for_team_none() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.remove(5, -1, 1);
+        assert_eq!(t.members(5, 2), &[1]);
+    }
+
+    /// 0x00687A5C-0x00687A63: the team map is the object's type's; the same team number of another type keeps its members.
+    #[test]
+    fn remove_object_from_team_0x00687a63_takes_only_its_types_team() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.add(6, 2, 1);
+        t.remove(5, 2, 1);
+        assert!(t.members(5, 2).is_empty());
+        assert_eq!(t.members(6, 2), &[1]);
+    }
+
+    /// `VectorRemoveValue` (0x004E9640, CALL at 0x00687A8F): a `std::remove` and erase, so every entry of the object goes, and
+    /// the others keep their order.
+    #[test]
+    fn remove_object_from_team_0x00687a8f_takes_every_entry_and_keeps_the_order() {
+        let mut t = TeamMaps::default();
+        for id in [1, 2, 1, 3, 1] {
+            t.add(5, 2, id);
+        }
+        t.remove(5, 2, 1);
+        assert_eq!(t.members(5, 2), &[2, 3]);
+    }
+
+    /// 0x00687A9D and 0x00680DE0: a team left empty is dropped from the map; one with members left stays.
+    #[test]
+    fn remove_object_from_team_0x00687a9d_drops_a_team_left_empty() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.add(5, 2, 2);
+        t.remove(5, 2, 1);
+        assert!(t.teams.contains_key(&(5, 2)));
+        t.remove(5, 2, 2);
+        assert!(!t.teams.contains_key(&(5, 2)));
+    }
+
+    /// 0x00687A7A: a team the map does not hold is left alone, and an object not on a held team changes nothing.
+    #[test]
+    fn remove_object_from_team_0x00687a7a_leaves_a_team_not_held() {
+        let mut t = TeamMaps::default();
+        t.add(5, 2, 1);
+        t.remove(5, 3, 1);
+        assert!(!t.teams.contains_key(&(5, 3)));
+        t.remove(5, 2, 9);
+        assert_eq!(t.members(5, 2), &[1]);
     }
 
     // An id is never handed out twice while the pool has a free one, and a full pool says so.
