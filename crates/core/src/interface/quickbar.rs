@@ -1305,17 +1305,17 @@ mod tests {
         let hero = r.hero;
         r.set(2, SPELL, "", "");
         assert!(!r.w.interface.quickbar_cursor.contains_key(&hero));
-        r.handle(hero, 3, SPELL + 1, "", "");
+        r.handle(hero, 3, SPELL, "", "");
         assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&1), "two slots: 0 to 1");
-        r.handle(hero, 5, SPELL + 2, "", "");
+        r.handle(hero, 5, SPELL, "", "");
         assert_eq!(
             r.w.interface.quickbar_cursor.get(&hero),
             Some(&2),
             "three slots: 1 to 2"
         );
-        r.handle(hero, 6, SPELL + 3, "", "");
+        r.handle(hero, 6, SPELL, "", "");
         assert_eq!(r.w.interface.quickbar_cursor.get(&hero), Some(&3));
-        r.handle(hero, 6, SPELL + 4, "", "");
+        r.handle(hero, 6, SPELL, "", "");
         assert_eq!(
             r.w.interface.quickbar_cursor.get(&hero),
             Some(&0),
