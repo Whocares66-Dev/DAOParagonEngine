@@ -383,6 +383,10 @@ pub struct ObjectTemplate {
 /// count: they take their arguments and do nothing, and return nothing.
 const NOTHING_YET: &[(u16, u8)] = &[];
 
+/// The engine log's Script channel, the one `LogTrace` (0x006688A0) writes every entry on (`PUSH 0x14` at 0x006689B5,
+/// handed to `EngineServices::GetLog` 0x004BFFD0), whatever channel the script names.
+pub const SCRIPT_LOG_CHANNEL: i32 = 0x14;
+
 impl crate::world::World {
     /// A creature's gore level as the scripts and a save are given it: a creature's gore (its appearance's +0x180), 0.0 when the client's gore option
     /// (`interface.show_gore`) is off, and 0.0 for anything but a creature.
@@ -520,12 +524,14 @@ impl Functions<'_> {
                 };
                 m.push(Value::String(Arc::from(s)));
             }
-            // LogTrace 0x006688A0: the channel is ignored by the exe (always the Script channel), the target never appears.
+            // LogTrace 0x006688A0: the int, the entry and the target popped in that order, any failed pop failing the command
+            // (0x00668905, 0x00668928, 0x00668953) with nothing logged. The popped int is never read: the entry goes on the
+            // Script channel ([`SCRIPT_LOG_CHANNEL`], 0x006689B5), and the target is looked up (0x0066897C) but never appears.
             LOG_TRACE => {
-                let channel = m.pop_int()?;
-                let entry = m.pop_string()?;
-                m.pop_object()?;
-                self.log.push(format!("[{channel}] {entry}"));
+                m.pop_int()?; // CALL 0x00A2F3C0 at 0x006688FA
+                let entry = m.pop_string()?; // CALL 0x00A2F4C0 at 0x00668921
+                m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066894C
+                self.log.push(format!("[{SCRIPT_LOG_CHANNEL}] {entry}")); // CALL 0x004BFA20 at 0x006689C7
             }
             // DEBUG_PrintToScreen 0x0064E290: three pops, nothing shown.
             DEBUG_PRINT_TO_SCREEN => {
@@ -1985,5 +1991,87 @@ mod tests {
         let (run, _) = set_time_before_decay(&mut world, Value::Float(1.0));
         assert!(!run);
         assert_eq!(world.decay.total_ms, 30_000.0);
+    }
+
+    /// A script that pushes 7, then `target`, `entry` and `channel` (the channel on top, the first popped), then calls
+    /// LogTrace: whether the run ended without an error, the stack it leaves and the log lines written.
+    fn log_trace(channel: Value, entry: Value, target: Value) -> (bool, Vec<Value>, Vec<String>) {
+        use crate::vm::machine::{Op, Script};
+        let mut world = crate::world::World::default();
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(7)),
+                Op::Const(target),
+                Op::Const(entry),
+                Op::Const(channel),
+                Op::Action {
+                    command: LOG_TRACE,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        let run = machine.run(&script, &mut functions).is_ok();
+        let log = functions.log.clone();
+        (run, machine.stack().to_vec(), log)
+    }
+
+    fn text(s: &str) -> Value {
+        Value::String(Arc::from(s))
+    }
+
+    /// 0x006688FA, 0x00668921, 0x0066894C: the int, the string and the object are all popped, and nothing is pushed
+    /// (0x006689F8): the cell beneath is left alone.
+    #[test]
+    fn log_trace_0x006688a0_pops_three_and_pushes_nothing() {
+        assert_eq!(arity(LOG_TRACE), Some(3));
+        let (run, stack, log) = log_trace(Value::Int(1), text("hello"), Value::Object(OBJECT_INVALID));
+        assert!(run);
+        assert_eq!(stack, [Value::Int(7)]);
+        assert_eq!(log.len(), 1);
+    }
+
+    /// 0x006689B5: the entry is logged on the Script channel ([`SCRIPT_LOG_CHANNEL`]) whatever channel the script
+    /// names; the popped int is never read, so every channel gives the same line.
+    #[test]
+    fn log_trace_0x006688a0_logs_the_entry_on_the_script_channel_whatever_the_channel() {
+        let line = format!("[{SCRIPT_LOG_CHANNEL}] hello");
+        for channel in [0, 1, 5, SCRIPT_LOG_CHANNEL, -1] {
+            let (_, _, log) = log_trace(Value::Int(channel), text("hello"), Value::Object(OBJECT_INVALID));
+            assert_eq!(log, [line.clone()], "channel {channel}");
+        }
+        // The target is looked up (0x0066897C) but never appears in the line.
+        let mut world = crate::world::World::default();
+        let hero = world.hero();
+        drop(world);
+        let (_, _, log) = log_trace(Value::Int(2), text("hello"), Value::Object(hero));
+        assert_eq!(log, [line]);
+    }
+
+    /// 0x00668905: a channel that is not an int fails the command (0x00668910), nothing logged.
+    #[test]
+    fn log_trace_0x006688a0_fails_without_an_int_and_logs_nothing() {
+        let (run, _, log) = log_trace(Value::Float(1.0), text("hello"), Value::Object(OBJECT_INVALID));
+        assert!(!run);
+        assert!(log.is_empty(), "{log:?}");
+    }
+
+    /// 0x00668928: an entry that is not a string fails the command (0x00668937), nothing logged.
+    #[test]
+    fn log_trace_0x006688a0_fails_without_a_string_and_logs_nothing() {
+        let (run, _, log) = log_trace(Value::Int(1), Value::Int(3), Value::Object(OBJECT_INVALID));
+        assert!(!run);
+        assert!(log.is_empty(), "{log:?}");
+    }
+
+    /// 0x00668953: a target that is not an object fails the command (to 0x00668937), nothing logged.
+    #[test]
+    fn log_trace_0x006688a0_fails_without_an_object_and_logs_nothing() {
+        let (run, _, log) = log_trace(Value::Int(1), text("hello"), Value::Int(4));
+        assert!(!run);
+        assert!(log.is_empty(), "{log:?}");
     }
 }
