@@ -2714,3 +2714,89 @@ mod supported_tests {
         assert!(!save(8182, 1).supported());
     }
 }
+
+#[cfg(test)]
+mod find_save_tests {
+    use super::slot_file;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A fresh, empty folder of the test's own under the temp folder.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("paragon-find-save-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn name_of(path: &std::path::Path) -> String {
+        path.file_name().unwrap().to_string_lossy().to_lowercase()
+    }
+
+    /// The pattern pushed at 0x00645EBD and passed to `FindFiles` at 0x00645EEC is `*.das`: another file in the slot's
+    /// folder, smaller by name, is never the save.
+    #[test]
+    fn find_save_0x00645e00_takes_only_das_entries() {
+        let dir = folder("only-das");
+        fs::write(dir.join("a.txt"), b"x").unwrap();
+        fs::write(dir.join("a.dds"), b"x").unwrap();
+        fs::write(dir.join("b.das"), b"x").unwrap();
+        let found = slot_file(&dir).unwrap();
+        assert_eq!(name_of(&found), "b.das");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The sort flag of 1 (0x00645ED3) has `FindFiles` sort its listing by name without regard to case, and the front
+    /// (0x00645F09) is taken: the smallest name, not the first the folder lists.
+    #[test]
+    fn find_save_0x00645e00_takes_the_front_of_the_sorted_listing() {
+        let dir = folder("sorted");
+        fs::write(dir.join("b.das"), b"x").unwrap();
+        fs::write(dir.join("A.DAS"), b"x").unwrap();
+        fs::write(dir.join("c.das"), b"x").unwrap();
+        let found = slot_file(&dir).unwrap();
+        assert_eq!(name_of(&found), "a.das");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 0x00645F10: a folder at the front gives none; the file after it is not tried.
+    #[test]
+    fn find_save_0x00645e00_gives_none_for_a_folder_at_the_front() {
+        let dir = folder("dir-front");
+        fs::create_dir_all(dir.join("a.das")).unwrap();
+        fs::write(dir.join("b.das"), b"x").unwrap();
+        assert!(slot_file(&dir).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 0x00645F18 (`JBE`): an empty file at the front gives none; the file after it is not tried.
+    #[test]
+    fn find_save_0x00645e00_gives_none_for_an_empty_front() {
+        let dir = folder("empty-front");
+        fs::write(dir.join("a.das"), b"").unwrap();
+        fs::write(dir.join("b.das"), b"x").unwrap();
+        assert!(slot_file(&dir).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The list's placeholder is built with size 0 (0x00645EAC to 0x00645EB5): with no `*.das` in the folder, or no folder,
+    /// the front fails the size test and the result is none.
+    #[test]
+    fn find_save_0x00645e00_gives_none_without_a_das() {
+        let dir = folder("no-das");
+        assert!(slot_file(&dir).is_none(), "an empty folder");
+        fs::write(dir.join("a.txt"), b"x").unwrap();
+        assert!(slot_file(&dir).is_none(), "a folder without a .das");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(slot_file(&dir).is_none(), "a folder that is not there");
+    }
+
+    /// 0x00645F1A to 0x00645F4D: the result is the folder, a separator, and the front's name.
+    #[test]
+    fn find_save_0x00645e00_gives_the_front_inside_the_folder() {
+        let dir = folder("path");
+        fs::write(dir.join("Hero.das"), b"x").unwrap();
+        assert_eq!(slot_file(&dir).unwrap(), dir.join("Hero.das"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
