@@ -2550,6 +2550,132 @@ mod tests {
         assert_eq!(call(&mut w, a, GET_CREATURE_RACIAL_TYPE, &[O(a)]), [I(4)]);
     }
 
+    /// Fixture: script.ldf's GROUP_PC, the player's group.
+    const GROUP_PC: i32 = 0;
+    /// Fixture: script.ldf's GROUP_HOSTILE.
+    const GROUP_HOSTILE: i32 = 1;
+    /// Fixture: script.ldf's GROUP_FRIENDLY.
+    const GROUP_FRIENDLY: i32 = 2;
+
+    /// GetGroupHostility as a script calls it: the groups `a` and `b`; what it left on the stack.
+    fn group_hostility(w: &mut World, a: i32, b: i32) -> Vec<Value> {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(w, c, crate::vm::commands::GET_GROUP_HOSTILITY, &[I(a), I(b)])
+    }
+
+    /// SetGroupHostility as a script calls it: groups `a` and `b` made hostile (1) or not (0).
+    fn set_group_hostility(w: &mut World, a: i32, b: i32, value: i32) {
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        call(w, c, crate::vm::commands::SET_GROUP_HOSTILITY, &[I(a), I(b), I(value)]);
+    }
+
+    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) pops two group ints (0x0065B931, 0x0065B951) and pushes exactly one int
+    /// (0x0065B982): 1 for a hostile pair, 0 for one that is not.
+    #[test]
+    fn getgrouphostility_0x0065b920_pushes_one_int_for_the_pair() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 7, 9, 1);
+        assert_eq!(group_hostility(&mut w, 7, 9), [I(1)]);
+        assert_eq!(group_hostility(&mut w, 7, 8), [I(0)]);
+    }
+
+    /// `ForScript_GetGroupHostility` (0x0064B9A0) answers false for a group with itself (`CMP`/`JZ` at 0x0064B9AA): the player's
+    /// group, a default-hostile one and one a script tried to set hostile to itself all answer 0.
+    #[test]
+    fn getgrouphostility_0x0065b920_a_group_is_never_hostile_to_itself() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 5, 5, 1);
+        for g in [GROUP_PC, GROUP_HOSTILE, GROUP_FRIENDLY, 5] {
+            assert_eq!(group_hostility(&mut w, g, g), [I(0)], "{g}");
+        }
+    }
+
+    /// `ForScript_GetGroupHostility` (0x0064B9A0) asks the higher group's row about the lower (0x0064B9AE to 0x0064B9C2), so
+    /// the order of the two arguments does not change the answer.
+    #[test]
+    fn getgrouphostility_0x0065b920_the_order_of_the_groups_does_not_matter() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 12, 4, 1);
+        assert_eq!(group_hostility(&mut w, 4, 12), [I(1)]);
+        assert_eq!(group_hostility(&mut w, 12, 4), [I(1)]);
+        assert_eq!(group_hostility(&mut w, GROUP_HOSTILE, GROUP_PC), [I(1)]);
+        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE), [I(1)]);
+    }
+
+    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) reads what SetGroupHostility last set: hostile answers 1, set back to not
+    /// hostile answers 0, a default pair turned off answers 0.
+    #[test]
+    fn getgrouphostility_0x0065b920_follows_set_group_hostility() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 3, 6, 1);
+        assert_eq!(group_hostility(&mut w, 3, 6), [I(1)]);
+        set_group_hostility(&mut w, 3, 6, 0);
+        assert_eq!(group_hostility(&mut w, 3, 6), [I(0)]);
+        set_group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE, 0);
+        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_HOSTILE), [I(0)]);
+    }
+
+    /// `ForScript_GetGroupHostility` (0x0064B9A0): a pair no script has set and no default covers answers 0 (no row, `JZ` at
+    /// 0x0064B9BC, or a row not listing the lower group): the player's group and GROUP_FRIENDLY, two groups never set, a
+    /// group whose row exists for another pair.
+    #[test]
+    fn getgrouphostility_0x0065b920_a_pair_never_set_answers_zero() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 3, 10, 1);
+        assert_eq!(group_hostility(&mut w, GROUP_PC, GROUP_FRIENDLY), [I(0)]);
+        assert_eq!(group_hostility(&mut w, 20, 21), [I(0)]);
+        assert_eq!(group_hostility(&mut w, 4, 10), [I(0)]);
+        assert_eq!(group_hostility(&mut w, -1, GROUP_PC), [I(0)]);
+    }
+
+    /// The hostilities module_core's MODULE_LOAD sets, GROUP_HOSTILE to GROUP_PC and to GROUP_FRIENDLY, answer 1 until a script
+    /// changes them.
+    #[test]
+    fn getgrouphostility_0x0065b920_the_module_load_pairs_are_hostile() {
+        let mut w = World::default();
+        assert_eq!(group_hostility(&mut w, GROUP_HOSTILE, GROUP_PC), [I(1)]);
+        assert_eq!(group_hostility(&mut w, GROUP_HOSTILE, GROUP_FRIENDLY), [I(1)]);
+    }
+
+    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) only reads: asking files no row (the save's groups are as before) and
+    /// asking again answers the same.
+    #[test]
+    fn getgrouphostility_0x0065b920_reads_without_changing() {
+        let mut w = World::default();
+        set_group_hostility(&mut w, 3, 6, 1);
+        let before = w.groups_set();
+        for _ in 0..2 {
+            assert_eq!(group_hostility(&mut w, 3, 6), [I(1)]);
+            assert_eq!(group_hostility(&mut w, 30, 40), [I(0)]);
+        }
+        assert_eq!(w.groups_set(), before);
+    }
+
+    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920): a failed pop of the first group (`JNZ` 0x0065B938 not taken) or of the
+    /// second (`JZ` 0x0065B958) fails the command (-0x27F, 0x0065B93A).
+    #[test]
+    fn getgrouphostility_0x0065b920_a_failed_pop_fails() {
+        use crate::vm::machine::{Machine, Op, Script};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        for args in [[O(c), I(1)], [I(1), Value::Float(1.0)]] {
+            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+            ops.push(Op::Action {
+                command: crate::vm::commands::GET_GROUP_HOSTILITY,
+                args: 2,
+            });
+            ops.push(Op::Retn);
+            let script = std::sync::Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = c;
+            assert!(
+                machine
+                    .run(&script, &mut crate::vm::functions::Functions::new(&mut w))
+                    .is_err()
+            );
+        }
+    }
+
     /// `ScriptCommand::SETCREATURERACIALTYPE` (0x0065A600) pops the object first (0x0065A60D) and the int second (0x0065A62C):
     /// the race goes to the creature named by the first argument, not to the caller.
     #[test]
