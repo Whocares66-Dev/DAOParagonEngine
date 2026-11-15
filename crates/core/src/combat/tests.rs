@@ -3598,7 +3598,7 @@ fn set_tactic_entry_refuses_a_base_condition_without_follower_ai() {
     assert_eq!(row(&w, c, 1).command, 2);
 }
 
-/// A negative base is not read from 139 (JL at 0x00661740): condition 41's base -1 leaves the flag 0 and is refused,
+/// A negative base jumps past table 139's lookup (JL at 0x00661740): condition 41's base -1 leaves the flag 0 and is refused,
 /// though 139 has a row -1 with FollowerAI.
 #[test]
 fn set_tactic_entry_refuses_a_negative_base_condition_unread() {
