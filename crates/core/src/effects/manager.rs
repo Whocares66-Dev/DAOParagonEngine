@@ -206,9 +206,10 @@ impl Functions<'_> {
             }
         }
         self.world.remove_native_numbers(holder, &e);
-        // The remove handlers of types 2 and 4 (`RemoveVisualEffect` 0x007A0150, the table's entries 2 and 4 at 0x007A1820): the visual made is stopped and its handle
-        // (+0x74) put back to -1, while the effect stays listed and valid.
-        if super::apply::VISUAL_HANDLER_TYPES.contains(&e.kind) {
+        // The remove handlers of types 2, 4, 5 and 8 (`RemoveVisualEffect` 0x007A0150, directly or from `RemoveAreaOfEffect` 0x007A0520
+        // and `RemoveParalyze` 0x007A05F0; the table at 0x007A1820): the visual made is stopped and its handle (+0x74) put back to
+        // -1, while the effect stays listed and valid.
+        if super::apply::VISUAL_REMOVE_HANDLER_TYPES.contains(&e.kind) {
             super::apply::remove_visual_effect(self.world, holder, id); // RemoveVisualEffect 0x007A0150 (CALL 0x007A021A)
         }
         if e.kind == super::TYPE_UPKEEP {

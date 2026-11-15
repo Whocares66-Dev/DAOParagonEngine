@@ -3581,6 +3581,133 @@ fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() 
     assert!(world.get(spider).unwrap().effects.iter().all(|e| e.invalid));
 }
 
+/// `Functions::remove_effect` (`EndEffect` 0x007A0A90) on the holder's effect `id`, the handler scripts on: what they printed.
+fn remove_logged(world: &mut World, holder: u32, id: i32) -> Vec<String> {
+    let mut scripts = table();
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(&mut scripts);
+    functions.remove_effect(holder, id);
+    functions.log
+}
+
+/// A listed effect of `kind` whose visual is made (engine int 2 above 0, the handle +0x74 not -1).
+fn listed_with_visual(kind: i32, creator: u32, id: i32) -> EffectData {
+    let mut e = held(kind, DURATION_PERMANENT, 0, creator, id);
+    e.engine.ints = vec![0, 0, 7];
+    e
+}
+
+/// `InitHandlerTables` (0x007A1820) leaves entries 0 and 3 zero (0x007A1840..0x007A1859) and has 12 entries (0x30 bytes): a
+/// type 3 or a scripted type has no handler, so its apply raises APPLY_EFFECT and its removal REMOVE_EFFECT.
+#[test]
+fn init_handler_tables_0x007a1820_types_3_and_above_11_raise_their_events() {
+    for kind in [3, 1015] {
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        let log = hold_logged(&mut world, c, held(kind, DURATION_PERMANENT, 0, c, 1), None);
+        assert_eq!(log.first(), Some(&EVENT_APPLY.to_string()), "type {kind}");
+        let log = remove_logged(&mut world, c, 1);
+        assert_eq!(log.first(), Some(&EVENT_REMOVE.to_string()), "type {kind}");
+    }
+}
+
+/// Types 1, 2 and 4..11 have both an apply and a remove handler (0x007A185D..0x007A190C): neither event is raised for them.
+/// The death (7) is left out, its own handler raising both itself (0x007A1371, 0x007A1410); the area of effect (5) makes an
+/// area, tested at its handler.
+#[test]
+fn init_handler_tables_0x007a1820_handled_types_raise_no_event() {
+    for kind in [1, 2, 4, 6, 8, 9, 10, 11] {
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        let log = hold_logged(&mut world, c, held(kind, DURATION_TEMPORARY, 0, c, 1), None);
+        assert!(log.is_empty(), "type {kind} applied: {log:?}");
+        let log = remove_logged(&mut world, c, 1);
+        assert!(log.is_empty(), "type {kind} removed: {log:?}");
+        assert!(world.get(c).unwrap().effects.is_empty(), "type {kind}");
+    }
+}
+
+/// Type 1's apply is `ReturnZero` (0x007A185D) and its remove `ReturnTrue` (0x007A1867): the effect holds, valid, with
+/// nothing done (no visual, no command), and is removed with nothing done.
+#[test]
+fn init_handler_tables_0x007a1820_type_1_is_held_and_removed_with_nothing_done() {
+    let mut world = World::default();
+    let c = creature(&mut world, "keeper");
+    world.applied_visuals.clear();
+    hold_logged(&mut world, c, held(1, DURATION_PERMANENT, 0, c, 1), None);
+    let o = world.get(c).unwrap();
+    assert!(!o.effects[0].invalid);
+    assert!(o.current.is_none() && o.commands.is_empty());
+    assert!(world.applied_visuals.is_empty());
+    remove_logged(&mut world, c, 1);
+    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(world.pictures.stops.is_empty());
+}
+
+/// The remove handlers of types 2 (0x007A0200, a jump to 0x007A0150, stored at 0x007A187A) and 4 (0x007A0150, at 0x007A188D)
+/// stop the visual: removed and kept (`RemoveAllEffects` 0x007A1710, keep byte on), the visual is stopped at once and the
+/// effect stays listed and valid.
+#[test]
+fn init_handler_tables_0x007a1820_types_2_and_4_stop_their_visual_when_kept() {
+    for kind in [2, TYPE_VISUAL_EFFECT] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
+        Functions::new(&mut world).remove_all_effects_keep(c);
+        assert_eq!(world.pictures.stops, [(c, 1, true)], "type {kind}");
+        let e = &world.get(c).unwrap().effects[0];
+        assert!(e.visual_stopped && !e.invalid, "type {kind}");
+    }
+}
+
+/// The area of effect's remover (`RemoveAreaOfEffect` 0x007A0520, stored at 0x007A18A0, CALL 0x007A0150 at 0x007A0598) and the
+/// paralysis's (`RemoveParalyze` 0x007A05F0, stored at 0x007A18D9, CALL at 0x007A05FA) stop the visual as well, kept or not.
+#[test]
+fn init_handler_tables_0x007a1820_area_of_effect_and_paralysis_stop_their_visual_when_kept() {
+    for kind in [TYPE_AOE, TYPE_PARALYZE] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
+        Functions::new(&mut world).remove_all_effects_keep(c);
+        assert_eq!(world.pictures.stops, [(c, 1, true)], "type {kind}");
+        let e = &world.get(c).unwrap().effects[0];
+        assert!(e.visual_stopped && !e.invalid, "type {kind}");
+    }
+}
+
+/// Type 6's remover is `ReturnTrue` (0x007A18B3), and 9, 10 and 11's only recompute the numbers (0x007A0690, 0x0079FA30): kept,
+/// none of them stops anything, whatever engine int 2 holds.
+#[test]
+fn init_handler_tables_0x007a1820_shake_movement_and_alpha_stop_no_visual() {
+    for kind in [6, 9, 10, 11] {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.get_mut(c).unwrap().effects.push(listed_with_visual(kind, c, 1));
+        Functions::new(&mut world).remove_all_effects_keep(c);
+        assert!(world.pictures.stops.is_empty(), "type {kind}");
+        assert!(!world.get(c).unwrap().effects[0].visual_stopped, "type {kind}");
+    }
+}
+
+/// Types 9 and 11 share `ApplyMovementRate` (0x007A0610, stored at 0x007A18E7 and 0x007A18F7) and `RemoveMovementRate`
+/// (0x007A0690, at 0x007A18F2 and 0x007A18FD): the rate is the product of the engine floats 1 over both types, and the removal
+/// of either recomputes it without that one.
+#[test]
+fn init_handler_tables_0x007a1820_movement_rate_types_share_one_product() {
+    let mut world = World::default();
+    let c = creature(&mut world, "");
+    let rate = |id: i32, kind: i32, f: f32| {
+        let mut e = held(kind, DURATION_PERMANENT, 0, c, id);
+        e.engine.floats = vec![0.0, f];
+        e
+    };
+    Functions::new(&mut world).hold_effect(c, rate(1, 9, 0.5));
+    Functions::new(&mut world).hold_effect(c, rate(2, 11, 0.25));
+    assert_eq!(world.get(c).unwrap().creature.animation_speed, Some(0.125));
+    Functions::new(&mut world).remove_effect(c, 1);
+    assert_eq!(world.get(c).unwrap().creature.animation_speed, Some(0.25));
+}
+
 /// `EffectsManager::AddEffect`'s apply of one effect, the handler scripts on and `data` given: what the scripts printed.
 fn hold_logged(
     world: &mut World,

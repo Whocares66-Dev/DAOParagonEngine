@@ -109,6 +109,13 @@ pub(crate) fn had_picture(e: &EffectData) -> bool {
 /// and the visual effect, 4.
 pub(super) const VISUAL_HANDLER_TYPES: [i32; 2] = [TYPE_2, TYPE_VISUAL_EFFECT];
 
+/// The types whose remove handler in the manager's table (`InitHandlerTables` 0x007A1820) stops the effect's visual
+/// (`RemoveVisualEffect` 0x007A0150): 2 (0x007A0200, a jump to it, stored at 0x007A187A), 4 (0x007A188D), the area of effect, 5
+/// (`RemoveAreaOfEffect` 0x007A0520, CALL at 0x007A0598, stored at 0x007A18A0) and the paralysis, 8 (`RemoveParalyze` 0x007A05F0,
+/// CALL at 0x007A05FA, stored at 0x007A18D9). Types 1 and 6 have `ReturnTrue` (0x007A1867, 0x007A18B3), 7 the death's
+/// 0x007A1410, 9 and 11 `RemoveMovementRate` and 10 `RemoveAlpha`, none of which stops a visual.
+pub(super) const VISUAL_REMOVE_HANDLER_TYPES: [i32; 4] = [TYPE_2, TYPE_VISUAL_EFFECT, TYPE_AOE, TYPE_PARALYZE];
+
 /// The engine int that holds the row of an effect's visual (`CDataArrays::SetInteger(2, row)`, `ApplyVisualEffect` 0x007A00A0;
 /// `EffectData::visual_row`).
 const ENGINE_INT_VFX: usize = 2;
