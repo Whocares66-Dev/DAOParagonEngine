@@ -2358,14 +2358,15 @@ mod tests {
 
     /// A ring with every place marked: near-only, claimed by 2, margin of 3, guarded by 4, body 5 at 1.5.
     fn marked_ring() -> Ring {
-        let mut ring = Ring::default();
-        ring.near = [true; PLACES];
-        ring.claim = [2; PLACES];
-        ring.margin = [3; PLACES];
-        ring.guard = [4; PLACES];
-        ring.body = [5; PLACES];
-        ring.body_distance = [1.5; PLACES];
-        ring
+        Ring {
+            near: [true; PLACES],
+            claim: [2; PLACES],
+            margin: [3; PLACES],
+            guard: [4; PLACES],
+            body: [5; PLACES],
+            body_distance: [1.5; PLACES],
+            ..Ring::default()
+        }
     }
 
     /// `ring` as target ring 0 after its owner's `RefreshMeleeRing` (0x006AC510), with no wall and nobody perceived, the owner
