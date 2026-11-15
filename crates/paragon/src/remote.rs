@@ -1110,10 +1110,7 @@ fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             if script.0.get(item).is_none() {
                 return Err(bad("no such item"));
             }
-            let before = script
-                .0
-                .get(follower)
-                .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
+            let before = paragon_core::for_script_get_follower_approval(&script.0, follower); // 0x006341C0
             // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
             crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
                 paragon_core::gift_item(f, follower, item) // the handler's work, 0x007182A6
