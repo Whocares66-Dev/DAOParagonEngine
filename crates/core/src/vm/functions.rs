@@ -410,8 +410,19 @@ const PLOT_ACTION_COOLDOWN_SCRIPT_ARGS: u8 = 5;
 /// 0066a5dc JLE`: more than 0, so 1).
 const SHOW_START_MENU_CREDITS_ARGS: u8 = 1;
 
+/// The size of the exe's handler table: `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60) runs a command below it
+/// alone (`CMP EDX,0x35F / JGE` at 0x0064DD64).
+const COMMAND_COUNT: u16 = 0x35F;
+
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        // `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60): a number past the table answers -642 (0x0064DD87) before
+        // anything is popped, and the script aborts.
+        if command >= COMMAND_COUNT {
+            return Err(format!(
+                "script function {command} has no implementation in the game (-642): the script aborts"
+            ));
+        }
         // The commands whose handlers pop their last argument only where the instruction carries it, else take it as the
         // default: GetPartyPlotFlag's nCallScript with more than 3 (0x00660200), SetPartyPlotFlag's with more than 4
         // (0x0065FB90), SetCanLevelUp's unused int with more than 1 (0x00662EA0), the 2DA file name of GetM2DAString
@@ -4605,6 +4616,88 @@ mod tests {
             text_value("den01al")
         );
         assert!(crate::has_los_mask(w.get(door).unwrap()));
+    }
+
+    /// `CVirtualMachineCommands::ExecuteCommand` (0x0064DD60, CALL EDX at 0x0064DD81): a command with a handler runs it, and
+    /// what the handler pushed is the script's to go on with.
+    #[test]
+    fn execute_command_0x0064dd60_runs_the_handler() {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(Value::String(Arc::from("abcd")));
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::GET_STRING_LENGTH,
+            1,
+        )
+        .unwrap();
+        assert_eq!(machine.stack(), [I(4)]);
+    }
+
+    /// ExecuteCommand hands the handler the call's argument count (0x0064DD79-0x0064DD7D): PrintToLogWindow (0x0064E370)
+    /// pops its prefix only for 2 arguments or more, so with 1 the cell under the text stays.
+    #[test]
+    fn execute_command_0x0064dd60_passes_the_argument_count() {
+        let mut world = World::default();
+        let mut machine = Machine::default();
+        machine.push(Value::String(Arc::from("prefix")));
+        machine.push(Value::String(Arc::from("text")));
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::PRINT_TO_LOG_WINDOW,
+            1,
+        )
+        .unwrap();
+        assert_eq!(machine.stack(), [Value::String(Arc::from("prefix"))]);
+        machine.push(Value::String(Arc::from("text")));
+        Host::call(
+            &mut Functions::new(&mut world),
+            &mut machine,
+            crate::vm::commands::PRINT_TO_LOG_WINDOW,
+            2,
+        )
+        .unwrap();
+        assert!(machine.stack().is_empty());
+    }
+
+    /// ExecuteCommand (0x0064DD6F-0x0064DD87): a number whose handler slot is empty (649, 650, 729) answers -642 before
+    /// anything is popped.
+    #[test]
+    fn execute_command_0x0064dd60_empty_slot_answers_642_unpopped() {
+        use crate::vm::commands::{GET_MAP_PATCH_STATE, SET_DEAD, SET_MAP_PATCH_STATE};
+        let mut world = World::default();
+        for (command, args) in [(SET_MAP_PATCH_STATE, 2), (GET_MAP_PATCH_STATE, 1), (SET_DEAD, 2)] {
+            let mut machine = Machine::default();
+            machine.push(I(1));
+            machine.push(O(crate::OBJECT_INVALID));
+            let error = Host::call(&mut Functions::new(&mut world), &mut machine, command, args).unwrap_err();
+            assert!(error.contains("-642"), "{command}: {error}");
+            assert_eq!(machine.stack(), [I(1), O(crate::OBJECT_INVALID)], "{command}");
+        }
+    }
+
+    /// ExecuteCommand (`CMP EDX,0x35F / JGE` at 0x0064DD64): a number of 863 or more answers -642 before anything is popped,
+    /// and a script that calls one aborts.
+    #[test]
+    fn execute_command_0x0064dd60_past_the_table_answers_642_unpopped() {
+        let mut world = World::default();
+        for command in [863, 864, u16::MAX] {
+            let mut machine = Machine::default();
+            machine.push(I(5));
+            let error = Host::call(&mut Functions::new(&mut world), &mut machine, command, 1).unwrap_err();
+            assert!(error.contains("-642"), "{command}: {error}");
+            assert_eq!(machine.stack(), [I(5)], "{command}");
+        }
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![Op::Const(I(5)), Op::Action { command: 863, args: 1 }, Op::Retn],
+        ));
+        let error = Machine::default()
+            .run(&script, &mut Functions::new(&mut world))
+            .unwrap_err();
+        assert!(error.what.contains("-642"), "{error}");
     }
 }
 
