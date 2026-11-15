@@ -80,6 +80,24 @@ mod tests {
         assert_eq!(face_depth(0.7), 0.2);
     }
 
+    /// 0x006B1BC0 sets `mml_fGoreThreshold` to the level as given (SetFloatParameter at 0x006B1C8D, no clamp): a level past 1
+    /// or below 0 reaches the model as it is, and only the shaders cap it.
+    #[test]
+    fn set_model_gore_threshold_0x006b1bc0_hands_the_level_on_unclamped() {
+        assert_eq!(threshold(true, 2.0), 2.0);
+        assert_eq!(threshold(true, -0.5), -0.5);
+        assert_eq!(tag(threshold(true, -0.5)), 0);
+    }
+
+    /// 0x006B1BC0's unclamped level draws as the shaders' caps once past them: the body's 0.3, the face's 0.2.
+    #[test]
+    fn set_model_gore_threshold_0x006b1bc0_a_level_past_the_caps_draws_as_the_caps() {
+        assert_eq!(body_depth(1.0), body_depth(BODY_CAP));
+        assert_eq!(face_depth(1.0), FACE_CAP);
+        assert_eq!(tag(1.0), tag(BODY_CAP.max(FACE_CAP)));
+        assert_eq!(tag(5.0), tag(1.0));
+    }
+
     #[test]
     fn the_tag_holds_both_depths() {
         let (body, face) = unpack(tag(0.1));
