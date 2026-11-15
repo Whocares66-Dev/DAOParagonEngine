@@ -51,6 +51,18 @@ pub type Replay = Option<i32>;
 /// Where `MoveTree` puts a tree last (0x00A608E1): the lowest priority.
 pub const LAST: i32 = i32::MAX;
 
+/// The bit of a tree node's flags that makes its clip play once (the `.anb`'s field 4027, the byte at +8 of the node's
+/// 0x1C-byte record that `ModelAnimationTree::IsLooping` 0x00813CA0 reads at 0x00813CD2 and complements at 0x00813CDA).
+pub const NODE_PLAYS_ONCE: u32 = 1;
+
+/// `Animation::ModelAnimationTree::IsLooping` (0x00813CA0): given the flags of the node `FindNode` (slot 0x70,
+/// 0x00813720) found for a clip, or none where the tree has no such node (-1, the JZ at 0x00813CBA), whether the clip
+/// loops: its [`NODE_PLAYS_ONCE`] bit clear. `None` for no node: the exe then answers false and leaves its `looping`
+/// out-parameter as its caller set it.
+pub fn is_looping(node_flags: Option<u32>) -> Option<bool> {
+    node_flags.map(|flags| flags & NODE_PLAYS_ONCE == 0)
+}
+
 /// A name without the `.anb` that may end it.
 fn bare(name: &str) -> &str {
     match name.len().checked_sub(4) {
@@ -564,6 +576,33 @@ pub fn mode_trees(world: &crate::World, data: &dyn Data, creature: u32) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 0x00813CD2-0x00813CDE: a node whose plays-once bit is clear loops.
+    #[test]
+    fn is_looping_0x00813ca0_a_node_without_the_plays_once_bit_loops() {
+        assert_eq!(is_looping(Some(0)), Some(true));
+    }
+
+    /// 0x00813CDA: a node with the plays-once bit set plays once.
+    #[test]
+    fn is_looping_0x00813ca0_a_node_with_the_plays_once_bit_does_not_loop() {
+        assert_eq!(is_looping(Some(NODE_PLAYS_ONCE)), Some(false));
+    }
+
+    /// 0x00813CDC masks with BL = 1: only bit 0 is read, the other bits change nothing.
+    #[test]
+    fn is_looping_0x00813ca0_reads_bit_0_alone() {
+        assert_eq!(is_looping(Some(0xFE)), Some(true));
+        assert_eq!(is_looping(Some(0x2)), Some(true));
+        assert_eq!(is_looping(Some(0xFF)), Some(false));
+        assert_eq!(is_looping(Some(0x100 | NODE_PLAYS_ONCE)), Some(false));
+    }
+
+    /// 0x00813CBA: FindNode's -1 (no node) returns false with `looping` unwritten: no answer.
+    #[test]
+    fn is_looping_0x00813ca0_answers_nothing_for_no_node() {
+        assert_eq!(is_looping(None), None);
+    }
 
     fn set(names: &[&str]) -> TreeSet {
         let mut set = TreeSet::default();

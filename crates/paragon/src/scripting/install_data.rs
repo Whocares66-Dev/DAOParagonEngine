@@ -253,7 +253,7 @@ impl paragon_core::Data for InstallData<'_> {
     /// takes the Animations table's `Type` bit 0 (`GdaTables::AnimTypeHasFlag` 0x005CA610).
     fn clip_loops(&self, appearance: i32, gender: i32, row: i32) -> Option<bool> {
         let node = self.install.anim_clip_flags(appearance, gender, row)?;
-        Some(node.is_some_and(|flags| flags & 1 == 0))
+        Some(paragon_core::animation::trees::is_looping(node) == Some(true))
     }
 
     /// Whether a creature first made as this apr_base row can take the other's appearance (`SETAPPEARANCETYPE` 0x00674C80:
@@ -338,7 +338,7 @@ impl paragon_core::Data for InstallData<'_> {
             tree_loops: self
                 .install
                 .anim_clip_flags_in_tree(&tree, animation)
-                .map(|node| node.is_some_and(|flags| flags & 1 == 0)),
+                .map(|node| paragon_core::animation::trees::is_looping(node) == Some(true)),
         })
     }
 
