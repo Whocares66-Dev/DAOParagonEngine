@@ -1671,8 +1671,10 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
 }
 
 /// Moves and jumps: to a location's place, or to an object's. A group move's member sets off after its delay (#34,
-/// [`super::move_start_at`]); else the first call of the move's search, in the start's own update (sub-action 14's first run
-/// goes on to the move update, 0x007A9BB9): an answer due on a later call is answer 4 now, asked again on the next update.
+/// [`super::move_start_at`]); else sub-action 14's first run (`CSSubActionHandler::MoveToLocation` 0x007A99B0): a creature
+/// already in the band of floats 0 and 1 about the place has arrived, else the first call of the move's search, in the
+/// start's own update (the first run goes on to the move update, 0x007A9BB9): an answer due on a later call is answer 4 now,
+/// asked again on the next update.
 fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
     let target = match command.kind {
@@ -1701,10 +1703,28 @@ fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
         host.parts().0.start_at = Some(due);
         return;
     }
+    // Sub-action 14's first run (`CSSubActionHandler::MoveToLocation` 0x007A99B0, on a copy of the command's data): vector 0
+    // put on the ground (`CCArea::GroundHeight` 0x00685430 at 0x007A9A6C, asked at its own z) and written to vectors 0 and 1,
+    // floats 0 and 1 clamped (`ClampRangeFloats` 0x007A2270 at 0x007A9A94), float 2 their difference ([`Band::ranged`]).
+    let target = target
+        .xy()
+        .extend(cx.ctx.data.and_then(|d| d.ground_height(target)).unwrap_or(target.z));
+    let range = approach::clamp_range(
+        command.floats.first().copied().unwrap_or(0.0),
+        command.floats.get(1).copied().unwrap_or(0.0),
+    );
+    // Already within floats 0 and 1 of vector 0 (`WithinBand` 0x007A3090 at 0x007A9B53), the sight not asked (no move to a
+    // location sets flag 7): the sub-action answers 1 (0x007A9B66) before its `SetWeaponState`, its modes' cancel and its goal,
+    // with no search; the move's turn (sub-action 42) follows as after a walk.
+    if crate::within_band(host.here().xy(), target.xy(), range.0, range.1) {
+        let update_ms = cx.update_ms;
+        arrive(cx, host, update_ms);
+        return;
+    }
     host.parts().0.searching = Some(Searching {
         command: command.id,
         goal: target,
-        range: (0.0, 0.0),
+        range,
         calls: 0,
         then: Then::Move {
             location: command.kind == MOVE_TO_LOCATION,

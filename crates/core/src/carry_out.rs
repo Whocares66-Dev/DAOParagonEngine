@@ -4130,11 +4130,232 @@ mod tests {
         assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
         assert!(ends(&mut w, c).is_empty());
 
-        let (mut w, c) = mover(move_here(Vec3::X, 0, &[]));
+        // A place off the creature's own, which sub-action 14's first run would find arrived (0x007A9B53).
+        let (mut w, c) = mover(move_to(Vec3::new(3.0, 0.0, 0.0), &[]));
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 10.0);
         assert!(host.carrying.start_at.is_none());
         assert!(w.under_way(c).is_none(), "the walk ran in the start's step");
+    }
+
+    // `CSSubActionHandler::MoveToLocation` (0x007A99B0), sub-action 14 of a move to a location, its first run in the start's
+    // own step.
+
+    /// A move to `at` with no orientation, no delay and the floats given (float 0 the most, float 1 the least).
+    fn move_to(at: Vec3, floats: &[f32]) -> CommandData {
+        let mut command = move_here(Vec3::ZERO, 0, &[]);
+        command.location = Some(crate::Location {
+            position: at,
+            ..crate::Location::default()
+        });
+        command.floats = floats.to_vec();
+        command
+    }
+
+    /// The abilities table with every mode's `AutoCancel` bit 0 set and its `BlendTree` `t<mode>`, and the ground's height
+    /// as given.
+    struct Modes {
+        ground: Option<f32>,
+    }
+
+    impl crate::world::game::Data for Modes {
+        fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
+            (table == crate::tables::TABLE_ABILITIES && column == "AutoCancel").then_some(1)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_ABILITIES && column == "BlendTree").then(|| format!("t{row}"))
+        }
+        fn ground_height(&self, _: Vec3) -> Option<f32> {
+            self.ground
+        }
+    }
+
+    /// The object's command step at `now` with the install's data `data`, over `grid` where there is one.
+    fn step_with<'a>(
+        w: &'a mut World,
+        host: &mut Bare,
+        c: u32,
+        now: f32,
+        grid: Option<&'a mut WalkGrid>,
+        data: &'a dyn crate::world::game::Data,
+    ) -> Outcome {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        let mut cx = StepCx {
+            f: &mut f,
+            ctx: crate::move_update::PathContext {
+                data: Some(data),
+                scene: None,
+                focus: None,
+                safe_spot: &nowhere,
+            },
+            grid,
+            object: c,
+            now,
+            frame_ms: 50.0,
+            update_ms: 50.0,
+        };
+        step_commands(&mut cx, host)
+    }
+
+    /// The COMMAND_COMPLETEs of this step and the next: a failure ends the command in its own step, a success at the next.
+    fn ends_by_next(w: &mut World, c: u32) -> Vec<(i32, i32)> {
+        let mut all = ends(w, c);
+        w.advance_step();
+        all.extend(ends(w, c));
+        all
+    }
+
+    /// A live creature at the origin with a move to `at` of `floats` queued and auto-cancel mode 5 on.
+    fn moder(at: Vec3, floats: &[f32]) -> (World, u32) {
+        let (mut w, c) = mover(move_to(at, floats));
+        w.get_mut(c).unwrap().creature.modal = vec![5];
+        (w, c)
+    }
+
+    /// The trees the creature's modes were switched off with since last asked: the modes cancelled.
+    fn cancelled(w: &mut World, c: u32) -> Vec<String> {
+        std::mem::take(&mut w.get_mut(c).unwrap().creature.blend_tree_changes)
+            .into_iter()
+            .map(|t| t.tree)
+            .collect()
+    }
+
+    /// 0x007A9B53..0x007A9B66: a creature already within float 0 + 0.05 of vector 0 (`WithinBand` 0x007A3090) answers 1 on the
+    /// first run: no search, no walk, and the move ends in success.
+    #[test]
+    fn move_to_location_0x007a99b0_a_creature_in_the_band_has_arrived_without_a_walk() {
+        for (at, floats) in [
+            (Vec3::new(0.04, 0.0, 0.0), vec![]),
+            (Vec3::new(3.0, 0.0, 0.0), vec![3.0]),
+            (Vec3::new(0.0, 2.04, 0.0), vec![2.0, 1.0]),
+        ] {
+            let (mut w, c) = mover(move_to(at, &floats));
+            let mut host = Bare::default();
+            step(&mut w, &mut host, c, 0.0);
+            assert!(host.carrying.searching.is_none(), "{at:?}: no search");
+            assert!(!host.carrying.moving, "{at:?}: no walk");
+            assert!(host.controller.path.is_empty(), "{at:?}");
+            assert_eq!(
+                ends_by_next(&mut w, c),
+                [(crate::MOVE_TO_LOCATION, SUCCESSFUL)],
+                "{at:?}"
+            );
+        }
+    }
+
+    /// The band's bounds are WithinBand's (0x007A3090): out past float 0 + 0.05, or nearer than float 1 - 0.05, the first run
+    /// goes on to the move update; with no walk grid its search finds no way and the move does not end in success.
+    #[test]
+    fn move_to_location_0x007a99b0_a_creature_outside_the_band_searches() {
+        for (at, floats) in [
+            (Vec3::new(0.06, 0.0, 0.0), vec![]),
+            (Vec3::new(1.2, 0.0, 0.0), vec![1.0]),
+            (Vec3::new(0.5, 0.0, 0.0), vec![3.0, 1.0]),
+        ] {
+            let (mut w, c) = mover(move_to(at, &floats));
+            step(&mut w, &mut Bare::default(), c, 0.0);
+            let ended = ends_by_next(&mut w, c);
+            assert_eq!(ended.len(), 1, "{at:?}");
+            assert_ne!(ended[0].1, SUCCESSFUL, "{at:?}: no way, so not arrived");
+        }
+    }
+
+    /// 0x007A9B5D past 0x007A9B74: an arrived first run returns before `SetWeaponState`, `CheckModalAbilities(1, 0, 0)`
+    /// (0x007A9B96) and `SetApproachGoal`, so an auto-cancel mode stays on.
+    #[test]
+    fn move_to_location_0x007a99b0_an_arrived_first_run_cancels_no_mode() {
+        let (mut w, c) = moder(Vec3::new(0.03, 0.0, 0.0), &[]);
+        step_with(&mut w, &mut Bare::default(), c, 0.0, None, &Modes { ground: None });
+        assert!(cancelled(&mut w, c).is_empty());
+    }
+
+    /// 0x007A9B83..0x007A9B96: a first run not in its band switches off the modes whose `AutoCancel` has bit 0 as the creature
+    /// sets off.
+    #[test]
+    fn move_to_location_0x007a99b0_a_first_run_that_walks_cancels_the_auto_modes() {
+        let (mut w, c) = moder(Vec3::new(3.0, 0.0, 0.0), &[]);
+        step_with(&mut w, &mut Bare::default(), c, 0.0, None, &Modes { ground: None });
+        assert_eq!(cancelled(&mut w, c), ["t5"]);
+    }
+
+    /// `ClampRangeFloats` (0x007A2270 at 0x007A9A94) before the band test: a negative float 0 is 0, then raised to float 1, so
+    /// floats (-1, 0.5) make a band of 0.5 about the place.
+    #[test]
+    fn move_to_location_0x007a99b0_clamps_floats_0_and_1_before_the_band() {
+        let (mut w, c) = mover(move_to(Vec3::new(0.5, 0.0, 0.0), &[-1.0, 0.5]));
+        let mut host = Bare::default();
+        step(&mut w, &mut host, c, 0.0);
+        assert!(host.carrying.searching.is_none() && !host.carrying.moving);
+        assert_eq!(ends_by_next(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+    }
+
+    /// 0x007A9AAF..0x007A9AEC: float 2, the walk's band, is float 0 - float 1 (here 1.5); the goal is the place brought float
+    /// 1 toward the creature (`PlainApproachGoal` 0x007A31C0, no safe spot found).
+    #[test]
+    fn move_to_location_0x007a99b0_the_walks_band_is_float_0_less_float_1() {
+        let (mut w, c) = mover(move_to(Vec3::new(4.0, 0.0, 0.0), &[2.0, 0.5]));
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        for i in 0..50 {
+            step_on(&mut w, &mut host, c, i as f32 * 0.05, &mut grid);
+            if host.carrying.moving {
+                break;
+            }
+        }
+        let band = host.carrying.band.expect("the walk's band");
+        assert_eq!(band.goal, Vec2::new(3.5, 0.0));
+        assert!((band.float2 - 1.5).abs() < 1e-6, "{}", band.float2);
+    }
+
+    /// `CCArea::GroundHeight` (0x00685430 at 0x007A9A6C): vectors 0 and 1 are the place on the ground, its z the ground's
+    /// height there, not the z the command was given.
+    #[test]
+    fn move_to_location_0x007a99b0_puts_the_place_on_the_ground() {
+        let (mut w, c) = mover(move_to(Vec3::new(3.0, 0.0, 7.0), &[]));
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        let data = Modes { ground: Some(2.0) };
+        for i in 0..50 {
+            step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), &data);
+            if host.carrying.moving {
+                break;
+            }
+        }
+        assert_eq!(host.carrying.goal, Some(Vec3::new(3.0, 0.0, 2.0)));
+    }
+
+    /// The JNZ at 0x007A9A10: a later run (flag 0 set) goes straight to the move update, so the modes are cancelled once, by
+    /// the first run alone.
+    #[test]
+    fn move_to_location_0x007a99b0_a_later_run_cancels_no_mode() {
+        let (mut w, c) = moder(Vec3::new(4.0, 0.0, 0.0), &[]);
+        let mut grid = open_ground();
+        let mut host = Bare::default();
+        let data = Modes { ground: None };
+        step_with(&mut w, &mut host, c, 0.0, Some(&mut grid), &data);
+        assert_eq!(cancelled(&mut w, c), ["t5"]);
+        for i in 1..10 {
+            step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), &data);
+        }
+        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert!(cancelled(&mut w, c).is_empty());
+    }
+
+    /// An arrived first run is sub-action 14 done (0x007A9B66), so sub-action 42 follows: the creature turns to the
+    /// location's orientation and the move is not ended with no walk.
+    #[test]
+    fn move_to_location_0x007a99b0_an_arrived_first_run_goes_on_to_the_turn() {
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[]));
+        let mut host = Bare::default();
+        host.controller.orientation = Vec3::Y;
+        step(&mut w, &mut host, c, 0.0);
+        assert!(host.carrying.searching.is_none());
+        assert_eq!(host.controller.turning, Some(Vec3::X));
+        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
     }
 
     /// Sub-action 14 is a copy of the command's data (`CDataArrays_copy` at 0x007456DE): its flag 1 is the command's, so the
