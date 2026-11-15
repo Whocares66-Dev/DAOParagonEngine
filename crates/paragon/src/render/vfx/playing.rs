@@ -1352,6 +1352,69 @@ mod tests {
         }
     }
 
+    /// `VfxManager::DestroyEffect` 0x0079DF10 on the effect `entity`, its commands applied.
+    fn destroyed(world: &mut World, entity: Entity) {
+        use bevy::ecs::system::RunSystemOnce;
+        world
+            .run_system_once(move |mut commands: Commands| end(&mut commands, entity))
+            .expect("the system runs");
+    }
+
+    /// 0x0079DF7D: the effect's object is taken off its owner's model at once. Its nodes and root go with it, and the
+    /// owner stays.
+    #[test]
+    fn destroy_effect_takes_the_effect_off_its_owner() {
+        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
+        let (owner, parts): (Entity, Vec<Entity>) = {
+            let e = effect(&mut ecs, entity);
+            (e.owner, e.nodes.iter().copied().chain([e.root]).collect())
+        };
+        destroyed(&mut ecs, entity);
+        assert!(ecs.get_entity(entity).is_err(), "destroyed");
+        for part in parts {
+            assert!(ecs.get_entity(part).is_err(), "its part goes with it");
+        }
+        assert!(ecs.get_entity(owner).is_ok(), "the owner stays");
+    }
+
+    /// 0x0079DF34: an owner the client no longer finds is not touched, and the effect is still destroyed.
+    #[test]
+    fn destroy_effect_without_its_owner_still_destroys_it() {
+        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
+        let owner = effect(&mut ecs, entity).owner;
+        ecs.despawn(owner);
+        destroyed(&mut ecs, entity);
+        assert!(ecs.get_entity(entity).is_err(), "destroyed");
+    }
+
+    /// 0x0079DF87: the effect leaves the active effects, so no later frame finds or steps it.
+    #[test]
+    fn destroy_effect_takes_the_effect_out_of_the_active_ones() {
+        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
+        let (mut other_ecs, _) = placed([clip(1.0), None, None, None], false);
+        destroyed(&mut ecs, entity);
+        run(&mut ecs, 0.1, 3);
+        let mut active = ecs.query::<&VisualEffect>();
+        assert_eq!(active.iter(&ecs).count(), 0);
+        // A frame with nothing destroyed keeps its effect.
+        run(&mut other_ecs, 0.1, 1);
+        let mut kept = other_ecs.query::<&VisualEffect>();
+        assert_eq!(kept.iter(&other_ecs).count(), 1);
+    }
+
+    /// DestroyEffect sets no phase: an effect destroyed in its duration goes at once and plays no cessation, unlike
+    /// StopEffect's graceful path (SetPhase(4), 0x0079E43F), which keeps it in its cessation.
+    #[test]
+    fn destroy_effect_plays_no_cessation() {
+        let phases = || [clip(1.0), clip(1.0), clip(2.0), clip(0.5)];
+        let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
+        destroyed(&mut world, entity);
+        assert!(world.get_entity(entity).is_err(), "gone at once");
+        let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
+        assert!(!stopped(&mut world, entity));
+        assert_eq!(effect_of(&world, entity).phase, CESSATION);
+    }
+
     /// A frame's step for the phase-clip tests: 1/16 s, under the most step and exact in binary.
     const STEP: f32 = 0.0625;
 
