@@ -4867,6 +4867,30 @@ fn add_property_0x00756800_re_adds_the_item_to_its_backpack() {
     assert_eq!(f.world.backpack(party), [second, first]);
 }
 
+/// `CCItem::SetDamaged` (0x00753250), SetItemDamaged's: for an item not worn the attribute is set and the holder told through its
+/// slot 0x28, a backpack's `ReAddItem` (0x007CA770), so the item goes to its place afresh, after an item of another kind that was
+/// behind it, as `AddProperty`'s re-add does.
+#[test]
+fn set_damaged_0x00753250_re_adds_an_item_not_worn_to_its_backpack() {
+    use crate::vm::commands::SET_ITEM_DAMAGED;
+    /// Fixture: a base item row.
+    const FIRST: i32 = 2;
+    /// Fixture: another base item row, so the two items don't merge.
+    const SECOND: i32 = 3;
+    let data = Tables::new();
+    let (mut w, _) = rigged(&data);
+    let party = w.party();
+    let hero = w.hero();
+    let (a, b) = (made(&mut w, FIRST), made(&mut w, SECOND));
+    let mut f = Functions::new(&mut w);
+    f.data = Some(&data);
+    assert!(f.move_into(a, party) && f.move_into(b, party));
+    let (first, second) = (w.backpack(party)[0], w.backpack(party)[1]);
+    call(&mut w, &data, hero, SET_ITEM_DAMAGED, &[O(first), I(1)]);
+    assert!(w.get(first).unwrap().item.as_ref().unwrap().damaged);
+    assert_eq!(w.backpack(party), [second, first]);
+}
+
 /// `CCParty`'s OnItemAdded (0x006313DA) marks the pack full when an add leaves the backpack's entries at its limit, and the party's
 /// update takes the mark at its next half-second step (0x00630FF8, 0x00631005), raising INVENTORY_FULL to the module.
 #[test]

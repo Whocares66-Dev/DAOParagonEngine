@@ -223,8 +223,11 @@ impl Functions<'_> {
                         }
                     }
                     // The holder's slot 0x28 with the item after the attribute is set: `CALL EAX` at 0x00752C1E
-                    // (ForScript_SetItemIrremovable) and at 0x00752C5E (ForScript_SetItemIndestructible).
-                    if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE) {
+                    // (ForScript_SetItemIrremovable) and at 0x00752C5E (ForScript_SetItemIndestructible), and in
+                    // `CCItem::SetDamaged`'s branch for an item not worn (0x00753250: the holder +0x4E8's slot 0x28).
+                    if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE)
+                        || (command == SET_ITEM_DAMAGED && !worn)
+                    {
                         self.notify_holder(item); // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
                     }
                 }
