@@ -1053,6 +1053,110 @@ mod tests {
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
     }
 
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): an id that is no item (`GetItemById` null, 0x006A7137)
+    /// plays no sound, moves nothing and flashes nothing.
+    #[test]
+    fn acquire_item_0x006a70e0_does_nothing_for_an_id_that_is_no_item() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(chest, "sword", 1);
+        let (loot, log) = s.with(|f| acquire_item(f, hero, 99_999));
+        assert_eq!(loot, Loot::default());
+        assert!(log.is_empty(), "{log:?}");
+        assert!(s.world.get(hero).unwrap().inventory.is_empty());
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+    }
+
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the "Click" (row 0x12, 0x006A7164) plays for an item
+    /// that exists before the move is tried, so a take that fails plays it too.
+    #[test]
+    fn acquire_item_0x006a70e0_plays_the_click_whether_or_not_the_move_succeeds() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, sword));
+        assert_eq!(loot.sound_row, Some(ACQUIRE_ITEM_CLICK));
+        for _ in 0..BACKPACK_MAX - 1 {
+            s.give(hero, "sword", 1);
+        }
+        let another = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, another));
+        assert!(loot.failed);
+        assert_eq!(
+            loot.sound_row,
+            Some(ACQUIRE_ITEM_CLICK),
+            "0x006A7164 is before the move"
+        );
+    }
+
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the item leaves whatever holds it for the receiver's
+    /// backpack (`ForScript_MoveItem` 0x007633F0 on the receiver's possessor, its Inventory).
+    #[test]
+    fn acquire_item_0x006a70e0_moves_the_item_into_the_receivers_backpack() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, sword));
+        assert_eq!(loot.moved, [sword]);
+        assert!(!loot.failed);
+        assert_eq!(s.world.get(hero).unwrap().inventory, [sword]);
+        assert!(s.world.get(chest).unwrap().inventory.is_empty());
+        assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, hero);
+    }
+
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the move runs under the flags 0x424 (0x006A7184): the
+    /// holder's INVENTORY_REMOVED runs at once with the item already gone from it, and the flags are put back after
+    /// (0x006A729B).
+    #[test]
+    fn acquire_item_0x006a70e0_delivers_the_events_at_once_and_restores_the_flags() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let sword = s.give(chest, "sword", 1);
+        let before = s.world.inventory_flags;
+        let (_, log) = s.with(|f| acquire_item(f, hero, sword));
+        // REMOVED (7) run on the chest, which counts no "sword" left.
+        let digits = |l: &String| l.chars().filter(char::is_ascii_digit).collect::<String>();
+        let seen: Vec<String> = log.iter().map(digits).collect();
+        assert_eq!(seen, ["7", "0"], "{log:?}");
+        assert_eq!(s.world.inventory_flags, before, "0x006A729B: the flags are restored");
+    }
+
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): the 0x4 of the flags 0x424 keeps the party's "Items
+    /// received" alert back (`CCParty` OnItemAdded 0x006313A0), which an add without it raises.
+    #[test]
+    fn acquire_item_0x006a70e0_raises_no_items_received_alert() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        s.give(hero, "arrows", 1);
+        assert!(s.world.interface.items_alert, "an add without 0x4 raises it");
+        s.world.interface.items_alert = false;
+        let sword = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, sword));
+        assert_eq!(loot.moved, [sword]);
+        assert!(!s.world.interface.items_alert, "0x006A7184: 0x4 holds the alert back");
+    }
+
+    /// `CCCreature::HandleMessage_AcquireItemMessage` (0x006A70E0): a move refused by a full backpack leaves the item with
+    /// its holder and is reported failed, for the host's `Inventory.FlashFullOverlay` (0x006A71C7); one that is done is not.
+    #[test]
+    fn acquire_item_0x006a70e0_reports_a_full_backpack_as_failed() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let fits = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, fits));
+        assert!(!loot.failed, "0x006A71C7: a done move flashes nothing");
+        for _ in 0..BACKPACK_MAX - 1 {
+            s.give(hero, "sword", 1);
+        }
+        let sword = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_item(f, hero, sword));
+        assert!(loot.failed);
+        assert!(loot.moved.is_empty());
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+        assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, chest);
+    }
+
     /// 0x006A205B: a container or receiver that holds no items is a failed move, so the overlay flashes.
     #[test]
     fn acquire_all_items_0x006a1fd0_flashes_for_a_missing_possessor() {
