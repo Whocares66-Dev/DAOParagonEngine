@@ -3689,6 +3689,73 @@ mod tests {
         );
     }
 
+    /// `WorldMap::FindMapByName` 0x00700EB0: the map whose tag (+0xA8) is the name.
+    #[test]
+    fn find_map_by_name_0x00700eb0_gives_the_map_of_the_tag() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new()), fixture_map("wm_b", Vec::new())]);
+        let (a, b) = (w.by_tag("wm_a", 0).unwrap(), w.by_tag("wm_b", 0).unwrap());
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.map_tagged("wm_a"), Some(a));
+        assert_eq!(wm.map_tagged("wm_b"), Some(b));
+    }
+
+    /// 0x00700F06: the loop stops at the first match, so of two maps of one tag the first in the list is given.
+    #[test]
+    fn find_map_by_name_0x00700eb0_gives_the_first_of_two_maps_of_a_tag() {
+        let mut w = World::default();
+        let mut second = fixture_map("wm_a", Vec::new());
+        second.name = "other.map".into();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new()), second]);
+        let first = *w
+            .interface
+            .world_map
+            .maps
+            .iter()
+            .find(|(_, m)| m.name == "wm_a.map")
+            .unwrap()
+            .0;
+        assert_eq!(w.interface.world_map.maps.len(), 2);
+        assert_eq!(w.interface.world_map.map_tagged("wm_a"), Some(first));
+    }
+
+    /// 0x004C0DE0 (called at 0x00700EFF): the comparison is exact; a name that differs in case names no map.
+    #[test]
+    fn find_map_by_name_0x00700eb0_compares_the_tag_exactly() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new())]);
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.map_tagged("WM_A"), None);
+        assert_eq!(wm.map_tagged("wm_a "), None);
+    }
+
+    /// 0x00700F3A: no map of the name, an empty name, or no maps at all: null.
+    #[test]
+    fn find_map_by_name_0x00700eb0_gives_none_where_no_map_has_the_name() {
+        let w = World::default();
+        assert_eq!(w.interface.world_map.map_tagged("wm_a"), None);
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new())]);
+        assert_eq!(w.interface.world_map.map_tagged("wm_b"), None);
+        assert_eq!(w.interface.world_map.map_tagged(""), None);
+    }
+
+    /// `WorldMap::ReadFromSave` 0x00701250 over 0x00700EB0: a saved primary tag of another case finds no map, and the
+    /// primary is set null; a saved secondary that finds none leaves the secondary as it was.
+    #[test]
+    fn find_map_by_name_0x00700eb0_a_saved_tag_of_another_case_names_no_map() {
+        let mut w = World::default();
+        w.add_world_maps(vec![fixture_map("wm_a", Vec::new()), fixture_map("wm_b", Vec::new())]);
+        let (a, b) = (w.by_tag("wm_a", 0).unwrap(), w.by_tag("wm_b", 0).unwrap());
+        w.interface.world_map.primary = a;
+        w.interface.world_map.secondary = b;
+        w.restore_world_map("WM_A", "WM_B", 2, &[], None, &SavedPinDetails::default());
+        assert_eq!(w.interface.world_map.primary, OBJECT_INVALID);
+        assert_eq!(w.interface.world_map.secondary, b);
+        w.restore_world_map("wm_b", "wm_a", 2, &[], None, &SavedPinDetails::default());
+        assert_eq!((w.interface.world_map.primary, w.interface.world_map.secondary), (b, a));
+    }
+
     /// A GUI-mode world with the given maps, the first the primary.
     fn travel_world(maps: Vec<MapDef>) -> World {
         let mut w = World::default();
