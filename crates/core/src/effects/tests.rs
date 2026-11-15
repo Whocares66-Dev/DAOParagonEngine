@@ -2829,6 +2829,222 @@ fn projectiles_fired_land_on_their_event_target() {
     assert!(world.get(weak).is_none() && world.next_due().is_none());
 }
 
+/// Pushes `v` as a script does a vector: x, y, z, so the VM's pop takes z first (`StackPopVector` 0x00A2F460).
+fn push_vector(ops: &mut Vec<Op>, v: Vec3) {
+    ops.extend([v.x, v.y, v.z].map(|c| Op::Const(Value::Float(c))));
+}
+
+/// A script calling FireProjectile (0xC1) with these arguments: pushed last to first, so nType is popped first.
+fn fire_projectile_ops(kind: i32, source: Vec3, point: Vec3, crust: i32, wide: i32, event_target: u32) -> Vec<Op> {
+    let mut ops = vec![
+        Op::Const(Value::Object(event_target)),
+        Op::Const(Value::Int(wide)),
+        Op::Const(Value::Int(crust)),
+    ];
+    push_vector(&mut ops, point);
+    push_vector(&mut ops, source);
+    ops.extend([
+        Op::Const(Value::Int(kind)),
+        Op::Action {
+            command: FIRE_PROJECTILE,
+            args: 6,
+        },
+        Op::Retn,
+    ]);
+    ops
+}
+
+/// A script calling FireHomingProjectile (0x172) with these arguments, nType popped first.
+fn fire_homing_ops(kind: i32, source: Vec3, target: u32, crust: i32, event_target: u32) -> Vec<Op> {
+    let mut ops = vec![
+        Op::Const(Value::Object(event_target)),
+        Op::Const(Value::Int(crust)),
+        Op::Const(Value::Object(target)),
+    ];
+    push_vector(&mut ops, source);
+    ops.extend([
+        Op::Const(Value::Int(kind)),
+        Op::Action {
+            command: FIRE_HOMING_PROJECTILE,
+            args: 5,
+        },
+        Op::Retn,
+    ]);
+    ops
+}
+
+/// Runs `ops` for `caller` and gives the one object it leaves, and that object's projectile.
+fn fired(world: &mut World, caller: u32, ops: Vec<Op>) -> (u32, Option<super::projectiles::Projectile>) {
+    let got = run(world, caller, ops);
+    let [Value::Object(id)] = got[..] else {
+        panic!("{got:?}")
+    };
+    (id, world.get(id).and_then(|o| o.projectile.clone()))
+}
+
+/// A world with an area, a placeable in it that fires, and a creature in it to aim at.
+fn firing_world() -> (World, u32, u32) {
+    let mut world = World::default();
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
+    let them = world.add(ObjectType::Creature, "t", "t", area, Vec3::new(3.0, 4.0, 0.0));
+    (world, me, them)
+}
+
+/// 0x00661C70 case 0xC1: nType, vSourcePosition, vTargetPosition, nCrustEffectId, bWideAngle and oEventTarget are popped in
+/// that order (0x00661C8D, 0x00661CBD, 0x00661CEA, 0x00661D25, 0x00661D49, 0x00661D65), and the projectile's id is pushed
+/// (0x00661E33): every argument lands in its own field.
+#[test]
+fn fire_projectile_0x00661c70_pops_its_six_arguments_in_order_and_pushes_the_projectile() {
+    let (mut world, me, _) = firing_world();
+    let ops = fire_projectile_ops(7, Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0), 9, 1, me);
+    let (id, p) = fired(&mut world, me, ops);
+    assert_eq!(world.get(id).unwrap().kind, ObjectType::Projectile);
+    let p = p.unwrap();
+    assert_eq!(p.kind, 7);
+    assert_eq!(p.flying.at, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(p.point, Vec3::new(4.0, 5.0, 6.0));
+    assert_eq!(p.crust, 9);
+    assert!(p.wide_angle);
+    assert_eq!(p.event_target, me);
+}
+
+/// 0x00661C70 case 0x172: nType, vSourcePosition, oTarget (0x00661D0D), nCrustEffectId and oEventTarget are popped in that
+/// order, no target vector nor wide angle, and the projectile's id is pushed.
+#[test]
+fn fire_projectile_0x00661c70_homing_pops_its_five_arguments_in_order_and_pushes_the_projectile() {
+    let (mut world, me, them) = firing_world();
+    let ops = fire_homing_ops(7, Vec3::new(1.0, 2.0, 3.0), them, 9, me);
+    let (id, p) = fired(&mut world, me, ops);
+    assert_eq!(world.get(id).unwrap().kind, ObjectType::Projectile);
+    let p = p.unwrap();
+    assert_eq!(p.kind, 7);
+    assert_eq!(p.flying.at, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(p.target, them);
+    assert_eq!(p.crust, 9);
+    assert_eq!(p.event_target, me);
+}
+
+/// 0x00661D72: nType 0 skips the making and pushes EBX, -1 since 0x00661CF3: OBJECT_INVALID, and no projectile, for both
+/// commands.
+#[test]
+fn fire_projectile_0x00661c70_type_0_makes_none_and_pushes_object_invalid() {
+    let (mut world, me, them) = firing_world();
+    let (a, _) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(0, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 9, 1, me),
+    );
+    let (b, _) = fired(&mut world, me, fire_homing_ops(0, Vec3::ZERO, them, 9, me));
+    assert_eq!((a, b), (OBJECT_INVALID, OBJECT_INVALID));
+    assert!(
+        world
+            .ids()
+            .into_iter()
+            .all(|id| world.get(id).unwrap().kind != ObjectType::Projectile)
+    );
+}
+
+/// 0x00661D9D..0x00661DB4: the type at +0x4A4, the source at +0x4D0 and the target point at +0x4E0, the popped vector for
+/// 0xC1 and the (0, 0, 0) it was zeroed to (0x00661CC6..0x00661CD9) for 0x172; the projectile starts at its source.
+#[test]
+fn fire_projectile_0x00661c70_writes_the_type_source_and_target_point() {
+    let (mut world, me, them) = firing_world();
+    let source = Vec3::new(1.0, 2.0, 3.0);
+    let (a, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, source, Vec3::new(4.0, 5.0, 6.0), 0, 0, me),
+    );
+    let p = p.unwrap();
+    assert_eq!((p.kind, p.point), (7, Vec3::new(4.0, 5.0, 6.0)));
+    assert_eq!(world.get(a).unwrap().position, source);
+    let (h, p) = fired(&mut world, me, fire_homing_ops(8, source, them, 0, me));
+    let p = p.unwrap();
+    assert_eq!((p.kind, p.point), (8, Vec3::ZERO));
+    assert_eq!(world.get(h).unwrap().position, source);
+}
+
+/// 0x00661DC1: +0x4C0 is the popped object for 0x172, any id as given (not checked), and for 0xC1 the -1 it was set to at
+/// 0x00661CFC: OBJECT_INVALID.
+#[test]
+fn fire_projectile_0x00661c70_writes_the_target_object_for_homing_alone() {
+    let (mut world, me, them) = firing_world();
+    let (_, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 0, 0, me),
+    );
+    assert_eq!(p.unwrap().target, OBJECT_INVALID);
+    let (_, p) = fired(&mut world, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me));
+    assert_eq!(p.unwrap().target, them);
+    let (_, p) = fired(&mut world, me, fire_homing_ops(7, Vec3::ZERO, 12345, 0, me));
+    assert_eq!(p.unwrap().target, 12345, "not checked");
+}
+
+/// 0x00661DCB..0x00661DE3: the crust effect at +0x4AC and the event target at +0x4C4 as popped; the wide angle at +0x4B9 is
+/// `bWideAngle != 0` (`SETNZ` at 0x00661DD6) for 0xC1, and false for 0x172, whose value stays the 0 of 0x00661D38.
+#[test]
+fn fire_projectile_0x00661c70_writes_crust_wide_angle_and_event_target() {
+    let (mut world, me, them) = firing_world();
+    let (_, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 9, 2, them),
+    );
+    let p = p.unwrap();
+    assert_eq!((p.crust, p.wide_angle, p.event_target), (9, true, them));
+    let (_, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 9, 0, them),
+    );
+    assert!(!p.unwrap().wide_angle);
+    let (_, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 9, -1, them),
+    );
+    assert!(p.unwrap().wide_angle, "any non-zero");
+    let (_, p) = fired(&mut world, me, fire_homing_ops(7, Vec3::ZERO, them, 11, me));
+    let p = p.unwrap();
+    assert_eq!((p.crust, p.wide_angle, p.event_target), (11, false, me));
+}
+
+/// 0x00661E22: +0x448 = 2 after the add, so the projectile is flying from its making, for both commands.
+#[test]
+fn fire_projectile_0x00661c70_launches_the_projectile() {
+    let (mut world, me, them) = firing_world();
+    let (_, p) = fired(
+        &mut world,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 0, 0, me),
+    );
+    let p = p.unwrap();
+    assert!(p.launched && p.in_flight());
+    let (_, p) = fired(&mut world, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me));
+    let p = p.unwrap();
+    assert!(p.launched && p.in_flight());
+}
+
+/// 0x00661DF4..0x00661E18: the target's area (`GetItemById`, slot 0xA0) and the controlled creature's are looked up and
+/// thrown away; `AddProjectile` is given none (`PUSH 0` at 0x00661E18), so the projectile is in the controlled creature's
+/// area, not its target's, nor its caller's.
+#[test]
+fn fire_projectile_0x00661c70_gives_add_projectile_no_area() {
+    let (mut w, [a, b]) = start_world(Some(1));
+    let me = w.add(ObjectType::Placeable, "catapult", "c", a, Vec3::ZERO);
+    let them = w.add(ObjectType::Creature, "t", "t", a, Vec3::ZERO);
+    let (homing, _) = fired(&mut w, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me));
+    let (plain, _) = fired(
+        &mut w,
+        me,
+        fire_projectile_ops(7, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0), 0, 0, me),
+    );
+    assert_eq!(w.get(homing).unwrap().area, b);
+    assert_eq!(w.get(plain).unwrap().area, b);
+}
+
 #[test]
 fn an_individual_impact_runs_the_calling_script() {
     use crate::combat::tests::call;
