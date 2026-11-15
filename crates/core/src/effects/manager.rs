@@ -881,6 +881,73 @@ mod tests {
         (w, c)
     }
 
+    /// `ApplyAlpha` (0x007A06F0): the fade scale starts from the applied effect's engine float 1 (GetFloat(1) at 0x007A0709),
+    /// is multiplied by float 1 of each other valid alpha effect the holder lists (`GetEffectFloatProduct(holder, 10, …)`,
+    /// CALL 0x0079F910 at 0x007A0727), and is stored through slot 0x5C (CALL EDX at 0x007A073F).
+    #[test]
+    fn apply_alpha_multiplies_its_own_float_by_the_other_alpha_effects() {
+        let (mut w, c) = holding(vec![
+            effect(1, TYPE_ALPHA, false, 0.5),
+            effect(2, TYPE_ALPHA, false, 0.75),
+        ]);
+        w.apply_native_numbers(c, &effect(3, TYPE_ALPHA, false, 0.8));
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.8 * 0.5 * 0.75);
+    }
+
+    /// The applied effect's id (+0x20, pushed at 0x007A0719) is left out of the product, so a listed copy of it adds no second
+    /// factor; an invalid alpha effect and an effect of another type add none either.
+    #[test]
+    fn apply_alpha_leaves_out_its_own_id_invalid_effects_and_other_types() {
+        let applied = effect(1, TYPE_ALPHA, false, 0.5);
+        let (mut w, c) = holding(vec![
+            applied.clone(),
+            effect(2, TYPE_ALPHA, true, 0.25),
+            effect(3, TYPE_MOVEMENT_RATE, false, 0.25),
+            effect(4, TYPE_MOVEMENT_RATE_DEBUFF, false, 0.25),
+        ]);
+        w.apply_native_numbers(c, &applied);
+        assert_eq!(w.get(c).unwrap().fade_scale, 0.5);
+    }
+
+    /// `CDataArrays::GetFloat(1)` (0x00A5A250) reads 0.0 for a list ending before index 1, so an alpha effect with no engine
+    /// float 1 stores a fade scale of 0, whatever the others carry.
+    #[test]
+    fn apply_alpha_with_no_engine_float_1_stores_0() {
+        for floats in [vec![], vec![0.5]] {
+            let (mut w, c) = holding(vec![effect(1, TYPE_ALPHA, false, 0.5)]);
+            let mut applied = effect(2, TYPE_ALPHA, false, 0.0);
+            applied.engine.floats = floats.clone();
+            w.apply_native_numbers(c, &applied);
+            assert_eq!(w.get(c).unwrap().fade_scale, 0.0, "floats {floats:?}");
+        }
+    }
+
+    /// The handler answers 0 (XOR EAX, EAX at 0x007A0742) for any factor, so the apply does not mark the effect invalid; it
+    /// writes the fade scale alone, not the movement rate.
+    #[test]
+    fn apply_alpha_answers_0() {
+        for alpha in [0.0, 0.5, 2.0] {
+            let (mut w, c) = holding(vec![]);
+            assert_eq!(
+                w.apply_native_numbers(c, &effect(1, TYPE_ALPHA, false, alpha)),
+                0,
+                "alpha {alpha}"
+            );
+            let o = w.get(c).unwrap();
+            assert_eq!(o.fade_scale, alpha);
+            assert_eq!(o.creature.animation_speed, None);
+        }
+    }
+
+    /// Slot 0x5C is `SEffectsHolder::SetFadeScale` (0x00699F60, +0x94 of any object), so a placeable's fade scale is stored too.
+    #[test]
+    fn apply_alpha_on_a_placeable_stores_its_fade_scale() {
+        let mut w = World::default();
+        let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        w.apply_native_numbers(p, &effect(1, TYPE_ALPHA, false, 0.5));
+        assert_eq!(w.get(p).unwrap().fade_scale, 0.5);
+    }
+
     /// `RemoveAlpha` (0x0079FA30): `GetEffectFloatProduct(holder, 10, 1.0, effect +0x20)` (0x0079FA3B..0x0079FA4D) stored
     /// through slot 0x5C (CALL 0x0079FA65). The fade scale is the product of the other alpha effects' float 1, from 1.0,
     /// and the removed one, still listed, is left out by its id.
