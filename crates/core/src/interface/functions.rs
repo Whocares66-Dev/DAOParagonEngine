@@ -1016,9 +1016,18 @@ impl Functions<'_> {
         }
         if command == SET_STORY_PLOT {
             // SetStoryPlot (0x00663DA0, plotman.md): the plot's resref, by GUID or resref, as the
-            // journal's story plot; "" for a plot not known, which clears it.
-            let plot = m.pop_string()?;
-            let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+            // journal's story plot (`Journal::SetStoryPlot` 0x0064DBA0, CALL at 0x00663E4F); "" for a plot not known
+            // (`ForScript_GetPlotResRef` 0x0075F070 leaves its string empty), which clears it. A cell that is no string
+            // fails the command (-639, `JNZ` at 0x00663DF3 not taken). Nothing is stored without a party (`GetParty`
+            // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
+            // module, `JZ` at 0x00663E31).
+            let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
+            let party = crate::party::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
+            let journal = self.world.get(self.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
+            if party.is_none() || !journal {
+                return Ok(());
+            }
+            let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default(); // CALL 0x0075F070 at 0x00663E48
             self.world.interface.story_plot = resref;
             return Ok(());
         }
@@ -2409,6 +2418,130 @@ mod tests {
     fn highlight_gui_element_0x00663d30_answers_0_and_pushes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let (result, stack) = highlight_gui_element(&mut w, &[I(3), I(2)], 2, &[I(8)]);
+        assert!(result.is_ok());
+        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
+    }
+
+    /// A plot manager holding one plot, found by its GUID or its resref (`PlotManager::FindPlot` 0x0075E850).
+    struct StoryPlots;
+
+    /// Fixture: the one plot's GUID.
+    const STORY_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
+    /// Fixture: the one plot's resref.
+    const STORY_RESREF: &str = "plt_story";
+
+    impl crate::world::game::Data for StoryPlots {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn plot(&self, plot: &str) -> Option<std::sync::Arc<crate::PlotData>> {
+            (plot == STORY_GUID || plot == STORY_RESREF).then(|| {
+                std::sync::Arc::new(crate::PlotData {
+                    guid: STORY_GUID.into(),
+                    resref: STORY_RESREF.into(),
+                    ..crate::PlotData::default()
+                })
+            })
+        }
+    }
+
+    /// Runs `SetStoryPlot` (750) over `cell` with the plots above, then pushes `after`: the result and the stack left.
+    fn set_story_plot(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+        use crate::vm::commands::SET_STORY_PLOT;
+        use crate::{Functions, Machine, Op, Script};
+        let mut ops = vec![
+            Op::Const(cell),
+            Op::Action {
+                command: SET_STORY_PLOT,
+                args: 1,
+            },
+        ];
+        ops.extend(after.iter().cloned().map(Op::Const));
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let mut functions = Functions::new(w);
+        functions.data = Some(&StoryPlots);
+        let result = machine.run(&script, &mut functions).map_err(|_| ());
+        (result, machine.stack().to_vec())
+    }
+
+    fn string(s: &str) -> Value {
+        Value::String(std::sync::Arc::from(s))
+    }
+
+    /// `SetStoryPlot` (0x00663DA0): a cell that is no string fails the command (-639, `JNZ` at 0x00663DF3 not taken) and the
+    /// story plot stays.
+    #[test]
+    fn set_story_plot_0x00663da0_fails_on_a_cell_that_is_no_string() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.story_plot = "old".into();
+        let (result, _) = set_story_plot(&mut w, I(3), &[]);
+        assert!(result.is_err());
+        assert_eq!(w.interface.story_plot, "old");
+    }
+
+    /// `SetStoryPlot` (0x00663DA0): a plot named by its resref or by its GUID is the story plot, kept as its resref
+    /// (`ForScript_GetPlotResRef` 0x0075F070, `Journal::SetStoryPlot` 0x0064DBA0).
+    #[test]
+    fn set_story_plot_0x00663da0_keeps_the_plots_resref_by_guid_or_resref() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface.story_plot, STORY_RESREF);
+        w.interface.story_plot.clear();
+        set_story_plot(&mut w, string(STORY_GUID), &[]);
+        assert_eq!(w.interface.story_plot, STORY_RESREF);
+    }
+
+    /// `SetStoryPlot` (0x00663DA0): a plot not known leaves `ForScript_GetPlotResRef`'s string empty (0x0075F0CE), which
+    /// the journal takes all the same: the story plot is cleared.
+    #[test]
+    fn set_story_plot_0x00663da0_clears_the_story_plot_for_a_plot_not_known() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.story_plot = STORY_RESREF.into();
+        let (result, _) = set_story_plot(&mut w, string("plt_other"), &[]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface.story_plot, "");
+    }
+
+    /// `SetStoryPlot` (0x00663DA0): with no party (`GetParty` 0x005D57C0 null, `JZ` at 0x00663E1A) nothing is stored.
+    #[test]
+    fn set_story_plot_0x00663da0_stores_nothing_without_a_party() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.story_plot = "old".into();
+        let party = w.party();
+        w.destroy(party);
+        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface.story_plot, "old");
+    }
+
+    /// `SetStoryPlot` (0x00663DA0): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663E31):
+    /// nothing is stored.
+    #[test]
+    fn set_story_plot_0x00663da0_stores_nothing_without_a_module() {
+        let (mut w, _) = crate::test_support::world();
+        w.interface.story_plot = "old".into();
+        let module = w.module();
+        w.destroy(module);
+        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
+        assert!(result.is_ok());
+        assert_eq!(w.interface.story_plot, "old");
+    }
+
+    /// `SetStoryPlot` (0x00663DA0) answers 0 (`XOR EAX,EAX` at 0x00663E65) and pushes nothing: the script goes on.
+    #[test]
+    fn set_story_plot_0x00663da0_answers_0_and_pushes_nothing() {
+        let (mut w, _) = crate::test_support::world();
+        let (result, stack) = set_story_plot(&mut w, string(STORY_RESREF), &[I(8)]);
         assert!(result.is_ok());
         assert!(matches!(stack.as_slice(), [Value::Int(8)]));
     }
