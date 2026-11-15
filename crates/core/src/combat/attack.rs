@@ -3578,6 +3578,18 @@ mod tests {
         assert_eq!(impact_effect(&mut world, attacker, 7), e);
     }
 
+    /// `ForScript_GetAttackImpactDamageEffect` (0x007C3770): the effect found is taken out of the kept list
+    /// (`VectorRemoveValue` 0x004E9640, called at 0x007C3790), so a second ask for its id finds none.
+    #[test]
+    fn get_attack_impact_damage_effect_0x007c3770_takes_the_effect_out() {
+        let (mut world, _, attacker, _) = fight(1, 0);
+        let e = kept_effect(7, 5.0);
+        world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, e.clone())];
+        assert_eq!(impact_effect(&mut world, attacker, 7), e);
+        assert!(world.get(attacker).unwrap().creature.attack.effects.is_empty());
+        assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
+    }
+
     /// `CCCombatData::FindImpactEffect` (0x007C36E0): with no kept effect of the id the search runs out (0x007C3701) and
     /// finds none (0x007C375A), so the script gets an empty effect and the kept one stays.
     #[test]
@@ -3606,6 +3618,10 @@ mod tests {
         let (first, second) = (kept_effect(7, 1.0), kept_effect(7, 2.0));
         world.get_mut(attacker).unwrap().creature.attack.effects = vec![(7, first.clone()), (7, second.clone())];
         assert_eq!(impact_effect(&mut world, attacker, 7), first);
+        assert_eq!(
+            world.get(attacker).unwrap().creature.attack.effects,
+            vec![(7, second.clone())]
+        );
         assert_eq!(impact_effect(&mut world, attacker, 7), second);
         assert_eq!(impact_effect(&mut world, attacker, 7), EffectData::default());
     }
