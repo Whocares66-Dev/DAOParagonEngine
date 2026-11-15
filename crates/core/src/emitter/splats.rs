@@ -43,6 +43,13 @@ const MOST_STEP_SHARE: f32 = 0.75;
 /// kept; the turn's draw is taken all the same. A splat kept starts at age 0 (0x00541137), with the inverse of its life
 /// (0x00541132) and its first frame a second draw times [`UNIT_SCALE`](crate::random::UNIT_SCALE) when its flipbook
 /// starts at random (0x0054113A-0x00541174), else 0.
+///
+/// Left: a blueprint with fewer than 2 samples on a side keeps no splat here. The exe divides the side by 0, or by
+/// 2^32 - 1 for no samples (0x005406EB-0x0054071A), and lays samples that are not numbers or none, which draw nothing;
+/// it still takes a slot and the frame's draw for them. A kept sample's x and y are the sample's, where the exe copies
+/// the hit's (0x00540B73, 0x00540C63): both probes run straight down z, so they are the same. The record's copy of the
+/// particle's place and its slot's id (0x00541117-0x00541125) have no reader: the app lays the slots out in the
+/// records' order.
 pub fn spawn_splat(
     records: &mut Vec<SplatRecord>,
     splat: &Splat,
@@ -308,6 +315,24 @@ mod tests {
         );
     }
 
+    /// SpawnSplat 0x005405E0, 0x00540D4D-0x00540FFC: all eight neighbours count, the diagonal ones too, and none past
+    /// the grid's edge: a corner raised past the limit hides itself and the three samples touching it, no other.
+    #[test]
+    fn a_step_hides_its_diagonal_neighbour_and_no_sample_further() {
+        let corner = Floor(|p| Some(if p.x < -0.5 && p.y > 0.5 { 2.0 } else { 0.0 }));
+        let record = laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&corner));
+        assert_eq!(
+            shown(&record),
+            [false, false, true, false, false, true, true, true, true]
+        );
+        let far_corner = Floor(|p| Some(if p.x > 0.5 && p.y < -0.5 { 2.0 } else { 0.0 }));
+        let record = laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&far_corner));
+        assert_eq!(
+            shown(&record),
+            [true, true, true, true, false, false, true, false, false]
+        );
+    }
+
     /// SpawnSplat 0x005405E0, 0x00540CEE-0x00540D15: the limit is a share of the larger of the two steps, whichever axis
     /// it is on: with steps of 1 and 2 a step of 1.2 is within 0.75 of 2.
     #[test]
@@ -318,7 +343,8 @@ mod tests {
         assert_eq!(shown(&laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&bump))), [false; 9]);
     }
 
-    /// SpawnSplat 0x005405E0, 0x00541128-0x00541137: a splat kept starts at age 0 with the inverse of its life.
+    /// SpawnSplat 0x005405E0, 0x005410F8-0x00541137: a splat kept is added after the live ones, at age 0 with the inverse
+    /// of its life.
     #[test]
     fn a_kept_splat_starts_at_age_0_with_its_lifes_inverse() {
         let splat = Splat {
@@ -327,6 +353,15 @@ mod tests {
         };
         let record = laid(&splat, Vec3::ZERO, None);
         assert_eq!((record.age, record.inv_life), (0.0, 0.25));
+
+        let mut records = Vec::new();
+        let mut random = Lcg::default();
+        spawn_splat(&mut records, &splat, Vec3::ZERO, None, &mut random);
+        records[0].age = 1.0;
+        let shorter = Splat { life: 2.0, ..splat };
+        spawn_splat(&mut records, &shorter, Vec3::ZERO, None, &mut random);
+        let kept: Vec<(f32, f32)> = records.iter().map(|r| (r.age, r.inv_life)).collect();
+        assert_eq!(kept, [(1.0, 0.25), (0.0, 0.5)]);
     }
 
     /// SpawnSplat 0x005405E0, 0x0054113A-0x00541174: a random start frame is a second draw times
