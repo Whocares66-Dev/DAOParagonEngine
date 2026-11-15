@@ -581,6 +581,25 @@ mod tests {
         assert_eq!(a.table, before.table);
     }
 
+    /// The attribute's notification (slot +0x24 at 0x006FC46B): the next reader sees the flag just set, so the army bar's
+    /// `ArmyControl.Enabled`, of a view made from the control after the call, answers 0 and then 1.
+    #[test]
+    fn set_plot_actions_enabled_0x006fc450_its_readers_see_the_flag_at_once() {
+        use crate::interface::panels::army::{ArmyView, get};
+        let enabled = |w: &crate::world::World| {
+            let view = ArmyView {
+                enabled: w.plot_actions.enabled,
+                ..ArmyView::default()
+            };
+            get(Some(&view), "ArmyControl.Enabled").flatten()
+        };
+        let (mut w, _, _) = army();
+        run_set_plot_actions_enabled(&mut w, crate::Value::Int(0));
+        assert_eq!(enabled(&w).as_deref(), Some("0"));
+        run_set_plot_actions_enabled(&mut w, crate::Value::Int(2));
+        assert_eq!(enabled(&w).as_deref(), Some("1"));
+    }
+
     /// `SETPLOTACTIONSTATE` (0x00665980) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
     /// succeeded and the stack after.
     fn run_set_plot_action_state(w: &mut crate::world::World, pushed: &[crate::Value]) -> (bool, Vec<crate::Value>) {
