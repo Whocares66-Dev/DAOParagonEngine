@@ -4880,6 +4880,27 @@ mod tests {
         }
     }
 
+    /// `GetCombatantType` (0x00664640): one object popped (0x00664657) and one int pushed (0x0066468B) whatever the object
+    /// is, so the cell under its argument stays where it was, under the answer.
+    #[test]
+    fn getcombatanttype_0x00664640_pops_one_object_and_pushes_one_int() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        for (o, answer) in [(c, 1), (door, 0), (crate::OBJECT_INVALID, 0)] {
+            let stack = crate::test_support::call_counted(
+                &mut w,
+                hero,
+                crate::vm::commands::GET_COMBATANT_TYPE,
+                &[O(o), I(77)],
+                1,
+            );
+            assert_eq!(stack, [I(77), I(answer)], "{o}");
+        }
+    }
+
     /// A creature holding `effects`.
     fn creature_with_effects(w: &mut World, effects: Vec<crate::effects::EffectData>) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
