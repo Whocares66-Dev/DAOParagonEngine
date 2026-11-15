@@ -191,11 +191,17 @@ pub fn heading_blend(step: f32) -> f32 {
 /// the distance against [0x00AE7104], 0.5).
 pub const LOOK_PAST: f32 = 0.5;
 
-/// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed less [0x00AE09B0] (1e-6). The
-/// lean's gate (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the animation's speed.
+/// How far under the run speed a speed still counts as a run: the double 1e-6 at 0x00AE09B0, which `IsRunSpeed` subtracts
+/// at 0x00A69C79 (`FSUB double`).
+pub const RUN_SPEED_EPSILON: f64 = 1e-6;
+
+/// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed (+0x34) less
+/// [`RUN_SPEED_EPSILON`]. The lean's gate (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the
+/// animation's speed. The difference is taken wider than a float (the `FSUB double` at 0x00A69C79 is not stored), so a run
+/// speed whose float step is wider than the epsilon still has a speed equal to it count as a run. The test is `FCOMPP`,
+/// `TEST AH, 5`, `JNP` (0x00A69C7F-0x00A69C88): true only where the difference is less than the speed, so a NaN is not a run.
 pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
-    // 0x00A69C70: `fVar1 = [+0x34] - [0x00AE09B0]`, true where `fVar1 < speed`.
-    speed > run_speed - 1e-6
+    f64::from(speed) > f64::from(run_speed) - RUN_SPEED_EPSILON
 }
 
 /// The walker's next waypoint once a search under way has grown its path (RequestPath 0x0073EA80 answering 2, 3 or 7 to the
@@ -2243,6 +2249,30 @@ mod tests {
         assert!(is_run_speed(3.5, 3.5));
         assert!(!is_run_speed(3.5 * 0.675, 3.5));
         assert!(!is_run_speed(3.4, 3.5));
+        // The difference is not rounded to a float (0x00A69C79): a run speed whose float step is wider than the epsilon
+        // still counts its own speed as a run.
+        assert!(is_run_speed(32.0, 32.0));
+        assert!(is_run_speed(100.0, 100.0));
+    }
+
+    /// `IsRunSpeed` (0x00A69C85-0x00A69C8A): at or under the run speed less [`RUN_SPEED_EPSILON`] is not a run.
+    #[test]
+    fn is_run_speed_0x00a69c70_is_false_at_or_under_the_run_speed_less_the_epsilon() {
+        assert!(!is_run_speed(1.0 - 2e-6, 1.0));
+        assert!(!is_run_speed(0.0, 1.0));
+        assert!(!is_run_speed(1.0, 2.0));
+        assert!(
+            is_run_speed(1.0 - 2e-7, 1.0),
+            "within the epsilon under the run speed it is a run"
+        );
+    }
+
+    /// `IsRunSpeed` (0x00A69C88): an unordered compare sets C0 and C2, so a NaN on either side is not a run.
+    #[test]
+    fn is_run_speed_0x00a69c70_is_false_for_a_nan() {
+        assert!(!is_run_speed(f32::NAN, 3.5));
+        assert!(!is_run_speed(3.5, f32::NAN));
+        assert!(!is_run_speed(f32::NAN, f32::NAN));
     }
 
     /// The tree's weights go to their targets at 4 a second, not at once (`SetNodeWeight` with blend 4.0: `SetLinear`
