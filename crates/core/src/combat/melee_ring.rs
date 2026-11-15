@@ -5237,6 +5237,32 @@ mod tests {
         );
     }
 
+    /// `Claim` (0x007CC2B0, 0x007CC4B5 to 0x007CC4C6) hands `MarkClaimMargin` (0x007CB870) the place below its run (c - m - 1),
+    /// the place above it (c + m + 1) and the attacker: the attacker's margin is the two places beyond each end of the run it
+    /// claimed, and no other.
+    #[test]
+    fn a_claims_margin_is_the_two_places_beyond_each_end_of_its_run() {
+        let mut world = World::default();
+        let target = creature(&mut world, Vec3::new(0.0, 0.0, 0.0));
+        let a = creature(&mut world, Vec3::new(0.0, 5.0, 0.0));
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        let count = PLACES as i32;
+        let n = ring.claim.iter().filter(|h| **h == a).count() as i32;
+        assert!(n % 2 == 1 && n + 4 <= count, "a run of {n} places");
+        let m = n / 2;
+        let held = |p: i32| ring.claim[p.rem_euclid(count) as usize] == a;
+        let c = (0..count)
+            .find(|&c| (-m..=m).all(|k| held(c + k)))
+            .expect("the claimed places are one run");
+        let mut beyond: Vec<usize> = [c - m - 2, c - m - 1, c + m + 1, c + m + 2]
+            .iter()
+            .map(|p| p.rem_euclid(count) as usize)
+            .collect();
+        beyond.sort_unstable();
+        assert_eq!(margin_of(ring, a), beyond, "run of {n} about place {c}");
+    }
+
     /// A body's guard marks sit two places beyond a span of its covered count, symmetric about its bearing's place, not at the
     /// ends of the run (`MarkMargin` 0x007CB920 from `p - h - 1` and `p + h + 1`, h = (n - 1) >> 1).
     #[test]
