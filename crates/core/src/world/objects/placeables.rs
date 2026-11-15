@@ -120,10 +120,11 @@ impl Functions<'_> {
     /// `BlendTree` (placeable_types, hash 0x70F463FA, AnimBase slot 0x8C at 0x00752068): the host's drawing. Then the stored
     /// state is applied again with the instant flag (0x00752076, [`Functions::for_script_set_placeable_state`]), the use
     /// points are collected (`CollectNodePoints` 0x00751EA0, the host's [`crate::world::game::Data::use_points`], asked when
-    /// wanted), the activity is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200,
-    /// whose walk patch is the host's) and the top height stored (+0x6C8, `GetModelTopHeight` 0x0074CC80, which
-    /// [`super::get_height`] answers from the model's being made). The model-ready byte +0x6D4 it sets is read by nothing but
-    /// the copy (0x007525A4).
+    /// wanted), the activity is set to what `IsActive` answers (slot 0x140 at 0x00752096, `CCPlaceable::SetActive` 0x0074F200:
+    /// `CCObject::SetActive` 0x00698CD0, [`crate::world::World::set_active`], which clears a deactivation pending and so
+    /// leaves such a placeable inactive, then the walk patch, the host's) and the top height stored (+0x6C8,
+    /// `GetModelTopHeight` 0x0074CC80, which [`super::get_height`] answers from the model's being made). The model-ready byte
+    /// +0x6D4 it sets is read by nothing but the copy (0x007525A4).
     pub fn on_model_ready(&mut self, o: u32, failed: bool) {
         if failed {
             return;
@@ -138,7 +139,8 @@ impl Functions<'_> {
         // 0x00752071 `PUSH 0x1`: instant.
         self.for_script_set_placeable_state(o, state, true);
         if let Some(active) = self.world.get(o).map(|p| p.is_active()) {
-            crate::world::set_object_active(self.world, o, active);
+            // 0x00752096: the whole `SetActive`, not the byte alone.
+            self.world.set_active(o, active);
         }
     }
 
@@ -1395,6 +1397,11 @@ mod rules {
         assert_eq!(o.state.get(PLACEABLE_STATE), Some(&7));
         assert_eq!(o.state.get("interactive"), None);
         assert!(!o.strings.contains_key("action_label"));
+        // The activity step (0x00752096) still runs: a deactivation pending is carried out.
+        w.get_mut(p).unwrap().deactivating = true;
+        model_ready(&mut w, p, false);
+        assert!(!w.get(p).unwrap().active);
+        assert_eq!(w.pictures.activity, [(p, false)]);
     }
 
     /// 0x0075208B slot 0x6C (`IsActive` 0x00699FA0) handed to slot 0x140 at 0x00752096: an active placeable stays active and an
@@ -1421,6 +1428,7 @@ mod rules {
         w.get_mut(p).unwrap().deactivating = true;
         model_ready(&mut w, p, false);
         assert!(!w.get(p).unwrap().active);
+        assert!(!w.get(p).unwrap().deactivating, "0x00698D11 clears the pending byte");
         assert_eq!(w.pictures.activity, [(p, false)]);
     }
 
