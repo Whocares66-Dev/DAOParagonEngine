@@ -4187,4 +4187,83 @@ mod tests {
         assert!(!e.invalid && !e.top_skipped && !e.visual_stopped);
         assert!(e.marks.is_empty());
     }
+
+    /// The saved effects `ids` with the priorities `priorities`, read back onto a new area as the load does it, the
+    /// effects at load time 100.
+    fn read_effect_list(ids: &[i32], priorities: &[i32]) -> (World, u32) {
+        let saved: Vec<SavedEffect> = ids
+            .iter()
+            .zip(priorities)
+            .map(|(&id, &priority)| SavedEffect {
+                id,
+                priority,
+                ..saved_effect()
+            })
+            .collect();
+        let mut world = World::default();
+        let module = world.module();
+        let area = world.add(ObjectType::Area, "area", "area", module, paragon_core::math::Vec3::ZERO);
+        apply_area_state(world.get_mut(area).unwrap(), &[], &saved, 100.0);
+        (world, area)
+    }
+
+    /// `EffectList::ReadFromSave` (0x00A64B10): each element of the save's list (0x40EF) is one effect on the holder's
+    /// list, in the save's order (index 0 up to the count, 0x00A64B80..0x00A64BFC; `AddEffect` 0x00A64900 pushes it last).
+    #[test]
+    fn effect_list_read_from_save_lists_every_saved_effect_in_order() {
+        let (world, area) = read_effect_list(&[3, 1, 2], &[1, 1, 1]);
+        let ids: Vec<i32> = world.get(area).unwrap().effects.iter().map(|e| e.id).collect();
+        assert_eq!(ids, [3, 1, 2]);
+    }
+
+    /// Each listed effect is filled by `CGameEffect::ReadFromSave` (0x00A64BDE): its id is the save's, and its fields
+    /// come back as they were saved.
+    #[test]
+    fn effect_list_read_from_save_fills_each_effect_from_its_saved_struct() {
+        let (world, area) = read_effect_list(&[41], &[981]);
+        let e = &world.get(area).unwrap().effects[0];
+        assert_eq!(
+            (e.id, e.kind, e.duration_type),
+            (41, 1014, paragon_core::DURATION_TEMPORARY)
+        );
+        assert_eq!((e.creator, e.ability, e.flags), (77, 10_001, 0x30));
+        assert_eq!((e.animation, e.priority), (148, 981));
+        assert_eq!(e.ints, [7, 8]);
+        assert_eq!(e.engine.ints, [1, 2, 3]);
+    }
+
+    /// The loop only reads and lists (0x00A64BDE, 0x00A64BE6): an effect read back is not applied, and comes back valid
+    /// (+0x48 left 0), so it can be the list's top.
+    #[test]
+    fn effect_list_read_from_save_lists_the_effects_valid_and_unapplied() {
+        let (world, area) = read_effect_list(&[41], &[981]);
+        let o = world.get(area).unwrap();
+        let e = &o.effects[0];
+        assert!(!e.invalid && !e.top_skipped);
+        assert!(e.marks.is_empty());
+        assert_eq!(paragon_core::top_animation_effect(o).map(|e| e.id), Some(41));
+    }
+
+    /// The top after the read is the one `AddEffect` (0x00A64900) leaves adding each in order: the highest priority above
+    /// 0, the latest of equals (`JG` at 0x00A6493A: a new effect takes the top at a priority no lower).
+    #[test]
+    fn effect_list_read_from_save_leaves_the_latest_highest_priority_on_top() {
+        let (world, area) = read_effect_list(&[1, 2, 3, 4], &[5, 9, 9, 3]);
+        let o = world.get(area).unwrap();
+        assert_eq!(paragon_core::top_animation_effect(o).map(|e| e.id), Some(3));
+        let (world, area) = read_effect_list(&[1, 2], &[0, 0]);
+        let o = world.get(area).unwrap();
+        assert_eq!(
+            paragon_core::top_animation_effect(o).map(|e| e.id),
+            None,
+            "no top at priority 0"
+        );
+    }
+
+    /// A save with no effects gives the holder none (`JZ` 0x00A64B71, `JBE` 0x00A64B88).
+    #[test]
+    fn effect_list_read_from_save_an_empty_list_gives_no_effects() {
+        let (world, area) = read_effect_list(&[], &[]);
+        assert!(world.get(area).unwrap().effects.is_empty());
+    }
 }
