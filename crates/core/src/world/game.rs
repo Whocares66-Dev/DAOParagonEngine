@@ -1259,8 +1259,10 @@ mod tests {
         let mut rows = Rows::new();
         rows.insert(ATTRIBUTE, row(Kind::Attribute));
         rows.insert(crate::combat::HEALTH, row(Kind::Depletable));
-        let mut world = crate::world::World::default();
-        world.property_rows = Some(Arc::new(rows));
+        let mut world = crate::world::World {
+            property_rows: Some(Arc::new(rows)),
+            ..Default::default()
+        };
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
