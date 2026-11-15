@@ -822,6 +822,78 @@ mod tests {
         );
     }
 
+    /// A pool wrapped once (through `TakeNextId` 0x004D5DC0), its cursor then moved to `cursor` by an id taken free.
+    fn wrapped_pool_at(cursor: u32) -> IdPool {
+        let mut p = pool_at_its_limit(10, 20);
+        assert_eq!(p.take_next(|_| false), Some(9));
+        assert!(p.wrapped);
+        assert!(p.take_id(cursor, |_| false));
+        assert_eq!(p.cursor, cursor);
+        p
+    }
+
+    /// `WorldDatabase::TakeId` (0x004D5E60), JBE at 0x004D5E78 then JZ at 0x004D5E7D: in an unwrapped pool an id above the
+    /// cursor is granted unasked of the world, even one it holds, and the cursor moves up to it (0x004D5E93).
+    #[test]
+    fn take_id_0x004d5e60_above_the_cursor_unwrapped_is_granted_unchecked() {
+        let mut p = IdPool::new(10, 20);
+        let asked = std::cell::Cell::new(false);
+        assert!(p.take_id(15, |_| {
+            asked.set(true);
+            true
+        }));
+        assert!(!asked.get(), "the world is not asked");
+        assert_eq!(p.cursor, 15);
+    }
+
+    /// 0x004D5E84-0x004D5E8C: an id at or below the cursor is looked up, and refused when the world holds it; the cursor
+    /// stays.
+    #[test]
+    fn take_id_0x004d5e60_a_held_id_at_or_below_the_cursor_is_refused() {
+        let mut p = IdPool::new(10, 20);
+        p.load(15);
+        assert!(!p.take_id(15, |id| id == 15), "at the cursor");
+        assert!(!p.take_id(12, |id| id == 12), "below the cursor");
+        assert_eq!(p.cursor, 15);
+        assert!(!p.wrapped);
+    }
+
+    /// CMP byte [ESI+0xC] at 0x004D5E7A: in a wrapped pool even an id above the cursor is looked up, and refused when held.
+    #[test]
+    fn take_id_0x004d5e60_a_wrapped_pool_checks_ids_above_the_cursor() {
+        let mut p = wrapped_pool_at(12);
+        assert!(!p.take_id(17, |id| id == 17));
+        assert_eq!(p.cursor, 12);
+    }
+
+    /// JBE at 0x004D5E91: a looked-up id found free is granted, and one at or below the cursor leaves the cursor where it is.
+    #[test]
+    fn take_id_0x004d5e60_a_free_id_at_or_below_the_cursor_keeps_the_cursor() {
+        let mut p = IdPool::new(10, 20);
+        p.load(15);
+        assert!(p.take_id(15, |_| false));
+        assert!(p.take_id(11, |id| id == 15));
+        assert_eq!(p.cursor, 15, "the cursor never moves down");
+        let mut p = wrapped_pool_at(12);
+        assert!(p.take_id(5, |_| false));
+        assert_eq!(p.cursor, 12);
+    }
+
+    /// 0x004D5E91 falling to 0x004D5E93: in a wrapped pool a free id above the cursor is granted and the cursor moves up.
+    #[test]
+    fn take_id_0x004d5e60_a_wrapped_pools_free_id_above_moves_the_cursor() {
+        let mut p = wrapped_pool_at(12);
+        let asked = std::cell::Cell::new(false);
+        assert!(p.take_id(17, |_| {
+            asked.set(true);
+            false
+        }));
+        assert!(asked.get(), "the world is asked");
+        assert_eq!(p.cursor, 17);
+        // TakeNextId goes on from the cursor it was moved to.
+        assert_eq!(p.take_next(|_| false), Some(18));
+    }
+
     // An id asked for is kept unless the world has it; then the pool's next takes its place. A save's cursor puts new ids after it.
     #[test]
     fn world_ids_grant_an_asked_id_else_the_next_free_and_resume_from_a_save() {
