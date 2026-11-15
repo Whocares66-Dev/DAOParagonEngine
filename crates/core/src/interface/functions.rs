@@ -187,6 +187,11 @@ const GUIS: &[(u16, u8, &str)] = &[
     // PlayCutscene 0x00651240: pops one object and does nothing else.
     (PLAY_CUTSCENE, 1, "cutscene played"), // PlayCutscene
     // ShowGeneralScoreboardGUI 0x00663030 (scene 0x18), 0x006630D0 championship (0x19), 0x00663170 tournament (0x1A): GUI mode 3, paused, GUI_OPENED.
+    // ShowGeneralScoreboardGUI 0x00663030 pops nothing (`RET 0x8` with no stack read) and answers 0; all it does is send
+    // `SetFullScreenGUIMessage("GeneralScoreboard")` (the name at 0xB07F58, 0x00663053) to the GUI system (0x0066308A).
+    // Left: the scene's opening. `GUIGeneralScoreboard`'s constructor (0x0072D440) gives the scene the movie
+    // `GeneralScoreboard`, which the install has not (dev/GUI_SCENES.md, row 0x18: no movie, not met in play), so Paragon
+    // keeps no such screen and the message names none; the command is taken, logged, and the script goes on.
     (SHOW_GENERAL_SCOREBOARD_GUI, 0, "general scoreboard"), // ShowGeneralScoreboardGUI
     (SHOW_CHAMPIONSHIP_SCOREBOARD_GUI, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
     (SHOW_TOURNAMENT_SCOREBOARD_GUI, 0, "tournament scoreboard"), // ShowTournamentScoreboardGUI
@@ -1606,6 +1611,56 @@ mod tests {
 
     fn pair(a: &str, b: &str) -> (String, String) {
         (a.to_owned(), b.to_owned())
+    }
+
+    /// `ScriptCommand::SHOWGENERALSCOREBOARDGUI` 0x00663030 reads nothing from the script's stack (no StackPop call in
+    /// 0x00663030..0x006630C2): a cell under the call is still there after it, and the command's arity is 0.
+    #[test]
+    fn show_general_scoreboard_gui_0x00663030_takes_no_argument() {
+        use crate::vm::commands::SHOW_GENERAL_SCOREBOARD_GUI;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let under = [I(5), Value::String("kept".into())];
+        let stack = crate::test_support::call_counted(&mut w, hero, SHOW_GENERAL_SCOREBOARD_GUI, &under, 0);
+        assert_eq!(stack.len(), 2, "both cells under the call are left");
+        assert!(stack.contains(&I(5)));
+        assert!(stack.contains(&Value::String("kept".into())));
+        assert_eq!(super::arity(SHOW_GENERAL_SCOREBOARD_GUI), Some(0));
+    }
+
+    /// `ScriptCommand::SHOWGENERALSCOREBOARDGUI` 0x00663030 answers 0 on its only path (`XOR EAX, EAX` at 0x006630B1), with
+    /// no condition before it: the script runs on to what follows, each time it is called.
+    #[test]
+    fn show_general_scoreboard_gui_0x00663030_always_succeeds_and_the_script_goes_on() {
+        use crate::vm::commands::SHOW_GENERAL_SCOREBOARD_GUI;
+        use crate::{Functions, Machine, Op, Script};
+        let (mut w, _) = crate::test_support::world();
+        let show = || Op::Action {
+            command: SHOW_GENERAL_SCOREBOARD_GUI,
+            args: 0,
+        };
+        let ops = vec![show(), show(), Op::Const(I(9)), Op::Retn];
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = w.hero();
+        let ran = machine.run(&script, &mut Functions::new(&mut w));
+        assert!(ran.is_ok(), "the command does not fail");
+        assert_eq!(
+            machine.stack().to_vec(),
+            [I(9)],
+            "the instruction after the two calls ran"
+        );
+    }
+
+    /// `ScriptCommand::SHOWGENERALSCOREBOARDGUI` 0x00663030 is void: it pushes nothing for the script (no StackPush call
+    /// in the function).
+    #[test]
+    fn show_general_scoreboard_gui_0x00663030_pushes_no_result() {
+        use crate::vm::commands::SHOW_GENERAL_SCOREBOARD_GUI;
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let stack = crate::test_support::call(&mut w, hero, SHOW_GENERAL_SCOREBOARD_GUI, &[]);
+        assert!(stack.is_empty(), "{stack:?}");
     }
 
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0: the pair, built from the two strings as given (0x00602B24), goes
