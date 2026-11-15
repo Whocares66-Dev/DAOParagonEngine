@@ -51,11 +51,43 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     }
 }
 
-/// `MovementController::StepPosition` (0x00A63D50): the frame's target along the desired direction by `StepLength` (0x00A63100,
-/// the speed times the frame's seconds), times the corner factor (1: see the call).
-pub fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
-    let step = speed * dt;
-    Vec2::new(here.x + direction.x * step, here.y + direction.y * step)
+/// What a frame of `MovementController::StepPosition` (0x00A63D50) did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SteppedPosition {
+    /// The frame's target (the frame's position, written back at 0x00A63DD1).
+    pub position: Vec2,
+    /// The desired facing `SetDesiredFacing` (0x00A638B0, [`desired_facing_along`]) keeps (+0x90) of the direction to the
+    /// move target, zero where it keeps none; none where the controller has no move target (+0xF8 clear, 0x00A63DDB) and the
+    /// desired facing is left.
+    pub desired_facing: Option<Vec2>,
+}
+
+/// `MovementController::StepPosition` (0x00A63D50), a frame of a driven controller: the position moves along the move
+/// direction (+0x80, `direction`) by `step`, `SlopeFactor`'s (0x00A63450) answer for `StepLength` (0x00A63100) of the speed
+/// `UpdateSpeed` (0x00A635D0) has just set: each lane the factor times the direction rounded to a float (`FSTP float` at
+/// 0x00A63DB5..0x00A63DC5), then added as floats (`ADDPS` at 0x00A63DCE). No waypoint is reached. With a move target
+/// (+0xF8), `DirectionToTarget` (0x00A63770) from the position just stepped to, which `target_direction` answers, is given
+/// to `SetDesiredFacing` (0x00A638B0): its standing turn comes only from state 0, never a stepping controller's, so only
+/// the desired facing it keeps comes of it.
+///
+/// Left to the caller: `UpdateSpeed` (0x00A63D75), `StepLength` (0x00A63D80) and `SlopeFactor` (0x00A63D9D), whose answer
+/// is `step`; the ground normal copied to +0xB0 (0x00A63D96) for `SlopeFactor`; and `TurnTowardMovement` (0x00A63DF7), run
+/// after it whatever happened.
+pub fn step_position(
+    here: Vec2,
+    direction: Vec2,
+    step: f32,
+    target_direction: impl FnOnce(Vec2) -> Option<Vec3>,
+) -> SteppedPosition {
+    let position = Vec2::new(here.x + step * direction.x, here.y + step * direction.y);
+    let desired_facing = target_direction(position).map(|toward| {
+        let Vec3 { x, y, z: _ } = desired_facing_along(toward).unwrap_or(Vec3::ZERO);
+        Vec2::new(x, y)
+    });
+    SteppedPosition {
+        position,
+        desired_facing,
+    }
 }
 
 /// The movement controller's frame time as a whole number of milliseconds (`CCCreature::UpdateMovement` 0x006BB890: the
@@ -1465,9 +1497,134 @@ mod tests {
     fn a_drive_steps_along_its_direction_with_no_end() {
         let mut at = Vec2::new(3.0, 4.0);
         for _ in 0..1000 {
-            at = step_position(at, Vec2::new(1.0, 0.0), 3.5, 0.01);
+            at = step_position(at, Vec2::new(1.0, 0.0), 3.5 * 0.01, |_| None).position;
         }
         assert!((at.x - 38.0).abs() < 1e-2 && (at.y - 4.0).abs() < 1e-2, "{at:?}");
+    }
+
+    /// `StepPosition` (0x00A63D50): the position goes on along the move direction by the step, x and y each.
+    #[test]
+    fn step_position_0x00a63d50_moves_along_the_direction_by_the_step() {
+        let stepped = step_position(Vec2::new(3.0, 4.0), Vec2::new(0.6, 0.8), 2.0, |_| None);
+        assert_eq!(stepped.position, Vec2::new(3.0 + 2.0 * 0.6, 4.0 + 2.0 * 0.8));
+    }
+
+    /// The step is `SlopeFactor`'s answer (0x00A63D9D) for `StepLength` (0x00A63D80) of the speed `UpdateSpeed` (0x00A63D75)
+    /// has just set.
+    #[test]
+    fn step_position_0x00a63d50_steps_by_the_slope_factor_of_the_step_length_of_the_new_speed() {
+        let ms = 16;
+        let speed = update_speed(0.0, 3.5, ms, false, 1.0);
+        let mut controller = movement_controller::MovementController::<()> {
+            motion: Motion::Moving,
+            running: true,
+            speed,
+            ..Default::default()
+        };
+        let direction = Vec2::new(1.0, 0.0);
+        let normal = Vec3::new(-0.5, 0.0, 0.866);
+        let step = controller.slope_factor(step_length(speed, ms), normal, direction.extend(0.0), false);
+        let factor = slope_factor(normal, direction.extend(0.0));
+        assert_eq!(step, step_length(speed, ms) * factor);
+        let stepped = step_position(Vec2::new(0.0, 0.0), direction, step, |_| None);
+        assert_eq!(stepped.position, Vec2::new(step_length(speed, ms) * factor, 0.0));
+    }
+
+    /// Each lane's offset is the step times the direction rounded to a float (0x00A63DB5..0x00A63DC5), added as a float
+    /// (`ADDPS` 0x00A63DCE).
+    #[test]
+    fn step_position_0x00a63d50_rounds_the_offset_then_adds_as_floats() {
+        let (here, step, direction) = (Vec2::new(1.1, -7.3), 0.123_456_f32, Vec2::new(0.3, 0.9539));
+        let stepped = step_position(here, direction, step, |_| None);
+        let x = here.x + (step * direction.x);
+        let y = here.y + (step * direction.y);
+        assert_eq!(stepped.position.x.to_bits(), x.to_bits());
+        assert_eq!(stepped.position.y.to_bits(), y.to_bits());
+    }
+
+    /// `SlopeFactor` is given the move direction (+0x80) as its heading: climbing along it cuts the step though the facing
+    /// runs across the slope.
+    #[test]
+    fn step_position_0x00a63d50_slope_heading_is_the_move_direction() {
+        let mut controller = movement_controller::MovementController::<()> {
+            motion: Motion::Moving,
+            running: true,
+            orientation: Vec3::Y,
+            ..Default::default()
+        };
+        let normal = Vec3::new(-0.5, 0.0, 0.866);
+        let direction = Vec2::new(1.0, 0.0);
+        let step = controller.slope_factor(1.0, normal, direction.extend(0.0), false);
+        assert_eq!(step, slope_factor(normal, direction.extend(0.0)));
+        assert!(step < 1.0);
+        assert_eq!(slope_factor(normal, controller.orientation), 1.0);
+    }
+
+    /// With a move target, the desired facing is `SetDesiredFacing`'s of the direction to the target from the position
+    /// just stepped to (the frame passed at 0x00A63DDD after it was written at 0x00A63DD1).
+    #[test]
+    fn step_position_0x00a63d50_faces_the_target_from_the_position_stepped_to() {
+        let target = Vec2::new(1.0, 5.0);
+        let mut asked_from = None;
+        let stepped = step_position(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 1.0, |from| {
+            asked_from = Some(from);
+            Some(Vec3::new(target.x - from.x, target.y - from.y, 0.0))
+        });
+        assert_eq!(asked_from, Some(Vec2::new(1.0, 0.0)));
+        assert_eq!(stepped.desired_facing, Some(Vec2::new(0.0, 1.0)));
+    }
+
+    /// A direction to the target too short to have a facing clears the desired facing to zero (0x00A63999).
+    #[test]
+    fn step_position_0x00a63d50_too_short_a_target_direction_clears_the_facing() {
+        for toward in [
+            Vec3::ZERO,
+            Vec3::new(crate::math::NO_DIRECTION_SQUARED.sqrt() * 0.5, 0.0, 0.0),
+        ] {
+            let stepped = step_position(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 1.0, |_| Some(toward));
+            assert_eq!(stepped.desired_facing, Some(Vec2::ZERO), "{toward:?}");
+        }
+    }
+
+    /// With no move target (0x00A63DDB) the desired facing is left: none is answered.
+    #[test]
+    fn step_position_0x00a63d50_no_move_target_leaves_the_facing() {
+        let stepped = step_position(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 1.0, |_| None);
+        assert_eq!(stepped.desired_facing, None);
+    }
+
+    /// `SetDesiredFacing` from a stepping controller (not idle, 0x00A63972) keeps the facing and begins no standing turn,
+    /// however far off it is.
+    #[test]
+    fn step_position_0x00a63d50_set_desired_facing_begins_no_standing_turn() {
+        let set = set_desired_facing(Vec3::new(-1.0, 0.0, 0.0), Vec3::Y, false, false, false);
+        assert_eq!(set, DesiredFacing::Held(Vec3::new(-1.0, 0.0, 0.0)));
+    }
+
+    /// A step of zero (a slope factor of 0) leaves the position; the facing toward a move target is still set.
+    #[test]
+    fn step_position_0x00a63d50_zero_step_stays_and_still_faces_the_target() {
+        let here = Vec2::new(2.0, 3.0);
+        let stepped = step_position(here, Vec2::new(1.0, 0.0), 0.0, |_| Some(Vec3::new(0.0, -2.0, 0.0)));
+        assert_eq!(stepped.position, here);
+        assert_eq!(stepped.desired_facing, Some(Vec2::new(0.0, -1.0)));
+    }
+
+    /// `TurnTowardMovement` (0x00A63DF7) runs after the step, toward the desired facing the step set.
+    #[test]
+    fn step_position_0x00a63d50_turn_follows_the_facing_the_step_set() {
+        let stepped = step_position(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0), 1.0, |_| {
+            Some(Vec3::new(0.0, 3.0, 0.0))
+        });
+        let mut controller = movement_controller::MovementController::<()> {
+            motion: Motion::Moving,
+            desired_facing: Vec3::new(1.0, 0.0, 0.0),
+            ..Default::default()
+        };
+        if let Some(facing) = stepped.desired_facing {
+            controller.desired_facing = facing.extend(0.0);
+        }
+        assert_eq!(controller.turn_target(None), Some(Vec3::new(0.0, 1.0, 0.0)));
     }
 
     /// The speed eases at 8 m/s a second (`UpdateSpeed`): from rest to a 3.5 m/s run in 0.44 s, covering 0.77 m, not 3.5 m/s

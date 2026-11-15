@@ -23,7 +23,7 @@ use paragon_core::movement::transition::{
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
     FollowPathInput, Motion, MoveShare, aim_along_path, compute_move_flags, controller_ms, follow_path, is_run_speed,
-    move_rate, ms_seconds, step_length,
+    move_rate, ms_seconds, step_length, step_position,
 };
 use std::sync::{Arc, RwLock};
 
@@ -1222,11 +1222,34 @@ fn walk(
         let mut stopped = false;
         let (next, reaches) = if moving && walker.motion == Motion::Moving {
             match drive {
-                // `StepPosition` (0x00A63D50): the position moves by `StepLength` (0x00A63100: speed x the frame's ms x 0.001)
-                // times `SlopeFactor` (0x00A63450, `slope_factor`, called with the desired direction, +0x80, as its heading)
-                // along the desired direction; no waypoint is reached, and what the step meets (a wall, a creature) is the
-                // capsule controller's below.
-                Some(direction) => (step_position(here, direction, walker.speed * slope, dt), false),
+                // `StepPosition` (0x00A63D50, core's `step_position`): the position moves by `StepLength` (0x00A63100: speed x
+                // the frame's ms x 0.001) times `SlopeFactor` (0x00A63450, `slope_factor`, called with the desired direction,
+                // +0x80, as its heading) along the desired direction; no waypoint is reached, and what the step meets (a wall,
+                // a creature) is the capsule controller's below. With a move target the desired facing is `SetDesiredFacing`'s
+                // (0x00A638B0) of the direction to it from the position stepped to (`DirectionToTarget` 0x00A63770).
+                Some(direction) => {
+                    let z = at.translation.z;
+                    let move_target = walker.move_target;
+                    let stepped = step_position(
+                        here.core(),
+                        direction.core(),
+                        step_length(walker.speed, ms) * slope,
+                        |position| {
+                            move_target.map(|target| {
+                                let from = position.extend(z);
+                                let f = paragon_core::Functions::new(&mut script.bypass_change_detection().0);
+                                paragon_core::strafe::direction_to_target(
+                                    from,
+                                    paragon_core::strafe::aim_point(&f, target, from),
+                                )
+                            })
+                        },
+                    );
+                    if let Some(facing) = stepped.desired_facing {
+                        walker.desired_facing = facing.extend(0.0);
+                    }
+                    (stepped.position.glam(), false)
+                }
                 // `FollowPath` (0x00A64350, core's `follow_path`): the stop's band first; then, while there is a distance left,
                 // `AdvanceAlongPath` (0x00A63F40) steps along the path by `StepLength` times the slope factor and gives the
                 // direction, blended into the last one; its normalised copy is the move direction (+0x80), and the desired
@@ -1687,11 +1710,6 @@ fn walk(
             }
         }
     }
-}
-
-/// `MovementController::StepPosition` (0x00A63D50), the rule in paragon_core::movement.
-pub(crate) fn step_position(here: Vec2, direction: Vec2, speed: f32, dt: f32) -> Vec2 {
-    paragon_core::movement::step_position(here.core(), direction.core(), speed, dt).glam()
 }
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
