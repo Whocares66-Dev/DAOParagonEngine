@@ -4746,6 +4746,67 @@ mod tests {
         assert_eq!(cam.party_z, None);
     }
 
+    /// `GameModeExplore::HandleMessage_CameraZoomInMessage` (0x0070BD70 over `AddWheelZoomIn` 0x007EDB60, the ADD at
+    /// 0x007EDB81): each message adds one notch toward the close view, so two in a frame are two.
+    #[test]
+    fn handle_message_camera_zoom_in_message_0x0070bd70_adds_one_notch() {
+        assert_eq!(wheel_notch(1.0, false), 1.0);
+        let frame: f32 = [1.0, 1.0].iter().map(|&n| wheel_notch(n, false)).sum();
+        assert_eq!(frame, 2.0);
+    }
+
+    /// `AddWheelZoomIn` (0x007EDB7F): while input 23 (`ControlCameraZoomIn`) is down the message adds nothing.
+    #[test]
+    fn handle_message_camera_zoom_in_message_0x0070bd70_adds_nothing_while_the_zoom_in_key_is_down() {
+        assert_eq!(wheel_notch(1.0, true), 0.0);
+    }
+
+    /// The notch's move (`CameraControllerExplore::Update` 0x007714B0): the setting goes toward the close view by
+    /// MouseZoomSensitivity x 0.05 a notch, a tenth at the default 2.
+    #[test]
+    fn handle_message_camera_zoom_in_message_0x0070bd70_a_notch_is_the_sensitivity_times_the_step() {
+        for sensitivity in [2.0, 1.0] {
+            let mut cam = Camera {
+                zoom: 1.0,
+                setting: 0.5,
+                ..Camera::default()
+            };
+            let notches = wheel_notch(1.0, false);
+            cam.zoom_frame(
+                ZoomInput {
+                    notches,
+                    sensitivity,
+                    ..NO_INPUT
+                },
+                None,
+                1.0 / 60.0,
+            );
+            assert!(
+                (cam.setting - (0.5 + sensitivity * ZOOM_STEP)).abs() < 1e-6,
+                "sensitivity {sensitivity}"
+            );
+        }
+        assert_eq!(2.0 * ZOOM_STEP, 0.1);
+    }
+
+    /// The handler is `GameModeExplore`'s, which combat inherits: the message is allowed by the explore and combat modes'
+    /// groups and no other (input/tables.rs), so a dialogue or a screen drops it.
+    #[test]
+    fn handle_message_camera_zoom_in_message_0x0070bd70_is_explore_and_combats_alone() {
+        use crate::input::modes::{InputModes, Slot};
+        use crate::input::tables::Group;
+        let allowed = |group: Group| {
+            let mut modes = InputModes::default();
+            modes.activate(Slot::GameMode, group);
+            modes.allows_text("CameraZoomInMessage")
+        };
+        assert!(allowed(Group::GameModeExplore));
+        assert!(allowed(Group::GameModeCombat));
+        assert!(!allowed(Group::GameModeDialog));
+        assert!(!allowed(Group::GameModeGUI));
+        assert!(!allowed(Group::GameModeCutscene));
+    }
+
     /// `AddWheelZoomIn/Out` (0x007EDB60, 0x007EDB90): the wheel does nothing while the zoom-in key is held.
     #[test]
     fn the_wheel_gives_way_to_the_zoom_in_key() {
