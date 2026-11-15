@@ -1180,7 +1180,8 @@ mod search_tests {
         (goal, asks.into_inner())
     }
 
-    /// NearestFree's stand-in: one metre along the direction asked; GetSafeLocation's (no direction) finds nothing.
+    /// The test's area: a search with a direction (NearestFree 0x0073E7F0) finds the point one metre along it, one with none
+    /// (GetSafeLocation 0x0073E370) finds nothing.
     fn only_toward(at: Vec3, toward: Option<Vec2>) -> Option<Vec3> {
         toward.map(|t| at + t.extend(0.0))
     }
