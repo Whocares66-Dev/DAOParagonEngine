@@ -1899,6 +1899,38 @@ fn equipped_items_scaled_to_a_level() {
     call(&mut w2, &plain, c2, SCALE_EQUIPPED_ITEMS, &[O(c2), I(1)]);
     assert_eq!(call(&mut w2, &plain, c2, GET_ITEM_MATERIAL_TYPE, &[O(b2)]), [I(60)]);
 }
+
+/// `CCItem::GetShowMaterial` (0x00752C80): any ShowMaterial not 0 shows the material (`SETNZ` at 0x00752C88), 2 as well as 1;
+/// a base item with no ShowMaterial cell reads 0 (the default stored before the read, 0x00754830) and is not scaled.
+#[test]
+fn get_show_material_0x00752c80_any_value_but_0_shows_and_a_missing_cell_does_not() {
+    /// Fixture: the scaling boots' base item (light boots, `Tables::new`).
+    const BOOTS: i32 = 1;
+    let scaled = |show: Option<i32>| {
+        let mut data = Tables::new();
+        let key = (BITM_BASE, "showmaterial".to_string(), BOOTS);
+        match show {
+            Some(v) => _ = data.ints.insert(key, v),
+            None => _ = data.ints.remove(&key),
+        }
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let made = call(
+            &mut w,
+            &data,
+            c,
+            CREATE_ITEM_ON_OBJECT,
+            &[r("scaling_boots"), O(c), I(1), s(""), I(0), I(1)],
+        );
+        let [O(boots)] = made[..] else { panic!() };
+        call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(6), I(-1)]);
+        // Level 2: Material1 of progression 45, material type 82 (the boots are made of 60).
+        call(&mut w, &data, c, SCALE_EQUIPPED_ITEMS, &[O(c), I(2)]);
+        call(&mut w, &data, c, GET_ITEM_MATERIAL_TYPE, &[O(boots)])
+    };
+    assert_eq!(scaled(Some(2)), [I(82)]);
+    assert_eq!(scaled(None), [I(60)]);
+}
 fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
     w.get(c)
         .unwrap()
