@@ -3556,44 +3556,278 @@ mod tests {
         None
     }
 
-    /// `CCObject::MeleeRingSpot` (0x0069A0E0): the use's walk goes to the item's own position, x, y and z (+0x120..+0x128),
-    /// its height the item's own and not the ground's under it (the walk grid's floor is 0 here), the asker's place apart.
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0): the use's walk goes to a waypoint's own position, x, y and z (+0x120..+0x128),
+    /// its height the waypoint's own and not the ground's under it (the walk grid's floor is 0 here), the asker's place apart.
     #[test]
-    fn melee_ring_spot_0x0069a0e0_a_use_walks_to_the_items_own_position() {
+    fn melee_ring_spot_0x0069a0e0_a_use_walks_to_the_objects_own_position() {
         let at = Vec3::new(3.0, 2.0, 1.5);
-        let (mut w, c, _) = using(ObjectType::Item, at);
+        let (mut w, c, _) = using(ObjectType::Waypoint, at);
         let mut grid = open_ground();
         assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at));
     }
 
-    /// `CCObject::MeleeRingSpot` (0x0069A0E0) answers 1 always (0x0069A0F3 `MOV AL, 0x1`): a use of an item over a walk grid
-    /// is never COMMAND_FAILED_NO_SPACE_IN_MELEE_RING, where a placeable's own spot (slot 0x98, `CCPlaceable::MeleeRingSpot`
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0) answers 1 always (0x0069A0F3 `MOV AL, 0x1`): a use of a waypoint over a walk
+    /// grid is never COMMAND_FAILED_NO_SPACE_IN_MELEE_RING, where a placeable's own spot (slot 0x98, `CCPlaceable::MeleeRingSpot`
     /// 0x0074F240, none from this host) fails the use -5.
     #[test]
-    fn melee_ring_spot_0x0069a0e0_a_use_of_an_item_always_finds_its_spot() {
-        // The item's spot is found: the use goes on to its walk, the command not ended.
+    fn melee_ring_spot_0x0069a0e0_a_use_of_a_waypoint_always_finds_its_spot() {
+        // The waypoint's spot is found: the use goes on to its walk, the command not ended.
         let at = Vec3::new(3.0, 0.0, 0.0);
-        let (mut w, c, _) = using(ObjectType::Item, at);
+        let (mut w, c, _) = using(ObjectType::Waypoint, at);
         let mut grid = open_ground();
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
         assert!(!w.finished(c));
         // A placeable's spot is its own slot's, and none fails the use.
-        let (mut w, c, _) = using(ObjectType::Placeable, at);
+        let (mut w, c, p) = using(ObjectType::Placeable, at);
+        w.get_mut(p).unwrap().state.insert("health", 1);
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
     }
 
-    /// `CCObject::MeleeRingSpot` (0x0069A0E0) is the base slot: a waypoint, a trigger and a store answer their own position as
-    /// an item does.
+    /// `CCObject::MeleeRingSpot` (0x0069A0E0) is the base slot: a waypoint (health 1) answers its own position. An item, a
+    /// trigger and a store have health -1, so `ApproachTargetValid` (0x007A59C0, dead not allowed) fails their walk -7 before
+    /// any spot is asked ([`approach_melee_0x007aa560_a_dead_target_fails_minus_7`]).
     #[test]
-    fn melee_ring_spot_0x0069a0e0_every_other_object_walks_to_its_position() {
-        for kind in [ObjectType::Waypoint, ObjectType::Trigger, ObjectType::Store] {
-            let at = Vec3::new(-3.0, 2.5, 0.25);
-            let (mut w, c, _) = using(kind, at);
-            let mut grid = open_ground();
-            assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at), "{kind:?}");
+    fn melee_ring_spot_0x0069a0e0_a_waypoint_walks_to_its_position() {
+        let at = Vec3::new(-3.0, 2.5, 0.25);
+        let (mut w, c, _) = using(ObjectType::Waypoint, at);
+        let mut grid = open_ground();
+        assert_eq!(use_spot_walked(&mut w, c, &mut grid), Some(at));
+    }
+
+    // `CSSubActionHandler::ApproachMelee` (0x007AA560) toward an object that is no creature (sub-action 4 of a use or of a move
+    // to a placeable).
+
+    /// The use's command ends of `c` after one more step.
+    fn ended(w: &mut World, c: u32) -> Vec<(i32, i32)> {
+        w.advance_step();
+        ends(w, c)
+    }
+
+    /// 0x007AA5D3 `CALL ApproachTargetValid(target, creature, 0.0, 0)`, 0x007AA5DC `MOV EAX, 0xfffffff9`: a target whose health
+    /// is at or below 0 (an item's, a trigger's and a store's -1, a placeable's 0) fails the walk -7 on its first run, nothing
+    /// walked.
+    #[test]
+    fn approach_melee_0x007aa560_a_dead_target_fails_minus_7() {
+        for kind in [
+            ObjectType::Item,
+            ObjectType::Trigger,
+            ObjectType::Store,
+            ObjectType::Placeable,
+        ] {
+            let (mut w, c, _) = using(kind, Vec3::new(3.0, 0.0, 0.0));
+            let mut host = Bare {
+                spot: Some(Vec2::new(2.0, 0.0)),
+                ..Bare::default()
+            };
+            step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+            assert!(
+                host.carrying.searching.is_none() && host.carrying.using.is_none(),
+                "{kind:?}"
+            );
+            assert_eq!(
+                ended(&mut w, c),
+                [(crate::USE_OBJECT, crate::TARGET_DESTROYED)],
+                "{kind:?}"
+            );
         }
+    }
+
+    /// ApproachTargetValid's area test (0x007A59F2): a target in another area than the walker fails -7 on the first run.
+    #[test]
+    fn approach_melee_0x007aa560_a_target_in_another_area_fails_minus_7() {
+        let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+        w.get_mut(p).unwrap().area += 1;
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
+        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TARGET_DESTROYED)]);
+    }
+
+    /// A use of a live placeable at (3, 0) whose spot this host answers at (2, 0), stepped until its walk is under way: the
+    /// world, the user, the placeable, the host, the grid and the time reached.
+    fn use_walking() -> (World, u32, u32, Bare, WalkGrid, f32) {
+        let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
+        let mut host = Bare {
+            spot: Some(Vec2::new(2.0, 0.0)),
+            ..Bare::default()
+        };
+        let mut grid = open_ground();
+        let mut now = 0.0;
+        while host.carrying.using.is_none() {
+            assert!(now < 2.5 && !w.finished(c), "the walk begins");
+            step_on(&mut w, &mut host, c, now, &mut grid);
+            now += 0.05;
+        }
+        (w, c, p, host, grid, now)
+    }
+
+    /// The first run of a walk to an object that is no creature sets int 3 to 1500 (0x007AA71D) and vector 3 to the target's
+    /// place (0x007AA6E6), which the walk keeps.
+    #[test]
+    fn approach_melee_0x007aa560_the_first_run_arms_the_spots_renewal() {
+        let (_, _, _, host, _, _) = use_walking();
+        let u = host.carrying.using.expect("the walk");
+        assert_eq!(u.seen, Vec2::new(3.0, 0.0));
+        assert!(u.renew_ms <= crate::approach::USE_SPOT_RENEW_MS && u.renew_ms > 0);
+        assert_eq!(u.spot.xy(), Vec2::new(2.0, 0.0));
+    }
+
+    /// A later run (0x007AA684 `JNZ`) with EFFECT_FLAG_DISABLE_MOVEMENT (bit 0 of `GetEffectsFlags`, 0x007AA875) fails -8.
+    #[test]
+    fn approach_melee_0x007aa560_a_later_run_with_movement_disabled_fails_minus_8() {
+        let (mut w, c, _, mut host, mut grid, now) = use_walking();
+        w.get_mut(c).unwrap().effects.push(crate::EffectData {
+            flags: crate::combat::attack::FLAG_MOVEMENT_DISABLED,
+            ..crate::EffectData::default()
+        });
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert!(host.carrying.using.is_none());
+        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TURN_DISABLED)]);
+    }
+
+    /// A later run tests the target again (0x007AA5D3): a placeable dead since the walk began fails it -7.
+    #[test]
+    fn approach_melee_0x007aa560_a_later_run_fails_minus_7_for_a_target_dead_since() {
+        let (mut w, c, p, mut host, mut grid, now) = use_walking();
+        w.get_mut(p).unwrap().state.insert("health", 0);
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TARGET_DESTROYED)]);
+    }
+
+    /// 0x007AA8DD..0x007AA92D, 0x007AA96E: once int 3 has run out the spot is asked again; none found fails -5.
+    #[test]
+    fn approach_melee_0x007aa560_a_spot_asked_again_and_not_found_fails_minus_5() {
+        let (mut w, c, _, mut host, mut grid, now) = use_walking();
+        host.carrying.using.as_mut().unwrap().renew_ms = 0;
+        host.spot = None;
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+    }
+
+    /// Data whose every placeable has a 20 m walk patch about it (for `CCCreature::PathBlocker` 0x006A7E10's cover test).
+    struct Covering;
+
+    impl crate::Data for Covering {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+            Some(crate::movement::walkgrid::WalkPatch {
+                columns: 20,
+                rows: 20,
+                cell: 1.0,
+                base: Vec2::new(-9.5, -9.5),
+                padding: 0.0,
+                cells: vec![0; 400],
+            })
+        }
+    }
+
+    /// 0x007AA7D1..0x007AA862: the move update's -9 whose blocker (PathBlocker) is the use's own target asks the spot again
+    /// with the retry argument and answers 0, the walk going on to it, on every such -9 (the spot behind barred again asks
+    /// again), int 3 set to 1500 (0x007AA846); a retry that finds no spot fails -5 (0x007AA822).
+    #[test]
+    fn approach_melee_0x007aa560_a_path_barred_by_its_target_asks_the_spot_again_each_time() {
+        // A wall of blocked cells across column 12 (x 1.25), its middle rows a shut door (kind 7), the placeable on the door.
+        let barred = || {
+            let mut g = open_ground();
+            for row in 0..20 {
+                g.set_kind(row, 12, if (9..=11).contains(&row) { 7 } else { 8 });
+            }
+            g
+        };
+        let run = |spot_on_retry: Option<Vec2>| {
+            let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(1.25, 0.25, 0.0), |t| use_of(t, 0.0));
+            let mut host = Bare {
+                spot: Some(Vec2::new(2.0, 0.25)),
+                ..Bare::default()
+            };
+            let mut grid = barred();
+            let mut retries = 0;
+            for i in 0..60 {
+                let mut f = Functions::new(&mut w);
+                f.data = Some(&Covering);
+                let mut cx = StepCx {
+                    f: &mut f,
+                    ctx: crate::move_update::PathContext {
+                        data: Some(&Covering),
+                        scene: None,
+                        focus: None,
+                        safe_spot: &nowhere,
+                    },
+                    grid: Some(&mut grid),
+                    object: c,
+                    now: i as f32 * 0.05,
+                    frame_ms: 50.0,
+                    update_ms: 50.0,
+                };
+                step_commands(&mut cx, &mut host);
+                if let Some(Searching {
+                    calls: 0,
+                    then:
+                        Then::Use {
+                            retried: true,
+                            renew_ms,
+                            ..
+                        },
+                    ..
+                }) = host.carrying.searching
+                {
+                    assert_eq!(renew_ms, crate::approach::USE_SPOT_RENEW_MS);
+                    retries += 1;
+                    host.spot = spot_on_retry;
+                }
+                if w.finished(c) {
+                    break;
+                }
+            }
+            (w, c, p, retries)
+        };
+        let (mut w, c, p, retries) = run(Some(Vec2::new(2.0, 0.25)));
+        assert_eq!(w.path_blockers.get(&c), Some(&p), "the target bars the path");
+        assert!(retries >= 2, "asked again on each -9: {retries}");
+        assert!(ended(&mut w, c).is_empty(), "the walk goes on");
+
+        let (mut w, c, _, retries) = run(None);
+        assert_eq!(retries, 1);
+        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+    }
+
+    /// 0x007AA976..0x007AA9A4: a spot asked again more than 0.1 m from the walk's own is the new goal, searched afresh with
+    /// no stop asked (flag 0 set), vector 3 the target's place; within 0.1 m nothing changes but int 3, back to 1500.
+    #[test]
+    fn approach_melee_0x007aa560_a_spot_asked_again_moves_the_goal_only_past_a_tenth() {
+        let (mut w, c, _, mut host, mut grid, now) = use_walking();
+        host.carrying.using.as_mut().unwrap().renew_ms = 0;
+        host.spot = Some(Vec2::new(2.05, 0.0));
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert!(host.carrying.searching.is_none(), "no new search for 0.05 m");
+        let u = host.carrying.using.expect("the walk goes on");
+        assert_eq!(u.spot.xy(), Vec2::new(2.0, 0.0));
+        assert_eq!(u.renew_ms, crate::approach::USE_SPOT_RENEW_MS);
+
+        let (mut w, c, _, mut host, mut grid, now) = use_walking();
+        host.carrying.using.as_mut().unwrap().renew_ms = 0;
+        host.spot = Some(Vec2::new(2.0, 1.0));
+        step_on(&mut w, &mut host, c, now, &mut grid);
+        assert!(!w.finished(c));
+        let goal = host
+            .carrying
+            .searching
+            .as_ref()
+            .map(|s| s.goal.xy())
+            .or(host.carrying.using.map(|u| u.spot.xy()));
+        assert_eq!(goal, Some(Vec2::new(2.0, 1.0)), "the new spot is the goal");
     }
 
     // `Commands::UseObjectStart` (0x00745920): for a creature, sub-action 4 (the walk to the use spot) on fresh data, then
@@ -3638,7 +3872,7 @@ mod tests {
     #[test]
     fn use_object_start_0x00745920_walks_a_creature_to_the_use_spot_with_no_band() {
         let at = Vec3::new(3.0, 0.0, 0.0);
-        let (mut w, c, target) = using(ObjectType::Item, at);
+        let (mut w, c, target) = using(ObjectType::Waypoint, at);
         let mut grid = open_ground();
         let mut host = Bare::default();
         let mut walking = None;
@@ -3655,7 +3889,8 @@ mod tests {
             Using {
                 target,
                 spot: at,
-                uses: true
+                uses: true,
+                ..walk
             }
         );
         let band = host.carrying.band.expect("the walk's band");
@@ -3676,7 +3911,7 @@ mod tests {
     #[test]
     fn use_object_start_0x00745920_a_uses_walk_takes_no_move_target() {
         let at = Vec3::new(1.2, 0.0, 0.0);
-        let (mut w, c, _) = using(ObjectType::Item, at);
+        let (mut w, c, _) = using(ObjectType::Waypoint, at);
         let area = w.get(c).unwrap().area;
         let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
         w.get_mut(c).unwrap().creature.attack_target = Some(foe);

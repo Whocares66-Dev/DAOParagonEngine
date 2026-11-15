@@ -7,7 +7,7 @@ use super::carrying::Using;
 use super::step::{CommandHost, StepCx, begin_talk, stand, use_placeable};
 use crate::SUCCESSFUL;
 use crate::approach::{Approach, Band, TIMEOUT, fighting};
-use crate::math::Vec3;
+use crate::math::{Vec2, Vec3};
 use crate::move_update::{PathCall, mover_of, plain_goal};
 use crate::movement::walkgrid::Answer;
 use crate::performing::{run_flag, runs};
@@ -30,14 +30,17 @@ pub enum Then {
     },
     /// A walk to a placeable's use spot (ApproachMelee 0x007AA560, sub-action 4): a use's, then sub-action 21's use (`uses`,
     /// CommandUseObject), or a move to the placeable's, which ends with the walk (`MoveToObjectStart` 0x00746F00 adds sub-action 4
-    /// alone). `retried` once the spot was asked again for a barred path whose blocker is the target; `timer` the approach's
-    /// countdown while the search runs, armed where the command's float 5 is above 0 (0x007AA6A8).
+    /// alone). `retried` once the spot was asked again (a later run's: for a barred path whose blocker is the target, or
+    /// [`crate::approach::use_spot_due`]); `timer` the approach's countdown while the search runs, armed where the command's
+    /// float 5 is above 0 (0x007AA6A8); `renew_ms` and `seen` the walk's int 3 and vector 3 ([`super::carrying::Using`]).
     Use {
         target: u32,
         personal_space: f32,
         retried: bool,
         uses: bool,
         timer: Option<Approach>,
+        renew_ms: i32,
+        seen: Vec2,
     },
     /// A conversation's walk (sub-action 15, or 14 to a placeable), then sub-action 12's EVENT_TYPE_DIALOGUE; the band
     /// ([`Searching::range`]) ends a walk to a creature within its reach.
@@ -152,13 +155,13 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
     host.parts().0.growing = None;
     // The first run of MoveToLocation (0x007A99B0 at 0x007A9B96), ApproachRanged (0x007AA200 at 0x007AA4AB) and ApproachMelee
     // (0x007AA560 at 0x007AA786) switches off the modes whose AutoCancel has bit 0, after their `SetWeaponState`; a retarget's
-    // search is the same run going on.
+    // search is the same run going on, and a use spot asked again a later run's (0x007AA92D, 0x007AA81E: no modes).
     if search.calls == 1
         && matches!(
             search.then,
             Then::Move { retarget: false, .. }
                 | Then::Object { .. }
-                | Then::Use { .. }
+                | Then::Use { retried: false, .. }
                 | Then::Talk { .. }
                 | Then::Interact
         )
@@ -299,7 +302,13 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
             host.begin_move();
         }
         Then::Use {
-            target, uses, timer, ..
+            target,
+            personal_space,
+            uses,
+            timer,
+            renew_ms,
+            seen,
+            ..
         } => {
             let spot = goal.xy();
             if points.len() < 2 {
@@ -329,6 +338,9 @@ pub(super) fn step_search<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost
                 target,
                 spot: spot.extend(floor),
                 uses,
+                personal_space,
+                renew_ms,
+                seen,
             });
             c.approach_timer = timer;
             host.begin_move();
@@ -425,28 +437,32 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
     // target itself, not a creature, asks the spot again with the 5th argument set (`CCPlaceable::GetUseSpot` 0x0074F240
     // then jumps past the line spot's and the near side's tests to the spot behind, 0x0074F4D3: UseRing::retry) and answers
     // 0; the new goal's search (flag 3, set by 0x007A6CA0 when its chooser succeeds, 0x007A6D82) starts on the next update.
-    // A known difference: asked once here; the engine asks again on every such -9, and its int 3 = 1500 is a
-    // countdown in ms between re-asks of the spot (5th argument 0) on the later runs, not ported.
+    // Asked on every such -9 (a spot behind barred again asks again), int 3 set to 1500 (0x007AA846); no spot is -5
+    // (0x007AA822 `JZ 0x007aa654`).
     let here = host.here();
     if let Then::Use {
         target,
         personal_space,
-        retried: false,
         uses,
         timer,
+        seen,
+        ..
     } = *then
         && cx.f.world.path_blockers.get(&object) == Some(&target)
         && let Some(g) = cx.grid.as_deref()
-        && let Some(spot) = cx.f.world.get(target).and_then(|t| {
-            // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
-            // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
-            // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-            let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
-            // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
-            let probe = cx.f.safe_probe(object, false);
-            host.use_spot(g, t, here, personal_space, eye, true, &probe)
-        })
+        && let Some(t) = cx.f.world.get(target)
     {
+        // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
+        // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
+        // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
+        let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
+        // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
+        let probe = cx.f.safe_probe(object, false);
+        let Some(spot) = host.use_spot(g, t, here, personal_space, eye, true, &probe) else {
+            let_go(host);
+            cx.f.world.complete(object, crate::swing::NO_SPACE);
+            return;
+        };
         host.parts().0.searching = Some(Searching {
             command,
             goal: spot.extend(0.0),
@@ -458,10 +474,18 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
                 retried: true,
                 uses,
                 timer,
+                renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+                seen,
             },
         });
         return;
     }
+    let_go(host);
+    cx.f.world.complete_no_path(object);
+}
+
+/// A failed walk's state let go, a move under way stopping where it is.
+fn let_go<N>(host: &mut dyn CommandHost<N>) {
     let c = host.parts().0;
     c.using = None;
     c.talking = None;
@@ -471,7 +495,6 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
         c.goal = None;
         stand(host);
     }
-    cx.f.world.complete_no_path(object);
 }
 
 /// One more call of a walk's search once it has answered with a path not yet done: the move update calls RequestPath each
@@ -570,6 +593,8 @@ mod tests {
             retried,
             uses: true,
             timer: None,
+            renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+            seen: Vec2::ZERO,
         };
         assert!(moving(false).asks_stop());
         assert!(use_(false).asks_stop());
@@ -591,6 +616,8 @@ mod tests {
             retried: false,
             uses: false,
             timer,
+            renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+            seen: Vec2::ZERO,
         };
         assert!(walk.timer_mut().is_some());
         let mut object = Then::Object { timer };

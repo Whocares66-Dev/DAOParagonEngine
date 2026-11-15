@@ -21,6 +21,12 @@ pub struct Using {
     pub target: u32,
     pub spot: Vec3,
     pub uses: bool,
+    /// The user's personal space, the spot's asks' (float 3).
+    pub personal_space: f32,
+    /// What is left until the spot is asked again (int 3, [`crate::approach::use_spot_due`]).
+    pub renew_ms: i32,
+    /// The target's place when the spot last became the goal (vector 3).
+    pub seen: Vec2,
 }
 
 /// A walk to a creature that follows it (ApproachRanged 0x007AA200, sub-action 15: a MoveToObject, a talk): on every run after

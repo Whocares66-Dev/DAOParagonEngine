@@ -189,6 +189,33 @@ pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
             .is_some_and(|o| o.kind != ObjectType::Creature && o.state.get("base_type").copied() != Some(1))
 }
 
+/// The milliseconds between `ApproachMelee`'s re-asks of a use spot (its int 3, `PUSH 0x5dc` at 0x007AA71D, 0x007AA846,
+/// 0x007AA8F6 and 0x007AA92D).
+pub const USE_SPOT_RENEW_MS: i32 = 1500;
+
+/// How far a use spot asked again must lie from the walk's (vector 1) to be its new goal, squared and flat: the float 0.01 at
+/// 0x00AF7498, compared at 0x007AA994.
+const USE_SPOT_MOVED_SQUARED: f32 = 0.01;
+
+/// `ApproachMelee` (0x007AA560)'s later run toward an object that is no creature, whether the use spot is asked again
+/// (0x007AA8DD..0x007AA92D): its int 3 (`renew_ms`) less the creature's update's milliseconds (`ObjectTimer` +8, read at
+/// 0x007AA8EC) below 0 (`JNS` at 0x007AA8EF), or, else, the object moved from where the spot was last asked (`moved`:
+/// [`goal_moved`] of vector 3 to vector 0, 0x007AA919). A re-ask sets int 3 back to 1500 (0x007AA92D); otherwise it keeps
+/// what is left.
+pub fn use_spot_due(renew_ms: &mut i32, ms: i32, moved: impl FnOnce() -> bool) -> bool {
+    let left = renew_ms.wrapping_sub(ms);
+    let due = left < 0 || moved();
+    *renew_ms = if due { USE_SPOT_RENEW_MS } else { left };
+    due
+}
+
+/// Whether a use spot asked again (`asked`) is the walk's new goal (0x007AA976..0x007AA9A2): the flat squared distance from
+/// the walk's own (vector 1, `spot`; the differences floats, `SUBPS` at 0x007AA986) above 0.01 (`Vector3::LengthSquared2D`
+/// 0x004EADB0; a NaN is no move, `TEST AH, 0x41`).
+pub fn use_spot_moved(spot: Vec2, asked: Vec2) -> bool {
+    (spot - asked).length_squared() > USE_SPOT_MOVED_SQUARED
+}
+
 /// A ranged approach's run: where the walker and the target stand, the sub-action's floats 0 and 1, whether the target is
 /// seen (true where no sight is needed) and both personal spaces.
 pub struct Ranged {
@@ -910,6 +937,60 @@ mod tests {
         assert_eq!(approach.band_goal(), Some(Vec2::new(6.0, 0.0)));
         assert_eq!(approach.band.map(|b| b.float2), Some(9.0));
         assert!(approach.regoaled);
+    }
+
+    /// `ApproachMelee` (0x007AA560) at 0x007AA8DD..0x007AA905: int 3 less the update's ms, kept while not below 0 and the
+    /// target unmoved; below 0 (`JNS` not taken) the spot is due and int 3 is 1500 again; exactly 0 left is not due.
+    #[test]
+    fn approach_melee_0x007aa560_asks_the_spot_again_when_int_3_runs_below_0() {
+        let mut left = USE_SPOT_RENEW_MS;
+        assert!(!use_spot_due(&mut left, 50, || false));
+        assert_eq!(left, USE_SPOT_RENEW_MS - 50);
+        let mut left = 50;
+        assert!(!use_spot_due(&mut left, 50, || false), "0 left is not below 0");
+        assert_eq!(left, 0);
+        let mut left = 50;
+        assert!(use_spot_due(&mut left, 51, || false));
+        assert_eq!(left, USE_SPOT_RENEW_MS);
+    }
+
+    /// 0x007AA90C..0x007AA92D: with int 3 not run out, a target moved from vector 3 (ApproachGoalMoved) makes the spot due and
+    /// sets int 3 back to 1500; run out, the move is not asked (0x007AA905 `JNZ 0x007aa92d`).
+    #[test]
+    fn approach_melee_0x007aa560_asks_the_spot_again_when_the_target_moved() {
+        let mut left = 700;
+        assert!(use_spot_due(&mut left, 50, || true));
+        assert_eq!(left, USE_SPOT_RENEW_MS);
+        let mut left = 10;
+        assert!(use_spot_due(&mut left, 50, || panic!("not asked once int 3 is out")));
+        // With the walker far from vector 3, a target moved 2 m from it is a move; one moved 1 m is not.
+        let (sent, here) = (Vec2::new(10.0, 0.0), Vec2::ZERO);
+        let mut left = 700;
+        assert!(use_spot_due(&mut left, 50, || goal_moved(
+            Some(sent),
+            here,
+            Vec2::new(10.0, 2.0),
+            0.0
+        )));
+        let mut left = 700;
+        assert!(!use_spot_due(&mut left, 50, || goal_moved(
+            Some(sent),
+            here,
+            Vec2::new(10.0, 1.0),
+            0.0
+        )));
+    }
+
+    /// 0x007AA976..0x007AA9A2: the spot asked again is the new goal only where its flat squared distance from vector 1 is above
+    /// 0.01 (0.1 m); z plays no part, and a NaN is no move.
+    #[test]
+    fn approach_melee_0x007aa560_a_new_spot_is_the_goal_only_past_a_tenth_of_a_metre() {
+        let spot = Vec2::new(2.0, 0.0);
+        assert!(!use_spot_moved(spot, spot));
+        assert!(!use_spot_moved(spot, Vec2::new(2.05, 0.05)));
+        assert!(!use_spot_moved(spot, Vec2::new(2.1, 0.0)), "exactly 0.1 m is not above");
+        assert!(use_spot_moved(spot, Vec2::new(2.0, 0.11)));
+        assert!(!use_spot_moved(spot, Vec2::new(f32::NAN, 0.0)));
     }
 
     /// A run of a ranged approach along x with the floats as given and no stop clip.
