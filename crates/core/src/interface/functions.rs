@@ -5862,6 +5862,38 @@ mod tests {
         assert_eq!(log, ["gui: store"]);
     }
 
+    /// `Store::HandleMessage_OpenStoreMessage` 0x007EB9D0: the `Store` token is bound to each store sent the message,
+    /// unconditionally (`TokenManager::SetObject` at 0x007EBA41 overwrites), so a second store opened replaces the first.
+    #[test]
+    fn handle_message_open_store_message_0x007eb9d0_a_later_store_rebinds_the_token() {
+        let mut w = crate::World::default();
+        let first = add_object(&mut w, crate::ObjectType::Store);
+        let second = add_object(&mut w, crate::ObjectType::Store);
+        open_store_run(&mut w, Value::Object(first));
+        assert_eq!(w.interface.store, Some(first));
+        let (ran, _, log) = open_store_run(&mut w, Value::Object(second));
+        assert!(ran);
+        assert_eq!(w.interface.store, Some(second));
+        assert_eq!(log, ["gui: store"]);
+        // The first again: the token follows the last store sent the message.
+        open_store_run(&mut w, Value::Object(first));
+        assert_eq!(w.interface.store, Some(first));
+    }
+
+    /// 0x007EB9D0 asks for the full-screen `Store` GUI at every message (`SetFullScreenGUIMessage("Store")` sent at
+    /// 0x007EBA9F, no test before it): opening the store already bound asks again, still over that store.
+    #[test]
+    fn handle_message_open_store_message_0x007eb9d0_asks_for_the_screen_each_time() {
+        let mut w = crate::World::default();
+        let store = add_object(&mut w, crate::ObjectType::Store);
+        for _ in 0..2 {
+            let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
+            assert!(ran);
+            assert_eq!(w.interface.store, Some(store));
+            assert_eq!(log, ["gui: store"]);
+        }
+    }
+
     /// An object that is no store (the virtual +0x50 answers null, `JZ` at 0x0065A921) is sent nothing: the screen is not
     /// opened, and a store opened before is kept.
     #[test]
