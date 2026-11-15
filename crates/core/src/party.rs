@@ -3232,17 +3232,20 @@ mod tests {
     fn setailevel_0x00659e40_an_id_get_object_by_id_misses_changes_nothing() {
         let mut w = World::default();
         let hero = w.hero();
-        let area = w.get(hero).unwrap().area;
         let module = w.module();
         let party = w.party();
+        let area = w.add(ObjectType::Area, "a", "a", module, Vec3::ZERO);
+        assert!(w.get(area).is_some());
         for o in [area, module, party] {
             if w.get(o).is_none() {
-                continue;
+                continue; // a world that holds no such object has nothing to change
             }
             let before = held_ai_level(&w, o);
-            call(&mut w, hero, SET_AI_LEVEL, &[O(o), I(2)]);
-            assert_eq!(held_ai_level(&w, o), before, "{o}");
-            assert_eq!(w.get(o).unwrap().state.get(AI_LOCK), None, "{o}");
+            for level in [2, -1] {
+                call(&mut w, hero, SET_AI_LEVEL, &[O(o), I(level)]);
+                assert_eq!(held_ai_level(&w, o), before, "{o} {level}");
+                assert_eq!(w.get(o).unwrap().state.get(AI_LOCK), None, "{o} {level}");
+            }
         }
         assert!(call(&mut w, hero, SET_AI_LEVEL, &[O(9999), I(2)]).is_empty());
         assert!(w.get(9999).is_none());
