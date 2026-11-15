@@ -5675,6 +5675,85 @@ mod combat_tests {
         assert!(!ranged(&mut w, Some(&PLAIN), staff));
     }
 
+    /// apr_base's CombatModelTree by row, nothing else: the cells `CAppearance::IsCombatHumanoid` (0x0069F030) reads.
+    struct CombatTrees(&'static [(i32, &'static str)]);
+
+    impl Data for CombatTrees {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == crate::tables::TABLE_APPEARANCE && column == "CombatModelTree")
+                .then(|| self.0.iter().find(|(r, _)| *r == row).map(|(_, name)| name.to_string()))
+                .flatten()
+        }
+    }
+
+    /// Rows: 1 a humanoid, 2 the same name with capitals, 3 a dragon, 4 an empty cell; 5 has no cell.
+    const COMBAT_TREES: CombatTrees = CombatTrees(&[
+        (1, "combat_humanoid.anb"),
+        (2, "Combat_Humanoid.anb"),
+        (3, "c_dragona_cbt.anb"),
+        (4, ""),
+    ]);
+
+    /// `ForScript_IsHumanoid` (0x006A25A0) of a creature of `appearance`, over `data`.
+    fn is_humanoid(data: Option<&dyn Data>, appearance: i32) -> bool {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        w.get_mut(c).unwrap().appearance = appearance;
+        let mut f = Functions::new(&mut w);
+        f.data = data;
+        super::combat_humanoid(&f, c)
+    }
+
+    /// `ForScript_IsHumanoid` (0x006A25A0): a creature whose row's CombatModelTree contains "combat_humanoid" is a humanoid
+    /// (`wstring::find` at 0x0069F0B7 not -1).
+    #[test]
+    fn for_script_is_humanoid_0x006a25a0_combat_humanoid_tree_is_a_humanoid() {
+        assert!(is_humanoid(Some(&COMBAT_TREES), 1));
+    }
+
+    /// `ForScript_IsHumanoid` (0x006A25A0): the search matches case (`wstring::find` at 0x0069F0B7): "Combat_Humanoid" is none.
+    #[test]
+    fn for_script_is_humanoid_0x006a25a0_the_name_is_matched_with_its_case() {
+        assert!(!is_humanoid(Some(&COMBAT_TREES), 2));
+    }
+
+    /// `ForScript_IsHumanoid` (0x006A25A0): another tree (a dragon's), an empty cell, or no cell at all (`GetString` false,
+    /// 0x0069F097, the answer left 0) is no humanoid.
+    #[test]
+    fn for_script_is_humanoid_0x006a25a0_another_tree_or_no_cell_is_none() {
+        for row in [3, 4, 5] {
+            assert!(!is_humanoid(Some(&COMBAT_TREES), row), "row {row}");
+        }
+    }
+
+    /// `ForScript_IsHumanoid` (0x006A25A0): with no rules tables (`g_rules` null, 0x0069F07D) nothing is a humanoid.
+    #[test]
+    fn for_script_is_humanoid_0x006a25a0_no_tables_is_none() {
+        assert!(!is_humanoid(None, 1));
+    }
+
+    /// `ForScript_IsHumanoid` (0x006A25A0): the row read is the creature's appearance as it stands (+0x7B0's +0x58, 0x006A25AC),
+    /// so a change of it changes the answer, both ways.
+    #[test]
+    fn for_script_is_humanoid_0x006a25a0_reads_the_appearance_as_it_stands() {
+        let (mut w, area) = world();
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let mut answers = Vec::new();
+        for appearance in [1, 3, 1] {
+            w.get_mut(c).unwrap().appearance = appearance;
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&COMBAT_TREES);
+            answers.push(super::combat_humanoid(&f, c));
+        }
+        assert_eq!(answers, [true, false, true]);
+    }
+
     /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid with nothing in its main hand (`ItemIn(0)` null, 0x006A2AF6) has none.
     #[test]
     fn has_ranged_weapon_0x006a2ad0_an_empty_main_hand_has_none() {
