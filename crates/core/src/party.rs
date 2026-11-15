@@ -2655,8 +2655,15 @@ impl Functions<'_> {
             }
             // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
             GET_FOLLOWER_APPROVAL => {
-                let o = m.pop_object()?;
-                m.push(Value::Int(for_script_get_follower_approval(self.world, o))); // CALL 0x006341C0
+                // Asked only where the client has a party (`GetParty` 0x005D57C0 at 0x006611B3, the JZ at 0x006611BE:
+                // `get_party`); with none, the 0 set at 0x006611BA is pushed.
+                let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066119B
+                let v = if get_party(self.world).is_some() {
+                    for_script_get_follower_approval(self.world, o) // CALL 0x006341C0 at 0x006611C4
+                } else {
+                    0
+                };
+                m.push(Value::Int(v)); // CALL 0x00A2D650 at 0x006611D0
             }
             // AdjustFollowerApproval 0x006610D0: handler (DAOLib dev/script_commands)
             ADJUST_FOLLOWER_APPROVAL => {
@@ -7577,6 +7584,61 @@ mod tests {
 
     fn approval_of(w: &mut World, hero: u32, f: u32) -> Vec<Value> {
         call(w, hero, GET_FOLLOWER_APPROVAL, &[O(f)])
+    }
+
+    /// Runs GetFollowerApproval on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
+    fn get_approval_on(w: &mut World, stack: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        let mut m = Machine::default();
+        for v in stack {
+            m.push(v.clone());
+        }
+        let r = crate::vm::machine::Host::call(&mut crate::Functions::new(w), &mut m, GET_FOLLOWER_APPROVAL, 1);
+        (r, m.stack().to_vec())
+    }
+
+    /// 0x0066119B-0x006611A4: the object's pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error;
+    /// nothing is pushed over what was there.
+    #[test]
+    fn getfollowerapproval_0x00661190_a_failed_pop_is_an_error_and_pushes_nothing() {
+        let (mut w, _, _) = approving(30);
+        let (r, stack) = get_approval_on(&mut w, &[]);
+        assert!(r.is_err());
+        assert!(stack.is_empty());
+        let (r, _) = get_approval_on(&mut w, &[I(7)]);
+        assert!(r.is_err());
+    }
+
+    /// 0x006611B3-0x006611BE: with no party the 0 set at 0x006611BA is pushed, though the follower's record holds 30.
+    #[test]
+    fn getfollowerapproval_0x00661190_answers_0_with_no_party() {
+        let (mut w, _, f) = approving(30);
+        assert_eq!(for_script_get_follower_approval(&w, f), 30);
+        let party = w.party();
+        w.destroy(party);
+        assert_eq!(get_party(&w), None);
+        let (r, stack) = get_approval_on(&mut w, &[O(f)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(0)]);
+    }
+
+    /// 0x006611C4: with a party the record's approval is pushed; a creature with no record, and an invalid id, answer 0.
+    #[test]
+    fn getfollowerapproval_0x00661190_answers_the_records_approval_or_0() {
+        let (mut w, hero, f) = approving(-20);
+        let other = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
+        assert_eq!(approval_of(&mut w, hero, f), [I(-20)]);
+        assert_eq!(approval_of(&mut w, hero, other), [I(0)]);
+        assert_eq!(approval_of(&mut w, hero, OBJECT_INVALID), [I(0)]);
+    }
+
+    /// 0x006611D0-0x006611DE: once the object is popped exactly one int is pushed, over the cells beneath, and the command
+    /// succeeds.
+    #[test]
+    fn getfollowerapproval_0x00661190_pushes_one_int_and_succeeds() {
+        let (mut w, _, f) = approving(12);
+        let (r, stack) = get_approval_on(&mut w, &[I(5), O(f)]);
+        assert_eq!(r, Ok(()));
+        assert_eq!(stack, [I(5), I(12)]);
     }
 
     /// GetFollowerApproval (0x006341C0): a follower's record answers its approval (+0x68, 0x00634243), as adjusted and held
