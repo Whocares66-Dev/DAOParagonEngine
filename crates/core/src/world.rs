@@ -10669,6 +10669,68 @@ mod tests {
         w.leave_cutscene();
         assert_eq!(w.interface.game_mode, GameMode::Explore);
     }
+
+    /// `GameModeCutscene::IsFinished` 0x006922D0 answers +0xCC, clear until the cut ends: every request waits under a
+    /// playing cut, a stack mode's, a base mode's and a second cut's alike.
+    #[test]
+    fn is_finished_0x006922d0_is_false_while_the_cut_plays_so_every_request_waits() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        for mode in [
+            GameMode::Dialog,
+            GameMode::Gui,
+            GameMode::Cutscene,
+            GameMode::Combat,
+            GameMode::Explore,
+        ] {
+            assert!(w.mode_request_waits(mode), "{mode:?} waits");
+        }
+    }
+
+    /// Unfinished, the cut keeps a stack request asked during it on the controller's stack, through the controller's update.
+    #[test]
+    fn is_finished_0x006922d0_keeps_a_stack_request_queued_while_the_cut_plays() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Gui, false);
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert_eq!(
+            w.interface.mode_requests.iter().map(|r| r.mode).collect::<Vec<_>>(),
+            [GameMode::Gui]
+        );
+    }
+
+    /// Finished (the cut's end), the take has the stack first: the conversation asked during the cut, not the combat filed
+    /// in the base slot meanwhile, which goes on waiting there.
+    #[test]
+    fn is_finished_0x006922d0_once_set_the_take_has_the_stack_before_the_base_slot() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Dialog, true);
+        w.switch_mode(GameMode::Combat, false);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Dialog);
+        assert!(w.interface.mode_requests.is_empty());
+        assert_eq!(w.interface.base_mode, GameMode::Combat, "the base slot still waits");
+    }
+
+    /// Finished with the stack empty, the take has the base slot: the base mode filed during the cut.
+    #[test]
+    fn is_finished_0x006922d0_once_set_with_the_stack_empty_the_take_has_the_filed_base() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.switch_mode(GameMode::Cutscene, true);
+        w.switch_mode(GameMode::Combat, false);
+        assert_eq!(w.interface.game_mode, GameMode::Cutscene);
+        assert_eq!(w.interface.base_mode, GameMode::Combat);
+        w.leave_cutscene();
+        assert_eq!(w.interface.game_mode, GameMode::Combat);
+    }
 }
 
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
