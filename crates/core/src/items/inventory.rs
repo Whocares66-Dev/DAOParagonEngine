@@ -548,108 +548,22 @@ impl Functions<'_> {
     /// item that is made ammunition (item +0x5D0, skipped by the handler before the take: `JNZ` at 0x0066C496). Answers how
     /// many were removed.
     pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
-        let Some((taken, count)) = self.take_count(item, n) else {
+        let Some((stack, infinite)) = self.item(item).map(|i| (i.stack, i.props.infinite)) else {
             return 0;
         };
-        self.world.destroy(taken);
-        count
-    }
-
-    /// [`Self::remove_item`]'s take without the destroy (`ItemLocation::Remove` 0x007619E0): `n` of the item split off and
-    /// taken where 0 < n < its stack (or any n above 0 for an infinite item), else the whole item taken. The item taken
-    /// and how many it is; none for no item or made ammunition.
-    fn take_count(&mut self, item: u32, n: i32) -> Option<(u32, i32)> {
-        let (stack, infinite) = self.item(item).map(|i| (i.stack, i.props.infinite))?;
         if self.is_made(item) {
-            return None;
+            return 0;
         }
         // The size `ItemLocation::Remove` compares the count with (0x00761A70 to 0x00761A88).
         let have = if infinite { i32::MAX } else { stack };
         if n > 0 && n < have {
-            let copy = self.split_off(item, n)?;
-            self.take_item(copy);
-            return Some((copy, n));
-        }
-        self.take_item(item);
-        Some((item, stack))
-    }
-
-    /// `ItemLocation::RemoveByTag` (0x00761B30) over one location's `items`, in its order: each whose tag is exactly `tag`
-    /// (`std::operator==` at 0x00761BC1) taken for what is left of `count` (the location's `Remove`, slot 3), the walk ending
-    /// once `count` is met (0x00761BFD); a count of -1 is all (0x00761B9D, left at 0x7FFFFFFF). Done where it was all or
-    /// nothing is left of the count (0x00761CE0), so a count of 0 is done and any other negative is not.
-    fn location_remove_by_tag(&mut self, items: Vec<u32>, tag: &str, count: i32) -> TakenByTag {
-        let all = count == -1;
-        let mut left = if all { i32::MAX } else { count };
-        let mut out = TakenByTag::default();
-        for item in items {
-            if !all && count <= out.taken {
-                break;
+            if let Some(copy) = self.split_off(item, n) {
+                self.remove_and_destroy(copy);
             }
-            if self.world.get(item).is_none_or(|i| *i.tag != *tag) {
-                continue;
-            }
-            if let Some((taken, n)) = self.take_count(item, left) {
-                out.items.push(taken);
-                out.taken += n;
-                left -= n;
-            }
+            return n;
         }
-        out.done = all || left == 0;
-        out
-    }
-
-    /// `Inventory::RemoveByTag` (0x00740430), an `Inventory`'s (a creature's, the party's): its Backpack's matches taken first
-    /// (+0x8, CALL at 0x007404A1); then, where that was not done or the count is -1 (0x007404B9, 0x007404BE), its
-    /// PlotItems' (+0x18, CALL at 0x007404D8) for the whole count again, not what the Backpack left. Their items follow the
-    /// Backpack's in the move (0x007404ED) and its done byte is or'd in (0x007404F6), but the count taken stays the
-    /// Backpack's alone. The Money (+0x28) is not walked, so a copper item stays.
-    fn inventory_remove_by_tag(&mut self, o: u32, tag: &str, count: i32) -> TakenByTag {
-        let (backpack, plot): (Vec<u32>, Vec<u32>) = self
-            .held(o, OPTION_BACKPACK)
-            .into_iter()
-            .filter(|&i| {
-                self.item(i)
-                    .is_none_or(|d| InventoryList::of(d) != InventoryList::Money)
-            })
-            .partition(|&i| {
-                self.item(i)
-                    .is_none_or(|d| InventoryList::of(d) == InventoryList::Backpack)
-            });
-        let mut out = self.location_remove_by_tag(backpack, tag, count);
-        if !out.done || count == -1 {
-            let more = self.location_remove_by_tag(plot, tag, count);
-            out.items.extend(more.items);
-            out.done |= more.done;
-        }
-        out
-    }
-
-    /// `RemoveItemsByTag` (0x006660C0): the object's take by tag, each item it gives destroyed (`ForScript_RemoveItemsByTag`
-    /// 0x007621E0, slot 0x198 with 0).
-    /// - A creature (`CCCreature::TakeItemsByTag` 0x006B3410): its Inventory's take ([`Self::inventory_remove_by_tag`]);
-    ///   where the count it took is below `n` (0x006B348B, so never for -1), its Equipment's (+0x7A0, every set) for the
-    ///   rest, and only that is given (0x006B34CF): what the Inventory took is out of it and destroyed by no one.
-    /// - Anything else (`ItemPossessor::TakeItemsByTag` 0x00763070): its one inventory's, an `Inventory` for the party, a
-    ///   plain location for a placeable or a store; none for a possessor with none.
-    pub(crate) fn remove_items_by_tag(&mut self, o: u32, tag: &str, n: i32) {
-        let given = if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
-            let inventory = self.inventory_remove_by_tag(o, tag, n);
-            if inventory.taken < n {
-                let equipment = self.held(o, OPTION_EQUIPPED);
-                self.location_remove_by_tag(equipment, tag, n - inventory.taken).items
-            } else {
-                inventory.items
-            }
-        } else if self.world.is_inventory(o) {
-            self.inventory_remove_by_tag(o, tag, n).items
-        } else {
-            let items = self.held(o, OPTION_BACKPACK);
-            self.location_remove_by_tag(items, tag, n).items
-        };
-        for item in given {
-            self.world.destroy(item);
-        }
+        self.remove_and_destroy(item);
+        stack
     }
 
     /// `n` of an item as an item of its own (`0x00759740`, the copy the holder's `Backpack::Remove` 0x007619E0 splits off
@@ -915,15 +829,6 @@ impl ItemRecords<'_> {
             && b.irremovable == a.irremovable
             && same_properties(&a.props, &b.props) // this's ids looked up in other's (0x00755C1F)
     }
-}
-
-/// What a take by tag gives (the `ItemMove` `ItemLocation::RemoveByTag` 0x00761B30 fills): the items taken, out of their
-/// holder (+0x20), how many they count (+0x34), and whether the count asked was met (the byte at +0).
-#[derive(Debug, Default)]
-struct TakenByTag {
-    items: Vec<u32>,
-    taken: i32,
-    done: bool,
 }
 
 /// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item (+0x2C4

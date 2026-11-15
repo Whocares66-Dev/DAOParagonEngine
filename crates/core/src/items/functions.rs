@@ -359,12 +359,62 @@ impl Functions<'_> {
                 self.remove_item(item, n);
             }
             REMOVE_ITEMS_BY_TAG => {
-                // RemoveItemsByTag (0x006660C0, inventory.md): the object, the tag, the count; the object's take by tag
-                // (the slot-8 call at 0x006661A1) destroyed (0x007621E0 at 0x006661AF).
+                // RemoveItemsByTag (0x006660C0, inventory.md; `ForScript_RemoveItemsByTag` 0x007621E0 drops the collected
+                // list: each item's slot +0x198 with 0, then the list is cleared; the matches are gathered into an `ItemMove` and destroyed by 0x007621E0 at 0x006661AF, which `remove_item` does one by one; each location's loop is `ItemLocation::RemoveByTag`
+                // 0x00761B30: the items whose tag matches, each `Remove`d for what is left of the count, stopping when it is
+                // met; -1 is all): the backpack's first; the
+                // equipment's only for an n given (not -1) the backpack did not fill. Each taken
+                // as RemoveItem takes it.
+                //
+                // `CCCreature::RemoveItemsByTag` (0x006B3410): the backpack's `RemoveByTag` takes its matches out of
+                // the backpack into one move; where it gave fewer than `n`, the equipment's gives the rest into a second, and
+                // only the second is returned (0x006B34CF): the command destroys what it is returned, so the items taken from
+                // the backpack in that case are out of it and destroyed by no one (0x006B350F drops the first move).
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
-                let n = m.pop_int()?;
-                self.remove_items_by_tag(o, &tag, n);
+                let mut n = m.pop_int()?;
+                // `ItemLocation::RemoveByTag` (0x00761B30): only a count of -1 means all (`local_81 = count == -1`, 0x00761B9D); any
+                // other negative count takes nothing, the loop ending at once as the count is not above the 0 taken (0x00761BFD).
+                let all = n == -1;
+                // The tag match is exact, `std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30, reached by the slot-8 call at 0x006661A1; `held_by_tag_in` ignores case.
+                let exact = |f: &Self, option| {
+                    let mut items = f.held_by_tag_in(o, &tag, option);
+                    items.retain(|&i| f.world.get(i).is_some_and(|i| *i.tag == *tag));
+                    items
+                };
+                // The Inventory's `RemoveByTag` (0x00740430) takes the Backpack's matches first and the PlotItems' after them (the call
+                // at 0x007404BE, for all or for a count the first did not fill): an item with the plot flag is kept in PlotItems
+                // (`Inventory::FindLocationFor` 0x0073F710), so the pack's plot items come last.
+                let backpack = self.backpack_then_plot(exact(self, OPTION_BACKPACK)); // the slot-8 call at 0x006661A1
+                let equipment = exact(self, OPTION_EQUIPPED);
+                let in_backpack: i32 = backpack
+                    .iter()
+                    .filter(|&&i| !self.is_made(i))
+                    .map(|&i| self.item(i).map_or(0, |i| i.stack))
+                    .sum();
+                let short = !all && in_backpack < n;
+                if short {
+                    let taken: Vec<u32> = backpack.iter().copied().filter(|&i| !self.is_made(i)).collect();
+                    for item in taken {
+                        self.take_item(item); // `ItemLocation::Remove` 0x007619E0 from `RemoveByTag`, 0x00761B30
+                    }
+                    n -= in_backpack;
+                }
+                let destroyed = if short { Vec::new() } else { backpack };
+                for (item, worn) in destroyed
+                    .into_iter()
+                    .map(|i| (i, false))
+                    .chain(equipment.into_iter().map(|i| (i, true)))
+                {
+                    // 0x00761BFD: `count <= taken` ends the walk (a count of 0 or any negative but -1).
+                    if (n <= 0 && !all) || (worn && all) {
+                        break;
+                    }
+                    let removed = self.remove_item(item, n);
+                    if n > 0 {
+                        n -= removed;
+                    }
+                }
             }
             COUNT_ITEMS_BY_TAG => {
                 // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
