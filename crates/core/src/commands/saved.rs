@@ -165,17 +165,19 @@ impl CommandData {
                 d.ints = vec![(float(0).max(0.0) * crate::ai_slice::MS_PER_SECOND).round() as i32];
                 d.floats.clear();
             }
+            // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400, `UpdateIdleTwitch`
+            // 0x006AB6E0 at 0x006AB890), and a queued block's blend its int 7 (`QueuePlayAnimation` 0x0073D150), which
+            // `Commands::PlayAnimationStart` (0x00744870) copies to the play's sub-action.
             PLAY_ANIMATION => {
-                d.ints = vec![
-                    int(0),
-                    0,
-                    int(1),
-                    0,
-                    0,
-                    0,
-                    0,
-                    if self.ints.len() > 3 && int(3) == 0 { 2 } else { 0 },
-                ];
+                use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
+                let blend = if self.ints.len() > 3 && int(3) == 0 {
+                    2
+                } else if int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
+                    BLOCK_BLEND_FOLLOW_ON
+                } else {
+                    0
+                };
+                d.ints = vec![int(0), 0, int(1), 0, int(4), int(5), 0, blend];
                 d.flags = vec![0, 0, 0, 0, i32::from(int(2) != 0)];
                 d.floats.clear();
             }

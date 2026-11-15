@@ -783,7 +783,8 @@ const PLAY_COPIED_INTS: [usize; 5] = [0, 2, 4, 5, 7];
 /// (`SetInteger` 0x00A5B710, `SetFloat` 0x00A5B7D0, `SetFlag` 0x00A5B890): so 8 ints, 4 floats and 5 flags, nothing else of
 /// the command's. Its int 1 and string 0 are the tree's sub-action 5 ([`crate::performing::animation_tree_order`]), its flag 7
 /// the sub-action's byte +4. `record` is the command's data in the save's layout ([`CommandData::to_saved`]); the answer is
-/// the sub-action's ints, floats and flags.
+/// the sub-action's ints, floats and flags. Left: a queued block's float 3 of 1.0 (`QueuePlayAnimation` 0x0073D150 at
+/// 0x0073D1C1) is copied as 0, no command here keeping the speed, which at 1.0 changes nothing of the play (0x007A4390).
 pub fn play_animation_start(record: &DataArrays) -> (Vec<i32>, Vec<f32>, Vec<i32>) {
     // Each set grows its array to the index (the last int's, 7, the highest).
     let mut ints = vec![0; PLAY_COPIED_INTS[PLAY_COPIED_INTS.len() - 1] + 1];
@@ -1529,6 +1530,40 @@ mod tests {
         assert_eq!(s.floats, [0.0; 4]);
         assert_eq!(s.flags, [true, false, false, false, true]);
         assert!(s.strings.is_empty());
+    }
+
+    /// `Commands::PlayAnimationStart` (0x00744870): the command's ints 4, 5 and 7 are copied (0x00744917, 0x0074492B,
+    /// 0x0074493F), so the idle twitch's lead (`SetInteger(5, 0x190)` at 0x006AB890, with nLoops -1 and flag 4) and a queued
+    /// block's blend of 1 reach the play's sub-action; a script's play has 0 at 4 and 5, and 0 or 2 (no blend-in) at 7.
+    #[test]
+    fn play_animation_start_0x00744870_copies_the_twitchs_lead_and_a_blocks_blend() {
+        use crate::commands::animation::{BLOCK_BLEND_FOLLOW_ON, block_ints};
+        let data = |c: &CommandData| {
+            let playing = PlayingAnimation::resumed(c, c.ints[0], 0);
+            let s = live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
+                c.to_saved().data
+            })
+            .expect("an animation is kept")
+            .remove(0);
+            (s.ints, s.flags)
+        };
+        let twitch = crate::idle_twitch::queued_commands(false, 640).remove(0);
+        let (ints, flags) = data(&twitch);
+        assert_eq!(ints, [640, 0, -1, 0, 0, 400, 0, 0]);
+        assert_eq!(flags, [true, false, false, false, true]);
+        let block = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: block_ints(181, 1, BLOCK_BLEND_FOLLOW_ON),
+            ..CommandData::default()
+        };
+        assert_eq!(data(&block).0, [181, 0, 0, 0, 0, 0, 0, BLOCK_BLEND_FOLLOW_ON]);
+        let script = |blend_in: i32| CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![5, 3, 0, blend_in],
+            ..CommandData::default()
+        };
+        assert_eq!(data(&script(1)).0, [5, 0, 3, 0, 0, 0, 0, 0]);
+        assert_eq!(data(&script(0)).0, [5, 0, 3, 0, 0, 0, 0, 2]);
     }
 
     /// A resumed animation is saved again as it was read but for the time that has passed: its Length stays, its TimeIndex
