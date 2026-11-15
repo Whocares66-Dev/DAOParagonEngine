@@ -1415,8 +1415,8 @@ mod tests {
         }
     }
 
-    /// A top cell that is not a float fails StackPopFloat (0x0064ED5D): the command fails (-0x27F at 0x0064ED66) and
-    /// pushes nothing.
+    /// A top cell that is not a float, or an empty stack, fails StackPopFloat (0x0064ED5D): the command fails (-0x27F at
+    /// 0x0064ED66) and pushes nothing.
     #[test]
     fn acos_0x0064ed50_of_a_cell_that_is_not_a_float_fails_and_pushes_nothing() {
         let ops = vec![
