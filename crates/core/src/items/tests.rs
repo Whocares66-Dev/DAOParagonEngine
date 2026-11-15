@@ -1101,6 +1101,136 @@ fn stored_in_a_chest_and_restored() {
     assert!(held(&w, chest).is_empty());
 }
 
+/// A world with the item tables, the hero and a chest (a placeable).
+fn store_party_fixture() -> (World, Tables, u32, u32) {
+    let data = Tables::new();
+    let mut w = World::default();
+    let hero = w.hero();
+    let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), Vec3::ZERO);
+    (w, data, hero, chest)
+}
+
+/// One item of the template `what` made on `to` (CreateItemOnObject), its id.
+fn give(w: &mut World, data: &Tables, to: u32, what: &str) -> u32 {
+    let caller = w.hero();
+    let v = call(
+        w,
+        data,
+        caller,
+        CREATE_ITEM_ON_OBJECT,
+        &[r(what), O(to), I(1), s(""), I(0), I(1)],
+    );
+    let [O(i)] = v[..] else { panic!() };
+    i
+}
+
+/// The handler (0x00665CF0): an object GetPlaceableById (0x005D5B40) answers null for (JZ at 0x00665D35) gets no call:
+/// nothing noted, nothing moved, nothing made interactive.
+#[test]
+fn store_party_inventory_0x00638d10_does_nothing_for_an_object_not_a_placeable() {
+    let (mut w, data, hero, _) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    let other = creature(&mut w);
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(other)]);
+    assert_eq!(w.backpack(w.party()).to_vec(), [sword]);
+    assert!(w.party_state.stored_items.is_empty());
+    assert_eq!(w.get(other).unwrap().state.get("interactive"), None);
+}
+
+/// MoveAllItems (0x00762E90, CALL at 0x00638E52) from the party Inventory's Backpack (+0x20C, +0x8) into the
+/// placeable's (+0x678): every item there is the chest's, the party's backpack left empty.
+#[test]
+fn store_party_inventory_0x00638d10_moves_the_backpack_into_the_placeable() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    let shield = give(&mut w, &data, hero, "shield");
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    let mut held = w.backpack(chest).to_vec();
+    held.sort_unstable();
+    let mut want = vec![sword, shield];
+    want.sort_unstable();
+    assert_eq!(held, want);
+    assert!(w.backpack(w.party()).is_empty());
+    assert!(w.backpack(hero).is_empty());
+}
+
+/// Each item walked is noted in the party's map (+0x434, operator[] at 0x00638DE6) as {party (+4), 0, 0}
+/// (0x00638DF5..0x00638DFC); operator[] answers the entry already there, so an old note is overwritten.
+#[test]
+fn store_party_inventory_0x00638d10_notes_each_item_as_the_partys_overwriting_an_old_note() {
+    use crate::party::selection::StoredItem;
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    let shield = give(&mut w, &data, hero, "shield");
+    let follower = creature(&mut w);
+    w.party_state.stored_items.insert(
+        shield,
+        StoredItem {
+            owner: follower,
+            slot: 3,
+            weapon_set: 1,
+        },
+    );
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    let party = w.party();
+    let noted = StoredItem {
+        owner: party,
+        slot: 0,
+        weapon_set: 0,
+    };
+    assert_eq!(w.party_state.stored_items.get(&sword), Some(&noted));
+    assert_eq!(w.party_state.stored_items.get(&shield), Some(&noted));
+    assert_eq!(w.party_state.stored_items.len(), 2);
+}
+
+/// A plot item is kept in the Inventory's PlotItems (+0x18, `Inventory::FindLocationFor` 0x0073F710), not the Backpack
+/// (+0x8) this walks and moves: it stays with the party and gets no note.
+#[test]
+fn store_party_inventory_0x00638d10_leaves_a_plot_item_unmoved_and_unnoted() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let sword = give(&mut w, &data, hero, "sword");
+    let plot = give(&mut w, &data, hero, "robe");
+    w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.backpack(chest).to_vec(), [sword]);
+    assert_eq!(w.backpack(w.party()).to_vec(), [plot]);
+    assert!(!w.party_state.stored_items.contains_key(&plot));
+    assert!(w.party_state.stored_items.contains_key(&sword));
+}
+
+/// What a member wears is its Equipment, another location than the Backpack walked: it stays worn, unnoted.
+#[test]
+fn store_party_inventory_0x00638d10_leaves_what_is_worn() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    let worn = give(&mut w, &data, hero, "greatsword");
+    call(&mut w, &data, hero, EQUIP_ITEM, &[O(hero), O(worn), I(0), I(-1)]);
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.get(hero).unwrap().equipped.get(&0), Some(&worn));
+    assert!(w.backpack(chest).is_empty());
+    assert!(w.party_state.stored_items.is_empty());
+}
+
+/// g_inventoryFlags is ORed with 0x100 around the move (0x00638E2E..0x00638E37) and put back as it was (0x00638E8A).
+#[test]
+fn store_party_inventory_0x00638d10_restores_the_inventory_flags() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    give(&mut w, &data, hero, "sword");
+    w.inventory_flags = NO_ALERT;
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.inventory_flags, NO_ALERT);
+    assert_eq!(w.inventory_flags & NO_WRAPPER_CHECK, 0);
+}
+
+/// `SetObjectInteractive(1)` (0x0069BA70, CALL at 0x00638E85) runs whatever was moved, an empty backpack too.
+#[test]
+fn store_party_inventory_0x00638d10_makes_the_placeable_interactive_with_an_empty_backpack() {
+    let (mut w, data, hero, chest) = store_party_fixture();
+    w.get_mut(chest).unwrap().state.insert("interactive", 0);
+    call(&mut w, &data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
+    assert_eq!(w.get(chest).unwrap().state.get("interactive"), Some(&1));
+    assert!(w.backpack(chest).is_empty());
+}
+
 #[test]
 fn loaded_from_a_template() {
     let data = Tables::new();

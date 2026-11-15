@@ -484,19 +484,23 @@ impl Functions<'_> {
             }
             // StorePartyInventory 0x00665CF0: handler (DAOLib dev/script_commands)
             STORE_PARTY_INVENTORY => {
-                // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
-                // placeable, each item noted in the party's map (+0x434) as the party's, {party, 0, 0}; plot items,
-                // money and what is worn stay. The party's backpack is the one inventory. The placeable is made
-                // interactive.
+                // StorePartyInventory (0x00638D10, inventory.md): the party's Backpack list into a placeable, each item
+                // noted in the party's map (+0x434) as the party's, {party, 0, 0}; then the placeable made interactive.
+                // The location walked and moved is the party Inventory's (+0x20C) Backpack at +0x8 (0x00638D4E..0x00638D5C),
+                // not the whole Inventory: its PlotItems (+0x18) and Money (+0x28) are neither walked nor moved, so a plot
+                // item and copper stay, unnoted; what is worn is a separate location and stays too.
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) {
                     return Ok(());
                 }
                 let party = self.world.party();
-                let items: Vec<u32> = self.held(party, OPTION_BACKPACK);
-                for item in items {
-                    // Every item the iterator yields is noted, plot or not (0x00638DAE tests nothing); the move that follows
-                    // (0x00762E90) is what leaves a plot item where it is.
+                let mut items: Vec<u32> = self.held(party, OPTION_BACKPACK);
+                items.retain(|&i| {
+                    self.item(i)
+                        .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
+                });
+                // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.
+                for &item in &items {
                     self.world.party_state.stored_items.insert(
                         item,
                         StoredItem {
@@ -505,11 +509,15 @@ impl Functions<'_> {
                             weapon_set: 0,
                         },
                     );
-                    if self.item(item).is_some_and(|i| !i.plot) {
-                        self.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(item, chest)); // StorePartyInventory's MoveAllItems call, 0x00638E52
-                    }
                 }
-                self.set_interactive(chest);
+                // Then the whole list moved under the inventory flags' 0x100 (0x00638E2E, restored at 0x00638E8A):
+                // `ItemLocation::MoveAllItems` 0x00762E90, CALL at 0x00638E52, each item by `MoveItemToSlot` (0x00762D60).
+                self.with_flags(NO_WRAPPER_CHECK, |f| {
+                    for item in items {
+                        f.move_into(item, chest);
+                    }
+                });
+                self.set_interactive(chest); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
             }
             // StoreFollowerInventory 0x00665D50: handler (DAOLib dev/script_commands)
             STORE_FOLLOWER_INVENTORY => {
