@@ -3327,6 +3327,74 @@ fn openitemupgradegui_0x0065ac40_asks_the_screen_unconditionally() {
     assert!(!world.interface.fade_map_asked);
 }
 
+/// OpenFadeMap (0x00665010) with a module: `GetWorldMap` (0x005D57E0) answers the module's map, the `JZ` at 0x0066501D
+/// is not taken and `ForScript_OpenFadeMap` (0x007000A0) asks for the full-screen GUI FadeMap.
+#[test]
+fn openfademap_0x00665010_asks_the_fade_map_with_a_module() {
+    let mut world = World::default();
+    assert!(world.get(world.module()).is_some());
+    assert!(!world.interface.fade_map_asked);
+    run(
+        &mut world,
+        vec![
+            Op::Action {
+                command: OPEN_FADE_MAP,
+                args: 0,
+            },
+            Op::Retn,
+        ],
+    );
+    assert!(world.interface.fade_map_asked);
+}
+
+/// Without a module `GetWorldMap` answers null (0x005D57ED..0x005D57FF) and the `JZ` at 0x0066501D skips
+/// `ForScript_OpenFadeMap`: no screen is asked for, and the command still returns 0, so the script goes on.
+#[test]
+fn openfademap_0x00665010_asks_nothing_without_a_module() {
+    let mut world = World::default();
+    let module = world.module();
+    world.destroy(module);
+    let (_, stack) = run(
+        &mut world,
+        vec![
+            Op::Action {
+                command: OPEN_FADE_MAP,
+                args: 0,
+            },
+            int(3),
+            Op::Retn,
+        ],
+    );
+    assert!(!world.interface.fade_map_asked);
+    assert_eq!(stack, [Value::Int(3)]);
+}
+
+/// OpenFadeMap pops nothing and pushes nothing (`XOR EAX,EAX` at 0x00665026 is the command's status, `RET 0x8`): a
+/// value the script had on the stack stays, alone, with a module and without one.
+#[test]
+fn openfademap_0x00665010_pops_and_pushes_nothing() {
+    for with_module in [true, false] {
+        let mut world = World::default();
+        if !with_module {
+            let module = world.module();
+            world.destroy(module);
+        }
+        let (_, stack) = run(
+            &mut world,
+            vec![
+                int(7),
+                Op::Action {
+                    command: OPEN_FADE_MAP,
+                    args: 0,
+                },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(stack, [Value::Int(7)], "with module: {with_module}");
+        assert_eq!(world.interface.fade_map_asked, with_module);
+    }
+}
+
 /// A host whose install has two conversations that open.
 struct Slides;
 
