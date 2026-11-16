@@ -138,6 +138,11 @@ pub struct Light {
 pub struct ActorState {
     pub position: Option<Vec3>,
     pub orientation: Option<Quat>,
+    /// Its base place (`Actor` +0x90): zero from the constructor (0x007DFC60), the world place `SetModelPlace` (0x007CF450)
+    /// was last handed with storeBase set (MoveSpline's `SetStagePlace` CALL 0x007D3388, `ActionJumpToPlace::Update`
+    /// 0x007DC863, `ActionJumpToCamera::Update` 0x007DF46A, the walkmesh snap's first CALL 0x007DCDDD). Only the walkmesh
+    /// snap (0x007DCD81) reads it.
+    pub base: Vec3,
     /// The light subset its model holds (`Actor::SetModelPlace` 0x007CF450).
     pub subset: CutActorSubset,
     /// The room it was last found in (`Actor` +0x20, the id of the room `Actor::UpdateRoom` 0x007D06C0 gave its model):
@@ -819,8 +824,10 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
     match x.kind_type {
         // MoveSpline (0x007D32F0): the place absolutely, and the curves' slopes stored as the actor's velocity.
         POSITION => {
-            state.position = Some(track_position(actor, three(ctx), ctx.stage));
+            let place = track_position(actor, three(ctx), ctx.stage);
+            state.position = Some(place);
             set_model_place(ctx, a, state); // MoveSpline's SetStagePlace CALL 0x007D3388
+            state.base = place; // storeBase, `PUSH 0x1` at 0x007D3379
             state.velocity = track_velocity(x, t);
         }
         // ActionRotate::Update (0x007D3460): yaw, pitch and roll from curves 0 to 2, turned by the actor's base.
@@ -860,6 +867,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             });
             state.position = Some(pose.position);
             set_model_place(ctx, a, state); // ActionJumpToPlace::Update CALL 0x007DC863
+            state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DC85D
             state.orientation = Some(pose.orientation);
         }
         // A stage camera (`ActionJumpToCamera::Update` 0x007DF2F0): the .stg's camera the action names, placed by the
@@ -876,6 +884,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             });
             state.position = Some(pose.position);
             set_model_place(ctx, a, state); // ActionJumpToCamera::Update CALL 0x007DF46A
+            state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DF464
             state.orientation = Some(pose.orientation);
             state.fov = pose.fov;
         }
@@ -898,13 +907,21 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
         // The trace's ranges 2.0 then 100000.0 and the place moved by the snapped delta, from the `JZ` at 0x007DCD78 on.
         // The world delta is added to the stage-local place (`ADDPS` at 0x007DCDE7) and `SetStagePlace` turns it by the
         // stage, so on a stage turned off the vertical the actor moves along the stage's z, not the world's.
+        // The place snapped is where the actor stands (`GetPosition` CALL 0x007DCD64: one no track has placed yet snaps
+        // from its bound or drawn place). The base place (+0x90, a world place) takes the delta as a stage-local one and is
+        // put first, with storeBase (`PUSH 0x1` at 0x007DCDC6), so the model passes through it, its light subset with it;
+        // the stage-local place moved by the delta is put after, without (`PUSH 0x0` at 0x007DCDEF), and is where it stays.
         SNAP_TO_WALKMESH => {
-            if let Some(p) = state.position
-                && let Some(snapped) = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range))
-            {
-                let local = super::get_stage_local_position(p, s, q);
-                state.position = Some(super::set_stage_place(local + (snapped - p), s, q));
-                set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALLs 0x007DCDDD and 0x007DCDFB
+            let (p, _) = standing(ctx, a, state);
+            let snapped = snap_to_walkmesh(p, |at, range| ctx.host.trace_ground_height(at, range));
+            let local = super::get_stage_local_position(p, s, q);
+            if let Some((base, local)) = super::snap_to_walkmesh(p, snapped, state.base, local) {
+                let base = super::set_stage_place(base, s, q);
+                state.position = Some(base);
+                set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDDD
+                state.base = base;
+                state.position = Some(super::set_stage_place(local, s, q));
+                set_model_place(ctx, a, state); // SnapToWalkmesh's SetStagePlace CALL 0x007DCDFB
             }
         }
         SET_GORE => state.gore = Some(x.gore),
@@ -3192,6 +3209,209 @@ mod tests {
         assert!(!near(snapped, Vec3::new(1.0, 2.0, 0.5)), "{snapped:?}");
         let flat = step_placed(&actors, &host, (Vec3::new(3.0, 0.0, 1.0), Quat::IDENTITY), 0.0, place);
         assert!(near(flat.position.unwrap(), Vec3::new(1.0, 2.0, 0.5)));
+    }
+
+    /// One `ActionSnapToWalkmesh::Update` (0x007DCD50) of the first action of actor 0 in `actors`, over a host whose ground
+    /// is at `ground`, on `stage`, over `grid` with the cut's light occlusion on where there is one, the actor bound (and
+    /// driving a creature) where `bound` says.
+    fn snap_once(
+        actors: &[Actor],
+        ground: Option<f32>,
+        stage: (Vec3, Quat),
+        grid: Option<&WalkGrid>,
+        bound: Option<(Vec3, Quat)>,
+        state: &mut ActorState,
+    ) {
+        let host = Flat { value: 0.0, ground };
+        let ctx = Ctx {
+            actors,
+            stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid,
+            light_occlusion: grid.is_some(),
+            has_look_at: &[false],
+            mapped: &[bound.is_some()],
+            pose_clip: &[None],
+            bound_at: &[bound],
+            host: &host,
+        };
+        update_action(&ctx, 0, 0, 0.5, state, &mut PlayerState::default());
+    }
+
+    fn snapper() -> [Actor; 1] {
+        [actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)])]
+    }
+
+    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
+
+    /// The `JZ` at 0x007DCD78: where `SnapToWalkmesh` (0x007DA4F0) finds no ground, neither `SetStagePlace` runs: the
+    /// place, the base and the model's light subset are all left.
+    #[test]
+    fn the_walkmesh_snap_without_ground_leaves_place_base_and_subset() {
+        let grid = two_cell_grid();
+        let mut state = ActorState {
+            position: Some(Vec3::new(0.5, 0.5, 9.0)),
+            base: Vec3::new(1.5, 0.5, 9.0),
+            ..ActorState::default()
+        };
+        snap_once(&snapper(), None, UNTURNED, Some(&grid), None, &mut state);
+        assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 9.0)));
+        assert_eq!(state.base, Vec3::new(1.5, 0.5, 9.0));
+        assert_eq!(state.subset.held, None);
+    }
+
+    /// `GetPosition` (CALL 0x007DCD64) reads where the actor stands: one no track has placed snaps from where it was
+    /// bound, a figure from where its origin draws it on the stage.
+    #[test]
+    fn the_walkmesh_snap_starts_from_where_an_unplaced_actor_stands() {
+        let mut state = ActorState::default();
+        let bound = (Vec3::new(2.0, 3.0, 9.0), Quat::IDENTITY);
+        snap_once(&snapper(), Some(0.5), UNTURNED, None, Some(bound), &mut state);
+        assert_eq!(state.position, Some(Vec3::new(2.0, 3.0, 0.5)));
+
+        let mut figure = actor(7, vec![action(ActionKind::SnapToWalkmesh, 60, 0.0, 1.0)]);
+        figure.origin_position = Vec3::new(1.0, 2.0, 3.0);
+        let mut state = ActorState::default();
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
+        snap_once(&[figure], Some(0.5), stage, None, None, &mut state);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(11.0, 2.0, 0.5)),
+            "{:?}",
+            state.position
+        );
+    }
+
+    /// 0x007DCD81..0x007DCDDD: the base (+0x90) takes the delta as a stage-local place and the first `SetStagePlace`
+    /// (storeBase, `PUSH 0x1` at 0x007DCDC6) stores its stage place as the new base; the actor's own place is the second
+    /// call's (0x007DCDFB). The base being a world place, each update on a placed stage moves it by the stage again.
+    #[test]
+    fn the_walkmesh_snap_moves_the_base_by_the_delta_through_the_stage() {
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
+        let mut state = ActorState {
+            position: Some(Vec3::new(2.0, 3.0, 9.0)),
+            base: Vec3::new(1.0, 1.0, 1.0),
+            ..ActorState::default()
+        };
+        snap_once(&snapper(), Some(0.5), stage, None, None, &mut state);
+        assert!(near(state.base, Vec3::new(11.0, 1.0, -7.5)), "{:?}", state.base);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(2.0, 3.0, 0.5)),
+            "{:?}",
+            state.position
+        );
+        snap_once(&snapper(), Some(0.5), stage, None, None, &mut state);
+        assert!(near(state.base, Vec3::new(21.0, 1.0, -7.5)), "{:?}", state.base);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(2.0, 3.0, 0.5)),
+            "{:?}",
+            state.position
+        );
+    }
+
+    /// Each live update snaps again: on a stage at the world's origin, unturned, an actor already on the ground stays,
+    /// and so does its base.
+    #[test]
+    fn the_walkmesh_snap_again_keeps_a_grounded_actor_and_its_base() {
+        let mut state = ActorState {
+            position: Some(Vec3::new(2.0, 3.0, 9.0)),
+            base: Vec3::new(1.0, 1.0, 1.0),
+            ..ActorState::default()
+        };
+        snap_once(&snapper(), Some(0.5), UNTURNED, None, None, &mut state);
+        assert_eq!(state.base, Vec3::new(1.0, 1.0, -7.5));
+        assert_eq!(state.position, Some(Vec3::new(2.0, 3.0, 0.5)));
+        snap_once(&snapper(), Some(0.5), UNTURNED, None, None, &mut state);
+        assert_eq!(state.base, Vec3::new(1.0, 1.0, -7.5));
+        assert_eq!(state.position, Some(Vec3::new(2.0, 3.0, 0.5)));
+    }
+
+    /// The base is zero from the constructor (0x007DFC60), and the place `SetModelPlace` was last handed with storeBase:
+    /// MoveSpline's (`PUSH 0x1` at 0x007D3379), JumpToPlace's (0x007DC85D); AutoAdjustHeight (`PUSH 0x0`) leaves it.
+    #[test]
+    fn the_base_is_the_place_last_put_with_store_base() {
+        assert_eq!(ActorState::default().base, Vec3::ZERO);
+        let mut state = ActorState {
+            position: Some(Vec3::new(2.0, 3.0, 9.0)),
+            ..ActorState::default()
+        };
+        snap_once(&snapper(), Some(0.5), UNTURNED, None, None, &mut state);
+        assert_eq!(state.base, Vec3::new(0.0, 0.0, -8.5), "a zero base moved by the delta");
+
+        let actors = [actor(
+            7,
+            vec![
+                action(ActionKind::MoveSpline, 0, 0.0, 1.0),
+                action(ActionKind::AutoAdjustHeight, 30, 0.0, 1.0),
+                action(ActionKind::JumpToPlace, 10, 0.0, 1.0),
+            ],
+        )];
+        let host = Flat {
+            value: 0.5,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: UNTURNED,
+            henchman: None,
+            auto_lift: 0.25,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        update_action(&ctx, 0, 0, 0.5, &mut state, &mut player);
+        assert_eq!(state.base, Vec3::new(0.5, 0.5, 0.5), "MoveSpline stores its place");
+        update_action(&ctx, 0, 1, 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 0.75)));
+        assert_eq!(state.base, Vec3::new(0.5, 0.5, 0.5), "AutoAdjustHeight leaves it");
+        update_action(&ctx, 0, 2, 0.5, &mut state, &mut player);
+        assert_eq!(
+            state.base,
+            Vec3::ZERO,
+            "JumpToPlace with no stage file stores the origin"
+        );
+    }
+
+    /// The first `SetStagePlace` (CALL 0x007DCDDD) puts the model at the base's place before the second puts it where it
+    /// stays: a model whose subset cache already holds the final cell's subset passes through the base's cell, so the
+    /// final cell's subset is handed to it again.
+    #[test]
+    fn the_walkmesh_snap_passes_the_model_through_the_base_place() {
+        let grid = two_cell_grid();
+        let mut state = ActorState {
+            position: Some(Vec3::new(0.5, 0.5, 9.0)),
+            base: Vec3::new(0.5, 0.5, 9.0),
+            ..ActorState::default()
+        };
+        snap_once(&snapper(), Some(0.5), UNTURNED, Some(&grid), None, &mut state);
+        assert_eq!(state.subset.held, Some(4));
+        state.subset.held = None;
+        snap_once(&snapper(), Some(0.5), UNTURNED, Some(&grid), None, &mut state);
+        assert_eq!(
+            state.subset.held, None,
+            "both places in the cached cell: nothing handed"
+        );
+        state.base = Vec3::new(1.5, 0.5, 0.5);
+        snap_once(&snapper(), Some(0.5), UNTURNED, Some(&grid), None, &mut state);
+        assert_eq!(
+            state.subset.held,
+            Some(4),
+            "through the base's cell (-1) and back to the subset of 4"
+        );
+        assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 0.5)));
     }
 
     /// MoveSpline (0x007D32F0) places through `SetStagePlace` (0x007D0660, CALL 0x007D3388): the stage's place plus the
