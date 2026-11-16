@@ -1817,6 +1817,33 @@ mod tests {
         );
     }
 
+    /// `HandleMessage_SelectNextCharacterMessage` (0x0060F3B0) is `SelectAdjacentCharacter(1)` (`PUSH 0x1` at 0x0060F3B0):
+    /// the next of the active party from the one selected, never the previous, wrapping from the last to the first.
+    #[test]
+    fn handle_message_select_next_character_message_0x0060f3b0_steps_forward() {
+        let (w, hero, a, b) = party_of_three();
+        assert_eq!(select_adjacent_character(&w, false, hero, true), Some(a));
+        assert_eq!(select_adjacent_character(&w, false, a, true), Some(b));
+        assert_eq!(
+            select_adjacent_character(&w, false, b, true),
+            Some(hero),
+            "the last wraps to the first"
+        );
+        assert_ne!(
+            select_adjacent_character(&w, false, a, true),
+            select_adjacent_character(&w, false, a, false),
+            "next is not previous"
+        );
+    }
+
+    /// 0x0060F3B7: the handler answers 1 whatever the step found; with the selected creature not in the walk, the step
+    /// selects nobody (0x0060EF04) and nothing else changes.
+    #[test]
+    fn handle_message_select_next_character_message_0x0060f3b0_selects_nobody_off_the_list() {
+        let (w, _, _, _) = party_of_three();
+        assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
+    }
+
     /// 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the way.
     #[test]
     fn select_adjacent_character_0x0060ee60_steps_over_a_summon() {
