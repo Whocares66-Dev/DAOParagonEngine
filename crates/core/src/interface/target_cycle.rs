@@ -924,6 +924,37 @@ mod tests {
         assert!(usable(1).accepts(TargetRule::Usable));
     }
 
+    /// 0x007C4F50: the sort is by screen x, smallest first, whatever the candidates' order or ids.
+    #[test]
+    fn the_sort_is_by_screen_x_smallest_first() {
+        let cs = [creature(1, 30), creature(2, 10), creature(3, 20)];
+        let r = TargetRule::Creature;
+        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
+        assert_eq!(step_sorted_target(&cs, r, Some(2), 1), Some(3));
+        assert_eq!(step_sorted_target(&cs, r, Some(3), 1), Some(1));
+    }
+
+    /// 0x007C4F6E SETL: the compare is signed, so a candidate left of the viewport (negative x) comes before x 0.
+    #[test]
+    fn a_negative_screen_x_sorts_first() {
+        let cs = [creature(1, 0), creature(2, -50), creature(3, 5)];
+        let r = TargetRule::Creature;
+        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
+        assert_eq!(step_sorted_target(&cs, r, Some(2), 1), Some(1));
+    }
+
+    /// Strict <: two at one x are a tie, neither sorted past a candidate further right nor before one further left.
+    #[test]
+    fn equal_screen_x_is_a_tie_between_its_neighbours() {
+        let cs = [creature(1, 100), creature(2, 0), creature(3, 100), creature(4, 200)];
+        let r = TargetRule::Creature;
+        let after_left = step_sorted_target(&cs, r, Some(2), 1);
+        assert!(after_left == Some(1) || after_left == Some(3));
+        let before_right = step_sorted_target(&cs, r, Some(4), -1);
+        assert!(before_right == Some(1) || before_right == Some(3));
+        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
+    }
+
     struct NoData;
     impl crate::interface::explore_actions::ActionHost for NoData {
         fn data(&self) -> Option<&dyn crate::world::game::Data> {
