@@ -1186,7 +1186,19 @@ mod tests {
     /// A light-radius action from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
     /// 1 / `fps`.
     fn light_radius_update(start: f32, t: f32, fps: f32, state: &mut ActorState) {
-        let actors = [actor(7, vec![action(ActionKind::LightRadius, 10, start, 9.0)])];
+        light_update(ActionKind::LightRadius, start, t, fps, state);
+    }
+
+    /// A light-intensity action from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
+    /// 1 / `fps`.
+    fn light_intensity_update(start: f32, t: f32, fps: f32, state: &mut ActorState) {
+        light_update(ActionKind::LightIntensity, start, t, fps, state);
+    }
+
+    /// A light action of `kind` from `start` to 9 updated at the cut's time `t` over a [`Curves`] host, with frames of
+    /// 1 / `fps`.
+    fn light_update(kind: ActionKind, start: f32, t: f32, fps: f32, state: &mut ActorState) {
+        let actors = [actor(7, vec![action(kind, 10, start, 9.0)])];
         let ctx = Ctx {
             actors: &actors,
             stage: (Vec3::ZERO, Quat::IDENTITY),
@@ -1265,6 +1277,76 @@ mod tests {
         light_radius_update(1.0, 3.0, 60.0, &mut fast);
         assert_eq!(slow.light.radius, fast.light.radius);
         assert_eq!(slow.light.radius, Some(3.0));
+    }
+
+    /// 0x007D3550 pushes curve number 0 (`PUSH 0x0` at 0x007D3559) to `EvalCurve`: the intensity is the action's first
+    /// curve, not its second or third ([`Curves`] reads 100 c plus the time).
+    #[test]
+    fn action_light_intensity_update_0x007d3550_reads_curve_0() {
+        let mut state = ActorState::default();
+        light_intensity_update(0.0, 2.0, 30.0, &mut state);
+        assert_eq!(state.light.intensity, Some(2.0));
+    }
+
+    /// 0x007D3550 reads curve 0 through `EvalCurve` (0x007D30B0) at the action's start plus tLocal: an action from 3
+    /// updated at the cut's 5 reads its curve at 5, not at 2.
+    #[test]
+    fn action_light_intensity_update_0x007d3550_reads_at_the_start_plus_the_local_time() {
+        let mut state = ActorState::default();
+        light_intensity_update(3.0, 5.0, 30.0, &mut state);
+        assert_eq!(state.light.intensity, Some(5.0));
+    }
+
+    /// 0x007D3550 hands `EvalCurve`'s value to `SetLightIntensity` as it is (0x007D3562 to 0x007D3569): no clamp, a
+    /// negative or a large curve value is the intensity.
+    #[test]
+    fn action_light_intensity_update_0x007d3550_passes_the_value_unchanged() {
+        let actors = [actor(7, vec![action(ActionKind::LightIntensity, 10, 0.0, 2.0)])];
+        for value in [-3.0, 0.0, 1000.0] {
+            let host = Flat { value, ground: None };
+            let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+            run(&actors, &host, 1.0, &mut state, &mut player);
+            assert_eq!(state.light.intensity, Some(value));
+        }
+    }
+
+    /// 0x007D3550 keeps no state of its own: each update writes the intensity again, the latest update's value the one
+    /// held.
+    #[test]
+    fn action_light_intensity_update_0x007d3550_writes_again_every_update() {
+        let mut state = ActorState::default();
+        light_intensity_update(3.0, 4.0, 30.0, &mut state);
+        assert_eq!(state.light.intensity, Some(4.0));
+        light_intensity_update(3.0, 7.5, 30.0, &mut state);
+        assert_eq!(state.light.intensity, Some(7.5));
+        light_intensity_update(3.0, 5.0, 30.0, &mut state);
+        assert_eq!(
+            state.light.intensity,
+            Some(5.0),
+            "a later update at an earlier time still writes"
+        );
+    }
+
+    /// 0x007D3550 calls `SetLightIntensity` on the action's actor (`MOV ECX, [ESI + 0x10]` at 0x007D3563), which writes
+    /// the intensity alone (0x007D0C80): the actor's radius and colour are not written.
+    #[test]
+    fn action_light_intensity_update_0x007d3550_writes_the_intensity_alone() {
+        let mut state = ActorState::default();
+        light_intensity_update(0.0, 6.0, 30.0, &mut state);
+        assert_eq!(state.light.intensity, Some(6.0));
+        assert_eq!(state.light.radius, None);
+        assert_eq!(state.light.colour, None);
+    }
+
+    /// 0x007D3550 loads only tLocal (`FLD [ESP + 0x8]` at 0x007D3550), never dt: the frame's length does not change the
+    /// intensity.
+    #[test]
+    fn action_light_intensity_update_0x007d3550_does_not_read_the_frames_length() {
+        let (mut slow, mut fast) = (ActorState::default(), ActorState::default());
+        light_intensity_update(1.0, 3.0, 15.0, &mut slow);
+        light_intensity_update(1.0, 3.0, 60.0, &mut fast);
+        assert_eq!(slow.light.intensity, fast.light.intensity);
+        assert_eq!(slow.light.intensity, Some(3.0));
     }
 
     /// 0x007D1280: with no place set yet the lift starts from where the creature was bound, else from the origin on the
