@@ -3368,6 +3368,79 @@ mod tests {
         assert_eq!(flags_set_taking(l), [("p".to_string(), 4, true)]);
     }
 
+    /// A line whose action sets flag 3 of plot `p` with test `test`.
+    fn acting_with_test(test: u8) -> L {
+        L {
+            action: C {
+                plot: "p".into(),
+                flag: 3,
+                test,
+                ..C::default()
+            },
+            ..L::default()
+        }
+    }
+
+    /// `GetLineActionPlotTest` (0x007EFA90) answers the action struct's 0x300E byte (ReadByte at 0x007EFAFB): the line's
+    /// action writes it as the flag's value, 0 clearing the flag and 1 setting it.
+    #[test]
+    fn get_line_action_plot_test_0x007efa90_the_test_is_the_value_written() {
+        assert_eq!(flags_set_taking(acting_with_test(0)), [("p".to_string(), 3, false)]);
+        assert_eq!(flags_set_taking(acting_with_test(1)), [("p".to_string(), 3, true)]);
+    }
+
+    /// The byte comes back whole and `RunAction` makes it a bool (`setnz` at 0x007EEE96): 2 and 0xFF set the flag as 1 does.
+    #[test]
+    fn get_line_action_plot_test_0x007efa90_any_non_zero_test_sets_the_flag() {
+        for test in [2, 0xFF] {
+            assert_eq!(
+                flags_set_taking(acting_with_test(test)),
+                [("p".to_string(), 3, true)],
+                "test {test}"
+            );
+        }
+    }
+
+    /// An action struct without the test answers 1 (the default stored at 0x007EFAE0; DAOLib's parser stores 0xFF there,
+    /// as non-zero): an action naming a plot and a flag but no test sets the flag.
+    #[test]
+    fn get_line_action_plot_test_0x007efa90_a_missing_test_sets_the_flag() {
+        for missing in [1, 0xFF] {
+            assert_eq!(
+                flags_set_taking(acting_with_test(missing)),
+                [("p".to_string(), 3, true)],
+                "default {missing}"
+            );
+        }
+    }
+
+    /// A line without an action struct answers 1 (`MOV AL,1` at 0x007EFB06) with no plot (0x007EF970): no flag is written,
+    /// set or cleared.
+    #[test]
+    fn get_line_action_plot_test_0x007efa90_a_line_without_an_action_writes_no_flag() {
+        let l = L::default();
+        assert_eq!(l.action().plot(), "");
+        assert!(flags_set_taking(l).is_empty());
+    }
+
+    /// The test is the action struct's (`PUSH 0x2FB1` at 0x007EFAA5), not the condition's (0x2FB0): a condition testing
+    /// for a clear flag does not make the action clear it, nor one testing for a set flag make it set it.
+    #[test]
+    fn get_line_action_plot_test_0x007efa90_reads_the_action_not_the_condition() {
+        for (condition, action, value) in [(0, 1, true), (1, 0, false)] {
+            let l = L {
+                condition: C {
+                    plot: "p".into(),
+                    flag: 3,
+                    test: condition,
+                    ..C::default()
+                },
+                ..acting_with_test(action)
+            };
+            assert_eq!(flags_set_taking(l), [("p".to_string(), 3, value)]);
+        }
+    }
+
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
     #[derive(Default)]
     struct SeesParameter {
