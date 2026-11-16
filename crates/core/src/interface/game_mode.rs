@@ -1071,6 +1071,61 @@ mod game_modes_tests {
         assert!(world.interface.base_pending, "the request still waits");
     }
 
+    /// `GameModeGUI::IsInterruptible` 0x00718740 (`NEG AL; SBB EAX,EAX; ADD EAX,1` on the byte +0x84+0xC) answers true
+    /// while the screen is open, so with a request on the stack the take's gate opens (0x00640CAE): the request filed
+    /// under the screen is taken at the next update, the screen's mode the one left.
+    #[test]
+    fn gui_is_interruptible_0x00718740_open_screen_takes_a_stack_request() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        world.interface.set_game_mode(GameMode::PartyPicker, false);
+        assert_eq!(world.interface.game_mode, GameMode::Gui, "filed, not switched");
+        assert!(
+            world.interface.takes_request_now(),
+            "open and a request waiting: the gate opens"
+        );
+        world.tick(1.0);
+        assert_eq!(world.interface.game_mode, GameMode::PartyPicker);
+        assert_eq!(world.interface.previous_game_mode, GameMode::Gui);
+    }
+
+    /// Interruptible opens the take only through the stack (0x00640CC1): with the stack empty the open screen, neither
+    /// finished nor a base mode, shuts the gate and a base request waits in the base slot.
+    #[test]
+    fn gui_is_interruptible_0x00718740_opens_nothing_with_the_stack_empty() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        assert!(!world.interface.takes_request_now(), "nothing on the stack");
+        world.interface.set_game_mode(GameMode::Combat, false);
+        assert!(
+            world.interface.mode_requests.is_empty(),
+            "a base request is not stacked"
+        );
+        assert!(!world.interface.takes_request_now());
+        assert!(!world.interface.takes_base_request_now());
+        world.tick(1.0);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.interface.base_mode, GameMode::Combat);
+    }
+
+    /// `IsInterruptible` 0x00718740 only reads the byte (0x00838210): asking twice answers the same and leaves the mode,
+    /// the base slot and the stack as they were.
+    #[test]
+    fn gui_is_interruptible_0x00718740_read_changes_nothing() {
+        let mut world = World::default();
+        world.enter_gui_mode(false);
+        world.interface.set_game_mode(GameMode::PartyPicker, false);
+        let base = world.interface.base_mode;
+        let first = world.interface.takes_request_now();
+        let second = world.interface.takes_request_now();
+        assert!(first);
+        assert_eq!(first, second);
+        assert_eq!(world.interface.game_mode, GameMode::Gui);
+        assert_eq!(world.interface.base_mode, base);
+        assert_eq!(world.interface.mode_requests.len(), 1);
+        assert_eq!(world.interface.mode_requests[0].mode, GameMode::PartyPicker);
+    }
+
     /// Once the closing step has set +0x98 (`GameModePartyPicker::Update` 0x0076C720), `IsFinished` 0x0076AAB0 answers true and
     /// the controller's take (0x00640C60) leaves the picker: a waiting stack request is taken before the base slot, and with
     /// nothing on the stack the base slot's standing explore is taken back.
