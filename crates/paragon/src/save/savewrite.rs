@@ -517,7 +517,7 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
     let script = &world.resource::<crate::scripting::ScriptWorld>().0;
     let deactivating = |id: u32| script.get(id).is_some_and(|o| o.deactivating);
     let root = daolib_sys::save::own_characters_dir();
-    let known = world.resource::<HeroFolder>().0.clone().or_else(|| {
+    let mut known = world.resource::<HeroFolder>().0.clone().or_else(|| {
         // A game loaded from a save has that save's character folder (`<character>/<slot>`, `own:` for Paragon's own).
         let loaded = world.get_resource::<crate::save::savegame::LoadedGame>()?;
         let name = loaded.name.strip_prefix("own:").unwrap_or(&loaded.name);
@@ -525,13 +525,23 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
             .then(|| name.split_once(['/', '\\']).map(|(c, _)| c.to_owned()))
             .flatten()
     });
-    let target = Target {
-        characters: Some(&root),
-        replace: true,
-        hero_folder: known.as_deref(),
-    };
-    let made = write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)?;
-    world.resource_mut::<HeroFolder>().0 = Some(made.character.clone());
+    // `SaveGame::CreateSlotFolder` 0x006460E0: a game with no hero folder is given an unused one, which it keeps whatever
+    // the write answers (the name is the `SaveGame`'s before the folder is made).
+    let hero_name = meta.character.clone();
+    let made = paragon_core::panels::saves::create_slot_folder(
+        &mut known,
+        || make_new_hero_folder_name(&root, &hero_name),
+        |hero| {
+            let target = Target {
+                characters: Some(&root),
+                replace: true,
+                hero_folder: Some(hero),
+            };
+            write_slot(save, base.as_deref(), Some(&slot), name, &deactivating, meta, &target)
+        },
+    );
+    world.resource_mut::<HeroFolder>().0 = known;
+    let made = made?;
     crate::save::capture::remember_played(&format!("own:{}/{}", made.character, made.slot));
     Ok(made)
 }

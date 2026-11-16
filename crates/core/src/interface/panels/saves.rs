@@ -188,6 +188,21 @@ pub fn create_character_folder(
     create_directory(&players.join(name))
 }
 
+/// `SaveGame::CreateSlotFolder` (0x006460E0): a slot's folder made for the hero folder `folder` (the `SaveGame`'s +0x18).
+/// Where the folder has no name (its length, +0x2C, is 0: `JNZ` at 0x00646115) it takes an unused one (`new_name`:
+/// `MakeNewHeroFolderName` 0x00645A60 at 0x0064611C, [`make_new_hero_folder_name`], assigned at 0x0064612D); a folder that
+/// has its name keeps it. Then `make` makes the slot's folder under that name (`SlotFolder` 0x00643DD0 at 0x00646156, the
+/// slot and kind passed on, made with its parents by `ECFileAccess::CreateDirectory` 0x004C9010 with 1 at 0x0064616A),
+/// and its answer is this one's (0x00646187, 0x00646190). The name given stays the folder's whatever the making answers:
+/// it is assigned before.
+pub fn create_slot_folder<R>(
+    folder: &mut Option<String>,
+    new_name: impl FnOnce() -> String,
+    make: impl FnOnce(&str) -> R,
+) -> R {
+    make(folder.get_or_insert_with(new_name))
+}
+
 /// The first 12 bytes `Gff4::HasPcV40Header` (0x006454D0) asks of a save: `GFF ` (0x20464647, 0x006454DF), `V4.0`
 /// (0x302E3456, 0x006454E7) and the platform `PC  ` (0x20204350, 0x006454F5).
 pub const SAVE_GFF_HEADER: [u8; 12] = *b"GFF V4.0PC  ";
@@ -907,6 +922,75 @@ mod tests {
         assert!(!again, "the making's failure is the answer");
         assert_eq!(folder.as_deref(), Some("AnaMaria1"));
         assert_eq!(made, [players.join("AnaMaria1"), players.join("AnaMaria1")]);
+    }
+
+    /// `SaveGame::CreateSlotFolder` 0x006460E0: a hero folder with no name (+0x2C is 0, 0x00646111) takes the unused name
+    /// `MakeNewHeroFolderName` gives (0x0064611C, assigned at 0x0064612D), and the slot folder is made under it.
+    #[test]
+    fn create_slot_folder_0x006460e0_names_an_unnamed_hero_folder() {
+        let mut folder = None;
+        let mut made = Vec::new();
+        let answer = create_slot_folder(
+            &mut folder,
+            || make_new_hero_folder_name("Ana Maria", |n| n == "AnaMaria"),
+            |hero| {
+                made.push(hero.to_owned());
+                true
+            },
+        );
+        assert!(answer);
+        assert_eq!(folder.as_deref(), Some("AnaMaria1"));
+        assert_eq!(made, ["AnaMaria1"]);
+    }
+
+    /// 0x006460E0: a hero folder with a name keeps it (`JNZ` at 0x00646115 skips `MakeNewHeroFolderName`).
+    #[test]
+    fn create_slot_folder_0x006460e0_keeps_a_named_hero_folder() {
+        let mut folder = Some("Surana".to_owned());
+        let mut made = Vec::new();
+        create_slot_folder(
+            &mut folder,
+            || panic!("a named folder is not named again"),
+            |hero| {
+                made.push(hero.to_owned());
+                true
+            },
+        );
+        assert_eq!(folder.as_deref(), Some("Surana"));
+        assert_eq!(made, ["Surana"]);
+    }
+
+    /// 0x006460E0: the name is assigned (0x0064612D) before the folder is made (0x0064616A), so it stays the hero
+    /// folder's where the making fails, and a second call names nothing.
+    #[test]
+    fn create_slot_folder_0x006460e0_keeps_the_new_name_when_the_folder_is_not_made() {
+        let mut folder = None;
+        assert!(!create_slot_folder(
+            &mut folder,
+            || make_new_hero_folder_name("!!", |_| false),
+            |_| false
+        ));
+        assert_eq!(folder.as_deref(), Some(HERO_FOLDER_FALLBACK));
+        let mut names = 0;
+        create_slot_folder(
+            &mut folder,
+            || {
+                names += 1;
+                "Other".to_owned()
+            },
+            |_| true,
+        );
+        assert_eq!(names, 0);
+        assert_eq!(folder.as_deref(), Some(HERO_FOLDER_FALLBACK));
+    }
+
+    /// 0x006460E0: the answer is the making's, true where the slot folder was made (0x00646190) and false where not
+    /// (0x00646187).
+    #[test]
+    fn create_slot_folder_0x006460e0_answers_whether_the_folder_was_made() {
+        let mut folder = Some("Surana".to_owned());
+        assert!(create_slot_folder(&mut folder, String::new, |_| true));
+        assert!(!create_slot_folder(&mut folder, String::new, |_| false));
     }
 
     /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ... follow the cleaned
