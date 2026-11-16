@@ -207,6 +207,12 @@ pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, chec
 /// deactivation is taken back, and a deactivation clears the creature's commands):
 /// phase 0 takes 1 (on) and 3 (off), phase 1 takes 2 (on) and 4 (off) (`LineActive` readers 0x007EFE90..0x007EFF80;
 /// ConversationLineActive, DAOLib #178).
+///
+/// Left:
+/// - A phase that is neither 0 nor 1 switches nothing (`JNZ 0x007F071B` at 0x007F075D): no caller passes one (Advance
+///   0x007F1910 passes 1 at 0x007F1939, PlayLine 0x007F1EF0 the line's start and end), so the time is a bool.
+/// - The value is read after the creature is found (`GetLineActiveValueTag` at 0x007F06F6); here it is read first, which
+///   shows nowhere: the reader and the resolver change nothing.
 pub fn switch<L: Line>(world: &mut World, owner: u32, l: &L, at_start: bool) {
     for (tag, value) in l.switches() {
         let (activate, start) = match value {
@@ -3183,6 +3189,31 @@ mod tests {
         assert_eq!(actives(&world, &[a]), [true]);
         switch(&mut world, owner, &switching(&[("a", 1), ("a", 3)]), true);
         assert_eq!(actives(&world, &[a]), [false]);
+    }
+
+    /// A line with no switches does nothing (`JBE 0x007F0739` at 0x007F066F), at either time.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_no_switches_change_nothing() {
+        for at_start in [true, false] {
+            let (mut world, _, owner, a, b) = switch_world();
+            switch(&mut world, owner, &switching(&[]), at_start);
+            assert_eq!(actives(&world, &[a, b]), [false, true], "at_start {at_start}");
+        }
+    }
+
+    /// Activating a creature that is active with a deactivation pending only takes the pending mark back (the creature's
+    /// slot 0x140 at 0x007F0719: `CCCreature::SetActive` 0x006B5DCB..0x006B5DDD, +0x421 cleared and the call returns): it
+    /// stays active and its commands stay.
+    #[test]
+    fn apply_line_active_switches_0x007f0620_activating_takes_a_pending_deactivation_back() {
+        let (mut world, _, owner, _, b) = switch_world();
+        let o = world.get_mut(b).unwrap();
+        o.deactivating = true;
+        o.commands.push_back(crate::commands::CommandData::default());
+        switch(&mut world, owner, &switching(&[("b", 1)]), true);
+        let o = world.get(b).unwrap();
+        assert!(o.active && !o.deactivating, "active, the pending deactivation gone");
+        assert_eq!(o.commands.len(), 1, "its commands are left");
     }
 
     /// PlotConditionHolds (0x007EF090) asks GetPlotFlag for a flag of -1 as for any other; Advance (0x007F1910) applies none of
