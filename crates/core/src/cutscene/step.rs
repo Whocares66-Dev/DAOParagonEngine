@@ -1419,6 +1419,174 @@ mod tests {
         assert_eq!(slow.light.colour, Some([3.0, 103.0, 203.0]));
     }
 
+    /// `remove_animations_not_covering` at `t` over one actor of `actions`, the stage at the origin unturned.
+    fn not_covering(actions: Vec<Action>, state: &mut ActorState, t: f32) {
+        let actors = [actor(7, actions)];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        remove_animations_not_covering(&ctx, 0, state, t);
+    }
+
+    /// An animation action from `start` to `stop` with PlayGad, BlendGad and ExtendGad as given.
+    fn gad_clip(start: f32, stop: f32, play: bool, blend: bool, extend: bool) -> Action {
+        Action {
+            play_gad: play,
+            blend_gad: blend,
+            extend_gad: extend,
+            ..action(ActionKind::PlayAnimation, 20, start, stop)
+        }
+    }
+
+    /// 0x007D6080: a record whose window covers the time (start <= t < stop) is kept, the index moving on at 0x007D6103,
+    /// and its applied travel is left where it is.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_keeps_a_covering_record_and_its_travel() {
+        let mut state = ActorState {
+            position: Some(Vec3::new(5.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            applied: HashMap::from([(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY))]),
+            ..ActorState::default()
+        };
+        not_covering(vec![gad_clip(1.0, 3.0, true, false, false)], &mut state, 2.0);
+        assert_eq!(state.recorded, vec![0]);
+        assert_eq!(state.position, Some(Vec3::new(5.0, 0.0, 0.0)));
+        assert!(state.applied.contains_key(&0));
+    }
+
+    /// 0x007D6080 drops a record whose start is after the time (`time < start`, 0x007D60EC to 0x007D60F5), and keeps one
+    /// starting exactly at the time: the start is inclusive.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_drops_a_record_not_yet_started() {
+        let actions = vec![
+            gad_clip(2.5, 4.0, false, false, false),
+            gad_clip(2.0, 4.0, false, false, false),
+        ];
+        let mut state = ActorState {
+            recorded: vec![0, 1],
+            ..ActorState::default()
+        };
+        not_covering(actions, &mut state, 2.0);
+        assert_eq!(state.recorded, vec![1]);
+    }
+
+    /// 0x007D6080 drops a record whose stop is at or before the time (`stop <= time`, 0x007D60FA to 0x007D6101): the end
+    /// is exclusive, so a clip stopping exactly at the time goes.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_drops_a_record_at_or_past_its_stop() {
+        let actions = vec![
+            gad_clip(0.0, 2.0, false, false, false),
+            gad_clip(0.0, 1.5, false, false, false),
+            gad_clip(0.0, 2.5, false, false, false),
+        ];
+        let mut state = ActorState {
+            recorded: vec![0, 1, 2],
+            ..ActorState::default()
+        };
+        not_covering(actions, &mut state, 2.0);
+        assert_eq!(state.recorded, vec![2]);
+    }
+
+    /// 0x007D6080 does not move its index past a removal (`RemoveAt` 0x007D6126, then back to 0x007D6093): records leaving
+    /// side by side are all dropped, and the kept ones stay in their order.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_drops_adjacent_records_and_keeps_the_order() {
+        let actions = vec![
+            gad_clip(0.0, 1.0, false, false, false),
+            gad_clip(0.0, 9.0, false, false, false),
+            gad_clip(0.0, 1.0, false, false, false),
+            gad_clip(0.0, 1.0, false, false, false),
+            gad_clip(0.0, 9.0, false, false, false),
+            gad_clip(0.0, 1.0, false, false, false),
+        ];
+        let mut state = ActorState {
+            recorded: vec![4, 0, 2, 3, 1, 5],
+            ..ActorState::default()
+        };
+        not_covering(actions, &mut state, 5.0);
+        assert_eq!(state.recorded, vec![4, 1]);
+    }
+
+    /// 0x007D6080 calls `UndoAppliedGad` (0x007D10B0, at 0x007D611E) for each dropped record: a PlayGad clip's last direct
+    /// step is taken back, the place less the delta and the turn times the conjugate of the applied turn.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_takes_back_a_dropped_clips_step() {
+        let turn = Quat::from_rotation_z(0.4);
+        let mut state = ActorState {
+            position: Some(Vec3::new(5.0, 2.0, 1.0)),
+            orientation: Some(Quat::from_rotation_z(1.0)),
+            recorded: vec![0],
+            applied: HashMap::from([(0, (Vec3::new(1.0, 2.0, 0.0), turn))]),
+            ..ActorState::default()
+        };
+        not_covering(vec![gad_clip(0.0, 1.0, true, false, false)], &mut state, 1.0);
+        assert!(state.recorded.is_empty());
+        assert!(near(state.position.unwrap(), Vec3::new(4.0, 0.0, 1.0)));
+        let got = state.orientation.unwrap().rotate(Vec3::new(1.0, 0.0, 0.0));
+        assert!(
+            near(got, Quat::from_rotation_z(0.6).rotate(Vec3::new(1.0, 0.0, 0.0))),
+            "{got:?}"
+        );
+    }
+
+    /// 0x007D6080's undo is `UndoAppliedGad`'s, which takes nothing back for a clip with BlendGad or ExtendGad
+    /// (0x007D10CC, 0x007D10D5): the record goes, the place and the turn stay.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_leaves_a_blended_or_extended_clips_travel() {
+        for (blend, extend) in [(true, false), (false, true)] {
+            let mut state = ActorState {
+                position: Some(Vec3::new(5.0, 0.0, 0.0)),
+                orientation: Some(Quat::IDENTITY),
+                recorded: vec![0],
+                applied: HashMap::from([(0, (Vec3::new(1.0, 0.0, 0.0), Quat::from_rotation_z(0.5)))]),
+                ..ActorState::default()
+            };
+            not_covering(vec![gad_clip(0.0, 1.0, true, blend, extend)], &mut state, 1.0);
+            assert!(state.recorded.is_empty());
+            assert_eq!(state.position, Some(Vec3::new(5.0, 0.0, 0.0)));
+            assert_eq!(state.orientation, Some(Quat::IDENTITY));
+        }
+    }
+
+    /// 0x007D6080: the undo resets the action's applied travel (`ResetAppliedGad` CALL 0x007D113E), so a later pass
+    /// takes nothing back again, even with the record pushed anew.
+    #[test]
+    fn remove_animations_not_covering_0x007d6080_takes_a_step_back_once_only() {
+        let mut state = ActorState {
+            position: Some(Vec3::new(5.0, 0.0, 0.0)),
+            orientation: Some(Quat::IDENTITY),
+            recorded: vec![0],
+            applied: HashMap::from([(0, (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY))]),
+            ..ActorState::default()
+        };
+        let clip = || vec![gad_clip(0.0, 1.0, true, false, false)];
+        not_covering(clip(), &mut state, 1.0);
+        assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
+        assert!(!state.applied.contains_key(&0));
+        state.recorded.push(0);
+        not_covering(clip(), &mut state, 1.5);
+        assert_eq!(state.position, Some(Vec3::new(4.0, 0.0, 0.0)));
+    }
+
     /// An extended GAD applied directly that turns the clips after it, of turn `orientation`.
     fn future_gad(orientation: Quat) -> Extended {
         Extended {
