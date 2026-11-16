@@ -161,6 +161,24 @@ pub fn renderer_row(row_count: usize, tag_of: impl Fn(usize) -> Option<String>, 
         .unwrap_or(RENDERER_START_INDEX)
 }
 
+/// The Label of the portraits row character creation copies the paper creature's camera from (the narrow string at
+/// 0x00AEA918, `PUSH 0xaea918` at 0x00739EE4).
+pub const DEFAULT_LABEL: &str = "default";
+
+/// The row index `GUICharGen::HandleMessage_CharGenStartAppearanceSceneMessage` (0x00739D20) copies the paper creature's
+/// portrait record from: the first, from index 0 (`XOR EBX,EBX` at 0x00739EB9), whose Label (the column of hash
+/// 0xB49CA166, 0x00739EDA; not the Tag) is [`DEFAULT_LABEL`] without regard to case (`EqualsNoCase` 0x004C0A50 at
+/// 0x00739EFF; `MOV EBP,EBX` at 0x00739F2B); with none, [`DEFAULT_ROW_ELSE`].
+pub fn default_row(row_count: usize, label_of: impl Fn(usize) -> Option<String>) -> usize {
+    (0..row_count)
+        .find(|&i| label_of(i).is_some_and(|l| l.eq_ignore_ascii_case(DEFAULT_LABEL)))
+        .unwrap_or(DEFAULT_ROW_ELSE)
+}
+
+/// The row index [`default_row`] gives where no Label is [`DEFAULT_LABEL`]: EBP, still the 1 of 0x00739DA5 at the reads
+/// (`PUSH EBP`, 0x00739F52 on).
+pub const DEFAULT_ROW_ELSE: usize = 1;
+
 /// PlaceCamera's forcing flag (0x007F3130, 0x007F3175-0x007F31D1): never for the paper creature (0x007F317A); otherwise set
 /// when the appearance type (+0x58) is not the original type (+0x5A, `SETNZ` at 0x007F319B), or when the renderer's row is
 /// still the start row (0x007F31A0), the type is not Human (0x007F31A9) and the tag is not the hero's (0x007F31BB). The tags
@@ -499,9 +517,9 @@ impl Pose {
         // (the record's H times -1.0, the double at 0x00AF0E48), and the unset marker for the rest.
         let passed = if framed_by_record(tag) {
             record.unwrap_or_else(|| {
-                // The record character creation copies from the Default row (0x00739FDB to 0x0073A042).
-                let default = (0..row_count).find(|&i| text(i, "Tag").is_some_and(|t| t == "default"));
-                let copied = |column: &str, fallback: f32| default.and_then(|i| number(i, column)).unwrap_or(fallback);
+                // The record character creation copies from the Default row ([`default_row`]; 0x00739FDB to 0x0073A042).
+                let default = default_row(row_count, |i| text(i, "Label"));
+                let copied = |column: &str, fallback: f32| number(default, column).unwrap_or(fallback);
                 (
                     copied("CameraPitch", d.pitch),
                     copied("CameraRotation", d.rotation),
@@ -1103,6 +1121,61 @@ mod tests {
         let r = 23.5f32.to_radians();
         assert!(near(figure_facing(23.5), Vec3::new(-r.sin(), r.cos(), 0.0)));
         assert!((figure_facing(23.5).to_angle() - 23.5).abs() < 1e-4);
+    }
+
+    /// 0x00739EB9-0x00739F2B: the row character creation copies is the first, from index 0, whose Label is "default"
+    /// whatever its case; row 0 is looked at too, and a later match is not taken.
+    #[test]
+    fn default_row_is_the_first_label_default_from_index_0_whatever_the_case() {
+        assert_eq!(DEFAULT_LABEL, "default");
+        let label = |labels: &'static [&'static str]| move |i: usize| Some(labels[i].to_owned());
+        assert_eq!(default_row(3, label(&["a", "b", "Default"])), 2);
+        assert_eq!(default_row(3, label(&["DEFAULT", "b", "default"])), 0);
+        assert_eq!(default_row(4, label(&["a", "b", "dEfAuLt", "default"])), 2);
+        // The whole Label is compared (the lengths first, 0x004C0A50): a longer one is no match.
+        assert_eq!(default_row(3, label(&["defaults", "a", "default"])), 2);
+    }
+
+    /// 0x00739DA5 / 0x00739F52: with no Label "default" the copy is from row index 1, and a Label that cannot be read is
+    /// passed over.
+    #[test]
+    fn default_row_is_index_1_where_no_label_is_default() {
+        assert_eq!(DEFAULT_ROW_ELSE, 1);
+        assert_eq!(default_row(3, |_| Some("other".to_owned())), 1);
+        assert_eq!(default_row(3, |_| None), 1);
+        assert_eq!(default_row(0, |_| None), 1);
+        assert_eq!(default_row(3, |i| (i == 2).then(|| "default".to_owned())), 2);
+    }
+
+    /// 0x00739EDA: the column read is the Label, not the Tag. The paper creature's camera, with no record of a save, is the
+    /// Label "Default" row's (0x00739F61-0x00739FD9), though another row's Tag is "default"; X is given the other way.
+    #[test]
+    fn the_paper_creatures_camera_is_the_label_default_rows_not_the_tags() {
+        let rows = [("", ""), ("x", "default"), ("Default", "")];
+        let pose = Pose::of_rows(
+            rows.len(),
+            |i, column| match column {
+                "Label" => Some(rows[i].0.to_owned()),
+                "Tag" => Some(rows[i].1.to_owned()),
+                _ => None,
+            },
+            |i, column| match (i, column) {
+                (2, "CameraPitch") => Some(-3.0),
+                (2, "CameraRotation") => Some(12.0),
+                (2, "CameraDistance") => Some(0.5),
+                (2, "CameraZAdjust") => Some(0.25),
+                (2, "CameraXAdjust") => Some(0.125),
+                (1, _) => Some(9.0),
+                _ => None,
+            },
+            TAG_PAPERDOLL,
+            (APPEARANCE_HUMAN, APPEARANCE_HUMAN),
+            None,
+        );
+        assert_eq!(
+            (pose.pitch, pose.rotation, pose.distance, pose.z, pose.x),
+            (-3.0, 12.0, 0.5, 0.25, -0.125)
+        );
     }
 
     /// The lights are placed at the row's LightX/Y/Z (0x007F3650-0x007F3699): Render passes them unset even for the hero,
