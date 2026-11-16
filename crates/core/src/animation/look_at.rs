@@ -648,6 +648,24 @@ pub fn object_eye_placement(
     })
 }
 
+/// `EC::Cutscene::Actor::GetModelPlacement` (0x007D07A0): a cut actor's eyes for its head tracking. It asks the actor's model
+/// with no aim (`GetModelEyePlacement` 0x006CA450, the call at 0x007D07D9, `aimInfo` 0). Where the model gives none
+/// (0x007D07E3), it gives the actor's own `position` (`Actor::GetPosition` 0x007CDD30, 0x007D07F3) and `orientation`
+/// (`Actor::GetOrientation` 0x007CDEA0, 0x007D0809), whole and not just the yaw of its facing, and no turn for the offset
+/// (`Vector4f::UnitW` 0x004CC020, 0x007D082B).
+pub fn get_model_placement(
+    pose: Option<&ModelPose>,
+    parts: Option<&Parts>,
+    position: Vec3,
+    orientation: Quat,
+) -> EyePlacement {
+    model_eye_placement(pose, parts, None).unwrap_or(EyePlacement {
+        position,
+        rotation: Some(orientation),
+        up: Some(Quat::IDENTITY),
+    })
+}
+
 /// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
 /// its own place.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
@@ -3844,6 +3862,89 @@ mod look_at_tests {
         assert_eq!(got.up, Some(Quat::IDENTITY));
         assert_eq!(got.rotation, Some(eye_pose(5).turn));
         assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// An actor's own place and orientation, unlike any model's.
+    fn actor_at() -> (Vec3, Quat) {
+        (Vec3::new(-4.0, 7.0, 0.5), Quat::from_yaw_pitch_roll(45.0, 15.0, -10.0))
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: a model with an eye hook gives the whole placement (GetModelEyePlacement 0x006CA450
+    /// true, the JNZ at 0x007D07E3), and the actor's own place and orientation are not read.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_a_model_with_an_eye_hook_gives_it_all() {
+        let parts = Parts::new(PartConfig::shipped(), [None, None, None]);
+        let (place, turn) = actor_at();
+        for id in [5, 6, 1] {
+            let p = eye_pose(id);
+            let got = get_model_placement(Some(&p), Some(&parts), place, turn);
+            assert_eq!(got.position, Vec3::new(1.0, 2.0, 3.0));
+            assert_eq!(got.rotation, Some(p.turn));
+            assert_eq!(Some(got), model_eye_placement(Some(&p), Some(&parts), None));
+        }
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: the model is asked with no aim (aimInfo 0, the PUSH at 0x007D07C6), so the hooks
+    /// are tried 5, then 6, then 1.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_asks_the_hooks_with_no_aim() {
+        let (place, turn) = actor_at();
+        let at = |ids: &[i32]| get_model_placement(Some(&pose(ids)), None, place, turn).position;
+        assert_eq!(at(&[1, 6, 5]), Vec3::new(5.0, 0.0, 1.7));
+        assert_eq!(at(&[1, 6]), Vec3::new(6.0, 0.0, 1.7));
+        assert_eq!(at(&[2, 1]), Vec3::new(1.0, 0.0, 1.7));
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: with no model, or a model with none of hooks 5, 6 and 1, the eyes are the actor's
+    /// own place (Actor::GetPosition 0x007CDD30, the call at 0x007D07F3).
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_no_eye_hook_gives_the_actors_place() {
+        let (place, turn) = actor_at();
+        assert_eq!(get_model_placement(None, None, place, turn).position, place);
+        assert_eq!(
+            get_model_placement(Some(&pose(&[2, 3])), None, place, turn).position,
+            place
+        );
+        assert_eq!(get_model_placement(Some(&pose(&[])), None, place, turn).position, place);
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: the fallback orientation is the actor's whole quaternion (Actor::GetOrientation
+    /// 0x007CDEA0 at 0x007D0809, its four floats copied 0x007D080E to 0x007D0821), its pitch and roll kept. It is not the
+    /// facing's yaw that GetObjectEyePlacement (0x006CABF0) gives.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_no_eye_hook_gives_the_actors_whole_orientation() {
+        let (place, turn) = actor_at();
+        let got = get_model_placement(None, None, place, turn);
+        assert_eq!(got.rotation, Some(turn));
+        let facing = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
+        let flat = Vec3::new(facing.x, facing.y, 0.0);
+        assert_ne!(object_eye_placement(None, place, flat, None, None).rotation, Some(turn));
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: the fallback eye offset is `Vector4f::UnitW` (0x004CC020, at 0x007D082B), the
+    /// identity (0, 0, 0, 1), whatever the parts.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_no_eye_hook_gives_no_offset_turn() {
+        let (place, turn) = actor_at();
+        let parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+        let got = get_model_placement(Some(&pose(&[2])), Some(&parts), place, turn);
+        assert_eq!(got.up, Some(Quat::from_xyzw(0.0, 0.0, 0.0, 1.0)));
+        assert_eq!(get_model_placement(None, None, place, turn).up, Some(Quat::IDENTITY));
+    }
+
+    /// Actor::GetModelPlacement 0x007D07A0: from hook 5, with the body part off, the offset is the model's turned one
+    /// (GetModelEyePlacement 0x006CA450's outUp, passed through at 0x007D07CD). From hook 6, it is no turn.
+    #[test]
+    fn actor_get_model_placement_0x007d07a0_hook_5_gives_the_models_eye_offset() {
+        let (place, turn) = actor_at();
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0), Some(6.0), None]);
+        parts.head.update(1.0, Quat::from_yaw_pitch_roll(20.0, 5.0, 0.0));
+        let five = eye_pose(5);
+        let got = get_model_placement(Some(&five), Some(&parts), place, turn);
+        assert_eq!(got.up, Some(eye_offset(&five, &parts)));
+        assert_ne!(got.up, Some(Quat::IDENTITY));
+        let six = get_model_placement(Some(&eye_pose(6)), Some(&parts), place, turn);
+        assert_eq!(six.up, Some(Quat::IDENTITY));
     }
 
     /// LookAt::GetModelEyePlacement 0x006CA450: the offset is no turn only where the body part is on in the set in use (+0xA, or

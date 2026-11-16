@@ -50,8 +50,8 @@ use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 use paragon_core::animation::look_at::{
     Aim, Controller, CursorHover, FAR_SNAP_SECONDS, Glance, Globals, LookStep, Mode, ModelPose, PartConfig, Parts,
-    Slot2, Which, attack_slot, controlled_look_offset, eyes_of, model_level_at_most_2_or_null, object_eye_placement,
-    pick, set_target_slot, update_look_at,
+    Slot2, Which, attack_slot, controlled_look_offset, eyes_of, get_model_placement, model_level_at_most_2_or_null,
+    object_eye_placement, pick, set_target_slot, update_look_at,
 };
 use paragon_core::input::cursor::{HoverStep, cursor_hover_step};
 use paragon_core::math::Quat as CoreQuat;
@@ -751,7 +751,16 @@ pub(crate) fn look_at(
         let up = placement.up.unwrap_or(CoreQuat::IDENTITY);
         match realign {
             Some((realign, true)) => {
-                look.aim.realign_placement(eye.core(), rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
+                // The actor's placement (`GetModelPlacement` 0x007D07A0): the model's eyes, else its own place and whole turn.
+                let actor = get_model_placement(
+                    pose.as_ref(),
+                    Some(&look.parts),
+                    at.translation.core(),
+                    at.rotation.core(),
+                );
+                let (eye, rotation) = (actor.position, actor.rotation.unwrap_or(CoreQuat::IDENTITY));
+                let up = actor.up.unwrap_or(CoreQuat::IDENTITY);
+                look.aim.realign_placement(eye, rotation, up, realign) // GetModelPlacement 0x007D091A, Dot4 0x007D093D, SetEyePlacement 0x007D09A7
             }
             Some((_, false)) => {}
             // UpdateLookAt (CALL from RefreshIsInParty at 0x006BD575) runs LookAt::Update only with the byte set.
