@@ -5760,8 +5760,8 @@ fn stop_movie(movie: &mut Movie, at: (i32, i32)) {
             StopCall::Invoke => {
                 gui.invoke("_root", "FinishSceneFromGame", &[]);
             }
-            // State 1 is `finished`, which the manager's moves read as the off-screen point.
-            StopCall::Finished => movie.finished = true,
+            // The outro byte cleared and state 1, `finished`, which the manager's moves read as the off-screen point.
+            StopCall::Finished => pointer::finish_scene_from_game(&mut movie.outro_played, &mut movie.finished),
         }
     }
 }

@@ -225,6 +225,14 @@ pub fn finish_scene(held_mask: u8) -> (Vec<ButtonCall>, (i32, i32)) {
     )
 }
 
+/// `GuiMovie::FinishSceneFromGame` 0x00518CD0's last writes, [`StopCall::Finished`] applied to a movie: its outro byte (+0x101)
+/// cleared (0x00518D00) and its state set to `STATE_FINISHED` (0x00518D06), whatever either was. `finished` is the host's
+/// flag for the state being `STATE_FINISHED`.
+pub fn finish_scene_from_game(outro_played: &mut bool, finished: &mut bool) {
+    *outro_played = false;
+    *finished = true;
+}
+
 /// A call `ScaleformManager::StopMovie` 0x00511940 makes on the movie it stops.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopCall {
@@ -234,7 +242,8 @@ pub enum StopCall {
     Move((i32, i32)),
     /// `_root.FinishSceneFromGame`, with no argument, invoked on the movie.
     Invoke,
-    /// The movie's state is set to `STATE_FINISHED` (0x00518D06).
+    /// The movie's outro byte (+0x101, which `PlayOutro` 0x005119F0 sets) is cleared (0x00518D00) and its state set to
+    /// `STATE_FINISHED` (0x00518D06): a later outro is played anew.
     Finished,
 }
 
@@ -835,6 +844,60 @@ mod tests {
                 StopCall::Finished,
             ]
         );
+    }
+
+    /// `GuiMovie::FinishSceneFromGame` 0x00518CD0 first sends the move at (0, 0) with inside false (0x00518CD7-0x00518CE7),
+    /// which `SendMouseMove` 0x00518860 sends off the movie: the first of its calls is the move to `OFF_SCREEN`, whatever the
+    /// pointer is.
+    #[test]
+    fn finish_scene_from_game_0x00518cd0_moves_off_the_movie_first() {
+        assert_eq!(mouse_move_target((0, 0), false, STATE_SHOWN), OFF_SCREEN);
+        assert_eq!(stop_movie(true, 0, (7, 8))[0], StopCall::Move(OFF_SCREEN));
+        assert_eq!(finish_scene(0x01).1, OFF_SCREEN);
+    }
+
+    /// 0x00518CD0 invokes `_root.FinishSceneFromGame` (0x00518CFB) after the move (0x00518CE7).
+    #[test]
+    fn finish_scene_from_game_0x00518cd0_invokes_after_the_move() {
+        let calls = stop_movie(true, 0, (7, 8));
+        let moved = calls.iter().position(|c| *c == StopCall::Move(OFF_SCREEN)).unwrap();
+        let invoked = calls.iter().position(|c| *c == StopCall::Invoke).unwrap();
+        assert!(moved < invoked);
+        assert_eq!(calls.iter().filter(|c| **c == StopCall::Invoke).count(), 1);
+    }
+
+    /// 0x00518CD0 clears the movie's outro byte (+0x101, 0x00518D00): a movie whose outro was played finds it unplayed.
+    #[test]
+    fn finish_scene_from_game_0x00518cd0_clears_the_outro_byte() {
+        let (mut outro_played, mut finished) = (true, false);
+        finish_scene_from_game(&mut outro_played, &mut finished);
+        assert!(!outro_played);
+    }
+
+    /// 0x00518CD0 sets the state to `STATE_FINISHED` last (0x00518D06), after the invoke; the manager's moves then go to
+    /// `OFF_SCREEN` (`SendMouseMove` 0x00518860), the pointer inside or not.
+    #[test]
+    fn finish_scene_from_game_0x00518cd0_sets_the_state_finished_last() {
+        let calls = stop_movie(true, 0x01, (7, 8));
+        assert_eq!(calls.last(), Some(&StopCall::Finished));
+        assert_eq!(calls[calls.len() - 2], StopCall::Invoke);
+        let (mut outro_played, mut finished) = (false, false);
+        finish_scene_from_game(&mut outro_played, &mut finished);
+        assert!(finished);
+        assert_eq!(mouse_move_target((9, 9), true, STATE_FINISHED), OFF_SCREEN);
+        assert_eq!(mouse_move_target((9, 9), false, STATE_FINISHED), OFF_SCREEN);
+    }
+
+    /// 0x00518CD0 writes the outro byte and the state with no test of what they were (0x00518D00, 0x00518D06).
+    #[test]
+    fn finish_scene_from_game_0x00518cd0_writes_whatever_was_there() {
+        for outro in [false, true] {
+            for done in [false, true] {
+                let (mut outro_played, mut finished) = (outro, done);
+                finish_scene_from_game(&mut outro_played, &mut finished);
+                assert_eq!((outro_played, finished), (false, true));
+            }
+        }
     }
 
     /// `GuiMovie::MouseUp` 0x00518A50: with the button's double-click bit in the held mask (0x00518A98), the double click's
