@@ -2305,8 +2305,10 @@ mod tests {
     /// 0x00A31F35): that is what OBJECT_SELF pushes.
     #[test]
     fn run_script_0x00a31e70_runs_for_the_callers_object() {
-        let mut machine = Machine::default();
-        machine.caller = 0x42;
+        let mut machine = Machine {
+            caller: 0x42,
+            ..Machine::default()
+        };
         let script = Arc::new(Script::assemble("t", vec![Op::SelfObject, Op::Retn]));
         machine.run(&script, &mut Plain).unwrap();
         assert_eq!(machine.stack(), [Value::Object(0x42)]);
