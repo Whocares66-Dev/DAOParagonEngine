@@ -125,6 +125,11 @@ impl FacePlay {
         self.slot == Some(VoiceSlot::Conversation) && self.instance.is_playing()
     }
 
+    /// Whether it is a conversation's voice, playing or run to its end.
+    pub fn is_conversation_voice(&self) -> bool {
+        self.slot == Some(VoiceSlot::Conversation)
+    }
+
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9), which acts
     // only in the cut player's state 5, never entered (conversation/cutscene.rs); core keeps the instance's half
     // (`Instance::seek_animation_instance`; an empty or missing name leaves it stopped, `PlayAnimAt` 0x00A0C56E).

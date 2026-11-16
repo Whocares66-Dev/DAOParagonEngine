@@ -1797,10 +1797,21 @@ fn release(
         // Each face action's destructor (~ActionAnimateFace 0x007D98D0, core's `action_animate_face_destructor`): the
         // actor's face player stopped, whatever face it plays, which eases its last pose out, a voice's face its voice
         // stopped unless the cut was skipped past its run time; its fade then ended where the player's +0x1B4 byte is set.
+        //
+        // The exe tears a line's cut down inside the next line's `ShowLine`, before that line's voice begins. Here a line's
+        // cut is let go the frame after the conversation moved on (`follow_dialogue` runs before the dialogue's update), by
+        // when the line change has stopped the old line's voice and its face (dialogue.rs `voice_line`: its Hush or Speak)
+        // and a conversation's face on the creature is the next line's, which the destructor never met: it is left alone.
         if actor.actions.iter().any(|x| x.kind_type == ANIMATE_FACE) {
             let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+            let line = playing.line.is_some();
             commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-                crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
+                let next_lines = line
+                    && e.get::<crate::creature::face::FacePlay>()
+                        .is_some_and(|f| f.is_conversation_voice());
+                if !next_lines {
+                    crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
+                }
             });
         }
         // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own

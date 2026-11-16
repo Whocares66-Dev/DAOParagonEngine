@@ -1283,6 +1283,11 @@ pub struct FaceStop {
 /// was skipped past its run time; then where the player's +0x1B4 byte (`stop_on_release`, [`player::shows_continue`]) is
 /// set (0x007D9944) its fade is cancelled. A second face action of the same actor finds the face stopped already and only
 /// sets the rest flag and cancels again, which changes nothing.
+///
+/// Left: an actor with no face player (the JZ at 0x007D9913), which the app's face glue does nothing for; the face
+/// resource handed back to the manager (slot 0x24, CALL at 0x007D995F), the app's face sets being cached for the run; and
+/// the action's own storage (its begun byte at 0x007D9964, its three strings, `Action::~Action` at 0x007D9995), which is
+/// dropped with the cut.
 pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> FaceStop {
     FaceStop {
         rest: false,
