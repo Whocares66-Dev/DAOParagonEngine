@@ -1,8 +1,9 @@
 //! The Gamma option: the game's display gamma ramp (`GraphicsDriver::ApplyBrightnessContrastGamma`, 0x0053AB10, DAOLib
 //! notes' render-79). `EclipseGame::Update` (0x00412F1B) calls it with brightness 0, contrast 0 and `CClientOptions::
 //! GetGamma` (0x005DDB00) whenever the option changed (the byte +0xCE); it builds one 256-entry table for the three
-//! channels (the rule is `paragon_core::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and
-//! the movies too, after every frame effect, as the last thing before present.
+//! channels (the rule is `paragon_core::display_gamma::apply_brightness_contrast_gamma`), and hands it to the device
+//! (`SetGammaRamp`, 0x00869C30), which acts on the whole presented picture: the interface and the movies too, after every
+//! frame effect, as the last thing before present.
 //!
 //! The option's slider value x (VideoOptions.Gamma, 0 to 1, 0.5 by default) is the gamma `GetGamma` gives: x + 0.5 where x
 //! is under 0.5 (0x00AE7104), else (x - 0.5) * 4 + 1 (0x00AF0C88, 0x00AE70F8, 0x00ADE218). At the default that is 1, a ramp
