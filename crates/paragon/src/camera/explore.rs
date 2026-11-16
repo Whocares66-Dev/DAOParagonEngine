@@ -317,7 +317,8 @@ pub(crate) fn place(
             // `Camera::target_switched`.
             CameraTarget::Switched { from } => game.target_switched(from.core(), live.core()),
             // `SnapToTarget` (0x0076FCE0).
-            CameraTarget::Snap => game.snap_to_target(),
+            // The followed creature is the walker found above (`FindCreature` of the controller's target).
+            CameraTarget::Snap => game.snap_to_target(Some(live.core())),
             // `CameraRig::ClearPullIn` (0x006C2350), from `SetCollisionMode` (called by `GameModeLoading::Enter` at 0x006C596D).
             CameraTarget::ClearPullIn => game.clear_pull_in(), // CALL ClearPullIn 0x006C2350 at 0x006C289E
             // Reset behind the creature when it is new (an area entered), `Camera::target_entered`.

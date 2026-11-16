@@ -5832,7 +5832,7 @@ mod tests {
             ..Default::default()
         };
         assert!(select(&mut Functions::new(&mut w), a, false));
-        cam.snap_to_target();
+        cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
@@ -5850,7 +5850,7 @@ mod tests {
             ..Default::default()
         };
         assert!(!select(&mut Functions::new(&mut w), a, false));
-        cam.snap_to_target();
+        cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
         assert!(on_selects(&w).is_empty());
@@ -5868,7 +5868,7 @@ mod tests {
             ..Default::default()
         };
         assert!(select(&mut Functions::new(&mut w), hero, false));
-        cam.snap_to_target();
+        cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!(selection(&w), [hero]);
         assert!(on_selects(&w).is_empty());
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
@@ -5886,7 +5886,7 @@ mod tests {
             ..Default::default()
         };
         assert!(select(&mut Functions::new(&mut w), b, false));
-        cam.snap_to_target();
+        cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!(selection(&w), [b]);
         assert_eq!(controlled(&w), b);
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
@@ -5908,7 +5908,7 @@ mod tests {
                 ..Default::default()
             };
             assert!(!select(&mut Functions::new(&mut w), o, false));
-            cam.snap_to_target();
+            cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
             assert_eq!(selection(&w), [hero], "{o}");
             assert_eq!(controlled(&w), hero, "{o}");
             assert_eq!(cam.pan, crate::math::Vec2::ZERO, "{o}");
@@ -5927,7 +5927,7 @@ mod tests {
             ..Default::default()
         };
         assert!(select(&mut Functions::new(&mut w), hero, false));
-        cam.snap_to_target();
+        cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero));
         assert!(on_selects(&w).is_empty());
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
