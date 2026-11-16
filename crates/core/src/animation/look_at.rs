@@ -3682,7 +3682,10 @@ mod look_at_tests {
     #[test]
     fn look_at_apply_0x006ca990_sends_a_part_that_is_off_to_neutral() {
         let target = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
-        let mut parts = all_on();
+        // The body off, so the head is the first part on and takes the turn (a body that is on takes it first and leaves the
+        // head none).
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(CLIP_SECONDS); 3]);
+        parts.switches.primary = [true, true, false];
         parts.apply(target, LONG_FRAME);
         assert_ne!(parts.head.current(), Quat::IDENTITY);
         parts.switches.primary[Which::Head as usize] = false;
