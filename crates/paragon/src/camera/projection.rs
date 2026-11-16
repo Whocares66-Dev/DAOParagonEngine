@@ -983,4 +983,30 @@ mod tests {
             SceneClip { near: 0.5, far: 300.0 }
         );
     }
+
+    /// `CastCursorRay` 0x0070B590: the ray's origin is the pixel's near point (the slot +0x44's first output, pushed as the
+    /// origin at 0x0070B66E) and its direction the far point less the near one made unit (SUBPS at 0x0070B64C,
+    /// `Vector3::Normalized` 0x00451A30): the far point's distance is not kept.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_starts_at_the_near_point_along_the_unit_direction_to_the_far() {
+        let ray = Segment {
+            from: Vec3::new(1.0, 2.0, 3.0),
+            to: Vec3::new(1.0, 2.0 + 30.0, 3.0 + 40.0),
+        }
+        .ray()
+        .expect("a ray");
+        assert_eq!(ray.origin, Vec3::new(1.0, 2.0, 3.0));
+        let d = *ray.direction;
+        assert!((d - Vec3::new(0.0, 0.6, 0.8)).length() < 1e-6, "{d:?}");
+        let near = Segment {
+            from: Vec3::new(1.0, 2.0, 3.0),
+            to: Vec3::new(1.0, 2.0 + 3.0, 3.0 + 4.0),
+        }
+        .ray()
+        .expect("a ray");
+        assert!(
+            (*near.direction - d).length() < 1e-6,
+            "the same direction, whatever the far point's reach"
+        );
+    }
 }

@@ -2768,6 +2768,90 @@ mod tests {
         assert!((highest - top).abs() < 1e-3, "{highest}");
     }
 
+    /// `CastCursorRay` 0x0070B590 calls `World::Raycast` with mask 0x2607 (0x0070B664) and the selection flag 1 (0x0070B662),
+    /// which ORs in the selection group: a placeable's shape (group 0x4) is met.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_casts_under_mask_0x2607_and_the_selection_group() {
+        assert_eq!(CURSOR_MASK, 0x2607 | SELECTION);
+        assert_ne!(CURSOR_MASK & PLACEABLES_GROUP, 0);
+        let g = boxes_at(&[(OWNER, [5.0, 0.0, 0.0])]);
+        let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
+        assert_eq!(hits.iter().map(|(_, o)| *o).collect::<Vec<_>>(), [Some(OWNER)]);
+    }
+
+    /// Fixture: how many boxes the cap's test lines up, more than the cast keeps.
+    const MANY_BOXES: u32 = 40;
+    /// Fixture: the first of their owners' ids.
+    const FIRST_OWNER: u32 = 100;
+    /// Fixture: the spacing of the boxes along the ray.
+    const SPACING: f32 = 2.0;
+
+    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` room for 0x20 hits (PUSH 0x20 at 0x0070B673): more shapes on the
+    /// ray than that give 32 hits.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_keeps_at_most_32_hits() {
+        let placed: Vec<(u32, [f32; 3])> = (0..MANY_BOXES)
+            .map(|i| (FIRST_OWNER + i, [SPACING * (i + 1) as f32, 0.0, 0.0]))
+            .collect();
+        let g = boxes_at(&placed);
+        assert_eq!(g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]).len(), 0x20);
+    }
+
+    /// `CastCursorRay` 0x0070B590 sorts the hits with `World::CompareHitsByCameraDistance` (0x0070B1A0, the qsort at
+    /// 0x0070B697): nearest first, whatever order the shapes were put in.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_orders_the_hits_nearest_first() {
+        let g = boxes_at(&[(9, [12.0, 0.0, 0.0]), (8, [4.0, 0.0, 0.0]), (OWNER, [8.0, 0.0, 0.0])]);
+        let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
+        assert_eq!(
+            hits.iter().map(|(_, o)| *o).collect::<Vec<_>>(),
+            [Some(8), Some(OWNER), Some(9)]
+        );
+        assert!(hits.windows(2).all(|w| w[0].0.distance <= w[1].0.distance));
+    }
+
+    /// `World::Raycast` (0x006497A0) keeps one hit for each object (0x006498A0..0x006498D8): a placeable of two boxes on the
+    /// ray gives one hit, its nearer.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_keeps_one_hit_for_each_object() {
+        let g = scene(&[]);
+        g.add_placeable(
+            OWNER,
+            &phy_of_actors(&[[0.0; 3], [4.0, 0.0, 0.0]]),
+            &[],
+            [4.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+            true,
+            true,
+        )
+        .expect("a prop");
+        let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
+        assert_eq!(
+            hits.len(),
+            1,
+            "{:?}",
+            hits.iter().map(|(h, _)| h.distance).collect::<Vec<_>>()
+        );
+        assert_eq!(hits[0].1, Some(OWNER));
+        assert!((hits[0].0.distance - (4.0 - HALF_EXTENT)).abs() < 1e-3);
+    }
+
+    /// Fixture: a distance past any camera's far plane.
+    const BEYOND_FAR: f32 = 5000.0;
+
+    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` an origin and a direction only (0x0070B669..0x0070B66E): what lies
+    /// past the far point is met, and what lies behind the origin is not.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_runs_on_past_the_far_plane_and_not_behind_its_origin() {
+        let far = boxes_at(&[(OWNER, [BEYOND_FAR, 0.0, 0.0])]);
+        assert_eq!(
+            far.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]).first().map(|(_, o)| *o),
+            Some(Some(OWNER))
+        );
+        let behind = boxes_at(&[(OWNER, [-5.0, 0.0, 0.0])]);
+        assert!(behind.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]).is_empty());
+    }
+
     /// Fixture: the sound query's mask (`SoundOcclusionCache::Query` pushes 0x1024 at 0x00A2C847).
     const SOUND_QUERY_MASK: u32 = 0x1024;
 

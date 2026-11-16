@@ -294,6 +294,13 @@ pub const PICK_INTERVAL_SECONDS: f32 = 1.0 / 15.0;
 /// client area, `OnWindowMessage` 0x00414970), compared at 0x00713094 and 0x0071309A.
 pub const NO_POINTER: (i32, i32) = (-1, -1);
 
+/// `GameModeExplore::CastCursorRay` (0x0070B590), its first test: whether the ray is cast from `AxisPair(CursorPosition)`'s
+/// pixel. Each coordinate is compared with -1 and one at or below it casts nothing (0x0070B5CF..0x0070B5E0, `JLE`), so the
+/// window's first row and column (0) are cast and [`NO_POINTER`] is not.
+pub fn cast_cursor_ray((x, y): (i32, i32)) -> bool {
+    x > NO_POINTER.0 && y > NO_POINTER.1
+}
+
 /// The explore mode's countdown to its next cursor pick (`GameModeExplore` +0x6E4).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PickCountdown(f32);
@@ -868,6 +875,25 @@ mod tests {
         assert!(!countdown.explore_update(0.0, false, (-1, 20)));
         assert!(!countdown.explore_update(0.0, false, (10, -1)));
         assert!(!countdown.explore_update(0.0, false, (10, 20)));
+    }
+
+    /// `CastCursorRay` 0x0070B590 (0x0070B5CF..0x0070B5E0): a coordinate at or below -1 casts nothing, either axis alone.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_a_negative_coordinate_casts_nothing() {
+        assert!(!cast_cursor_ray(NO_POINTER));
+        assert!(!cast_cursor_ray((-1, 20)));
+        assert!(!cast_cursor_ray((10, -1)));
+        assert!(!cast_cursor_ray((-5, 20)));
+        assert!(!cast_cursor_ray((10, i32::MIN)));
+    }
+
+    /// `CastCursorRay` 0x0070B590: the test is `<= -1`, not `<= 0`, so the window's first row and column are cast.
+    #[test]
+    fn cast_cursor_ray_0x0070b590_casts_from_the_first_row_and_column() {
+        assert!(cast_cursor_ray((0, 0)));
+        assert!(cast_cursor_ray((0, 20)));
+        assert!(cast_cursor_ray((10, 0)));
+        assert!(cast_cursor_ray((1919, 1079)));
     }
 
     /// 0x00713045 to 0x0071304C: the compare with 0 is unordered for a NaN countdown and the parity jump takes it to the
