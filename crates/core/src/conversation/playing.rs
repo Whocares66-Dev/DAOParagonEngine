@@ -1211,6 +1211,41 @@ mod tests {
         }
     }
 
+    /// `GameModeDialog::TakeReply` 0x0068D8F0 journals the reply (0x0068DB86) before `Conversation::Advance` runs
+    /// (0x0068DBCA): a reply with text that leads nowhere is in the journal though its Advance ends the conversation.
+    #[test]
+    fn take_reply_0x0068d8f0_journals_the_reply_before_an_advance_that_ends_the_conversation() {
+        let lines = vec![
+            Some(L {
+                text: 5,
+                children: vec![1],
+                ..Default::default()
+            }),
+            Some(L {
+                player: true,
+                text: 7,
+                ..Default::default()
+            }),
+        ];
+        let (mut world, mut playing) = taking(vec![1]);
+        let mut scripts = Ran::default();
+        let reply = playing.take_reply(&mut world, &lines, &text_empty, 0).unwrap();
+        assert_eq!(world.journal.conversations[0], [[0, 7, 1]]);
+        let went = crate::conversation::advance(
+            &mut world,
+            &mut scripts,
+            9,
+            &lines,
+            &mut playing.once,
+            0,
+            playing.line,
+            reply,
+            false,
+        );
+        assert_eq!(went, None);
+        assert_eq!(world.journal.conversations[0], [[0, 7, 1]]);
+    }
+
     /// `GameModeDialog::TakeReply` 0x0068D8F0 stops the last speaker's voice (`StopVoice` at 0x0068D987) and plays its revert
     /// (0x0068D9B5) whatever the next line is, and `ShowLine` 0x0068E250 then voices that line in full: a reply taken
     /// forgets the voice asked for, so a reply leading back to the same line has it voiced again.
