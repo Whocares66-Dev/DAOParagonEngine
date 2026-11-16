@@ -620,18 +620,41 @@ fn pins(
 }
 
 /// A leg of a travel, each frame (paragon-core's `panels::map::travel`, with the reading).
-pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Local<Leg>, mut area: Local<u32>) {
+/// The events it raises to the module (the pre-transition, the close) are delivered at once, with the scripts
+/// (`AIMaster::DeliverNow` 0x0064AD80): the game is paused under the world map, and the frame's drain does not run.
+pub fn travel(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::world::level::Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut leg: Local<Leg>,
+    mut area: Local<u32>,
+) {
     let mut log = Vec::new();
-    paragon_core::gui::panels::map::travel(&mut tree.0.lock().unwrap(), &mut world.0, &mut leg, &mut area, &mut log);
+    crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+        paragon_core::gui::panels::map::travel_with(&mut tree.0.lock().unwrap(), f, &mut leg, &mut area, &mut log);
+    });
     for line in log {
         info!("{line}");
     }
 }
 
-/// The world map's messages (paragon-core's `panels::map::message`). True where it was one.
-pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
+/// The world map's messages (paragon-core's `panels::map::message_with`). True where it was one. The events a message
+/// raises to the module (BEGIN_TRAVEL, the pre-transition, the close) are delivered at once, with the scripts, inside
+/// the message (`AIMaster::DeliverNow` 0x0064AD80, the CALLs at 0x00700812, 0x007008AE and 0x007006C6).
+pub fn message(
+    message: &str,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &crate::conversation::dialogue::Talks,
+) -> bool {
     let mut log = Vec::new();
-    let taken = paragon_core::gui::panels::map::message(message, &mut tree.0.lock().unwrap(), &mut world.0, &mut log);
+    let taken = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+        paragon_core::gui::panels::map::message_with(message, &mut tree.0.lock().unwrap(), f, &mut log)
+    });
     for line in log {
         info!("{line}");
     }

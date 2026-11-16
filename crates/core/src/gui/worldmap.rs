@@ -605,16 +605,18 @@ impl World {
     /// which has none for it, and then to the current mode (+0x74). In any other mode (no full-screen screen up: explore, combat,
     /// a load, a cutscene) the message is dropped: no travel begins and nothing is set. False then.
     pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
+        Functions::new(self).world_map_travel(source_area, index)
+    }
+
+    /// [`World::world_map_travel`]'s own part: the checks and the travel's state, and the BEGIN_TRAVEL event it is to
+    /// deliver, none where nothing is sent.
+    fn begin_travel_event(&mut self, source_area: &str, index: usize) -> Option<EventData> {
         if self.interface.game_mode != GameMode::Gui {
-            return false;
+            return None;
         }
         let wm = &self.interface.world_map;
-        let Some(map) = wm.maps.get(&wm.primary) else {
-            return false;
-        };
-        let Some((dest_id, dest)) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p))) else {
-            return false;
-        };
+        let map = wm.maps.get(&wm.primary)?;
+        let (dest_id, dest) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p)))?;
         // The first pin by its area string, compared exactly (`MapObject::FindPinByString` 0x007C5E30, the wide-string ==
         // at 0x007C5E8F), else an empty location.
         let source = wm.primary_pins().find(|(_, p)| p.def.area == source_area);
@@ -638,13 +640,7 @@ impl World {
         // message, and 0x007006F0 writes nothing into the WorldMap; the host's click carries the index, so it is set with it.
         self.interface.world_map.travel.destination = dest_id;
         self.interface.world_map.last_pin_clicked = index as u32;
-        let at = self.now;
-        self.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
-        true
+        Some(event)
     }
 
     /// The primary map's route to the destination (0x007C7720(destination, encounter, override), which `WorldMapStartTravelling`
@@ -705,6 +701,12 @@ impl World {
     /// always, the handler's `return 1`). State 1 with no module, or an area it has not, completes the encounter (state 2). The screen then holds
     /// the load with `set_world_map_animating` while its movie animates, and closes (`world_map_closed`) after the load.
     pub fn world_map_pre_transition(&mut self) -> bool {
+        Functions::new(self).world_map_pre_transition()
+    }
+
+    /// [`World::world_map_pre_transition`]'s own part: the message's state; whether the pre-transition event is to be raised
+    /// (state 2).
+    fn pre_transition_state(&mut self) -> bool {
         // 0x00700BD9: +0x100 is set on every message, whatever the state and however often it comes; the screen's own
         // driver (`started`) is what sends it once, the exe's handler has no guard.
         let travel = &mut self.interface.world_map.travel;
@@ -723,27 +725,17 @@ impl World {
                 // WorldMapCompleteRandomEncounter (0x00700A60, called at 0x00700C48).
                 self.world_map_complete_random_encounter();
             }
-        } else if state == TRAVEL_STATE_EVENT {
-            // 0x00700C6F, the call at 0x00700C73.
-            self.raise_pre_transition_event();
         }
-        true
+        state == TRAVEL_STATE_EVENT // 0x00700C6F, the call at 0x00700C73
     }
 
     /// `WorldMap::RaisePreTransitionEvent` 0x00700830: `EVENT_TYPE_WORLDMAP_PRETRANSITION` (92, 0x0070088F) to the module,
-    /// delivered at once (`AIMaster::DeliverNow` 0x0064AD80 at 0x007008AE; `queue` at the present time is it). Only the
+    /// delivered at once (`AIMaster::DeliverNow` 0x0064AD80 at 0x007008AE: [`Functions::raise_pre_transition_event`]; here,
+    /// with no script runner, left on the queue due now). Only the
     /// target is stored (+0x28, the module's id, 0x00700896): the creator stays the constructor's invalid object
     /// (0x0069BAC0), which the module's script reads as GetEventCreator. No arguments.
     pub fn raise_pre_transition_event(&mut self) {
-        let mut event = EventData::new(PRE_TRANSITION);
-        event.creator = OBJECT_INVALID;
-        event.target = self.module();
-        let at = self.now;
-        self.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
+        Functions::new(self).raise_pre_transition_event();
     }
 
     /// The screen's movie is travelling or animating its route, or has finished (`GetTravelling` or `GetAnimating`, polled by the
@@ -840,6 +832,11 @@ impl World {
     /// The screen was closed (`WorldMapClosedMessage`, 0x00700610): the travel state is reset and `EVENT_TYPE_WORLD_MAP_CLOSED`
     /// raised to the module with `kind` as its int (the script reads 0 for a cancel, 1 for a travel).
     pub fn world_map_closed(&mut self, kind: i32) {
+        Functions::new(self).world_map_closed(kind);
+    }
+
+    /// [`World::world_map_closed`]'s own part: the travel's state reset, and the event it is to deliver.
+    fn world_map_closed_event(&mut self, kind: i32) -> EventData {
         self.interface.world_map.travel.state = 0;
         self.interface.world_map.travelling = false;
         // With the screen gone there is no movie to wait for.
@@ -849,16 +846,53 @@ impl World {
         event.creator = self.module();
         event.target = self.module();
         event.ints = vec![kind];
-        let at = self.now;
-        self.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
+        event
     }
 }
 
 impl Functions<'_> {
+    /// [`World::world_map_travel`] with the caller's script runner: BEGIN_TRAVEL (91) is delivered at once, the module's
+    /// script run inside the call (`AIMaster::DeliverNow` 0x0064AD80, the CALL at 0x00700812 in
+    /// `WorldMap::RaiseBeginTravelEvent` 0x007006F0), so the travel it starts is under way before the message's handler
+    /// returns, with the world map up and the game paused under it. With no runner the event is left on the queue, due now.
+    pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
+        let Some(event) = self.world.begin_travel_event(source_area, index) else {
+            return false;
+        };
+        let module = self.world.module();
+        self.run_event_script(module, event); // DeliverNow, CALL 0x00700812
+        true
+    }
+
+    /// [`World::world_map_pre_transition`] with the caller's script runner: in state 2 the pre-transition event is delivered
+    /// at once ([`Self::raise_pre_transition_event`]).
+    pub fn world_map_pre_transition(&mut self) -> bool {
+        if self.world.pre_transition_state() {
+            self.raise_pre_transition_event();
+        }
+        true
+    }
+
+    /// `WorldMap::RaisePreTransitionEvent` (0x00700830): PRETRANSITION (92) to the module, delivered at once, the module's
+    /// script run inside the call (`AIMaster::DeliverNow` 0x0064AD80, the CALL at 0x007008AE). With no runner it is left on
+    /// the queue, due now.
+    pub fn raise_pre_transition_event(&mut self) {
+        let mut event = EventData::new(PRE_TRANSITION);
+        event.creator = OBJECT_INVALID;
+        event.target = self.world.module();
+        let module = self.world.module();
+        self.run_event_script(module, event); // DeliverNow, CALL 0x007008AE
+    }
+
+    /// [`World::world_map_closed`] with the caller's script runner: WORLD_MAP_CLOSED (75) is delivered at once, the
+    /// module's script run inside the call (`AIMaster::DeliverNow` 0x0064AD80, the CALL at 0x007006C6 in
+    /// `WorldMap::HandleMessage_WorldMapClosedMessage` 0x00700610). With no runner it is left on the queue, due now.
+    pub fn world_map_closed(&mut self, kind: i32) {
+        let event = self.world.world_map_closed_event(kind);
+        let module = self.world.module();
+        self.run_event_script(module, event); // DeliverNow, CALL 0x007006C6
+    }
+
     /// The world map's commands (arrays.md): `Ok(true)` where `command` was one. None fails for a wrong or missing object: it does
     /// nothing, as the exe's handlers.
     pub(crate) fn world_map_command(&mut self, command: u16, m: &mut Machine) -> Result<bool, String> {
@@ -1386,6 +1420,49 @@ mod tests {
         let sent = w.take_due_events_for_test();
         let e = sent.iter().find(|e| e.kind == PRE_TRANSITION).expect("event 92");
         assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+    }
+
+    /// `WorldMap::HandleMessage_WorldMapClosedMessage` (0x00700610) delivers WORLD_MAP_CLOSED with `AIMaster::DeliverNow`
+    /// (0x0064AD80, the CALL at 0x007006C6), which runs the module's script before it returns, and `RaisePreTransitionEvent`
+    /// (0x00700830, the CALL at 0x007008AE) its event the same way: with the game paused under the world map, where the
+    /// frame drains nothing, the module's script has run when the message's handler returns, and nothing is left queued.
+    #[test]
+    fn deliver_now_0x0064ad80_runs_the_world_maps_events_inside_the_message_while_paused() {
+        use crate::scripting::value::Value::{Int, String as Text};
+        struct One(Arc<Script>);
+        impl crate::scripting::events::Scripts for One {
+            fn load(&mut self, _: &str) -> Option<Arc<Script>> {
+                Some(self.0.clone())
+            }
+        }
+        let (mut w, ..) = world();
+        w.take_due_events_for_test();
+        let module = w.module();
+        w.get_mut(module).unwrap().script = "module".into();
+        // The module's script: PrintString("ran", FALSE).
+        let ops = vec![
+            Op::Const(Int(0)),
+            Op::Const(Text(Arc::from("ran"))),
+            Op::Action {
+                command: crate::scripting::commands::PRINT_STRING,
+                args: 2,
+            },
+            Op::Retn,
+        ];
+        let mut scripts = One(Arc::new(Script::assemble("module", ops)));
+        assert!(w.set_paused(true));
+        for closed in [false, true] {
+            let mut f = Functions::new(&mut w);
+            f.scripts = Some(&mut scripts);
+            if closed {
+                f.world_map_closed(1);
+            } else {
+                f.raise_pre_transition_event();
+            }
+            let printed = f.log.iter().filter(|line| line.contains("ran")).count();
+            assert_eq!(printed, 1, "closed {closed}: the script ran inside the call");
+            assert_eq!(w.queue_len(), 0, "closed {closed}: nothing is left queued");
+        }
     }
 
     /// 0x007008AE: DeliverNow, at once: due now, and out while the world is held.

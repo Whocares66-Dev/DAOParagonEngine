@@ -50,7 +50,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         return false;
     }
     if crate::ui::options_menu::message(message, tree)
-        || crate::ui::map::message(message, tree, world)
+        || crate::ui::map::message(message, tree, world, install, cache, talks)
         || crate::ui::popup::message(message, tree, world, install, cache, talks)
         || crate::ui::store::message(message, tree, world, install, cache, talks)
         || crate::ui::party::message(message, tree, world)

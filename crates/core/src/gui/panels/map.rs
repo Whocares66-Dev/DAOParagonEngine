@@ -3,6 +3,7 @@
 
 use crate::gui::tree::{Screen, Tree};
 use crate::gui::views::{Invoke, PinView};
+use crate::scripting::functions::Functions;
 use crate::{gui::GameMode, world::World};
 use std::collections::HashMap;
 
@@ -620,9 +621,14 @@ pub fn update_shared_map_creatures(
 const FIRST_AREA_LOAD_EVENT: i32 = 38;
 const LAST_AREA_LOAD_EVENT: i32 = 43;
 
+/// [`message_with`] for a host with no script runner (a test): the events to the module are left on the queue, due now.
+pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
+    message_with(message, t, &mut Functions::new(world), log)
+}
+
 /// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`: the script world is asked
 /// for the travel's first event); the screen's close is told. True where it was one; what the host's log is told goes to `log`.
-pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
+pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mut Vec<String>) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         // BeginTravelFromAreaTransition (0x00700CA0, from the handler 0x007180E0): the source area's string and the destination's
@@ -633,7 +639,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             let index = a.next().and_then(|i| i.parse::<usize>().ok());
             let tag = index.and_then(|i| t.worldmap.pins.get(i).map(|p| p.tag.clone()));
             match index {
-                Some(i) if world.world_map_travel(source, i) => {
+                Some(i) if f.world_map_travel(source, i) => {
                     log.push(format!("world map: travel to {tag:?} from {source}"));
                 }
                 Some(_) => {}
@@ -642,12 +648,12 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         }
         // The screen was closed (WorldMapClosedMessage): the movie's `FinishScene` sends 1 when a pin's click closed it
         // (`m_bClosedByTravel`), else 0, a cancel.
-        "WorldMap.WorldMapClosed" => world.world_map_closed(i32::from(args.trim() == "1")),
+        "WorldMap.WorldMapClosed" => f.world_map_closed(i32::from(args.trim() == "1")),
         // The movie has begun to animate the route (`AnimatePathStart`): the leg's event or transition, the load holding until
         // the movie is done.
         "WorldMap.WorldMapPreTransition" => {
-            if world.world_map_pre_transition() {
-                world.set_world_map_animating(true);
+            if f.world_map_pre_transition() {
+                f.world.set_world_map_animating(true);
                 t.map_leg = Leg::Sent;
                 t.map_motion = None;
                 t.map_notified = false;
@@ -659,7 +665,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         // the button's tooltip and the pins (`DetectPrimaryMapChanged` → `UpdateWorldMapImage` → `UpdateWorldMap`), the view
         // being made again from the new primary.
         "WorldMap.WorldMapSwapMaps" => {
-            if world.world_map_swap_maps() {
+            if f.world.world_map_swap_maps() {
                 log.push("world map: the primary and secondary maps swapped".to_owned());
             }
         }
@@ -672,6 +678,11 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
         _ => return false,
     }
     true
+}
+
+/// [`travel_with`] for a host with no script runner (a test): the leg's events to the module are left on the queue, due now.
+pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
+    travel_with(t, &mut Functions::new(world), leg, area, log);
 }
 
 /// A leg of a travel as the engine runs it (DAOLib arrays.md, "A journey as the engine runs it"; the movie's WorldMap.as). The
@@ -690,12 +701,12 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
 ///
 /// `leg` and `area` are the poll's own between frames (the leg without the movie, the party's area last seen); what the
 /// host's log is told goes to `log`.
-pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
-    let mode = world.interface.game_mode;
+pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, leg: &mut Leg, area: &mut u32, log: &mut Vec<String>) {
+    let mode = f.world.interface.game_mode;
     if t.map_movie {
         // An area load under way: the loading mode, or its load events still to run (a cutscene its scripts start can take the
         // mode from it, and a transition can be made and loaded within a frame: the party's area has changed).
-        let w = &*world;
+        let w = &*f.world;
         let here = w.get(w.hero()).map_or(0, |h| h.area);
         let moved = std::mem::replace(area, here) != here;
         let loading =
@@ -730,13 +741,13 @@ pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, lo
         // `GetAnimating`; not animating, it Invokes `AreaLoadedNotify` and waits on. The engine Invokes it at every poll that
         // finds the movie so; here the Invoke reaches the movie a frame later, so it is sent once a leg (a second, made before
         // the first has run, would find the movie past its route and stop it short).
-        if world.interface.world_map.animating != travelling {
+        if f.world.interface.world_map.animating != travelling {
             log.push(format!(
                 "world map: the movie travelling {travelling}, animating {animating}"
             ));
         }
-        world.set_world_map_animating(travelling);
-        if travelling && !animating && !t.map_notified && world.world_map_load_waits() {
+        f.world.set_world_map_animating(travelling);
+        if travelling && !animating && !t.map_notified && f.world.world_map_load_waits() {
             t.map_notified = true;
             log.push("world map: the route is drawn and the load waits: AreaLoadedNotify".to_owned());
             t.invokes.push(Invoke::new("worldmap", "WorldMap", "AreaLoadedNotify"));
@@ -747,17 +758,17 @@ pub fn travel(t: &mut Tree, world: &mut World, leg: &mut Leg, area: &mut u32, lo
         Leg::Sent if mode == GameMode::Loading => *leg = Leg::Loading,
         Leg::Loading if mode != GameMode::Loading => {
             *leg = Leg::None;
-            world.world_map_closed(1);
+            f.world_map_closed(1);
         }
         _ => {}
     }
-    if world.interface.world_map.travel.state == 0 || world.interface.world_map.travel.started {
+    if f.world.interface.world_map.travel.state == 0 || f.world.interface.world_map.travel.started {
         return;
     }
-    if !world.interface.world_map.open {
+    if !f.world.interface.world_map.open {
         return;
     }
-    if !world.world_map_pre_transition() {
+    if !f.world_map_pre_transition() {
         return;
     }
     *leg = Leg::Sent;
