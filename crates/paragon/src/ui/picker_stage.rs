@@ -206,8 +206,8 @@ pub(crate) fn build_entries(
     })
 }
 
-/// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
-/// closes (Leave, 0x0076BEC0). Each is `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's
+/// The clones made when the picker opens (one for each entry `BuildEntries` 0x0076C170 made: the pool's creatures but a
+/// summoned one, with a row of the table or not) and destroyed when it closes (Leave, 0x0076BEC0). Each is `GameModePartyPicker::CreateStageClone`'s (0x007662A0, core's
 /// `create_stage_clone`): a figure of its own drawn from the source's looks without its helmet (a posed
 /// [`crate::world::level::Sitter`]: its level 0 alone, its look-at enabled), wearing the source's paperdoll effects where
 /// the source is drawn (`sources`).
