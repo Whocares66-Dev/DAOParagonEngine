@@ -436,6 +436,47 @@ mod tests {
         assert!((score - 0.1).abs() < 1e-6, "{score}");
     }
 
+    /// `SetLightRadius` (0x007D0B80) walks the model's whole light list (0x007D0BA8-0x007D0BEF): every point light, each
+    /// item and each copy of it, takes the same radius.
+    #[test]
+    fn set_light_radius_0x007d0b80_writes_every_light_of_the_model() {
+        let mut lights = vec![sim(0.0), sim(0.0), sim(0.0)];
+        lights[1].item = 2;
+        lights[2].item = 2;
+        lights[2].copy = 1;
+        let cut = Light {
+            radius: Some(6.5),
+            ..Light::default()
+        };
+        for l in &mut lights {
+            l.apply_cut(&cut, &[]);
+        }
+        assert!(lights.iter().all(|l| l.radius == 6.5));
+    }
+
+    /// `SetLightRadius` (0x007D0B80) writes the radius alone (+0x1B0): an unbound light keeps its colour, intensity,
+    /// flicker and tint.
+    #[test]
+    fn set_light_radius_0x007d0b80_leaves_colour_intensity_and_flicker() {
+        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut light = sim(0.3);
+        light.tick(0.016, &mut seed);
+        let flicker = light.flicker.clone().map(|f| f.0);
+        light.colour = [0.2, 0.4, 0.6, 1.0];
+        light.intensity = 3.0;
+        light.apply_cut(
+            &Light {
+                radius: Some(2.0),
+                ..Light::default()
+            },
+            &[],
+        );
+        assert_eq!(light.radius, 2.0);
+        assert_eq!((light.colour, light.intensity), ([0.2, 0.4, 0.6, 1.0], 3.0));
+        assert_eq!(light.tint, [1.0; 4]);
+        assert_eq!(light.flicker.map(|f| f.0), flicker);
+    }
+
     /// `SetRadius` (0x0053D0E0): a radius channel bound on another item does not hold this light's radius.
     #[test]
     fn set_radius_0x0053d0e0_ignores_a_channel_bound_on_another_item() {
