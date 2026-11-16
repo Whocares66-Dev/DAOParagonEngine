@@ -878,6 +878,8 @@ impl<F: EffectFiles> FrameEffects<F> {
     /// Left: the colour fade (da_colorfade, 0x0064C665 to 0x0064C89B) is loaded, given its colours and TimeToFade and
     /// switched on, but put in no list: its value stays 0 in the shipped game ([`crate::mode_effects::ColorFade`]), so it
     /// is never drawn. The resources cached for SetBlurState (+0x4, +0x8, +0xC) are found by name where they are used.
+    /// With no da_colorfade file the exe returns before the blur (0x0064C70F): the install has the file. An effect
+    /// already made is not made again (0x0064C65F, 0x0064C8A3): `CClientExoApp::Initialize` calls this once.
     pub fn create_effects(&mut self) {
         if let Some(program) = self.program(BLUR_EFFECT) {
             let mut blur = Instance::new(program, Owner::Book);
@@ -2729,7 +2731,7 @@ mod tests {
     }
 
     /// LoadFrameBufferEffects 0x004558F0 at 0x0064C8E0 processes the blur's requests: what it requires is in the first
-    /// list, on, and the blur's own `SetEnabled(false)` (no edge) does not switch it off.
+    /// list, and the blur itself is not.
     #[test]
     fn create_effects_0x0064c630_loads_the_blurs_requirements_into_the_first_list() {
         let mut effects = Effects::default();
@@ -2737,7 +2739,7 @@ mod tests {
         put_requiring(&mut effects, "needed", 0, &[]);
         effects.create_effects();
         assert_eq!(first_ids(&effects), ["needed"]);
-        assert!(effects.first[0].enabled);
+        assert_eq!(last_ids(&effects), [BLUR_EFFECT]);
     }
 
     /// A requirement already in the first list is not loaded again (ApplyFBEffectRequestToLoaded 0x00457590).
