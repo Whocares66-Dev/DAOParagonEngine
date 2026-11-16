@@ -273,6 +273,22 @@ mod tests {
     }
 
     #[test]
+    fn past_the_cycle_s_end_the_base_variation_period_and_delta_are_kept() {
+        let (mut wave, mut seed) = made_with_seed();
+        wave.update(1.0, &mut seed);
+        assert_eq!(
+            (wave.base, wave.variation, wave.period, wave.period_delta),
+            (0.7, 0.3, 0.1, 0.03)
+        );
+        // The cycle after is drawn from the same four, with the sixth and seventh draws.
+        wave.update(1.0, &mut seed);
+        let [_, _, _, _, _, r6, r7] = draws();
+        assert_eq!(wave.cycle, f64::from(r6) * f64::from(0.03f32) + f64::from(0.1f32));
+        let amplitude = f64::from(0.3f32) * f64::from(0.7f32);
+        assert_eq!(wave.to, (f64::from(r7) * amplitude + f64::from(0.7f32)) as f32);
+    }
+
+    #[test]
     fn the_ease_is_broken_as_vanilla_s_is() {
         let mut seed = RandomWaveSeed(0);
         let mut wave = RandomWave::new(1.0, 0.4, 0.075, 0.025, &mut seed);
