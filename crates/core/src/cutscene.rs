@@ -676,6 +676,23 @@ pub fn skip(start: f32, now: f32) -> SkipEffect {
     }
 }
 
+/// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60): a script cutscene's skip, given to its player.
+/// - The player first seeks to its next skip marker (`SeekToNextSkipMarker` 0x007CF2E0, called at 0x00691E23). If there is
+///   one, that is all the skip does (the JNZ at 0x00691E2A).
+/// - If no marker is left, the player's +0x1B4 byte is set (0x00691E32). This is `stop_on_release`: as the cut is let go,
+///   its sounds stop instead of playing out, and its faces' fades are cancelled. Then the player is skipped to its end
+///   (`CutscenePlayer::Skip` 0x007CD0F0, called at 0x00691E3F, which sets the ending state 7: the clock is ended).
+///
+/// Returns true when it sought a marker.
+pub fn handle_message_skip_cutscene_message(clock: &mut Clock, markers: &[f32], stop_on_release: &mut bool) -> bool {
+    if clock.seek_to_next_skip_marker(markers) {
+        return true;
+    }
+    *stop_on_release = true;
+    clock.ended = true;
+    false
+}
+
 /// How an animation action the follower animation hack strips is decided (`ApplyFollowerAniHack` 0x007E33C0): the actor has
 /// a pose (+0x450), `CutsceneActorPoseHumanoid` (+0x451) and an appearance (+0x3E0) whose `PlayHumanoidAnimations` is clear.
 pub fn strips_with_no_entry(has_pose: bool, pose_humanoid: bool, plays_humanoid: Option<bool>) -> bool {
@@ -2071,6 +2088,81 @@ mod tests {
         assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.00005) && !has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
         assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
         assert!(!skip(2.0, 1.0).set_skipped);
+    }
+
+    /// 0x00691E23 / 0x00691E2A: with a marker the seconds have not reached, the skip seeks there and does nothing else: the
+    /// cut is not ended, +0x1B4 is left clear.
+    #[test]
+    fn skip_cutscene_message_with_a_marker_ahead_only_seeks() {
+        let mut clock = Clock::new(30.0, 10.0);
+        clock.acc = 1.0;
+        let mut stop_on_release = false;
+        assert!(handle_message_skip_cutscene_message(
+            &mut clock,
+            &[0.5, 3.0, 6.0],
+            &mut stop_on_release
+        ));
+        assert_eq!(clock.seek_target, 3.0, "the first marker above the seconds");
+        assert!(!clock.ended);
+        assert!(!stop_on_release);
+    }
+
+    /// 0x00691E32 / 0x00691E3F: with no marker left, or none at all, +0x1B4 is set and the cut is skipped to its end.
+    #[test]
+    fn skip_cutscene_message_with_no_marker_left_sets_the_byte_and_ends() {
+        for markers in [&[][..], &[1.0, 2.0][..]] {
+            let mut clock = Clock::new(30.0, 10.0);
+            clock.acc = 2.0;
+            let mut stop_on_release = false;
+            assert!(!handle_message_skip_cutscene_message(
+                &mut clock,
+                markers,
+                &mut stop_on_release
+            ));
+            assert!(clock.ended, "skipped to its end");
+            assert!(stop_on_release, "+0x1B4 set");
+            assert_eq!(clock.seek_target, 0.0, "no seek");
+        }
+    }
+
+    /// A marker the seconds stand exactly on is passed over (SeekToNextSkipMarker's strict less-than): with it the last,
+    /// the skip ends the cut.
+    #[test]
+    fn skip_cutscene_message_on_the_last_marker_ends() {
+        let mut clock = Clock::new(30.0, 10.0);
+        clock.acc = 4.0;
+        let mut stop_on_release = false;
+        assert!(!handle_message_skip_cutscene_message(
+            &mut clock,
+            &[2.0, 4.0],
+            &mut stop_on_release
+        ));
+        assert!(clock.ended && stop_on_release);
+    }
+
+    /// Skip after skip: each goes to the next marker in turn, and only the one after the last ends the cut.
+    #[test]
+    fn skip_cutscene_message_goes_through_the_markers_then_ends() {
+        let markers = [2.0, 5.0];
+        let mut clock = Clock::new(30.0, 10.0);
+        let mut stop_on_release = false;
+        for &m in &markers {
+            assert!(handle_message_skip_cutscene_message(
+                &mut clock,
+                &markers,
+                &mut stop_on_release
+            ));
+            assert_eq!(clock.seek_target, m);
+            assert!(!clock.ended && !stop_on_release);
+            // The update that runs the seek brings the seconds to the marker.
+            clock.acc = m;
+        }
+        assert!(!handle_message_skip_cutscene_message(
+            &mut clock,
+            &markers,
+            &mut stop_on_release
+        ));
+        assert!(clock.ended && stop_on_release);
     }
 
     /// `HasRealignContAt` (0x007D0A50) adds 1e-4 in double: a start a float's ulp past `time + 1e-4` is outside, where a float sum

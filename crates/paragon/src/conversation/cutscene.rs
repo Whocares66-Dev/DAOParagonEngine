@@ -353,6 +353,10 @@ pub struct Playing {
     /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
     /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
+    /// The player's +0x1B4 byte, as a script cutscene's skip with no marker left sets it (0x00691E32,
+    /// [`rules::handle_message_skip_cutscene_message`]): as the cut is let go its sounds stop and its faces' fades are
+    /// cancelled ([`Playing::shows_continue`]).
+    stop_on_release: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
     /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
@@ -845,6 +849,7 @@ impl Playing {
             engine_sounds: Vec::new(),
             voice_requests: Vec::new(),
             no_voice: false,
+            stop_on_release: false,
             voiced: None,
             voice_heard: false,
             voice_ended: None,
@@ -890,8 +895,8 @@ impl Playing {
     ///
     /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
     /// project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
-    /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A skip to the end is no stop of its own:
-    /// the cut ends and is let go so. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
+    /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A script cutscene's skip to its end sets
+    /// that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
     /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts.
     fn start_actions(&mut self, before: f32) {
         let t = self.clock.t;
@@ -1051,9 +1056,15 @@ impl Playing {
     }
 
     /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
-    /// ShowResponses clears for a cut that does not wait on its voice).
+    /// ShowResponses clears for a cut that does not wait on its voice; a script cutscene's skip to its end sets it, 0x00691E32).
     fn shows_continue(&self) -> bool {
-        rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
+        self.stop_on_release || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo)
+    }
+
+    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60) given to the cut's player (core's
+    /// [`rules::handle_message_skip_cutscene_message`]): seek to the next skip marker, or with none left set +0x1B4 and end.
+    fn skip_cutscene(&mut self) -> bool {
+        rules::handle_message_skip_cutscene_message(&mut self.clock, &self.markers, &mut self.stop_on_release)
     }
 
     /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
@@ -2745,7 +2756,13 @@ fn skip(
     if !(asked || pressed || given) {
         return;
     }
-    let sought = playing.seek_marker();
+    // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60): with no marker left it also sets the
+    // player's +0x1B4 and skips it to its end.
+    let sought = if line {
+        playing.seek_marker()
+    } else {
+        playing.skip_cutscene()
+    };
     if line && let Some(dialogue) = dialogue.as_mut() {
         // The conversation's cancel-fade flag is the Skip's too (0x0068DC67; kept by a seek, 0x0068DDA3 clears it otherwise).
         dialogue.cut_skipped(talks.as_deref(), sought);
@@ -2763,8 +2780,7 @@ fn skip(
         // A seek leaves a cut's movie playing: Stop and Reset do nothing in the seeking state (0x007CE8B6, 0x007CE930); only a
         // skip to the end, the cut let go at once, stops it.
         movies.skip_cut(); // SeekToNextSkipMarker with none left, CALL 0x00691E23
-        // Ended, the cut is let go as at its last frame: its sounds stop or play out by the destructor's rule (`release`).
-        playing.clock.ended = true;
+        // Ended, the cut is let go as at its last frame, its sounds stopped by the +0x1B4 the skip set (`release`).
         info!("cutscene {} skipped to its end", playing.name);
     }
 }
@@ -5966,18 +5982,80 @@ mod tests {
             "the second update goes to the marker and resets"
         );
         assert!(playing.clock.t >= SEEK_MARKER && !playing.clock.ended);
-        // No marker left: the cut ends, and no stop of its own: its sounds are stopped or left to play out as it is let go
-        // (each ActionSound's destructor, 0x007D91A0, by the player's +0x1B4).
+        assert!(!playing.shows_continue(), "a seek leaves +0x1B4 clear");
+        // No marker left: the cut ends, and no stop of its own: its sounds are stopped as it is let go (each ActionSound's
+        // destructor, 0x007D91A0, by the player's +0x1B4, which the skip set at 0x00691E32).
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
+        let cuts = app.world().resource::<Cutscenes>();
+        let playing = cuts.playing.as_ref().unwrap();
+        assert!(playing.clock.ended);
+        assert!(playing.shows_continue(), "+0x1B4 set: the release stops the sounds");
+        assert_eq!(stops(&mut app).1, 0);
+    }
+
+    /// The skip system with a script cut's player, as the cutscene mode gives `SkipCutsceneMessage` to it.
+    fn skipping(cut: Option<Cutscene>) -> App {
+        let mut app = App::new();
+        app.add_message::<crate::input::KeyMessage>()
+            .add_message::<crate::audio::music::MusicCommand>()
+            .init_resource::<crate::conversation::dialogue::DialogueInput>()
+            .init_resource::<crate::ui::video::Movies>()
+            .init_resource::<Cutscenes>()
+            .add_systems(Update, skip);
+        app.world_mut().resource_mut::<Cutscenes>().playing =
+            cut.map(|c| Playing::new("t".into(), c, (Vec3::ZERO, Quat::IDENTITY), None));
+        app
+    }
+
+    /// 0x00691E32 then `CutscenePlayer::Skip` (0x00691E3F): a script cut with no marker skipped ends, and its +0x1B4 is set,
+    /// so the release stops its sounds and cancels its faces' fades (0x007D9209, 0x007D9944), where a script cut's byte is
+    /// otherwise clear; and the music hands back to `main`.
+    #[test]
+    fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
+        let mut app = skipping(Some(Cutscene {
+            run_time: 10.0,
+            ..Default::default()
+        }));
         assert!(
-            app.world()
+            !app.world()
                 .resource::<Cutscenes>()
                 .playing
                 .as_ref()
-                .is_some_and(|p| p.clock.ended)
+                .unwrap()
+                .shows_continue(),
+            "clear before the skip"
         );
-        assert_eq!(stops(&mut app).1, 0);
+        app.world_mut().write_message(crate::input::KeyMessage::SkipCutscene);
+        app.update();
+        let playing = app.world().resource::<Cutscenes>().playing.as_ref().unwrap();
+        assert!(playing.clock.ended);
+        assert!(playing.shows_continue());
+        let music: Vec<_> = app
+            .world_mut()
+            .resource_mut::<Messages<crate::audio::music::MusicCommand>>()
+            .drain()
+            .collect();
+        assert!(matches!(
+            music.as_slice(),
+            [crate::audio::music::MusicCommand::ReturnToMain]
+        ));
+    }
+
+    /// 0x00691D98: with no cut's player the skip does nothing.
+    #[test]
+    fn a_skip_with_no_cutscene_does_nothing() {
+        let mut app = skipping(None);
+        app.world_mut().write_message(crate::input::KeyMessage::SkipCutscene);
+        app.update();
+        assert!(app.world().resource::<Cutscenes>().playing.is_none());
+        assert_eq!(
+            app.world_mut()
+                .resource_mut::<Messages<crate::audio::music::MusicCommand>>()
+                .drain()
+                .count(),
+            0
+        );
     }
 
     /// `Stub::ReturnFalse` (0x005C5E80), the base `WantsSubsteps` of every action but a head tracking: a seeking step over a
