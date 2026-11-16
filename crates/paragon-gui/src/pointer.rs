@@ -981,4 +981,66 @@ mod tests {
             ]
         );
     }
+
+    /// StartDragging 0x005159A0: with a capture (+0xA0, 0x00515A17) SyncButtons is called on it with the input's left,
+    /// middle and right (0x00515A2C-0x00515A32), even when the movie is already on the drag list.
+    #[test]
+    fn start_dragging_0x005159a0_syncs_the_capture_with_the_buttons() {
+        let mut p = Pointer {
+            capture: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            p.start_dragging(3, [true, false, true]),
+            Some(Call::Sync {
+                movie: 1,
+                down: [true, false, true]
+            })
+        );
+        // Already on the list: the sync still comes.
+        assert_eq!(
+            p.start_dragging(3, [false, true, false]),
+            Some(Call::Sync {
+                movie: 1,
+                down: [false, true, false]
+            })
+        );
+        assert_eq!(p.drag, vec![3]);
+    }
+
+    /// StartDragging 0x005159A0: with no capture nothing is synced (0x00515A1D), and the movie still joins the drag list.
+    #[test]
+    fn start_dragging_0x005159a0_without_a_capture_syncs_nothing_and_joins() {
+        let mut p = Pointer::default();
+        assert_eq!(p.start_dragging(2, [true, true, true]), None);
+        assert_eq!(p.drag, vec![2]);
+    }
+
+    /// StartDragging 0x005159A0: the movie is pushed to the drag list's end only when VectorIndexOf answers -1
+    /// (0x00515A4A, push_back 0x00515A56); the earlier entries keep their order.
+    #[test]
+    fn start_dragging_0x005159a0_joins_the_end_of_the_drag_list_once() {
+        let mut p = Pointer {
+            drag: vec![5, 2],
+            ..Default::default()
+        };
+        p.start_dragging(7, [false; 3]);
+        assert_eq!(p.drag, vec![5, 2, 7]);
+        p.start_dragging(2, [false; 3]);
+        assert_eq!(p.drag, vec![5, 2, 7]);
+    }
+
+    /// StartDragging 0x005159A0 -> SyncButtons 0x00518BD0: the buttons go in as left, middle, right, so a middle button
+    /// down with nothing held is pressed as button 2, the engine's middle.
+    #[test]
+    fn start_dragging_0x005159a0_hands_sync_buttons_middle_second() {
+        let mut p = Pointer {
+            capture: Some(0),
+            ..Default::default()
+        };
+        let Some(Call::Sync { down, .. }) = p.start_dragging(4, [false, true, false]) else {
+            panic!("a capture is synced");
+        };
+        assert_eq!(sync_buttons(0, down), vec![ButtonCall::Down(2)]);
+    }
 }
