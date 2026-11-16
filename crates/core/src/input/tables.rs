@@ -4059,6 +4059,39 @@ ToggleMap_0=
         assert_eq!(records.string_id(Device::Keyboard, UNBOUND_CODE), None, "no record");
     }
 
+    /// `InputNames::NameOf` (0x00882070): a word found in the name map (0x0088208E) gives its own name (0x008820C8).
+    #[test]
+    fn name_of_0x00882070_gives_a_registered_words_name() {
+        use super::super::word::mouse;
+        assert_eq!(key_name(InputWord(0x1000_003B)), "Keyboard::Button_F1");
+        assert_eq!(key_name(InputWord::mouse(mouse::LEFT)), "Mouse::LeftClick");
+        assert_eq!(key_name(InputWord(0x4000_0023)), "Gamepad::ThumbRY");
+        for (name, word) in KEY_NAMES {
+            assert_eq!(key_name(*word), *name);
+        }
+    }
+
+    /// `NameOf` (0x00882070): a word in no table gives the literal at 0x00B2ED38 (0x008820AD).
+    #[test]
+    fn name_of_0x00882070_gives_the_unregistered_text_for_an_unknown_word() {
+        assert_eq!(UNREGISTERED_NAME, "---<ERROR - Unregistered value >---");
+        assert_eq!(key_name(InputWord::key(UNBOUND_CODE)), UNREGISTERED_NAME);
+        assert_eq!(key_name(InputWord::mouse(UNBOUND_CODE)), UNREGISTERED_NAME);
+    }
+
+    /// `NameOf` (0x00882070) looks the whole word up, device and all: the keyboard's code 0x0C and the mouse's (the left
+    /// button) are different keys with different names.
+    #[test]
+    fn name_of_0x00882070_looks_the_word_up_with_its_device() {
+        use super::super::word::mouse;
+        let keyboard = key_name(InputWord::key(mouse::LEFT));
+        let button = key_name(InputWord::mouse(mouse::LEFT));
+        assert_ne!(keyboard, UNREGISTERED_NAME);
+        assert_ne!(keyboard, button);
+        assert_eq!(key_named(keyboard), Some(InputWord::key(mouse::LEFT)));
+        assert_eq!(key_named(button), Some(InputWord::mouse(mouse::LEFT)));
+    }
+
     /// The registrations of `Input::RegisterActions` (0x006E30D0) of one kind, in order.
     fn messages() -> Vec<(Action, Trigger, &'static str)> {
         REGISTRATIONS
