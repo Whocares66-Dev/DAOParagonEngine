@@ -3292,6 +3292,278 @@ mod tests {
         assert_eq!(next, Some(3));
     }
 
+    /// Scripts that record, as each runs, its name, the game's seen texts and whether each of `watched` is active; `revive`
+    /// then activates every watched creature. Every script but `missing` runs and answers 1.
+    #[derive(Default)]
+    struct Seer {
+        watched: Vec<u32>,
+        ran: Vec<(String, Vec<u32>, Vec<bool>)>,
+    }
+    impl Scripts for Seer {
+        fn run(&mut self, world: &mut World, name: &str, _: u32) -> Result<Option<i32>, String> {
+            let active = self.watched.iter().map(|&i| world.get(i).unwrap().active).collect();
+            self.ran.push((name.to_string(), world.lines_spoken.clone(), active));
+            match name {
+                "missing" => Err("no such script".into()),
+                "revive" => {
+                    for &i in &self.watched {
+                        world.get_mut(i).unwrap().active = true;
+                    }
+                    Ok(Some(1))
+                }
+                _ => Ok(Some(1)),
+            }
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// `Advance` (0x007F1910) applies the current line's switches after it (phase 1, `push 1` at 0x007F1934) before the reply
+    /// is acted on: its 2 has activated `a` when the reply's action runs, and its 3 (phase 0) has not deactivated `b`.
+    #[test]
+    fn advance_0x007f1910_applies_the_current_lines_phase_1_switches_first() {
+        let (mut world, _, owner, a, b) = switch_world();
+        let mut scripts = Seer {
+            watched: vec![a, b],
+            ..Seer::default()
+        };
+        let cur = L {
+            children: vec![1],
+            ..switching(&[("a", 2), ("b", 3)])
+        };
+        let r = L {
+            action: scripted("look"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(cur), Some(r), Some(npc(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, Some(2));
+        assert_eq!(scripts.ran, [("look".to_string(), vec![], vec![true, true])]);
+        assert_eq!(actives(&world, &[a, b]), [true, true]);
+    }
+
+    /// `Advance` (0x007F1910) passes only the current line (+0x38) to `ApplyLineActiveSwitches`: the reply's own switches,
+    /// of either time, switch nothing.
+    #[test]
+    fn advance_0x007f1910_applies_none_of_the_replys_switches() {
+        let (mut world, _, owner, a, b) = switch_world();
+        let mut scripts = Recorder::default();
+        let r = L {
+            switches: vec![("a".into(), 1), ("a".into(), 2), ("b".into(), 3), ("b".into(), 4)],
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, Some(2));
+        assert_eq!(actives(&world, &[a, b]), [false, true]);
+    }
+
+    /// With no reply in a conversation that is not ambient (`cmp byte [esi+0x35], 0; jz` at 0x007F1947), `Advance`
+    /// (0x007F1910) searches the current line's own NPC children (0x007F197E): its reply child, though available, is neither
+    /// marked nor acted on, and the NPC child after it is the answer.
+    #[test]
+    fn advance_0x007f1910_no_reply_not_ambient_answers_the_current_lines_npc_child() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let r = L {
+            visibility: 1,
+            action: scripted("yes"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1, 3])), Some(r), Some(npc(&[])), Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, false);
+        assert_eq!(next, Some(3));
+        assert!(scripts.ran.is_empty(), "{:?}", scripts.ran);
+        assert!(once.is_empty());
+    }
+
+    /// An ambient `Advance` (0x007F1910) with no reply takes one and starts again (0x007F1974 `jmp 0x007F1920`) with the
+    /// current line unchanged, so its switches after it apply a second time: `b`, turned off (4), revived by the reply's
+    /// condition, is off again at the end.
+    #[test]
+    fn advance_0x007f1910_ambient_applies_the_current_lines_switches_twice() {
+        let (mut world, _, owner, _, b) = switch_world();
+        let mut scripts = Seer {
+            watched: vec![b],
+            ..Seer::default()
+        };
+        let cur = L {
+            children: vec![1],
+            ..switching(&[("b", 4)])
+        };
+        let r = L {
+            condition: scripted("revive"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(cur), Some(r), Some(npc(&[]))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            None,
+            true,
+        );
+        assert_eq!(next, Some(2));
+        assert_eq!(
+            scripts.ran,
+            [("revive".to_string(), vec![], vec![false])],
+            "off once before the reply's condition"
+        );
+        assert_eq!(actives(&world, &[b]), [false], "and off again after it");
+    }
+
+    /// An ambient `Advance` (0x007F1910) with no reply whose `FirstAvailableReply` finds none answers false (`cmp eax, -1;
+    /// jz` at 0x007F196D): the reply refused is neither marked nor acted on, and the NPC child is not searched.
+    #[test]
+    fn advance_0x007f1910_ambient_with_no_available_reply_answers_false() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let r = L {
+            visibility: 1,
+            condition: scripted("no"),
+            action: scripted("yes"),
+            ..reply(&[3])
+        };
+        let lines = vec![Some(npc(&[1, 2])), Some(r), Some(npc(&[])), Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+        assert_eq!(next, None);
+        assert_eq!(scripts.ran, ["no"]);
+        assert!(once.is_empty());
+        assert!(world.lines_spoken.is_empty());
+    }
+
+    /// The reply an ambient `Advance` (0x007F1910) takes itself is spoken as a chosen one is (0x007F1983): marked, its
+    /// action run with the conversation's ambient flag set in the globals, its NPC child answered.
+    #[test]
+    fn advance_0x007f1910_ambient_marks_and_runs_the_reply_it_takes() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let r = L {
+            visibility: 1,
+            action: scripted("yes"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
+        let mut once = HashSet::new();
+        let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, None, true);
+        assert_eq!(next, Some(2));
+        assert_eq!(once, HashSet::from([1]));
+        assert_eq!(scripts.ran, ["yes"]);
+        assert!(world.conversation_globals.ambient);
+    }
+
+    /// A reply taken is recorded as spoken (0x007F1700 for Visibility 2, by its text; 0x007F1640 for Visibility 1, by its
+    /// index) before its action runs (0x007F1996): the action already sees the game's mark.
+    #[test]
+    fn advance_0x007f1910_marks_the_reply_before_its_action() {
+        for visibility in [1, 2] {
+            let mut world = World::default();
+            let mut scripts = Seer::default();
+            let r = L {
+                visibility,
+                text: 40,
+                action: scripted("look"),
+                ..reply(&[2])
+            };
+            let lines = vec![Some(npc(&[1])), Some(r), Some(npc(&[]))];
+            let mut once = HashSet::new();
+            let next = advance(&mut world, &mut scripts, 0, &lines, &mut once, 0, 0, Some(1), false);
+            assert_eq!(next, Some(2), "visibility {visibility}");
+            if visibility == 2 {
+                assert_eq!(scripts.ran, [("look".to_string(), vec![40], vec![])]);
+                assert!(once.is_empty());
+            } else {
+                assert_eq!(scripts.ran, [("look".to_string(), vec![], vec![])]);
+                assert_eq!(once, HashSet::from([1]));
+                assert!(world.lines_spoken.is_empty());
+            }
+        }
+    }
+
+    /// A reply whose action cannot be run answers false at once (`test al, al; jz` at 0x007F199B): its NPC children are not
+    /// searched, so no condition of theirs runs.
+    #[test]
+    fn advance_0x007f1910_a_failed_action_searches_no_child() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let r = L {
+            action: scripted("missing"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(r), Some(npc_if("yes"))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, None);
+        assert_eq!(scripts.ran, ["missing"]);
+    }
+
+    /// A reply whose action ran but none of whose NPC children is available answers false (`cmp eax, -1; jz` at
+    /// 0x007F19BE), after its action has run.
+    #[test]
+    fn advance_0x007f1910_no_available_npc_child_answers_false() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let r = L {
+            action: scripted("yes"),
+            ..reply(&[2])
+        };
+        let lines = vec![Some(npc(&[1])), Some(r), Some(npc_if("no"))];
+        let next = advance(
+            &mut world,
+            &mut scripts,
+            0,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(next, None);
+        assert_eq!(scripts.ran, ["yes", "no"]);
+    }
+
     /// A line's switches act at their time and reach inactive objects (the line's start or its end).
     #[test]
     fn switches_act_at_their_time() {

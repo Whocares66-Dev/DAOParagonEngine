@@ -1058,8 +1058,8 @@ fn line(c: &Conversation, i: u32) -> Option<&ConversationLine> {
 ///    answers false at once (0x007F199D), what was recorded staying recorded;
 /// 4. the first available NPC child of the reply (FirstAvailable 0x007F1100 at 0x007F19B9), which the caller plays.
 ///
-/// The reply's own switches, at its start and after it, are Paragon's earlier reading (the replies' phases), not placed
-/// by conv-4: here about its action, the after ones run even where the action fails (inferred, #169).
+/// The reply's own switches are never applied: Advance calls `ApplyLineActiveSwitches` for `cur` (+0x38) alone. The rule
+/// is core's `advance`; this is its glue.
 fn advance(
     run: &mut Runner<'_>,
     c: &Conversation,
