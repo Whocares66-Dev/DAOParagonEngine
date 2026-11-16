@@ -1546,4 +1546,80 @@ mod tests {
             [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)]
         );
     }
+
+    /// Where a node starts in the gate's tests: away from its rest and from any key, so a node no controller wrote is plain.
+    const UNTOUCHED: Vec3 = Vec3::new(9.0, 9.0, 9.0);
+
+    /// `count` nodes for the effect `entity`, each at [`UNTOUCHED`] with its rest at the origin.
+    fn give_nodes(world: &mut World, entity: Entity, count: usize) -> Vec<Entity> {
+        let nodes: Vec<Entity> = (0..count)
+            .map(|_| world.spawn(Transform::from_translation(UNTOUCHED)).id())
+            .collect();
+        let mut e = world.get_mut::<VisualEffect>(entity).unwrap();
+        e.nodes = nodes.clone();
+        e.rest = vec![Transform::default(); count];
+        nodes
+    }
+
+    fn translation_of(world: &World, node: Entity) -> Vec3 {
+        world.get::<Transform>(node).expect("the node is there").translation
+    }
+
+    /// AnyTrackHasKey 0x00544270, 0x00544279: no row keys any channel, so it is false for each and no controller runs
+    /// (UpdateFloatController 0x00544F52): nothing is bound and no node moves.
+    #[test]
+    fn any_track_has_key_0x00544270_with_no_track_drives_nothing() {
+        let (mut world, entity) = world_playing([None, keyed(&[]), None, None], IMPACT, 0.5);
+        let nodes = give_nodes(&mut world, entity, 1);
+        frame(&mut world);
+        assert!(bound(&world, entity).is_empty());
+        assert_eq!(translation_of(&world, nodes[0]), UNTOUCHED);
+    }
+
+    /// 0x00544294-0x005442A9: one row keying the channel makes it true, so its controller sets the node from the key.
+    #[test]
+    fn any_track_has_key_0x00544270_a_channel_one_clip_keys_is_driven() {
+        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::TRANSLATION)]), None, None], IMPACT, 0.5);
+        let nodes = give_nodes(&mut world, entity, 1);
+        frame(&mut world);
+        assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
+    }
+
+    /// 0x0054429E-0x005442A2: a channel no row keys is false after every row, and its controller is skipped: the node is
+    /// left as it is, not put to its rest.
+    #[test]
+    fn any_track_has_key_0x00544270_a_channel_no_clip_keys_is_left_as_it_is() {
+        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::TRANSLATION)]), None, None], IMPACT, 0.5);
+        let nodes = give_nodes(&mut world, entity, 2);
+        frame(&mut world);
+        assert!(!bound(&world, entity).contains(&(1, tag::TRANSLATION)));
+        assert_eq!(translation_of(&world, nodes[1]), UNTOUCHED);
+    }
+
+    /// 0x0054428B-0x0054429C: only the channel's own slot in each row is read, so a clip keying another channel of the
+    /// same node (its rotation) does not make the node's translation keyed.
+    #[test]
+    fn any_track_has_key_0x00544270_reads_only_the_channels_own_slot() {
+        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::ROTATION)]), None, None], IMPACT, 0.5);
+        let nodes = give_nodes(&mut world, entity, 1);
+        frame(&mut world);
+        assert_eq!(bound(&world, entity), [(0, tag::ROTATION)]);
+        assert_eq!(translation_of(&world, nodes[0]), UNTOUCHED);
+    }
+
+    /// 0x00544299-0x005442A0: every row is walked, so a channel keyed only by the second active clip (the cessation over
+    /// the fading duration) is driven as one keyed only by the first is. Each is then the tree's mean (BlendTreeFloat
+    /// 0x00544410) of its key and, for the clip not keying it, its rest: half the key at equal weights.
+    #[test]
+    fn any_track_has_key_0x00544270_a_key_in_any_row_drives_the_channel() {
+        let duration = keyed(&[(0, tag::TRANSLATION)]);
+        let cessation = keyed(&[(1, tag::TRANSLATION)]);
+        let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.5);
+        world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving { time: 0.0, weight: 0.5 });
+        let nodes = give_nodes(&mut world, entity, 2);
+        frame(&mut world);
+        for node in nodes {
+            assert_eq!(translation_of(&world, node), Vec3::new(0.5, 1.0, 1.5));
+        }
+    }
 }
