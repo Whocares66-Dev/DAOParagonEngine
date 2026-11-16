@@ -554,6 +554,83 @@ mod tests {
         assert_eq!(budget.percentage[1], 100, "the last frame's asks were begun again");
     }
 
+    /// `Allocate` 0x00562570: an ask over the most a draw (+0x40) is refused before it is counted (`JA` at 0x005625A0);
+    /// an ask of exactly the most goes on.
+    #[test]
+    fn allocate_refuses_an_ask_over_the_most_a_draw_uncounted() {
+        let mut budget = QuadBudget::default();
+        assert_eq!(budget.allocate(0, MOST_QUADS_A_DRAW + 1), None);
+        assert_eq!((budget.requested[0], budget.used[0]), (0, 0));
+        assert_eq!(budget.allocate(0, MOST_QUADS_A_DRAW), Some(MOST_QUADS_A_DRAW));
+        assert_eq!(budget.requested[0], MOST_QUADS_A_DRAW);
+    }
+
+    /// `Allocate` adds every ask within the most a draw to the frame's asks (+0x34, 0x005625B3), the ones it then refuses
+    /// past the pool's end as well, the asked count and not the grant.
+    #[test]
+    fn allocate_counts_every_ask_granted_or_refused() {
+        let mut budget = QuadBudget::default();
+        budget.percentage[0] = 50;
+        assert_eq!(budget.allocate(0, 10), Some(5));
+        assert_eq!(budget.requested[0], 10, "the ask, not the grant");
+        budget.used[0] = POOL_QUADS[0];
+        assert_eq!(budget.allocate(0, 7), None);
+        assert_eq!(budget.requested[0], 17);
+    }
+
+    /// `Allocate`'s grant is ask * share / 100 rounded down (0x005625B6-0x005625C3), at least 1 (0x005625C6-0x005625D2).
+    #[test]
+    fn allocate_grants_the_share_rounded_down_and_at_least_one() {
+        let mut budget = QuadBudget::default();
+        budget.percentage[0] = 33;
+        assert_eq!(budget.allocate(0, 10), Some(3));
+        assert_eq!(budget.allocate(0, 2), Some(1), "0.66 is 0, raised to 1");
+        budget.percentage[0] = 0;
+        assert_eq!(budget.allocate(0, 200), Some(1));
+        budget.percentage[0] = 100;
+        assert_eq!(budget.allocate(0, 37), Some(37));
+    }
+
+    /// `Allocate` refuses a grant that would pass the pool's size (+0x3C, `JBE` at 0x005625DA), its used count left; a
+    /// grant that fills the pool exactly goes through.
+    #[test]
+    fn allocate_refuses_past_the_pools_end_and_grants_up_to_it() {
+        let mut budget = QuadBudget::default();
+        budget.used[1] = POOL_QUADS[1] - 10;
+        assert_eq!(budget.allocate(1, 11), None);
+        assert_eq!(budget.used[1], POOL_QUADS[1] - 10, "used is left");
+        assert_eq!(budget.allocate(1, 10), Some(10));
+        assert_eq!(budget.used[1], POOL_QUADS[1]);
+        assert_eq!(
+            budget.allocate(1, 1),
+            None,
+            "a grant of at least 1 cannot fit a full pool"
+        );
+    }
+
+    /// `Allocate` adds a grant to the used quads (+0x44, 0x0056261C), the grant and not the ask.
+    #[test]
+    fn allocate_adds_the_grant_to_the_used_quads() {
+        let mut budget = QuadBudget::default();
+        budget.percentage[0] = 50;
+        assert_eq!(budget.allocate(0, 100), Some(50));
+        assert_eq!(budget.allocate(0, 1), Some(1));
+        assert_eq!(budget.used[0], 51);
+    }
+
+    /// The 32-byte pool (0x00C31A74) and the 68-byte tangent pool (0x00C31A70) each keep their own asks, share and used
+    /// count: one spent leaves the other granting.
+    #[test]
+    fn each_pool_allocates_from_its_own_counts() {
+        let mut budget = QuadBudget::default();
+        budget.used[1] = POOL_QUADS[1];
+        budget.percentage[0] = 50;
+        assert_eq!(budget.allocate(1, 4), None);
+        assert_eq!(budget.allocate(0, 4), Some(2));
+        assert_eq!(budget.requested, [4, 4]);
+        assert_eq!(budget.used, [2, POOL_QUADS[1]]);
+    }
+
     /// Each pool's share comes from its own size and asks.
     #[test]
     fn unlock_shares_each_pool_by_its_own_asks() {
