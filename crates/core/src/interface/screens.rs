@@ -473,6 +473,78 @@ mod tests {
     use crate::World;
     use crate::interface::tree::{BookBack, ItemView, StoreView};
 
+    /// A tree with a book screen (the skills) up in game: `book_up` holds.
+    fn book_tree() -> Tree {
+        let mut t = Tree::default();
+        t.front_end = 2;
+        t.screen = Screen::Skills;
+        assert!(t.book_up());
+        t
+    }
+
+    /// `GUIBookback::OnShow` (0x007169D0) on a back scene not yet shown (+0xBC clear) runs the base show
+    /// (`GUIScene::OnShow` 0x00A55820, which marks it shown): the book coming up raises scene 0x3B.
+    #[test]
+    fn on_show_0x007169d0_raises_the_back_scene() {
+        let mut t = book_tree();
+        assert!(!t.bookback.back_up);
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(t.bookback.back_up);
+        assert!(was_up);
+    }
+
+    /// A fresh show sets ShowContents (+0xC0) to 0 (slot +0x54 with 0, 0x007169F2), whatever it held: the movie reads 0.
+    #[test]
+    fn on_show_0x007169d0_hides_the_contents_on_a_fresh_show() {
+        let mut t = book_tree();
+        t.bookback.show_contents = true;
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(!t.bookback.show_contents);
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("0"));
+    }
+
+    /// The show touches the base show and +0xC0 alone: ShowBlack (+0xD0) keeps its value, on or off.
+    #[test]
+    fn on_show_0x007169d0_leaves_show_black() {
+        for black in [false, true] {
+            let mut t = book_tree();
+            t.bookback.show_black = black;
+            let (mut was_up, mut was_map) = (false, false);
+            t.book_scene(&mut was_up, &mut was_map);
+            assert_eq!(t.bookback.show_black, black);
+        }
+    }
+
+    /// With the back scene already shown (+0xBC set, JNZ 0x007169DA) the show does nothing: contents the book's frame 2
+    /// asked for (`ShowBookContents` 0x00716A40) stay shown, and the scene stays up.
+    #[test]
+    fn on_show_0x007169d0_when_already_shown_does_nothing() {
+        let mut t = book_tree();
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(t.book_message("ShowBookContents", 0));
+        assert!(t.bookback.show_contents);
+        let before = t.bookback;
+        t.book_scene(&mut was_up, &mut was_map);
+        assert_eq!(t.bookback, before);
+        assert!(t.bookback.show_contents && t.bookback.back_up);
+    }
+
+    /// The contents hidden by a show come back only on `ShowBookContents` (0x00716A40) after it: shown, the book's
+    /// frame 2 message sets ShowContents to 1.
+    #[test]
+    fn on_show_0x007169d0_then_show_book_contents_shows_them() {
+        let mut t = book_tree();
+        t.bookback.show_contents = true;
+        let (mut was_up, mut was_map) = (false, false);
+        t.book_scene(&mut was_up, &mut was_map);
+        assert!(!t.bookback.show_contents);
+        t.book_message("ShowBookContents", 0);
+        assert_eq!(t.get("GUIBookback.ShowContents").as_deref(), Some("1"));
+    }
+
     /// `GUIConversation::OnShow` (0x00733840) closes the conversation's movie (the GUI system's slot 0x48, CloseScreen, at
     /// 0x0073385B, with the scene's filename +0x74) before the base show: the conversation is closed, not hidden and kept,
     /// so each show is a fresh movie. The main interface's seven are hidden and kept.
