@@ -3604,6 +3604,42 @@ mod cutscene_tests {
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(3));
     }
 
+    /// FindActorById 0x007D0470: the actor whose id (+0x1C, compared at 0x007D04BE) is the one asked for, by its position.
+    #[test]
+    fn find_actor_by_id_answers_the_actor_of_that_id() {
+        let ids = [4, -3, 9, 0];
+        assert_eq!(find_actor_by_id(&ids, 9), Some(2));
+        assert_eq!(find_actor_by_id(&ids, -3), Some(1));
+        assert_eq!(find_actor_by_id(&ids, 0), Some(3));
+    }
+
+    /// FindActorById 0x007D0470: the walk runs from the list's front and stops at the first match (0x007D04C1), so of actors
+    /// sharing an id the first answers.
+    #[test]
+    fn find_actor_by_id_takes_the_first_of_a_shared_id() {
+        let ids = [1, 6, 2, 6, 6];
+        assert_eq!(find_actor_by_id(&ids, 6), Some(1));
+    }
+
+    /// FindActorById 0x007D0470: an id no actor has, or an empty list, answers none (0x007D04FB).
+    #[test]
+    fn find_actor_by_id_answers_none_for_an_id_no_actor_has() {
+        assert_eq!(find_actor_by_id(&[1, 2, 3], 4), None);
+        assert_eq!(find_actor_by_id(&[1, 2, 3], -1), None);
+        assert_eq!(find_actor_by_id(&[], 1), None);
+    }
+
+    /// Its callers through FindActorById 0x007D0470: `CollectDependencies` (0x007D7180) adds the first actor of a shared id and
+    /// nothing for an id no actor has; `ActionMakeActiveCamera::Update` (0x007D11E0) clears the camera on an id no actor has.
+    #[test]
+    fn find_actor_by_id_callers_take_the_first_and_drop_a_missing_id() {
+        let ids = [10, 11, 11];
+        let deps = actor_dependencies(&ids, &[Some(11), None, None], &[vec![99, 10], vec![], vec![]]);
+        assert_eq!(deps[0], vec![1, 0]);
+        assert_eq!(make_active_camera(Some(2), &ids, 99), None);
+        assert_eq!(make_active_camera(Some(0), &ids, 11), Some(1));
+    }
+
     /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
     /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
     #[test]
