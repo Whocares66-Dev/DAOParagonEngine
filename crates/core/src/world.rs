@@ -1225,20 +1225,21 @@ const NEW_GAME_TIMER_MS: f64 = date_time_ms(
 /// 1,000) before setting the offsets.
 const TIMER_US_PER_MS: i64 = 1000;
 
-/// The microseconds in a second by which `WorldTimer::Advance` (0x00A35A10) turns the timer's total seconds into its running
-/// total: the double at 0x00AEBC00 (1,000) taken twice (0x00A35A38..0x00A35A40).
-const TIMER_US_PER_SECOND: f64 = 1_000_000.0;
+/// The double at 0x00AEBC00 (1,000) that `WorldTimer::Advance` (0x00A35A10) multiplies the timer's total seconds by twice
+/// (`FMUL` 0x00A35A3E, `FMULP` 0x00A35A40), seconds to milliseconds to microseconds.
+const TIMER_THOUSAND: f64 = 1000.0;
 
 /// `EC::WorldTimer::Advance` (0x00A35A10): the running total (+0x28) set from the timer's total seconds (`GetTotalSeconds`
 /// 0x004CB250, the +0x18 that `Update` 0x00A358F0 has just added the frame to), in whole microseconds, truncated
-/// (`__ftol2` 0x008E3526). The total seconds are `seconds`: the host's clock, which steps the frame as `Update` does
+/// (`__ftol2` 0x008E3526): the seconds times 1,000 and that times 1,000 again, the two products in the exe's order, each
+/// rounded as a double is. The total seconds are `seconds`: the host's clock, which steps the frame as `Update` does
 /// (capped and scaled, paragon's `frame::world_clock`) and stands while the timer is frozen ([`World::tick`]).
 ///
 /// Left: the total before the advance kept at +0x30 (0x00A35A27), which only the timer's own frame delta reads, the host's
 /// here; and the fixed step of 1,000,000 / +0x24 microseconds when the byte +0x20 is set (0x00A35A50), which the
 /// constructor clears (0x00A35F6F) and nothing sets.
 pub fn world_timer_advance(seconds: f64) -> i64 {
-    (seconds * TIMER_US_PER_SECOND) as i64
+    (seconds * TIMER_THOUSAND * TIMER_THOUSAND) as i64
 }
 
 /// The milliseconds from `then` to `now` as `EC::WorldTimer::SubtractTimes` (0x00A35ED0) answers them to
@@ -9461,7 +9462,7 @@ mod tests {
     #[test]
     fn world_timer_advance_0x00a35a10_counts_the_seconds_in_microseconds() {
         assert_eq!(world_timer_advance(0.0), 0);
-        assert_eq!(world_timer_advance(2.0), 2 * TIMER_US_PER_SECOND as i64);
+        assert_eq!(world_timer_advance(2.0), 2_000_000);
         assert_eq!(world_timer_advance(0.5), 500_000);
         assert_eq!(world_timer_advance(102.5), 102_500_000);
     }
@@ -9506,7 +9507,7 @@ mod tests {
         w.set_held(true);
         w.tick(250.0);
         assert_eq!(w.now, 100.0);
-        assert_eq!(world_timer_advance(w.now), 100 * TIMER_US_PER_SECOND as i64);
+        assert_eq!(world_timer_advance(w.now), 100_000_000);
         w.set_held(false);
         w.tick(251.0);
         assert_eq!(w.now, 101.0);
