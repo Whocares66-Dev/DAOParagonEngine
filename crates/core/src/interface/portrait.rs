@@ -3,8 +3,8 @@
 //! cameras, the render targets and the tables' reads.
 
 use super::tree::Tree;
-use crate::math::Vec3;
 use crate::math::angle::degrees_to_radians;
+use crate::math::{Quat, Vec3};
 
 /// The camera's vertical view in degrees outside character creation (`s_fovOutsideChargen` 0x00C0FD78).
 pub const FOV: f32 = 40.0;
@@ -201,6 +201,66 @@ pub fn camera_value(passed: f32, forced: bool, row: impl FnOnce() -> Option<f32>
     } else {
         passed
     }
+}
+
+/// The bias PlaceCamera adds to the camera's distance before scaling it (`s_cameraDistanceBias` 0x00C39054, `FLD` at
+/// 0x007F3393): 0.0.
+pub const PORTRAIT_DISTANCE_BIAS: f32 = 0.0;
+
+/// What PlaceCamera scales the biased distance by before dividing it by the view (the double 30.0 at 0x00AF7068, `FMUL` at
+/// 0x007F33A0), so the camera stands 30 / [`PORTRAIT_FOV`] times the row's distance off the head.
+pub const PORTRAIT_DISTANCE_SCALE: f64 = 30.0;
+
+/// The portrait camera's view in degrees (`s_fovDegrees` 0x00C11C4C): the distance is divided by it (`FDIV` at 0x007F33A6)
+/// and the camera is given it in radians (0x007F36A6-0x007F36C5).
+pub const PORTRAIT_FOV: f32 = 10.0;
+
+/// The portrait camera's near plane (the float at 0x00ADEEA8, the first argument of the camera's slot +0x18, 0x007F36F7).
+pub const PORTRAIT_NEAR: f32 = 0.15;
+
+/// The portrait camera's far plane (the float at 0x00AE7534, the second argument of the camera's slot +0x18, 0x007F36F7).
+pub const PORTRAIT_FAR: f32 = 40.0;
+
+/// Where `PortraitRenderer::PlaceCamera` (0x007F3130) puts the camera, in the portrait scene's frame (the game's axes, the
+/// figure at its origin).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPlace {
+    /// The eye.
+    pub eye: Vec3,
+    /// The quaternion PlaceCamera hands the camera (slot +0x4, 0x007F36C5): the conjugate (0x007F353C) of the camera's
+    /// turn, whose -Z is the way it looks and whose +Y is its up.
+    pub view: Quat,
+}
+
+/// `PortraitRenderer::PlaceCamera` (0x007F3130), the camera, for a pose and the figure's `head` node (`CCCreature::
+/// HeadTransform` 0x006A1EF0, its x, y and z over its w): the distance D = ((bias + distance) * 30) / view (0x007F3393-
+/// 0x007F33B2) as a float; R = (0, D, 0) turned by `FromYawPitchRoll(0, pitch, 0)` (0x004EE200, `RotateVector` 0x004CB6D0);
+/// the camera's axes A = `FromYawPitchRoll(ToAngle(-R), -pitch, 0)` (0x004EE570, 0x007F3424); the eye R, plus A's X axis
+/// normalised times the sideways adjust (`GetXAxis` 0x004CBCE0, 0x007F3429-0x007F3495), plus A's Z axis normalised times the
+/// up adjust (`GetZAxis` 0x004CBD80, 0x007F348B-0x007F34E7), plus the head (0x007F35F9-0x007F3632); the camera's turn A
+/// times `FromYawPitchRoll(0, 90, 0)` (`Multiply` 0x004CB640 at 0x007F350D), handed over conjugated (0x007F353C).
+pub fn place_camera(pose: &Pose, head: Vec3) -> CameraPlace {
+    let distance = ((f64::from(PORTRAIT_DISTANCE_BIAS) + f64::from(pose.distance)) * PORTRAIT_DISTANCE_SCALE
+        / f64::from(PORTRAIT_FOV)) as f32;
+    let back = Quat::from_yaw_pitch_roll(0.0, pose.pitch, 0.0).rotate(Vec3::new(0.0, distance, 0.0));
+    let axes = Quat::from_yaw_pitch_roll((-back).to_angle(), -pose.pitch, 0.0);
+    let mut eye = back;
+    eye += axes.x_axis().normalized() * pose.x;
+    eye += axes.z_axis().normalized() * pose.z;
+    eye += head;
+    let turn = axes * Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0);
+    CameraPlace {
+        eye,
+        view: turn.conjugate(),
+    }
+}
+
+/// The way PlaceCamera turns the portrait's figure (`CCObject::SetOrientation` 0x00694CE0 at 0x007F35CD): (sin(-r), cos(-r), 0)
+/// of the rotation r in degrees, made radians by the double at 0x00AF14C0 and stored as a float (0x007F358B) before
+/// `FSINCOS` (0x007F3593).
+pub fn figure_facing(rotation: f32) -> Vec3 {
+    let (sin, cos) = f64::from(degrees_to_radians(-rotation)).sin_cos();
+    Vec3::new(sin as f32, cos as f32, 0.0)
 }
 
 /// The portrait expression clip of a male figure: anim_base 677 (`MOV EBP, 0x2A5`, 0x007F48D3).
@@ -653,6 +713,183 @@ mod tests {
         assert_eq!(camera_value(-7.5, true, || Some(0.6)), 0.6);
         assert_eq!(camera_value(-7.5, true, || None), -7.5);
         assert_eq!(camera_value(UNSET, false, || None), UNSET);
+    }
+
+    /// A creature whose appearance type is not its original one is forced (`SETNZ` at 0x007F319B), whatever its row, its
+    /// type or its tag, the hero's too; one whose type is its original one, on its own Tag row, is not.
+    #[test]
+    fn a_changed_appearance_type_forces_the_row_read() {
+        assert!(camera_forced("gen00fl_morrigan", 2, 57, 3));
+        assert!(camera_forced(TAG_PLAYER, RENDERER_START_INDEX, APPEARANCE_HUMAN, 3));
+        assert!(camera_forced("bhm600cr_guard", 2, APPEARANCE_HUMAN, 3));
+        assert!(!camera_forced("gen00fl_morrigan", 2, 57, 57));
+    }
+
+    /// On the start row a type other than Human forces the read for any tag but the hero's (0x007F31A0-0x007F31C2); off the
+    /// start row it does not.
+    #[test]
+    fn the_start_row_forces_a_non_human_but_not_the_hero() {
+        assert!(camera_forced("bhm600cr_wolf", RENDERER_START_INDEX, 9, 9));
+        assert!(!camera_forced(TAG_PLAYER, RENDERER_START_INDEX, 9, 9));
+        assert!(!camera_forced(
+            "bhm600cr_guard",
+            RENDERER_START_INDEX,
+            APPEARANCE_HUMAN,
+            APPEARANCE_HUMAN
+        ));
+        assert!(!camera_forced("bhm600cr_wolf", 2, 9, 9));
+    }
+
+    /// The forced search starts at index 1 (0x007F31DC), passes over a row whose Appearance cannot be read (0x007F3204),
+    /// and takes the first match (0x007F3229); with none it keeps the renderer's row (0x007F322D), and unforced it reads none.
+    #[test]
+    fn the_forced_search_takes_the_first_readable_match_from_index_1() {
+        let cells = [Some(9), None, Some(9), Some(9)];
+        let of = |i: usize| cells[i];
+        assert_eq!(
+            camera_row(2, true, cells.len(), of, 9),
+            2,
+            "row 0 is not examined, row 1 unreadable"
+        );
+        assert_eq!(
+            camera_row(3, true, cells.len(), of, 4),
+            3,
+            "no match: the renderer's row"
+        );
+        assert_eq!(camera_row(3, false, cells.len(), |_| panic!("no read"), 9), 3);
+    }
+
+    /// The pose with this camera and nothing else.
+    fn camera(pitch: f32, distance: f32, x: f32, z: f32) -> Pose {
+        Pose {
+            pitch,
+            distance,
+            x,
+            z,
+            ..Pose::DEFAULT
+        }
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length_squared() < 1e-10
+    }
+
+    /// The camera stands ((s_cameraDistanceBias + distance) * 30) / s_fovDegrees off the head along +Y with no pitch
+    /// (0x007F3393-0x007F33B2): three times the row's distance.
+    #[test]
+    fn the_camera_stands_thirty_over_the_view_times_the_distance_off_the_head() {
+        let d = ((f64::from(PORTRAIT_DISTANCE_BIAS) + 0.5) * PORTRAIT_DISTANCE_SCALE / f64::from(PORTRAIT_FOV)) as f32;
+        assert_eq!(d, 1.5);
+        let place = place_camera(&camera(0.0, 0.5, 0.0, 0.0), Vec3::ZERO);
+        assert!(near(place.eye, Vec3::new(0.0, d, 0.0)), "{:?}", place.eye);
+    }
+
+    /// The offset (0, D, 0) is turned by `FromYawPitchRoll(0, pitch, 0)`, a turn about X (0x007F33C5, 0x007F33D6).
+    #[test]
+    fn the_pitch_turns_the_offset_about_x() {
+        let place = place_camera(&camera(30.0, 1.0, 0.0, 0.0), Vec3::ZERO);
+        let r = 30f32.to_radians();
+        assert!(
+            near(place.eye, Vec3::new(0.0, 3.0 * r.cos(), 3.0 * r.sin())),
+            "{:?}",
+            place.eye
+        );
+        let place = place_camera(&camera(-30.0, 1.0, 0.0, 0.0), Vec3::ZERO);
+        assert!(
+            near(place.eye, Vec3::new(0.0, 3.0 * r.cos(), -3.0 * r.sin())),
+            "{:?}",
+            place.eye
+        );
+    }
+
+    /// The camera looks back along the offset at the head: the turn it is handed, conjugated back, takes -Z to -offset
+    /// and +Y to its axes' Z, the camera's up (0x007F3417-0x007F353C).
+    #[test]
+    fn the_camera_looks_back_at_the_head_with_its_up_square_to_the_look() {
+        let pitch = 20.0;
+        let place = place_camera(&camera(pitch, 1.0, 0.0, 0.0), Vec3::ZERO);
+        let turn = place.view.conjugate();
+        let look = turn.rotate(-Vec3::Z);
+        assert!(near(look, (-place.eye).normalized()), "{look:?}");
+        let up = turn.rotate(Vec3::Y);
+        let r = f32::to_radians(pitch);
+        assert!(near(up, Vec3::new(0.0, -r.sin(), r.cos())), "{up:?}");
+        assert!(look.dot(up).abs() < 1e-6);
+    }
+
+    /// The view handed over is the conjugate (0x007F353C) of the axes times `FromYawPitchRoll(0, 90, 0)` (0x007F350D).
+    #[test]
+    fn the_view_is_the_conjugate_of_the_axes_turned_a_quarter_about_x() {
+        let place = place_camera(&camera(0.0, 1.0, 0.0, 0.0), Vec3::ZERO);
+        let axes = Quat::from_yaw_pitch_roll(180.0, 0.0, 0.0);
+        let expected = (axes * Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0)).conjugate();
+        let same = |a: Quat, b: Quat| a.dot(b).abs() > 1.0 - 1e-6;
+        assert!(same(place.view, expected), "{:?}", place.view);
+    }
+
+    /// The X adjust moves the eye along the camera's own right (its axes' X, normalised), the Z adjust along its up (its
+    /// axes' Z), and the head's place is added last (0x007F3429-0x007F3632). Facing back along -Y, its right is -X.
+    #[test]
+    fn the_adjusts_move_the_eye_along_the_cameras_right_and_up_from_the_head() {
+        let head = Vec3::new(1.0, 2.0, 3.0);
+        let place = place_camera(&camera(0.0, 1.0, 0.2, 0.1), head);
+        assert!(
+            near(place.eye, Vec3::new(1.0 - 0.2, 2.0 + 3.0, 3.0 + 0.1)),
+            "{:?}",
+            place.eye
+        );
+        let pitched = place_camera(&camera(30.0, 1.0, 0.0, 0.1), Vec3::ZERO);
+        let unmoved = place_camera(&camera(30.0, 1.0, 0.0, 0.0), Vec3::ZERO);
+        let r = 30f32.to_radians();
+        assert!(
+            near(pitched.eye - unmoved.eye, Vec3::new(0.0, -0.1 * r.sin(), 0.1 * r.cos())),
+            "the up adjust follows the pitched up"
+        );
+    }
+
+    /// The figure faces (sin(-r), cos(-r), 0) for the rotation r in degrees (0x007F3580-0x007F35CD): its bearing is r.
+    #[test]
+    fn the_figure_faces_the_rotation_turned_the_other_way() {
+        assert!(near(figure_facing(0.0), Vec3::Y));
+        assert!(near(figure_facing(90.0), Vec3::new(-1.0, 0.0, 0.0)));
+        let r = 23.5f32.to_radians();
+        assert!(near(figure_facing(23.5), Vec3::new(-r.sin(), r.cos(), 0.0)));
+        assert!((figure_facing(23.5).to_angle() - 23.5).abs() < 1e-4);
+    }
+
+    /// The lights are placed at the row's LightX/Y/Z (0x007F3650-0x007F3699): Render passes them unset even for the hero,
+    /// whose camera is its record's.
+    #[test]
+    fn the_lights_are_the_rows_even_where_the_camera_is_the_records() {
+        let tags = ["", "default"];
+        let pose = Pose::of_rows(
+            tags.len(),
+            |i, column| (column == "Tag").then(|| tags[i].to_owned()),
+            |i, column| match (i, column) {
+                (1, "LightXAdjust") => Some(1.0),
+                (1, "LightYAdjust") => Some(2.0),
+                (1, "LightZAdjust") => Some(3.0),
+                (1, _) => Some(9.0),
+                _ => None,
+            },
+            TAG_PLAYER,
+            (APPEARANCE_HUMAN, APPEARANCE_HUMAN),
+            Some((-5.0, 10.0, 0.4, 0.02, 0.01)),
+        );
+        assert_eq!(pose.light, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!((pose.pitch, pose.rotation, pose.distance), (-5.0, 10.0, 0.4));
+    }
+
+    /// The camera's view is s_fovDegrees (0x00C11C4C) and its planes 0.15 and 40 (0x007F36A6-0x007F36F7), the view also the
+    /// divisor of the distance.
+    #[test]
+    fn the_portrait_camera_has_ten_degrees_of_view_near_0_15_and_far_40() {
+        assert_eq!((PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR), (10.0, 0.15, 40.0));
+        let a = place_camera(&camera(0.0, 1.0, 0.0, 0.0), Vec3::ZERO);
+        assert!(near(
+            a.eye,
+            Vec3::new(0.0, (PORTRAIT_DISTANCE_SCALE / f64::from(PORTRAIT_FOV)) as f32, 0.0)
+        ));
     }
 
     /// Fixture: how far a float round trip may be from its value.

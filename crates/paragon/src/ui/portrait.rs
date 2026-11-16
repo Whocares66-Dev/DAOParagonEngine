@@ -37,7 +37,7 @@
 
 use crate::render::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, Paperdoll};
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
@@ -50,7 +50,10 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
 use paragon_core::gui_tree::Tree;
 use paragon_core::portrait::paper_moves;
-use paragon_core::portrait::{GENDER_FEMALE, Pose, TAG_PAPERDOLL, expression_clip, rendering_moves, static_portrait};
+use paragon_core::portrait::{
+    GENDER_FEMALE, PORTRAIT_FAR, PORTRAIT_FOV, PORTRAIT_NEAR, Pose, TAG_PAPERDOLL, expression_clip, rendering_moves,
+    static_portrait,
+};
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -642,7 +645,12 @@ fn make(
     let sitter = commands
         .spawn((
             Name::new(format!("portrait figure {tag}")),
-            Transform::from_rotation(Quat::from_rotation_z(pose.rotation.to_radians())),
+            // Turned about Z to face as PlaceCamera's SetOrientation has it (its bearing, `Vector3::ToAngle`, in degrees).
+            Transform::from_rotation(Quat::from_rotation_z(
+                paragon_core::portrait::figure_facing(pose.rotation)
+                    .to_angle()
+                    .to_radians(),
+            )),
             Visibility::default(),
             RenderLayers::layer(LAYER),
             crate::world::level::Sitter {
@@ -698,9 +706,9 @@ fn make(
             Tonemapping::None,
             bevy::render::view::DebandDither::Disabled,
             Projection::Perspective(PerspectiveProjection {
-                fov: 10f32.to_radians(),
-                near: 0.15,
-                far: 40.0,
+                fov: PORTRAIT_FOV.to_radians(),
+                near: PORTRAIT_NEAR,
+                far: PORTRAIT_FAR,
                 ..default()
             }),
             Transform::default(),
@@ -770,23 +778,17 @@ struct Shot {
 
 fn place_camera(scene: &GlobalTransform, head: Vec3, pose: &Pose, rig: &PortraitRig) -> Shot {
     let (_, turn, _) = scene.to_scale_rotation_translation();
-    let to_scene = scene.affine().inverse();
-    let head = to_scene.transform_point3(head);
-    // D = (distance + 0) * 30 / 10; R = Qx(pitch) (0, D, 0); the camera looks along -R, its axes those of
-    // Qz(heading(-R)) Qx(-pitch) (0x004EE200: Qz(a1) Qx(a2) Qy(a3), degrees); the adjusts along its right (X) and up (Z).
-    let back = Quat::from_rotation_x(pose.pitch.to_radians()) * Vec3::new(0.0, 3.0 * pose.distance, 0.0);
-    let look = -back;
-    let heading = (-look.x).atan2(look.y);
-    let axes = Quat::from_rotation_z(heading) * Quat::from_rotation_x(-pose.pitch.to_radians());
-    let (right, up) = (axes * Vec3::X, axes * Vec3::Z);
-    let eye = head + back + right * pose.x + up * pose.z;
-    let at = scene.transform_point(eye);
+    let head = scene.affine().inverse().transform_point3(head);
+    // The camera's place and turn in the scene's frame; the camera is handed the conjugate of its turn, whose -Z it looks
+    // along and whose +Y is up, as Bevy's camera.
+    let place = paragon_core::portrait::place_camera(pose, head.core());
     // The rig at (LightX, LightY, LightZ) in the scene's frame, each figure light at its own place from it.
     let lights = rig
         .lights
         .map(|(colour, radius, local)| (scene.transform_point(pose.light.glam() + local), radius, colour));
     Shot {
-        camera: Transform::from_translation(at).looking_to(turn * look, turn * up),
+        camera: Transform::from_translation(scene.transform_point(place.eye.glam()))
+            .with_rotation(turn * place.view.conjugate().glam()),
         lights,
     }
 }
