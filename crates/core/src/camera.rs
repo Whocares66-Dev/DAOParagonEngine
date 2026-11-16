@@ -22,7 +22,11 @@ use crate::math::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
 use crate::math::{Vec2, Vec3, legacy};
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
 
+/// `g_closeDistance` (0x00C0E010): the orbit's radius at the close end, metres, which `CameraControllerExplore::Update`
+/// (0x007714B0, 0x007714D0..0x007714D6) writes into the controller's +0x1C every frame.
 pub const CLOSE_RADIUS: f32 = 3.0;
+/// `g_farDistance` (0x00C0E00C): the orbit's radius at the tactical end, metres, which `CameraControllerExplore::Update`
+/// (0x007714B0, 0x007714D9..0x007714DF) writes into the controller's +0x0C every frame.
 pub const FAR_RADIUS: f32 = 20.0;
 /// `CameraControllerExplore::s_closeViewZoom` (0x00C0DFFC): the eased zoom (-1 to 1) under which the view is the tactical one
 /// (`UpdateViewSwitch` 0x0076FBF0), which is 0.75 on the scene's 0 to 1.
@@ -8038,6 +8042,71 @@ mod tests {
         fade.follow(false, true, 0.0);
         assert_eq!(fade.value, 1.0);
         fade.follow(true, true, 0.0);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// `CameraControllerExplore::Update` (0x007714BF..0x007714CD): the wheel's step is MouseZoomSensitivity x
+    /// [`ZOOM_STEP`] (0x00C0E008): a notch at a sensitivity of 3 moves the setting by 3 x 0.05.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_a_notch_is_the_sensitivity_times_the_step() {
+        let mut cam = Camera {
+            zoom: 1.0,
+            setting: 0.0,
+            ..Camera::default()
+        };
+        let input = ZoomInput {
+            notches: 1.0,
+            sensitivity: 3.0,
+            dialogue: false,
+        };
+        cam.zoom_frame(input, None, 1.0 / 60.0);
+        assert_eq!(cam.setting, 3.0 * ZOOM_STEP);
+    }
+
+    /// `CameraControllerExplore::Update` calls the view switch (0x007714E9) before the base update's zoom input
+    /// (0x007714F8): a setting under the close view's zoom, with the eased zoom under it too, snaps to -1 first, and the
+    /// frame's notch then moves it from -1.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_switches_the_view_before_the_input() {
+        let mut cam = Camera {
+            zoom: 0.4,
+            setting: 0.4,
+            tactical_view: false,
+            ..Camera::default()
+        };
+        let input = ZoomInput {
+            notches: 1.0,
+            ..NO_INPUT
+        };
+        cam.zoom_frame(input, None, 1.0 / 60.0);
+        assert!(cam.tactical_view);
+        assert_eq!(cam.setting, -1.0 + 1.0 * NO_INPUT.sensitivity * ZOOM_STEP);
+    }
+
+    /// `CameraControllerExplore::Update` (PUSH 0 at 0x00771513): its `UpdateRoofFade` is not immediate: a change of the
+    /// cutoff test's answer starts a fade over [`ROOF_FADE`] (0x00C0E040), which leaves the value where it was, passes
+    /// between the ends and lands once the length has run.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_fades_the_roofs_over_the_fades_length() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, 0.0);
+        assert_eq!(fade.value, 1.0);
+        fade.follow(true, false, ROOF_FADE / 2.0);
+        assert!(fade.value > 0.0 && fade.value < 1.0, "{}", fade.value);
+        fade.follow(true, false, ROOF_FADE / 2.0);
+        assert_eq!(fade.value, 0.0);
+    }
+
+    /// `UpdateRoofFade` (0x0076F5BD, 0x0076F5FD) from the update: with the test's answer as last set (+0x9C) no new fade
+    /// starts, so a fade under way runs on from where it is and lands on time.
+    #[test]
+    fn camera_controller_explore_update_0x007714b0_an_unchanged_answer_starts_no_fade() {
+        let mut fade = RoofFade::default();
+        fade.follow(true, false, ROOF_FADE / 2.0);
+        let half = fade.value;
+        fade.follow(true, false, 0.0);
+        assert_eq!(fade.value, half);
+        fade.follow(true, false, ROOF_FADE / 2.0);
         assert_eq!(fade.value, 0.0);
     }
 
