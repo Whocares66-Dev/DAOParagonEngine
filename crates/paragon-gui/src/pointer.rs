@@ -1014,6 +1014,97 @@ mod tests {
         assert_eq!(p.capture, Some(2));
     }
 
+    /// `DispatchMouseUp` 0x00512480: with no front, an empty drag list and no capture, the release goes nowhere (0x005124CA).
+    #[test]
+    fn dispatch_mouse_up_0x00512480_with_nothing_held_or_under_goes_nowhere() {
+        let p = pointer_over(vec![]);
+        assert!(p.mouse_up_targets(false).is_empty());
+    }
+
+    /// `DispatchMouseUp` 0x00512480: outside the viewport (`MouseToViewport` 0x00510850 answers `OUTSIDE`, 0x005124EA) the release
+    /// goes to no movie, and the capture is left.
+    #[test]
+    fn dispatch_mouse_up_0x00512480_outside_the_viewport_goes_nowhere_and_keeps_the_capture() {
+        let view = Viewport {
+            enabled: true,
+            left: 0,
+            top: 0,
+            width: 100,
+            height: 100,
+        };
+        assert_eq!(mouse_to_viewport((50, -5), Some(view)), OUTSIDE);
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(2);
+        assert!(p.mouse_up_targets(true).is_empty());
+        assert_eq!(p.capture, Some(2));
+    }
+
+    /// `DispatchMouseUp` 0x00512480: the front (the hit list's last) is released first (0x00512501).
+    #[test]
+    fn dispatch_mouse_up_0x00512480_releases_the_front_first() {
+        let p = pointer_over(vec![0, 2]);
+        assert_eq!(p.mouse_up_targets(false), vec![2]);
+    }
+
+    /// `DispatchMouseUp` 0x00512480: after the front, each drag-list movie in the list's order (0x00512573), the front skipped
+    /// where it is on the list (0x00512548).
+    #[test]
+    fn dispatch_mouse_up_0x00512480_releases_the_drag_list_in_order_but_the_front() {
+        let mut p = pointer_over(vec![1]);
+        p.drag = vec![2, 1, 0];
+        assert_eq!(p.mouse_up_targets(false), vec![1, 2, 0]);
+    }
+
+    /// `DispatchMouseUp` 0x00512480: the capture is released last when it is not the front (0x005125AB), not at all when it is
+    /// (0x005125A3), and a second time when it is on the drag list as well.
+    #[test]
+    fn dispatch_mouse_up_0x00512480_releases_the_capture_last_unless_it_is_the_front() {
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(2);
+        assert_eq!(p.mouse_up_targets(false), vec![0, 1, 2]);
+        p.capture = Some(0);
+        assert_eq!(p.mouse_up_targets(false), vec![0, 1]);
+        p.capture = Some(1);
+        assert_eq!(p.mouse_up_targets(false), vec![0, 1, 1]);
+    }
+
+    /// `DispatchMouseUp` 0x00512480 leaves the capture: `MouseUp` 0x00518A50 has just cleared its whole held mask (0x00518BAC), so
+    /// `IsHoldingButton` 0x00518510 is false and the clear at 0x005125BF is not reached; the capture is in front or not alike.
+    #[test]
+    fn dispatch_mouse_up_0x00512480_keeps_the_capture() {
+        for under in [vec![], vec![2], vec![1]] {
+            let mut p = pointer_over(under);
+            p.capture = Some(1);
+            p.mouse_up_targets(false);
+            assert_eq!(p.capture, Some(1));
+        }
+        let (held, double) = after_mouse_up([true, true, false], [false, true, false]);
+        assert_eq!(held_mask(held, double), 0);
+    }
+
+    /// After a release the capture is let go by the frame's moves once no button is down (`SendMouseMoves` 0x00515680, 0x00515960),
+    /// and kept while another is; until then a release still reaches it after the pointer has left it.
+    #[test]
+    fn dispatch_mouse_up_0x00512480_capture_is_dropped_by_the_next_moves_with_no_button_down() {
+        let shown = MovieInfo {
+            flags: 0,
+            state: STATE_SHOWN,
+        };
+        let movies = [shown; 3];
+        let mut p = pointer_over(vec![1]);
+        p.mouse_down_targets(false);
+        p.send_mouse_moves((30, 30), vec![], &movies, [true, false, true]);
+        assert_eq!(p.mouse_up_targets(false), vec![1]);
+        p.send_mouse_moves((30, 30), vec![], &movies, [false, false, true]);
+        assert_eq!(p.capture, Some(1));
+        assert_eq!(p.mouse_up_targets(false), vec![1]);
+        p.send_mouse_moves((30, 30), vec![], &movies, [false; 3]);
+        assert_eq!(p.capture, None);
+        assert!(p.mouse_up_targets(false).is_empty());
+    }
+
     /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
     /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
     #[test]
