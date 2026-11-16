@@ -125,11 +125,6 @@ impl FacePlay {
         self.slot == Some(VoiceSlot::Conversation) && self.instance.is_playing()
     }
 
-    /// Whether a cut's action plays it, not a voice.
-    pub fn is_cut(&self) -> bool {
-        self.slot.is_none()
-    }
-
     // `SeekAnimation` (0x00850BB0) is reached only through `ActionAnimateFace`'s seek path (the call at 0x007CEAA9), which acts
     // only in the cut player's state 5, never entered (conversation/cutscene.rs); core keeps the instance's half
     // (`Instance::seek_animation_instance`; an empty or missing name leaves it stopped, `PlayAnimAt` 0x00A0C56E).
@@ -186,15 +181,23 @@ pub fn play_animation(creature: &mut EntityWorldMut, face: Option<FacePlay>, lev
 
 /// `FacialAnimationPlayer::StopAnimation` (0x0084EC40) on a creature, `rest` its first argument (+0x7D), then
 /// `CancelFadeOut` (0x0084E790) where `cancel_fade`: a face still playing is snapshotted to ease out from the last update; one
-/// that has run its length keeps the fade it began. The face is taken away.
-pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, cancel_fade: bool) {
+/// that has run its length keeps the fade it began. With `stop_voice` (its second argument) the voice of a face still
+/// playing is stopped (`SoundEventInstance::Stop` at 0x0084EE21). The face is taken away.
+pub fn stop_animation(creature: &mut EntityWorldMut, rest: bool, stop_voice: bool, cancel_fade: bool) {
     let playing = instance_playing(creature);
+    let slot = creature.get::<FacePlay>().and_then(|p| p.slot);
+    let mut stopped = false;
     with_player(creature, |pose| {
-        pose.stop_animation(playing, rest);
+        stopped = pose.stop_animation(playing, rest);
         if cancel_fade {
             pose.cancel_fade_out();
         }
     });
+    if let Some(slot) = slot.filter(|_| stopped && stop_voice) {
+        creature.world_scope(|world| {
+            world.write_message(Hush(slot));
+        });
+    }
     creature.remove::<FacePlay>();
 }
 
@@ -395,9 +398,10 @@ fn begin(
     let cancelled: Vec<VoiceSlot> = cancels.read().map(|c| c.0).collect();
     let stop = |commands: &mut Commands, e: Entity, p: &FacePlay| {
         let cancel_fade = p.slot.is_some_and(|slot| cancelled.contains(&slot));
-        commands
-            .entity(e)
-            .queue_silenced(move |mut creature: EntityWorldMut| stop_animation(&mut creature, false, cancel_fade));
+        // The stop's voice argument is set, but the voice is the one this Hush already stops.
+        commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
+            stop_animation(&mut creature, false, false, cancel_fade)
+        });
     };
     for Hush(slot) in hushes.read() {
         for (e, p) in &playing {

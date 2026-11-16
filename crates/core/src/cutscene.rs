@@ -675,7 +675,10 @@ pub const STATE_FAILED: u32 = 6;
 pub const STATE_ENDING: u32 = 7;
 
 /// What `CutscenePlayer::Skip` (0x007CD0F0) writes: bit 1 of the flags byte (+0x99) cleared, the state set to ending (7), and
-/// the skipped flag (+0x119) set when the cut's start (+8) is at or before its time (+0xC).
+/// the skipped flag (+0x119) set when the cut's run time (+8, `CutscenePlayer::Load` 0x007E1ABF: the last frame is the frames a
+/// second times it, 0x007E1B24) is at or before the time shown (+0xC). `CutscenePlayer::Start` (0x007CD0D0) clears it
+/// (0x007CD0E1); Skip never does. It is called by a script cutscene's skip with no marker left (0x00691E3F) and by
+/// `CutscenePlayer::Update` once the clock has ended, for a cut not held at its end (+0x110 clear, 0x007E440B-0x007E441C).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SkipEffect {
     pub clear_flag_bit_1: bool,
@@ -1262,6 +1265,32 @@ pub fn action_play_movie_stop(
     started.remove(&action); // MOV byte ptr [ESI + 0x44], 0x0 at 0x007CE909
 }
 
+/// How `~ActionAnimateFace` stops its actor's face player ([`action_animate_face_destructor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FaceStop {
+    /// `StopAnimation`'s first argument (+0x7D of the player), pushed 0 at 0x007D992E.
+    pub rest: bool,
+    /// Its second: the voice attached to a face still playing is stopped (0x0084EE21).
+    pub stop_voice: bool,
+    /// `CancelFadeOut` (slot 0x20, CALL at 0x007D994D) run after the stop.
+    pub cancel_fade: bool,
+}
+
+/// `EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace` (0x007D98D0), for every face action of a cut let go: its
+/// actor's face player (`GetFacialAnimationPlayer` 0x007CE3A0), whatever face it plays, a voice's or the cut's, is stopped
+/// (`StopAnimation`, slot 0x1C, CALL at 0x007D9932) with its first argument 0 and its second set where the player's skipped
+/// byte (+0x119, [`skip`]) is clear (`SETZ` at 0x007D992A), so a voice attached to a playing face is stopped unless the cut
+/// was skipped past its run time; then where the player's +0x1B4 byte (`stop_on_release`, [`player::shows_continue`]) is
+/// set (0x007D9944) its fade is cancelled. A second face action of the same actor finds the face stopped already and only
+/// sets the rest flag and cancels again, which changes nothing.
+pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> FaceStop {
+    FaceStop {
+        rest: false,
+        stop_voice: !skipped,
+        cancel_fade: stop_on_release,
+    }
+}
+
 /// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: the instances to
 /// stop, taken out of `kept` (the cut's sounds). Each action holding an instance (+0x28, the JZ at 0x007D91DE) takes it off
 /// its actor's list (`VectorRemoveValue` at 0x007D91F4) and drops it (0x007D922E). Where the player's +0x1B4 byte is set
@@ -1456,6 +1485,85 @@ mod tests {
     /// Whether two turns agree to within float rounding.
     fn near_turn(a: Quat, b: Quat) -> bool {
         (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// `~ActionAnimateFace` 0x007D98D0 asks nothing of the face it stops (no test of the face between the player's fetch at
+    /// 0x007D990A and the CALL at 0x007D9932): the stop is decided by the player's two bytes alone, and is always made.
+    #[test]
+    fn action_animate_face_destructor_stops_whatever_face_by_the_players_bytes_alone() {
+        for skipped in [false, true] {
+            for stop_on_release in [false, true] {
+                let stop = action_animate_face_destructor(skipped, stop_on_release);
+                assert_eq!(
+                    stop,
+                    FaceStop {
+                        rest: false,
+                        stop_voice: !skipped,
+                        cancel_fade: stop_on_release,
+                    }
+                );
+            }
+        }
+    }
+
+    /// `PUSH 0x0` at 0x007D992E: the stop's first argument, the rest flag, is never set by the destructor.
+    #[test]
+    fn action_animate_face_destructor_stops_with_rest_clear() {
+        for skipped in [false, true] {
+            for stop_on_release in [false, true] {
+                assert!(!action_animate_face_destructor(skipped, stop_on_release).rest);
+            }
+        }
+    }
+
+    /// `CMP [player+0x119], 0` / `SETZ CL` (0x007D991E-0x007D992A): the voice is stopped where the skipped byte is clear,
+    /// kept where it is set.
+    #[test]
+    fn action_animate_face_destructor_stops_the_voice_unless_skipped() {
+        assert!(action_animate_face_destructor(false, false).stop_voice);
+        assert!(!action_animate_face_destructor(true, false).stop_voice);
+        assert!(action_animate_face_destructor(false, true).stop_voice);
+        assert!(!action_animate_face_destructor(true, true).stop_voice);
+    }
+
+    /// `CMP [player+0x1B4], 0` / `JZ` at 0x007D9944: `CancelFadeOut` only where +0x1B4 is set, whatever +0x119; the
+    /// skipped byte does not reach the fade.
+    #[test]
+    fn action_animate_face_destructor_cancels_the_fade_only_where_0x1b4_is_set() {
+        for skipped in [false, true] {
+            assert!(action_animate_face_destructor(skipped, true).cancel_fade);
+            assert!(!action_animate_face_destructor(skipped, false).cancel_fade);
+        }
+    }
+
+    /// `CutscenePlayer::Skip` 0x007CD0F0: +0x119 set where the run time (+8) is at or before the time shown (+0xC),
+    /// equal included (`TEST AH, 0x41` takes C3); not where the time shown is short of it.
+    #[test]
+    fn skip_sets_skipped_only_where_the_time_shown_has_reached_the_run_time() {
+        assert!(skip(10.0, 10.0).set_skipped);
+        assert!(skip(10.0, 10.5).set_skipped);
+        assert!(!skip(10.0, 9.9).set_skipped);
+        assert!(
+            !skip(10.0, 0.0).set_skipped,
+            "a skip early in the cut leaves +0x119 clear"
+        );
+    }
+
+    /// The face's voice is stopped only with a face still playing (`StopAnimation` 0x0084EC40 answers whether it stopped
+    /// one): a second face action's destructor finds the face stopped, so it stops no voice and its fade goes on as the
+    /// first stop began it.
+    #[test]
+    fn action_animate_face_destructor_twice_stops_the_face_once() {
+        let mut pose = crate::animation::face::FacePose::new([Some(0)]);
+        let stop = action_animate_face_destructor(false, false);
+        assert!(pose.stop_animation(true, stop.rest), "the first stops a playing face");
+        let fade = pose.fade_since();
+        assert!(fade.is_some());
+        assert!(
+            !pose.stop_animation(false, stop.rest),
+            "the second finds it stopped: no voice to stop"
+        );
+        assert_eq!(pose.fade_since(), fade);
     }
 
     /// `~ActionSound` 0x007D91A0: a cut with no sound instance (+0x28 null, JZ at 0x007D91DE) stops nothing, whatever

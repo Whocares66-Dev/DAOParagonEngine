@@ -107,7 +107,6 @@ const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
 /// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is the face player's level, 0 or 1
 /// (0x007CEA24..0x007CEA38; DAOLib 69d990e): the face never loops and seeks with the cut.
-#[cfg(test)]
 const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 #[cfg(test)]
@@ -355,6 +354,10 @@ pub struct Playing {
     /// [`rules::handle_message_skip_cutscene_message`]): as the cut is let go its sounds stop and its faces' fades are
     /// cancelled ([`Playing::shows_continue`]).
     stop_on_release: bool,
+    /// The player's skipped byte (+0x119), clear at its start (`CutscenePlayer::Start` 0x007CD0D0) and set by its `Skip`
+    /// where the time shown has reached the run time ([`rules::skip`]): as the cut is let go a face still playing keeps its
+    /// voice where it is set (`~ActionAnimateFace` 0x007D98D0).
+    skipped: bool,
     /// The line (a string reference) whose voice was found and started last.
     voiced: Option<u32>,
     /// That voice seen sounding (its `Speaking` entity, spawned the frame after the request), and the line whose voice
@@ -849,6 +852,7 @@ impl Playing {
             voice_requests: Vec::new(),
             no_voice: false,
             stop_on_release: false,
+            skipped: false,
             voiced: None,
             voice_heard: false,
             voice_ended: None,
@@ -1063,7 +1067,18 @@ impl Playing {
     /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60) given to the cut's player (core's
     /// [`rules::handle_message_skip_cutscene_message`]): seek to the next skip marker, or with none left set +0x1B4 and end.
     fn skip_cutscene(&mut self) -> bool {
-        rules::handle_message_skip_cutscene_message(&mut self.clock, &self.markers, &mut self.stop_on_release)
+        let sought =
+            rules::handle_message_skip_cutscene_message(&mut self.clock, &self.markers, &mut self.stop_on_release);
+        if !sought {
+            self.skip(); // CALL 0x007CD0F0 at 0x00691E3F
+        }
+        sought
+    }
+
+    /// `CutscenePlayer::Skip` (0x007CD0F0), its skipped byte ([`rules::skip`]): set where the time shown has reached the run
+    /// time, never cleared.
+    fn skip(&mut self) {
+        self.skipped |= rules::skip(self.cut.run_time, self.clock.t).set_skipped;
     }
 
     /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
@@ -1079,6 +1094,7 @@ impl Playing {
     /// actions it passed over never starting ([`Playing::start_actions`] from the time shown).
     fn step(&mut self, dt: f32) -> bool {
         let before = self.stepped;
+        let was_ended = self.clock.ended;
         let go = self.clock.update(dt);
         if go.reset {
             // The seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365) runs before its `Step`.
@@ -1087,6 +1103,10 @@ impl Playing {
         // State 3's call of Step, 0x007E4406; a seek's is the same call with `playAll` false (state 5's, 0x007E44C6, is the
         // scrub's: the player enters it only with the +0x99 bit 4 at 0x007E3D30, which none of its writers sets).
         self.step_to(self.clock.t, go.play_all);
+        // Ended, a cut not held at its end (+0x110, a line's) is skipped (0x007E440B-0x007E441C), which ends its play.
+        if self.clock.ended && !was_ended && self.line.is_none() {
+            self.skip();
+        }
         self.start_actions(if go.reset { self.clock.t } else { before });
         go.reset
     }
@@ -1774,15 +1794,15 @@ fn release(
             commands.entity(entity).try_despawn();
             continue;
         }
-        // Its face from the cut stopped (~ActionAnimateFace 0x007D98D0): `StopAnimation(0, ..)` (slot 0x1C, CALL EDX at
-        // 0x007D9932, its first argument pushed 0 at 0x007D992E), which eases its last pose out, then `CancelFadeOut` (slot
-        // 0x20) where the player's +0x1B4 byte is set (0x007D9944), which ends the fade. A voice's face plays on.
-        let cancel_fade = playing.shows_continue();
-        commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-            if e.get::<crate::creature::face::FacePlay>().is_some_and(|f| f.is_cut()) {
-                crate::creature::face::stop_animation(&mut e, false, cancel_fade);
-            }
-        });
+        // Each face action's destructor (~ActionAnimateFace 0x007D98D0, core's `action_animate_face_destructor`): the
+        // actor's face player stopped, whatever face it plays, which eases its last pose out, a voice's face its voice
+        // stopped unless the cut was skipped past its run time; its fade then ended where the player's +0x1B4 byte is set.
+        if actor.actions.iter().any(|x| x.kind_type == ANIMATE_FACE) {
+            let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+            commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
+                crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
+            });
+        }
         // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own
         // place, so only a SetPosition during the cut breaks the match.
         let moved = acted.object.zip(acted.bound_place).and_then(|(object, was)| {
@@ -6685,6 +6705,56 @@ mod tests {
         assert!(playing.clock.ended);
         assert!(playing.shows_continue(), "+0x1B4 set: the release stops the sounds");
         assert_eq!(stops(&mut app).1, 0);
+    }
+
+    /// A script cut with no marker skipped early (Skip 0x007CD0F0 at 0x00691E3F, the time shown short of the run time) leaves
+    /// its skipped byte (+0x119) clear, so the release's face stop stops a voice still playing (0x007D992A); the +0x1B4 the
+    /// skip set still cancels the fade.
+    #[test]
+    fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
+        let cut = Cutscene {
+            run_time: 10.0,
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        assert!(!playing.skipped, "Start clears +0x119 (0x007CD0E1)");
+        assert!(!playing.skip_cutscene());
+        assert!(playing.clock.ended && !playing.skipped);
+        let stop = rules::action_animate_face_destructor(playing.skipped, playing.shows_continue());
+        assert!(stop.stop_voice && stop.cancel_fade);
+    }
+
+    /// A script cut run to its end is skipped by its Update (+0x18 set, +0x110 clear: 0x007E441C), where the time shown is
+    /// the last frame's: its skipped byte set where that time has reached the run time, so a face's voice plays on.
+    #[test]
+    fn a_script_cut_run_to_its_end_is_skipped_by_its_update() {
+        let cut = Cutscene {
+            run_time: 1.0,
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        for _ in 0..10 {
+            playing.step(0.5);
+        }
+        assert!(playing.clock.ended);
+        assert_eq!(playing.skipped, rules::skip(1.0, playing.clock.t).set_skipped);
+        assert!(playing.skipped, "30 frames a second: the last frame is at the run time");
+        assert!(!rules::action_animate_face_destructor(playing.skipped, false).stop_voice);
+    }
+
+    /// A line's cut is held at its end (+0x110): its Update never skips it (0x007E4418), so +0x119 stays as Start left it,
+    /// clear, and the release's face stop stops a voice still playing.
+    #[test]
+    fn a_line_cut_run_to_its_end_leaves_its_skipped_byte_clear() {
+        let cut = Cutscene {
+            run_time: 1.0,
+            ..Default::default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(("c".into(), 1)));
+        for _ in 0..10 {
+            playing.step(0.5);
+        }
+        assert!(playing.clock.ended && !playing.skipped);
     }
 
     /// The skip system with a script cut's player, as the cutscene mode gives `SkipCutsceneMessage` to it.
