@@ -65,33 +65,65 @@ mod tests {
         assert_eq!(locale_search_order("fr"), ["fr-fr", "en-us"]);
         assert_eq!(locale_search_order(""), ["en-us"]);
     }
-}
 
-#[cfg(test)]
-// Contracts of the installed language's reading, through core's public API, named for the exe function.
-mod language_tests {
-    use crate::language::installed_code;
-
+    /// A value `units` UTF-16 units long: `s`, then NULs.
     fn wide(s: &str, units: usize) -> Vec<u16> {
         let mut v: Vec<u16> = s.encode_utf16().collect();
         v.resize(units, 0);
         v
     }
 
-    /// Language::ReadInstalledCode 0x00402270: a key or value that cannot be read leaves the string empty (0x00402308,
+    /// The buffer's UTF-16 units: the bytes given RegQueryValueExW, two to a unit.
+    const UNITS: usize = INSTALLED_CODE_BYTES / 2;
+
+    /// Language::ReadInstalledCode 0x00402270: a key or value that cannot be read leaves the code empty (0x00402308,
     /// 0x0040233A).
     #[test]
     fn read_installed_code_0x00402270_an_unreadable_value_gives_an_empty_code() {
         assert_eq!(installed_code(None, 0), "");
+        assert_eq!(installed_code(None, 6), "");
     }
 
-    /// 0x00402349: the size accepted is 1 to 0x100 bytes; 0 is rejected, and so is anything over (cbData - 1 > 0xFF).
+    /// 0x00402349: a read of 0 bytes wraps (cbData - 1) above 0xFF and leaves the code empty.
     #[test]
-    fn read_installed_code_0x00402349_takes_one_to_256_bytes() {
-        assert_eq!(installed_code(Some(&wide("en", 128)), 6), "en");
-        assert_eq!(installed_code(Some(&wide("en", 128)), 0), "");
-        assert_eq!(installed_code(Some(&wide("en", 129)), 0x102), "");
-        let full: Vec<u16> = std::iter::repeat_n(u16::from(b'a'), 128).collect();
-        assert_eq!(installed_code(Some(&full), 0x100).len(), 128);
+    fn read_installed_code_0x00402349_zero_bytes_gives_an_empty_code() {
+        assert_eq!(installed_code(Some(&wide("en", UNITS)), 0), "");
+    }
+
+    /// 0x00402349: a read of more than the buffer's 0x100 bytes leaves the code empty.
+    #[test]
+    fn read_installed_code_0x00402349_more_than_the_buffer_gives_an_empty_code() {
+        assert_eq!(
+            installed_code(Some(&wide("en", UNITS + 1)), INSTALLED_CODE_BYTES + 1),
+            ""
+        );
+        assert_eq!(
+            installed_code(Some(&wide("en", UNITS + 1)), INSTALLED_CODE_BYTES + 2),
+            ""
+        );
+    }
+
+    /// ECString::Assign 0x004C2AD0, called at 0x00402352: the value is taken as a wide C string, up to its first NUL.
+    #[test]
+    fn read_installed_code_0x00402352_takes_the_value_up_to_its_first_nul() {
+        assert_eq!(installed_code(Some(&wide("en", UNITS)), 6), "en");
+        let mut v = wide("de", UNITS);
+        v[3] = u16::from(b'x');
+        assert_eq!(installed_code(Some(&v), 10), "de");
+        assert_eq!(installed_code(Some(&wide("", UNITS)), 2), "");
+    }
+
+    /// 0x00402349: exactly 0x100 bytes is accepted, so a value filling the buffer is read whole; 1 byte is too.
+    #[test]
+    fn read_installed_code_0x00402349_takes_a_value_filling_the_buffer() {
+        let full: Vec<u16> = std::iter::repeat_n(u16::from(b'a'), UNITS).collect();
+        assert_eq!(installed_code(Some(&full), INSTALLED_CODE_BYTES), "a".repeat(UNITS));
+        assert_eq!(installed_code(Some(&wide("en", UNITS)), 1), "en");
+    }
+
+    /// The code read feeds CodeToLocaleName (0x00402390) in SetUpFileAliases: a registry "DE" names "de-de".
+    #[test]
+    fn read_installed_code_0x00402270_feeds_the_locale_lookup() {
+        assert_eq!(locale_name(&installed_code(Some(&wide("DE", UNITS)), 6)), Some("de-de"));
     }
 }
