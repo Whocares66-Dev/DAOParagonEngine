@@ -5934,9 +5934,9 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
 #[cfg(test)]
 mod cutscene_tests {
     use crate::cutscene::{
-        ActionKind, Clock, HENCHMAN_TARGET, action_speak_line_update, actor_dependencies, animate_face_starts,
-        apply_henchman_actions, bind_order, find_actor_by_id, make_active_camera, speak_line_starts, step_order,
-        weapon_node_column,
+        ActionKind, Clock, HENCHMAN_TARGET, LOOK_AT_HEIGHT, LookPlace, action_speak_line_update, actor_dependencies,
+        animate_face_starts, apply_henchman_actions, apply_look_at_height, bind_order, find_actor_by_id,
+        make_active_camera, speak_line_starts, step_order, weapon_node_column,
     };
     use crate::math::Vec3;
     use crate::shadow_maps::{CREATED_REACHES, ShadowReach};
@@ -6330,6 +6330,72 @@ mod cutscene_tests {
         use crate::cutscene::{DEFAULT_HEIGHT, get_height};
         assert_eq!(DEFAULT_HEIGHT, 1.75);
         assert_eq!(get_height(None), DEFAULT_HEIGHT);
+    }
+
+    /// A place with the ground `delta` that an actor of `height` jumped to, or none did.
+    fn look_place(delta: f32, height: Option<f32>) -> LookPlace {
+        LookPlace {
+            ground_delta: delta,
+            actor_height: height,
+        }
+    }
+
+    /// ApplyLookAtHeight 0x007DE060: each place an actor jumped to adds its ground delta and counts once (0x007DE0D1,
+    /// 0x007DE1A1); the lift is the sum over the count (0x007DE1D1..0x007DE1DD).
+    #[test]
+    fn apply_look_at_height_0x007de060_averages_the_ground_deltas_of_the_places_counted() {
+        let h = Some(LOOK_AT_HEIGHT);
+        assert_eq!(apply_look_at_height(3, &[look_place(1.0, h), look_place(3.0, h)]), 2.0);
+        assert_eq!(apply_look_at_height(3, &[look_place(-1.5, h)]), -1.5);
+        assert_eq!(
+            apply_look_at_height(3, &[look_place(1.0, h), look_place(2.0, h), look_place(6.0, h)]),
+            3.0
+        );
+    }
+
+    /// ApplyLookAtHeight 0x007DE060 (CMP [ECX],1 at 0x007DE0B3 and 0x007DE181, FSUB double [0x00AF7EF0]): only type 1 adds
+    /// each counted actor's height less 1.75; type 3 takes the ground alone.
+    #[test]
+    fn apply_look_at_height_0x007de060_type_1_adds_the_actors_height_over_the_look_at_height() {
+        let places = [
+            look_place(1.0, Some(LOOK_AT_HEIGHT + 2.0)),
+            look_place(3.0, Some(LOOK_AT_HEIGHT - 1.0)),
+        ];
+        assert_eq!(apply_look_at_height(1, &places), (1.0 + 2.0 + 3.0 - 1.0) / 2.0);
+        assert_eq!(apply_look_at_height(3, &places), 2.0);
+        assert_eq!(apply_look_at_height(1, &[look_place(0.0, Some(LOOK_AT_HEIGHT))]), 0.0);
+    }
+
+    /// ApplyLookAtHeight 0x007DE060 (JZ 0x007DE0D9, JZ 0x007DE1A6): a place no actor jumped to adds nothing and is not
+    /// counted, so it does not dilute the average, wherever it stands.
+    #[test]
+    fn apply_look_at_height_0x007de060_a_place_no_actor_jumped_to_counts_for_nothing() {
+        let h = Some(LOOK_AT_HEIGHT + 1.0);
+        assert_eq!(
+            apply_look_at_height(1, &[look_place(100.0, None), look_place(2.0, h)]),
+            3.0
+        );
+        assert_eq!(
+            apply_look_at_height(1, &[look_place(2.0, h), look_place(100.0, None)]),
+            3.0
+        );
+        assert_eq!(
+            apply_look_at_height(3, &[look_place(2.0, h), look_place(-7.0, None), look_place(4.0, h)]),
+            3.0
+        );
+    }
+
+    /// ApplyLookAtHeight 0x007DE060 (JBE 0x007DE1E5): with no place an actor jumped to the count is 0 and the lift is the
+    /// untouched sum, 0, whatever the places' ground.
+    #[test]
+    fn apply_look_at_height_0x007de060_no_place_counted_lifts_nothing() {
+        for kind in [1, 3] {
+            assert_eq!(apply_look_at_height(kind, &[]), 0.0);
+            assert_eq!(
+                apply_look_at_height(kind, &[look_place(5.0, None), look_place(-2.0, None)]),
+                0.0
+            );
+        }
     }
 
     /// ApplyLookAtHeight 0x007DE060 takes the jumped actor's GetHeight: one with no record lifts a type 1 camera by its ground
