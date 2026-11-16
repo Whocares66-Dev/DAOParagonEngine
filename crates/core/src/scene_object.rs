@@ -925,10 +925,12 @@ mod tests {
     fn get_world_bounding_sphere_0x00545540_has_no_sphere_for_a_box_of_diagonal_at_most_the_least() {
         let at = placed(Vec3::ZERO, Quat::IDENTITY, 1.0);
         assert_eq!(sphere_of(0, &at, (Vec3::ZERO, Vec3::ZERO)), None);
-        let side = (LEAST_BOX_DIAGONAL_SQUARED as f32).sqrt();
+        // The float 0.01 is a little under a hundredth, so its square is under the least whichever way it rounds.
+        let side = 0.01f32;
         assert!(f64::from(side * side) <= LEAST_BOX_DIAGONAL_SQUARED);
         assert_eq!(sphere_of(0, &at, (Vec3::ZERO, Vec3::new(side, 0.0, 0.0))), None);
-        let over = side * 1.01;
+        let over = 0.0101f32;
+        assert!(f64::from(over * over) > LEAST_BOX_DIAGONAL_SQUARED);
         let (centre, radius) = sphere_of(0, &at, (Vec3::ZERO, Vec3::new(over, 0.0, 0.0))).expect("a sphere just over");
         assert_eq!(centre, Vec3::new(over * 0.5, 0.0, 0.0));
         assert!((radius - over * 0.5).abs() < 1e-6, "half the diagonal: {radius}");
