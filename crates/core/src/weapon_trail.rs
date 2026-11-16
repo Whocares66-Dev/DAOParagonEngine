@@ -175,17 +175,75 @@ mod tests {
         WeaponTrail::new(entries as f32 / RATE, 0.03)
     }
 
+    /// The middle filled foot's z after a fill from a head at (2, 0, 0) to one at (4, 0, 0) whose edge is along x: 0 on
+    /// a straight trail, -0.25 on a curved one (the cosine of pi at the middle).
+    fn middle_foot_z(t: &mut WeaponTrail) -> f32 {
+        t.update(Vec3::X * 2.0, Vec3::X * 2.0 + Vec3::Z, Quat::IDENTITY, 0.0);
+        t.update(Vec3::X * 4.0, Vec3::X * 5.0, Quat::IDENTITY, 1.0);
+        t.entries()[2][0].z
+    }
+
+    /// On: on and reset, not fading: drawn, and the next update makes every entry the edge (0x00A677E2-0x00A677EE).
     #[test]
-    fn a_switch_resets_on_and_fades_off() {
+    fn a_switch_on_resets_and_draws() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        assert!(t.drawn_now());
+        t.update(Vec3::X, Vec3::Y, Quat::IDENTITY, 1.0);
+        assert!(t.entries().iter().all(|e| *e == [Vec3::X, Vec3::Y]));
+    }
+
+    /// Off: fading from 0, drawn until the fade reaches 1 (0x00A677EE-0x00A677F8).
+    #[test]
+    fn a_switch_off_fades_from_zero() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        t.switch(false, true);
+        assert!(t.drawn_now(), "fading is drawn");
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.5);
+        assert!(t.drawn_now());
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.5);
+        assert!(!t.drawn_now());
+    }
+
+    /// A switch to the state a trail is in touches nothing: not its curve, not its fade (0x00A677CC-0x00A677D2).
+    #[test]
+    fn a_switch_to_the_same_state_does_nothing() {
         let mut t = trail(4);
         t.switch(true, false);
-        assert!(t.on && t.reset && !t.fading);
-        t.update(Vec3::X, Vec3::Y, Quat::IDENTITY, 0.0);
-        assert!(t.entries.iter().all(|e| *e == [Vec3::X, Vec3::Y]));
         t.switch(true, true);
-        assert!(!t.curved, "a switch to what it is does nothing");
-        t.switch(false, false);
-        assert!(!t.on && t.fading && t.fade == 0.0);
+        assert_eq!(middle_foot_z(&mut t), 0.0, "still straight");
+        t.switch(false, true);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.75);
+        t.switch(false, true);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.25);
+        assert!(!t.drawn_now(), "the fade went on from 0.75, not from 0");
+    }
+
+    /// A trail the weapons' switch turns becomes curved (+0x1C3 = 1 at 0x00A677DB): its fills bow.
+    #[test]
+    fn the_weapons_switch_makes_a_trail_curved() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        assert!((middle_foot_z(&mut t) + 0.25).abs() < 1e-5);
+    }
+
+    /// Off part-way through a fade, on clears the fading and off again starts the fade from 0 (0x00A677F6).
+    #[test]
+    fn a_fade_restarts_from_zero_after_on_and_off() {
+        let mut t = trail(4);
+        t.switch(true, true);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.0);
+        t.switch(false, true);
+        t.update(Vec3::ZERO, Vec3::Z, Quat::IDENTITY, 0.75);
+        t.switch(true, true);
+        // A reset, not a fade: every entry is the edge.
+        t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 0.0);
+        assert!(t.entries().iter().all(|e| *e == [Vec3::X, Vec3::X + Vec3::Z]));
+        t.switch(false, true);
+        t.update(Vec3::X, Vec3::X + Vec3::Z, Quat::IDENTITY, 0.75);
+        assert!(t.drawn_now(), "0.75 from 0, not 1.5");
     }
 
     /// Duration x 120 truncated (rounding control 0xC00 at 0x005B1C06, `FISTP` at 0x005B1C2B): 0.35 as a float is just
