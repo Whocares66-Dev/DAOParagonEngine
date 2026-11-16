@@ -2698,6 +2698,22 @@ mod tests {
         assert_eq!(set_blocking_load(0b11, 0u8 != 0), 0b10);
     }
 
+    /// `ActionPlayMovie::Reset` (0x007CE920): CMP [player + 0x94], 5 / JZ to the RET (0x007CE929..0x007CE930), so a seek
+    /// leaves the movie playing.
+    #[test]
+    fn action_play_movie_reset_0x007ce920_does_nothing_while_seeking() {
+        assert_eq!(STATE_SEEKING, 5);
+        assert!(!movie_reset_acts(true));
+    }
+
+    #[test]
+    fn action_play_movie_reset_0x007ce920_stops_and_closes_in_any_other_state() {
+        // Every state but 5 takes the Stop (0x007CE937) and the player's close (0x007CE950).
+        for state in [PLAYER_DEFAULT_STATE, STATE_PLAYING, STATE_FAILED, STATE_ENDING] {
+            assert!(movie_reset_acts(state == STATE_SEEKING), "state {state}");
+        }
+    }
+
     /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
     /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
     #[test]
