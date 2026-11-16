@@ -2403,6 +2403,43 @@ mod tests {
         // (the henchman actions' rule is tested in crates/core/tests/cutscene.rs)
     }
 
+    /// ActionSpeakLine::SetPaused 0x007CE6B0: no face player, the sound playing, `paused` set (`CMP byte ptr [ESP+0x8], 0x0`
+    /// at 0x007CE6D1 not zero): the sound is paused (CALL 0x005B6670 at 0x007CE6DB).
+    #[test]
+    fn speak_line_set_paused_pauses_a_playing_sound_with_no_face_player() {
+        assert_eq!(speak_line_pause(false, true, true), Some(true));
+    }
+
+    /// ActionSpeakLine::SetPaused 0x007CE6B0: no face player, the sound playing, `paused` clear (JZ 0x007CE6E4): the sound is
+    /// resumed (CALL 0x005B6690), not left alone.
+    #[test]
+    fn speak_line_set_paused_resumes_a_playing_sound_with_no_face_player() {
+        assert_eq!(speak_line_pause(false, true, false), Some(false));
+    }
+
+    /// ActionSpeakLine::SetPaused 0x007CE6B0: a face player (0x007CE3A0 non-null, JNZ 0x007CE6BD to the return) leaves the
+    /// sound alone, playing or not, pause or resume.
+    #[test]
+    fn speak_line_set_paused_leaves_the_sound_to_a_face_player() {
+        for playing in [false, true] {
+            for paused in [false, true] {
+                assert_eq!(
+                    speak_line_pause(true, playing, paused),
+                    None,
+                    "playing {playing}, paused {paused}"
+                );
+            }
+        }
+    }
+
+    /// ActionSpeakLine::SetPaused 0x007CE6B0: a sound not playing, or none (IsPlaying false, JZ 0x007CE6CF; +0x64 null,
+    /// JZ 0x007CE6C4), is neither paused nor resumed, even with no face player.
+    #[test]
+    fn speak_line_set_paused_leaves_a_sound_not_playing() {
+        assert_eq!(speak_line_pause(false, false, true), None);
+        assert_eq!(speak_line_pause(false, false, false), None);
+    }
+
     /// CutscenePlayer::SetBlockingLoad 0x007CD010, false (`AND byte ptr [ECX+0x99], 0xFE` at 0x007CD021): bit 0 cleared, the
     /// rest kept.
     #[test]
