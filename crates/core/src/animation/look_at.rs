@@ -1604,18 +1604,59 @@ mod tests {
         assert!(aim.is_dirty(), "an unchanged placement still marks it");
     }
 
-    /// `ClearEyeOffsetRotation` (0x006CA130) is `SetEyePlacement(null, null, UnitW)`: the offset becomes no turn, the eyes and the
-    /// orientation stay.
+    /// `ClearEyeOffsetRotation` (0x006CA130): the offset becomes `UnitW` (0x004CC020, no turn) whatever offset was held.
     #[test]
-    fn set_eye_placement_0x006ca040_cleared_offset_keeps_eyes_and_orientation() {
+    fn clear_eye_offset_rotation_0x006ca130_puts_the_offset_to_no_turn() {
         let eye = Vec3::new(1.0, 1.0, 0.0);
         let orientation = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
-        let mut aim = placed_at(EYE_TARGET, eye, orientation, Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0));
-        aim.recompute_target_rotation();
+        let mut want = placed_at(EYE_TARGET, eye, orientation, Quat::IDENTITY);
+        let want = want.recompute_target_rotation();
+        for held in [
+            Quat::IDENTITY,
+            Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0),
+            Quat::from_yaw_pitch_roll(-60.0, 5.0, 0.0),
+        ] {
+            let mut aim = placed_at(EYE_TARGET, eye, orientation, held);
+            aim.clear_eye_offset_rotation();
+            assert_eq!(aim.recompute_target_rotation(), want, "held {held:?}");
+        }
+    }
+
+    /// `ClearEyeOffsetRotation` (0x006CA130) passes null eyes and orientation (0x006CA139, 0x006CA13B): both stay as held.
+    #[test]
+    fn clear_eye_offset_rotation_0x006ca130_keeps_eyes_and_orientation() {
+        let offset = Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0);
+        let orientation = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let mut aim = placed_at(EYE_TARGET, Vec3::new(1.0, 1.0, 0.0), orientation, offset);
+        aim.clear_eye_offset_rotation();
+        let mut want = placed_at(EYE_TARGET, Vec3::new(1.0, 1.0, 0.0), orientation, Quat::IDENTITY);
+        let mut at_origin = placed_at(EYE_TARGET, Vec3::ZERO, orientation, Quat::IDENTITY);
+        let mut unturned = placed_at(EYE_TARGET, Vec3::new(1.0, 1.0, 0.0), Quat::IDENTITY, Quat::IDENTITY);
+        let cleared = aim.recompute_target_rotation();
+        assert_eq!(cleared, want.recompute_target_rotation());
+        assert_ne!(cleared, at_origin.recompute_target_rotation(), "the eyes are kept");
+        assert_ne!(cleared, unturned.recompute_target_rotation(), "the orientation is kept");
+    }
+
+    /// `ClearEyeOffsetRotation` (0x006CA130): through `SetEyePlacement` the reference becomes the orientation alone and the aim is
+    /// marked to be rebuilt (0x006CA0EF), so an aim already rebuilt drops the offset at its next rebuild.
+    #[test]
+    fn clear_eye_offset_rotation_0x006ca130_rebuilds_the_aim_from_the_orientation() {
+        let orientation = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0);
+        let mut aim = placed_at(
+            EYE_TARGET,
+            Vec3::ZERO,
+            orientation,
+            Quat::from_yaw_pitch_roll(0.0, 20.0, 0.0),
+        );
+        let offset_aim = aim.recompute_target_rotation();
+        assert!(!aim.is_dirty());
         aim.clear_eye_offset_rotation();
         assert!(aim.is_dirty());
-        let mut want = placed_at(EYE_TARGET, eye, orientation, Quat::IDENTITY);
-        assert_eq!(aim.recompute_target_rotation(), want.recompute_target_rotation());
+        let cleared = aim.recompute_target_rotation();
+        assert_ne!(cleared, offset_aim);
+        let mut want = placed_at(EYE_TARGET, Vec3::ZERO, orientation, Quat::IDENTITY);
+        assert_eq!(cleared, want.recompute_target_rotation());
     }
 
     /// `LookAt::Update` (0x006CAD80) passes no offset to `SetEyePlacement` when the offset is kept (+0x16D), so the cleared
