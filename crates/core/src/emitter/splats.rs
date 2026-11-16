@@ -150,16 +150,16 @@ pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
 const NO_INVERSE_LIFE: f32 = -1.0;
 
 /// The share of its life a splat is coloured at (`FillSplats` 0x005401C1-0x00540204): 0 for a record with no life
-/// ([`NO_INVERSE_LIFE`]), 1 for one aged below 0 (0x005401E3), else its age times its inverse life held to 1 at most
-/// (0x005401F4; one that is not a number is kept as it is).
+/// ([`NO_INVERSE_LIFE`]), else its age times its inverse life (0x005401E5).
+///
+/// Left: the exe colours a splat aged below 0 (0x005401E3), or whose share is 1 or more (0x005401F4), at share 1. No
+/// record filled is either: a splat is born at age 0 (`SpawnSplat` 0x00541137) and only [`update_splats`] ages it,
+/// which drops it on the same two tests (0x0054128F, 0x005412A2) before it is filled.
 fn splat_life_share(record: &SplatRecord) -> f32 {
     if record.inv_life == NO_INVERSE_LIFE {
         0.0
-    } else if record.age < 0.0 {
-        1.0
     } else {
-        let t = record.age * record.inv_life;
-        if t >= 1.0 { 1.0 } else { t }
+        record.age * record.inv_life
     }
 }
 
@@ -176,7 +176,11 @@ fn colour_byte(x: f32) -> u8 {
 /// those bytes, its alpha the splat's times the vertex's validity, cut toward 0 (`SetSlotColor` 0x00562C90,
 /// 0x00562D40-0x00562D49).
 ///
-/// An age map with no keys colours none (the test at 0x00540173): `None`.
+/// An age map with no keys colours none (the tests at 0x00540173 and 0x00540181): `None`.
+///
+/// Left: with no keys the exe still draws the slots, as the vertex buffer last held them (the ranges set at
+/// 0x005400C3-0x0054015E, no slot written); the app draws nothing then. The renderable's ranges and the slot's copy of its
+/// template vertices (`SetSlotColor` 0x00562CC8) are the D3D buffer's: the app lays the mesh out from the records.
 pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Colour) -> Option<Vec<[u8; 4]>> {
     if splat.age_map.is_empty() {
         return None;
@@ -195,6 +199,7 @@ pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Co
             .collect(),
     )
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,22 +706,15 @@ mod tests {
         assert_eq!(ramp_bytes(0.0, NO_INVERSE_LIFE), [63; 4]);
     }
 
-    /// FillSplats 0x005401E3: an age below 0 is coloured at share 1, not at its age times its inverse life.
+    /// FillSplats 0x005401E5-0x005401E8: the share is the age times the inverse life, not the age alone.
     #[test]
-    fn a_splat_aged_below_0_is_coloured_at_share_1() {
-        // Share 1: 0.5, byte 127; at -0.5 it would be byte 31.
-        assert_eq!(ramp_bytes(-0.5, 1.0), [127; 4]);
-    }
-
-    /// FillSplats 0x005401E5-0x005401F4: the share is the age times the inverse life, held to 1 at most.
-    #[test]
-    fn a_splats_share_is_its_age_by_its_inverse_life_held_to_1() {
-        // 1 x 0.5 = 0.5: 0.375, byte 95.
+    fn a_splats_share_is_its_age_by_its_inverse_life() {
+        // 1 x 0.5 = 0.5: 0.375, byte 95; the age alone would be 0.5, byte 127.
         assert_eq!(ramp_bytes(1.0, 0.5), [95; 4]);
-        // 1 exactly: 0.5, byte 127.
-        assert_eq!(ramp_bytes(2.0, 0.5), [127; 4]);
-        // 3 is held to 1, not read at 3 (byte 255).
-        assert_eq!(ramp_bytes(6.0, 0.5), [127; 4]);
+        // 3 x 0.25 = 0.75: 0.4375, byte 111.
+        assert_eq!(ramp_bytes(3.0, 0.25), [111; 4]);
+        // Newly laid: share 0, 0.25, byte 63.
+        assert_eq!(ramp_bytes(0.0, 0.5), [63; 4]);
     }
 
     /// FillSplats 0x0054023C: the age map's colour is times the batch's multiplier (EvaluateAgeMap 0x005607C0), channel by

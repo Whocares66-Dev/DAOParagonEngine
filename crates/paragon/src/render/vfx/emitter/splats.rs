@@ -162,6 +162,49 @@ mod tests {
         assert_eq!(frames, [0.25, 0.25, 0.25, 0.25, 0.75, 0.75, 0.75, 0.75]);
     }
 
+    /// Whether the splats' mesh, shown before, is still shown once `records` of `emitter` are drawn.
+    fn shown_after(emitter: &Emitter, records: Vec<SplatRecord>) -> Visibility {
+        use bevy::asset::RenderAssetUsages;
+        use bevy::ecs::system::SystemState;
+        use bevy::mesh::PrimitiveTopology;
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        let handle = world
+            .resource_mut::<Assets<Mesh>>()
+            .add(Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default()));
+        let entity = world.spawn(Visibility::Inherited).id();
+        let mut sim = EmitterSim::bare(emitter);
+        sim.splats = records;
+        sim.splat_mesh = Some((entity, handle));
+        let mut state: SystemState<(ResMut<Assets<Mesh>>, Query<&mut Visibility>)> = SystemState::new(&mut world);
+        let (mut meshes, mut visibility) = state.get_mut(&mut world).unwrap();
+        draw_splats(
+            &sim,
+            emitter,
+            &mut meshes,
+            &mut VertexWrites::default(),
+            &mut visibility,
+        );
+        *world.get::<Visibility>(entity).unwrap()
+    }
+
+    /// FillSplats 0x005400AF, 0x00540173: with no live splat, or an age map with no keys, nothing is filled, and the mesh is
+    /// not drawn; a live splat with keys is.
+    #[test]
+    fn nothing_is_drawn_with_no_splat_or_no_age_keys() {
+        let keyed = splat_emitter(vec![key(0.0, [1.0; 4])]);
+        assert_eq!(shown_after(&keyed, Vec::new()), Visibility::Hidden);
+        let keyless = splat_emitter(Vec::new());
+        assert_eq!(
+            shown_after(&keyless, vec![record(0.0, 0.0, [1.0; 4])]),
+            Visibility::Hidden
+        );
+        assert_eq!(
+            shown_after(&keyed, vec![record(0.0, 0.0, [1.0; 4])]),
+            Visibility::Inherited
+        );
+    }
+
     /// A vertex's D3DCOLOR byte as the shader reads it: out of 255.
     fn byte(n: u8) -> f32 {
         f32::from(n) / 255.0
