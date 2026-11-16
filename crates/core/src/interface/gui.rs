@@ -446,6 +446,16 @@ pub fn gui_external_id(number: f64) -> u32 {
     number.trunc() as i64 as u32
 }
 
+/// `GuiExternal::AbilityExists` 0x0051D130: with any argument (`CMP [ESP+0x38], 0; JBE` at 0x0051D155), the first's number
+/// truncated to its low 32 bits ([`gui_external_id`]: `FISTP` with chop at 0x0051D16C) is the ability `find` is asked of
+/// (`GuiAbilityRecords::Find` 0x0062C730, called at 0x0051D186: a record found or made); with none, no lookup and false. The
+/// answer is the number 1 or 0 (`FILD` of the 0/1 byte at 0x0051D1A3, GFx type 3 at 0x0051D1A7). `first` is the first
+/// argument's number, `None` with no arguments.
+pub fn gui_external_ability_exists(first: Option<f64>, find: impl FnOnce(i32) -> bool) -> f64 {
+    let exists = first.is_some_and(|n| find(gui_external_id(n) as i32));
+    f64::from(u8::from(exists))
+}
+
 /// GUI::GUIItemExamine::GUIItemExamine 0x00720460: an attribute of the scene's `GUIItemExamine` node that the message has
 /// not written yet, as the constructor makes it: `ItemToken` (+0xC0) from the empty string (0x00720515-0x0072052F),
 /// `RightSide` (+0xE8) and `CheckRequirements` (+0xF8) from a zeroed byte (0x0072054D, 0x00720562), filed under those names
@@ -638,6 +648,49 @@ mod tests {
         assert_eq!(gui_external_id(-0.5), 0);
         assert_eq!(gui_external_id(-1.0), u32::MAX);
         assert_eq!(gui_external_id(f64::NAN), 0);
+    }
+
+    /// 0x0051D155: with no arguments the exe does not call `GuiAbilityRecords::Find` and answers 0.
+    #[test]
+    fn ability_exists_without_arguments_answers_zero_unasked() {
+        let mut asked = false;
+        let answer = gui_external_ability_exists(None, |_| {
+            asked = true;
+            true
+        });
+        assert_eq!(answer, 0.0);
+        assert!(!asked);
+    }
+
+    /// 0x0051D16C, 0x0051D17D: Find is asked about the first argument truncated toward zero, its low 32 bits.
+    #[test]
+    fn ability_exists_asks_the_first_argument_truncated() {
+        let mut asked = Vec::new();
+        for n in [410000.9, -1.0, -0.5, 7.0] {
+            gui_external_ability_exists(Some(n), |id| {
+                asked.push(id);
+                false
+            });
+        }
+        assert_eq!(asked, vec![410000, -1, 0, 7]);
+    }
+
+    /// 0x0051D190, 0x0051D1A3: a record found answers 1, none answers 0.
+    #[test]
+    fn ability_exists_answers_whether_find_holds_the_ability() {
+        assert_eq!(gui_external_ability_exists(Some(410000.0), |id| id == 410000), 1.0);
+        assert_eq!(gui_external_ability_exists(Some(410001.0), |id| id == 410000), 0.0);
+    }
+
+    /// 0x0051D1A7: the answer is a number (GFx type 3), exactly 1 or 0 whatever the id.
+    #[test]
+    fn ability_exists_answers_the_number_one_or_zero() {
+        for n in [None, Some(0.0), Some(-3.2), Some(f64::NAN), Some(1e30)] {
+            let yes = gui_external_ability_exists(n, |_| true);
+            let no = gui_external_ability_exists(n, |_| false);
+            assert_eq!(no, 0.0);
+            assert_eq!(yes, if n.is_some() { 1.0 } else { 0.0 });
+        }
     }
 
     /// 0x0051EE10: with a module (0x0051EE46) the answer is its name (`ForScript_GetName` 0x0051B370, module +0x230),

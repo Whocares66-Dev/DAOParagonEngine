@@ -2209,18 +2209,6 @@ impl Host for Hook {
                 let answer = crate::ui::requirements::answer(&tree, &self.install, &self.talks, item, creature);
                 Some(ExternalValue::String(answer).into())
             }
-            // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
-            // RUNECRAFTING, 410000). `GuiExternal::AbilityExists` 0x0051D130 answers the number 1 or 0 by whether
-            // `GuiAbilityRecords::Find` (0x0062C730) holds the ability: its map, else a record made from the row of table 1
-            // (abi_base, `CRules::GetInt(1, id, ...)`) when each of its columns reads and its GUIType's row of table 111
-            // (guitypes) has CombatTraining (0x0062C7C4 to 0x0062C9A7). (A bool here, 0 == false in the movie's comparison.)
-            "AbilityExists" => Some(
-                ExternalValue::Bool(args.trim().parse::<i32>().is_ok_and(|id| {
-                    let data = crate::scripting::install_data::InstallData::new(&self.install, None);
-                    paragon_core::gui_ability_record_exists(&data, id) // 0x0051D186
-                }))
-                .into(),
-            ),
             // `GuiFSCommand::HasAbility` 0x00715CA0, "<creature> <ability>" (core's `gui_fs_command_has_ability`): whether
             // the world's creature of that id has the ability (`CCCreatureStats::HasAbility` 0x0071BEC0, its own list), the
             // number 1 or 0; no such creature, or nothing lent, no answer.
@@ -2544,6 +2532,19 @@ impl Host for Hook {
                     .map_or(ExternalValue::Undefined, |item| {
                         ExternalValue::Bool(paragon_core::ignores_requirements(Some(&data), &item.properties))
                     })
+            }
+            // "<ability>": whether `GuiAbilityRecords::Find` (0x0062C730, core's `gui_ability_record_exists`) holds the
+            // ability, the number 1 or 0 (`GuiExternal::AbilityExists` 0x0051D130, core's `gui_external_ability_exists`; the
+            // crafting screen hides its runes' tab without Awakening's RUNECRAFTING, 410000). No argument, 0.
+            "AbilityExists" => {
+                let first = args.first().map(|a| match a {
+                    ExternalValue::Number(n) => *n,
+                    _ => f64::NAN,
+                });
+                let data = crate::scripting::install_data::InstallData::new(&self.install, None);
+                ExternalValue::Number(paragon_core::gui_external_ability_exists(first, |id| {
+                    paragon_core::gui_ability_record_exists(&data, id) // 0x0051D186
+                }))
             }
             // The module's name (GuiExternal::GetCurrentModuleName 0x0051EE10, core's
             // `gui_external_get_current_module_name`, read into the tree): module +0x230 as a string, null with no module.
