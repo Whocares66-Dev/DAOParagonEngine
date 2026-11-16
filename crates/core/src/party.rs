@@ -5835,6 +5835,7 @@ mod tests {
         cam.snap_to_target(w.get(controlled(&w)).map(|o| o.position));
         assert_eq!(selection(&w), [a]);
         assert_eq!(controlled(&w), a);
+        assert_eq!(cam.focus, w.get(a).map(|o| o.position));
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
@@ -5854,6 +5855,7 @@ mod tests {
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
         assert!(on_selects(&w).is_empty());
+        assert_eq!(cam.focus, w.get(hero).map(|o| o.position));
         assert_eq!(cam.pan, crate::math::Vec2::ZERO);
     }
 
