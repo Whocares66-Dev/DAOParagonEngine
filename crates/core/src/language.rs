@@ -55,15 +55,52 @@ pub fn locale_search_order(code: &str) -> Vec<&'static str> {
 mod tests {
     use super::*;
 
-    /// The nine languages the game shipped in map to their locales, and anything else to none, so the search falls back
-    /// to English (0x00402390, 0x0040F000).
+    /// Language::CodeToLocaleName 0x00402390: each of the nine codes (0x00ADE208 down to 0x00ADE188) names its locale.
     #[test]
-    fn an_installed_code_names_its_locale_and_english_is_the_fallback() {
-        assert_eq!(locale_name("CS"), Some("cs-cz"));
+    fn code_to_locale_name_0x00402390_each_code_names_its_locale() {
+        assert_eq!(locale_name("en"), Some("en-us"));
+        assert_eq!(locale_name("fr"), Some("fr-fr"));
+        assert_eq!(locale_name("de"), Some("de-de"));
+        assert_eq!(locale_name("it"), Some("it-it"));
+        assert_eq!(locale_name("es"), Some("es-es"));
+        assert_eq!(locale_name("cs"), Some("cs-cz"));
+        assert_eq!(locale_name("hu"), Some("hu-hu"));
+        assert_eq!(locale_name("pl"), Some("pl-pl"));
         assert_eq!(locale_name("ru"), Some("ru-ru"));
+    }
+
+    /// EqualsNoCase 0x004C0AA0: the code is compared with ASCII case ignored.
+    #[test]
+    fn code_to_locale_name_0x00402390_ignores_case() {
+        assert_eq!(locale_name("DE"), Some("de-de"));
+        assert_eq!(locale_name("De"), Some("de-de"));
+        assert_eq!(locale_name("CS"), Some("cs-cz"));
+    }
+
+    /// EqualsNoCase compares lengths first (0x004C0AC6): only the whole code matches.
+    #[test]
+    fn code_to_locale_name_0x00402390_matches_only_the_whole_code() {
+        assert_eq!(locale_name("eng"), None);
+        assert_eq!(locale_name("e"), None);
+        assert_eq!(locale_name("en-us"), None);
+        assert_eq!(locale_name(" en"), None);
+    }
+
+    /// 0x0040255D: a code that is none of the nine, the empty one too, leaves the result empty (no locale).
+    #[test]
+    fn code_to_locale_name_0x0040255d_an_unknown_code_gives_no_locale() {
         assert_eq!(locale_name("jp"), None);
-        assert_eq!(locale_search_order("fr"), ["fr-fr", "en-us"]);
+        assert_eq!(locale_name(""), None);
+    }
+
+    /// SetUpFileAliases 0x0040F000: the installed locale first, then "en-us"; an unknown code gives "en-us" alone and an
+    /// English install has it twice.
+    #[test]
+    fn code_to_locale_name_0x00402390_feeds_the_search_with_english_last() {
+        assert_eq!(locale_search_order("FR"), ["fr-fr", "en-us"]);
+        assert_eq!(locale_search_order("jp"), ["en-us"]);
         assert_eq!(locale_search_order(""), ["en-us"]);
+        assert_eq!(locale_search_order("en"), ["en-us", "en-us"]);
     }
 
     /// A value `units` UTF-16 units long: `s`, then NULs.
