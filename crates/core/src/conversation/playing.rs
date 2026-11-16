@@ -1261,6 +1261,66 @@ mod tests {
         assert_eq!(playing.voiced, None, "the continue too");
     }
 
+    /// A conversation with its replies on offer and the lockout run out, so only `QueueReply`'s own bound decides.
+    fn offering(replies: Vec<u32>) -> Playing {
+        let mut playing = playing_of(9, 1);
+        playing.replies = replies;
+        playing.timer.offer();
+        playing
+    }
+
+    /// `QueueReply` 0x0068D020: an index below the count of offered replies is written to the slot the next update takes
+    /// (+0x254, 0x0068D03D), and the call answers true (0x0068D043); the last offered index is in range too.
+    #[test]
+    fn queue_reply_0x0068d020_queues_an_index_below_the_offered_count() {
+        let worded = [Some(true), Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        assert!(playing.select_reply(false, &worded, 0));
+        assert_eq!(playing.queued, Some(0));
+        let mut last = offering(vec![3, 4, 5]);
+        assert!(last.select_reply(false, &worded, 2), "the last offered reply");
+        assert_eq!(last.queued, Some(2));
+    }
+
+    /// `QueueReply` 0x0068D020: an index at or past the count of offered replies is refused (`JBE` at 0x0068D03B): the call
+    /// answers false (0x0068D048) and the slot keeps what it held, a reply already queued or none.
+    #[test]
+    fn queue_reply_0x0068d020_refuses_an_index_at_or_past_the_offered_count() {
+        let mut playing = offering(vec![3, 4]);
+        assert!(!playing.select_reply(true, &[], 2), "at the count");
+        assert_eq!(playing.queued, None);
+        assert!(!playing.select_reply(true, &[], 7), "past the count");
+        assert_eq!(playing.queued, None);
+        playing.queued = Some(1);
+        assert!(!playing.select_reply(true, &[], 2));
+        assert_eq!(playing.queued, Some(1), "the reply queued stays");
+    }
+
+    /// `QueueReply` 0x0068D020: with no replies offered (the vector empty, its begin null at 0x0068D028) every index is
+    /// refused, index 0 too, and the slot is left as it was.
+    #[test]
+    fn queue_reply_0x0068d020_refuses_every_index_with_no_replies() {
+        let mut playing = offering(Vec::new());
+        assert!(!playing.select_reply(true, &[], 0));
+        assert_eq!(playing.queued, None);
+        playing.queued = Some(0);
+        assert!(!playing.select_reply(true, &[], 0));
+        assert_eq!(playing.queued, Some(0));
+    }
+
+    /// `QueueReply` 0x0068D020: the store at 0x0068D03D does not look at the slot, so a valid index replaces a reply already
+    /// queued, a lower one as well as a higher one.
+    #[test]
+    fn queue_reply_0x0068d020_replaces_a_reply_already_queued() {
+        let worded = [Some(true), Some(true), Some(true)];
+        let mut playing = offering(vec![3, 4, 5]);
+        playing.queued = Some(0);
+        assert!(playing.select_reply(false, &worded, 2));
+        assert_eq!(playing.queued, Some(2));
+        assert!(playing.select_reply(false, &worded, 1));
+        assert_eq!(playing.queued, Some(1), "a lower index replaces it too");
+    }
+
     /// `GameModeDialog::Leave` 0x006910D0 drops a queued reply (+0x254 set to -1 at 0x00691142): the slot is the conversation's
     /// own, so the next conversation starts with no reply queued whatever the last one left in it.
     #[test]
