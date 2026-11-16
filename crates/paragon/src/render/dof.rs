@@ -19,56 +19,33 @@
 //! `cache_frame_parameters`), before a camera has given it the float the exe's data holds at 0x00BF2200
 //! (`paragon_core::frame_effects::lists::FOCAL_PLANE_AT_START`).
 
-/// The dialogue's own da_dof, on a conversation's line with no cut: GameModeDialog's constructor (0x0068FA70) copies the
-/// one row of conversation_dof_values.gda (table 203) whose FocusDistance is negative (row 8) into its instance, once; each
-/// frame it sets the speaker's distance under the key "focus", which da_dof.ffx.xml doesn't name, so the FocusDistance
-/// stays the file's 5 (lib-agent-2's reading, 2026-10-20). None where the table has no such row.
-pub fn of_dialogue(install: &daolib_sys::Index) -> Option<Vec<(String, f32)>> {
-    const TABLE: &str = "conversation_dof_values.gda";
-    const COLUMNS: [&str; 7] = [
-        "FocalRadius",
-        "NearFade",
-        "FarFade",
-        "WeightBlur",
-        "ArtifactBlur",
-        "MaxBlur",
-        "RenderBlurRadius",
-    ];
-    let cell = |row: i32, column: &str| {
+/// The dialogue's own da_dof's values, on a conversation's line with no cut: `GameModeDialog::InitDepthOfField`
+/// (0x0068FA70, `paragon_core::frame_effects::lists::init_depth_of_field`) over the install's
+/// conversation_dof_values.gda and conversation_dof_parameters.gda, read once. Each frame the exe sets the speaker's
+/// distance under the key "focus", which da_dof.ffx.xml doesn't name, so the FocusDistance stays the file's 5
+/// (lib-agent-2's reading, 2026-10-20).
+pub fn of_dialogue(install: &daolib_sys::Index) -> Vec<(String, f32)> {
+    use paragon_core::frame_effects::lists::{
+        DOF_PARAMETER, DOF_PARAMETERS_TABLE, DOF_VALUES_TABLE, init_depth_of_field,
+    };
+    let rows = install.table_rows(DOF_VALUES_TABLE).unwrap_or_default();
+    let value = |row: usize, column: &str| {
         install
-            .table_cell(TABLE, row, column)
+            .table_cell(DOF_VALUES_TABLE, rows[row], column)
             .ok()
             .and_then(|c| c.number())
             .map(|v| v as f32)
     };
-    let row = (0..64).find(|&row| cell(row, "FocusDistance").is_some_and(|f| f < 0.0))?;
-    Some(
-        COLUMNS
-            .iter()
-            .filter_map(|&name| Some((name.to_owned(), cell(row, name)?)))
-            .collect(),
-    )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// conversation_dof_values.gda's one row with a negative FocusDistance (row 8), the dialogue's: FocalRadius 8,
-    /// WeightBlur 0.5, ArtifactBlur 1.3, NearFade 1, FarFade 20, MaxBlur 1: the engine's values, not clamped (SetValue
-    /// 0x0045ED90); FocusDistance not among them.
-    #[test]
-    fn the_dialogues_own_depth_of_field() {
-        let Some(install) = crate::test_support::install() else {
-            return;
-        };
-        let values = of_dialogue(&install).expect("a row with a negative FocusDistance");
-        let get = |name: &str| values.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
-        assert_eq!(get("FocusDistance"), None);
-        assert_eq!(get("FocalRadius"), Some(8.0));
-        assert_eq!(get("WeightBlur"), Some(0.5));
-        assert_eq!(get("NearFade"), Some(1.0));
-        assert_eq!(get("FarFade"), Some(20.0));
-        assert_eq!(get("MaxBlur"), Some(1.0));
-    }
+    let parameters = install
+        .table_rows(DOF_PARAMETERS_TABLE)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| {
+            install
+                .table_cell(DOF_PARAMETERS_TABLE, id, DOF_PARAMETER)
+                .ok()?
+                .text()
+                .map(str::to_owned)
+        });
+    init_depth_of_field(rows.len(), value, parameters)
 }

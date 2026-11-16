@@ -265,6 +265,51 @@ impl Instance {
     }
 }
 
+/// The dialogue's depth of field's values, m2da_base 203 (`GdaStore::FindTable`, `PUSH 0xcb` at 0x0068FB40).
+pub const DOF_VALUES_TABLE: &str = "conversation_dof_values.gda";
+
+/// The column of [`DOF_VALUES_TABLE`] whose negative cell marks the dialogue's row (the string at 0x00B0E488).
+pub const DOF_FOCUS_DISTANCE: &str = "FocusDistance";
+
+/// The names of the da_dof floats the dialogue sets, m2da_base 204 (`PUSH 0xcc` at 0x0068FC03).
+pub const DOF_PARAMETERS_TABLE: &str = "conversation_dof_parameters.gda";
+
+/// The column of [`DOF_PARAMETERS_TABLE`] that names a float (the string at 0x00AF4F00).
+pub const DOF_PARAMETER: &str = "Parameter";
+
+/// `GameModeDialog::InitDepthOfField` (0x0068FA70), from GameModeDialog's constructor: the values the dialogue's own
+/// da_dof is given, once, each a float's name and its value, in the parameters' table's order.
+/// - The dialogue's row is the first of [`DOF_VALUES_TABLE`]'s `value_rows` rows, by index, whose [`DOF_FOCUS_DISTANCE`]
+///   reads (the float getter, slot +0x34, at 0x0068FBD2) and is below 0 (`FLDZ; FCOMP; TEST AH,0x41` at 0x0068FBD8:
+///   0 and NaN are not); none where no row is.
+/// - Each of `parameters`, the [`DOF_PARAMETER`] cells of [`DOF_PARAMETERS_TABLE`] in its rows' order (the string getter,
+///   slot +0x30, at 0x0068FCAD; a row with none is passed over), is set to the dialogue's row's cell in the column so
+///   named, in any case (lowered and hashed, 0x0068FCC0 to 0x0068FCE1), where that cell reads (0x0068FCEE). With no
+///   dialogue's row (-1, 0x0068FB45) no cell reads and nothing is set: the effect is still there, enabled, with its
+///   file's values (`SetEnabled(true)` at 0x0068FB32).
+///
+/// The value is put by the name as the parameters' table spells it (`FindResource` 0x004602D0 at 0x0068FD16, an exact
+/// map lookup) and by `SetValue` 0x0045ED90, unclamped: [`FrameEffects::set_dialogue`] through [`Instance::set_value`].
+///
+/// Left: the exe loads da_dof's file here (`LoadFrameBufferEffects` 0x004558F0) and keeps the first instance (+0x2CC);
+/// with no such file it does nothing more (0x0068FB2A), which is `set_dialogue`'s missing program here. The cast to a
+/// float resource (`__RTDynamicCast` at 0x0068FD36) is null for a name of another kind of resource and SetValue would
+/// write through it; the shipped parameters' table names da_dof's floats only.
+pub fn init_depth_of_field(
+    value_rows: usize,
+    value: impl Fn(usize, &str) -> Option<f32>,
+    parameters: impl IntoIterator<Item = String>,
+) -> Vec<(String, f32)> {
+    let row = (0..value_rows).find(|&row| value(row, DOF_FOCUS_DISTANCE).is_some_and(|f| f < 0.0));
+    parameters
+        .into_iter()
+        .filter_map(|name| {
+            let v = value(row?, &name)?;
+            Some((name, v))
+        })
+        .collect()
+}
+
 /// An AFBE action's effect this frame (0x007D4500): its parameters as its file gives them, its curves at this frame's time,
 /// its own time, and whether its actor enables it.
 #[derive(Clone, Debug, Default)]
@@ -2750,6 +2795,140 @@ mod tests {
         effects.set_dialogue(None);
         assert_eq!(effects.last.len(), 1);
         assert!(effects.last.iter().all(|i| i.owner != Owner::Dialogue));
+    }
+
+    /// A values table made by hand: its rows by index, each its cells by column. A column is found in any case, as the
+    /// table's getter finds it by the lowered name's hash (0x0068FCC0 to 0x0068FCE1).
+    fn dof_values(rows: &[&[(&str, f32)]]) -> impl Fn(usize, &str) -> Option<f32> {
+        let rows: Vec<Vec<(String, f32)>> = rows
+            .iter()
+            .map(|r| r.iter().map(|&(c, v)| (c.to_owned(), v)).collect())
+            .collect();
+        move |row, column| {
+            rows.get(row)?
+                .iter()
+                .find(|(c, _)| c.eq_ignore_ascii_case(column))
+                .map(|&(_, v)| v)
+        }
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&n| n.to_owned()).collect()
+    }
+
+    /// A da_dof with two floats, NearFade 1 and FarFade 2, as its file gives them.
+    fn dof_effects() -> Effects {
+        let mut effects = Effects::default();
+        let program = Arc::new(Program {
+            floats: [("NearFade", 1.0), ("FarFade", 2.0)]
+                .map(|(name, value)| FloatResource {
+                    name: name.to_owned(),
+                    value,
+                })
+                .to_vec(),
+            ..Arc::unwrap_or_clone(named("da_dof", 5, 0, true))
+        });
+        effects.library.insert("da_dof".to_owned(), Some(program));
+        effects
+    }
+
+    /// The dialogue's row is the first, by index, whose FocusDistance reads and is below 0 (0x0068FBD8: 0 and NaN are not,
+    /// a row with no cell is passed over), and the search stops there (0x0068FBF7): a later negative row is not taken.
+    #[test]
+    fn init_depth_of_field_0x0068fa70_takes_the_first_row_below_zero() {
+        let values = dof_values(&[
+            &[(DOF_FOCUS_DISTANCE, 0.0), ("X", 1.0)],
+            &[(DOF_FOCUS_DISTANCE, f32::NAN), ("X", 2.0)],
+            &[("X", 3.0)],
+            &[(DOF_FOCUS_DISTANCE, 5.0), ("X", 4.0)],
+            &[(DOF_FOCUS_DISTANCE, -1.0), ("X", 5.0)],
+            &[(DOF_FOCUS_DISTANCE, -2.0), ("X", 6.0)],
+        ]);
+        assert_eq!(init_depth_of_field(6, values, names(&["X"])), [("X".to_owned(), 5.0)]);
+    }
+
+    /// Only the first `value_rows` rows are searched (the row count, slot +0x14, at 0x0068FBEF).
+    #[test]
+    fn init_depth_of_field_0x0068fa70_searches_the_tables_rows_only() {
+        let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, 1.0)], &[(DOF_FOCUS_DISTANCE, -1.0), ("X", 2.0)]]);
+        assert!(init_depth_of_field(1, values, names(&["X"])).is_empty());
+    }
+
+    /// Each parameter, in the parameters' table's order, takes the dialogue's row's cell in the column so named, in any
+    /// case (0x0068FCC0 to 0x0068FCEE), and keeps the table's spelling for the float it sets (0x0068FD11).
+    #[test]
+    fn init_depth_of_field_0x0068fa70_sets_each_named_column_in_the_tables_order() {
+        let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, -1.0), ("NearFade", 7.0), ("FarFade", 9.0)]]);
+        assert_eq!(
+            init_depth_of_field(1, values, names(&["FarFade", "nearfade"])),
+            [("FarFade".to_owned(), 9.0), ("nearfade".to_owned(), 7.0)]
+        );
+    }
+
+    /// FindResource (0x004602D0 at 0x0068FD16) takes the name exactly: a parameter spelt in another case than da_dof's
+    /// float, or naming no resource (JZ at 0x0068FD1D), sets nothing; the float spelt as the file spells it is set, unclamped
+    /// (SetValue 0x0045ED90).
+    #[test]
+    fn init_depth_of_field_0x0068fa70_sets_the_float_spelt_exactly() {
+        let values = dof_values(&[&[
+            (DOF_FOCUS_DISTANCE, -1.0),
+            ("NearFade", 7.0),
+            ("FarFade", -30.0),
+            ("Missing", 4.0),
+        ]]);
+        let parameters = init_depth_of_field(1, values, names(&["nearfade", "FarFade", "Missing"]));
+        let mut effects = dof_effects();
+        effects.set_dialogue(Some(parameters.as_slice()));
+        let dof = effects
+            .last
+            .iter()
+            .find(|i| i.owner == Owner::Dialogue)
+            .expect("the dialogue's da_dof");
+        assert_eq!(dof.get("NearFade"), 1.0, "another case: not set");
+        assert_eq!(dof.get("FarFade"), -30.0);
+        assert_eq!(dof.float_at("Missing"), None);
+    }
+
+    /// A parameter whose column has no cell in the dialogue's row sets nothing (JZ at 0x0068FD05) and the walk goes on.
+    #[test]
+    fn init_depth_of_field_0x0068fa70_passes_over_a_parameter_with_no_cell() {
+        let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, -1.0), ("A", 1.0), ("B", 2.0)]]);
+        assert_eq!(
+            init_depth_of_field(1, values, names(&["A", "Gone", "B"])),
+            [("A".to_owned(), 1.0), ("B".to_owned(), 2.0)]
+        );
+    }
+
+    /// With no row below 0 the row stays -1 (0x0068FB45) and nothing is set, but the dialogue's da_dof is still there and
+    /// enabled (SetEnabled(true) at 0x0068FB32), with its file's values.
+    #[test]
+    fn init_depth_of_field_0x0068fa70_with_no_row_sets_nothing_but_keeps_the_effect() {
+        let values = dof_values(&[&[(DOF_FOCUS_DISTANCE, 1.0), ("NearFade", 7.0)]]);
+        let parameters = init_depth_of_field(1, values, names(&["NearFade"]));
+        assert!(parameters.is_empty());
+        let mut effects = dof_effects();
+        effects.set_dialogue(Some(parameters.as_slice()));
+        let dof = effects
+            .last
+            .iter()
+            .find(|i| i.owner == Owner::Dialogue)
+            .expect("the dialogue's da_dof");
+        assert!(dof.enabled);
+        assert_eq!(dof.get("NearFade"), 1.0);
+        assert_eq!(dof.get("FarFade"), 2.0);
+    }
+
+    /// FocusDistance only marks the row: it is set only where the parameters' table names it.
+    #[test]
+    fn init_depth_of_field_0x0068fa70_sets_focus_distance_only_where_named() {
+        let row: &[(&str, f32)] = &[(DOF_FOCUS_DISTANCE, -1.0), ("A", 1.0)];
+        let values = dof_values(&[row]);
+        assert_eq!(init_depth_of_field(1, values, names(&["A"])), [("A".to_owned(), 1.0)]);
+        let values = dof_values(&[row]);
+        assert_eq!(
+            init_depth_of_field(1, values, names(&[DOF_FOCUS_DISTANCE])),
+            [(DOF_FOCUS_DISTANCE.to_owned(), -1.0)]
+        );
     }
 
     /// The area's list for `FB_SETEFFECTRESOURCE` (0x00651880): two floats and a vector on "da_Tint", and a second effect

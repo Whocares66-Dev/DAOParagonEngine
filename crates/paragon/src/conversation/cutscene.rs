@@ -3423,19 +3423,17 @@ fn drive_frame_effects(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::Dialogue>,
     install: Res<crate::world::level::Install>,
-    mut dialogue_dof: Local<Option<Option<Vec<(String, f32)>>>>,
+    mut dialogue_dof: Local<Option<Vec<(String, f32)>>>,
     effects: Option<ResMut<crate::render::frame::FrameEffects>>,
 ) {
     let Some(mut effects) = effects else { return };
     let playing = cutscenes.playing.as_ref();
     effects.set_cut_effects(playing.map_or(&[], |p| p.frame_effects.as_slice()));
-    let line = (playing.is_none() && dialogue.is_playing())
-        .then(|| {
-            dialogue_dof
-                .get_or_insert_with(|| crate::render::dof::of_dialogue(&install.0))
-                .as_deref()
-        })
-        .flatten();
+    let line = (playing.is_none() && dialogue.is_playing()).then(|| {
+        dialogue_dof
+            .get_or_insert_with(|| crate::render::dof::of_dialogue(&install.0))
+            .as_slice()
+    });
     effects.set_dialogue(line);
 }
 
