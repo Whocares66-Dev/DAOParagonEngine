@@ -9,7 +9,8 @@
 //!   that list. A mesh hidden or out of view keeps its held lights unchanged until it is seen again. It takes the node's bounding sphere
 //!   (0x00462520: the renderable's slot +0x70, the centre at +0x10 and the radius at +0x20) and its room (slot
 //!   +0x6C), and chooses through `LightList::ChooseFor` (0x00463E40, ID 2691): the figures' static lights
-//!   (+0x6C, the rooms' `_lc` lamps of affect domain 1) into group +0x10, three at most; the figures' dynamic
+//!   (+0x6C, the rooms' `_lc` lamps of affect domain 1) into group +0x10, three at most (one at graphics detail 0:
+//!   the list's limit, `ApplyQuality` 0x00462210, core's `light_group::apply_quality`); the figures' dynamic
 //!   lights (+0x84, an effect's: vfx.rs) into group +0; the probes (+0x3C) into group +0x20. The flat ambient is
 //!   not asked for (its one call site, 0x00465587, passes 0), so a figure's ambient is its probe's alone.
 //! - **The score and the room test** in front of it are core's (`paragon_core::light_choice`). INFERRED:
@@ -42,7 +43,7 @@ use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_core::light_choice::{PointLightNode, SHADED_SUN, STATIC_LIGHTS, ease_sun, light_subset_of};
+use paragon_core::light_choice::{PointLightNode, SHADED_SUN, ease_sun, light_subset_of};
 use paragon_core::light_group::{Candidate, LightGroup};
 
 pub struct FigureLightPlugin;
@@ -103,22 +104,22 @@ pub(crate) fn candidates(
     paragon_core::light_choice::candidates(lamps, lists(light_vis), at.core(), size, room)
 }
 
-/// The lamps a fresh group of the static capacity chooses, best first (core's `light_choice::choose`).
+/// The lamps a fresh group of `capacity` chooses, best first (core's `light_choice::choose`).
 pub(crate) fn choose(
     lamps: &[LevelLamp],
     light_vis: &HashMap<i32, Vec<i32>>,
     at: Vec3,
     size: f32,
     room: Option<i32>,
+    capacity: usize,
 ) -> Vec<usize> {
-    paragon_core::light_choice::choose(lamps, lists(light_vis), at.core(), size, room)
+    paragon_core::light_choice::choose(lamps, lists(light_vis), at.core(), size, room, capacity)
 }
 
-/// The fills ChooseForMoving would choose afresh for a body there: the best three.
+/// The fills ChooseForMoving would choose afresh for a body there: the best its static list's limit allows (+0x6C,
+/// `ApplyQuality` 0x00462210).
 pub(crate) fn best_fills(lights: &LevelLights, at: Vec3, size: f32, room: Option<i32>) -> Vec<usize> {
-    let mut best = choose(&lights.fills, &lights.light_vis, at, size, room);
-    best.truncate(STATIC_LIGHTS);
-    best
+    choose(&lights.fills, &lights.light_vis, at, size, room, lights.limits.statics)
 }
 
 /// The probe of the best score for a body there: the nearest that passes the room test.
@@ -192,11 +193,12 @@ pub struct FigureLit {
     seen: paragon_core::light_group::SeenLayout,
 }
 
-impl Default for FigureLit {
-    /// `LightState::Reset` (0x0046A4E0) gives the static group its capacity, three (+0x1F4).
-    fn default() -> Self {
+impl FigureLit {
+    /// A new state, its static group held to the figures' static list's limit (+0x6C's +0x4, which `ChooseFor`
+    /// 0x00463E40 reads; set by `ApplyQuality` 0x00462210).
+    fn new(capacity: usize) -> Self {
         Self {
-            statics: LightGroup::new(STATIC_LIGHTS),
+            statics: LightGroup::new(capacity),
             seen: Default::default(),
         }
     }
@@ -322,7 +324,7 @@ fn light_figures(
         let size = Vec3::from(aabb.half_extents).length();
         let candidates = candidates(&lights.fills, &lights.light_vis, centre, size, place.room);
         let is_new = lit.is_none();
-        let mut fresh = FigureLit::default();
+        let mut fresh = FigureLit::new(lights.limits.statics);
         // `atOnce`: the state's +0x214 against the manager's +0xD4 (0x004645C8), raised by `MarkLayoutChanged` (0x00461F60)
         // from the cutscene player (`drive_render_state`), and true on a new state's first choice.
         let state = match lit {
@@ -431,6 +433,7 @@ fn light_figures(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::light_choice::STATIC_LIGHTS;
     use paragon_core::light_group::FADE_RATE;
 
     fn lamp(version: u8, radius: f32, x: f32) -> LevelLamp {
@@ -450,14 +453,14 @@ mod tests {
     /// `LightState::Reset` (0x0046A4E0): a new figure's state holds no lights (its registers zeroed, 0x0046A50C).
     #[test]
     fn reset_0x0046a4e0_holds_no_lights() {
-        assert!(FigureLit::default().statics.slots().is_empty());
+        assert!(FigureLit::new(STATIC_LIGHTS).statics.slots().is_empty());
     }
 
-    /// `LightState::Reset` (0x0046A4E0) sets the static count to three (+0x1F4, 0x0046A4F9): of five scoring lamps, a new
-    /// state holds the best three.
+    /// `ChooseFor` (0x00463E40) holds the figures' static group to its list's limit (+0x6C's +0x4), which `ApplyQuality`
+    /// (0x00462210) sets to three above graphics detail 0: of five scoring lamps, a new state holds the best three.
     #[test]
-    fn reset_0x0046a4e0_takes_three_static_lights_at_most() {
-        let mut lit = FigureLit::default();
+    fn apply_quality_0x00462210_a_figure_takes_three_static_lights_at_most() {
+        let mut lit = FigureLit::new(paragon_core::light_group::apply_quality(1).statics);
         let candidates: Vec<Candidate> = (0..5)
             .map(|id| Candidate {
                 id,

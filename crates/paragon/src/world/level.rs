@@ -26,6 +26,7 @@ use bevy::prelude::*;
 use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use paragon_core::animation::character::{is_stump, takes_morph_skin, tint_slot};
 use paragon_core::animation::clip_set::Sampling;
+use paragon_core::light_group::{LightLimits, apply_quality};
 use paragon_core::material_instance::StaticVariant;
 use paragon_core::material_instance::{TextureRequest, add_texture_request};
 use std::f32::consts::FRAC_PI_2;
@@ -74,6 +75,8 @@ pub struct LevelLights {
     pub(crate) probe_cubes: Vec<Handle<Image>>,
     /// default_blackcubemap.dds, the cube a light state falls back to with no probe (0x0046B80F-0x0046B8F9).
     pub(crate) black_cube: Handle<Image>,
+    /// Each light list's limit by the graphics detail (`ApplyQuality` 0x00462210, from the manager's constructor 0x00464BE0).
+    pub(crate) limits: LightLimits,
 }
 
 impl LevelLights {
@@ -118,7 +121,7 @@ impl LevelLights {
     fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
         let room = crate::movement::ground::current().and_then(|g| g.room_at(centre.to_array()));
         ObjectLighting {
-            lamps: lamps_for(&self.lamps, &self.light_vis, centre, radius, room),
+            lamps: lamps_for(&self.lamps, &self.light_vis, centre, radius, room, self.limits.statics),
             ambient,
             probe: crate::render::figure_light::nearest_probe(&self.probes, &self.light_vis, centre, room),
             owner_prop: false,
@@ -2886,21 +2889,22 @@ fn bevy_space(p: Vec3) -> Vec3 {
 }
 
 /// The lamps the engine gives an object whose bounds are a sphere: those that reach it, best scored
-/// first, three at most (the captured Static1 draws bind three, b1 to b3; [9] to [12] are the two
-/// dynamic lights, an effect's, switched by b0).
+/// first, `capacity` at most: the level's static list's limit (+0x24, `ApplyQuality` 0x00462210), three above graphics
+/// detail 0 and one at it (the captured Static1 draws bind three, b1 to b3; [9] to [12] are the two dynamic lights, an
+/// effect's, switched by b0).
 fn lamps_for(
     lamps: &[LevelLamp],
     light_vis: &HashMap<i32, Vec<i32>>,
     centre: Vec3,
     radius: f32,
     room: Option<i32>,
+    capacity: usize,
 ) -> Vec<usize> {
     // ChooseForLevel's static lamps (0x00464310), chosen as a figure's are (figure_light.rs `choose`): reach = the lamp's
     // radius + the chunk's MeshBoundsSphere radius (unscaled), the room test of the object's room (its slot +0x6C), the best
-    // three kept, picked once at load. The visible-light table only filters CanBeOccluded lamps, which no vanilla layout
-    // lamp is.
-    let mut chosen = crate::render::figure_light::choose(lamps, light_vis, centre, radius, room);
-    chosen.truncate(3);
+    // the list's limit allows kept, picked once at load. The visible-light table only filters CanBeOccluded lamps, which no
+    // vanilla layout lamp is.
+    let mut chosen = crate::render::figure_light::choose(lamps, light_vis, centre, radius, room, capacity);
     chosen.sort_unstable();
     chosen
 }
@@ -3080,6 +3084,8 @@ pub fn spawn_level(
 ) {
     let started = Instant::now();
     let _phase = daolib_sys::profile::phase("spawn_level (self)");
+    // The light manager's lists' limits, set by its constructor (0x00464BE0) through `ApplyQuality` (0x00462210).
+    let limits = apply_quality(crate::render::shadow::graphics_detail());
     let mut loader = Loader {
         install: &install.0,
         shared: install.0.clone(),
@@ -3470,7 +3476,7 @@ pub fn spawn_level(
                     // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room, 0x005D2A24:
                     // `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
+                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id, limits.statics),
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
                         // takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node of the prop
                         // class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4] is 0 for a model
@@ -3558,7 +3564,14 @@ pub fn spawn_level(
                     });
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, &light_vis, centre, (high - low).length() * 0.5, room_id),
+                        lamps: lamps_for(
+                            &loader.lamps,
+                            &light_vis,
+                            centre,
+                            (high - low).length() * 0.5,
+                            room_id,
+                            limits.statics,
+                        ),
                         ambient: if owner_prop { prop_ambient } else { Vec3::ZERO },
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                         owner_prop,
@@ -3648,6 +3661,7 @@ pub fn spawn_level(
         sun_char: loader.look.sun_char,
         probe_cubes,
         black_cube: loader.defaults.black_cube.clone(),
+        limits,
     });
     let cache = &loader.cache;
     info!(
@@ -3828,6 +3842,8 @@ pub(crate) fn spawn_stage_set(
         ))
         .id();
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    // The stage's light manager's lists' limits (its constructor 0x00464BE0, `ApplyQuality` 0x00462210).
+    let limits = apply_quality(crate::render::shadow::graphics_detail());
     for (room_name, room) in rooms.iter() {
         let room_id = id_of(room_name);
         let (at, turn) = room.transform();
@@ -3913,7 +3929,7 @@ pub(crate) fn spawn_stage_set(
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
+                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id, limits.statics),
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
                         probe: crate::render::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),

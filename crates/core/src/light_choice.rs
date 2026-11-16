@@ -109,8 +109,8 @@ pub fn candidates<'a, L: PointLightNode>(
         .collect()
 }
 
-/// The lights a fresh group of the static capacity chooses (`LightList::ChooseFor`, [`LightGroup::choose_for`]), best
-/// first: sorted by `LightBefore` (0x00461EB0, std::sort 0x00463B40), marked first (a cutscene model's lamps; none here),
+/// The lights a fresh group of `capacity` (the static list's limit, [`crate::light_group::apply_quality`]) chooses
+/// (`LightList::ChooseFor`, [`LightGroup::choose_for`]), best first: sorted by `LightBefore` (0x00461EB0, std::sort 0x00463B40), marked first (a cutscene model's lamps; none here),
 /// then the lower Version, then the higher score. Exact ties keep the list's order here; the engine's std::sort leaves
 /// them in an order of its own. The level's props (`ChooseForLevel`) and a figure's mesh (`ChooseForMoving`) choose
 /// through it alike.
@@ -120,8 +120,9 @@ pub fn choose<'a, L: PointLightNode>(
     at: Vec3,
     size: f32,
     room: Option<i32>,
+    capacity: usize,
 ) -> Vec<usize> {
-    let mut group = LightGroup::new(STATIC_LIGHTS);
+    let mut group = LightGroup::new(capacity);
     group.choose_for(&candidates(lights, list_of, at, size, room), false, 0.0);
     group.slots().iter().map(|slot| slot.id).collect()
 }
@@ -221,7 +222,10 @@ mod tests {
     fn a_lower_version_sorts_before_a_higher_score() {
         // 0: Version 1 and very near, 1: Version 0 farther, 2: Version 0 nearer than 1.
         let lamps = [lamp(1, 10.0, 0.0), lamp(0, 10.0, 5.0), lamp(0, 10.0, 2.0)];
-        assert_eq!(choose(&lamps, no_lists, Vec3::ZERO, 0.0, None), [2, 1, 0]);
+        assert_eq!(
+            choose(&lamps, no_lists, Vec3::ZERO, 0.0, None, STATIC_LIGHTS),
+            [2, 1, 0]
+        );
     }
 
     #[test]

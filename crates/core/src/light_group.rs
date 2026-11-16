@@ -10,7 +10,8 @@
 //!   changed) or the first sorted candidate is marked, when the group is cleared instead; a fade that ends there frees
 //!   its slot, and the number freed is what lets newcomers fade in (0x0046411A): a newcomer fades in only for each slot
 //!   freed this call, any other appears at full strength;
-//! - the places taken are at most the capacity (`LightList` +0x4: three static lamps, two dynamic lights, one probe);
+//! - the places taken are at most the capacity (`LightList` +0x4, set by [`apply_quality`]: three static lamps, two dynamic
+//!   lights, one probe; at graphics detail 0 one static lamp and no dynamic light);
 //!   a slot still chosen stays, one fading out turns to fade in (`SetFadeState` 0x0046A430); a slot not chosen turns to
 //!   fade out (0x00464106);
 //! - only a forced or marked choice advances the fades at its end (0x00464135).
@@ -57,6 +58,49 @@ impl LayoutStamp {
         if self.0 == LAYOUT_STAMP_SKIPPED {
             self.0 = LAYOUT_STAMP_START;
         }
+    }
+}
+
+/// The lights a static list holds at most above graphics detail 0: `LEA EBX, [EDI + 0x1]` at 0x00462221, EDI being 2.
+pub const STATIC_LIMIT: usize = 3;
+/// The lights a dynamic list holds at most above graphics detail 0 (`MOV EDI, 0x2` at 0x0046221A).
+pub const DYNAMIC_LIMIT: usize = 2;
+/// A static list's limit at graphics detail 0 (`XOR EDI, EDI` then `LEA EBX, [EDI + 0x1]` at 0x00462226..0x00462228).
+pub const LOW_DETAIL_STATIC_LIMIT: usize = 1;
+/// A dynamic list's limit at graphics detail 0 (`XOR EDI, EDI` at 0x00462226): no dynamic light is held.
+pub const LOW_DETAIL_DYNAMIC_LIMIT: usize = 0;
+/// The probes and the ambient lights a list holds at most, whatever the detail (`PUSH 0x1` at 0x0046226B and 0x0046227A).
+pub const ONE_LIMIT: usize = 1;
+
+/// The capacity of each of the light manager's lists (`LightList` +0x4), the level's (`ChooseForLevel` 0x00464310) and the
+/// moving objects' (`ChooseForMoving` 0x00464560) alike: what `LightManagerDefault::ApplyQuality` sets. `ChooseFor`
+/// (0x00463E40) holds a group to its list's limit ([`LightGroup::new`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LightLimits {
+    /// The static lamps' lists: the level's +0x24 and the figures' +0x6C.
+    pub statics: usize,
+    /// The dynamic (effect) lights' lists: the level's +0xC and the figures' +0x84.
+    pub dynamic: usize,
+    /// The probes' list (+0x3C).
+    pub probes: usize,
+    /// The ambient lights' list (+0x54).
+    pub ambient: usize,
+}
+
+/// `LightManagerDefault::ApplyQuality` (0x00462210): each list's limit by the graphics detail (`g_graphicsDetailLevel`
+/// 0x00BF22C8, `CMP ..., 0x0` at 0x00462210): at 0 one static lamp and no dynamic light, else three and two; one probe and
+/// one ambient light at any detail. The comparator it hands each list with the limit is `ScoreGreater` (0x004621D0) for all.
+pub fn apply_quality(detail: i32) -> LightLimits {
+    let (statics, dynamic) = if detail == 0 {
+        (LOW_DETAIL_STATIC_LIMIT, LOW_DETAIL_DYNAMIC_LIMIT)
+    } else {
+        (STATIC_LIMIT, DYNAMIC_LIMIT)
+    };
+    LightLimits {
+        statics,
+        dynamic,
+        probes: ONE_LIMIT,
+        ambient: ONE_LIMIT,
     }
 }
 
@@ -291,6 +335,105 @@ pub fn best_ambient(lights: impl IntoIterator<Item = [f32; 3]>) -> Option<[f32; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `ApplyQuality` (0x00462210): at graphics detail 0 (0x00462224 falls through to `XOR EDI, EDI` at 0x00462226) a static
+    /// list holds one lamp and a dynamic list none.
+    #[test]
+    fn apply_quality_0x00462210_detail_zero_holds_one_static_lamp_and_no_dynamic_light() {
+        let limits = apply_quality(0);
+        assert_eq!(limits.statics, LOW_DETAIL_STATIC_LIMIT);
+        assert_eq!(limits.dynamic, LOW_DETAIL_DYNAMIC_LIMIT);
+        assert_eq!((limits.statics, limits.dynamic), (1, 0));
+    }
+
+    /// 0x00462210: any detail but 0 (the only test is `CMP ..., 0x0`, `JNZ` at 0x00462224) keeps EDI 2 and EBX 3: three
+    /// static lamps, two dynamic lights, a value past 3 or below 0 too.
+    #[test]
+    fn apply_quality_0x00462210_any_other_detail_holds_three_static_and_two_dynamic() {
+        for detail in [1, 2, 3, 4, -1] {
+            let limits = apply_quality(detail);
+            assert_eq!(limits.statics, STATIC_LIMIT, "detail {detail}");
+            assert_eq!(limits.dynamic, DYNAMIC_LIMIT, "detail {detail}");
+            assert_eq!((limits.statics, limits.dynamic), (3, 2), "detail {detail}");
+        }
+    }
+
+    /// 0x00462210: the probes' (+0x3C) and the ambient (+0x54) lists take 1 whatever the detail (`PUSH 0x1` at 0x0046226B and
+    /// 0x0046227A).
+    #[test]
+    fn apply_quality_0x00462210_one_probe_and_one_ambient_at_every_detail() {
+        for detail in [0, 1, 2, 3] {
+            let limits = apply_quality(detail);
+            assert_eq!(
+                (limits.probes, limits.ambient),
+                (ONE_LIMIT, ONE_LIMIT),
+                "detail {detail}"
+            );
+            assert_eq!((limits.probes, limits.ambient), (1, 1), "detail {detail}");
+        }
+    }
+
+    /// 0x0046222B..0x00462261: the level's static list (+0x24) and the figures' (+0x6C) both take EBX, so a level prop's choice
+    /// (`light_choice::choose`, ChooseForLevel) and a figure's group (ChooseForMoving) hold as many lamps at a detail.
+    #[test]
+    fn apply_quality_0x00462210_the_levels_and_the_figures_lists_share_a_limit() {
+        use crate::light_choice::{PointLightNode, choose};
+        use crate::math::Vec3;
+        struct Lamp(f32);
+        impl PointLightNode for Lamp {
+            fn position(&self) -> Vec3 {
+                Vec3::new(self.0, 0.0, 0.0)
+            }
+            fn reach(&self) -> f32 {
+                10.0
+            }
+            fn version(&self) -> u8 {
+                0
+            }
+            fn color(&self) -> Vec3 {
+                Vec3::new(1.0, 1.0, 1.0)
+            }
+            fn room(&self) -> Option<i32> {
+                None
+            }
+        }
+        let lamps: Vec<Lamp> = (0..5).map(|i| Lamp(i as f32)).collect();
+        let no_lists = |_: i32| -> Option<&'static [i32]> { None };
+        for detail in [0, 1, 3] {
+            let limits = apply_quality(detail);
+            let level = choose(&lamps, no_lists, Vec3::ZERO, 0.0, None, limits.statics);
+            let mut figure = LightGroup::new(limits.statics);
+            figure.choose_for(
+                &crate::light_choice::candidates(&lamps, no_lists, Vec3::ZERO, 0.0, None),
+                true,
+                0.0,
+            );
+            assert_eq!(level.len(), limits.statics, "detail {detail}");
+            assert_eq!(figure.slots().len(), level.len(), "detail {detail}");
+        }
+    }
+
+    /// `ChooseFor` (0x00463E40) holds a group to its list's limit (+0x4, read at 0x00464035 and 0x00464110), which ApplyQuality
+    /// sets: at detail 0 a static group takes only the best of three scoring lamps and a dynamic group none; above it three
+    /// and two.
+    #[test]
+    fn apply_quality_0x00462210_choose_for_holds_a_group_to_the_limit() {
+        let three = [lamp(0, 0, 3.0), lamp(1, 0, 2.0), lamp(2, 0, 1.0)];
+        let low = apply_quality(0);
+        let mut statics = LightGroup::new(low.statics);
+        statics.choose_for(&three, true, 0.0);
+        assert_eq!(ids(&statics), [0]);
+        let mut dynamic = LightGroup::new(low.dynamic);
+        dynamic.choose_for(&three, true, 0.0);
+        assert!(dynamic.slots().is_empty());
+        let full = apply_quality(1);
+        let mut statics = LightGroup::new(full.statics);
+        statics.choose_for(&three, true, 0.0);
+        assert_eq!(ids(&statics), [0, 1, 2]);
+        let mut dynamic = LightGroup::new(full.dynamic);
+        dynamic.choose_for(&three, true, 0.0);
+        assert_eq!(ids(&dynamic), [0, 1]);
+    }
 
     #[test]
     fn the_brightest_ambient_light_is_the_levels_whatever_its_room() {

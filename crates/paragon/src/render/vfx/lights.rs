@@ -87,6 +87,7 @@ pub(crate) fn light_meshes(
     )>,
     mut static_materials: ResMut<Assets<crate::render::material::DaoStatic>>,
     mut character_materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    lights: Option<Res<crate::world::level::LevelLights>>,
 ) {
     let (mut level, mut figures) = (Vec::new(), Vec::new());
     let dt = time.delta_secs_f64();
@@ -110,6 +111,12 @@ pub(crate) fn light_meshes(
                 level.push(lamp);
             }
         }
+    }
+    // The dynamic lists' limit (the level's +0xC and the figures' +0x84, `ApplyQuality` 0x00462210): at graphics detail 0
+    // they hold none, so no mesh takes an effect's light (and one that had it lets it go).
+    if lights.is_some_and(|l| l.limits.dynamic == 0) {
+        level.clear();
+        figures.clear();
     }
     light_kind(&mut commands, &statics, &mut static_materials, &level);
     light_kind(&mut commands, &characters, &mut character_materials, &figures);
