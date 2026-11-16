@@ -15,6 +15,8 @@
 //! of view from 60 to 42.5 degrees.
 
 pub mod camera_rig;
+#[cfg(test)]
+mod contract;
 pub mod look_latch;
 pub mod near_fade;
 

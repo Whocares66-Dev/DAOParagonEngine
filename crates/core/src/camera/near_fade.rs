@@ -497,4 +497,34 @@ mod tests {
         assert_eq!(written, [(7, NEAR_FADE_ALPHA, 1.0)]);
         assert!(!near.list.is_faded_object(7));
     }
+
+    /// The contract's property 8, the near fade (`FadeNearbyObjects` 0x006C4130, `IsFadedObject` 0x006C37A0). Exact:
+    /// which objects the rig holds, and the modes it asks the scene in. To a tolerance: the alpha's rate.
+    #[test]
+    fn a_body_at_the_lens_fades_to_a_twentieth_at_five_a_second_and_back_0x006c4130() {
+        const BODY: u32 = 7;
+        let near = |hits: &mut Vec<u32>, radius: f32, mask: u32| {
+            assert_eq!((radius, mask), (0.25, 2));
+            hits.push(BODY);
+        };
+        let mut bench = Bench::default();
+        // Within 0.25 m of the camera: toward 0.05 at 5 a second, and held, so the cursor does not pick it.
+        bench.pass_asking(0.1, GameMode::Explore, near);
+        assert!((bench.fades[&BODY] - 0.5).abs() < 1e-6);
+        assert!(bench.list.is_faded_object(BODY));
+        bench.pass_asking(0.1, GameMode::Explore, near);
+        assert_eq!(bench.fades[&BODY], 0.05);
+        // Gone from the lens: back toward 1 at the same rate, and let go on arriving.
+        bench.pass_asking(0.1, GameMode::Explore, |_, _, _| ());
+        assert!((bench.fades[&BODY] - 0.55).abs() < 1e-6);
+        assert!(bench.list.is_faded_object(BODY));
+        bench.pass_asking(0.1, GameMode::Explore, |_, _, _| ());
+        assert_eq!(bench.fades[&BODY], 1.0);
+        assert!(!bench.list.is_faded_object(BODY));
+        // A conversation, a cutscene and the fly camera ask the scene nothing.
+        for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::FlyCam] {
+            bench.pass_asking(0.1, mode, |_, _, _| panic!("the scene was asked in {mode:?}"));
+            assert!(!bench.list.is_faded_object(BODY));
+        }
+    }
 }
