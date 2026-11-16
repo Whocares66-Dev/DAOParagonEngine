@@ -370,21 +370,162 @@ mod tests {
         assert!(edges.contains(&(made.layers.base, made.pause)));
     }
 
-    /// The mabari's hit (anim_base 103, `c_dog.dmg_v1`) is flagged additive and its keys are deltas: a spine bone of it is
-    /// within a few degrees of the identity, which a base clip would read as the bone's pose (the dog turned over). (sampler 0x00544620).
-    #[test]
-    fn the_dogs_hit_clip_is_additive_deltas() {
-        let Some(install) = crate::test_support::install() else {
-            return;
+    /// The additive layer on plain values, as Bevy's additive blend node combines its children (the `add` of [`Layers`]):
+    /// the pose (`over`, at its node's weight of 1) first, then each entry's key at its weight, one after another.
+    fn add_layer(pose: Quat, entries: &[(Quat, f32)]) -> Quat {
+        use bevy::animation::prelude::{Animatable, BlendInput};
+        let start = BlendInput {
+            weight: 1.0,
+            value: pose,
+            additive: true,
         };
-        let clip = read_clip(&install, "c_dog.dmg_v1.ani").expect("clip");
-        assert!(clip.additive, "c_dog.dmg_v1 is flagged additive");
-        for c in clip.channels.iter().filter(|c| c.is_rotation) {
-            for (_, k) in &c.keys {
-                let angle = 2.0 * k[3].abs().clamp(0.0, 1.0).acos().to_degrees();
-                assert!(angle < 60.0, "{} turns {angle} degrees: a delta, not a pose", c.node);
-            }
+        let mut value = <Quat as Animatable>::blend(std::iter::once(start));
+        for &(key, weight) in entries {
+            let inputs = [
+                BlendInput {
+                    weight: 1.0,
+                    value,
+                    additive: true,
+                },
+                BlendInput {
+                    weight,
+                    value: key,
+                    additive: true,
+                },
+            ];
+            value = <Quat as Animatable>::blend(inputs.into_iter());
         }
+        value
+    }
+
+    fn near(a: Quat, b: Quat) -> bool {
+        a.angle_between(b) < 1e-4
+    }
+
+    /// `Animation::ApplyAdditiveRotation` (0x00544620) puts an entry's key on the left of the pose
+    /// (0x008111E0: `slerp(identity, key, weight) * pose`), not on its right.
+    #[test]
+    fn an_additive_key_turns_the_pose_on_its_left() {
+        let pose = Quat::from_rotation_y(0.6);
+        let key = Quat::from_rotation_x(0.8);
+        let out = add_layer(pose, &[(key, 1.0)]);
+        assert!(near(out, key * pose), "{out:?}");
+        assert!(!near(out, pose * key), "the order matters for these two");
+    }
+
+    /// An entry's weight is how much of its key's turn it adds (0x008111E0's slerp from the identity): half at 0.5.
+    #[test]
+    fn an_additive_keys_weight_scales_its_turn() {
+        let pose = Quat::from_rotation_y(0.6);
+        let out = add_layer(pose, &[(Quat::from_rotation_x(0.8), 0.5)]);
+        assert!(near(out, Quat::from_rotation_x(0.4) * pose), "{out:?}");
+    }
+
+    /// An entry of no weight adds nothing (0x00544677-0x00544682 apply only a weight above 0); the clip set's floor for an
+    /// additive clip (`MIN_WEIGHT`) adds no turn to be seen either.
+    #[test]
+    fn an_additive_entry_at_no_weight_leaves_the_pose() {
+        let pose = Quat::from_rotation_y(0.6);
+        let key = Quat::from_rotation_x(0.8);
+        assert!(near(add_layer(pose, &[(key, 0.0)]), pose));
+        let floor = paragon_core::animation::clip_set::MIN_WEIGHT;
+        assert!(near(add_layer(pose, &[(key, floor)]), pose));
+    }
+
+    /// The entries go on in list order, each on the left of what came before (0x005446e0-0x005446e8).
+    #[test]
+    fn additive_entries_go_on_in_list_order() {
+        let pose = Quat::from_rotation_y(0.6);
+        let first = Quat::from_rotation_x(0.8);
+        let second = Quat::from_rotation_z(0.5);
+        let out = add_layer(pose, &[(first, 1.0), (second, 0.5)]);
+        let expected = Quat::from_rotation_z(0.25) * first * pose;
+        assert!(near(out, expected), "{out:?} {expected:?}");
+        assert!(!near(out, first * Quat::from_rotation_z(0.25) * pose));
+    }
+
+    /// With no entry the pose comes back as it was handed in (0x0054464c).
+    #[test]
+    fn no_additive_entries_leave_the_pose() {
+        let pose = Quat::from_rotation_y(0.6);
+        assert!(near(add_layer(pose, &[]), pose));
+    }
+
+    /// A clip whose track for a bone has no keys adds nothing to it (0x00544689-0x00544693): its Bevy form has no curve
+    /// for the bone, so the bone is not among the clip's inputs.
+    #[test]
+    fn a_track_without_keys_adds_nothing_to_its_bone() {
+        let mut empty = channel("bone_a", "rotation", true);
+        empty.keys.clear();
+        let clip = Clip {
+            length: 1.0,
+            additive: true,
+            is_override: false,
+            channels: vec![empty, channel("bone_b", "rotation", true)],
+        };
+        let made = bevy_clip(&clip, &HashMap::default());
+        assert!(made.curves_for_target(target_of("bone_a")).is_none());
+        assert!(made.curves_for_target(target_of("bone_b")).is_some());
+    }
+
+    /// A clip of rotation tracks holding `turns` (by bone) the whole of a second.
+    fn held_clip(turns: &[(&str, Quat)]) -> AnimationClip {
+        let channels = turns
+            .iter()
+            .map(|(node, q)| ClipChannel {
+                node: (*node).into(),
+                what: "rotation".into(),
+                is_rotation: true,
+                keys: vec![(0.0, q.to_array()), (1.0, q.to_array())],
+            })
+            .collect();
+        let clip = Clip {
+            length: 1.0,
+            additive: false,
+            is_override: false,
+            channels,
+        };
+        bevy_clip(&clip, &HashMap::default())
+    }
+
+    /// A creature's graph played through Bevy's player: a normal clip poses two bones, and two additive clips that key only
+    /// the first go on its pose in their order, each at its weight on the left (0x00544620 called by 0x00545020 on the
+    /// normal layer's result); the bone they do not key keeps the normal pose.
+    #[test]
+    fn the_additive_layer_puts_its_clips_on_the_pose_in_order() {
+        use bevy::animation::{AnimatedBy, AnimationPlugin};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
+        let pose = Quat::from_rotation_y(0.6);
+        let first = Quat::from_rotation_x(0.8);
+        let second = Quat::from_rotation_z(0.5);
+        let mut clips = app.world_mut().resource_mut::<Assets<AnimationClip>>();
+        let base = clips.add(held_clip(&[("bone", pose), ("other", pose)]));
+        let a = clips.add(held_clip(&[("bone", first)]));
+        let b = clips.add(held_clip(&[("bone", second)]));
+        let made = creature_graph(
+            Some((base, Sampling::Normal)),
+            [(a, Sampling::Additive), (b, Sampling::Additive)],
+        );
+        let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(made.graph);
+        let mut player = AnimationPlayer::default();
+        player.play(made.pause).repeat();
+        player.play(made.nodes[0]).repeat().set_weight(1.0);
+        player.play(made.nodes[1]).repeat().set_weight(0.5);
+        let creature = app.world_mut().spawn((player, AnimationGraphHandle(graph))).id();
+        let mut bone = |name: &str| {
+            app.world_mut()
+                .spawn((target_of(name), AnimatedBy(creature), Transform::default()))
+                .id()
+        };
+        let (keyed, other) = (bone("bone"), bone("other"));
+        for _ in 0..3 {
+            app.update();
+        }
+        let rotation = |e: Entity| app.world().get::<Transform>(e).unwrap().rotation;
+        let expected = Quat::from_rotation_z(0.25) * first * pose;
+        assert!(near(rotation(keyed), expected), "{:?} {expected:?}", rotation(keyed));
+        assert!(near(rotation(other), pose), "{:?}", rotation(other));
     }
 
     fn channel(node: &str, what: &str, rotation: bool) -> ClipChannel {
