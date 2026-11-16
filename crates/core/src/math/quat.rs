@@ -381,6 +381,7 @@ impl Mul for Quat {
 
 #[cfg(test)]
 mod tests {
+    use super::super::angle::RADIANS_PER_DEGREE;
     use super::*;
 
     /// `Quaternion::Normalize` 0x0068CB00: a squared length under 1e-6 is the identity (0x0068CB63), a zero one included; a longer one
@@ -396,32 +397,105 @@ mod tests {
         assert!(nan.x.is_nan(), "a NaN is scaled, not replaced (0x0068CB5F)");
     }
 
-    /// `Quaternion::FromYawPitchRoll` 0x004EE200: yaw about z, pitch about x, roll about y, each in degrees turned by the exe's
-    /// factor, multiplied (yaw * pitch) * roll.
+    /// `Quaternion::FromYawPitchRoll` 0x004EE200: each angle in degrees times the double at 0x00AF14C0, rounded to a float
+    /// (0x004EE21C, 0x004EE226, 0x004EE22E), then halved for its axis-angle turn.
     #[test]
-    fn yaw_pitch_roll_turns_about_z_then_x_then_y_by_the_exes_factor() {
-        let q = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0);
-        let half = degrees_to_radians(90.0) * 0.5;
-        assert_eq!(q, Quat::from_xyzw(0.0, 0.0, half.sin(), half.cos()));
-        let all = Quat::from_yaw_pitch_roll(30.0, 20.0, 10.0);
-        let expected = Quat::from_rotation_z(degrees_to_radians(30.0))
-            * Quat::from_rotation_x(degrees_to_radians(20.0))
-            * Quat::from_rotation_y(degrees_to_radians(10.0));
-        assert_eq!(all, expected);
-        let forward = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0).rotate(Vec3::new(0.0, 1.0, 0.0));
-        assert!(
-            (forward.x + 1.0).abs() < 1e-5,
-            "+y turned 90 degrees about z points along -x"
+    fn yaw_pitch_roll_turns_degrees_by_the_exes_factor_rounded_to_a_float() {
+        let radians = (f64::from(90.0f32) * RADIANS_PER_DEGREE) as f32;
+        let (s, c) = (f64::from(radians) * 0.5).sin_cos();
+        assert_eq!(
+            Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0),
+            Quat::from_xyzw(0.0, 0.0, s as f32, c as f32)
+        );
+        assert_eq!(
+            Quat::from_yaw_pitch_roll(0.0, 37.0, 0.0),
+            Quat::from_axis_angle(Vec3::X, (f64::from(37.0f32) * RADIANS_PER_DEGREE) as f32)
         );
     }
 
-    /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b.
+    /// 0x004EE200: (Z(yaw) * X(pitch)) * Y(roll), the Multiplys at 0x004EE2EB then 0x004EE2F9, to the bit.
+    #[test]
+    fn yaw_pitch_roll_multiplies_yaw_by_pitch_then_by_roll() {
+        let (yaw, pitch, roll) = (30.0f32, 20.0f32, 10.0f32);
+        let r = |d: f32| (f64::from(d) * RADIANS_PER_DEGREE) as f32;
+        let expected = exe_multiply(
+            exe_multiply(
+                Quat::from_axis_angle(Vec3::Z, r(yaw)),
+                Quat::from_axis_angle(Vec3::X, r(pitch)),
+            ),
+            Quat::from_axis_angle(Vec3::Y, r(roll)),
+        );
+        assert_eq!(
+            Quat::from_yaw_pitch_roll(yaw, pitch, roll).to_array().map(f32::to_bits),
+            expected.to_array().map(f32::to_bits)
+        );
+    }
+
+    /// 0x004EE200: a positive yaw turns counter-clockwise about +Z, +Y to (-sin, cos, 0).
+    #[test]
+    fn yaw_pitch_roll_yaw_turns_counter_clockwise_about_z() {
+        let turned = Quat::from_yaw_pitch_roll(30.0, 0.0, 0.0).rotate(Vec3::Y);
+        let a = 30.0f32.to_radians();
+        assert!(
+            (turned - Vec3::new(-a.sin(), a.cos(), 0.0)).length() < 1e-5,
+            "{turned:?}"
+        );
+        let turned = Quat::from_yaw_pitch_roll(90.0, 0.0, 0.0).rotate(Vec3::Y);
+        assert!((turned + Vec3::X).length() < 1e-5, "{turned:?}");
+    }
+
+    /// 0x004EE200: a positive pitch turns about +X, raising +Y towards +Z.
+    #[test]
+    fn yaw_pitch_roll_pitch_raises_y_towards_z() {
+        let turned = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0).rotate(Vec3::Y);
+        let a = 30.0f32.to_radians();
+        assert!(
+            (turned - Vec3::new(0.0, a.cos(), a.sin())).length() < 1e-5,
+            "{turned:?}"
+        );
+    }
+
+    /// 0x004EE200: a positive roll turns about +Y, +Z towards +X.
+    #[test]
+    fn yaw_pitch_roll_roll_turns_z_towards_x() {
+        let turned = Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0).rotate(Vec3::Z);
+        let a = 30.0f32.to_radians();
+        assert!(
+            (turned - Vec3::new(a.sin(), 0.0, a.cos())).length() < 1e-5,
+            "{turned:?}"
+        );
+        assert!((Quat::from_yaw_pitch_roll(0.0, 0.0, 30.0).rotate(Vec3::Y) - Vec3::Y).length() < 1e-6);
+    }
+
+    /// 0x004EE200: the roll acts first, then the pitch, then the yaw: yaw 90 and pitch 90 take +Y up to +Z, which the yaw
+    /// leaves; yaw first would give -X.
+    #[test]
+    fn yaw_pitch_roll_applies_roll_then_pitch_then_yaw() {
+        let turned = Quat::from_yaw_pitch_roll(90.0, 90.0, 0.0).rotate(Vec3::Y);
+        assert!((turned - Vec3::Z).length() < 1e-5, "{turned:?}");
+        let turned = Quat::from_yaw_pitch_roll(90.0, 0.0, 90.0).rotate(Vec3::Z);
+        assert!(
+            (turned - Vec3::Y).length() < 1e-5,
+            "roll takes +Z to +X, the yaw then to +Y: {turned:?}"
+        );
+    }
+
+    /// 0x004EE200 of three zeroes is the identity, to the bit.
+    #[test]
+    fn yaw_pitch_roll_of_zeroes_is_the_identity() {
+        assert_eq!(Quat::from_yaw_pitch_roll(0.0, 0.0, 0.0), Quat::IDENTITY);
+    }
+
+    /// `Quaternion::Multiply` 0x004CB640 as the exe writes it: (out, a, b) with out = a * b, each component's four products
+    /// summed on the x87 stack in the disassembly's order and stored as a float once.
     fn exe_multiply(a: Quat, b: Quat) -> Quat {
+        let [x, y, z, w] = a.to_array().map(f64::from);
+        let [rx, ry, rz, rw] = b.to_array().map(f64::from);
         Quat::from_xyzw(
-            (a.y * b.z + b.x * a.w + a.x * b.w) - a.z * b.y,
-            a.z * b.x + a.y * b.w + (b.y * a.w - b.z * a.x),
-            a.z * b.w + ((b.y * a.x + b.z * a.w) - a.y * b.x),
-            ((a.w * b.w - a.x * b.x) - b.y * a.y) - a.z * b.z,
+            (((x * rw + rx * w) + y * rz) - z * ry) as f32,
+            (((ry * w - rz * x) + y * rw) + z * rx) as f32,
+            (((rz * w + ry * x) - y * rx) + z * rw) as f32,
+            (((w * rw - x * rx) - ry * y) - z * rz) as f32,
         )
     }
 
