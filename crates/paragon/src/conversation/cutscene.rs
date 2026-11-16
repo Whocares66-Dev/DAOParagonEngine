@@ -4525,6 +4525,252 @@ mod tests {
         assert_eq!(lift(2, "actor2"), 0.0);
     }
 
+    /// Fixture: a stage camera tagged "cam" at `position` turned `orientation`, its field of view 35, looking at nothing.
+    fn stage_cam(position: [f32; 3], orientation: Quat) -> daolib_sys::StageCamera {
+        daolib_sys::StageCamera {
+            tag: "cam".into(),
+            position,
+            orientation: orientation.to_array(),
+            fov: 35.0,
+            looking_from: String::new(),
+            looking_at: String::new(),
+            looking_at_second: String::new(),
+            looking_at_type: 0,
+        }
+    }
+
+    /// Fixture: the stage's local places "a" and "b".
+    const PLACE_A: [f32; 3] = [0.0, 4.0, 0.0];
+    const PLACE_B: [f32; 3] = [2.0, 4.0, 0.0];
+
+    /// The pose `ActionJumpToCamera::PlaceStageCamera` (0x007DEAF0) gives actor 0's JumpToCamera action (tag "cam", from 0 s),
+    /// through the host's public `stage_camera`. `jumps` are the other actors' JumpToPlace (tag, start); `heights` by actor.
+    fn place_stage_camera_pose(
+        stage: (Vec3, Quat),
+        camera: daolib_sys::StageCamera,
+        jumps: &[(&str, f32)],
+        heights: &[f32],
+    ) -> Option<step::JumpPose> {
+        let action = |kind: u8, start: f32, tag: &str| CutsceneAction {
+            kind_type: kind,
+            start,
+            stop: start + 1.0,
+            tag: tag.into(),
+            ..default()
+        };
+        let mut actors = vec![CutsceneActor {
+            id: 1,
+            actions: vec![action(JUMP_TO_CAMERA, 0.0, "cam")],
+            ..default()
+        }];
+        for (n, &(tag, start)) in jumps.iter().enumerate() {
+            actors.push(CutsceneActor {
+                id: n as u32 + 2,
+                actions: vec![action(JUMP_TO_PLACE, start, tag)],
+                ..default()
+            });
+        }
+        let cut = Cutscene { actors, ..default() };
+        let place = |tag: &str, position: [f32; 3]| daolib_sys::StagePlace {
+            tag: tag.into(),
+            position,
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: String::new(),
+        };
+        let file = daolib_sys::Stage {
+            places: vec![place("a", PLACE_A), place("b", PLACE_B)],
+            cameras: vec![camera],
+        };
+        let order: Vec<usize> = (0..cut.actors.len()).collect();
+        let host = StepHost {
+            name: "t",
+            cut: &cut,
+            stage,
+            stage_file: Some(&file),
+            henchman: None,
+            heights,
+            order: &order,
+            ground: None,
+            overlays: &[],
+        };
+        step::Host::stage_camera(&host, 0, 0)
+    }
+
+    /// Fixture: a stage away from the origin, turned a quarter about z.
+    fn turned_stage() -> (Vec3, Quat) {
+        (
+            Vec3::new(10.0, 2.0, 3.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        )
+    }
+
+    /// The camera's pose as the stage puts it, before any look-at: S.p + R(S.q) c.p, S.q c.q.
+    fn stage_placed(stage: (Vec3, Quat), position: [f32; 3], orientation: Quat) -> (Vec3, Quat) {
+        (stage.0 + stage.1 * Vec3::from_array(position), stage.1 * orientation)
+    }
+
+    /// 0x007DEB9F: a stage with no camera of the action's tag (`GetCameraPose` false) puts no pose.
+    #[test]
+    fn place_stage_camera_0x007deaf0_puts_no_pose_where_the_stage_lacks_the_camera() {
+        let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
+        camera.tag = "other".into();
+        assert!(place_stage_camera_pose(turned_stage(), camera, &[], &[]).is_none());
+    }
+
+    /// 0x007DEBBE..0x007DEBD4: the position is the stage's plus the camera's turned by the stage's orientation.
+    #[test]
+    fn place_stage_camera_0x007deaf0_puts_the_camera_at_the_stage_place_plus_its_turned_position() {
+        let pose = place_stage_camera_pose(turned_stage(), stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY), &[], &[])
+            .expect("the stage's camera");
+        // A quarter about z takes +x to +y.
+        assert!(
+            pose.position.glam().abs_diff_eq(Vec3::new(10.0, 3.0, 3.0), 1e-5),
+            "{:?}",
+            pose.position
+        );
+    }
+
+    /// 0x007DEBED: the orientation is the stage's times the camera's, the stage's on the left.
+    #[test]
+    fn place_stage_camera_0x007deaf0_turns_the_camera_by_the_stage_on_the_left() {
+        let own = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let stage = turned_stage();
+        let pose = place_stage_camera_pose(stage, stage_cam([0.0; 3], own), &[], &[]).expect("the stage's camera");
+        let turn = pose.orientation.glam();
+        let expected = stage.1 * own;
+        assert!(
+            turn.abs_diff_eq(expected, 1e-5) || turn.abs_diff_eq(-expected, 1e-5),
+            "{turn:?}"
+        );
+        let other = own * stage.1;
+        assert!(
+            !turn.abs_diff_eq(other, 1e-3) && !turn.abs_diff_eq(-other, 1e-3),
+            "the order matters here"
+        );
+    }
+
+    /// `GetCameraPose`'s fov out (+0x58): the camera's own field of view, untouched by the stage.
+    #[test]
+    fn place_stage_camera_0x007deaf0_keeps_the_cameras_own_field_of_view() {
+        let pose = place_stage_camera_pose(turned_stage(), stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY), &[], &[])
+            .expect("the stage's camera");
+        assert_eq!(pose.fov, Some(35.0));
+    }
+
+    /// 0x007DEC0C..0x007DEC25: LookingAtType 2 pitches the stage-placed pose (`ApplyLookAtPitch` 0x007DE220), LookingFrom
+    /// the place A, LookingAt the place B.
+    #[test]
+    fn place_stage_camera_0x007deaf0_pitches_the_stage_placed_pose_from_looking_from_to_looking_at() {
+        let stage = turned_stage();
+        let mut camera = stage_cam([0.0, -4.0, 1.5], Quat::IDENTITY);
+        camera.looking_at_type = 2;
+        camera.looking_from = "a".into();
+        camera.looking_at = "b".into();
+        // Actor 1 jumped to A (3.5 m tall), actor 2 to B (the default 1.75).
+        let heights = [DEFAULT_HEIGHT, 3.5, DEFAULT_HEIGHT];
+        let pose =
+            place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera");
+        let (placed, turn) = stage_placed(stage, [0.0, -4.0, 1.5], Quat::IDENTITY);
+        let world = |p: [f32; 3]| (stage.0 + stage.1 * Vec3::from_array(p)).core();
+        let (position, orientation) = rules::apply_look_at_pitch(
+            placed.core(),
+            turn.core(),
+            &rules::PitchPlaces {
+                height_a: 3.5,
+                ground_delta_a: 0.0,
+                ground_delta_b: 0.0,
+                height_b: DEFAULT_HEIGHT,
+                place_a: world(PLACE_A),
+                place_b: world(PLACE_B),
+            },
+        );
+        assert!(
+            pose.position.glam().abs_diff_eq(position.glam(), 1e-4),
+            "{:?}",
+            pose.position
+        );
+        let got = pose.orientation.glam();
+        assert!(got.abs_diff_eq(orientation.glam(), 1e-4) || got.abs_diff_eq(-orientation.glam(), 1e-4));
+        // The pitch did move it: A's height lifts the camera off the stage's pose.
+        assert!((pose.position.glam().z - placed.z).abs() > 0.1, "{:?}", pose.position);
+        assert!(!got.abs_diff_eq(turn, 1e-3) && !got.abs_diff_eq(-turn, 1e-3), "pitched");
+    }
+
+    /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060), the
+    /// primary LookingAt then the secondaries; the orientation stays the stage's.
+    #[test]
+    fn place_stage_camera_0x007deaf0_lifts_types_1_and_3_from_the_stage_placed_pose() {
+        let stage = turned_stage();
+        let (placed, turn) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
+        // Actor 1 at A is 1 m over the 1.75 the look-at counts from, actor 2 at B 2 m over.
+        let heights = [DEFAULT_HEIGHT, rules::LOOK_AT_HEIGHT + 1.0, rules::LOOK_AT_HEIGHT + 2.0];
+        let pose_of = |kind: u8, second: &str| {
+            let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
+            camera.looking_at_type = kind;
+            camera.looking_at = "a".into();
+            camera.looking_at_second = second.into();
+            place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights).expect("the stage's camera")
+        };
+        let lifted = |kind: u8, second: &str, by: f32| {
+            let pose = pose_of(kind, second);
+            assert!(
+                pose.position.glam().abs_diff_eq(placed + Vec3::Z * by, 1e-5),
+                "type {kind} {second:?}: {:?}",
+                pose.position
+            );
+            let got = pose.orientation.glam();
+            assert!(
+                got.abs_diff_eq(turn, 1e-5) || got.abs_diff_eq(-turn, 1e-5),
+                "type {kind}: {got:?}"
+            );
+        };
+        // Type 1 counts the actor's height over 1.75; averaged with the secondary's.
+        lifted(1, "", 1.0);
+        lifted(1, "b", 1.5);
+        // Type 3 counts the ground alone, none here.
+        lifted(3, "b", 0.0);
+    }
+
+    /// 0x007DEC34: any other LookingAtType leaves the stage-placed pose as it is.
+    #[test]
+    fn place_stage_camera_0x007deaf0_leaves_other_looking_at_types_at_the_stage_placed_pose() {
+        let stage = turned_stage();
+        let (placed, turn) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
+        let heights = [DEFAULT_HEIGHT, rules::LOOK_AT_HEIGHT + 1.0, rules::LOOK_AT_HEIGHT + 2.0];
+        for kind in [0u8, 4] {
+            let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
+            camera.looking_at_type = kind;
+            camera.looking_from = "a".into();
+            camera.looking_at = "b".into();
+            let pose = place_stage_camera_pose(stage, camera, &[("a", 0.0), ("b", 0.0)], &heights)
+                .expect("the stage's camera");
+            assert!(
+                pose.position.glam().abs_diff_eq(placed, 1e-5),
+                "type {kind}: {:?}",
+                pose.position
+            );
+            let got = pose.orientation.glam();
+            assert!(
+                got.abs_diff_eq(turn, 1e-5) || got.abs_diff_eq(-turn, 1e-5),
+                "type {kind}: {got:?}"
+            );
+        }
+    }
+
+    /// The look-at's actors are found at the camera action's start (`ApplyLookAtHeight`'s `FindActorJumpedToPlaceAt` with
+    /// the action's +0x4): an actor whose jump begins later counts for nothing.
+    #[test]
+    fn place_stage_camera_0x007deaf0_looks_for_the_actors_at_the_camera_actions_start() {
+        let stage = turned_stage();
+        let (placed, _) = stage_placed(stage, [1.0, 0.0, 0.0], Quat::IDENTITY);
+        let mut camera = stage_cam([1.0, 0.0, 0.0], Quat::IDENTITY);
+        camera.looking_at_type = 1;
+        camera.looking_at = "a".into();
+        let heights = [DEFAULT_HEIGHT, rules::LOOK_AT_HEIGHT + 1.0];
+        let pose = place_stage_camera_pose(stage, camera, &[("a", 2.0)], &heights).expect("the stage's camera");
+        assert!(pose.position.glam().abs_diff_eq(placed, 1e-5), "{:?}", pose.position);
+    }
+
     fn vertex(time: f32, value: f32, transition: u8) -> CurveVertex {
         CurveVertex {
             time,
