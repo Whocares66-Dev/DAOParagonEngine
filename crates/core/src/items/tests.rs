@@ -13244,6 +13244,93 @@ fn create_item_on_object_0x00673630_makes_nothing_on_what_is_no_item_possessor()
     assert!(w.get(area).unwrap().inventory.is_empty());
 }
 
+/// The item CreateItemOnObject made on `to`, held by `to`: what `GetItemPossessorById` 0x005D5C20 answered for it.
+fn made_on(w: &mut World, data: &Tables, to: u32) -> u32 {
+    let made = create_on(w, data, to, "sword", 1, "x", 1);
+    let [O(item)] = made[..] else { panic!("{made:?}") };
+    item
+}
+
+/// `CClientExoApp::GetItemPossessorById` 0x005D5C20: an id the object array does not answer (`GetGameObject` 0x00A58190
+/// failing, JNZ at 0x005D5C43, or its object null, JZ at 0x005D5C4A) has no possessor: OBJECT_INVALID and an id no object
+/// was given are handed nothing by CreateItemOnObject, and hold nothing CountItemsByTag sees.
+#[test]
+fn get_item_possessor_by_id_0x005d5c20_answers_none_for_an_id_with_no_object() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let unused = 0x7FFF_0000;
+    assert!(w.get(unused).is_none());
+    for id in [OBJECT_INVALID, unused] {
+        assert_eq!(create_on(&mut w, &data, id, "sword", 1, "x", 1), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(id), s("x")]), [I(0)]);
+    }
+}
+
+/// `CClientExoApp::GetItemPossessorById` 0x005D5C20: a creature answers its possessor (its slot +0x34, CALL EDX at
+/// 0x005D5C51): an item made on it is its own and is counted.
+#[test]
+fn get_item_possessor_by_id_0x005d5c20_answers_a_creatures_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = made_on(&mut w, &data, c);
+    assert_ne!(sword, OBJECT_INVALID);
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, c);
+    assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(c), s("x")]), [I(1)]);
+}
+
+/// `CClientExoApp::GetItemPossessorById` 0x005D5C20: a placeable and a store answer their possessor (slot +0x34 at
+/// 0x005D5C51): an item made on either is held by it, and MoveItem takes it from one into the other.
+#[test]
+fn get_item_possessor_by_id_0x005d5c20_answers_a_placeables_and_a_stores_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let chest = placeable(&mut w);
+    let store = w.add(ObjectType::Store, "st", "st", w.module(), Vec3::ZERO);
+    let sword = made_on(&mut w, &data, chest);
+    assert_ne!(sword, OBJECT_INVALID);
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, chest);
+    let other = made_on(&mut w, &data, store);
+    assert_ne!(other, OBJECT_INVALID);
+    assert_eq!(w.get(other).unwrap().item.as_ref().unwrap().owner, store);
+    call(&mut w, &data, c, MOVE_ITEM, &[O(chest), O(store), O(sword)]);
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, store);
+}
+
+/// `CClientExoApp::GetItemPossessorById` 0x005D5C20: the party object answers its possessor (its slot +0x34, the party's
+/// +0x70 built at 0x0063A41E): an item made on the party is the party's.
+#[test]
+fn get_item_possessor_by_id_0x005d5c20_answers_the_partys_possessor() {
+    let data = Tables::new();
+    let mut w = World::default();
+    creature(&mut w);
+    let party = w.party();
+    assert_eq!(w.get(party).unwrap().kind, ObjectType::Party);
+    let sword = made_on(&mut w, &data, party);
+    assert_ne!(sword, OBJECT_INVALID);
+    assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, party);
+}
+
+/// `CClientExoApp::GetItemPossessorById` 0x005D5C20: an object of any other kind answers null from its slot +0x34: an
+/// area, an item, a waypoint and a trigger are made nothing and hold nothing counted.
+#[test]
+fn get_item_possessor_by_id_0x005d5c20_answers_none_for_an_area_an_item_and_the_rest() {
+    let data = Tables::new();
+    let mut w = World::default();
+    let c = creature(&mut w);
+    let sword = made_on(&mut w, &data, c);
+    let area = w.get(c).unwrap().area;
+    let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+    let trigger = w.add(ObjectType::Trigger, "tr", "tr", area, Vec3::ZERO);
+    for o in [area, sword, waypoint, trigger] {
+        assert_eq!(create_on(&mut w, &data, o, "sword", 1, "y", 1), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, &data, c, COUNT_ITEMS_BY_TAG, &[O(o), s("x")]), [I(0)]);
+    }
+    assert_eq!(w.backpack(c), [sword]);
+}
+
 /// `ScriptCommand::CREATEITEMONOBJECT` 0x00673630: a resource with no template (`CreateItemsFromTemplate` 0x007595A0 false,
 /// JZ at 0x006737DB) makes nothing, pushes OBJECT_INVALID and leaves the inventory flags as they were.
 #[test]
