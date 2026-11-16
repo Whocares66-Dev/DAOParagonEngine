@@ -49,6 +49,7 @@ use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
+use paragon_core::animation::clip_set::compose_additive_rotation;
 use paragon_core::animation::look_at::{
     Aim, Controller, CursorHover, FAR_SNAP_SECONDS, Glance, Globals, LookStep, Mode, ModelPose, PartConfig, Parts,
     Slot2, Which, attack_slot, controlled_look_offset, eyes_of, get_model_placement, model_level_at_most_2_or_null,
@@ -508,9 +509,8 @@ fn deltas(clips: &Clips, part: &Controller) -> Vec<(Entity, Quat)> {
         }
         for (bone, keys) in set {
             // Each clip's delta on the left of what is there (0x008111E0: Q = slerp(I, q, w) * Q).
-            let delta = Quat::IDENTITY.slerp(sample(keys, time), weight);
             let entry = out.entry(*bone).or_insert(Quat::IDENTITY);
-            *entry = delta * *entry;
+            *entry = compose_additive_rotation(entry.core(), sample(keys, time).core(), weight).glam();
         }
     }
     out.into_iter().collect()

@@ -4,6 +4,8 @@
 
 use std::time::Duration;
 
+use crate::math::Quat;
+
 /// A node's weight and where it is going: the exe's `WeightTween` (0x008150F0 starts a node's entry at weight 0, kept in the
 /// entry; `SetLinear` 0x00815130 starts from the weight it has and goes to the target at `blend` a second, a straight line
 /// whose time is the distance over the rate; `SetImmediate` 0x00815100; `Update` 0x008151F0). The node's play does not
@@ -324,6 +326,14 @@ impl Sampling {
             Self::Normal | Self::Additive => weight.max(0.0),
         }
     }
+}
+
+/// `Animation::ComposeAdditiveRotation` (0x008111E0): an additive entry's key `quat` put on the pose `dest` at `weight`, its
+/// turn from no turn to the key at the weight (`Quaternion::Slerp` 0x004CBC10 from (0, 0, 0, 1), CALL 0x0081120E) on the
+/// left of the pose (`Quaternion::Multiply` 0x004CB640 with the slerp's result first and the pose second, CALL 0x0081123D).
+/// The sampler's additive pass (`Animation::ApplyAdditiveRotation` 0x00544620) puts each entry on so, in list order.
+pub fn compose_additive_rotation(dest: Quat, quat: Quat, weight: f32) -> Quat {
+    Quat::IDENTITY.slerp(quat, weight) * dest
 }
 
 /// The weight the normal layer's blend comes into the override layer at: the exe's normal tree is a ratio of its weights
@@ -1219,5 +1229,52 @@ mod tests {
         assert!((c.update(0.15) - 0.15).abs() < CURVE_EPSILON);
         assert_eq!(c.update(0.15), 0.3, "0.3 s in all: the curve's end");
         assert_eq!(c, WeightTween::at(0.3));
+    }
+
+    /// The same rotation within rounding, by component (`q` and `-q` alike).
+    fn same_turn(a: Quat, b: Quat) -> bool {
+        let (a, b) = (a.to_array(), b.to_array());
+        let close = |s: f32| a.iter().zip(b).all(|(p, q)| (p - s * q).abs() < 1e-5);
+        close(1.0) || close(-1.0)
+    }
+
+    /// 0x008111E0 at weight 1: the key goes on the left of the pose (`Multiply` 0x004CB640 with the slerp first), key * pose.
+    #[test]
+    fn an_additive_key_at_full_weight_turns_the_pose_on_its_left() {
+        let pose = Quat::from_rotation_y(0.6);
+        let key = Quat::from_rotation_x(0.8);
+        let out = compose_additive_rotation(pose, key, 1.0);
+        assert!(same_turn(out, key * pose), "{out:?}");
+        assert!(!same_turn(out, pose * key), "the order matters for these two");
+    }
+
+    /// The weight is how much of the key's turn is added (`Slerp` 0x004CBC10 from the identity): half the angle at 0.5.
+    #[test]
+    fn an_additive_keys_weight_scales_its_turn() {
+        let pose = Quat::from_rotation_y(0.6);
+        let out = compose_additive_rotation(pose, Quat::from_rotation_x(0.8), 0.5);
+        assert!(same_turn(out, Quat::from_rotation_x(0.4) * pose), "{out:?}");
+    }
+
+    /// At no weight the slerp is the identity, and the pose comes back as it was.
+    #[test]
+    fn an_additive_key_at_no_weight_leaves_the_pose() {
+        let pose = Quat::from_rotation_y(0.6);
+        let out = compose_additive_rotation(pose, Quat::from_rotation_x(0.8), 0.0);
+        assert!(same_turn(out, pose), "{out:?}");
+    }
+
+    /// The result is the new pose (written over dest, 0x00811242-0x00811258): a second key goes on the left of the first's
+    /// result, as `ApplyAdditiveRotation` (0x00544620) puts its entries on in list order.
+    #[test]
+    fn additive_keys_composed_in_turn_stack_on_the_left() {
+        let pose = Quat::from_rotation_y(0.6);
+        let first = Quat::from_rotation_x(0.8);
+        let second = Quat::from_rotation_z(0.5);
+        let once = compose_additive_rotation(pose, first, 1.0);
+        let twice = compose_additive_rotation(once, second, 0.5);
+        let expected = Quat::from_rotation_z(0.25) * first * pose;
+        assert!(same_turn(twice, expected), "{twice:?} {expected:?}");
+        assert!(!same_turn(twice, first * Quat::from_rotation_z(0.25) * pose));
     }
 }
