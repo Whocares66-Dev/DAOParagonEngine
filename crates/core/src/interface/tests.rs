@@ -1800,9 +1800,8 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
     let mut world = World::default();
     world.begin_loading(FIXTURE_KIND);
     world.interface.loading.interruptible = true;
-    world.interface.loading.update_lod = true;
     world.begin_loading(FIXTURE_KIND);
-    assert!(world.interface.loading.active && world.interface.loading.update_lod);
+    assert!(world.interface.loading.active);
     assert!(!world.interface.loading.interruptible);
 }
 

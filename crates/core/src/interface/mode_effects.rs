@@ -108,13 +108,13 @@ pub enum LoadRoutine {
 
 /// The loading mode's small answers, from its data: `IsFinished` (0x006C51E0) is the state's active byte (+0xAC +4) clear;
 /// `IsInterruptible` (0x006C58C0) is +0xC4, set in [`LoadPhase::NewSave`] for a new game with no start cutscene and cleared in
-/// [`LoadPhase::AreaList`]; `ShouldUpdateLod` (0x006C58E0) is +0xC7, which the mode's enter clears and the load's routines set (`GameMode::should_update_lod`).
+/// [`LoadPhase::AreaList`]. `ShouldUpdateLod` (0x006C58E0) is the mode's byte +0x14B, kept as
+/// [`crate::interface::Interface::loading_lod`] (`GameMode::should_update_lod`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LoadingFlags {
     /// The load is under way (the state's byte set by `GameModeLoadingState::Begin` 0x006C50B0, which also clears its fields).
     pub active: bool,
     pub interruptible: bool,
-    pub update_lod: bool,
 }
 
 impl LoadingFlags {
@@ -1498,37 +1498,25 @@ mod tests {
         assert!(flags.is_finished());
     }
 
-    /// `IsFinished` 0x006C51E0 reads only [EAX+4]: the interruptible (+0xC4) and LOD (+0xC7) bytes leave its answer.
+    /// `IsFinished` 0x006C51E0 reads only [EAX+4]: the interruptible byte (+0xC4) leaves its answer.
     #[test]
     fn is_finished_0x006c51e0_reads_only_the_active_byte() {
         for active in [false, true] {
             for interruptible in [false, true] {
-                for update_lod in [false, true] {
-                    let flags = LoadingFlags {
-                        active,
-                        interruptible,
-                        update_lod,
-                    };
-                    assert_eq!(flags.is_finished(), !active);
-                }
+                let flags = LoadingFlags { active, interruptible };
+                assert_eq!(flags.is_finished(), !active);
             }
         }
     }
 
     /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it is,
-    /// whatever the active and LOD bytes hold.
+    /// whatever the active byte holds.
     #[test]
     fn is_interruptible_0x006c58c0_answers_the_interruptible_byte() {
         for active in [false, true] {
             for interruptible in [false, true] {
-                for update_lod in [false, true] {
-                    let flags = LoadingFlags {
-                        active,
-                        interruptible,
-                        update_lod,
-                    };
-                    assert_eq!(flags.is_interruptible(), interruptible);
-                }
+                let flags = LoadingFlags { active, interruptible };
+                assert_eq!(flags.is_interruptible(), interruptible);
             }
         }
     }
@@ -1540,7 +1528,6 @@ mod tests {
             let flags = LoadingFlags {
                 active: true,
                 interruptible,
-                update_lod: true,
             };
             let before = flags;
             let first = flags.is_interruptible();
