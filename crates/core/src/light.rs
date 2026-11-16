@@ -425,6 +425,38 @@ mod tests {
         assert_eq!(s.get_shadow_direction(), [0.0, 0.0, 0.0, 1.0]);
     }
 
+    /// SetPlayerPosition 0x005387B0: the four lanes are stored whole (MOVAPS 0x005387B9..0x005387BC), and GetPlayerPosition
+    /// (0x005387D0) reads them back bit for bit, a -0.0 and a NaN included.
+    #[test]
+    fn set_player_position_0x005387b0_stores_all_four_lanes_bit_for_bit() {
+        let mut s = ShadowDirection::default();
+        let p = [-0.0, f32::NAN, 1.0e-40, -3.5];
+        s.set_player_position(p);
+        assert_eq!(s.player_position().map(f32::to_bits), p.map(f32::to_bits));
+    }
+
+    /// 0x005387B0: each call replaces the whole position, the latest wins.
+    #[test]
+    fn set_player_position_0x005387b0_the_latest_call_wins() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([1.0, 2.0, 3.0, 4.0]);
+        s.set_player_position([-5.0, 0.0, 6.0, 0.0]);
+        assert_eq!(s.player_position(), [-5.0, 0.0, 6.0, 0.0]);
+    }
+
+    /// 0x005387B0 writes the scene's +0x70 alone: the shadow direction waits for the next PrepareFrame (0x00462360).
+    #[test]
+    fn set_player_position_0x005387b0_leaves_the_shadow_direction() {
+        let mut s = ShadowDirection::default();
+        s.set_player_position([0.0, 0.0, 0.0, 1.0]);
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        let before = s.get_shadow_direction();
+        s.set_player_position([5.0, 0.0, 0.0, 1.0]);
+        assert_eq!(s.get_shadow_direction(), before);
+        s.prepare_frame(rooms([0.0, 0.0, 10.0, 1.0], true));
+        assert_ne!(s.get_shadow_direction(), before);
+    }
+
     fn two_lamps() -> [(Vec3, [f32; 3]); 2] {
         [
             (Vec3::new(5.0, 5.0, 5.0), [9.0, 9.0, 9.0]),
