@@ -1465,6 +1465,23 @@ mod tests {
         assert_eq!(t.anim_base_set_tint_color([0.5, 0.6, 0.7]), None);
     }
 
+    /// `SetTintAlpha` (0x00546970): the held rgb (+0x2BC..+0x2C4 of the interface) with the caller's alpha as w, which
+    /// the object then keeps; its colour is unchanged.
+    #[test]
+    fn set_tint_alpha_0x00546970_applies_the_alpha_with_the_colour_held() {
+        let mut t = tint([0.1, 0.2, 0.3], 0.4);
+        assert_eq!(t.set_tint_alpha(0.9), [0.1, 0.2, 0.3, 0.9]);
+        assert_eq!(t, tint([0.1, 0.2, 0.3], 0.9));
+    }
+
+    /// `SetTintAlpha` (0x00546970) has no sameness test: the alpha held is applied again.
+    #[test]
+    fn set_tint_alpha_0x00546970_applies_an_unchanged_alpha_too() {
+        let mut t = tint([0.1, 0.2, 0.3], 0.4);
+        assert_eq!(t.set_tint_alpha(0.4), [0.1, 0.2, 0.3, 0.4]);
+        assert_eq!(t, tint([0.1, 0.2, 0.3], 0.4));
+    }
+
     /// `ApplyTintColor` (0x005452C0): the four floats each mesh node is handed through slot +0x24 (0x0054530A) are
     /// the ones the object keeps (+0x2C4, 0x0054531A). Every node gets the one value returned.
     #[test]
