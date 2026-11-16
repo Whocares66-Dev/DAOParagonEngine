@@ -193,9 +193,9 @@ impl Playing {
         }
     }
 
-    /// The loop of [`Playing::arrive`]: `PlayLine` counts a line passed over (+0x90 + 1, 0x007F2139) and `OfferReplies`'
-    /// pass-through counts it again (0x007F1A40) before `Advance`; a line shown sets the count to 0. The pass-through ends
-    /// when IsLineAvailable fails at 1000 in a row.
+    /// The loop of [`Playing::arrive`]: `PlayLine` counts a line passed over (+0x90 + 1, 0x007F2139) and calls `OfferReplies`
+    /// for it (0x007F21A2, [`Playing::offer_replies`]), whose pass-through counts it again before `Advance`; a line shown sets
+    /// the count to 0. The pass-through ends when IsLineAvailable fails at 1000 in a row.
     fn arrive_through<L: Line>(
         &mut self,
         run: &mut Run<'_>,
@@ -214,16 +214,9 @@ impl Playing {
             if run.passed == 0 {
                 return true;
             }
-            let worded = self
-                .replies
-                .iter()
-                .any(|&r| super::line_at(lines, r).is_some_and(|r| !(run.text_empty)(r.text())));
-            if worded {
-                run.passed = 0;
+            let ReplyOffer::PassedOn(reply) = self.offer_replies(run, lines, npc) else {
                 return true;
-            }
-            run.passed += 1;
-            let reply = self.replies.first().copied().filter(|&r| r != super::NO_REPLY);
+            };
             let next = super::advance(
                 run.world,
                 &mut *run.scripts,
@@ -298,7 +291,8 @@ impl Playing {
         barks.clear_speaker(run.world, &mut *run.scripts, speaker);
         // 0x007F20EC `test al, al; jnz passed` (Skip), 0x007F20FB `jnz show` (text), 0x007F2107 `test al, al; jz passed` (no
         // cut); show: 0x007F2110 `test al, al; jz fail` (BeginOnce), 0x007F2128 `call ShowLine`, 0x007F212D +0x90 = 0.
-        if super::passed_over((run.text_empty)(l.text()), l) {
+        let passed = super::passed_over((run.text_empty)(l.text()), l);
+        if passed {
             run.passed += 1;
         } else {
             let once = super::begin_once(&mut self.begun, true);
@@ -328,6 +322,34 @@ impl Playing {
         if !super::run_action(run.world, &mut *run.scripts, run.owner, l.action(), false) {
             return false;
         }
+        // 0x007F2183 `test bl, bl; jz shown`: a line passed over has its replies offered by the caller (`OfferReplies` at
+        // 0x007F21A2, [`Playing::offer_replies`]); a line shown has none until its offer (`ShowResponses` of an empty vector
+        // and 0, CALL at 0x007F21D5).
+        if !passed {
+            self.replies.clear();
+        }
+        true
+    }
+
+    /// `Conversation::OfferReplies` (0x007F1A40) for the NPC line `npc`. Each of its children that is a player's line (the
+    /// struct's label `RPLY`, 0x007F1BA9) and available (`IsLineAvailable` 0x007F0D30, CALL at 0x007F1BBB) is kept in the
+    /// file's order: one with no text in a conversation not ambient (+0x35, 0x007F1BC4; `GetText`'s length at 0x007F1BEE)
+    /// only as the first such (0x007F1C21), any other in the vector (0x007F1C37).
+    /// - Where the vector has a reply, it is offered with the flag 0 (0x007F1C5C).
+    /// - Where it has none and the line is shown (no Skip, 12214 read at 0x007F1D13, and text or a cut, 12211 at 0x007F1D67:
+    ///   [`super::passed_over`]), the first empty reply is offered alone, or -1 where there is none (0x007F1DA2), with the line's
+    ///   NoVOIngame as the flag (12216, 0x007F1DE5; read where the flag is wanted, [`super::show_responses_continue`]).
+    /// - Where it has none and the line is passed over, nothing is offered: the line's timer goes to 0 (`FSTP` at 0x007F1E66),
+    ///   the count of lines passed over goes up one (+0x90, 0x007F1E70), and the answer is `Advance` with the first empty
+    ///   reply, none for -1 (CALL at 0x007F1E78): [`ReplyOffer::PassedOn`], which the caller advances with.
+    ///
+    /// An offer goes to `GameModeDialog::ShowResponses` (0x00690B70; [`super::offered_replies`] has its order) only where
+    /// dialogue mode was begun (+0x34, 0x007F1DF7), and then the count of lines passed over is 0 (0x007F1E22).
+    pub fn offer_replies<L: Line>(&mut self, run: &mut Run<'_>, lines: &[Option<L>], npc: u32) -> ReplyOffer {
+        // `GetLine` of the line the caller played or shows (+0x2C0): always one of the file's.
+        let Some(l) = super::line_at(lines, npc) else {
+            return ReplyOffer::Shown;
+        };
         let mut available = Vec::new();
         for &i in l.children() {
             let Some(r) = super::line_at(lines, i).filter(|r| r.is_player()) else {
@@ -337,12 +359,36 @@ impl Playing {
                 available.push(i);
             }
         }
-        // As the engine offers them ([`super::offered_replies`]): those with text, else the first empty one alone or the -1
-        // "continue" of a line with no reply, FastPath's first, every one (`ShowResponses` 0x00690B70 caps nothing).
-        self.replies = super::offered_replies(&available, self.ambient, |i| {
-            super::line_at(lines, i).map_or((false, false), |r| (!(run.text_empty)(r.text()), r.fast_path()))
-        });
-        true
+        let empty = |i: u32| super::line_at(lines, i).is_none_or(|r| (run.text_empty)(r.text()));
+        let worded = available.iter().any(|&i| self.ambient || !empty(i));
+        if !worded && super::passed_over((run.text_empty)(l.text()), l) {
+            self.timer = LineTimer::default();
+            run.passed += 1;
+            return ReplyOffer::PassedOn(available.first().copied());
+        }
+        if self.begun {
+            self.replies = super::offered_replies(&available, self.ambient, |i| {
+                super::line_at(lines, i).map_or((false, false), |r| (!(run.text_empty)(r.text()), r.fast_path()))
+            });
+        }
+        run.passed = 0;
+        self.passed = 0;
+        ReplyOffer::Shown
+    }
+
+    /// The replies of the line shown (+0x2C0) offered now, as the dialogue mode offers them (`OfferReplies` 0x007F1A40 after
+    /// its timer's offer). The line shown is never one passed over, so nothing is passed on from here.
+    fn offer_shown<L: Line>(&mut self, run: &mut Run<'_>, lines: &[Option<L>]) {
+        let npc = self.line;
+        self.offer_replies(run, lines, npc);
+    }
+
+    /// The update's tail (`GameModeDialog::Update` 0x0068E1C7): the line's timer runs down by `dt`, and where it runs out the
+    /// replies of the line shown are offered (`OfferReplies` CALL at 0x0068E210).
+    pub fn tick_timer<L: Line>(&mut self, run: &mut Run<'_>, lines: &[Option<L>], dt: f32) {
+        if self.timer.tick(dt) {
+            self.offer_shown(run, lines);
+        }
     }
 
     /// A dialogue gone: the mode's leave (`GameModeDialog::Leave` 0x006910D0), on the controller's take after its +0x2BC
@@ -386,15 +432,17 @@ impl Playing {
     /// flag is set (+0x2C9, 0x0068DC67); a line's cut playing (`seek`: the player at +0x208 in state 3, which a line's cut
     /// keeps to its end and while it holds its last frame, 0x0068DC9F) is asked for its next skip marker
     /// (`SeekToNextSkipMarker` 0x007CF2E0), and one sought is all the Skip does (0x0068DCB1). With none, the cut is marked
-    /// skipped (its +0x1B4, 0x0068DCCE), the replies are offered where the timer has not (0x0068DCE6), and a first reply that
-    /// is the empty continue (`first_empty`, [`Playing::first_reply_empty`]: the vector's -1 or a line with no text,
-    /// 0x0068DD25-0x0068DD61) is taken (`TakeReply(0)`, 0x0068DD89: queued here, before the update that takes it at its
-    /// start); with none to take the flag is cleared again (0x0068DDA3).
-    pub fn handle_message_skip_dialog_message(
+    /// skipped (its +0x1B4, 0x0068DCCE), the replies of the line shown are offered where the timer has not (`OfferReplies`
+    /// CALL at 0x0068DCFD, [`Playing::offer_replies`], read from `lines` with `run`'s world), and then a first reply that is
+    /// the empty continue ([`Playing::first_reply_empty`]: the vector's -1 or a line with no text, 0x0068DD25-0x0068DD61) is
+    /// taken (`TakeReply(0)`, 0x0068DD89: queued here, before the update that takes it at its start); with none to take the
+    /// flag is cleared again (0x0068DDA3).
+    pub fn handle_message_skip_dialog_message<L: Line>(
         &mut self,
+        run: &mut Run<'_>,
+        lines: &[Option<L>],
         fade: &mut CancelFade,
         seek: Option<&mut dyn FnMut() -> bool>,
-        first_empty: bool,
     ) -> SkipDialog {
         if self.lockout.locked() {
             return SkipDialog::Ignored;
@@ -409,8 +457,10 @@ impl Playing {
             }
             None => false,
         };
-        self.timer.offer();
-        let took = !self.replies.is_empty() && first_empty;
+        if self.timer.offer() {
+            self.offer_shown(run, lines);
+        }
+        let took = !self.replies.is_empty() && self.first_reply_empty(lines, run.text_empty);
         if took {
             self.queued.get_or_insert(0);
         } else {
@@ -439,11 +489,14 @@ impl Playing {
     }
 
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it: the replies
-    /// are offered at once where the line's timer has not offered them (0x0068DE8E, 0x0068DE9D), and a lone reply that is
-    /// empty, with the offer showing no "(Continue.)", is then taken by itself (0x0068DED1: one reply, whose text is empty, and
-    /// +0x1B4 clear).
-    pub fn cut_finished(&mut self, shows_continue: bool, first_empty: bool) {
-        self.timer.offer();
+    /// of the line shown are offered at once where the line's timer has not offered them (0x0068DE8E; `OfferReplies` CALL at
+    /// 0x0068DE9D, [`Playing::offer_replies`], read from `lines` with `run`'s world), and a lone reply that is empty, with the
+    /// offer showing no "(Continue.)", is then taken by itself (0x0068DED1: one reply, whose text is empty, and +0x1B4 clear).
+    pub fn cut_finished<L: Line>(&mut self, run: &mut Run<'_>, lines: &[Option<L>], shows_continue: bool) {
+        if self.timer.offer() {
+            self.offer_shown(run, lines);
+        }
+        let first_empty = self.first_reply_empty(lines, run.text_empty);
         if !shows_continue && crate::staging::lone_reply(self.replies.len(), first_empty) {
             self.continue_now = true;
         }
@@ -545,6 +598,16 @@ impl Playing {
                 )
             })
     }
+}
+
+/// What `OfferReplies` (0x007F1A40, [`Playing::offer_replies`]) did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplyOffer {
+    /// The replies were offered (where dialogue mode was begun) and the count of lines passed over is 0: answers true.
+    Shown,
+    /// The line is passed over with no reply that has text: its answer is `Advance` (0x007F1910) with this reply, the first
+    /// empty one available, none for the -1 of a line with none.
+    PassedOn(Option<u32>),
 }
 
 /// What a Skip did ([`Playing::handle_message_skip_dialog_message`], 0x0068DC10).
@@ -694,6 +757,7 @@ mod tests {
         children: Vec<u32>,
         cutscene: bool,
         condition: C,
+        fast: bool,
     }
 
     impl Line for L {
@@ -723,7 +787,7 @@ mod tests {
             &self.children
         }
         fn fast_path(&self) -> bool {
-            false
+            self.fast
         }
         fn skip(&self) -> bool {
             false
@@ -1262,15 +1326,19 @@ mod tests {
     }
 
     /// `OfferReplies` 0x007F1A40, `ShowResponses` 0x00690B70: an NPC line with no reply child offers the empty "continue"
-    /// (-1), which the mode's update then takes by itself when its voice ends; a line whose only reply has no text offers
-    /// that reply.
+    /// (-1, 0x007F1DA2), which the mode's update then takes by itself when its voice ends; a line whose only reply has no
+    /// text offers that reply (0x007F1C28). Each is offered at its timer's run out (0x0068E210), not at its show.
     #[test]
-    fn a_line_with_no_reply_offers_the_empty_continue() {
+    fn offer_replies_0x007f1a40_a_shown_line_with_no_worded_reply_offers_the_first_empty_or_continue() {
         let mut world = World::default();
         let mut scripts = Ran::default();
         let lines = vec![
-            Some(L::default()),
             Some(L {
+                text: 5,
+                ..Default::default()
+            }),
+            Some(L {
+                text: 5,
                 children: vec![2],
                 ..Default::default()
             }),
@@ -1290,6 +1358,7 @@ mod tests {
             passed: 0,
         };
         assert!(playing.show_line(&mut run, &lines, 0, &mut cleared));
+        playing.tick_timer(&mut run, &lines, 1.0);
         assert_eq!(
             playing.replies,
             [crate::conversation::NO_REPLY],
@@ -1299,16 +1368,52 @@ mod tests {
         assert!(crate::staging::lone_reply(playing.replies.len(), true));
         // A line whose only reply has no text offers that reply, the empty "continue" the file wrote.
         assert!(playing.show_line(&mut run, &lines, 1, &mut cleared));
+        playing.timer.show(Some(0.0));
+        playing.tick_timer(&mut run, &lines, 1.0);
         assert_eq!(playing.replies, [2]);
         assert!(playing.first_reply_empty(&lines, &text_empty), "its text is empty");
     }
 
-    /// A conversation whose line is shown, its timer not yet run out, with these replies.
+    /// A conversation whose line is shown, its timer not yet run out, with these replies. Dialogue mode is not begun, so
+    /// an offer (`OfferReplies` 0x007F1A40, +0x34 clear at 0x007F1DF7) leaves them as they are.
     fn shown_with(replies: Vec<u32>) -> Playing {
         let mut playing = playing_of(9, 1);
         playing.replies = replies;
         playing.timer.show(Some(5.0));
         playing
+    }
+
+    /// `playing`'s Skip (`handle_message_skip_dialog_message`), its offer reading `lines` in a world of its own.
+    fn skip(
+        playing: &mut Playing,
+        fade: &mut CancelFade,
+        seek: Option<&mut dyn FnMut() -> bool>,
+        lines: &[Option<L>],
+    ) -> SkipDialog {
+        let mut world = World::default();
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner: 9,
+            passed: 0,
+        };
+        playing.handle_message_skip_dialog_message(&mut run, lines, fade, seek)
+    }
+
+    /// `playing`'s line cut finished (`cut_finished`), its offer reading `lines` in a world of its own.
+    fn finish_cut(playing: &mut Playing, lines: &[Option<L>], shows_continue: bool) {
+        let mut world = World::default();
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner: 9,
+            passed: 0,
+        };
+        playing.cut_finished(&mut run, lines, shows_continue);
     }
 
     /// `HandleMessage_SkipDialogMessage` 0x0068DC10: while the lockout (+0x258) is above 0 (0x0068DC5A) a Skip is ignored:
@@ -1323,10 +1428,7 @@ mod tests {
             asked = true;
             false
         };
-        assert_eq!(
-            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
-            SkipDialog::Ignored
-        );
+        assert_eq!(skip(&mut playing, &mut fade, Some(&mut seek), &[]), SkipDialog::Ignored);
         assert!(!asked, "the cut is not asked");
         assert!(!fade.resets_face());
         assert!(!playing.timer.offered());
@@ -1334,7 +1436,7 @@ mod tests {
         playing.lockout.tick(crate::staging::SKIP_LOCKOUT);
         assert_eq!(playing.lockout.left(), 0.0);
         assert_eq!(
-            playing.handle_message_skip_dialog_message(&mut fade, None, true),
+            skip(&mut playing, &mut fade, None, &[]),
             SkipDialog::Passed {
                 cut_skipped: false,
                 took: true
@@ -1350,7 +1452,7 @@ mod tests {
         let mut fade = CancelFade::default();
         let mut playing = shown_with(vec![3]);
         let mut seek = || true;
-        playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), false);
+        skip(&mut playing, &mut fade, Some(&mut seek), &[]);
         assert!(fade.resets_face());
     }
 
@@ -1365,10 +1467,7 @@ mod tests {
             asked += 1;
             true
         };
-        assert_eq!(
-            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
-            SkipDialog::Sought
-        );
+        assert_eq!(skip(&mut playing, &mut fade, Some(&mut seek), &[]), SkipDialog::Sought);
         assert_eq!(asked, 1);
         assert!(!playing.timer.offered());
         assert_eq!(playing.queued, None);
@@ -1383,7 +1482,7 @@ mod tests {
         let mut playing = shown_with(vec![crate::conversation::NO_REPLY]);
         let mut seek = || false;
         assert_eq!(
-            playing.handle_message_skip_dialog_message(&mut fade, Some(&mut seek), true),
+            skip(&mut playing, &mut fade, Some(&mut seek), &[]),
             SkipDialog::Passed {
                 cut_skipped: true,
                 took: true
@@ -1400,7 +1499,7 @@ mod tests {
         let mut fade = CancelFade::default();
         let mut playing = shown_with(vec![3]);
         assert_eq!(
-            playing.handle_message_skip_dialog_message(&mut fade, None, false),
+            skip(&mut playing, &mut fade, None, &[]),
             SkipDialog::Passed {
                 cut_skipped: false,
                 took: false
@@ -1416,16 +1515,16 @@ mod tests {
         let mut fade = CancelFade::default();
         let mut playing = shown_with(vec![3]);
         assert!(!playing.timer.offered());
-        playing.handle_message_skip_dialog_message(&mut fade, None, false);
+        skip(&mut playing, &mut fade, None, &[]);
         assert!(playing.timer.offered());
         assert_eq!(playing.timer.seconds(), -1.0);
         let mut zero = shown_with(vec![3]);
         zero.timer.show(Some(0.0));
         assert!(!zero.timer.offered(), "a timer at 0 is not below it");
-        zero.handle_message_skip_dialog_message(&mut fade, None, false);
+        skip(&mut zero, &mut fade, None, &[]);
         assert!(zero.timer.offered(), "a timer at 0 is offered too");
         let before = playing.timer;
-        playing.handle_message_skip_dialog_message(&mut fade, None, false);
+        skip(&mut playing, &mut fade, None, &[]);
         assert_eq!(playing.timer, before, "already offered");
     }
 
@@ -1447,10 +1546,9 @@ mod tests {
         for replies in [vec![crate::conversation::NO_REPLY], vec![1], vec![1, 0]] {
             let mut fade = CancelFade::default();
             let mut playing = shown_with(replies.clone());
-            let first_empty = playing.first_reply_empty(&lines, &text_empty);
-            assert!(first_empty, "{replies:?}");
+            assert!(playing.first_reply_empty(&lines, &text_empty), "{replies:?}");
             assert_eq!(
-                playing.handle_message_skip_dialog_message(&mut fade, None, first_empty),
+                skip(&mut playing, &mut fade, None, &lines),
                 SkipDialog::Passed {
                     cut_skipped: false,
                     took: true
@@ -1463,7 +1561,7 @@ mod tests {
         let mut fade = CancelFade::default();
         let mut queued = shown_with(vec![1, 0]);
         queued.queued = Some(1);
-        queued.handle_message_skip_dialog_message(&mut fade, None, true);
+        skip(&mut queued, &mut fade, None, &lines);
         assert_eq!(queued.queued, Some(1));
     }
 
@@ -1480,10 +1578,9 @@ mod tests {
             let mut fade = CancelFade::default();
             fade.skip();
             let mut playing = shown_with(replies.clone());
-            let first_empty = playing.first_reply_empty(&lines, &text_empty);
-            assert!(!first_empty, "{replies:?}");
+            assert!(!playing.first_reply_empty(&lines, &text_empty), "{replies:?}");
             assert_eq!(
-                playing.handle_message_skip_dialog_message(&mut fade, None, first_empty),
+                skip(&mut playing, &mut fade, None, &lines),
                 SkipDialog::Passed {
                     cut_skipped: false,
                     took: false
@@ -1492,17 +1589,6 @@ mod tests {
             assert_eq!(playing.queued, None, "{replies:?}");
             assert!(!fade.resets_face(), "{replies:?}");
         }
-        // No replies: nothing taken even with the caller's first-empty set.
-        let mut fade = CancelFade::default();
-        let mut none = shown_with(Vec::new());
-        assert_eq!(
-            none.handle_message_skip_dialog_message(&mut fade, None, true),
-            SkipDialog::Passed {
-                cut_skipped: false,
-                took: false
-            }
-        );
-        assert!(!fade.resets_face());
     }
 
     /// `GameModeDialog::Enter` (0x0068FE40): the mode is entered before the start line is played (`GameMode::Enter` at
@@ -1553,13 +1639,303 @@ mod tests {
     fn a_finished_cut_offers_the_replies_and_takes_a_lone_empty_one() {
         let mut playing = playing_of(9, 1);
         playing.replies = vec![crate::conversation::NO_REPLY];
-        playing.cut_finished(true, true);
+        finish_cut(&mut playing, &[], true);
         assert!(
             playing.timer.offered() && !playing.continue_now,
             "the continue is shown, so waited for"
         );
-        playing.cut_finished(false, true);
+        finish_cut(&mut playing, &[], false);
         assert!(playing.continue_now);
+    }
+
+    /// An NPC line with these children: text 5 where `shown`, else none and no cut (passed over).
+    fn npc(shown: bool, children: Vec<u32>) -> Option<L> {
+        Some(L {
+            text: if shown { 5 } else { 0 },
+            children,
+            ..Default::default()
+        })
+    }
+
+    /// A player's reply with this text (`u32::MAX`: none).
+    fn reply(text: u32) -> Option<L> {
+        Some(L {
+            player: true,
+            text,
+            ..Default::default()
+        })
+    }
+
+    /// A player's reply with text whose condition's script answers 0 under [`Ran`] (no answer): never available.
+    fn unavailable() -> Option<L> {
+        Some(L {
+            player: true,
+            text: 7,
+            condition: C {
+                script: "no".into(),
+                parameter: 0,
+            },
+            ..Default::default()
+        })
+    }
+
+    /// `run` over `world` and `scripts` for the owner 9, `passed` lines passed over.
+    fn run_on<'a>(world: &'a mut World, scripts: &'a mut dyn Scripts, passed: u32) -> Run<'a> {
+        Run {
+            world,
+            scripts,
+            text_empty: &text_empty,
+            owner: 9,
+            passed,
+        }
+    }
+
+    /// A conversation that has begun dialogue mode (+0x34), at its line 0.
+    fn begun() -> Playing {
+        let mut playing = playing_of(9, 1);
+        playing.begun = true;
+        playing
+    }
+
+    /// `OfferReplies` (0x007F1A40) keeps only children that are player lines (label RPLY, 0x007F1BA9) and available
+    /// (`IsLineAvailable`, CALL at 0x007F1BBB): an NPC child and a reply whose condition fails are not offered.
+    #[test]
+    fn offer_replies_0x007f1a40_offers_only_available_player_children() {
+        let lines = vec![npc(true, vec![1, 2, 3]), npc(true, vec![]), unavailable(), reply(8)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        let offer = playing.offer_replies(&mut run_on(&mut world, &mut scripts, 0), &lines, 0);
+        assert_eq!(offer, ReplyOffer::Shown);
+        assert_eq!(playing.replies, [3]);
+    }
+
+    /// `OfferReplies` (0x007F1A40) pushes every available reply with text in the file's order (0x007F1C37) and leaves the
+    /// empty ones out; `ShowResponses` (0x00690B70) puts the first FastPath one on top.
+    #[test]
+    fn offer_replies_0x007f1a40_offers_every_worded_reply_fast_path_first() {
+        let fast = Some(L {
+            player: true,
+            text: 9,
+            fast: true,
+            ..Default::default()
+        });
+        let lines = vec![npc(true, vec![1, 2, 3, 4]), reply(u32::MAX), reply(7), reply(8), fast];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        playing.offer_replies(&mut run_on(&mut world, &mut scripts, 0), &lines, 0);
+        assert_eq!(playing.replies, [4, 2, 3]);
+    }
+
+    /// `OfferReplies` (0x007F1A40) with no available reply with text, for a line shown: the first available empty reply
+    /// alone (0x007F1C28, pushed at 0x007F1DA2), or the -1 continue where none is available.
+    #[test]
+    fn offer_replies_0x007f1a40_offers_the_first_empty_reply_or_the_continue_for_a_shown_line() {
+        let cases: [(Vec<u32>, Vec<u32>); 3] = [
+            (vec![1, 2], vec![1]),
+            (vec![], vec![crate::conversation::NO_REPLY]),
+            (vec![3], vec![crate::conversation::NO_REPLY]),
+        ];
+        for (children, offered) in cases {
+            let lines = vec![npc(true, children.clone()), reply(u32::MAX), reply(0), unavailable()];
+            let (mut world, mut scripts) = (World::default(), Ran::default());
+            let mut playing = begun();
+            let offer = playing.offer_replies(&mut run_on(&mut world, &mut scripts, 0), &lines, 0);
+            assert_eq!(offer, ReplyOffer::Shown, "{children:?}");
+            assert_eq!(playing.replies, offered, "{children:?}");
+        }
+    }
+
+    /// `OfferReplies` (0x007F1A40) with no available reply with text, for a line passed over (no text and no cut): nothing
+    /// offered, the line's timer to 0 (0x007F1E66), the count of lines passed over up one (0x007F1E70), and `Advance` given
+    /// the first available empty reply, or -1 (none) where there is none (0x007F1E78).
+    #[test]
+    fn offer_replies_0x007f1a40_passes_a_line_passed_over_on_with_its_first_empty_reply() {
+        for (children, on) in [(vec![1, 2], Some(1)), (vec![], None), (vec![3], None)] {
+            let lines = vec![npc(false, children.clone()), reply(u32::MAX), reply(0), unavailable()];
+            let (mut world, mut scripts) = (World::default(), Ran::default());
+            let mut playing = begun();
+            playing.replies = vec![7];
+            playing.timer.show(Some(3.0));
+            let mut run = run_on(&mut world, &mut scripts, 2);
+            assert_eq!(
+                playing.offer_replies(&mut run, &lines, 0),
+                ReplyOffer::PassedOn(on),
+                "{children:?}"
+            );
+            assert_eq!(run.passed, 3, "{children:?}");
+            assert_eq!(playing.timer.seconds(), 0.0, "{children:?}");
+            assert_eq!(playing.replies, [7], "nothing offered: {children:?}");
+        }
+    }
+
+    /// `OfferReplies` (0x007F1A40): a line passed over with an available reply that has text is not passed on; its replies
+    /// are offered and the count of lines passed over goes back to 0 (0x007F1E22).
+    #[test]
+    fn offer_replies_0x007f1a40_offers_the_worded_replies_of_a_line_passed_over() {
+        let lines = vec![npc(false, vec![1, 2]), reply(u32::MAX), reply(7)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        playing.passed = 2;
+        let mut run = run_on(&mut world, &mut scripts, 2);
+        assert_eq!(playing.offer_replies(&mut run, &lines, 0), ReplyOffer::Shown);
+        assert_eq!(playing.replies, [2]);
+        assert_eq!((run.passed, playing.passed), (0, 0));
+    }
+
+    /// `OfferReplies` (0x007F1A40) calls `ShowResponses` only where the conversation has begun dialogue mode (+0x34,
+    /// 0x007F1DF7): one that has not leaves the offered replies as they were, and still answers true with the count at 0.
+    #[test]
+    fn offer_replies_0x007f1a40_shows_nothing_before_dialogue_mode_is_begun() {
+        let lines = vec![npc(true, vec![1]), reply(7)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = playing_of(9, 1);
+        assert!(!playing.begun);
+        playing.replies = vec![4];
+        let mut run = run_on(&mut world, &mut scripts, 3);
+        assert_eq!(playing.offer_replies(&mut run, &lines, 0), ReplyOffer::Shown);
+        assert_eq!(playing.replies, [4]);
+        assert_eq!(run.passed, 0);
+        playing.begun = true;
+        playing.offer_replies(&mut run, &lines, 0);
+        assert_eq!(playing.replies, [1]);
+    }
+
+    /// `OfferReplies` (0x007F1A40): every offer sets the count of lines passed over (+0x90) to 0 (0x007F1E22) and answers
+    /// true (0x007F1E31).
+    #[test]
+    fn offer_replies_0x007f1a40_resets_the_count_of_lines_passed_over() {
+        let lines = vec![npc(true, vec![1]), reply(u32::MAX)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        playing.passed = 5;
+        let mut run = run_on(&mut world, &mut scripts, 5);
+        assert_eq!(playing.offer_replies(&mut run, &lines, 0), ReplyOffer::Shown);
+        assert_eq!((run.passed, playing.passed), (0, 0));
+    }
+
+    /// Scripts whose every condition answers whether the gate is open.
+    struct Gate(bool);
+
+    impl Scripts for Gate {
+        fn run(&mut self, _: &mut World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(Some(i32::from(self.0)))
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// PlayLine (0x007F1EF0) gives a line shown no replies (`ShowResponses` of an empty vector, CALL at 0x007F21D5): they are
+    /// found by `OfferReplies` only at the offer (the timer's run out, 0x0068E210), so a reply's condition counts as it stands
+    /// then, not as it stood at the show.
+    #[test]
+    fn offer_replies_0x007f1a40_reads_the_conditions_at_the_offer_not_the_show() {
+        let gated = Some(L {
+            player: true,
+            text: 7,
+            condition: C {
+                script: "gate".into(),
+                parameter: 0,
+            },
+            ..Default::default()
+        });
+        let lines = vec![npc(true, vec![1]), gated];
+        for (at_show, at_offer, offered) in [
+            (false, true, vec![1]),
+            (true, false, vec![crate::conversation::NO_REPLY]),
+        ] {
+            let mut world = World::default();
+            let mut gate = Gate(at_show);
+            let mut playing = playing_of(9, 1);
+            playing.replies = vec![4];
+            assert!(playing.show_line(
+                &mut run_on(&mut world, &mut gate, 0),
+                &lines,
+                0,
+                &mut Cleared::default()
+            ));
+            assert!(playing.replies.is_empty(), "none at the show");
+            gate.0 = at_offer;
+            playing.tick_timer(&mut run_on(&mut world, &mut gate, 0), &lines, 1.0);
+            assert_eq!(playing.replies, offered, "gate {at_show} then {at_offer}");
+        }
+    }
+
+    /// `GameModeDialog::Update`'s tail (0x0068E1C7): the timer runs down and offers the replies (`OfferReplies` at
+    /// 0x0068E210) only once it runs out, and only once.
+    #[test]
+    fn offer_replies_0x007f1a40_comes_at_the_timers_run_out() {
+        let lines = vec![npc(true, vec![1]), reply(7)];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = begun();
+        playing.timer.show(Some(2.0));
+        let mut run = run_on(&mut world, &mut scripts, 0);
+        playing.tick_timer(&mut run, &lines, 0.1);
+        assert!(playing.replies.is_empty() && !playing.timer.offered());
+        playing.tick_timer(&mut run, &lines, 10.0);
+        assert_eq!(playing.replies, [1]);
+        playing.replies.clear();
+        playing.tick_timer(&mut run, &lines, 10.0);
+        assert!(playing.replies.is_empty(), "offered once");
+    }
+
+    /// `HandleMessage_SkipDialogMessage` (0x0068DC10) offers the replies (`OfferReplies` at 0x0068DCFD) before its first-empty
+    /// test (0x0068DD25), which reads the replies just offered: a lone empty reply found by the offer is taken.
+    #[test]
+    fn offer_replies_0x007f1a40_from_skip_is_read_by_its_first_empty_test() {
+        let lines = vec![npc(true, vec![1]), reply(u32::MAX)];
+        let mut fade = CancelFade::default();
+        let mut playing = shown_with(Vec::new());
+        playing.begun = true;
+        assert_eq!(
+            skip(&mut playing, &mut fade, None, &lines),
+            SkipDialog::Passed {
+                cut_skipped: false,
+                took: true
+            }
+        );
+        assert_eq!(playing.replies, [1]);
+        assert_eq!(playing.queued, Some(0));
+    }
+
+    /// `GameModeDialog::Update` at a finished cut offers the replies (`OfferReplies` at 0x0068DE9D) before its lone-reply
+    /// test (0x0068DED1): a lone empty reply the offer found is taken by itself where no "(Continue.)" is shown.
+    #[test]
+    fn offer_replies_0x007f1a40_from_a_finished_cut_is_read_by_its_lone_reply_test() {
+        let lines = vec![npc(true, vec![1]), reply(u32::MAX)];
+        let mut playing = shown_with(Vec::new());
+        playing.begun = true;
+        finish_cut(&mut playing, &lines, false);
+        assert_eq!(playing.replies, [1]);
+        assert!(playing.continue_now);
+    }
+
+    /// PlayLine (0x007F1EF0) calls `OfferReplies` for a line passed over (0x007F21A2), whose `Advance` with its first empty
+    /// reply (0x007F1E78) plays that reply's NPC child: the conversation goes on to it, the count back at 0 once it is shown.
+    #[test]
+    fn offer_replies_0x007f1a40_passes_through_to_the_empty_replys_next_line() {
+        let lines = vec![
+            npc(false, vec![1]),
+            Some(L {
+                player: true,
+                text: u32::MAX,
+                children: vec![2],
+                ..Default::default()
+            }),
+            npc(true, vec![]),
+        ];
+        let (mut world, mut scripts) = (World::default(), Ran::default());
+        let mut playing = playing_of(9, 1);
+        let mut run = run_on(&mut world, &mut scripts, 0);
+        assert!(playing.arrive(&mut run, &lines, 0, &mut Cleared::default()));
+        assert_eq!(playing.line, 2);
+        assert_eq!(playing.passed, 0);
+        assert!(playing.replies.is_empty(), "the line shown offers at its timer");
     }
 
     /// `HandleMessage_SelectResponseMessage` 0x0068D050 and `QueueReply` 0x0068D020: a reply chosen while the lockout after a

@@ -2665,7 +2665,7 @@ pub(crate) fn hold_replies(
     mut cutscenes: ResMut<Cutscenes>,
     mut held: ResMut<crate::conversation::dialogue::RepliesHeld>,
     mut dialogue: ResMut<crate::conversation::dialogue::Dialogue>,
-    talks: Res<crate::conversation::dialogue::Talks>,
+    mut offer: crate::conversation::dialogue::ReplyWorld,
 ) {
     let speaking = dialogue.voice_speaking(time.elapsed_secs());
     if let Some(playing) = cutscenes.playing.as_mut()
@@ -2674,7 +2674,7 @@ pub(crate) fn hold_replies(
         && !playing.continued
     {
         playing.continued = true;
-        dialogue.cut_finished(&talks, playing.shows_continue());
+        dialogue.cut_finished(&mut offer, playing.shows_continue());
     }
     let hold = dialogue.cut_holds_replies();
     if held.0 != hold {
@@ -2991,7 +2991,7 @@ fn skip(
     mut music: MessageWriter<crate::audio::music::MusicCommand>,
     mut movies: ResMut<crate::ui::video::Movies>,
     mut dialogue: Option<ResMut<crate::conversation::dialogue::Dialogue>>,
-    talks: Option<Res<crate::conversation::dialogue::Talks>>,
+    mut offer: crate::conversation::dialogue::ReplyWorld,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
     let (cut, dialog) = keys.read().fold((false, false), |(c, d), m| match m {
@@ -3029,7 +3029,7 @@ fn skip(
         // script cutscene's skip to its end sets too.
         Some(dialogue) => {
             use paragon_core::conversation::playing::SkipDialog;
-            let skip = dialogue.cut_skipped(talks.as_deref(), &mut || playing.seek_marker());
+            let skip = dialogue.cut_skipped(&mut offer, &mut || playing.seek_marker());
             match skip {
                 None | Some(SkipDialog::Ignored) => return,
                 Some(SkipDialog::Sought) => true,

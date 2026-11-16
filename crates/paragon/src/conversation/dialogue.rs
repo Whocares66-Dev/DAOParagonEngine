@@ -268,20 +268,18 @@ impl Dialogue {
     }
 
     /// A Skip while a line's cut plays (cutscene.rs, whose player `seek` asks for its next skip marker;
-    /// `HandleMessage_SkipDialogMessage` 0x0068DC10, core's `Playing::handle_message_skip_dialog_message`). None without a
-    /// conversation.
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10, core's `Playing::handle_message_skip_dialog_message`, which offers the
+    /// replies with `offer`'s world). None without a conversation.
     pub fn cut_skipped(
         &mut self,
-        talks: Option<&Talks>,
+        offer: &mut ReplyWorld<'_>,
         seek: &mut dyn FnMut() -> bool,
     ) -> Option<rules::playing::SkipDialog> {
         let playing = self.0.as_mut()?;
-        let first_empty = talks.is_some_and(|talks| playing.first_reply_empty(talks));
-        Some(
-            playing
-                .state
-                .handle_message_skip_dialog_message(&mut self.1, Some(seek), first_empty),
-        )
+        let fade = &mut self.1;
+        offer.with(playing, |state, run, lines| {
+            state.handle_message_skip_dialog_message(run, lines, fade, Some(seek))
+        })
     }
 
     /// Whether the line's cut holds its replies back (core's `Playing::cut_holds_replies`).
@@ -311,11 +309,10 @@ impl Dialogue {
     }
 
     /// The line's cut has finished (`CutscenePlayer::IsFinished` 0x007CD290), as `GameModeDialog::Update` sees it (core's
-    /// `Playing::cut_finished`).
-    pub fn cut_finished(&mut self, talks: &Talks, shows_continue: bool) {
+    /// `Playing::cut_finished`, which offers the replies with `offer`'s world).
+    pub fn cut_finished(&mut self, offer: &mut ReplyWorld<'_>, shows_continue: bool) {
         if let Some(p) = self.0.as_mut() {
-            let first_empty = p.first_reply_empty(talks);
-            p.state.cut_finished(shows_continue, first_empty);
+            offer.with(p, |state, run, lines| state.cut_finished(run, lines, shows_continue));
         }
     }
 
@@ -822,6 +819,51 @@ fn with_run<R>(run: &mut Runner<'_>, rule: impl FnOnce(&mut rules::playing::Run<
     let answer = rule(&mut core);
     run.passed = core.passed;
     answer
+}
+
+/// The world an offer of the replies reads (`OfferReplies` 0x007F1A40 asks each reply's `IsLineAvailable`, whose conditions
+/// run scripts and read plots), for the systems outside this module that offer them (cutscene.rs: a line cut's Skip and its
+/// finish).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct ReplyWorld<'w> {
+    install: Option<Res<'w, crate::world::level::Install>>,
+    world: Option<ResMut<'w, ScriptWorld>>,
+    cache: Option<ResMut<'w, ScriptCache>>,
+    talks: Option<Res<'w, Talks>>,
+}
+
+impl ReplyWorld<'_> {
+    /// `rule` run on the conversation's rules with its lines and this world; none where a resource is missing (an app with no
+    /// install, which plays no conversation).
+    fn with<R>(
+        &mut self,
+        playing: &mut Playing,
+        rule: impl FnOnce(&mut rules::playing::Playing, &mut rules::playing::Run<'_>, &[Option<LineRef<'_>>]) -> R,
+    ) -> Option<R> {
+        let (Some(install), Some(world), Some(cache), Some(talks)) = (
+            self.install.as_deref(),
+            self.world.as_deref_mut(),
+            self.cache.as_deref_mut(),
+            self.talks.as_deref(),
+        ) else {
+            return None;
+        };
+        let mut scripts = Installed {
+            install: &install.0,
+            cache,
+            talks: Some(talks),
+        };
+        let mut run = Runner {
+            world,
+            scripts: &mut scripts,
+            talks,
+            owner: playing.state.owner,
+            passed: playing.state.passed,
+        };
+        let lines = lines_of(&playing.conversation);
+        let state = &mut playing.state;
+        Some(with_run(&mut run, |run| rule(state, run, &lines)))
+    }
 }
 
 /// A dialogue gone (core's `Playing::close`: the mode's leave deletes the conversation, `~Conversation` 0x007F0F50): its end
@@ -1757,12 +1799,28 @@ fn choose(
     let dialogue = &mut *dialogue;
     let Some(playing) = dialogue.0.as_mut() else { return };
     let dt = time.delta_secs();
+    let owner = playing.owner;
+    let mut scripts = Installed {
+        install: &install.0,
+        cache: &mut cache,
+        talks: Some(&talks),
+    };
+    let mut run = Runner {
+        world: &mut world,
+        scripts: &mut scripts,
+        talks: &talks,
+        owner,
+        passed: playing.passed,
+    };
     // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
     // finish offers them, `cut_finished`), and the lockout (0x0068DE0C) and the line's timer run down as the update has them
-    // on the cut's path too (0x0068DE6E and 0x0068DF6C reach 0x0068E1C7; #436).
+    // on the cut's path too (0x0068DE6E and 0x0068DF6C reach 0x0068E1C7; #436), the timer's run out offering the replies
+    // (`OfferReplies` at 0x0068E210, core's `Playing::tick_timer`).
     if held.0 {
         playing.lockout.tick(dt);
-        playing.timer.tick(dt);
+        let lines = lines_of(&playing.conversation);
+        let state = &mut playing.state;
+        with_run(&mut run, |run| state.tick_timer(run, &lines, dt));
         return;
     }
     let given = input.0.take();
@@ -1802,24 +1860,15 @@ fn choose(
         .and_then(|c| c.playing.as_ref())
         .is_some_and(|p| p.is_line_cut());
     if !cut_up && (skipped || given == Some(0)) {
-        let first_empty = playing.first_reply_empty(&talks);
-        playing.handle_message_skip_dialog_message(&mut dialogue.1, None, first_empty);
+        let lines = lines_of(&playing.conversation);
+        let state = &mut playing.state;
+        let fade = &mut dialogue.1;
+        with_run(&mut run, |run| {
+            state.handle_message_skip_dialog_message(run, &lines, fade, None)
+        });
     }
     // The post-skip lockout runs down with the frame (0x0068DE0C).
     playing.lockout.tick(dt);
-    let owner = playing.owner;
-    let mut scripts = Installed {
-        install: &install.0,
-        cache: &mut cache,
-        talks: Some(&talks),
-    };
-    let mut run = Runner {
-        world: &mut world,
-        scripts: &mut scripts,
-        talks: &talks,
-        owner,
-        passed: playing.passed,
-    };
     let now = time.elapsed_secs();
     let first_empty = playing.first_reply_empty(&talks);
     // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
@@ -1853,9 +1902,13 @@ fn choose(
         take = take.or(Some(0));
         playing.lockout.start();
     }
-    // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; at 0 or less the replies are offered
-    // (0x0068E1FD).
-    playing.timer.tick(dt);
+    // The timer's tail (0x0068E1C7): while it is not below 0 it runs down by the frame; at 0 or less the replies of the line
+    // shown are offered (0x0068E1FD, `OfferReplies` at 0x0068E210: core's `Playing::tick_timer`).
+    {
+        let lines = lines_of(&playing.conversation);
+        let state = &mut playing.state;
+        with_run(&mut run, |run| state.tick_timer(run, &lines, dt));
+    }
     // The reply as `TakeReply` has it (0x0068D8F0, `Playing::take_reply`): -1 is the line's own continue, which goes on
     // (`Advance(-1)`); a reply with text is journalled; the next line shown is voiced afresh, the same line again too.
     let Some(index) = take else { return };
@@ -2043,7 +2096,22 @@ fn voice_line(
             paragon_core::staging::line_length(voice, no_vo)
         });
         playing.state.timer.show(length);
-        playing.state.timer.tick(time.delta_secs());
+        // Its run out offers the replies of the line (`OfferReplies` at 0x0068E210, core's `Playing::tick_timer`).
+        let mut scripts = Installed {
+            install: &install.0,
+            cache: &mut cache,
+            talks: Some(&talks),
+        };
+        let mut run = Runner {
+            world: &mut world,
+            scripts: &mut scripts,
+            talks: &talks,
+            owner: playing.owner,
+            passed: playing.passed,
+        };
+        let lines = lines_of(&playing.conversation);
+        let state = &mut playing.state;
+        with_run(&mut run, |run| state.tick_timer(run, &lines, time.delta_secs()));
     }
     if reset {
         cancel.write(crate::audio::CancelFadeOut(VoiceSlot::Conversation));
