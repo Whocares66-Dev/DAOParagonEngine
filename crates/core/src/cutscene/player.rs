@@ -55,7 +55,7 @@ impl Paired {
 ///
 /// Mapped here, before the player's state 1 binds, the actor is not resolved there: `Actor::Bind` 0x007E36B0 asks the
 /// resolver only while its mapped object (+0x1C0) is -1 ([`bound_object`]), and the object goes into no list of bound
-/// objects ([`Henchmen::bound`], which only that resolution fills at 0x007E3831).
+/// objects ([`Henchmen::bound`], which only that resolution fills at 0x007E385D).
 ///
 /// Left: the bind record's put-back byte (+0x38, LoadCutscene's `PUSH 1` at 0x0066D4C1, stored at 0x007E328F), which the
 /// release works out itself ([`super::bind_put_back`]); the object's fade reset and its +0x23D cleared (0x007E30E1,
@@ -112,6 +112,52 @@ pub fn bind_object_to_actor(world: &World, object: u32, actor: &mut Paired) -> b
     true
 }
 
+/// What `EC::Cutscene::Actor::Bind` (0x007E36B0) makes for an actor that is bound nothing ([`bind_own_model`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnModel {
+    /// The bare model its file names (the actor's +0x154, made at 0x007E38B3 or 0x007E38F5): no model holder, so
+    /// `Actor::GetEntity` (0x007CF410) answers none for it.
+    Model,
+    /// The figure assembled from its creature template (the actor's +0x1E0, 0x007E3902..0x007E39B3), which `GetEntity`
+    /// answers.
+    Figure,
+}
+
+/// `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3862..0x007E39B3), for an actor with no model (+0x154), no mapped creature
+/// (+0x1C0) and no figure (+0x1E0) once its mapping tag is resolved: what it makes of its own. An actor that names a model
+/// (`model`, the name at +0x28, its length at +0x3C tested at 0x007E3889) has that model made, whatever template it names
+/// too; only one that names none has the figure of its creature template (`creature`, +0x1C4, its length at +0x1D8 tested
+/// at 0x007E3902), its look cleared of the slots the actor does not keep (`ClearUnmaskedSlots` 0x007CD1C0 at 0x007E3928,
+/// [`crate::animation::character::cut_keeps`]); one that names neither has nothing. A pair or a resolved object that left
+/// the null model ([`Paired::null_model`]) has given the actor a name, so its template is not looked at.
+///
+/// Left:
+/// - a crust's model (+0x508 not -1, 0x007E38C0..0x007E38F7), made over its parent actor's model handle (the graphics'
+///   slot 0x88) and not made where the player has no actor of that id (the `JZ` at 0x007E38CE): the host draws a crust
+///   as the effects' own;
+/// - the figure's weapon models of slots 3 and 4 (`EquipWeaponModel` 0x006A6940, the loop at 0x007E3980) and its overlay
+///   tree (`AddOverlayTree` 0x007DDA00), the host's as it draws a template's creature;
+/// - the template's model not made (`AnimBase::Create` 0x00A61770 null, the `JZ` at 0x007E3947): a host with no model
+///   for the template draws none.
+pub fn bind_own_model(model: &str, creature: &str) -> Option<OwnModel> {
+    if !model.is_empty() {
+        Some(OwnModel::Model) // the `JZ` at 0x007E388D not taken
+    } else if !creature.is_empty() {
+        Some(OwnModel::Figure) // the `JZ` at 0x007E3909 not taken
+    } else {
+        None
+    }
+}
+
+/// The scale `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3B35..0x007E3B5F) gives the actor's model
+/// (`GetModelHandle` 0x007D0640: a mapped creature's, its template's figure's, else its bare model; the model's slot 0xAC,
+/// its one scale factor): the actor's CutsceneActorScale (+0x510, the file's field 5226, 1 where unwritten: 0x007E03E6),
+/// only where it is not exactly 1 (`FLD1`, `FCOMP` and the `JNP` at 0x007E3B42); none leaves the model's scale as it is.
+/// Nothing of `Bind` puts a mapped creature's scale back.
+pub fn bind_model_scale(scale: f32) -> Option<f32> {
+    (scale != 1.0).then_some(scale)
+}
+
 /// Whether `CutscenePlayer::BindObjectToActor` (0x007E30B0) makes the actor it binds the cut's henchman actor (+0x22C, set at
 /// 0x007E31C9 before `ApplyHenchmanActions` 0x007DF120 is called at 0x007E31CF): only for a creature (the object's slot 0x10,
 /// the branch at 0x007E3189; a placeable's at 0x007E31D6 never asks), only while the player has none yet (+0x22C zero,
@@ -165,7 +211,7 @@ pub fn bound_object(world: &World, tag: &str, owner: &[(String, u32)], taken: &m
         // Any other tag: `ResolveTag` with no index (`PUSH 0` at 0x007E374E).
         resolve_tag(world, tag, owner, 0)
     };
-    // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E3831).
+    // Bound where the object is (`GetObjectById` answers it) and was not bound before; the id is then kept (0x007E385D).
     let found = found.filter(|id| !taken.bound.contains(id) && world.get(*id).is_some());
     taken.bound.extend(found);
     found
@@ -1019,6 +1065,59 @@ mod tests {
         assert!(actor.null_model);
         assert_eq!(taken.bound, [mark]);
         assert_eq!(bound_object(&world, "mark", &[], &mut taken), None);
+    }
+
+    /// The CALL at 0x007E3847: what the mapping tag resolved goes through `BindObjectToActor` (0x007E30B0), which maps a
+    /// creature (0x007E3196), binds a placeable (0x007E31E4) and leaves any other kind the null model with nothing bound
+    /// (0x007E32F8).
+    #[test]
+    fn actor_bind_0x007e36b0_binds_what_its_tag_resolved_by_its_kind() {
+        let (mut world, area, _, _) = resolve_world();
+        let at = Vec3::new(1.0, 0.0, 0.0);
+        let guard = world.add(ObjectType::Creature, "guard", "guard", area, at);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, at);
+        let mark = world.add(ObjectType::Waypoint, "mark", "mark", area, at);
+        let mut taken = Henchmen::default();
+        let mut bind = |tag: &str| {
+            let mut actor = Paired::default();
+            let found = bound_object(&world, tag, &[], &mut taken).unwrap();
+            assert!(bind_object_to_actor(&world, found, &mut actor));
+            actor
+        };
+        let actor = bind("guard");
+        assert_eq!(
+            (actor.creature, actor.placeable, actor.null_model),
+            (Some(guard), None, false)
+        );
+        let actor = bind("chest");
+        assert_eq!(
+            (actor.creature, actor.placeable, actor.null_model),
+            (None, Some(chest), false)
+        );
+        let actor = bind("mark");
+        assert_eq!((actor.object(), actor.null_model), (None, true));
+        assert_eq!(taken.bound, [guard, chest, mark]);
+    }
+
+    /// 0x007E3889 then 0x007E3902: an actor bound nothing that names a model has that model made, whatever template it
+    /// names too; only one that names no model has its template's figure, and one that names neither has nothing.
+    #[test]
+    fn actor_bind_0x007e36b0_a_named_model_is_made_before_the_template() {
+        assert_eq!(bind_own_model("prop", ""), Some(OwnModel::Model));
+        assert_eq!(bind_own_model("prop", "guard"), Some(OwnModel::Model));
+        assert_eq!(bind_own_model("tools_null", "guard"), Some(OwnModel::Model));
+        assert_eq!(bind_own_model("", "guard"), Some(OwnModel::Figure));
+        assert_eq!(bind_own_model("", ""), None);
+    }
+
+    /// 0x007E3B35..0x007E3B5F: the model is given the actor's scale only where it is not exactly 1 (`FLD1`, `FCOMP`, the
+    /// `JNP` at 0x007E3B42); a scale of 1 leaves the model's scale as it was.
+    #[test]
+    fn actor_bind_0x007e36b0_scales_the_model_only_where_the_scale_is_not_one() {
+        assert_eq!(bind_model_scale(1.0), None);
+        assert_eq!(bind_model_scale(1.5), Some(1.5));
+        assert_eq!(bind_model_scale(0.5), Some(0.5));
+        assert_eq!(bind_model_scale(0.0), Some(0.0));
     }
 
     /// The digits of a `HENCHMAN` tag are read as the exe's `wcstol(s, 0, 0)` reads them (0x004C0950), which a script's

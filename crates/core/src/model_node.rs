@@ -139,6 +139,16 @@ pub fn lod_of_band_unavailable(band: Option<i32>, mask: u8) -> usize {
     lod_level_from_band(band, mask).unwrap_or(0)
 }
 
+/// The level `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160) leaves a model holder drawing: its unavailable levels made
+/// every one but the actor's CutsceneActorLod ([`crate::forced_unavailable_levels`], CALL 0x00A5CAE0 at 0x007CD18B), then
+/// the holder's band choice asked with that lod as the band (slot 0x44, the CALL at 0x007CD1A0). `Actor::Bind`
+/// (0x007E36B0, at 0x007E39C6) asks it of the model `GetEntity` (0x007CF410) gives. A mapped creature's holder is chosen
+/// again by its object's band at the next band pass ([`crate::Object::force_model_level`] keeps the levels for it); the
+/// figure of an actor's own template (+0x1E0) is no object of the area's and has no band pass, so it keeps this level.
+pub fn force_model_level(lod: i32) -> usize {
+    lod_of_band_unavailable(Some(lod), crate::forced_unavailable_levels(lod))
+}
+
 /// `AnimBase::LodLevelFromBand` (slot 0x44, 0x00A5D5D0): the level a model holder takes for a band with its unavailable
 /// levels (`mask`, holder +0x15C). The levels are read with level 1 always set (`AnimBase::UnavailableLevels` 0x00A5CB10 at
 /// 0x00A5D5D5, [`crate::LEVEL_1_UNAVAILABLE`]); the band's row of g_modelLodOrder is `LodManager::LevelOrderRow`'s
@@ -164,6 +174,18 @@ pub fn lod_level_from_band(band: Option<i32>, mask: u8) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Actor::Bind` 0x007E36B0 (0x007E39BA..0x007E39C6) through `ForceModelLevel` 0x007CD160: the model `GetEntity` gives
+    /// has every level but the actor's CutsceneActorLod made unavailable and its band choice asked with that lod (the CALL
+    /// at 0x007CD1A0), so it draws that level; a lod of 1, the level always unavailable (0x00A5CB10), leaves none free
+    /// and the choice keeps the band it was asked with (0x00A5D606), 1.
+    #[test]
+    fn actor_bind_0x007e36b0_forces_its_model_to_the_actors_level() {
+        assert_eq!(force_model_level(0), 0);
+        assert_eq!(force_model_level(2), 2);
+        assert_eq!(force_model_level(3), 3);
+        assert_eq!(force_model_level(1), 1);
+    }
 
     /// Makes only the names in `models`, and keeps each name it was asked for.
     fn maker<'a>(models: &'a [&'a str], asked: &'a mut Vec<String>) -> impl FnMut(&str) -> Result<String, String> + 'a {

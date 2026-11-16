@@ -6033,6 +6033,14 @@ pub fn draw_figures(
                 look
             });
         let (entity, built) = d.draw_creature_into(entity, &placed, look.as_ref());
+        // The scale its actor's bind gives the model (Actor::Bind 0x007E36B0, the model's slot 0xAC at 0x007E3B5F).
+        if let Some(scale) = figure.scale {
+            d.commands.entity(entity).insert(
+                Transform::from_translation(figure.at)
+                    .with_rotation(figure.turn)
+                    .with_scale(Vec3::splat(scale)),
+            );
+        }
         d.animate_creature(entity, &placed, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
     }

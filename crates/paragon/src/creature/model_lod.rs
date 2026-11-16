@@ -123,6 +123,7 @@ fn show_lod(
     mut world: ResMut<ScriptWorld>,
     mut figures: Query<(&crate::creature::figure::FigureOf, &mut ModelLods)>,
     objects: Query<&ScriptObject>,
+    cut_figures: Query<&crate::conversation::cutscene::Figure>,
     mut visibility: Query<&mut Visibility>,
 ) {
     let mut swapped = Vec::new();
@@ -132,7 +133,12 @@ fn show_lod(
         let unavailable = object
             .and_then(|o| world.0.get(o.0))
             .map_or(0, |o| o.unavailable_levels);
-        let lod = lod_of_band_unavailable(object.and_then(|o| paragon_core::band(&world.0, o.0)), unavailable); // CALL 0x00A5CB10 at 0x00A5D5D5
+        // A cut's own figure is no object and has no band: it keeps the level its actor's bind forced
+        // (`ForceModelLevel` 0x007CD160, core's `force_model_level`).
+        let forced = cut_figures.get(of.0).ok().and_then(|f| f.level);
+        let lod = forced.unwrap_or_else(|| {
+            lod_of_band_unavailable(object.and_then(|o| paragon_core::band(&world.0, o.0)), unavailable) // CALL 0x00A5CB10 at 0x00A5D5D5
+        });
         // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_levels`, `ShouldStartEffectVisual` 0x007C4A60).
         if let Some(o) = object
             && world.0.model_levels.get(&o.0) != Some(&(lod as i32))

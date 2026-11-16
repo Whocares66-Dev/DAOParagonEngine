@@ -4530,6 +4530,18 @@ mod tests {
         }
     }
 
+    /// `Actor::Bind` 0x007E36B0 (0x007E37EF..0x007E3837): the put-back flag it hands `BindObjectToActor` is set where the cut
+    /// has no conversation (+0x23C zero, the JZ at 0x007E37FC), whoever the object is; in a conversation's cut only where
+    /// the cut's +0x11D flag is set (0x007E37FE) and the object is the party's leader (0x007E3827).
+    #[test]
+    fn actor_bind_0x007e36b0_puts_back_all_of_a_scripts_cut_and_a_flagged_lines_leader() {
+        assert!(bind_put_back(false, false, 1, 2));
+        assert!(bind_put_back(false, true, 1, 1));
+        assert!(bind_put_back(true, true, 2, 2));
+        assert!(!bind_put_back(true, true, 1, 2), "not the leader");
+        assert!(!bind_put_back(true, false, 2, 2), "the leader, the flag clear");
+    }
+
     /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
     /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
     #[test]
