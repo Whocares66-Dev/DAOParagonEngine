@@ -1521,4 +1521,50 @@ mod tests {
         assert_ne!(crate::wcstol("1"), 0);
         assert_ne!(crate::wcstol("0x10"), 0);
     }
+
+    /// A living creature and a foe in one area, the creature's attack target set to the foe.
+    fn attacker_and_foe() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.module();
+        let attacker = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
+        let foe = w.add(ObjectType::Creature, "f", "", area, Vec3::ZERO);
+        w.set_dead_for_test(attacker, false);
+        w.set_dead_for_test(foe, false);
+        w.get_mut(attacker).unwrap().creature.attack_target = Some(foe);
+        (w, attacker, foe)
+    }
+
+    /// `GameModeExplore::AttackTargetById` 0x0070C970: an id `GetCreatureById` (0x005D58C0) finds nothing for answers -1,
+    /// none (the JZ at 0x0070C985 to `OR EAX,-1` at 0x0070C993).
+    #[test]
+    fn attack_target_by_id_0x0070c970_answers_none_for_no_object() {
+        let (mut w, attacker, _) = attacker_and_foe();
+        assert_eq!(attack_target(&w, OBJECT_INVALID), None);
+        w.destroy(attacker);
+        assert_eq!(attack_target(&w, attacker), None);
+    }
+
+    /// 0x0070C970: a living creature's id answers its attack target, the combat data's +4 (`AttackTarget` 0x0070B980, called
+    /// at 0x0070C98A).
+    #[test]
+    fn attack_target_by_id_0x0070c970_answers_a_living_creatures_attack_target() {
+        let (w, attacker, foe) = attacker_and_foe();
+        assert_eq!(attack_target(&w, attacker), Some(foe));
+    }
+
+    /// 0x0070C970: a dead creature answers -1 whatever attack target it last had (`AttackTarget` 0x0070B980).
+    #[test]
+    fn attack_target_by_id_0x0070c970_answers_none_for_a_dead_creature() {
+        let (mut w, attacker, _) = attacker_and_foe();
+        w.set_dead_for_test(attacker, true);
+        assert_eq!(attack_target(&w, attacker), None);
+    }
+
+    /// 0x0070C970: a living creature with no attack target (the combat data's +4 at -1) answers -1.
+    #[test]
+    fn attack_target_by_id_0x0070c970_answers_none_with_no_attack_target() {
+        let (mut w, attacker, _) = attacker_and_foe();
+        w.get_mut(attacker).unwrap().creature.attack_target = None;
+        assert_eq!(attack_target(&w, attacker), None);
+    }
 }
