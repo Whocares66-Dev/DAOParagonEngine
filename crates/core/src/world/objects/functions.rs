@@ -1476,8 +1476,9 @@ impl World {
     /// creature stays where it stands, as the snap with no ground leaves it.
     ///
     /// Left:
-    /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0, and
-    ///   [`crate::party::add_non_party_follower`], 0x006342E0): the ground and the safe places are the host's physics scene
+    /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0,
+    ///   [`crate::party::add_non_party_follower`], 0x006342E0, and a cut's bind,
+    ///   [`crate::conversation::participants::bind_effects`], 0x007F2460): the ground and the safe places are the host's physics scene
     ///   and walk grid, which only a caller with the tables can ask, so their creature stands where it was
     ///   deactivated, on the ground the host's capsule finds it.
     /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of

@@ -220,6 +220,19 @@ pub fn bind_object(
 /// (0x007F25F3 `push 0`, 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so a static command (a death's ExecuteEffect)
 /// stays; for a placeable (its cast, slot 0x24 at 0x007F24E0, not null) the same clear (0x007F26C2). Held from its own update
 /// whatever it is. Whether it was frozen by this, for the release.
+///
+/// Left:
+/// - The activation's snap (`CreatePhysicsController` 0x006B1ED0 in `CCCreature::SetActive`, its `SnapToGround(1)`): this
+///   caller holds no tables to ask the host's ground with ([`World::set_active`]'s own note), so a creature the bind makes
+///   active stands where it was deactivated; the controller itself is destroyed again at 0x007F25EE.
+/// - The creature's `AnimBase::StopAll` (0x00A5C900: the holder's slot 0x60, `GetAnimation`, at 0x007F2607, its slot 0x68
+///   at 0x007F2614) and the placeable's model's `RemoveAllAnimationTrees` (0x0054D4A0: `GetModelObject` at 0x007F26A5,
+///   its slot 0x4C `AsAnimatable` at 0x007F26B1, that one's slot 0x60 at 0x007F26BA) act on the animation player, which
+///   the app holds: the cut stops every clip of an actor's player and empties its clip set as it prepares it
+///   (cutscene.rs, `ClipSet::cleared`). `StopAll` also makes the next animation 1 (+0x140 at 0x00A5C94A), which
+///   `ClipSet::cleared` keeps as it was: `AnimBase::StopAll` is not ported.
+/// - `HardStop`, the look-at's reset, `StopAllSounds`, the equip events 5 and 6, `SetCombatTrees(0)` and the appearance's
+///   snapshot act on what the app holds too (performer.rs `bound_to_cut`, lookat.rs, the cut's weapons).
 pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Scripts, object: u32) -> bool {
     // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90, `CCPlaceable::SetActive`
     // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
@@ -438,22 +451,12 @@ mod tests {
         assert!(world.get(c).unwrap().commands.is_empty());
     }
 
-    /// The event, the movement controller's byte and the creature's clear are behind the creature cast (slot 0x10, `JZ` at
-    /// 0x007F24EA): a placeable bound tells the module nothing.
+    /// The event and the movement controller's byte are behind the creature cast (slot 0x10, `JZ` at 0x007F24EA): a placeable
+    /// bound tells the module nothing and keeps its byte. Its own cast (slot 0x24, not null, `JZ` at 0x007F26A1) has its
+    /// commands cleared as `ClearAllCommands(1, 0)` clears them (0x007F26BC `push 0`, 0x007F26BE `push 1`, CALL 0x0073C930 at
+    /// 0x007F26C2): the static queued one stays.
     #[test]
-    fn bind_look_at_0x007f2460_tells_nothing_for_a_placeable() {
-        let mut world = crate::World::default();
-        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let mut hears = Hears::default();
-        bind_effects(&mut world, &mut hears, chest);
-        assert!(hears.0.is_empty());
-        assert!(world.movement_enabled(chest));
-    }
-
-    /// A placeable (slot 0x24 cast not null, `JZ` at 0x007F26A1) has its commands cleared as `ClearAllCommands(1, 0)` clears
-    /// them (0x007F26BC `push 0`, 0x007F26BE `push 1`, CALL 0x0073C930 at 0x007F26C2): the static queued one stays.
-    #[test]
-    fn bind_look_at_0x007f2460_clears_a_placeables_commands() {
+    fn bind_look_at_0x007f2460_clears_a_placeables_commands_and_tells_nothing() {
         let mut world = crate::World::default();
         let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let command = |is_static| crate::CommandData {
@@ -465,17 +468,23 @@ mod tests {
             .unwrap()
             .commands
             .extend([command(false), command(true)]);
-        bind_effects(&mut world, &mut Bare, chest);
+        let mut hears = Hears::default();
+        bind_effects(&mut world, &mut hears, chest);
+        assert!(hears.0.is_empty());
+        assert!(world.movement_enabled(chest));
         let o = world.get(chest).unwrap();
         assert!(o.commands.len() == 1 && o.commands[0].is_static);
     }
 
     /// An object that is neither a creature (slot 0x10) nor a placeable (slot 0x24) gets no event and no clear: both casts are
-    /// null, so 0x007F24EA and 0x007F26A1 jump past them.
+    /// null, so 0x007F24EA and 0x007F26A1 jump past them. It is still made active and shown (0x007F24B7, 0x007F24C5, before
+    /// the casts).
     #[test]
     fn bind_look_at_0x007f2460_clears_nothing_of_another_class() {
         let mut world = crate::World::default();
         let item = world.add(crate::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
+        world.set_active(item, false);
+        assert!(!world.get(item).unwrap().scene.shown(), "fixture: hidden");
         world
             .get_mut(item)
             .unwrap()
@@ -484,7 +493,10 @@ mod tests {
         let mut hears = Hears::default();
         bind_effects(&mut world, &mut hears, item);
         assert!(hears.0.is_empty());
-        assert_eq!(world.get(item).unwrap().commands.len(), 1);
+        let o = world.get(item).unwrap();
+        assert_eq!(o.commands.len(), 1);
+        assert!(o.active);
+        assert!(o.scene.shown());
     }
 
     /// Through `CutscenePlayer::BindObject` with a conversation, a participant bound again is not bound again
