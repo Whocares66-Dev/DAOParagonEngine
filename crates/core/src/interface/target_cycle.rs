@@ -375,10 +375,8 @@ mod tests {
             let mut at = None;
             for _ in 0..cs.len() {
                 at = step_sorted_target(&cs, rule, at, 1);
-                if let Some(id) = at {
-                    if !seen.contains(&id) {
-                        seen.push(id);
-                    }
+                if let Some(id) = at.filter(|id| !seen.contains(id)) {
+                    seen.push(id);
                 }
             }
             seen
