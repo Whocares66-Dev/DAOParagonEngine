@@ -94,17 +94,6 @@ fn change_area(world: &mut World) {
             return;
         }
     };
-    let found = paragon_core::transition::find_waypoint(
-        area.waypoints.iter().map(|w| (w.tag.as_str(), (w.at, w.turn))),
-        &waypoint,
-    );
-    // An empty tag, or one no waypoint of the area has: the point is the origin, facing +y (0x006C7080, 0x006C7288 ..
-    // 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an empty or
-    // unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
-    if found.is_none() {
-        warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
-    }
-    let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
     world.resource_scope(|world, mut dialogue: Mut<crate::conversation::dialogue::Dialogue>| {
         dialogue.stop(world);
@@ -216,7 +205,6 @@ fn change_area(world: &mut World) {
     world.insert_resource(crate::render::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
-    world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
     world.insert_resource(AreaToShow(Some(area)));
     // The next, loaded as the first was.
     let run = |_: &mut World, what: &str, result: Result<(), String>| {
@@ -236,6 +224,17 @@ fn change_area(world: &mut World) {
         .run_system_cached(crate::world::level::spawn_area)
         .map_err(|e| e.to_string());
     run(world, "area", r);
+    // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
+    // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y (0x006C7080,
+    // 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an
+    // empty or unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
+    let found = paragon_core::transition::find_waypoint(&world.resource::<ScriptWorld>().0, &waypoint)
+        .map(|(at, turn)| (at.glam(), turn.glam()));
+    if found.is_none() {
+        warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
+    }
+    let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+    world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
     if std::env::var_os("PARAGON_NO_CHARACTER").is_none() {
         let r = world
             .run_system_cached(crate::world::level::spawn_character)

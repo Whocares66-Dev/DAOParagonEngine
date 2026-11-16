@@ -15,43 +15,30 @@ pub fn is_current_area(current: Option<&str>, target: &str) -> bool {
     current.is_some_and(|a| a.eq_ignore_ascii_case(target))
 }
 
-/// The waypoint a request names among an area's, by tag, without case (`CCModule::GetWaypointIdByTag` 0x005FF890 over `GetObjectIdByTag`
-/// 0x005FF580: the first of the type with the tag in the module's tag index): none for an empty tag or one no waypoint has. Then the point is the origin,
-/// facing +y (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md,
-/// "An arrival at an empty or unknown waypoint"; #72), and the party is placed about it as about a waypoint (0x006C73C0).
-pub fn find_waypoint<'a, T: Copy>(waypoints: impl IntoIterator<Item = (&'a str, T)>, waypoint: &str) -> Option<T> {
+/// The point and turn of the waypoint a request names, by tag, without case, in the module's tag index
+/// ([`World::get_waypoint_id_by_tag`], `CCModule::GetWaypointIdByTag` 0x005FF890): none for an empty tag or one no waypoint
+/// has. Then the point is the origin, facing +y (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or
+/// GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an empty or unknown waypoint"; #72), and the party is
+/// placed about it as about a waypoint (0x006C73C0).
+pub fn find_waypoint(world: &World, waypoint: &str) -> Option<(Vec3, crate::math::Quat)> {
     if waypoint.is_empty() {
         return None;
     }
-    // The module's tag index (`CCModule::SetNamedSlot` 0x00602650): each tag cut to its first units, kept sorted by an ordinal
-    // case-sensitive compare, a new entry put in at the lower bound, so before the equal ones already there.
-    let mut index: Vec<(Vec<u16>, T)> = Vec::new();
-    for (tag, at) in waypoints {
-        let key = tag_units(tag);
-        let lower = index.partition_point(|(k, _)| *k < key);
-        index.insert(lower, (key, at));
-    }
-    // `CCModule::GetObjectIdByTag` (0x005FF580): the key is cut the same way (`ECString::Left` at 0x005FF5BF), the walk starts at
-    // its case-sensitive lower bound (`FindTagIndex`, 0x005FF5DC) and goes on while the tags equal it without case (0x005FF662):
-    // an entry that differs by case and sorts before the key is not reached, and of equal tags the newest comes first.
-    let key = tag_units(waypoint);
-    let lower = index.partition_point(|(k, _)| *k < key);
-    index[lower..]
-        .iter()
-        .take_while(|(k, _)| units_equal_no_case(k, &key))
-        .map(|&(_, at)| at)
-        .next()
+    let found = world.get(world.get_waypoint_id_by_tag(waypoint)?)?;
+    Some((found.position, found.rotation))
 }
 
 /// The tag index keeps the first 0x40 UTF-16 units of a tag (`ECString::Left` with 0x40 at 0x005FF5B2, 0x005FF5BF in
 /// `GetObjectIdByTag`; `SetNamedSlot` 0x00602650 stores its entry's tag the same way).
 const TAG_INDEX_UNITS: usize = 0x40;
 
-fn tag_units(tag: &str) -> Vec<u16> {
+/// A tag as the index keeps it: its first [`TAG_INDEX_UNITS`] UTF-16 units.
+pub(crate) fn tag_units(tag: &str) -> Vec<u16> {
     tag.encode_utf16().take(TAG_INDEX_UNITS).collect()
 }
 
-fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
+/// `ECString::EqualsNoCase` (0x004C0AA0) over two cut tags.
+pub(crate) fn units_equal_no_case(a: &[u16], b: &[u16]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(&x, &y)| {
             let fold = |u: u16| u8::try_from(u).map_or(u, |b| u16::from(b.to_ascii_lowercase()));
@@ -502,32 +489,23 @@ mod tests {
         assert!(!is_current_area(None, "lak303ar"));
     }
 
-    #[test]
-    fn a_waypoint_is_found_by_tag_and_an_empty_or_unknown_one_is_none() {
-        let points = [("wp_a", FIRST), ("wp_b", SECOND)];
-        assert_eq!(find_waypoint(points, "wp_b"), Some(SECOND));
-        assert_eq!(find_waypoint(points, "wp_c"), None);
-        assert_eq!(find_waypoint(points, ""), None);
+    /// A world holding a waypoint at each given point, by tag, added in order.
+    fn with_waypoints(points: &[(&str, Vec3)]) -> World {
+        let mut w = World::default();
+        let m = w.module();
+        for &(tag, at) in points {
+            w.add(ObjectType::Waypoint, tag, tag, m, at);
+        }
+        w
     }
 
-    /// `GetObjectIdByTag` 0x005FF580 over the tag index `SetNamedSlot` 0x00602650 builds: of equal tags the newest is found
-    /// (0x005FF5DC), a tag sorting before the key by case is missed (the walk starts at the case-sensitive lower bound), and
-    /// a tag is cut to 0x40 units (0x005FF5BF).
-    /// Fixture: the ids the test's waypoints carry.
-    const FIRST: i32 = 1;
-    /// Fixture: the second waypoint registered.
-    const SECOND: i32 = 2;
-    /// Fixture: tag units past the index's cut.
-    const PAST_CUT: usize = 10;
-
     #[test]
-    fn get_object_id_by_tag_walks_from_the_case_sensitive_lower_bound() {
-        assert_eq!(find_waypoint([("wp", FIRST), ("wp", SECOND)], "WP"), Some(SECOND));
-        // 'AB' sorts before 'ab', so the lower bound of 'ab' is past it.
-        assert_eq!(find_waypoint([("AB", FIRST)], "ab"), None);
-        assert_eq!(find_waypoint([("ab", FIRST)], "AB"), Some(FIRST));
-        let long = "x".repeat(TAG_INDEX_UNITS + PAST_CUT);
-        assert_eq!(find_waypoint([(&long[..TAG_INDEX_UNITS], FIRST)], &long), Some(FIRST));
+    fn a_waypoint_is_found_by_tag_and_an_empty_or_unknown_one_is_none() {
+        let b = Vec3::new(2.0, 0.0, 0.0);
+        let w = with_waypoints(&[("wp_a", Vec3::new(1.0, 0.0, 0.0)), ("wp_b", b)]);
+        assert_eq!(find_waypoint(&w, "wp_b").map(|(at, _)| at), Some(b));
+        assert_eq!(find_waypoint(&w, "wp_c"), None);
+        assert_eq!(find_waypoint(&w, ""), None);
     }
 
     #[test]

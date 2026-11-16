@@ -4500,6 +4500,42 @@ impl World {
         false
     }
 
+    /// `CCModule::GetObjectIdByTag` (0x005FF580): the `skip`th object (from 0) of type `kind` found by its tag without case
+    /// in the module's tag index (the objects `in_index` holds, sorted as `SetNamedSlot` 0x00602650 keeps them: by the cut
+    /// tag's units, case-sensitively, and of equal tags the newest registration first). The asked tag is cut as the index's
+    /// are (`ECString::Left` at 0x005FF5BF); the walk starts at its case-sensitive lower bound (`FindTagIndex`, 0x005FF5DC)
+    /// and stops at the first entry whose tag differs from it without case (`EqualsNoCase`, JZ at 0x005FF662), so an entry
+    /// that differs by case and sorts before the key is never reached, nor one past an entry of another tag. An entry of
+    /// another type is passed over and the walk goes on (0x005FF6CC); one of the type counts `skip` down (0x005FF6D5).
+    pub fn get_object_id_by_tag(&self, tag: &str, kind: ObjectType, skip: usize) -> Option<u32> {
+        use crate::transition::{tag_units, units_equal_no_case};
+        let pool = match &self.current_list {
+            Some(_) => crate::party::pool(self),
+            None => Vec::new(),
+        };
+        let mut index: Vec<(Vec<u16>, u64, u32, ObjectType)> = self
+            .objects
+            .values()
+            .filter(|o| o.kind != ObjectType::Party && self.in_index(o, &pool))
+            .map(|o| (tag_units(&o.tag), o.registered, o.id, o.kind))
+            .collect();
+        index.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        let key = tag_units(tag);
+        let lower = index.partition_point(|e| e.0 < key);
+        index[lower..]
+            .iter()
+            .take_while(|e| units_equal_no_case(&e.0, &key))
+            .filter(|e| e.3 == kind)
+            .nth(skip)
+            .map(|e| e.2)
+    }
+
+    /// `CCModule::GetWaypointIdByTag` (0x005FF890): the first waypoint of a tag ([`World::get_object_id_by_tag`] with the
+    /// waypoint type pushed from 0x00B59402, none skipped).
+    pub fn get_waypoint_id_by_tag(&self, tag: &str) -> Option<u32> {
+        self.get_object_id_by_tag(tag, ObjectType::Waypoint, 0)
+    }
+
     /// A tag registered again (SetTag, 0x00602650's insert after a removal): the object goes before
     /// every other of its tag.
     pub fn register(&mut self, id: u32) {
@@ -11590,6 +11626,115 @@ mod tests {
         w.add(ObjectType::Placeable, "somebody", "", m, Vec3::ZERO);
         assert!(w.tagged("nobody").is_empty());
         assert_eq!(w.by_tag("nobody", 0), None);
+    }
+
+    /// EqualsNoCase at 0x005FF65B, the type at 0x005FF6C8, the entry's id at 0x005FF6F0: an object of the tag in another
+    /// case and of the type asked is found.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_finds_the_tag_without_case_and_the_type() {
+        let mut w = World::default();
+        let m = w.module();
+        let wp = w.add(ObjectType::Waypoint, "wp_gate", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("wp_gate", ObjectType::Waypoint, 0), Some(wp));
+        assert_eq!(w.get_object_id_by_tag("WP_gate", ObjectType::Waypoint, 0), Some(wp));
+    }
+
+    /// OR EAX, -1 at 0x005FF71C: a tag no object has, or one only another type has, finds none.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_nothing_of_the_tag_and_type_is_none() {
+        let mut w = World::default();
+        let m = w.module();
+        w.add(ObjectType::Placeable, "chest", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("nobody", ObjectType::Placeable, 0), None);
+        assert_eq!(w.get_object_id_by_tag("chest", ObjectType::Waypoint, 0), None);
+    }
+
+    /// FindTagIndex at 0x005FF5DC: the walk starts at the asked tag's case-sensitive lower bound, so 'AB', which sorts
+    /// before 'ab', is not reached by 'ab'; 'ab' sorts after 'AB' and is reached by it.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_starts_at_the_case_sensitive_lower_bound() {
+        let mut w = World::default();
+        let m = w.module();
+        w.add(ObjectType::Waypoint, "AB", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("ab", ObjectType::Waypoint, 0), None);
+        let mut w = World::default();
+        let m = w.module();
+        let low = w.add(ObjectType::Waypoint, "ab", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("AB", ObjectType::Waypoint, 0), Some(low));
+    }
+
+    /// JZ at 0x005FF662: the walk stops at the first tag that differs without case, of whatever type. A placeable 'Ac' sorts
+    /// between 'Ab' and the waypoint 'aB', so 'Ab' does not reach the waypoint.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_stops_at_the_first_other_tag() {
+        let mut w = World::default();
+        let m = w.module();
+        let wp = w.add(ObjectType::Waypoint, "aB", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("Ab", ObjectType::Waypoint, 0), Some(wp));
+        w.add(ObjectType::Placeable, "Ac", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("Ab", ObjectType::Waypoint, 0), None);
+    }
+
+    /// JNZ at 0x005FF6CC: an object of the tag but another type is passed over and the walk goes on to the next.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_passes_over_another_type() {
+        let mut w = World::default();
+        let m = w.module();
+        let wp = w.add(ObjectType::Waypoint, "same", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "same", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("same", ObjectType::Waypoint, 0), Some(wp));
+    }
+
+    /// SUB at 0x005FF6D5: `skip` counts down over the matches of the type only; the one reached at 0 is answered.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_skip_counts_matches_of_the_type() {
+        let mut w = World::default();
+        let m = w.module();
+        let oldest = w.add(ObjectType::Waypoint, "t", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "t", "", m, Vec3::ZERO);
+        let newest = w.add(ObjectType::Waypoint, "t", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("t", ObjectType::Waypoint, 0), Some(newest));
+        assert_eq!(w.get_object_id_by_tag("t", ObjectType::Waypoint, 1), Some(oldest));
+        assert_eq!(w.get_object_id_by_tag("t", ObjectType::Waypoint, 2), None);
+    }
+
+    /// SetNamedSlot 0x00602650 inserts at the lower bound: of equal tags the newest registration is found, and a SetTag to
+    /// the same tag brings an object to the front.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_the_newest_of_a_tag_comes_first() {
+        let mut w = World::default();
+        let m = w.module();
+        let first = w.add(ObjectType::Waypoint, "same", "", m, Vec3::ZERO);
+        let second = w.add(ObjectType::Waypoint, "same", "", m, Vec3::ZERO);
+        assert_eq!(w.get_object_id_by_tag("same", ObjectType::Waypoint, 0), Some(second));
+        w.retag(first, "same");
+        assert_eq!(w.get_object_id_by_tag("same", ObjectType::Waypoint, 0), Some(first));
+    }
+
+    /// ECString::Left with 0x40 at 0x005FF5BF: tags agreeing in their first `TAG_INDEX_UNITS` units match.
+    #[test]
+    fn cc_module_get_object_id_by_tag_0x005ff580_only_the_first_units_are_compared() {
+        let mut w = World::default();
+        let m = w.module();
+        let stem = "x".repeat(TAG_INDEX_UNITS);
+        let o = w.add(ObjectType::Waypoint, &format!("{stem}a"), "", m, Vec3::ZERO);
+        assert_eq!(
+            w.get_object_id_by_tag(&format!("{stem}B"), ObjectType::Waypoint, 0),
+            Some(o)
+        );
+        assert_eq!(w.get_object_id_by_tag(&stem[1..], ObjectType::Waypoint, 0), None);
+    }
+
+    /// GetWaypointIdByTag 0x005FF890 pushes the waypoint type and skip 0: the newest waypoint of the tag, never a newer
+    /// object of another type.
+    #[test]
+    fn cc_module_get_waypoint_id_by_tag_0x005ff890_finds_the_first_waypoint() {
+        let mut w = World::default();
+        let m = w.module();
+        w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
+        let newest = w.add(ObjectType::Waypoint, "wp", "", m, Vec3::ZERO);
+        w.add(ObjectType::Placeable, "wp", "", m, Vec3::ZERO);
+        assert_eq!(w.get_waypoint_id_by_tag("WP"), Some(newest));
     }
 
     /// The index holds a tag cut to its first `TAG_INDEX_UNITS` units and GetObjectByTag (0x005FF450) cuts the asked one the
