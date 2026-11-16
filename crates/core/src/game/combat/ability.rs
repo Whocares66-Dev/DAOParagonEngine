@@ -326,7 +326,7 @@ pub struct Flight {
     /// (0x007E8C10 part 2: the traps' and ballistas' bolts hit a creature in their way though no static shape stops them).
     pub dynamic_collisions: bool,
     /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
-    /// hit ([`crate::game::combat::attack::stuck_depth`]). 0 where the host has not read the model.
+    /// hit ([`crate::game::combat::attack::stuck_depth`]). 0 until the host has the model.
     pub length: f32,
     /// The row's model's width (+0x470, `LoadModel` 0x007E7633): above 0.1 (the double at 0x00AE7D70) the dynamic sweep casts two more rays
     /// that far to either side (0x007E8D87). 0 when the host reads no models.
