@@ -1101,4 +1101,83 @@ mod tests {
         modes.push(Group::Console);
         assert!(!modes.allows_text("CursorMovedMessage"));
     }
+
+    /// The 15 groups `RegisterInputMessages` (0x006DC900) hands `AllowInputModes` (0x006DC8C0) at 0x006DE27C.
+    const CURSOR_POSITION_GROUPS: [Group; 15] = [
+        Group::GameModeCombat,
+        Group::GameModeCutscene,
+        Group::GameModeDead,
+        Group::GameModeDialog,
+        Group::GameModeExplore,
+        Group::GameModeFixed,
+        Group::GameModeFlyCam,
+        Group::GameModeGUI,
+        Group::GameModeMovie,
+        Group::GameModePregame,
+        Group::GameModeCharGen,
+        Group::GameModeCharGenLevelUp,
+        Group::GameModePartyPicker,
+        Group::GUITextInput,
+        Group::GUIPopup,
+    ];
+
+    /// `AllowInputModes` (0x006DC8C0): each group named gets the input allowed (0x0088F750), so every rule entry the
+    /// helper spreads leaves its group, alone on, letting the input through.
+    #[test]
+    fn allow_input_modes_lets_the_input_through_in_every_group_named() {
+        for (group, rule) in GROUP_RULES {
+            let Rule::AllowInput(input) = *rule else { continue };
+            let mut modes = InputModes::default();
+            modes.push(*group);
+            let barred = GROUP_RULES.contains(&(*group, Rule::BarInput(input)));
+            assert_eq!(modes.allows_input(input), !barred, "{group:?} {input:?}");
+        }
+    }
+
+    /// `AllowInputModes` (0x006DC8C0) touches only the groups the array names: a group outside it, alone on, does
+    /// not gain the input.
+    #[test]
+    fn allow_input_modes_leaves_a_group_not_named_without_the_input() {
+        let mut modes = InputModes::default();
+        modes.push(Group::ResGraph);
+        assert!(!modes.allows_input(NumberedInput::CursorPosition));
+        modes.pop(Group::ResGraph);
+        modes.push(Group::GUIPopup);
+        assert!(modes.allows_input(NumberedInput::CursorPosition));
+    }
+
+    /// The engine's call at 0x006DE27C: input 0x2B, `CursorPosition`, over its 15 groups; each, alone on, lets it
+    /// through.
+    #[test]
+    fn the_engines_cursor_position_array_lets_it_through_in_each_group() {
+        assert_eq!(NumberedInput::CursorPosition as u8, 0x2B);
+        for group in CURSOR_POSITION_GROUPS {
+            assert!(
+                GROUP_RULES.contains(&(group, Rule::AllowInput(NumberedInput::CursorPosition))),
+                "{group:?}"
+            );
+            let mut modes = InputModes::default();
+            modes.push(group);
+            assert!(modes.allows_input(NumberedInput::CursorPosition), "{group:?}");
+        }
+    }
+
+    /// Allowing (0x0088F750) puts the input in a set: `GUITextInput` is given `CursorPosition` by the helper and again
+    /// on its own, `GameModeFlyCam` `FlyCamMoveFast` twice, and each still lets it through once its group is on.
+    #[test]
+    fn allow_input_modes_twice_leaves_the_input_allowed() {
+        for (group, input) in [
+            (Group::GUITextInput, NumberedInput::CursorPosition),
+            (Group::GameModeFlyCam, NumberedInput::FlyCamMoveFast),
+        ] {
+            let rule = (group, Rule::AllowInput(input));
+            assert!(
+                GROUP_RULES.iter().filter(|r| **r == rule).count() >= 2,
+                "{group:?} {input:?}"
+            );
+            let mut modes = InputModes::default();
+            modes.push(group);
+            assert!(modes.allows_input(input), "{group:?} {input:?}");
+        }
+    }
 }
