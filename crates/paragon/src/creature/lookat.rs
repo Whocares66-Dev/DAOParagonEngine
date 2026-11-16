@@ -392,10 +392,8 @@ impl LookAt {
         );
         let globals = self.globals;
         let target = pick(placement.position, forward, slots, globals.slot_limits());
-        if let Some(k) = self.glance.acquire(target.is_some(), &globals, random) {
-            self.parts.set_turn_speed_multiplier(k);
-        }
-        self.aim.set_target_position(target);
+        self.glance
+            .acquire(&mut self.aim, &mut self.parts, target, &globals, random);
         let rotation = self.aim.recompute_target_rotation();
         let rest = self.parts.apply(rotation, dt);
         self.aim.finish_apply(rest);
@@ -429,7 +427,6 @@ impl LookAt {
         self.talk = None;
         self.glance.target = None;
         self.track = None;
-        self.glance.had = false;
         self.aim.reset_to_neutral_no_restart(&mut self.parts);
         self.on = false;
     }
@@ -675,7 +672,6 @@ pub(crate) fn look_at(
             look.bound = false;
             look.track = None;
             look.glance.multiplier = 1.0;
-            look.glance.had = false;
             let look = &mut *look;
             look.aim.reset_to_neutral(&mut look.parts); // ResetToNeutral CALL 0x006CAB90 at 0x007F2AB2
             look.parts.set_turn_speed_multiplier(1.0);
@@ -751,6 +747,9 @@ pub(crate) fn look_at(
         let aimed = look.aim.mode == Mode::Automatic && look.aim.is_aimed();
         let returning = look.aim.mode == Mode::Returning;
         let step = update_look_at(updating, dead, far, aimed, returning); // CALL 0x006BD575 (RefreshIsInParty)
+        // A near owner's update ends, whatever its mode, in the multiplier's draw and `SetTargetPosition` (0x006CB1AB to
+        // 0x006CB2FC, core's `Glance::acquire`); a bound creature's look-at is not updated (+0x16C clear, 0x006CADB4).
+        let mut tail = false;
         let target: Option<paragon_core::math::Vec3> = if step == LookStep::Hold {
             hold = true;
             None
@@ -758,9 +757,11 @@ pub(crate) fn look_at(
             dt = FAR_SNAP_SECONDS;
             None
         } else if step == LookStep::Neutral {
+            tail = !look.bound;
             None
         } else if !look.on {
             // Off (mode 0): LookAt::Apply does nothing, the parts at neutral.
+            tail = !look.bound;
             hold = true;
             None
         } else if look.bound {
@@ -784,7 +785,7 @@ pub(crate) fn look_at(
         } else {
             // The glance decision (core: every 1.5 to 4 s, 70 % to look at the player when not looking, half to go on
             // looking when looking; the controlled creature has none), then the slots in order: slot 1 with no limit, slot
-            // 3 within 5 m, each the creature's own object excluded.
+            // 3 within 5 m.
             let globals = look.globals;
             look.glance.decide(
                 dt,
@@ -794,7 +795,7 @@ pub(crate) fn look_at(
                 &mut world.bypass_change_detection().0.random,
             );
             // The four slots' objects' eyes: the attack target (or a loaded shot's), a conversation's, the glance's.
-            // A candidate that is its own creature's, gone, or a stealthed creature fails (0x006CAD80's loop).
+            // A candidate gone, or a stealthed creature, fails (0x006CAD80's loop).
             // FillAttackTargetSlot (0x006CACD0) fills the aim info every candidate's eyes are asked with (0x006CAD18).
             let filled = object.map(|me| attack_slot(&world.0, me)).unwrap_or_default();
             let place = |id: Option<u32>| {
@@ -813,24 +814,30 @@ pub(crate) fn look_at(
                 ],
                 globals.slot_limits(),
             );
-            // The multiplier on the turn speeds, drawn as a target is acquired or lost (globals rows 3 to 6).
-            if let Some(k) = look.glance.acquire(
-                target.is_some(),
-                &globals,
-                &mut world.bypass_change_detection().0.random,
-            ) {
-                look.parts.set_turn_speed_multiplier(k);
-            }
+            tail = true;
             target
         };
         let look = &mut *look;
+        if tail {
+            // The multiplier on the turn speeds, drawn as a target is acquired or lost (globals rows 3 to 6), then the target.
+            let globals = look.globals;
+            look.glance.acquire(
+                &mut look.aim,
+                &mut look.parts,
+                target,
+                &globals,
+                &mut world.bypass_change_detection().0.random,
+            );
+        }
         if !hold {
             // The target goes to the aim, which makes the rotation (RecomputeTargetRotation 0x006CA250); the parts in the
             // engine's order, the body, the head and the eyes, each handed what the one before left (core's `Parts::apply`).
             if look.aim.mode != Mode::Returning {
                 look.aim.mode = Mode::Automatic;
             }
-            look.aim.set_target_position(target);
+            if !tail {
+                look.aim.set_target_position(target);
+            }
             let rotation = look.aim.recompute_target_rotation();
             let rest = look.parts.apply(rotation, dt);
             // Returning ends in off once what the parts left of the aim is neutral (`Apply`'s tail 0x006CAA59): it stays off until

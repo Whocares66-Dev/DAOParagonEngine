@@ -1129,8 +1129,6 @@ pub struct Glance {
     pub target: Option<u32>,
     /// +0x148: the milliseconds to its next glance decision (the made look-at has 0, so the first frame decides).
     pub next: i32,
-    /// +0x130: whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
-    pub had: bool,
     /// The multiplier on its turn speeds (`SetTurnSpeedMultiplier`).
     pub multiplier: f32,
 }
@@ -1140,7 +1138,6 @@ impl Default for Glance {
         Self {
             target: None,
             next: 0,
-            had: false,
             multiplier: 1.0,
         }
     }
@@ -1161,7 +1158,8 @@ impl Glance {
             return;
         }
         if self.next >= 1 {
-            self.next -= (dt * 1000.0) as i32;
+            // The float dt times the double 1000 (0x006CAF47), truncated (`_ftol2_sse` 0x008E34F0).
+            self.next -= (f64::from(dt) * 1000.0) as i32;
             return;
         }
         let roll = rng.random_below(100) as i32;
@@ -1173,22 +1171,35 @@ impl Glance {
         self.next = rng.random_below((most - least).max(0) as u32) as i32 + least;
     }
 
-    /// The multiplier on the turn speeds, drawn as a target is acquired (`least + (most - least) * r` of the look-at's own stream,
-    /// 0.75 to 1) or lost (0.4 to 0.6, the shared stream's unit). Returns it when it changed, for `SetTurnSpeedMultiplier`.
-    pub fn acquire(&mut self, aimed: bool, globals: &Globals, rng: &mut Randoms) -> Option<f32> {
-        let changed = if !self.had && aimed {
+    /// The tail of `LookAt::Update` (0x006CAD80, 0x006CB1AB to 0x006CB2FC), run by every update of a near owner whatever the mode
+    /// (the mode 1 block only finds the target, 0x006CAE34): the multiplier on the turn speeds is drawn as a target is acquired
+    /// (`least + (most - least) * r` of the look-at's own stream, 0.75 to 1) or lost (0.4 to 0.6, the shared stream's unit), against
+    /// whether the aim had one (+0x130, [`Aim::is_aimed`], which a far update's `SetTargetPosition` clears too), and set on the parts
+    /// (`SetTurnSpeedMultiplier` 0x006C9F10); then the target is the aim's (`SetTargetPosition` 0x006CA100 at 0x006CB2FC). Returns
+    /// the multiplier when one was drawn.
+    pub fn acquire(
+        &mut self,
+        aim: &mut Aim,
+        parts: &mut Parts,
+        target: Option<Vec3>,
+        globals: &Globals,
+        rng: &mut Randoms,
+    ) -> Option<f32> {
+        let had = aim.is_aimed();
+        let changed = if !had && target.is_some() {
             let (least, most) = globals.look_speed;
             Some(least + (most - least) * rng.look_at_unit())
-        } else if self.had && !aimed {
+        } else if had && target.is_none() {
             let (least, most) = globals.away_speed;
             Some(least + (most - least) * rng.random_unit_float())
         } else {
             None
         };
-        self.had = aimed;
         if let Some(k) = changed {
             self.multiplier = k;
+            parts.set_turn_speed_multiplier(k);
         }
+        aim.set_target_position(target);
         changed
     }
 }
@@ -2942,15 +2953,20 @@ mod tests {
         let globals = Globals::shipped();
         let mut rng = Randoms::default();
         let mut g = Glance::default();
-        let k = g.acquire(true, &globals, &mut rng).expect("gained");
+        let mut aim = Aim::default();
+        let mut parts = Parts::new(PartConfig::shipped(), [None; 3]);
+        let there = Some(Vec3::new(0.0, 3.0, 0.0));
+        let k = g
+            .acquire(&mut aim, &mut parts, there, &globals, &mut rng)
+            .expect("gained");
         assert!((k - (0.75 + 0.25 * 38.0 / 32767.0)).abs() < 1e-6);
-        assert_eq!(g.acquire(true, &globals, &mut rng), None);
-        let k = g.acquire(false, &globals, &mut rng).expect("lost");
+        assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), None);
+        let k = g.acquire(&mut aim, &mut parts, None, &globals, &mut rng).expect("lost");
         assert!(
             (k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6,
             "the shared stream's first unit"
         );
-        assert_eq!(g.acquire(false, &globals, &mut rng), None);
+        assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
         assert_eq!(g.multiplier, k);
     }
 
@@ -2995,6 +3011,249 @@ mod tests {
         assert_eq!(update_look_at(true, false, false, false, true), LookStep::Neutral);
         assert_eq!(update_look_at(true, false, false, true, false), LookStep::Run);
         assert_eq!(update_look_at(true, false, false, false, false), LookStep::Run);
+    }
+
+    /// LookAt::Update 0x006CAD80: nothing runs for a creature that does not update (+0x76C, the caller 0x0069EAF0) or a dead owner
+    /// (slot 0x1D0, the JNZ at 0x006CADD3), whatever else holds.
+    #[test]
+    fn look_at_update_0x006cad80_holds_for_no_update_or_a_dead_owner() {
+        for far in [false, true] {
+            for aimed in [false, true] {
+                for returning in [false, true] {
+                    assert_eq!(update_look_at(false, false, far, aimed, returning), LookStep::Hold);
+                    assert_eq!(update_look_at(true, true, far, aimed, returning), LookStep::Hold);
+                }
+            }
+        }
+    }
+
+    /// LookAt::Update 0x006CAD80: a far owner automatic and aimed is snapped ([`FAR_SNAP_SECONDS`], 0x006CAE0C) with its target
+    /// cleared (`SetTargetPosition(0)` at 0x006CAE07); any other far owner is left. The cleared target is what the next near
+    /// update's tail reads: with none found it draws nothing.
+    #[test]
+    fn look_at_update_0x006cad80_snaps_a_far_aimed_owner_and_clears_its_target() {
+        assert_eq!(update_look_at(true, false, true, true, false), LookStep::Snap);
+        assert_eq!(update_look_at(true, false, true, false, false), LookStep::Hold);
+        assert_eq!(update_look_at(true, false, true, false, true), LookStep::Hold);
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        g.acquire(&mut aim, &mut parts, Some(Vec3::new(0.0, 3.0, 1.0)), &globals, &mut rng);
+        assert!(aim.is_aimed());
+        // The far frame: the target cleared and one apply of FAR_SNAP_SECONDS.
+        aim.set_target_position(None);
+        parts.apply(aim.recompute_target_rotation(), FAR_SNAP_SECONDS);
+        assert_eq!(parts.head.angles(), (0.0, 0.0));
+        let before = rng;
+        assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
+        assert_eq!(rng, before, "no target had, none found: no draw");
+    }
+
+    /// LookAt::Update 0x006CAD80: a near returning owner skips the mode-1 block (0x006CAE34): no placement, decision or candidate,
+    /// toward neutral; far, it is left.
+    #[test]
+    fn look_at_update_0x006cad80_eases_a_near_returning_owner_to_neutral() {
+        assert_eq!(update_look_at(true, false, false, false, true), LookStep::Neutral);
+        assert_eq!(update_look_at(true, false, true, false, true), LookStep::Hold);
+    }
+
+    /// LookAt::Update 0x006CAD80: the controlled creature's slot 3 is cleared (0x006CB083) and its countdown left, with no draw.
+    #[test]
+    fn look_at_update_0x006cad80_the_controlled_creature_has_no_glance() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let before = rng;
+        let mut g = Glance {
+            target: Some(7),
+            next: 500,
+            ..Glance::default()
+        };
+        g.decide(0.1, true, 7, &globals, &mut rng);
+        assert_eq!((g.target, g.next), (None, 500));
+        g.next = 0;
+        g.decide(0.1, true, 7, &globals, &mut rng);
+        assert_eq!((g.target, g.next), (None, 0));
+        assert_eq!(rng, before);
+    }
+
+    /// LookAt::Update 0x006CAD80: a slot 3 holding someone other than the controlled creature counts nothing and decides nothing
+    /// (0x006CAF34).
+    #[test]
+    fn look_at_update_0x006cad80_a_glance_at_someone_else_is_left() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let before = rng;
+        for next in [500, 0] {
+            let mut g = Glance {
+                target: Some(9),
+                next,
+                ..Glance::default()
+            };
+            g.decide(0.1, false, 7, &globals, &mut rng);
+            assert_eq!((g.target, g.next), (Some(9), next));
+        }
+        assert_eq!(rng, before);
+    }
+
+    /// LookAt::Update 0x006CAD80: above 0 the countdown drops by the float dt times the double 1000, truncated (0x006CAF44 to
+    /// 0x006CAF54): 0.029 as a float is 0.0289999991..., so 28 ms (a float product would round to 29). No decision, no draw.
+    #[test]
+    fn look_at_update_0x006cad80_counts_the_glance_down_in_double() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let before = rng;
+        let mut g = Glance {
+            target: Some(7),
+            next: 100,
+            ..Glance::default()
+        };
+        g.decide(0.029, false, 7, &globals, &mut rng);
+        assert_eq!((g.target, g.next), (Some(7), 72));
+        let mut empty = Glance {
+            next: 1,
+            ..Glance::default()
+        };
+        empty.decide(0.029, false, 7, &globals, &mut rng);
+        assert_eq!((empty.target, empty.next), (None, -27));
+        assert_eq!(rng, before);
+    }
+
+    /// LookAt::Update 0x006CAD80: at 0 or below a roll below 100 of the shared stream decides, under trunc(global 2) to look at the
+    /// controlled creature when not looking and under trunc(global 2) >> 1 to go on when looking, else slot 3 is cleared; the next
+    /// countdown is drawn after the roll, below trunc(g1) - trunc(g0), plus trunc(g0) (0x006CAF5F to 0x006CB077).
+    #[test]
+    fn look_at_update_0x006cad80_decides_a_glance_from_two_draws() {
+        let globals = Globals {
+            min_time: 1500.7,
+            max_time: 3999.9,
+            percent_player: 71.5,
+            ..Globals::shipped()
+        };
+        let mut rng = Randoms::default();
+        let mut seen = [[false; 2]; 2];
+        for i in 0..400 {
+            let looking = i % 2 == 1;
+            let mut g = Glance {
+                target: looking.then_some(7),
+                next: if i % 3 == 0 { -5 } else { 0 },
+                ..Glance::default()
+            };
+            let mut expected = rng;
+            let roll = expected.random_below(100) as i32;
+            let next = expected.random_below(3999 - 1500) as i32 + 1500;
+            let keep = if looking { roll < 71 >> 1 } else { roll < 71 };
+            g.decide(0.016, false, 7, &globals, &mut rng);
+            assert_eq!(rng, expected, "two draws of the shared stream");
+            assert_eq!(g.target, keep.then_some(7), "roll {roll} looking {looking}");
+            assert_eq!(g.next, next);
+            seen[usize::from(looking)][usize::from(keep)] = true;
+        }
+        assert_eq!(seen, [[true; 2]; 2]);
+    }
+
+    /// LookAt::Update 0x006CAD80: the slots are tried in order and a failing one does not stop the search; a candidate at exactly
+    /// its squared limit fails (strictly under, 0x006CB12A), one behind fails, and the next in front and near wins.
+    #[test]
+    fn look_at_update_0x006cad80_tries_every_slot_in_order() {
+        let eye = Vec3::ZERO;
+        let forward = Vec3::new(0.0, 1.0, 0.0);
+        let limits = [4.0; 4];
+        let slots = [
+            Some(Vec3::new(0.0, 2.0, 0.0)),
+            Some(Vec3::new(0.0, -1.0, 0.0)),
+            Some(Vec3::new(0.0, 1.5, 0.0)),
+            Some(Vec3::new(0.0, 1.0, 0.0)),
+        ];
+        assert_eq!(pick(eye, forward, slots, limits), Some(Vec3::new(0.0, 1.5, 0.0)));
+        assert_eq!(pick(eye, forward, [slots[0], slots[1], None, None], limits), None);
+    }
+
+    /// LookAt::Update 0x006CAD80, the tail: an aim with no target that finds one draws g3 + (g4 - g3) * r from the look-at's own
+    /// stream (0x006CB1C3 to 0x006CB252), the shared stream untouched, sets it on the parts, and the target is the aim's.
+    #[test]
+    fn look_at_update_0x006cad80_draws_the_look_multiplier_on_gaining_a_target() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut expected_rng = rng;
+        let r = expected_rng.look_at_unit();
+        let k = globals.look_speed.0 + (globals.look_speed.1 - globals.look_speed.0) * r;
+        let mut g = Glance::default();
+        let mut aim = Aim::default();
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        let mut expected_parts = parts;
+        expected_parts.set_turn_speed_multiplier(k);
+        let there = Some(Vec3::new(0.0, 3.0, 1.0));
+        assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(k));
+        assert_eq!(rng, expected_rng);
+        assert_eq!(parts, expected_parts);
+        assert_eq!(g.multiplier, k);
+        assert!(aim.is_aimed());
+    }
+
+    /// LookAt::Update 0x006CAD80, the tail: an aim that had a target and finds none (as every update outside mode 1 does) draws
+    /// g5 + (g6 - g5) * RandomUnitFloat of the shared stream (0x006CB282 to 0x006CB2E7) and sets it on the parts; no change in
+    /// having one draws nothing.
+    #[test]
+    fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        let mut aim = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
+        let mut expected_rng = rng;
+        let r = expected_rng.random_unit_float();
+        let k = globals.away_speed.0 + (globals.away_speed.1 - globals.away_speed.0) * r;
+        let mut expected_parts = parts;
+        expected_parts.set_turn_speed_multiplier(k);
+        assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(k));
+        assert_eq!(rng, expected_rng);
+        assert_eq!(parts, expected_parts);
+        assert!(!aim.is_aimed());
+        let before = (rng, parts);
+        assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
+        assert_eq!((rng, parts), before);
+        aim.set_target_position(Some(Vec3::new(0.0, 3.0, 1.0)));
+        let before = (rng, parts);
+        assert_eq!(
+            g.acquire(&mut aim, &mut parts, Some(Vec3::new(1.0, 3.0, 1.0)), &globals, &mut rng),
+            None
+        );
+        assert_eq!((rng, parts), before);
+    }
+
+    /// LookAt::Update 0x006CAD80, the tail: `SetTargetPosition(found, place)` (0x006CB2FC) sets the aim's target, which the automatic
+    /// aim then turns toward, or clears it, the aim then the neutral.
+    #[test]
+    fn look_at_update_0x006cad80_hands_the_target_to_the_aim() {
+        let globals = Globals::shipped();
+        let mut rng = Randoms::default();
+        let mut g = Glance::default();
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
+        g.acquire(
+            &mut aim,
+            &mut parts,
+            Some(Vec3::new(-3.0, 3.0, 0.0)),
+            &globals,
+            &mut rng,
+        );
+        assert!(aim.is_aimed());
+        assert_ne!(aim.recompute_target_rotation(), Quat::IDENTITY, "aimed off to the side");
+        g.acquire(&mut aim, &mut parts, None, &globals, &mut rng);
+        assert!(!aim.is_aimed());
+        assert_eq!(aim.recompute_target_rotation(), Quat::IDENTITY, "the neutral");
     }
 }
 
@@ -3680,6 +3939,24 @@ mod look_at_tests {
                 }
             }
         );
+    }
+
+    /// LookAt::Update 0x006CAD80: every candidate's eyes are asked with the aim info `FillAttackTargetSlot` filled (0x006CB0A5, the
+    /// `GetObjectEyePlacement` at 0x006CB116): a shot with no target makes slot 0 the creature itself, whose eyes are then the
+    /// shot's point, and every other candidate's too; with no point a candidate's eyes are its own.
+    #[test]
+    fn look_at_update_0x006cad80_asks_every_candidates_eyes_with_the_aim_info() {
+        let (mut world, archer, foe) = archer_with_foe();
+        assert_eq!(
+            eyes_of(&world, foe, Some(&attack_slot(&world, archer).aim)),
+            Some(Vec3::new(5.0, 0.0, 0.0))
+        );
+        let point = Vec3::new(7.0, 8.0, 1.0);
+        load(&mut world, archer, aimed_shot(OBJECT_INVALID, 0, point));
+        let filled = attack_slot(&world, archer);
+        assert_eq!(filled.slot, Some(archer));
+        assert_eq!(eyes_of(&world, archer, Some(&filled.aim)), Some(point));
+        assert_eq!(eyes_of(&world, foe, Some(&filled.aim)), Some(point));
     }
 
     /// LookAt::FillAttackTargetSlot 0x006CACD0: only the queue's front decides (`std::list::front`, 0x006CACEC): a second shot loaded
