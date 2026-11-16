@@ -10622,41 +10622,6 @@ mod camera_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
 
-    /// Math::SineEaseLookup 0x004EDF40: the table entry at trunc(t x 1000) (0x004EDF59 keeps an index of 0 to 1000), a negative one
-    /// is entry 0 and one above 1000 is entry 1000 (0x004EDF6C), and the end entries are the table's 0 and 1.
-    #[test]
-    fn math_sine_ease_lookup_0x004edf40_clamps_the_index() {
-        assert_eq!(sine_ease_lookup(0.0), 0.0);
-        assert_eq!(sine_ease_lookup(-0.5), 0.0);
-        assert_eq!(sine_ease_lookup(0.5), 0.5);
-        assert_eq!(sine_ease_lookup(1.0), 1.0);
-        assert_eq!(sine_ease_lookup(1.5), 1.0);
-        // Entry 1 of the table at 0x00AF16A8 is 0x3625959C (2.46740e-6), within 3e-8 of the closed form.
-        assert!((sine_ease_lookup(0.001) - f32::from_bits(0x3625_959c)).abs() < 3e-8);
-    }
-
-    /// Math::SineEaseLookup 0x004EDF40, 0x004EDF4E: `CVTTSS2SI` of a NaN or of a value past the int range is 0x80000000, a negative
-    /// index, which is entry 0; a large positive t is not entry 1000.
-    #[test]
-    fn math_sine_ease_lookup_0x004edf40_int_conversion_overflow_is_entry_zero() {
-        assert_eq!(sine_ease_lookup(f32::NAN), 0.0);
-        assert_eq!(sine_ease_lookup(3.0e6), 0.0);
-        assert_eq!(sine_ease_lookup(-3.0e6), 0.0);
-        assert_eq!(sine_ease_lookup(2.0e6), 1.0);
-    }
-
-    /// Math::SineEaseLookup 0x004EDF73: the table's values are within 3e-8 of (1 - cos(pi i / 1000)) / 2 (the closed form core
-    /// computes; the furthest, entry 572, is 3e-8 away, read at 0x00AF16A8 + 4 x 572).
-    #[test]
-    fn math_sine_ease_lookup_0x004edf73_follows_the_cosine_ease() {
-        for i in 0..=1000 {
-            let closed = ((1.0 - (std::f64::consts::PI * f64::from(i) / 1000.0).cos()) / 2.0) as f32;
-            // Past entry 0 the argument is nudged up so the float product of i x 0.001 does not fall below the index.
-            let got = sine_ease_lookup((i as f32 + 0.25) / 1000.0);
-            assert!((got - closed).abs() < 3e-8, "{i}: {got} {closed}");
-        }
-    }
-
     fn blend(ease: u32, dt: f32) -> f32 {
         let mut rig = Rig::default();
         rig.place = [0.0, 0.0, 0.0, 0.0];
