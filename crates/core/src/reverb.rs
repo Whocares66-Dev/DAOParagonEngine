@@ -453,6 +453,78 @@ mod group_tests {
         assert!(groups.update_fade(REVERB_BLEND_S / 4.0).is_empty());
     }
 
+    // ReverbChannelGroup_SetPreset 0x005C23E0 compares the name with `force_generic` exactly (std::operator== at
+    // 0x005C251E): only that name is the built-in generic preset, even over an event-system preset of the same name;
+    // another casing goes to the event system like any name, and is "off" when it knows none.
+    #[test]
+    fn reverb_channel_group_set_preset_matches_force_generic_exactly() {
+        let mut presets = ReverbPresets::default();
+        assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
+        assert_eq!(presets.resolve("Force_Generic"), ReverbProps::OFF);
+        assert_eq!(presets.resolve("FORCE_GENERIC"), ReverbProps::OFF);
+        let own = ReverbProps {
+            room: -300,
+            ..ReverbProps::OFF
+        };
+        presets.by_name.insert(FORCE_GENERIC.into(), own);
+        assert_eq!(presets.resolve(FORCE_GENERIC), ReverbProps::GENERIC);
+        assert_eq!(presets.resolve("Force_Generic"), own);
+        // Diffusion and density 100 are the generic branch's own (0x005C2656..0x005C2663).
+        assert_eq!(
+            (ReverbProps::GENERIC.diffusion, ReverbProps::GENERIC.density),
+            (100.0, 100.0)
+        );
+        assert_eq!(
+            (ReverbProps::GENERIC.decay_time, ReverbProps::GENERIC.decay_hf_ratio),
+            (1.49, 0.83)
+        );
+    }
+
+    // Any gate but 0 (a time, the default -1 the caller turns into REVERB_BLEND_S, or NaN, which the FCOMP at 0x005C2709
+    // finds unordered) starts from the group's current properties (0x005C275C): nothing changes until the fade steps.
+    #[test]
+    fn reverb_channel_group_set_preset_fades_from_where_the_group_is_for_any_other_gate() {
+        let (presets, hall, cave) = hall_and_cave();
+        for time in [2.0, -1.0, f32::NAN] {
+            let mut groups = ReverbGroups::default();
+            let mut held = GroupProps::default();
+            groups.set_reverb_channel_group_preset(1, "hall", 0.0);
+            groups.update_fade(REVERB_BLEND_S);
+            assert_eq!(held.step(&groups, &presets)[0], hall, "{time}");
+            assert_eq!(
+                groups.set_reverb_channel_group_preset(1, "cave", time),
+                Some(ReverbApply::Fade),
+                "{time}"
+            );
+            assert_eq!(held.step(&groups, &presets)[0], hall, "{time}");
+            groups.update_fade(REVERB_BLEND_S / 2.0);
+            assert_eq!(held.step(&groups, &presets)[0].room, -1500, "{time}");
+            groups.update_fade(REVERB_BLEND_S);
+            assert_eq!(held.step(&groups, &presets)[0], cave, "{time}");
+        }
+    }
+
+    // The target's instance is the group's index less one (0x005C26F7..0x005C2700): a set on group g reaches FMOD's
+    // instance g - 1 and no other.
+    #[test]
+    fn reverb_channel_group_set_preset_addresses_instance_group_minus_one() {
+        let (presets, hall, _) = hall_and_cave();
+        for group in 1..=INSTANCES {
+            let mut groups = ReverbGroups::default();
+            let mut held = GroupProps::default();
+            let before = held.step(&groups, &presets);
+            groups.set_reverb_channel_group_preset(group, "hall", 0.0);
+            let sent = held.step(&groups, &presets);
+            for instance in 0..INSTANCES {
+                if instance == group - 1 {
+                    assert_eq!(sent[instance], hall, "{group}");
+                } else {
+                    assert_eq!(sent[instance], before[instance], "{group} {instance}");
+                }
+            }
+        }
+    }
+
     fn hall_and_cave() -> (ReverbPresets, ReverbProps, ReverbProps) {
         let mut presets = ReverbPresets::default();
         let hall = ReverbProps {

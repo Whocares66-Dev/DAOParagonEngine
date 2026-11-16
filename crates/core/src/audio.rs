@@ -6610,6 +6610,18 @@ mod tests {
         }
     }
 
+    // ReverbChannelGroup_SetPreset 0x005C23E0 assigns the name to the group (0x005C26DD) whatever it resolves to and
+    // however it applies: empty, unknown, at once or fading, the group holds the name it was given.
+    #[test]
+    fn reverb_channel_group_set_preset_gives_the_group_the_name_however_it_applies() {
+        let mut g = ReverbGroups::default();
+        for (name, time) in [("hall", 0.0), ("nowhere", -1.0), ("force_generic", 2.0), ("", 0.0)] {
+            assert!(g.set_reverb_channel_group_preset(2, name, time).is_some(), "{name}");
+            assert_eq!(g.name(2), name);
+        }
+        assert_eq!((g.name(1), g.name(3)), ("", ""));
+    }
+
     // ReverbChannelGroup_UpdateFade 0x005C09A0 runs only for a group whose +0x198 is above 0 (0x005C09B0): one never
     // set, or whose fade has ended, is not sent and its fade stays ended, however long the frame.
     #[test]
