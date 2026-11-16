@@ -469,6 +469,26 @@ mod tests {
         assert_eq!(m.queue, ["b"]);
     }
 
+    /// `GameModeMovie::Finish` (0x006DC040) stops the graphics' movie player first, whatever the queue (slot +0x18 at
+    /// 0x006DC091, before the queue's test at 0x006DC099): the movie playing is over with a movie still queued and with none.
+    #[test]
+    fn movie_finish_0x006dc040_stops_the_movie_playing_whatever_the_queue() {
+        use super::MovieMode;
+        for queued in [false, true] {
+            let mut m = MovieMode {
+                active: true,
+                current: Some("a".into()),
+                ..Default::default()
+            };
+            if queued {
+                m.queue_movie("b".into());
+            }
+            // No player (the JZ at 0x006DC25E): `Update` calls Finish.
+            m.update(false, false);
+            assert_eq!(m.current, None, "queued: {queued}");
+        }
+    }
+
     /// A movie mode as `ForScript_PlayMovie` (0x006DC680) leaves it: active (+0x84 set), playing "a", `queued` behind it.
     fn playing(queued: &[&str]) -> super::MovieMode {
         let mut m = super::MovieMode {
