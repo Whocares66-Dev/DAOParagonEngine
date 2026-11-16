@@ -562,6 +562,120 @@ mod tests {
         assert!((at(Vec3::new(2.0, 1.0, 2.0)) - Vec3::new(1.0, 1.0, 0.0)).length() < 1e-5);
     }
 
+    /// The sun's frame for a sun going down and to the side, the game's way (`SetLightDirection` 0x00452A90): no axis
+    /// along the level's own.
+    fn tilted_sun() -> [Vec3; 3] {
+        set_light_direction(Vec3::new(0.3, -0.4, -1.0).core()).map(ToGlam::glam)
+    }
+
+    /// A point's place in the sun's frame: its dot with each of the frame's rows (the view at 0x00C1E830).
+    fn in_sun_frame(axes: &[Vec3; 3], p: Vec3) -> Vec3 {
+        Vec3::new(axes[0].dot(p), axes[1].dot(p), axes[2].dot(p))
+    }
+
+    /// `BuildShadowMatrices` (0x004523B0, Multiply 0x00451B60 at 0x004523CA with the partition as A): the map's matrix
+    /// (+0x40) is the projection times the sun's view, so a point goes into the sun's frame first and through the
+    /// projection after.
+    #[test]
+    fn the_maps_matrix_is_the_projection_after_the_suns_view() {
+        let axes = tilted_sun();
+        let casters = caster_bounds(Vec3::new(-2.0, -3.0, -4.0), Vec3::new(3.0, 2.0, 5.0), true);
+        let c = cascade_of(&axes, Mat4::IDENTITY, &casters, 512.0);
+        for p in [Vec3::ZERO, Vec3::new(1.0, 2.0, 3.0), Vec3::new(-2.5, 0.5, 1.5)] {
+            let got = c.clip_from_world.project_point3(p);
+            let expected = c.clip_from_cascade.project_point3(in_sun_frame(&axes, p));
+            assert!((got - expected).length() < 1e-5, "{p}: {got} against {expected}");
+        }
+        // The other order (the sun's view after the projection) is not it.
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        let swapped = Mat4::from_cols(axes[0].extend(0.0), axes[1].extend(0.0), axes[2].extend(0.0), Vec4::W)
+            .transpose()
+            * c.clip_from_cascade;
+        assert!((swapped.project_point3(p) - c.clip_from_world.project_point3(p)).length() > 1e-3);
+    }
+
+    /// 0x004523B0 over FitProjection's box (0x00453240, OrthographicOffCenter 0x004524D0): with the sun tilted, a world
+    /// point at the box's least x and y in the sun's frame lands at clip (-1, -1) and one at its greatest at (1, 1).
+    #[test]
+    fn the_maps_matrix_takes_the_boxs_corners_in_the_suns_frame_to_the_maps_edges() {
+        let axes = tilted_sun();
+        let casters = caster_bounds(Vec3::new(-2.0, -3.0, -4.0), Vec3::new(3.0, 2.0, 5.0), true);
+        let c = cascade_of(&axes, Mat4::IDENTITY, &casters, 512.0);
+        let world = |x: f32, y: f32, z: f32| axes[0] * x + axes[1] * y + axes[2] * z;
+        let low = c.clip_from_world.project_point3(world(-2.0, -3.0, 1.0));
+        let high = c.clip_from_world.project_point3(world(3.0, 2.0, 1.0));
+        assert!((low.truncate() - Vec2::new(-1.0, -1.0)).length() < 1e-5, "{low}");
+        assert!((high.truncate() - Vec2::new(1.0, 1.0)).length() < 1e-5, "{high}");
+    }
+
+    /// The body of `map_place` in dao_shadow.wesl, where the receivers' matrix (+0x80) is applied.
+    fn map_place_body() -> &'static str {
+        let shader = include_str!("shaders/dao_shadow.wesl");
+        let start = shader.find("fn map_place(").expect("map_place's entry");
+        let end = start + shader[start..].find("\n}").expect("its body's end");
+        &shader[start..end]
+    }
+
+    /// 0x00452423 to 0x0045244B: the receivers' matrix (+0x80) is the texture matrix times the map's matrix, x to
+    /// 0.5x + 0.5 and y to -0.5y + 0.5 (0x00AE7104, 0x00AE7100, 0x00AE70F8): clip (-1, 1) reads the map's top left. The
+    /// receivers project by the map's matrix (`clip_from_world`) and then take the texture matrix's rows.
+    #[test]
+    fn the_receivers_read_the_map_at_half_clip_flipped_in_y() {
+        let body = map_place_body();
+        assert!(
+            body.contains("cascades[cascade].clip_from_world * world"),
+            "the receivers project by the map's matrix: {body}"
+        );
+        assert!(
+            body.contains("out.uv = clip.xy * vec2<f32>(0.5, -0.5) + 0.5;"),
+            "x by 0.5 and y by -0.5, both offset by 0.5: {body}"
+        );
+    }
+
+    /// 0x00452461 to 0x00452467: the texture matrix's third row is (0, 0, 1, 0) and its fourth (0, 0, 0, 1), so the depth
+    /// a receiver compares is the map's own clip depth, not scaled or offset (1 less it only turns Bevy's reverse Z into
+    /// the game's).
+    #[test]
+    fn the_receivers_depth_is_the_maps_own() {
+        let body = map_place_body();
+        assert!(
+            body.contains("out.depth = saturate(1.0 - clip.z);"),
+            "the depth is the clip depth as it is: {body}"
+        );
+    }
+
+    /// 0x004523D5 to 0x004524B5: only the two products are written; the projection (+0x00) is the box's alone, whatever
+    /// the sun's way, and the map's matrix is built from it.
+    #[test]
+    fn the_projection_is_left_as_the_fit_made_it() {
+        let casters = caster_bounds(Vec3::new(-2.0, -3.0, -4.0), Vec3::new(3.0, 2.0, 5.0), true);
+        let level = cascade_of(&[Vec3::X, Vec3::Y, Vec3::Z], Mat4::IDENTITY, &casters, 512.0);
+        let tilted = cascade_of(&tilted_sun(), Mat4::IDENTITY, &casters, 512.0);
+        assert_eq!(level.clip_from_cascade, tilted.clip_from_cascade);
+        assert_ne!(level.clip_from_world, tilted.clip_from_world);
+    }
+
+    /// FitProjection (0x00453240) eases the bounds before it calls 0x004523B0: the map's matrix is over the eased bounds,
+    /// so the eased least corner lands at clip (-1, -1), not this frame's.
+    #[test]
+    fn the_maps_matrix_is_over_the_eased_bounds() {
+        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
+        let was = caster_bounds(Vec3::new(0.0, 0.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
+        let now = caster_bounds(Vec3::new(-20.0, -20.0, 0.0), Vec3::new(10.0, 10.0, 10.0), true);
+        let kept = fit_projection(Some(&was), now);
+        let c = cascade_of(&axes, Mat4::IDENTITY, &kept, 512.0);
+        let eased = -20.0 * paragon_core::shadow_partition::EASE;
+        let at = c
+            .clip_from_world
+            .project_point3(Vec3::new(eased.floor(), eased.floor(), 5.0));
+        assert!((at.truncate() - Vec2::new(-1.0, -1.0)).length() < 1e-5, "{at}");
+        let fresh = c.clip_from_world.project_point3(Vec3::new(-20.0, -20.0, 5.0));
+        assert!(
+            fresh.x < -1.0 && fresh.y < -1.0,
+            "this frame's corner is off the map: {fresh}"
+        );
+    }
+
     /// A box of whole metres, so that the caller's floor and ceil (0x00453240) leave it as it is.
     fn ortho_of(min: Vec3, max: Vec3) -> Mat4 {
         let casters = caster_bounds(min, max, true);
