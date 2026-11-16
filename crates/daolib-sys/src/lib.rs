@@ -9169,6 +9169,139 @@ mod gff4_get_list_element_dword_tests {
 }
 
 #[cfg(test)]
+mod gff4_read_list_by_id_tests {
+    //! `Gff4::StructReader::ReadListById` (0x00456B40): a struct's list by field id. The template view
+    //! (`GetTemplateView` 0x004D54D0) finds the field (`FindFieldById` 0x004D5230), and `ReadList` (0x00456990) gives
+    //! the list at the file's data block plus the offset the struct holds, as the field's type. A field the template
+    //! does not list, or a slot holding -1, gives an empty list. Paragon reads the list whole
+    //! ([`super::Gff4Node::list`], [`super::Gff4Node::numbers`], [`super::Gff4Node::list_bytes`]).
+    use super::{Element, Gff4, Gff4Node};
+
+    /// A GFF4 field's flags: a list, and a struct (DAOLib dao/core/Gff4.h `kList`, `kStruct`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    /// A GFF4 field's type: an unsigned 32-bit number (`Element::U32`).
+    const U32: u32 = Element::U32 as u32;
+    /// What a list's slot holds when the struct has no list (`CMP EAX, -0x1` at 0x004569A5).
+    const NULL: u32 = 0xFFFF_FFFF;
+    /// The top struct's fields in [`sample`]: a list of numbers, a list slot holding [`NULL`], a list of structs and a
+    /// plain number.
+    const NUMBERS: u32 = 10;
+    const MISSING: u32 = 11;
+    const STRUCTS: u32 = 12;
+    const PLAIN: u32 = 13;
+    /// The field of each struct in the [`STRUCTS`] list.
+    const ELEMENT_VALUE: u32 = 1;
+
+    type Field = (u32, u32, u32);
+
+    /// A GFF4 file built as the game lays one out: the header, each template (label, size, fields as
+    /// (id, type | flags << 16, offset)), then the data block.
+    fn file(templates: &[(&[u8; 4], u32, &[Field])], data: &[u8]) -> Vec<u8> {
+        let mut b = b"GFF V4.0PC  TESTV1.0".to_vec();
+        b.extend_from_slice(&(templates.len() as u32).to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        let mut fields_at = 28 + 16 * templates.len();
+        let mut fields = Vec::new();
+        for (label, size, list) in templates {
+            b.extend_from_slice(*label);
+            b.extend_from_slice(&(list.len() as u32).to_le_bytes());
+            b.extend_from_slice(&(fields_at as u32).to_le_bytes());
+            b.extend_from_slice(&size.to_le_bytes());
+            for (id, kind, offset) in list.iter() {
+                for v in [id, kind, offset] {
+                    fields.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            fields_at += 12 * list.len();
+        }
+        b.extend_from_slice(&fields);
+        let data_at = b.len() as u32;
+        b[24..28].copy_from_slice(&data_at.to_le_bytes());
+        b.extend_from_slice(data);
+        b
+    }
+
+    /// The top struct (16 bytes) holds [`NUMBERS`], a U32 list of 5 and 6 at data offset 16; [`MISSING`], [`NULL`];
+    /// [`STRUCTS`], a list of two ELEM structs (template 1) at data offset 28, whose [`ELEMENT_VALUE`] fields hold 70 and
+    /// 80; and [`PLAIN`], 9. The struct-list field is listed first, so fields are found by id, not by place.
+    fn sample() -> Gff4 {
+        let root: &[Field] = &[
+            (STRUCTS, 1 | ((LIST | STRUCT) << 16), 8),
+            (NUMBERS, U32 | (LIST << 16), 0),
+            (MISSING, U32 | (LIST << 16), 4),
+            (PLAIN, U32, 12),
+        ];
+        let element: &[Field] = &[(ELEMENT_VALUE, U32, 0)];
+        let mut data = Vec::new();
+        for v in [16u32, NULL, 28, 9, 2, 5, 6, 2, 70, 80] {
+            data.extend_from_slice(&v.to_le_bytes());
+        }
+        Gff4::parse(&file(&[(b"ROOT", 16, root), (b"ELEM", 4, element)], &data)).expect("a GFF4 file")
+    }
+
+    fn root(file: &Gff4) -> Gff4Node<'_> {
+        file.root().expect("the top struct")
+    }
+
+    /// A listed field whose slot is not -1 gives its list: the elements at the data block plus the slot's offset
+    /// (0x004569AE to 0x004569BE), past the count.
+    #[test]
+    fn read_list_by_id_a_listed_field_gives_its_list() {
+        let file = sample();
+        let root = root(&file);
+        assert_eq!(root.numbers(NUMBERS), [5, 6]);
+        let structs = root.list(STRUCTS);
+        assert_eq!(structs.len(), 2);
+        assert_eq!(structs[0].int(ELEMENT_VALUE), Some(70));
+        assert_eq!(structs[1].int(ELEMENT_VALUE), Some(80));
+    }
+
+    /// The list is read as the field's type (`MOVZX ESI, word ptr [EDX + 0x4]` at 0x004569AA): a U32 list's elements are
+    /// 4 bytes each, little-endian; a struct list's elements are structs of the template the field names.
+    #[test]
+    fn read_list_by_id_the_list_takes_the_fields_type() {
+        let file = sample();
+        let root = root(&file);
+        assert_eq!(root.list_bytes(NUMBERS, Element::U32), [5, 0, 0, 0, 6, 0, 0, 0]);
+        assert!(root.list(STRUCTS).iter().all(|s| s.label() == "ELEM"));
+    }
+
+    /// An id the template does not list gives an empty list (`FindFieldById` returns null; `JZ` at 0x0045699A).
+    #[test]
+    fn read_list_by_id_an_unlisted_id_gives_an_empty_list() {
+        let file = sample();
+        let root = root(&file);
+        for id in [0, 14, 99, u32::MAX] {
+            assert!(root.numbers(id).is_empty());
+            assert!(root.list(id).is_empty());
+            assert!(root.list_bytes(id, Element::U32).is_empty());
+        }
+    }
+
+    /// A listed field whose slot holds -1 gives an empty list (`CMP EAX, -0x1; JZ` at 0x004569A5).
+    #[test]
+    fn read_list_by_id_a_slot_holding_minus_one_gives_an_empty_list() {
+        let file = sample();
+        let root = root(&file);
+        assert!(root.numbers(MISSING).is_empty());
+        assert!(root.list_bytes(MISSING, Element::U32).is_empty());
+    }
+
+    /// The field is found by its id among the struct's others (0x00456B4B to 0x00456B5A), wherever the template lists
+    /// it: each id gives its own list, and a plain field beside them is still read as itself.
+    #[test]
+    fn read_list_by_id_each_id_finds_its_own_field() {
+        let file = sample();
+        let root = root(&file);
+        assert_eq!(root.numbers(NUMBERS), [5, 6]);
+        assert_eq!(root.list(STRUCTS).len(), 2);
+        assert!(root.numbers(MISSING).is_empty());
+        assert_eq!(root.int(PLAIN), Some(9));
+    }
+}
+
+#[cfg(test)]
 mod conversation_line_has_cut_tests {
     //! `Conversation::LineHasCut` (0x007EFC30): a line has a cut where its ConversationLineCut reference is not -1.
     use super::Conversation;
