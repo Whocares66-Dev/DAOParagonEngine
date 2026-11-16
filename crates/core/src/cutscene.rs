@@ -59,6 +59,7 @@ pub mod step;
 // 0x007e26e0 CutscenePlayer::CutscenePlayer
 // 0x007e2a70 CutscenePlayer::CutscenePlayer
 // 0x007e36b0 EC::Cutscene::Actor::Bind
+// 0x007e10a0 CutscenePlayer::Teardown
 // 0x007dcf20 EC::Cutscene::Actor::ActionPlayMovie::ActionPlayMovie
 
 use crate::math::{Quat, Vec2, Vec3};
@@ -1289,6 +1290,44 @@ pub fn set_blocking_load(flags: u8, value: bool) -> u8 {
 /// when the cut's flag at +0x11D is set. The party leader is `PartyLeader` (+0x1E8 of the party).
 pub fn bind_put_back(has_conversation: bool, leader_flag: bool, leader: u32, object: u32) -> bool {
     !has_conversation || (leader_flag && leader == object)
+}
+
+/// Where `CutscenePlayer::Teardown` (0x007E10A0) leaves an object it bound, by its bind record (0x007E1381..0x007E1553).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeardownPlace {
+    /// Its place and orientation when bound (the record's +4 and +0x10, 0x007E1513..0x007E154E): an object the record
+    /// puts back (+0x38, [`bind_put_back`]), and a placeable (slot 0x24 not null, 0x007E138B) whatever the byte.
+    Bound,
+    /// Where it stands now (`SetPosition` with its own +0x120, 0x007E1503; its orientation untouched): a creature whose
+    /// place or orientation is no longer the record's, so something moved it during the cut (a script's jump).
+    Current,
+    /// Its actor's final place on the stage, its orientation that place's turn flattened (0x007E1402..0x007E14CA): a
+    /// creature still exactly where it was bound (`Vector3::Equals` 0x004D4EB0 of both, 0x007E13D5 and 0x007E13FC). Only
+    /// here is a creature's attached areas of effect carried to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070,
+    /// CALL at 0x007E14FC, for a creature with an area: [`crate::Functions::carry_attached`]).
+    Stage,
+}
+
+/// `CutscenePlayer::Teardown` (0x007E10A0), the choice for a bound object: `put_back` its record's byte, `bound` the place and
+/// facing the record kept (none: taken as unmoved), the object's own as the world holds them now. None for an object
+/// that is neither a creature nor a placeable (both casts null, the `JZ` at 0x007E1359): the teardown passes it by, nor
+/// unbinds it.
+pub fn teardown_place(
+    world: &crate::World,
+    object: u32,
+    put_back: bool,
+    bound: Option<(Vec3, f32)>,
+) -> Option<TeardownPlace> {
+    let o = world.get(object)?;
+    match o.kind {
+        crate::ObjectType::Placeable => Some(TeardownPlace::Bound),
+        crate::ObjectType::Creature if put_back => Some(TeardownPlace::Bound),
+        crate::ObjectType::Creature => Some(match bound {
+            Some(was) if (o.position, o.facing()) != was => TeardownPlace::Current,
+            _ => TeardownPlace::Stage,
+        }),
+        _ => None,
+    }
 }
 
 /// `CutscenePlayer::AddActor` (0x007E0D20): an actor whose id (+0x1C) is -1 is dropped at once (destroyed, none answered), any
@@ -5256,5 +5295,97 @@ mod euler_tests {
         action_play_movie_stop(&mut sounds, &mut started, (0, 0));
         assert_eq!(sounds, [stop_on_movie()]);
         assert_eq!(started, std::collections::HashSet::from([(2, 3)]));
+    }
+}
+
+#[cfg(test)]
+mod teardown_tests {
+    use super::*;
+    use crate::{ObjectType, World};
+
+    /// A world with an area and one object of `kind` in it at `at` facing `facing`.
+    fn one(kind: ObjectType, at: Vec3, facing: f32) -> (World, u32) {
+        let mut w = World::default();
+        let module = w.module();
+        let area = w.add(ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        let o = w.add(kind, "o", "o", area, at);
+        w.get_mut(o).unwrap().set_facing(facing);
+        (w, o)
+    }
+
+    /// `CutscenePlayer::Teardown` (0x007E10A0): an object that is neither a creature (slot +0x10 null) nor a placeable (slot +0x24
+    /// null) is passed by (the `JZ` at 0x007E1359 to 0x007E1714), whatever its record says; an id that is no object too.
+    #[test]
+    fn teardown_0x007e10a0_passes_by_an_object_neither_creature_nor_placeable() {
+        for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
+            let (w, o) = one(kind, Vec3::ZERO, 0.0);
+            assert_eq!(teardown_place(&w, o, true, None), None, "{kind:?}");
+            assert_eq!(teardown_place(&w, o, false, Some((Vec3::ZERO, 0.0))), None, "{kind:?}");
+        }
+        let (w, o) = one(ObjectType::Creature, Vec3::ZERO, 0.0);
+        assert_eq!(teardown_place(&w, o + 1000, false, None), None);
+    }
+
+    /// 0x007E1381 and 0x007E138B: a placeable goes back to its bind place whatever the record's put-back byte (+0x38), even
+    /// where it still stands exactly as bound; a creature goes back there when the byte is set, moved or not (0x007E1513).
+    #[test]
+    fn teardown_0x007e10a0_puts_back_a_placeable_always_and_a_creature_with_the_byte() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let (w, p) = one(ObjectType::Placeable, at, 90.0);
+        let facing = w.get(p).unwrap().facing();
+        for put_back in [false, true] {
+            assert_eq!(
+                teardown_place(&w, p, put_back, Some((at, facing))),
+                Some(TeardownPlace::Bound)
+            );
+            assert_eq!(
+                teardown_place(&w, p, put_back, Some((Vec3::ZERO, 0.0))),
+                Some(TeardownPlace::Bound)
+            );
+        }
+        let (w, c) = one(ObjectType::Creature, at, 90.0);
+        let facing = w.get(c).unwrap().facing();
+        assert_eq!(
+            teardown_place(&w, c, true, Some((at, facing))),
+            Some(TeardownPlace::Bound)
+        );
+        assert_eq!(
+            teardown_place(&w, c, true, Some((Vec3::ZERO, 0.0))),
+            Some(TeardownPlace::Bound)
+        );
+    }
+
+    /// 0x007E13D5 and 0x007E13FC: a creature not put back whose place and orientation both exactly equal the record's goes to
+    /// its stage end place (0x007E1402 on); with no record kept it is taken as unmoved.
+    #[test]
+    fn teardown_0x007e10a0_sends_an_unmoved_creature_to_the_stage() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let (w, c) = one(ObjectType::Creature, at, 45.0);
+        let facing = w.get(c).unwrap().facing();
+        assert_eq!(
+            teardown_place(&w, c, false, Some((at, facing))),
+            Some(TeardownPlace::Stage)
+        );
+        assert_eq!(teardown_place(&w, c, false, None), Some(TeardownPlace::Stage));
+    }
+
+    /// `Vector3::Equals` (0x004D4EB0) of the place, then of the orientation: a difference in either leaves the creature where
+    /// it stands now (`SetPosition` with its own place, 0x007E1503).
+    #[test]
+    fn teardown_0x007e10a0_leaves_a_moved_creature_where_it_stands() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let (w, c) = one(ObjectType::Creature, at, 45.0);
+        let facing = w.get(c).unwrap().facing();
+        let moved = Vec3::new(1.0, 2.0, 4.0);
+        assert_eq!(
+            teardown_place(&w, c, false, Some((moved, facing))),
+            Some(TeardownPlace::Current),
+            "place"
+        );
+        assert_eq!(
+            teardown_place(&w, c, false, Some((at, facing + 10.0))),
+            Some(TeardownPlace::Current),
+            "orientation"
+        );
     }
 }
