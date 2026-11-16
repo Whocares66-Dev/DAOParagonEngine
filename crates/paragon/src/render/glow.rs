@@ -381,6 +381,56 @@ mod tests {
         );
     }
 
+    /// `DisableObjectGlowMessage`'s handler (0x0070D6C0: `MOV byte ptr [0x00C3525C], 0`) clears the key's byte, and it
+    /// stays clear over later frames until the enable message sets it again.
+    #[test]
+    fn handle_message_disable_object_glow_message_0x0070d6c0_clears_the_keys_byte() {
+        let mut app = app(GameMode::Explore, false);
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(true));
+        app.update();
+        assert!(app.world().resource::<ObjectGlow>().key);
+        app.world_mut()
+            .write_message(crate::input::KeyMessage::ObjectGlow(false));
+        app.update();
+        assert!(!app.world().resource::<ObjectGlow>().key);
+        app.update();
+        assert!(!app.world().resource::<ObjectGlow>().key, "the byte stays clear");
+    }
+
+    /// The handler's `RefreshObjectGlow` (0x0070D2B0, called at 0x0070D6C7) runs `UpdateGlow` with the byte clear: what
+    /// the key alone lit goes black, while a detected trap stays level 2 and a hovered or boxed object level 1.
+    #[test]
+    fn handle_message_disable_object_glow_message_0x0070d6c0_refresh_keeps_the_marks() {
+        let (w, here, _) = placeables(false);
+        let mut glow = ObjectGlow { key: true, hover: None };
+        assert_eq!(
+            drawn(&w, &glow, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+        );
+        glow.key = false;
+        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+        assert_eq!(
+            drawn(&w, &glow, here, true),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT,
+            "the drag box's byte"
+        );
+        let hovered = ObjectGlow {
+            key: false,
+            hover: Some(here),
+        };
+        assert_eq!(
+            drawn(&w, &hovered, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT,
+            "the mouse-over byte"
+        );
+        let (trapped, trap, _) = placeables(true);
+        assert_eq!(
+            drawn(&trapped, &glow, trap, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+        );
+    }
+
     /// Leaving the explore mode puts every glow out: the key held through a conversation lights nothing and is not still
     /// held when the mode comes back (`GameModeExplore::Leave` 0x00711480: `ClearAllGlow`, `SetHoverObject(-1)`, the
     /// `DisableObjectGlowMessage`'s handler).
