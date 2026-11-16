@@ -4387,10 +4387,38 @@ mod tests {
         assert_eq!(game.pan, Vec2::new(0.0, 3.0));
     }
 
-    /// `SyncZoomToScene` 0x0076FD70 (0x0076FD73, the base's 0x007EE980): the scene's zoom is set to the setting at once,
-    /// with no ease left running.
+    /// `SyncZoomToScene` 0x007EE980: `SetZoom` (0x006C2BF0) with no orbit writes the rig's zoom (+0x24, 0x006C2C0E) with
+    /// `GetNormalizedZoom` (0x007EE7D0), (setting + 1) / 2, at once, from any zoom before.
     #[test]
-    fn sync_zoom_to_scene_0x0076fd70_snaps_the_zoom_to_the_setting() {
+    fn sync_zoom_to_scene_0x007ee980_sets_the_scene_to_the_normalized_setting() {
+        for (zoom, setting) in [(0.5, -0.25), (-1.0, 1.0), (1.0, -1.0), (0.0, 0.5)] {
+            let mut game = Camera {
+                zoom,
+                setting,
+                ..Camera::default()
+            };
+            game.snap_zoom();
+            assert_eq!(game.scene(), game.get_normalized_zoom());
+            assert_eq!(game.scene(), (setting + 1.0) / 2.0);
+        }
+    }
+
+    /// `SyncZoomToScene` 0x007EE980: the setting (+0x48) is only read (0x007EE7D0), never written.
+    #[test]
+    fn sync_zoom_to_scene_0x007ee980_leaves_the_setting() {
+        let mut game = Camera {
+            zoom: 0.75,
+            setting: -0.5,
+            ..Camera::default()
+        };
+        game.snap_zoom();
+        assert_eq!(game.setting, -0.5);
+    }
+
+    /// `SyncZoomToScene` 0x007EE980: the zoom is written, not eased, and no ease is left running (the orbit's zoom speed
+    /// starts at 0 when `StartOrbit` 0x006C4790 restarts it): the next ease toward the same setting stays put.
+    #[test]
+    fn sync_zoom_to_scene_0x007ee980_leaves_no_ease_running() {
         let mut game = Camera {
             zoom: 0.5,
             setting: -0.25,
@@ -4398,6 +4426,9 @@ mod tests {
             ..Camera::default()
         };
         game.snap_zoom();
+        assert_eq!(game.zoom_speed, 0.0);
+        let goal = game.setting;
+        ease_zoom(&mut game.zoom, &mut game.zoom_speed, goal, 1.0 / 30.0);
         assert_eq!(game.zoom, -0.25);
         assert_eq!(game.zoom_speed, 0.0);
     }
