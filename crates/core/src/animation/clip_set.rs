@@ -600,6 +600,58 @@ mod tests {
         assert!(!set_weight(&mut up, 1.0, Duration::from_secs(1)));
     }
 
+    /// 0x0081510A: the weight is the value at once, any value, from any weight.
+    #[test]
+    fn set_immediate_0x00815100_the_weight_is_the_value_at_once() {
+        for (from, to) in [(0.0, 1.0), (1.0, 0.0), (0.3, 0.7), (0.5, 0.5)] {
+            let mut t = WeightTween::at(from);
+            t.set_immediate(to);
+            assert_eq!(t.weight(), to, "{from} -> {to}");
+        }
+    }
+
+    /// 0x00815104: mode 0, at rest; no time stepped moves the weight.
+    #[test]
+    fn set_immediate_0x00815100_leaves_the_tween_at_rest() {
+        let mut t = WeightTween::at(0.0);
+        t.set_immediate(0.6);
+        for dt in [0.0, 0.1, 1.0, 10.0] {
+            assert_eq!(t.update(dt), 0.6, "dt {dt}");
+        }
+    }
+
+    /// 0x00815104 overwrites the mode: a linear, eased or curve fade under way stops where the value puts the weight.
+    #[test]
+    fn set_immediate_0x00815100_ends_any_fade_under_way() {
+        let mut linear = WeightTween::at(0.0);
+        linear.set_linear_rate(1.0, 1.0);
+        linear.update(0.25);
+        linear.set_immediate(0.4);
+        assert_eq!(linear.update(1.0), 0.4);
+
+        let mut eased = WeightTween::at(0.0);
+        eased.set_eased(1.0, 1.0);
+        eased.update(0.25);
+        eased.set_immediate(0.4);
+        assert_eq!(eased.update(1.0), 0.4);
+
+        let mut curved = WeightTween::at(1.0);
+        curved.set_curve(FADE, false);
+        curved.update(0.1);
+        curved.set_immediate(0.4);
+        assert_eq!(curved.update(2.0), 0.4);
+    }
+
+    /// A fade begun after `SetImmediate` runs from the value set (`SetLinear` 0x00815130 reads the weight at +4).
+    #[test]
+    fn set_immediate_0x00815100_a_later_fade_starts_from_the_value() {
+        let mut t = WeightTween::at(1.0);
+        t.set_immediate(0.0);
+        t.set_linear_rate(1.0, 2.0);
+        assert!((t.update(0.25) - 0.5).abs() < EPSILON);
+        assert_eq!(t.update(0.25), 1.0);
+    }
+
     /// A fade-out curve: full weight to a quarter of a second, nothing from half a second.
     const FADE: [(f32, f32); 4] = [(0.0, 1.0), (0.25, 1.0), (0.5, 0.0), (1.0, 0.0)];
 
