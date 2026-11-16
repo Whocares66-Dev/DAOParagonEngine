@@ -16,8 +16,8 @@
 //! No key sends these messages: neither keymap.gda nor `RegisterActions` binds one of the six (Tab is `HighlightObjects`),
 //! so they come from whatever writes a [`KeyMessage`] (the remote control, the interface's messages, a pad's binding).
 //!
-//! INFERRED (#169): a placeable's primary action kind (0x0070CAD0) taken as use (8) when it is active and interactive,
-//! as glow.rs takes its glow; a creature's from [`creature_kind`]; the object's slot 0x6C ("selectable now") taken as
+//! The primary action kind (0x0070CAD0) of a creature or a placeable is the core's, through [`creature_kind`].
+//! INFERRED (#169): the object's slot 0x6C ("selectable now") taken as
 //! active and interactive; +0x23C as not hidden; the object's position taken as its origin. Not ported of
 //! `SelectTarget`: the byte +0x6EC kept while input 0x46 or 0x3D is down, which nothing reads (it is written by `SelectTarget` and the
 //! constructor and the mode's copy, and is read by no function of the mode). `SelectTarget`'s other
@@ -157,12 +157,10 @@ pub fn cycle(
             continue;
         }
         let interactive = crate::render::glow::interactive(o);
-        let has_primary_action = if is_creature {
-            let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
-            creature_kind(w, &install.0, id, dialog) != 0
-        } else {
-            interactive
-        };
+        // `GetPrimaryActionKind` (0x0070CAD0, called at 0x0070EF2A and 0x0070EFAA) is not 0: the core's kind for either type,
+        // a placeable's 8 only where it is active and offers an action.
+        let dialog = is_creature && paragon_core::conversation::conversation_resref(w, id).is_some();
+        let has_primary_action = creature_kind(w, &install.0, id, dialog) != 0;
         let position = at.translation();
         let size = camera.logical_viewport_size();
         // `IsObjectOnScreen` (0x007C4D20) of the place, no offset or margins (0x0070BFF0, 0x0070EF77, 0x0070EFFD).

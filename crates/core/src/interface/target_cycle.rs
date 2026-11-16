@@ -801,6 +801,91 @@ mod tests {
         assert!(!c.accepts(TargetRule::Creature));
     }
 
+    /// 0x0070EF40: a primary action kind of 0 rejects, creature or not.
+    #[test]
+    fn hostile_rule_rejects_no_primary_action() {
+        let mut c = creature(1, 0);
+        c.has_primary_action = false;
+        assert!(!c.accepts(TargetRule::Hostile));
+        c.is_creature = false;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF20 tests no type byte: a non-creature with a primary action is accepted as a creature is.
+    #[test]
+    fn hostile_rule_does_not_ask_the_type() {
+        let mut c = creature(1, 0);
+        assert!(c.accepts(TargetRule::Hostile));
+        c.is_creature = false;
+        assert!(c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF49: the flag at +0x23C clear rejects.
+    #[test]
+    fn hostile_rule_rejects_flag_23c_clear() {
+        let mut c = creature(1, 0);
+        c.flag_23c = false;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF58: slot 0x6C answering false rejects.
+    #[test]
+    fn hostile_rule_rejects_unselectable() {
+        let mut c = creature(1, 0);
+        c.selectable = false;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF75: rejected only when the radius is less than the distance; exactly at it is accepted.
+    #[test]
+    fn hostile_rule_accepts_up_to_the_target_radius() {
+        let mut c = creature(1, 0);
+        c.distance_to_camera = TARGET_RADIUS;
+        assert!(c.accepts(TargetRule::Hostile));
+        c.distance_to_camera = TARGET_RADIUS + 0.01;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF88: off screen rejects.
+    #[test]
+    fn hostile_rule_rejects_off_screen() {
+        let mut c = creature(1, 0);
+        c.on_screen = false;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
+    /// 0x0070EF8B: all five checks passing accepts.
+    #[test]
+    fn hostile_rule_accepts_when_every_check_passes() {
+        assert!(creature(1, 0).accepts(TargetRule::Hostile));
+    }
+
+    struct NoData;
+    impl crate::interface::explore_actions::ActionHost for NoData {
+        fn data(&self) -> Option<&dyn crate::world::game::Data> {
+            None
+        }
+        fn has_conversation(&self, _: u32) -> bool {
+            false
+        }
+    }
+
+    /// The hostile rule's head is `GetPrimaryActionKind` (0x0070CAD0): a placeable offering no action (no state row, so
+    /// Action0 and Action1 are 0) has kind 0, so it is no candidate even though it is active.
+    #[test]
+    fn a_placeable_with_no_action_has_no_primary_kind() {
+        use crate::world::ObjectType;
+        let mut w = crate::World::default();
+        let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
+        let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let kind = crate::interface::explore_actions::get_primary_action_kind(&w, &NoData, chest);
+        assert_eq!(kind, 0);
+        let mut c = creature(chest, 0);
+        c.is_creature = false;
+        c.has_primary_action = kind != 0;
+        assert!(!c.accepts(TargetRule::Hostile));
+    }
+
     /// 0x0070C003: all five checks passing accepts, whether or not the creature has a primary action (the creature rule
     /// does not ask).
     #[test]
