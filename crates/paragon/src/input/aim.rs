@@ -59,7 +59,7 @@
 //! caster (`perform_ability`'s `force_self`).
 //!
 //! Open on #169: `g_selectedTarget` taken as none (Paragon has no target-cycling keys); BeginTargeting's option test (ClientOptions +0x614, which shows
-//! "Target Required" instead) taken as off; +0x4E8 as hostile to the controlled creature and slot 0x1D0 as dead, as glow.rs takes them; the
+//! "Target Required" instead) taken as off; +0x4E8 is the cached IsHostile byte (`valid_target` reads it as stored) and slot 0x1D0 dead; the
 //! pick's point on an object taken as the object's position; the cone's
 //! point brought within range along the 3-D line to the caster (0x00451A30 is `Vector3::Normalized`, read: the line's direction
 //! is that of the two points); the room's creature query taken as

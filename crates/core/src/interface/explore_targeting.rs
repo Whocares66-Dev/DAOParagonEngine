@@ -134,9 +134,10 @@ pub const TARGET_BODY: i32 = 0x40;
 pub const TARGET_PARTY_HOSTILE: i32 = 0x80;
 
 /// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
-/// controlled one needs the self bit; a dead one the body bit; one not hostile the friendly bit; a hostile member of the
-/// party 0x80; any other hostile the hostile bit. A placeable needs the placeable bit and an area of effect (type 0xC,
-/// 0x0070D63C) the 0x10 bit; anything else is taken.
+/// controlled one needs the self bit; a dead one (slot 0x1D0, 0x0070D599) the body bit; one whose cached IsHostile byte
+/// (+0x4E8, [`crate::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility now) is clear the friendly
+/// bit; a hostile member of the party (`CCParty::IsInParty` 0x00631830) 0x80; any other hostile the hostile bit. A
+/// placeable needs the placeable bit and an area of effect (type 0xC, 0x0070D63C) the 0x10 bit; anything else is taken.
 pub fn valid_target(w: &crate::World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
@@ -147,7 +148,7 @@ pub fn valid_target(w: &crate::World, id: u32, target_type: i32) -> bool {
                 bit(TARGET_SELF)
             } else if w.creature_dead(id) {
                 bit(TARGET_BODY)
-            } else if !crate::hostile_to(w, controlled, id) {
+            } else if !crate::is_hostile(w, id) {
                 bit(TARGET_FRIENDLY)
             } else if crate::members_in_order(w).contains(&id) {
                 bit(TARGET_PARTY_HOSTILE)
@@ -822,6 +823,145 @@ mod tests {
         let aoe = w.add(crate::ObjectType::AreaOfEffect, "a", "a", w.module(), Vec3::ZERO);
         assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
+        assert!(!valid_target(&w, aoe, EVERY_BIT & !TARGET_AREA_OF_EFFECT));
+    }
+
+    /// Every bit `ValidTarget` reads, and the ground bit it does not.
+    const EVERY_BIT: i32 = 0xFF;
+
+    /// A world whose controlled creature is the hero (alive, in group 0, in the party), with a living creature `other` in
+    /// group 1.
+    fn with_controlled() -> (World, u32, u32) {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.get(hero).map_or(0, |o| o.area);
+        let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        crate::party::set_follower_state(&mut w, hero, 1);
+        w.party_state.selection = vec![hero];
+        crate::test_support::set_health(&mut w, hero, 10.0);
+        crate::test_support::set_health(&mut w, other, 10.0);
+        w.get_mut(hero).unwrap().state.insert("group", 0);
+        w.get_mut(other).unwrap().state.insert("group", 1);
+        assert_eq!(crate::controlled(&w), hero);
+        (w, hero, other)
+    }
+
+    fn set_hostile_byte(w: &mut World, id: u32, hostile: bool) {
+        w.get_mut(id)
+            .unwrap()
+            .state
+            .insert(crate::combat::perception::IS_HOSTILE, i32::from(hostile));
+    }
+
+    /// 0x0070D557: no object is refused, whatever the bits.
+    #[test]
+    fn valid_target_0x0070d550_refuses_no_object() {
+        let (w, _, other) = with_controlled();
+        for t in [0, EVERY_BIT, TARGET_SELF, TARGET_HOSTILE] {
+            assert!(!valid_target(&w, OBJECT_INVALID, t), "{t:#x}");
+            assert!(!valid_target(&w, other + 1000, t), "{t:#x}");
+        }
+    }
+
+    /// 0x0070D571-0x0070D57A: the controlled creature needs the self bit alone, dead or flagged hostile too.
+    #[test]
+    fn valid_target_0x0070d550_the_controlled_creature_needs_the_self_bit() {
+        let (mut w, hero, _) = with_controlled();
+        assert!(valid_target(&w, hero, TARGET_SELF));
+        assert!(!valid_target(&w, hero, EVERY_BIT & !TARGET_SELF));
+        set_hostile_byte(&mut w, hero, true);
+        assert!(valid_target(&w, hero, TARGET_SELF));
+        assert!(!valid_target(&w, hero, TARGET_HOSTILE | TARGET_PARTY_HOSTILE));
+        crate::test_support::set_health(&mut w, hero, 0.0);
+        assert!(w.creature_dead(hero));
+        assert!(valid_target(&w, hero, TARGET_SELF));
+        assert!(!valid_target(&w, hero, TARGET_BODY));
+    }
+
+    /// 0x0070D599-0x0070D5A4: a dead creature not controlled needs the body bit alone, whatever its hostility or party.
+    #[test]
+    fn valid_target_0x0070d550_a_dead_creature_needs_the_body_bit() {
+        let (mut w, _, other) = with_controlled();
+        crate::test_support::set_health(&mut w, other, 0.0);
+        for (hostile, member) in [(false, false), (true, false), (true, true)] {
+            crate::party::set_follower_state(&mut w, other, if member { 1 } else { 0 });
+            set_hostile_byte(&mut w, other, hostile);
+            assert!(valid_target(&w, other, TARGET_BODY), "{hostile} {member}");
+            assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_BODY), "{hostile} {member}");
+        }
+    }
+
+    /// 0x0070D5B9-0x0070D5CD: a living creature whose cached IsHostile byte is clear needs the friendly bit alone, even
+    /// where its group is hostile to the controlled creature's now.
+    #[test]
+    fn valid_target_0x0070d550_a_creature_not_flagged_hostile_needs_the_friendly_bit() {
+        let (mut w, hero, other) = with_controlled();
+        w.set_hostile(0, 1, true);
+        assert!(crate::hostile_to(&w, hero, other));
+        set_hostile_byte(&mut w, other, false);
+        assert!(valid_target(&w, other, TARGET_FRIENDLY));
+        assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_FRIENDLY));
+    }
+
+    /// 0x0070D5EE-0x0070D5F8: a living creature flagged hostile and in the party needs 0x80; the hostile bit does not take it.
+    #[test]
+    fn valid_target_0x0070d550_a_hostile_party_member_needs_the_0x80_bit() {
+        let (mut w, _, other) = with_controlled();
+        crate::party::set_follower_state(&mut w, other, 1);
+        assert!(crate::members_in_order(&w).contains(&other));
+        set_hostile_byte(&mut w, other, true);
+        assert!(valid_target(&w, other, TARGET_PARTY_HOSTILE));
+        assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_PARTY_HOSTILE));
+    }
+
+    /// 0x0070D600-0x0070D61D: a living creature flagged hostile and not in the party needs the hostile bit alone, even where
+    /// the groups are not hostile now.
+    #[test]
+    fn valid_target_0x0070d550_a_hostile_stranger_needs_the_hostile_bit() {
+        let (mut w, hero, other) = with_controlled();
+        assert!(!crate::hostile_to(&w, hero, other));
+        set_hostile_byte(&mut w, other, true);
+        assert!(valid_target(&w, other, TARGET_HOSTILE));
+        assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_HOSTILE));
+    }
+
+    /// 0x0070D625-0x0070D62F: a placeable needs the placeable bit alone.
+    #[test]
+    fn valid_target_0x0070d550_a_placeable_needs_the_placeable_bit() {
+        let (w, p) = with_placeable();
+        assert!(valid_target(&w, p, TARGET_PLACEABLE));
+        assert!(!valid_target(&w, p, EVERY_BIT & !TARGET_PLACEABLE));
+    }
+
+    /// 0x0070D63A: an object neither creature, placeable nor area of effect is taken whatever the bits, none too.
+    #[test]
+    fn valid_target_0x0070d550_any_other_object_is_taken_by_any_bits() {
+        let mut w = World::default();
+        let area = w.module();
+        for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
+            let o = w.add(kind, "x", "x", area, Vec3::ZERO);
+            for t in [0, EVERY_BIT, crate::combat::ability::TARGET_GROUND] {
+                assert!(valid_target(&w, o, t), "{kind:?} {t:#x}");
+            }
+        }
+    }
+
+    /// Only the case's own bit counts: the ground bit (0x20) takes no creature, placeable or area of effect, and the self
+    /// bit takes no creature but the controlled one.
+    #[test]
+    fn valid_target_0x0070d550_only_the_cases_own_bit_counts() {
+        let (mut w, _, other) = with_controlled();
+        let ground = crate::combat::ability::TARGET_GROUND;
+        let area = w.module();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
+        for hostile in [false, true] {
+            set_hostile_byte(&mut w, other, hostile);
+            assert!(!valid_target(&w, other, ground));
+            assert!(!valid_target(&w, other, TARGET_SELF));
+        }
+        assert!(!valid_target(&w, p, ground));
+        assert!(!valid_target(&w, aoe, ground));
     }
 
     /// 0x00711B50 at 0x00711D3A: a selected target is used on when valid and begins the aim when not, without asking AutoTarget;
