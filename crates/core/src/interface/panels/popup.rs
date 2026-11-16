@@ -2,6 +2,7 @@
 //! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
 
 use crate::GameMode;
+use crate::interface::Popup;
 use crate::interface::load_slot::GUI_DIALOG_RESULT;
 use crate::interface::tree::Tree;
 
@@ -12,6 +13,27 @@ pub fn gate<T>(asked: &mut Vec<T>, up: bool) -> usize {
     let dropped = asked.len().saturating_sub(keep);
     asked.truncate(keep);
     dropped
+}
+
+/// `GUI::DragonAgeGUISystem::ShowPopup` (0x00606BD0) over the boxes asked for since the last pass, in the order asked:
+/// a box whose text does not resolve ([`resolves`], 0x00606BEE) is refused and never waits, then of the rest the first
+/// waits (+0x1F9) unless one is up (+0x1FA) and every other is refused ([`gate`]). `string` is the talk table's lookup.
+/// How many it refused.
+pub fn show_popup(asked: &mut Vec<Popup>, up: bool, string: impl Fn(u32) -> Option<String>) -> usize {
+    let before = asked.len();
+    asked.retain(|p| resolves(p.message, &string));
+    gate(asked, up);
+    before - asked.len()
+}
+
+/// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1, 0x00606C2A).
+pub const POPUP_FILTER: &str = "1";
+
+/// ShowPopup's fill of the layer for the box it takes: `SetPopupData` (0x00606C16, [`set_popup_data`]), then `Filter` set
+/// to [`POPUP_FILTER`] (0x00606C2B).
+pub fn show_popup_layer(written: &mut std::collections::HashMap<String, String>, data: &PopupData) {
+    set_popup_data(written, data);
+    written.insert("GUIPopupLayer.Filter".into(), POPUP_FILTER.into());
 }
 
 /// The modes that run `ShowPendingDialogBox` (0x0060BA80's callers).
@@ -555,6 +577,118 @@ mod tests {
             0x8000_0005 => Some("High.".into()),
             _ => None,
         }
+    }
+
+    /// A script's box of row `kind` with the message `message`.
+    fn asked(message: i32, kind: i32) -> Popup {
+        Popup {
+            message,
+            kind,
+            owner: crate::vm::value::OBJECT_INVALID,
+            input: false,
+            default_input: 0,
+            notice: None,
+            argument: None,
+        }
+    }
+
+    fn kinds(asked: &[Popup]) -> Vec<i32> {
+        asked.iter().map(|p| p.kind).collect()
+    }
+
+    /// 0x00606BD6/0x00606BDC: with a box waiting (+0x1F9) a second is refused; the first stays the one waiting.
+    #[test]
+    fn show_popup_0x00606bd0_refuses_a_box_while_one_waits() {
+        let mut waiting = vec![asked(9, 1)];
+        assert_eq!(show_popup(&mut waiting, false, table), 0);
+        waiting.push(asked(9, 2));
+        waiting.push(asked(9, 3));
+        assert_eq!(show_popup(&mut waiting, false, table), 2);
+        assert_eq!(kinds(&waiting), [1]);
+    }
+
+    /// 0x00606BDE/0x00606BE4: with a box up (+0x1FA) every box asked for is refused, its text resolving or not.
+    #[test]
+    fn show_popup_0x00606bd0_refuses_every_box_while_one_is_up() {
+        let mut waiting = vec![asked(9, 1), asked(8, 2), asked(7, 3)];
+        assert_eq!(show_popup(&mut waiting, true, table), 3);
+        assert!(waiting.is_empty());
+    }
+
+    /// 0x00606BEE/0x00606BF5: a box whose text the talk table lacks is refused before it can wait, so the next asked,
+    /// whose text resolves, waits; an entry with empty text resolves and is taken.
+    #[test]
+    fn show_popup_0x00606bd0_refuses_a_box_whose_text_does_not_resolve() {
+        let mut waiting = vec![asked(7, 1), asked(9, 2)];
+        assert_eq!(show_popup(&mut waiting, false, table), 1);
+        assert_eq!(kinds(&waiting), [2]);
+        let mut waiting = vec![asked(7, 1)];
+        assert_eq!(show_popup(&mut waiting, false, table), 1);
+        assert!(waiting.is_empty());
+        let mut waiting = vec![asked(8, 3)];
+        assert_eq!(show_popup(&mut waiting, false, table), 0);
+        assert_eq!(kinds(&waiting), [3]);
+    }
+
+    /// 0x00606C05: the box taken waits (+0x1F9), and the pending show (0x0060BA80) puts it up; until it closes, nothing
+    /// more is taken.
+    #[test]
+    fn show_popup_0x00606bd0_takes_a_box_that_then_waits_to_be_shown() {
+        let mut waiting = vec![asked(9, 1)];
+        let mut up = false;
+        assert_eq!(show_popup(&mut waiting, up, table), 0);
+        assert_eq!(kinds(&waiting), [1]);
+        let shown = show_pending_dialog_box(&mut waiting, &mut up, GameMode::Gui).expect("shown");
+        assert_eq!(shown.shown.kind, 1);
+        waiting.push(asked(9, 2));
+        assert_eq!(show_popup(&mut waiting, up, table), 1);
+        assert!(waiting.is_empty());
+        up = false;
+        waiting.push(asked(9, 4));
+        assert_eq!(show_popup(&mut waiting, up, table), 0);
+        assert_eq!(kinds(&waiting), [4]);
+    }
+
+    /// 0x00606C16: the box taken fills the layer through SetPopupData, reset first, so nothing of an earlier box stays.
+    #[test]
+    fn show_popup_0x00606bd0_fills_the_layer_reset_first() {
+        let mut written = filled();
+        let mut data = boxed(["Yes", "No", "", ""]);
+        data.input = true;
+        data.input_text = "Alistair".into();
+        show_popup_layer(&mut written, &data);
+        assert_eq!(get(&written, "DialogBoxText"), "Leave?");
+        assert_eq!(get(&written, "NumButtons"), "2");
+        assert_eq!(get(&written, "Label1"), "No");
+        assert_eq!(get(&written, "Callback3"), "c3");
+        assert_eq!(get(&written, "InputBox"), "1");
+        assert_eq!(get(&written, "InputText"), "Alistair");
+        for name in [
+            "Checkbox",
+            "CheckboxText",
+            "PickerList",
+            "PickerDefault",
+            "ItemSplitAmount",
+            "ItemSplitMax",
+        ] {
+            assert_eq!(Some(get(&written, name).to_owned()), unset(name), "{name}");
+        }
+        assert_eq!(get(&written, "ItemStack"), u32::MAX.to_string());
+    }
+
+    /// 0x00606C2A-0x00606C2B: Filter (+0x130) is set to 1 after the fill, whatever the box, though the reset zeroes it.
+    #[test]
+    fn show_popup_0x00606bd0_sets_the_filter_whatever_the_box() {
+        for labels in [["Yes", "", "", ""], ["", "", "", ""], ["a", "b", "c", "d"]] {
+            for input in [false, true] {
+                let mut written = filled();
+                let mut data = boxed(labels);
+                data.input = input;
+                show_popup_layer(&mut written, &data);
+                assert_eq!(get(&written, "Filter"), POPUP_FILTER, "{labels:?} {input}");
+            }
+        }
+        assert_eq!(POPUP_FILTER, "1");
     }
 
     /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets (0x004D1E3B)
