@@ -2597,6 +2597,123 @@ mod tests {
         assert_eq!(keys.get(Action::SwapWeaponSets, 1), j);
     }
 
+    /// `SaveToConfig` 0x00895980: a set bit 0 (0x00895AD0) writes `<Action>_0` and bit 1 (0x00895BB8) `<Action>_1`, in
+    /// "Key Bindings" (`WriteIniString` at 0x00895B6A and 0x00895C54).
+    #[test]
+    fn save_to_config_0x00895980_writes_each_changed_slot_under_its_label() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(F1)).is_some());
+        assert!(keys.set_key(Action::SwapWeaponSets, 1, InputWord::key(J)).is_some());
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_F1")
+        );
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "SwapWeaponSets_1"),
+            Some("Keyboard::Button_J")
+        );
+        assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_1"), None, "not changed");
+        assert_eq!(ini_value(&saved, INI_SECTION, "SwapWeaponSets_0"), None, "not changed");
+    }
+
+    /// `SaveToConfig` 0x00895980: a slot whose bit is clear is not written; the file's value stays as it was.
+    #[test]
+    fn save_to_config_0x00895980_leaves_an_unchanged_slot_as_the_file_has_it() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(F1)).is_some());
+        let file = "[Key Bindings]\nToggleJournal_1=Keyboard::Button_J\n";
+        let saved = keys.save_to_config(file);
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_1"),
+            Some("Keyboard::Button_J")
+        );
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_F1")
+        );
+    }
+
+    /// `SaveToConfig` 0x00895980: the text written is `InputWord::ToIniText` 0x0088E560's: the modifiers as `Shift + `,
+    /// `Alt + `, `Control + ` in that order, then the key's name; it reads back as the key.
+    #[test]
+    fn save_to_config_0x00895980_writes_the_keys_ini_text() {
+        let key = InputWord::key(F1).with(Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT);
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, key).is_some());
+        let saved = keys.save_to_config("");
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Shift + Alt + Control + Keyboard::Button_F1")
+        );
+        let mut read = ActionKeys::default();
+        read.load_from_config(&saved);
+        assert_eq!(read.get(Action::ToggleJournal, 0), key);
+    }
+
+    /// `SaveToConfig` 0x00895980: a slot with no key is written as [`UNASSIGNED`] (`ToIniText` empty, `WriteIniString`
+    /// 0x004E1CD0 writing the literal at 0x00BF4890 for it), over the file's key.
+    #[test]
+    fn save_to_config_0x00895980_writes_no_key_as_unassigned() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::NONE).is_some());
+        let file = "[Key Bindings]\nToggleJournal_0=Keyboard::Button_J\n";
+        let saved = keys.save_to_config(file);
+        assert_eq!(ini_value(&saved, INI_SECTION, "ToggleJournal_0"), Some(UNASSIGNED));
+    }
+
+    /// `SaveToConfig` 0x00895980: each shown action's bits are cleared after its write (0x00895CC3), so a second save
+    /// with nothing changed writes nothing.
+    #[test]
+    fn save_to_config_0x00895980_clears_the_bits_it_wrote() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(F1)).is_some());
+        let saved = keys.save_to_config("");
+        assert_eq!(keys.save_to_config(""), "", "nothing changed since");
+        assert_eq!(keys.save_to_config(&saved), saved);
+    }
+
+    /// `SaveToConfig` 0x00895980: the actions given in code (+0x119, the test at 0x00895A30) are never written, whatever
+    /// their keys.
+    #[test]
+    fn save_to_config_0x00895980_never_writes_the_actions_given_in_code() {
+        let mut keys = ActionKeys::default();
+        keys.set_default_key_bindings();
+        assert_ne!(
+            keys.get(Action::PerformPrimaryAction, 0),
+            InputWord::NONE,
+            "set in code"
+        );
+        let saved = keys.save_to_config("");
+        for action in [Action::PerformPrimaryAction, Action::PerformSecondaryAction] {
+            for slot in 0..2 {
+                let label = format!("{}_{slot}", action.name());
+                assert_eq!(ini_value(&saved, INI_SECTION, &label), None, "{label}");
+            }
+        }
+        assert!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_1").is_some(),
+            "a shown slot is"
+        );
+    }
+
+    /// `SaveToConfig` 0x00895980 through `WritePrivateProfileStringW`: a written key replaces its line, and the file's
+    /// other keys and sections stay as they were.
+    #[test]
+    fn save_to_config_0x00895980_keeps_the_rest_of_the_file() {
+        let mut keys = ActionKeys::default();
+        assert!(keys.set_key(Action::ToggleJournal, 0, InputWord::key(F1)).is_some());
+        let file = "[Other]\nToggleJournal_0=x\n[Key Bindings]\nToggleJournal_0=Keyboard::Button_J\nSomething=y\n";
+        let saved = keys.save_to_config(file);
+        assert_eq!(
+            ini_value(&saved, INI_SECTION, "ToggleJournal_0"),
+            Some("Keyboard::Button_F1")
+        );
+        assert_eq!(ini_value(&saved, INI_SECTION, "Something"), Some("y"));
+        assert_eq!(ini_value(&saved, "Other", "ToggleJournal_0"), Some("x"));
+        assert_eq!(saved.matches("ToggleJournal_0=").count(), 2, "replaced, not added");
+    }
+
     /// The fixtures' keys, each a name the tables know.
     fn ini_keys() -> [InputWord; 3] {
         let keys = ["Keyboard::Button_F1", "Keyboard::Button_F2", "Keyboard::Button_F3"].map(parse);
