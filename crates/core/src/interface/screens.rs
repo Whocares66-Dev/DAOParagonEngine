@@ -2,7 +2,7 @@
 //! screens' hide and pop, the book's and the drag's messages, the credits' and the save screen's. The app's ui/gui.rs keeps
 //! the movies, the Ruffle host and the systems, and runs what a message needs of the install and the scripts.
 
-use super::mode_effects::{BASE_CREDITS_ENTRY, CreditEntry, credits_file_name};
+use super::mode_effects::{CreditEntry, return_to_start_menu_credits_name};
 use super::tree::{Hud, Screen, Tree};
 use super::{GameMode, Interface, scenes};
 
@@ -553,8 +553,10 @@ impl Tree {
     /// pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and taken, so the menu
     /// shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other: `ReturnToStartMenu` (0x005DD310,
     /// [`crate::World::return_to_start_menu`]) and a failed load ([`crate::World::fail_load`]) are all that make the data, and a
-    /// tree no enter was filed on holds 0, which is none too. The credits are shown with the base game's file
-    /// (`ReturnToStartMenu` names them `dao`, 0x00AEB428; [`credits_file_name`] with the options' `language`). Answers the
+    /// tree no enter was filed on holds 0, which is none too. The credits are shown with the file `ReturnToStartMenu` names
+    /// (0x005DD403 to 0x005DD4CF, [`return_to_start_menu_credits_name`] over the module's name it kept,
+    /// `pregame_credits_module`, the options' `language` and the resource manager's `has_resource`): the base game's `dao`
+    /// unless the module has its own. Answers the
     /// theme the enter sets, [`PREGAME_THEME`] (`SetTheme` 0x005BB510 with false at 0x0064CC91), for the host's music.
     ///
     /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at 0x0064CCC4)
@@ -570,10 +572,12 @@ impl Tree {
     /// slot 0x18 at 0x0064CC3C): `GameModeMovie::Finish` (0x006DC040) stops it before the menu's mode is asked for, and the
     /// host's menu waits on `movie_playing`; and the player's slot 0x30 with 1 (0x0064CC57; 0 at the leave, 0x0064CFAD),
     /// a flag of the exe's movie player that Paragon's video has not.
-    pub fn game_mode_pregame_enter(&mut self, language: &str) -> &'static str {
+    pub fn game_mode_pregame_enter(&mut self, language: &str, has_resource: impl Fn(&str) -> bool) -> &'static str {
         let credits = scenes::def(Screen::Credits).id;
+        let module = self.pregame_credits_module.take();
         if std::mem::replace(&mut self.pregame_scene, NO_PREGAME_SCENE) == credits {
-            self.credits_name = credits_file_name(BASE_CREDITS_ENTRY, language); // 0x0064CD70
+            // The scene's +0xF8 name, written by `ReturnToStartMenu` (0x005DD4CF).
+            self.credits_name = return_to_start_menu_credits_name(module.as_deref(), language, has_resource);
             self.pushed.push(Screen::Credits); // CALL 0x00610CE0 at 0x0064CCD7
         }
         PREGAME_THEME
@@ -592,6 +596,7 @@ mod tests {
     use super::*;
     use crate::World;
     use crate::interface::tree::{BookBack, ItemView, StoreView};
+    use crate::mode_effects::{BASE_CREDITS_ENTRY, credits_file_name};
 
     /// A tree with a book screen (the skills) up in game: `book_up` holds.
     fn book_tree() -> Tree {
@@ -667,11 +672,62 @@ mod tests {
             pregame_scene: w.interface.pregame_scene,
             ..Tree::default()
         };
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         assert_eq!(t.pushed, [Screen::Credits]);
         assert!(t.up(Screen::Credits));
         assert_eq!(t.credits_name, "dao_en-us.cre");
         assert_eq!(t.credits_name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
+    }
+
+    /// `ReturnToStartMenu(TRUE)` (0x005DD310) with a module whose credits are a resource: the credits scene the pregame mode
+    /// pushes shows the module's file (0x005DD49C, written to the scene at 0x005DD4CF), not `dao`'s.
+    #[test]
+    fn return_to_start_menu_0x005dd310_shows_the_modules_credits_where_it_has_them() {
+        let mut w = World::default();
+        w.module_name = "Awakening".into();
+        w.return_to_start_menu(true);
+        let mut t = Tree {
+            pregame_scene: w.interface.pregame_scene,
+            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us", |f| f == "awakening_en-us.cre");
+        assert_eq!(t.pushed, [Screen::Credits]);
+        assert_eq!(t.credits_name, "awakening_en-us.cre");
+    }
+
+    /// `ReturnToStartMenu(TRUE)` (0x005DD310) with a module whose credits file is no resource (`JZ` at 0x005DD491): the
+    /// base game's `dao` file is shown.
+    #[test]
+    fn return_to_start_menu_0x005dd310_shows_dao_where_the_module_has_no_credits() {
+        let mut w = World::default();
+        w.module_name = "Single Player".into();
+        w.return_to_start_menu(true);
+        let mut t = Tree {
+            pregame_scene: w.interface.pregame_scene,
+            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us", |f| f == "dao_en-us.cre");
+        assert_eq!(t.credits_name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
+    }
+
+    /// `ReturnToStartMenu(FALSE)` (0x005DD310) names no credits file (`JZ` at 0x005DD3FD): the name a start menu's
+    /// ShowCredits gave the scene is kept, even with a module that has credits.
+    #[test]
+    fn return_to_start_menu_0x005dd310_without_credits_leaves_the_credits_name() {
+        let mut w = World::default();
+        w.module_name = "Awakening".into();
+        w.return_to_start_menu(false);
+        let mut t = Tree {
+            pregame_scene: w.interface.pregame_scene,
+            pregame_credits_module: w.interface.pregame_credits_module.clone(),
+            credits_name: "earlier_en-us.cre".into(),
+            ..Tree::default()
+        };
+        t.game_mode_pregame_enter("en-us", |_| true);
+        assert!(t.pushed.is_empty());
+        assert_eq!(t.credits_name, "earlier_en-us.cre");
     }
 
     /// `GameModePregame::Enter` (0x0064CB50) with the data's scene -1 pushes nothing (`JZ` at 0x0064CCD2):
@@ -685,13 +741,13 @@ mod tests {
             pregame_scene: w.interface.pregame_scene,
             ..Tree::default()
         };
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         assert!(t.pushed.is_empty());
         assert!(!t.up(Screen::Credits));
         assert!(t.credits_name.is_empty());
         // A tree no request was filed on pushes none either.
         let mut t = Tree::default();
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         assert!(t.pushed.is_empty());
     }
 
@@ -704,12 +760,12 @@ mod tests {
             pregame_scene: credits,
             ..Tree::default()
         };
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         t.pushed.clear(); // the credits closed
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         assert!(t.pushed.is_empty(), "the data's scene was taken");
         t.pregame_scene = credits;
-        t.game_mode_pregame_enter("en-us");
+        t.game_mode_pregame_enter("en-us", |_| false);
         assert_eq!(t.pushed, [Screen::Credits]);
     }
 
@@ -722,7 +778,7 @@ mod tests {
                 pregame_scene: scene,
                 ..Tree::default()
             };
-            assert_eq!(t.game_mode_pregame_enter("en-us"), "music/_menu");
+            assert_eq!(t.game_mode_pregame_enter("en-us", |_| false), "music/_menu");
         }
         assert_eq!(PREGAME_THEME, "music/_menu");
         // `MusicController::SetTheme` (0x005BB510) takes the name: project `music`, group `_menu`.

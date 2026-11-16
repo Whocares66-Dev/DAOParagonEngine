@@ -646,6 +646,22 @@ pub fn count_newlines(units: &[u16]) -> usize {
 /// literal `dao` at 0x00AEB428, pushed at 0x0064D868).
 pub const BASE_CREDITS_ENTRY: &str = "dao";
 
+/// The credits file `CClientExoApp::ReturnToStartMenu` (0x005DD310) gives the credits scene with bShowCredits: the base
+/// game's (`MakeCreditsFileName(L"dao")`, the literal at 0x00AEB428, CALL at 0x005DD426), replaced by the module's own
+/// (`module`, its name: `CCModule::ForScript_GetName` 0x0051B370 at 0x005DD452, `MakeCreditsFileName` at 0x005DD465) where
+/// there is a module (`GetModule` 0x005D4FC0, `JZ` at 0x005DD449) and the resource manager has that file
+/// (`ECResMan::ResMan::HasResource` 0x004C5E40 at 0x005DD48A, `JZ` at 0x005DD491; the copy at 0x005DD49C).
+pub fn return_to_start_menu_credits_name(
+    module: Option<&str>,
+    language: &str,
+    has_resource: impl Fn(&str) -> bool,
+) -> String {
+    module
+        .map(|name| credits_file_name(name, language))
+        .filter(|file| has_resource(file))
+        .unwrap_or_else(|| credits_file_name(BASE_CREDITS_ENTRY, language))
+}
+
 /// One entry of the credits' list (`GameModePregame` +0x9C, the display names, and +0xB8, the file names, grown together).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreditEntry {
@@ -829,6 +845,36 @@ mod tests {
 
     fn utf16(s: &str) -> Vec<u16> {
         s.encode_utf16().collect()
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310) with no module (`GetModule` null, `JZ` at 0x005DD449): the base game's credits,
+    /// `MakeCreditsFileName(L"dao")` (0x005DD426), with no resource asked for.
+    #[test]
+    fn return_to_start_menu_0x005dd310_without_a_module_names_dao() {
+        let name = return_to_start_menu_credits_name(None, "en-us", |_| panic!("no resource is asked for"));
+        assert_eq!(name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
+        assert_eq!(name, "dao_en-us.cre");
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): the module's own file, its name lowercased and closed up (0x005DD465), replaces
+    /// `dao`'s where the resource manager has it (`HasResource` at 0x005DD48A, the copy at 0x005DD49C).
+    #[test]
+    fn return_to_start_menu_0x005dd310_names_the_modules_credits_where_they_are_a_resource() {
+        let name = return_to_start_menu_credits_name(Some("My Campaign"), "de-de", |f| f == "mycampaign_de-de.cre");
+        assert_eq!(name, "mycampaign_de-de.cre");
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): a module whose credits file is not a resource (`JZ` at 0x005DD491 taken) keeps
+    /// `dao`'s; only the module's file is asked for, not `dao`'s.
+    #[test]
+    fn return_to_start_menu_0x005dd310_keeps_dao_where_the_modules_credits_are_no_resource() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let name = return_to_start_menu_credits_name(Some("Single Player"), "en-us", |f| {
+            asked.borrow_mut().push(f.to_owned());
+            false
+        });
+        assert_eq!(name, credits_file_name(BASE_CREDITS_ENTRY, "en-us"));
+        assert_eq!(asked.into_inner(), ["singleplayer_en-us.cre"]);
     }
 
     /// `GameModeFlyCam::Leave` (0x0076D560): the camera's slot 0x18 (0x0076D5F6) is given near 0.25 (0x00AFF3E8) and far

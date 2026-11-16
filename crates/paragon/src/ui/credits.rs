@@ -5,7 +5,8 @@
 //! - **ShowStartMenu** (362, 0x0066A5A0) sets the music object's +0x94, "end-of-game credits", to bShowCredits (the script
 //!   world's `end_credits_music`), and 0x005DD310 asks GM_PREGAME (8) with a `GameModePregameData` whose scene is 62 with
 //!   credits, else -1 (`pregame_scene`). With credits it names the credits `dao` (0x00AEB428), or the module's own where
-//!   that names a resource (0x0064CD70 makes `<name>_<language>.cre`, 0x00B06C38; not done: the campaign has none).
+//!   that names a resource (0x0064CD70 makes `<name>_<language>.cre`, 0x00B06C38): the module's name is kept with the
+//!   scene (`pregame_credits_module`) and the enter names the file (`return_to_start_menu_credits_name`).
 //! - **GameModePregame's enter** (0x0064CB50) tears the module down (here `savegame::start_over`, the Escape menu's Quit),
 //!   sets the theme `music/_menu` (0x005BB510; pregame's track is `main`) and pushes the data's scene when it is not -1
 //!   (0x00610CE0).
@@ -69,6 +70,7 @@ fn refresh_credit_entries(install: &daolib_sys::Index, talks: &Talks) -> Vec<par
 pub(crate) fn pregame(
     tree: Res<SharedTree>,
     world: Res<ScriptWorld>,
+    install: Res<Install>,
     mut music: MessageWriter<MusicCommand>,
     mut in_menu: Local<bool>,
 ) {
@@ -81,14 +83,15 @@ pub(crate) fn pregame(
         );
         t.end_credits = i.end_credits_music;
         t.pregame_scene = i.pregame_scene;
+        t.pregame_credits_module = i.pregame_credits_module.clone();
         t.to_start_menu = true;
         return;
     }
     let menu = t.front_end == 0 && !t.movie_playing;
     if menu && !*in_menu {
         // `GameModePregame::Enter` (0x0064CB50): the data's scene pushed, and the theme set (SetTheme, CALL 0x005BB510 at
-        // 0x0064CC91).
-        let theme = t.game_mode_pregame_enter(&daolib_sys::language());
+        // 0x0064CC91); the credits named as `ReturnToStartMenu` (0x005DD310) does, over the resource manager's `HasResource`.
+        let theme = t.game_mode_pregame_enter(&daolib_sys::language(), |file| install.0.has(file));
         music.write(MusicCommand::Theme(theme.into()));
     }
     *in_menu = menu;

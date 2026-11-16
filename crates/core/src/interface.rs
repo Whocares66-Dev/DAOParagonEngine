@@ -527,6 +527,11 @@ pub struct Interface {
     /// The GUI scene ShowStartMenu's `GameModePregameData` (+4) has the pregame mode push: 62 (the credits) with
     /// bShowCredits, else -1 for none (0x005DD310). The host's pregame mode takes it.
     pub pregame_scene: i32,
+    /// The module's name `ReturnToStartMenu` (0x005DD310) looks for its own credits under with bShowCredits
+    /// (`GetModule` at 0x005DD442, `ForScript_GetName` at 0x005DD452), taken before the pregame mode's enter unloads the
+    /// module: none without credits or without a module. The host's enter names the credits file by it
+    /// ([`crate::mode_effects::return_to_start_menu_credits_name`]).
+    pub pregame_credits_module: Option<String>,
     /// The message box the pregame data (+8) has the pregame mode show as it is entered (`GameModePregame::Enter`
     /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::World::fail_load`]), none otherwise.
     pub pregame_popup: Option<Popup>,
@@ -878,6 +883,7 @@ impl Default for Interface {
             loading_error: 0,
             end_credits_music: false,
             pregame_scene: -1,
+            pregame_credits_module: None,
             pregame_popup: None,
             loaded_slot: Default::default(),
             hud: Default::default(),

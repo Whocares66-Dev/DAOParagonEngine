@@ -3349,9 +3349,15 @@ impl World {
     /// asked for with the pregame data whose scene is 62, the credits, when `credits` is asked and -1 else (0x005DD4F4: `(credits
     /// ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040, once; no list at all
     /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
-    /// with the script's flag. The module's teardown and the pending module's load are the host's.
+    /// with the script's flag. With credits the module's name is kept for the credits file (0x005DD440 to 0x005DD4A1: the
+    /// module's own credits where the install has them, [`crate::mode_effects::return_to_start_menu_credits_name`], named
+    /// by the host's enter, which has the resources and the language). The module's teardown and the pending module's load
+    /// are the host's.
     pub fn return_to_start_menu(&mut self, credits: bool) {
         self.set_paused(false);
+        // `GetModule` (0x005D4FC0 at 0x005DD442, `JZ` at 0x005DD449), then its name (`ForScript_GetName`, CALL at 0x005DD452).
+        let module = self.get(self.module()).map(|_| self.module_name.clone());
+        self.interface.pregame_credits_module = module.filter(|_| credits); // `TEST EDI` at 0x005DD3FB
         self.interface.pregame_scene = if credits { 62 } else { -1 };
         // Filed, not switched (`SetGameMode(8, 0, data)`, the CALL at 0x005DD51F): the controller's update takes it.
         self.interface.set_game_mode(GameMode::Pregame, false);
@@ -6088,6 +6094,60 @@ mod tests {
         w.tick(w.now);
         assert_eq!(w.interface.game_mode, GameMode::Pregame);
         assert!(w.interface.popups.is_empty());
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): the game unpaused first (`SetPaused(0, 0)` at 0x005DD34A).
+    #[test]
+    fn return_to_start_menu_0x005dd310_unpauses_the_game() {
+        for credits in [false, true] {
+            let mut w = World::default();
+            assert!(w.set_paused(true));
+            w.return_to_start_menu(credits);
+            assert!(!w.paused());
+        }
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): GM_PREGAME is filed unforced (`SetGameMode(8, 0, data)` at 0x005DD51F), the mode
+    /// unchanged until the controller's update takes it.
+    #[test]
+    fn return_to_start_menu_0x005dd310_files_pregame_unforced() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Explore, true);
+        w.return_to_start_menu(true);
+        assert_eq!(w.interface.game_mode, GameMode::Explore);
+        let request = w.interface.mode_requests.back().expect("a request filed");
+        assert_eq!(request.mode, GameMode::Pregame);
+        assert!(!request.force);
+        w.tick(w.now);
+        assert_eq!(w.interface.game_mode, GameMode::Pregame);
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): the pregame data's scene is the credits' with bShowCredits and none without
+    /// (0x005DD4F6..0x005DD4FD).
+    #[test]
+    fn return_to_start_menu_0x005dd310_gives_the_data_the_credits_scene_or_none() {
+        use crate::interface::{scenes, screens::NO_PREGAME_SCENE, tree::Screen};
+        let mut w = World::default();
+        w.return_to_start_menu(true);
+        assert_eq!(w.interface.pregame_scene, scenes::def(Screen::Credits).id);
+        w.return_to_start_menu(false);
+        assert_eq!(w.interface.pregame_scene, NO_PREGAME_SCENE);
+    }
+
+    /// `ReturnToStartMenu` (0x005DD310): with bShowCredits and a module, the module's name is what its credits are looked
+    /// for under (`ForScript_GetName` at 0x005DD452); without credits (`JZ` at 0x005DD3FD) or without a module (`JZ` at
+    /// 0x005DD449) none.
+    #[test]
+    fn return_to_start_menu_0x005dd310_keeps_the_modules_name_for_credits_alone() {
+        let mut w = World::default();
+        w.module_name = "My Campaign".into();
+        w.return_to_start_menu(true);
+        assert_eq!(w.interface.pregame_credits_module.as_deref(), Some("My Campaign"));
+        w.return_to_start_menu(false);
+        assert_eq!(w.interface.pregame_credits_module, None);
+        w.module = OBJECT_INVALID;
+        w.return_to_start_menu(true);
+        assert_eq!(w.interface.pregame_credits_module, None);
     }
 
     /// `GameModePregame::Enter` (0x0064CB50) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x0064CBA6): the start menu's

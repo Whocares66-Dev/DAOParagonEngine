@@ -240,6 +240,9 @@ pub struct Tree {
     /// The scene ShowStartMenu's pregame data has the pregame mode push (62, the credits; -1 or 0 none), kept over the
     /// start over (gui_credits.rs).
     pub pregame_scene: i32,
+    /// The module's name ShowStartMenu's `ReturnToStartMenu` (0x005DD310) looks for credits under
+    /// (`Interface::pregame_credits_module`), kept over the start over with the scene (gui_credits.rs).
+    pub pregame_credits_module: Option<String>,
     /// The music object's +0x94, "end-of-game credits" (ShowStartMenu's bShowCredits), and +0x95, the start menu's
     /// credits entry other than the first (gui_credits.rs).
     pub end_credits: bool,
