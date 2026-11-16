@@ -3830,6 +3830,110 @@ mod tests {
         );
     }
 
+    /// A trail of a map between pins `a` and `b`.
+    fn trail(a: &str, b: &str) -> TrailDef {
+        TrailDef {
+            pins: (a.into(), b.into()),
+            points: Vec::new(),
+        }
+    }
+
+    /// `WorldMap::MergeLoadedMaps` 0x00701550: a map whose parent names a loaded map is taken out of the list (0x007015EC);
+    /// the lookup (0x00700F50) runs over the whole list, so a child listed before its parent, of another case, merges too.
+    #[test]
+    fn merge_loaded_maps_0x00701550_takes_out_a_child_listed_before_its_parent() {
+        let got = merged(vec![
+            loaded("add.map", "wm_add", "BASE", "p_add"),
+            loaded("base.map", "wm_base", "", "p_base"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base", "p_add"])]);
+    }
+
+    /// `WorldMap::MergeLoadedMaps` 0x00701550 → `MapObject::CopyPinsFrom` 0x007C9440: a parent with no parent of its own
+    /// (+0x148 == 0, 0x007015B3) takes the child's pins after its own and its trails after its own, in order; made objects,
+    /// the pins are the parent map's (pin +0x70 from the parent's id).
+    #[test]
+    fn merge_loaded_maps_0x00701550_appends_pins_and_trails_after_the_parents() {
+        let mut base = loaded("base.map", "wm_base", "", "p_base");
+        base.trails = vec![trail("p_base", "p_base")];
+        let mut add = MapDef {
+            name: "add.map".into(),
+            parent: "base".into(),
+            ..fixture_map("wm_add", vec![fixture_pin("p_one", "one"), fixture_pin("p_two", "two")])
+        };
+        add.trails = vec![trail("p_one", "p_two"), trail("p_two", "p_base")];
+        let got = merge_loaded_maps(vec![base, add]);
+        assert_eq!(got.len(), 1);
+        let pins: Vec<_> = got[0].pins.iter().map(|p| p.tag.as_str()).collect();
+        assert_eq!(pins, ["p_base", "p_one", "p_two"]);
+        let trails: Vec<_> = got[0]
+            .trails
+            .iter()
+            .map(|t| (t.pins.0.as_str(), t.pins.1.as_str()))
+            .collect();
+        assert_eq!(trails, [("p_base", "p_base"), ("p_one", "p_two"), ("p_two", "p_base")]);
+        let mut w = World::default();
+        w.add_world_maps(got);
+        let map = w.interface.world_map.map_tagged("wm_base").unwrap();
+        assert_eq!(w.interface.world_map.map_tagged("wm_add"), None);
+        for tag in ["p_one", "p_two"] {
+            let pin = w.by_tag(tag, 0).unwrap();
+            assert_eq!(w.interface.world_map.pins[&pin].map, map, "{tag}");
+        }
+    }
+
+    /// `WorldMap::MergeLoadedMaps` 0x00701550: a child whose parent has a parent of its own (JNZ 0x007015BA) is taken out all
+    /// the same (0x007015EC), its pins given to no map; so is a map whose parent is itself.
+    #[test]
+    fn merge_loaded_maps_0x00701550_drops_a_child_whose_parent_has_a_parent() {
+        let got = merged(vec![
+            loaded("leaf.map", "wm_leaf", "mid", "p_leaf"),
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("mid.map", "wm_mid", "base", "p_mid"),
+            loaded("self.map", "wm_self", "self", "p_self"),
+        ]);
+        assert_eq!(got, [entry("wm_base", &["p_base", "p_mid"])]);
+    }
+
+    /// `WorldMap::MergeLoadedMaps` 0x00701550: a map with no parent, or one whose parent names no loaded map (JZ 0x007015B1),
+    /// stays a map of its own, the maps kept in their order.
+    #[test]
+    fn merge_loaded_maps_0x00701550_keeps_maps_with_no_loaded_parent_in_order() {
+        let got = merged(vec![
+            loaded("c.map", "wm_c", "", "p_c"),
+            loaded("orphan.map", "wm_orphan", "nowhere", "p_orphan"),
+            loaded("a.map", "wm_a", "", "p_a"),
+        ]);
+        assert_eq!(
+            got,
+            [
+                entry("wm_c", &["p_c"]),
+                entry("wm_orphan", &["p_orphan"]),
+                entry("wm_a", &["p_a"]),
+            ]
+        );
+    }
+
+    /// `WorldMap::MergeLoadedMaps` 0x00701550: after a removal the index steps back (0x007015FF) before the step on
+    /// (0x00701606), so the map that moved into the removed one's place is looked at: two children listed one after the other
+    /// both merge, in their order, and the map after them is kept.
+    #[test]
+    fn merge_loaded_maps_0x00701550_looks_at_the_map_after_a_removed_one() {
+        let got = merged(vec![
+            loaded("base.map", "wm_base", "", "p_base"),
+            loaded("one.map", "wm_one", "base", "p_one"),
+            loaded("two.map", "wm_two", "base", "p_two"),
+            loaded("other.map", "wm_other", "", "p_other"),
+        ]);
+        assert_eq!(
+            got,
+            [
+                entry("wm_base", &["p_base", "p_one", "p_two"]),
+                entry("wm_other", &["p_other"]),
+            ]
+        );
+    }
+
     /// 0x00700F91: the resource name (+0x150) is compared, not the tag: a parent that is a map's tag finds nothing.
     #[test]
     fn find_loaded_map_by_name_0x00700f50_compares_the_resource_name_not_the_tag() {
