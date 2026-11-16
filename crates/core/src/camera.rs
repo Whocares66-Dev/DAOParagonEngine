@@ -7428,6 +7428,23 @@ mod tests {
         assert_eq!(at(0.5), 0.75);
     }
 
+    /// `NormalizeZoom` (0x007EE770) normalizes what `GetNormalizedZoom` (0x007EE7D0) hands it, the setting (+0x48): the
+    /// same setting gives the same value wherever the scene's eased zoom has got to.
+    #[test]
+    fn normalize_zoom_0x007ee770_ignores_the_eased_zoom() {
+        let at = |zoom: f32| {
+            Camera {
+                zoom,
+                setting: -0.5,
+                ..Camera::default()
+            }
+            .get_normalized_zoom()
+        };
+        assert_eq!(at(-1.0), 0.25);
+        assert_eq!(at(0.0), 0.25);
+        assert_eq!(at(1.0), 0.25);
+    }
+
     /// `CameraControllerBase::OnZoomChanged` (0x007EE680, 0x007EE684..0x007EE6D3): the setting is clamped to its ends
     /// (+0x64 = -1, +0x68 = 1, set by the constructor 0x007EE9B0); one inside them is kept as it is.
     #[test]
