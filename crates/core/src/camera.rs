@@ -1364,18 +1364,19 @@ impl Camera {
     }
 
     /// `CameraControllerExplore::SnapToTarget` (0x0076FCE0): the focus (+0x70) at the followed creature's place at once
-    /// (`target`, its +0x120 through `FindCreature` 0x007EE810 of the controller's +0x8; with none found the focus is left,
-    /// the `JZ` at 0x0076FCEE), then the pan zeroed (`ClearPan` 0x0076EC00). A running ease and its height ramp go on: the
-    /// snap doesn't touch them, so the next `UpdateFocus` (0x00771250, [`Camera::update_focus`]) puts the focus back on
-    /// the ease's place while it runs.
+    /// (`target`, its +0x120 through `FindCreature` 0x007EE810 of the controller's +0x8), then the pan zeroed (`ClearPan`
+    /// 0x0076EC00). A running ease and its height ramp go on: the snap doesn't touch them, so the next `UpdateFocus`
+    /// (0x00771250, [`Camera::update_focus`]) puts the focus back on the ease's place while it runs.
     ///
     /// The viewer's point (+0xC0) then copied from the focus and the viewer registered with the current area's
     /// ChunkManager (0x0076FD0B..0x0076FD1F, `SetViewer` 0x005C97F0) keep no state of their own here: the point the
     /// module's update streams from is the focus ([`crate::performing::ChunkOrigin::copy_focus`]).
-    pub fn snap_to_target(&mut self, target: Option<Vec3>) {
-        if let Some(at) = target {
-            self.focus = Some(at);
-        }
+    ///
+    /// Left: no creature found (the `JZ` at 0x0076FCEE, the focus kept). The snap is the explore mode's centring
+    /// messages' (slot 0x20 from 0x0070C0E0, 0x0070C100 and 0x0070C140), sent while a controlled creature is followed,
+    /// and the app's placing holds a snap until there is one.
+    pub fn snap_to_target(&mut self, target: Vec3) {
+        self.focus = Some(target);
         self.clear_pan();
     }
 
@@ -3148,7 +3149,7 @@ mod tests {
         cam.target_switched(Vec3::new(6.0, 0.0, 0.0), Vec3::new(8.0, 0.0, 0.0));
         assert_eq!(cam.height_ramp.map(|r| r.0), Some(half));
         // A snap neither stops the ease nor the ramp.
-        cam.snap_to_target(Some(Vec3::new(8.0, 0.0, 0.0)));
+        cam.snap_to_target(Vec3::new(8.0, 0.0, 0.0));
         assert!(cam.easing.is_some() && cam.height_ramp.is_some());
         // At its end the pivot is the camera's height and the ramp is done.
         let end = cam.step_height_ramp(1.0);
@@ -3167,7 +3168,7 @@ mod tests {
             grab: Some(([100, 200], Vec2::new(1.0, 2.0))),
             ..easing_at(Vec3::new(1.0, 1.0, 1.0))
         };
-        cam.snap_to_target(Some(Vec3::new(2.0, 3.0, 0.0)));
+        cam.snap_to_target(Vec3::new(2.0, 3.0, 0.0));
         assert_eq!((cam.pan, cam.pan_rise), (Vec2::ZERO, 0.0));
         assert_eq!(cam.grab, Some(([100, 200], Vec2::ZERO)));
         assert_eq!(cam.easing, Some((Vec3::new(9.0, 9.0, 9.0), 0.1, 0.5)));
@@ -3181,11 +3182,11 @@ mod tests {
     fn center_on_main_party_member_0x0070c0e0_snaps_with_nothing_to_clear() {
         let mut cam = Camera::default();
         let at = Vec3::new(1.0, 2.0, 0.0);
-        cam.snap_to_target(Some(at));
+        cam.snap_to_target(at);
         assert_eq!((cam.pan, cam.pan_rise, cam.grab), (Vec2::ZERO, 0.0, None));
         cam.pan = Vec2::new(2.0, 2.0);
-        cam.snap_to_target(Some(at));
-        cam.snap_to_target(Some(at));
+        cam.snap_to_target(at);
+        cam.snap_to_target(at);
         assert_eq!((cam.pan, cam.pan_rise, cam.grab), (Vec2::ZERO, 0.0, None));
         assert_eq!(cam.focus, Some(at));
     }
@@ -3199,27 +3200,21 @@ mod tests {
             ..Camera::default()
         };
         let at = Vec3::new(12.0, -3.0, 2.5);
-        cam.snap_to_target(Some(at));
+        cam.snap_to_target(at);
         assert_eq!(cam.focus, Some(at));
         assert_eq!((cam.easing, cam.height_ramp), (None, None));
     }
 
-    /// 0x0076FCEE (`JZ`): no creature found leaves the focus as it was, and the pan is cleared all the same (0x0076FCFD).
+    /// The snap writes the focus (+0x70) and the pan and not the last target's place (+0x80, `UpdateFocus`'s at
+    /// 0x0077148F).
     #[test]
-    fn snap_to_target_0x0076fce0_no_creature_keeps_the_focus_and_clears_the_pan() {
-        let was = Vec3::new(-5.0, 7.0, 1.0);
-        let mut cam = Camera {
-            focus: Some(was),
-            pan: Vec2::new(4.0, 1.0),
-            pan_rise: 0.25,
-            ..Camera::default()
-        };
-        cam.snap_to_target(None);
-        assert_eq!(cam.focus, Some(was));
-        assert_eq!((cam.pan, cam.pan_rise), (Vec2::ZERO, 0.0));
-        let mut fresh = Camera::default();
-        fresh.snap_to_target(None);
-        assert_eq!(fresh.focus, None);
+    fn snap_to_target_0x0076fce0_keeps_the_last_targets_place() {
+        let mut cam = Camera::default();
+        cam.update_focus(Vec3::new(1.0, 2.0, 0.0), 0.01);
+        let was = cam.target_was;
+        assert_eq!(was, Some(Vec2::new(1.0, 2.0)));
+        cam.snap_to_target(Vec3::new(30.0, 40.0, 0.0));
+        assert_eq!(cam.target_was, was);
     }
 
     /// `ClearPan` (0x0076EC00) from the snap: the pan, its height and a grab's drag zeroed, the grab's anchor pixel kept.
@@ -3231,7 +3226,7 @@ mod tests {
             grab: Some(([40, 60], Vec2::new(1.0, 2.0))),
             ..Camera::default()
         };
-        cam.snap_to_target(Some(Vec3::ZERO));
+        cam.snap_to_target(Vec3::ZERO);
         assert_eq!((cam.pan, cam.pan_rise), (Vec2::ZERO, 0.0));
         assert_eq!(cam.grab, Some(([40, 60], Vec2::ZERO)));
         assert!(cam.is_pan_dragging());
@@ -3244,7 +3239,7 @@ mod tests {
         let mut cam = easing_at(Vec3::new(1.0, 1.0, 1.0));
         let (easing, ramp) = (cam.easing, cam.height_ramp);
         let at = Vec3::new(20.0, 0.0, 0.0);
-        cam.snap_to_target(Some(at));
+        cam.snap_to_target(at);
         assert_eq!(cam.focus, Some(at));
         assert_eq!((cam.easing, cam.height_ramp), (easing, ramp));
         let focus = cam.update_focus(at, 0.01);
