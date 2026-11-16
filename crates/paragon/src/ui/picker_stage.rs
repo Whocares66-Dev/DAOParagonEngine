@@ -851,7 +851,7 @@ fn lighting(
             alpha: held.w,
         };
         let mut applied = refresh_tint(&mut tint, state);
-        paragon_core::object_node::set_tint_color(&mut applied, true);
+        paragon_core::object_node::set_tint_color(&mut applied);
         Vec4::from_array(applied)
     };
     let Ok(set) = sets.single() else { return };

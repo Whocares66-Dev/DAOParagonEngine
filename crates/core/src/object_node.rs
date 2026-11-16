@@ -100,21 +100,21 @@ pub const TINT_CHANNEL_CAP: f32 = 0.98;
 /// `ObjectNodeVFXMesh`, which `Object::ApplyTintColor` 0x005452C0 calls for each node): the four floats `tint` handed
 /// to the node have each of their r, g and b of 1 or more made [`TINT_CHANNEL_CAP`], in place (the `FCOM` of 1 and
 /// `TEST AH, 0x41` / `JP` at 0x0055A9D5, 0x0055A9E8, 0x0055A9F9: a channel above or equal to 1 is stored over, one
-/// below 1 or NaN is not); the alpha is left as given. Then, when the node has a material instance (+0x150 of the node,
-/// `this - 0x30`, 0x0055AA0A), its `mml_vTintColor` is set to them (`SetParameter` 0x004F3F40, CALL 0x0055AA19) and
-/// the answer is true; with none nothing is set and the answer is false (0x0055AA33). The clamp is done either way, and
-/// as `ApplyTintColor` hands every node the one buffer and keeps it after (0x0054531A), the object's own tint is the
+/// below 1 or NaN is not); the alpha is left as given. Then the node's material instance (+0x150 of the node,
+/// `this - 0x30`, 0x0055AA0A), when it has one, has its `mml_vTintColor` set to them (`SetParameter` 0x004F3F40, CALL
+/// 0x0055AA19): the caller writes `tint` to the material it holds. The clamp is done with or without one, and as
+/// `ApplyTintColor` hands every node the one buffer and keeps it after (0x0054531A), the object's own tint is the
 /// clamped one once it has a mesh node.
 ///
 /// Left: 0x0055A993-0x0055A9C7, the parameter's name built once into a static `wstring` (with its `atexit`); the
-/// cookie and the exception frame.
-pub fn set_tint_color(tint: &mut [f32; 4], has_material_instance: bool) -> bool {
+/// cookie and the exception frame; the answer in AL (1 with a material instance 0x0055AA1E, 0 without 0x0055AA33),
+/// which `ApplyTintColor` does not read (0x0054530A to 0x0054530C).
+pub fn set_tint_color(tint: &mut [f32; 4]) {
     for channel in &mut tint[..3] {
         if *channel >= 1.0 {
             *channel = TINT_CHANNEL_CAP;
         }
     }
-    has_material_instance
 }
 
 /// A node's own field, as a clip's channel is bound to it (`ObjectNode::GetExportValue` 0x0055DBE0).
@@ -328,7 +328,7 @@ mod tests {
     #[test]
     fn set_tint_color_0x0055a970_a_channel_above_one_is_capped() {
         let mut tint = [1.5, 2.0, 100.0, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5]);
     }
 
@@ -336,7 +336,7 @@ mod tests {
     #[test]
     fn set_tint_color_0x0055a970_a_channel_of_one_is_capped() {
         let mut tint = [1.0, 1.0, 1.0, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5]);
     }
 
@@ -344,10 +344,10 @@ mod tests {
     #[test]
     fn set_tint_color_0x0055a970_a_channel_below_one_is_kept() {
         let mut tint = [0.99, 0.0, -3.0, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [0.99, 0.0, -3.0, 0.5]);
         let mut tint = [0.999_999_94, 0.98, 0.5, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [0.999_999_94, 0.98, 0.5, 0.5]);
     }
 
@@ -358,7 +358,7 @@ mod tests {
         for channel in 0..3 {
             let mut tint = [0.5; 4];
             tint[channel] = f32::NAN;
-            set_tint_color(&mut tint, true);
+            set_tint_color(&mut tint);
             assert!(tint[channel].is_nan(), "channel {channel}");
             for other in (0..4).filter(|&c| c != channel) {
                 assert_eq!(tint[other], 0.5, "channel {channel}, other {other}");
@@ -370,10 +370,10 @@ mod tests {
     #[test]
     fn set_tint_color_0x0055a970_each_channel_is_capped_on_its_own() {
         let mut tint = [1.2, 0.3, 1.0, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [TINT_CHANNEL_CAP, 0.3, TINT_CHANNEL_CAP, 0.5]);
         let mut tint = [0.3, 4.0, 0.7, 0.5];
-        set_tint_color(&mut tint, true);
+        set_tint_color(&mut tint);
         assert_eq!(tint, [0.3, TINT_CHANNEL_CAP, 0.7, 0.5]);
     }
 
@@ -382,7 +382,7 @@ mod tests {
     fn set_tint_color_0x0055a970_the_alpha_is_left_as_given() {
         for alpha in [0.0, 0.85, 1.0, 2.0, f32::NAN] {
             let mut tint = [2.0, 2.0, 2.0, alpha];
-            set_tint_color(&mut tint, true);
+            set_tint_color(&mut tint);
             assert_eq!(tint[3].to_bits(), alpha.to_bits(), "alpha {alpha}");
         }
     }
@@ -396,26 +396,8 @@ mod tests {
             alpha: 1.0,
         };
         let mut buffer = object.set_tint_color([1.5, 0.25, 1.0]);
-        set_tint_color(&mut buffer, true);
+        set_tint_color(&mut buffer);
         assert_eq!(buffer, [TINT_CHANNEL_CAP, 0.25, TINT_CHANNEL_CAP, 1.0]);
-    }
-
-    /// 0x0055A970: a node with a material instance ([ESI-0x30] non-null, 0x0055AA0A) has it set and answers true
-    /// (MOV AL, 1 at 0x0055AA1E).
-    #[test]
-    fn set_tint_color_0x0055a970_a_material_instance_is_set_and_answers_true() {
-        let mut tint = [0.2, 0.4, 0.6, 0.8];
-        assert!(set_tint_color(&mut tint, true));
-        assert_eq!(tint, [0.2, 0.4, 0.6, 0.8]);
-    }
-
-    /// 0x0055A970: a node with no material instance answers false (XOR AL, AL at 0x0055AA33), yet its buffer has been
-    /// clamped already, the test coming after the stores.
-    #[test]
-    fn set_tint_color_0x0055a970_no_material_instance_answers_false_but_still_clamps() {
-        let mut tint = [1.5, 0.4, 1.0, 0.8];
-        assert!(!set_tint_color(&mut tint, false));
-        assert_eq!(tint, [TINT_CHANNEL_CAP, 0.4, TINT_CHANNEL_CAP, 0.8]);
     }
 
     /// 0x0055A970 for every node of ApplyTintColor's loop (0x005452E3), each handed the one buffer: a second node finds
@@ -423,12 +405,38 @@ mod tests {
     #[test]
     fn set_tint_color_0x0055a970_every_node_sets_the_same_values() {
         let mut buffer = [3.0, 0.5, 1.0, 0.7];
-        set_tint_color(&mut buffer, true);
+        set_tint_color(&mut buffer);
         let first = buffer;
-        set_tint_color(&mut buffer, true);
+        set_tint_color(&mut buffer);
         assert_eq!(buffer, first);
-        set_tint_color(&mut buffer, false);
-        assert_eq!(buffer, first);
+    }
+
+    /// 0x0055A970: what the material's `mml_vTintColor` is set to (the buffer pushed at 0x0055AA13, after the stores) is
+    /// the clamped colour with the alpha as given, not the colour the object was handed.
+    #[test]
+    fn set_tint_color_0x0055a970_the_material_is_given_the_clamped_tint() {
+        let mut object = crate::scene_object::ObjectTint {
+            rgb: [0.0; 3],
+            alpha: 0.6,
+        };
+        let mut for_material = object.anim_base_set_tint_color([2.0, 1.0, 0.5]).unwrap();
+        set_tint_color(&mut for_material);
+        assert_eq!(for_material, [TINT_CHANNEL_CAP, TINT_CHANNEL_CAP, 0.5, 0.6]);
+    }
+
+    /// 0x0055A970 under `PartyPickerEntry::RefreshTint` 0x00765830: the picker's colour and its unavailable amount, all
+    /// below 1, reach the material as the entry gave them.
+    #[test]
+    fn set_tint_color_0x0055a970_the_pickers_tint_is_set_as_given() {
+        let mut held = crate::scene_object::ObjectTint {
+            rgb: [0.3; 3],
+            alpha: 0.0,
+        };
+        let mut applied = crate::refresh_tint(&mut held, crate::party::UNAVAILABLE);
+        let given = applied;
+        set_tint_color(&mut applied);
+        assert_eq!(applied, given);
+        assert_eq!(applied[3], crate::PICKER_UNAVAILABLE_TINT);
     }
 
     fn params() -> Vec<(String, [f32; 4])> {
