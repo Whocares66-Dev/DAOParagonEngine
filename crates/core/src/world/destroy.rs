@@ -39,8 +39,8 @@ pub fn due_at(world: &World, id: u32) -> Option<f64> {
     world
         .queue
         .iter()
-        .filter(|(to, q, _)| *to == id && q.event.plain == Some(DESTROY_EVENT))
-        .map(|(_, q, _)| q.at)
+        .filter(|(to, q, ..)| *to == id && q.event.plain == Some(DESTROY_EVENT))
+        .map(|(_, q, ..)| q.at)
         .min_by(f64::total_cmp)
 }
 

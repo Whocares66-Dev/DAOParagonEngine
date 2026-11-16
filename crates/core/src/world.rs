@@ -1589,9 +1589,10 @@ pub struct World {
     /// The scripts' random streams (`Random`, `RandomFloat`; random.rs): process-wide in the exe, so the host hands them
     /// from each world to the next, seeded once at launch ([`Randoms::from_entropy`]).
     pub random: Randoms,
-    /// The events waiting: the order queued, the object each is delivered to, the event, and whether it is a delayed one
-    /// (`World::queue_to`).
-    queue: Vec<(u32, Queued, bool)>,
+    /// The events waiting: the order queued, the object each is delivered to, the event, whether it is a delayed one
+    /// (`World::queue_to`), and its caller (`CAIEvent` +0xC, the third argument of `AIMaster::AddEventDeltaTime` 0x0064ACE0:
+    /// the object that queued it, which is not always the event's creator, and which a save writes as field 0x40F9).
+    queue: Vec<(u32, Queued, bool, u32)>,
     /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
     /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
     /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
@@ -2387,14 +2388,14 @@ impl World {
     /// 0x1D ([`NAMED_SCRIPT_EVENT`]) is not one of them: it runs a script, so it stays for the drain.
     pub fn stack_uses_due(&mut self) {
         let now = self.now;
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, _)| {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(_, q, ..)| {
             q.event
                 .plain
                 .is_some_and(|id| id != LOCATION_EVENT && id != destroy::DESTROY_EVENT && id != NAMED_SCRIPT_EVENT)
                 && q.at <= now
         });
         self.queue = kept;
-        for (target, q, _) in due {
+        for (target, q, ..) in due {
             if q.event.kind == 0x10 && self.get(target).is_some_and(|o| o.kind == ObjectType::Item) {
                 crate::scripting::functions::Functions::new(self).consume_one(target);
             }
@@ -4200,7 +4201,7 @@ impl World {
     /// The events waiting, each with the object it is delivered to, in the list's order, the front first (the next delivered): what a save writes
     /// (`AIMaster::Save`, 0x0064A9D0).
     pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
-        self.queue.iter().map(|(to, q, _)| (*to, q)).collect()
+        self.queue.iter().map(|(to, q, ..)| (*to, q)).collect()
     }
 
     /// `AIMaster::WriteEventQueue` (0x0064A9D0): every queued event, whatever its id, one record each in the list's order
@@ -4208,23 +4209,21 @@ impl World {
     /// writes it: its template by its id ([`WrittenEvent::script_template`]), its due time as it stands, past or not, its
     /// caller, the object it goes to and its id, and its data for ids 10 and 24.
     ///
-    /// Left: the caller (the node's +0xC, field 0x40F9) is the object the event was queued by, which the exe keeps apart
-    /// from the data's creator (`SignalEvent` 0x00657E40 passes the running script's object, its +8, whatever creator the
-    /// event has). This queue keeps no caller of its own, so the event's creator is written for it: the same object for a
-    /// plain event ([`World::restore_plain_event`], [`destroy::queue`]) and wherever a script signals an event it made
-    /// itself. Keeping it apart is for the functions that queue (`AIMaster::AddEvent` 0x0064ACE0 and each of its callers,
-    /// `AIMaster::Load` 0x0064AAD0), not for the write.
+    /// The caller (the node's +0xC, field 0x40F9, `WriteBaseToSave` 0x0079BE40) is the object the event was queued by,
+    /// kept apart from the data's creator: what a save gave it ([`World::load`]), the running script's object for
+    /// `SignalEvent` and `DelayEvent` ([`World::add_event_delta_time_by`]), and the event's creator for the entry points
+    /// that name no other ([`World::queue_to`]).
     pub fn write_event_queue(&self) -> Vec<WrittenEvent<'_>> {
         self.queue
             .iter()
-            .map(|(to, q, _)| {
+            .map(|(to, q, _, caller)| {
                 let id = q.event.plain.unwrap_or(SCRIPT_EVENT);
                 let (day, time) = self.timer_after(q.at - self.now);
                 WrittenEvent {
                     script_template: id == SCRIPT_EVENT, // 0x0079BDF0
                     day,
                     time,
-                    caller: q.event.creator,
+                    caller: *caller,
                     target: *to,
                     id,
                     data: SAVED_DATA_EVENTS.contains(&id).then_some(q), // 0x0079BF10
@@ -4236,13 +4235,13 @@ impl World {
     /// The events waiting, taken, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::scripting::events::EventData> {
-        self.queue.drain(..).map(|(_, q, _)| q.event).collect()
+        self.queue.drain(..).map(|(_, q, ..)| q.event).collect()
     }
 
     /// The events waiting, taken with the object each is to be delivered to, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::scripting::events::EventData)> {
-        self.queue.drain(..).map(|(to, q, _)| (to, q.event)).collect()
+        self.queue.drain(..).map(|(to, q, ..)| (to, q.event)).collect()
     }
 
     /// Queues an event for its time, delivered to its target.
@@ -4256,9 +4255,13 @@ impl World {
     /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target). One due now stands for the engine's
     /// delivery at once (`AIMaster::DeliverNow`, 0x0064AD80), which a held world still makes; one due later is a delayed
     /// one, which waits while the world is held.
+    ///
+    /// The entry's caller is the event's creator here and in the other entry points that name none; a script's
+    /// `SignalEvent` and `DelayEvent` give their own ([`Self::add_event_delta_time_by`]).
     pub fn queue_to(&mut self, to: u32, queued: Queued) {
         let delayed = queued.at > self.now;
-        self.push_queued(to, queued, delayed);
+        let caller = queued.event.creator;
+        self.push_queued(to, queued, delayed, caller);
     }
 
     /// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) even when it is due now: `DelayEvent`, and
@@ -4267,7 +4270,8 @@ impl World {
     /// (DAOLib dev/CUTSCENES.md, "What holds and what runs during a cut").
     pub fn queue_delayed(&mut self, queued: Queued) {
         let to = queued.event.target;
-        self.push_queued(to, queued, true);
+        let caller = queued.event.creator;
+        self.push_queued(to, queued, true, caller);
     }
 
     /// The last event queued to `to`, taken back off the queue where it is of `kind`: an end's COMMAND_COMPLETE that is
@@ -4280,7 +4284,8 @@ impl World {
     /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
     /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
     pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
-        self.push_queued(to, queued, true);
+        let caller = queued.event.creator;
+        self.push_queued(to, queued, true, caller);
     }
 
     /// `AIMaster::AddEventDeltaTime` (0x0064ACE0) with its delay as the exe takes it, whole days and milliseconds apart:
@@ -4289,8 +4294,30 @@ impl World {
     /// (AddTime's -2, a signed compare, 0x0064AD32). Which end of its time the event goes to is decided by the milliseconds
     /// alone (0x0064AD56, `TEST EDI, EDI; JBE`): none goes through `AddEventNow`, behind the events due with it, whatever the
     /// days; any other, a negative count included, through `AddEventLater`, before them.
+    ///
+    /// The entry's caller (the function's third argument, kept in the node's +0xC) is the event's creator here;
+    /// [`Self::add_event_delta_time_by`] takes another.
     pub fn add_event_delta_time(
         &mut self,
+        to: u32,
+        days: i32,
+        ms: i32,
+        event: crate::scripting::events::EventData,
+        script: Option<String>,
+    ) -> bool {
+        let caller = event.creator;
+        self.add_event_delta_time_by(caller, to, days, ms, event, script)
+    }
+
+    /// [`Self::add_event_delta_time`] with the entry's caller given, the third argument of `AIMaster::AddEventDeltaTime`
+    /// (0x0064ACE0), which `AddEventNow` (0x0064A630) and `AddEventLater` (0x0064A740) store in the new `CAIEvent`'s +0xC:
+    /// the running script's object for `SIGNALEVENT` (0x00657E40, `MOV EDX, [ESI+8]` at 0x00657ED3) and `DELAYEVENT`
+    /// (0x00657F30, `MOV ECX, [EBP+8]` at 0x00658064), whatever creator the event carries. A save writes it
+    /// ([`Self::write_event_queue`]); the event's script is not told it (`CCObject::EventHandler` 0x00698A50 hands a script
+    /// event's data alone to `RunEventScript` 0x00698960, and `GETEVENTCREATOR` 0x006582A0 reads the data's own +0x24).
+    pub fn add_event_delta_time_by(
+        &mut self,
+        caller: u32,
         to: u32,
         days: i32,
         ms: i32,
@@ -4303,9 +4330,9 @@ impl World {
         let at = self.now + (i64::from(days) * DAY_MS + i64::from(ms)) as f64 / 1000.0;
         let queued = Queued { at, event, script };
         if ms == 0 {
-            self.insert_now(to, queued, true);
+            self.insert_now(to, queued, true, caller);
         } else {
-            self.insert_later(to, queued, true);
+            self.insert_later(to, queued, true, caller);
         }
         true
     }
@@ -4318,11 +4345,11 @@ impl World {
     /// event due now without AddEventDeltaTime (an engine event raised in a handler, a SPAWN) are taken as
     /// `AddEventNow` (DAOLib dev/PARTY.md names it for the engine's event 104): the same queue and order either way, as
     /// `AddEventDeltaTime` sends a delay of 0 to `AddEventNow` (0x0064ACE0 -> 0x0064A630).
-    fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {
+    fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool, caller: u32) {
         if queued.at == self.now {
-            self.insert_now(to, queued, delayed);
+            self.insert_now(to, queued, delayed, caller);
         } else {
-            self.insert_later(to, queued, delayed);
+            self.insert_later(to, queued, delayed, caller);
         }
     }
 
@@ -4332,33 +4359,41 @@ impl World {
     /// then the time of day, here the one count of seconds.
     /// The scan is the exe's walk itself, not a search of a sorted queue: one read back from a save keeps the file's order
     /// ([`World::queue_restored`]).
-    fn insert_later(&mut self, to: u32, queued: Queued, delayed: bool) {
+    fn insert_later(&mut self, to: u32, queued: Queued, delayed: bool, caller: u32) {
         let at = self
             .queue
             .iter()
-            .rposition(|(_, q, _)| q.at.total_cmp(&queued.at).is_lt())
+            .rposition(|(_, q, ..)| q.at.total_cmp(&queued.at).is_lt())
             .map_or(0, |earlier| earlier + 1);
-        self.queue.insert(at, (to, queued, delayed));
+        self.queue.insert(at, (to, queued, delayed, caller));
     }
 
     /// `AddEventNow` (0x0064A630; the client master's 0x00649E40): the new event goes after every queued event of its
     /// time (the scan runs from the front and stops at the first strictly later, `CompareTimes` answering +1), so
     /// events due together come out oldest first, behind any `AddEventLater` event of that time.
-    fn insert_now(&mut self, to: u32, queued: Queued, delayed: bool) {
+    fn insert_now(&mut self, to: u32, queued: Queued, delayed: bool, caller: u32) {
         let at = self
             .queue
             .iter()
-            .position(|(_, q, _)| q.at.total_cmp(&queued.at).is_gt())
+            .position(|(_, q, ..)| q.at.total_cmp(&queued.at).is_gt())
             .unwrap_or(self.queue.len());
-        self.queue.insert(at, (to, queued, delayed));
+        self.queue.insert(at, (to, queued, delayed, caller));
     }
 
     /// An event read back from a save, appended in file order (`AIMaster::Load` 0x0064AAD0 reads the list 0x40F6 element by
     /// element and `AIEventList::PushBack`s each, the CALL at 0x0064ABD9, with no time comparison): put at the queue's back
     /// whatever its time, so a file not in time order stays as it is, and the later inserts walk it as the exe's do.
+    /// Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
+        let caller = queued.event.creator;
+        self.push_restored(caller, to, queued);
+    }
+
+    /// [`Self::queue_restored`] with the record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads
+    /// into the node's +0xC for every id).
+    fn push_restored(&mut self, caller: u32, to: u32, queued: Queued) {
         let delayed = queued.at > self.now;
-        self.queue.push((to, queued, delayed)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.queue.push((to, queued, delayed, caller)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,
@@ -4378,11 +4413,9 @@ impl World {
     /// An event that names no target of its own takes the object it is delivered to, which `CCObject::DeliverEventScript`
     /// (0x006985F0) gives it when it runs.
     ///
-    /// Left: the caller of a record read with its script event (field 0x40F9, the node's +0xC, which `ReadBaseFromSave`
-    /// reads for ids 10 and 0x18 as for the rest) is not kept. The queue holds no caller apart from the event's creator
-    /// (see [`World::write_event_queue`]), so the next save writes the creator there; a plain record's caller is its
-    /// creator and is kept. Keeping it apart needs a caller on every queued event, which is each queueing function's to
-    /// give (`AIMaster::AddEvent` 0x0064ACE0 and its callers), not this read's alone.
+    /// The caller of a record (field 0x40F9, the node's +0xC, which `ReadBaseFromSave` reads for ids 10 and 0x18 as for
+    /// the rest) is kept with its entry, apart from the event's creator, and the next save writes it back
+    /// ([`World::write_event_queue`]).
     ///
     /// The list reader's null checks (0x0064AB5E, 0x0064AB84) and the failed allocation (0x0064AB9A) have no case here: the
     /// records come parsed. The exe answers a constant 1 (`MOV EAX, 0x1` at 0x0064ABEB), whatever it kept; this answers the
@@ -4406,12 +4439,11 @@ impl World {
             if event.target == crate::scripting::value::OBJECT_INVALID {
                 event.target = record.target;
             }
-            let queued = Queued { at, event, script };
+            let mut queued = Queued { at, event, script };
             if record.id == LOCATION_EVENT {
-                self.restore_location_event(record.target, queued);
-            } else {
-                self.queue_restored(record.target, queued);
+                queued.event.plain = Some(LOCATION_EVENT); // as `restore_location_event` marks it
             }
+            self.push_restored(record.caller, record.target, queued);
             kept += 1;
         }
         kept
@@ -4455,7 +4487,7 @@ impl World {
     pub fn has_queued(&self, kind: i32) -> bool {
         self.queue
             .iter()
-            .any(|(_, q, _)| q.event.plain.is_none() && q.event.kind == kind)
+            .any(|(_, q, ..)| q.event.plain.is_none() && q.event.kind == kind)
     }
 
     /// How many events wait.
@@ -4604,7 +4636,7 @@ impl World {
     #[cfg(test)]
     pub(crate) fn destroy_due(&mut self) {
         let now = self.now;
-        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(to, q, _)| {
+        let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.queue).into_iter().partition(|(to, q, ..)| {
             q.event.plain == Some(destroy::DESTROY_EVENT)
                 && q.at <= now
                 && self.get(*to).is_none_or(|o| o.kind != ObjectType::AreaOfEffect)
@@ -4654,7 +4686,7 @@ impl World {
             self.load_step_pause(None); // GameModeLoading::Update's AreaLoadSteps, CALL 0x006C9705
             return None;
         };
-        let (to, queued, _) = self.queue.remove(at);
+        let (to, queued, ..) = self.queue.remove(at);
         Some(match queued.event.plain {
             // An engine event is the creature handler's own and runs no script, in the queue's order (0x006A2633).
             Some(LOCATION_EVENT) => {
@@ -4682,7 +4714,7 @@ impl World {
     /// queue a save left out of order ([`World::queue_restored`]). The front is the first event this drain hands on: while
     /// the world is held the delayed events wait; and the world map's load step holds its kinds.
     fn is_front_event_due(&self) -> Option<usize> {
-        let front = self.queue.iter().position(|(_, q, delayed)| {
+        let front = self.queue.iter().position(|(_, q, delayed, _)| {
             !(self.held && *delayed) && !self.world_map_holds(q.event.kind) // load step 7, 0x006C91F2
         })?;
         (self.queue[front].1.at <= self.now).then_some(front)
@@ -8900,6 +8932,23 @@ mod tests {
         assert_eq!(w.queue_len(), 1);
         assert_eq!(w.load([read_event(0, 0, to, to, 99, None)]), 0);
         assert_eq!(w.queue_len(), 1);
+    }
+
+    /// `CAIEvent::ReadBaseFromSave` (0x0079BF60) reads the caller (field 0x40F9) into the node's +0xC for every id it reads,
+    /// the script events' with the rest (`ReadFromSaveWithData` 0x0079C000 calls it first), and `WriteBaseToSave`
+    /// (0x0079BE40) writes +0xC back: a script event read with a caller that is not its creator is written with that caller.
+    #[test]
+    fn read_base_from_save_0x0079bf60_keeps_the_caller_of_a_script_event() {
+        let mut w = World::default();
+        let to = w.hero();
+        w.set_clocks(3, 0, 0.0);
+        let record = script_struct();
+        let creator = record.event.creator;
+        let caller = creator + 34;
+        assert_eq!(w.load([read_event(3, 9000, caller, to, SCRIPT_EVENT, Some(record))]), 1);
+        let written = w.write_event_queue();
+        assert_eq!(written[0].caller, caller, "the caller read, not the creator");
+        assert_eq!(written[0].data.unwrap().event.creator, creator);
     }
 
     /// Events read back out of time order are walked as they stand by the next queued one (`AddEventLater` 0x0064A740 from

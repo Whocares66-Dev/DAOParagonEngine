@@ -234,7 +234,7 @@ impl<'a> Functions<'a> {
             let at = self.world.now;
             self.world.queue_to(
                 object,
-                crate::scripting::events::Queued {
+                Queued {
                     at,
                     event: e,
                     script: own.map(str::to_owned),
@@ -1000,9 +1000,7 @@ impl Host for Functions<'_> {
                 // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver
                 // (0x006985F0, `events::dispatch`).
                 // Left: the game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x00657EC1): a script runs inside a
-                // loaded module alone, and the world always holds one. The queue entry's caller, the running script's
-                // object (`[ESI+8]` at 0x00657ED3, 0x00657EF5): the queue keeps none apart from the event's creator
-                // (`World::write_event_queue`). The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
+                // loaded module alone, and the world always holds one. The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
                 // nothing (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one
                 // an undefined event variable holds, read as the empty event (`pop_event`). The freed event's
                 // destructor (0x00657F18): its drop here.
@@ -1017,13 +1015,8 @@ impl Host for Functions<'_> {
                 if immediate {
                     self.run_event_script(object, e);
                 } else {
-                    let at = self.world.now;
-                    let queued = Queued {
-                        at,
-                        event: e,
-                        script: None,
-                    };
-                    self.world.queue_delayed_to(object, queued);
+                    // The entry's caller is the running script's object (`MOV EDX, [ESI+8]` at 0x00657ED3).
+                    self.world.add_event_delta_time_by(m.caller, object, 0, 0, e, None); // CALL 0x00657EDE
                 }
             }
             // Event 0x006580D0: handler (DAOLib dev/script_commands)
@@ -1211,9 +1204,7 @@ impl Host for Functions<'_> {
                 // name there to keep: every event a script holds is a copy, and CScriptEvent_copy (0x0069CB10)
                 // constructs +0x2C empty (0x0069CB66) rather than copying it; the name rides the queued entry here
                 // (`Queued::script`). The game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x0065800A): a script
-                // runs inside a loaded module alone, and the world always holds one. The queue entry's caller, the
-                // running script's object (`[EBP+8]` at 0x00658064): the queue keeps none apart from the event's
-                // creator (`World::write_event_queue`). The null event, given no name (`JZ` at 0x00658019) and
+                // runs inside a loaded module alone, and the world always holds one. The null event, given no name (`JZ` at 0x00658019) and
                 // queued unchecked (0x00658063) for nothing to run (`CCObject::RunEventScript` 0x00698960 tests its
                 // data): the null handle here is also the one an undefined event variable holds, read as the empty
                 // event (`pop_event`), as SignalEvent takes it. The wide string's and the freed event's destructors
@@ -1236,7 +1227,9 @@ impl Host for Functions<'_> {
                 // GetGameObjectById answers null, 0x00658076); the script name is not assigned either. The party is
                 // among them: the object array does not hold it (as IsObjectValid finds).
                 if self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party) {
-                    self.world.add_event_delta_time(object, days, ms, e, script); // DELAYEVENT's AddEventDeltaTime call, 0x0065806F
+                    // The entry's caller is the running script's object (`MOV ECX, [EBP+8]` at 0x00658064).
+                    self.world
+                        .add_event_delta_time_by(m.caller, object, days, ms, e, script); // CALL 0x0065806F
                 }
             }
             _ => unreachable!("arity() lists only these"),

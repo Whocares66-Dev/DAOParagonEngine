@@ -2123,6 +2123,66 @@ mod events_tests {
         machine.run(&script, &mut f).unwrap();
     }
 
+    /// `SIGNALEVENT` (0x00657E40) and `DELAYEVENT` (0x00657F30) pass the running script's object as the queued entry's caller
+    /// (`MOV EDX, [ESI+8]` at 0x00657ED3, `MOV ECX, [EBP+8]` at 0x00658064, the third argument of `AddEventDeltaTime`
+    /// 0x0064ACE0, kept in the node's +0xC), whatever creator the event carries: a script that hands on the event it is
+    /// handling queues it with itself as the caller, which a save writes (`CAIEvent::WriteBaseToSave` 0x0079BE40, field
+    /// 0x40F9), the event's own creator (+0x24, what `GETEVENTCREATOR` 0x006582A0 reads) left as it was.
+    #[test]
+    fn add_event_delta_time_0x0064ace0_keeps_the_running_scripts_object_as_the_caller() {
+        let (mut w, area) = world();
+        let me = creature(&mut w, area, 0, Vec3::ZERO);
+        let to = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
+        let maker = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
+        let hand_on = |w: &mut World, mut ops: Vec<Op>| {
+            ops.push(Op::Retn);
+            let script = Arc::new(Script::assemble("caller", ops));
+            let mut machine = Machine::default();
+            machine.caller = me;
+            let mut current = EventData::new(1001);
+            current.creator = maker;
+            w.get_mut(me).unwrap().current_event = Some(current);
+            machine.run(&script, &mut Functions::new(w)).unwrap();
+        };
+        let current_event = Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        };
+        // SignalEvent(to, GetCurrentEvent(), FALSE)
+        hand_on(
+            &mut w,
+            vec![
+                Op::Const(I(0)),
+                current_event.clone(),
+                Op::Const(O(to)),
+                Op::Action {
+                    command: SIGNAL_EVENT,
+                    args: 3,
+                },
+            ],
+        );
+        // DelayEvent(60.0, to, GetCurrentEvent(), "")
+        hand_on(
+            &mut w,
+            vec![
+                Op::Const(text("")),
+                current_event,
+                Op::Const(O(to)),
+                Op::Const(Value::Float(60.0)),
+                Op::Action {
+                    command: DELAY_EVENT,
+                    args: 4,
+                },
+            ],
+        );
+        let written: Vec<(u32, u32, u32)> = w
+            .write_event_queue()
+            .iter()
+            .map(|e| (e.caller, e.target, e.data.unwrap().event.creator))
+            .collect();
+        assert_eq!(written, [(me, to, maker), (me, to, maker)]);
+    }
+
     /// The kinds of the events waiting, front first.
     fn queued_kinds(w: &World) -> Vec<i32> {
         w.pending_events().iter().map(|(_, q)| q.event.kind).collect()
