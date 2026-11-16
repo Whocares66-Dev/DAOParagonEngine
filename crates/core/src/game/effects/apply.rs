@@ -418,8 +418,6 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// the visual already made ([`start_unmade_visual`]), and the death handler's dying (sub-action 51's DEATH queue), while the
 /// stop of the crust, a death effect's slot 0x1C and a timed effect's added clip are done at each apply as the exe's apply does
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
-///
-/// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's).
 pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, events: bool) {
     let Some(mut e) = super::manager::place_of(f.world, holder, id, at)
         .and_then(|p| f.world.get(holder).map(|o| o.effects[p].clone()))
@@ -666,6 +664,17 @@ impl Functions<'_> {
             self.world.interface.camera_followed.push(target);
             put(&mut e.marks, super::death::DEATH_RAISED_MARK, 0, 1);
         }
+        // A type with a handler in the manager's table is given to it only where the holder's slot 27 (+0x6C) answers that
+        // the holder is active; where it does not, nothing more is done and the apply answers 0: the effect is listed, valid,
+        // and its handler runs when the holder's effects are applied again (`ApplyAllEffects` 0x007A17D0).
+        if has_handler(e.kind) && !self.holder_is_active(target) {
+            // Its time runs all the same: the age counts a temporary effect's time whatever its apply did (`AgeEffect`
+            // 0x007A0B10), which here is the end time set as it is first listed.
+            if e.duration_type == DURATION_TEMPORARY && !listed {
+                e.ends = Some(now + f64::from(e.duration));
+            }
+            return false;
+        }
         if e.kind == TYPE_PARALYZE {
             // The paralysis handler (`EffectsManager::ApplyParalyze` 0x007A05B0) sets the effect's flags and priority itself, the
             // constructor having read no row for a native type.
@@ -831,6 +840,16 @@ impl Functions<'_> {
             self.world.applied_visuals.push((target, e.id, row));
         }
         true
+    }
+
+    /// The effects holder's slot 27 (+0x6C), which `EffectsManager::ApplyEffect` (0x007A0E30) asks before a type's handler:
+    /// `CCObject::IsActive` (0x00699FA0) in the vtable of every object class's holder (`CCObject` 0x00B0ED8C, and the same
+    /// function for a creature, placeable, item and area of effect: the active byte +0x2C5 set and no deactivation pending,
+    /// +0x421), `Stub::ReturnTrue` (0x004137C0) in an area's (`CCArea` 0x00B0DE7C).
+    fn holder_is_active(&self, holder: u32) -> bool {
+        self.world
+            .get(holder)
+            .is_some_and(|o| o.kind == ObjectType::Area || o.is_active())
     }
 
     /// `EffectsManager::StartEffectVisual` (0x0079FC10) on `holder`'s effect: `ShouldStartEffectVisual` (CALL 0x0079FC5D) is asked
@@ -1369,6 +1388,33 @@ mod tests {
             .iter()
             .map(|e| (e.id, e.invalid))
             .collect()
+    }
+
+    /// `EffectsManager::ApplyEffect` (0x007A0E30) asks the holder's slot 27 (+0x6C: `CCObject::IsActive` 0x00699FA0 for an
+    /// object, the active byte +0x2C5 set and no deactivation pending +0x421) before a type's handler and, where it answers
+    /// no, runs nothing and answers 0: an engine-type effect applied to an inactive holder is listed, valid, and does nothing
+    /// until the holder's effects are applied again (`ApplyAllEffects` 0x007A17D0, as its activation's `ResumeEffects` does).
+    #[test]
+    fn apply_effect_0x007a0e30_an_engine_type_on_an_inactive_holder_does_nothing_until_its_effects_are_applied_again() {
+        const ALPHA: i32 = 10;
+        const HALF: f32 = 0.5;
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-6;
+        let (mut w, a, _) = two();
+        let fade = w.get(a).unwrap().fade_scale;
+        w.get_mut(a).unwrap().active = false;
+        let mut f = Functions::new(&mut w);
+        let mut e = f.new_effect(ALPHA, a);
+        e.duration_type = DURATION_PERMANENT;
+        e.engine.floats = vec![0.0, HALF];
+        let id = e.id;
+        f.hold_effect(a, e);
+        assert_eq!(listed(&w, a), [(id, false)], "listed and valid");
+        assert!(near(w.get(a).unwrap().fade_scale, fade), "its handler did not run");
+        // Made active again, its effects applied again: the handler runs.
+        w.get_mut(a).unwrap().active = true;
+        super::apply_all_effects(&mut Functions::new(&mut w), a, false);
+        assert!(near(w.get(a).unwrap().fade_scale, fade * HALF));
+        assert_eq!(listed(&w, a), [(id, false)]);
     }
 
     /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended, listed invalid until the holder's
