@@ -1332,4 +1332,149 @@ mod tests {
         assert!(!rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
         assert_eq!(rig.orientation, Quat::IDENTITY);
     }
+
+    /// A rig holding one scalar blend (kind 5, key 3) of the field of view, filled by hand: from, to, progress, duration, ease.
+    fn scalar_rig(from: f32, to: f32, progress: f32, duration: f32, ease: u32) -> Rig {
+        Rig {
+            fov: from,
+            behaviours: vec![Behaviour {
+                kind: SCALAR_BLEND,
+                key: FOV_KEY,
+                data: Data::Scalar {
+                    from,
+                    to,
+                    progress,
+                    duration,
+                    ease,
+                },
+            }],
+            ..Rig::default()
+        }
+    }
+
+    /// The scalar blend's progress (+0x80), none when the record is gone.
+    fn scalar_progress(rig: &Rig) -> Option<f32> {
+        match rig.find_behaviour(SCALAR_BLEND, FOV_KEY).map(|b| b.data) {
+            Some(Data::Scalar { progress, .. }) => Some(progress),
+            None => None,
+            other => panic!("not a scalar blend: {other:?}"),
+        }
+    }
+
+    /// 0x006C2228..0x006C2243: for an ease kind of 3 or less the step adds dt / duration to the progress (one step of 0.01 s,
+    /// under the 0.015 s substep); for 4 or more the progress is left where it is.
+    #[test]
+    fn update_scalar_blend_0x006c2220_advances_the_progress_only_below_ease_4() {
+        for ease in [0, 1, 2, 3] {
+            let mut rig = scalar_rig(60.0, 30.0, 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            assert_eq!(scalar_progress(&rig), Some(0.25 + 0.01 / 2.0), "ease {ease}");
+        }
+        for ease in [4, 5, 9] {
+            let mut rig = scalar_rig(60.0, 30.0, 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            assert_eq!(scalar_progress(&rig), Some(0.25), "ease {ease}");
+            assert_eq!(rig.fov, 60.0 + (30.0 - 60.0) * 0.25, "ease {ease}");
+        }
+    }
+
+    /// 0x006C2249..0x006C2256 to 0x006C2307: a duration of 0 ends the blend on its end value whatever the progress, even a
+    /// NaN one (0 / 0 with no time passing), and the record is taken out of the list.
+    #[test]
+    fn update_scalar_blend_0x006c2220_with_duration_0_ends_on_the_end_value() {
+        let mut rig = scalar_rig(60.0, 30.0, 0.1, 0.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(rig.fov, 30.0);
+        assert_eq!(scalar_progress(&rig), None);
+
+        let mut rig = scalar_rig(60.0, 30.0, 0.0, 0.0, 0);
+        rig.update_blends(0.0);
+        assert_eq!(rig.fov, 30.0);
+        assert_eq!(scalar_progress(&rig), None);
+    }
+
+    /// 0x006C225C..0x006C2269 to 0x006C2307: a progress of 1 or more, 1 itself included, ends the blend on the end value and
+    /// the record goes; just below 1 it stays.
+    #[test]
+    fn update_scalar_blend_0x006c2220_ends_at_progress_1_or_more() {
+        // 0.5 + 0.01 / 0.02 is exactly 1.
+        let mut rig = scalar_rig(60.0, 30.0, 0.5, 0.02, 0);
+        rig.update_blends(0.01);
+        assert_eq!(rig.fov, 30.0);
+        assert_eq!(scalar_progress(&rig), None);
+
+        for progress in [1.0, 1.5] {
+            let mut rig = scalar_rig(60.0, 30.0, progress, 2.0, 4);
+            rig.update_blends(0.01);
+            assert_eq!(rig.fov, 30.0, "{progress}");
+            assert_eq!(scalar_progress(&rig), None, "{progress}");
+        }
+
+        let mut rig = scalar_rig(60.0, 30.0, 0.999, 2.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(scalar_progress(&rig), Some(0.999));
+        assert_eq!(rig.fov, 60.0 + (30.0 - 60.0) * 0.999);
+    }
+
+    /// 0x006C22E4..0x006C22FC: below 1 the field of view is (to - from) x eased + from and the blend goes on.
+    #[test]
+    fn update_scalar_blend_0x006c2220_below_1_sets_the_blended_value() {
+        let mut rig = scalar_rig(60.0, 30.0, 0.5, 2.0, 4);
+        rig.update_blends(0.01);
+        assert_eq!(rig.fov, 45.0);
+        assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        // The start is the record's, not the field of view the rig holds.
+        let mut rig = scalar_rig(20.0, 40.0, 0.25, 2.0, 4);
+        rig.fov = 99.0;
+        rig.update_blends(0.01);
+        assert_eq!(rig.fov, 25.0);
+    }
+
+    /// 0x006C2275..0x006C22DD: the ease of the record's kind is applied to the advanced progress: 1 the sine table
+    /// (0x004EDF40), 2 the mean of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other kind p itself.
+    #[test]
+    fn update_scalar_blend_0x006c2220_eases_the_progress_by_its_kind() {
+        let p: f32 = 0.25 + 0.01 / 2.0;
+        let half = sine_ease_lookup(p * 0.5 + 0.5);
+        for (ease, e) in [
+            (0, p),
+            (1, sine_ease_lookup(p)),
+            (2, p * 0.5 + sine_ease_lookup(p) * 0.5),
+            (3, (half - 0.5) + (half - 0.5)),
+        ] {
+            let mut rig = scalar_rig(60.0, 30.0, 0.25, 2.0, ease);
+            rig.update_blends(0.01);
+            let want = 60.0 + (30.0 - 60.0) * e;
+            assert!((rig.fov - want).abs() < 1e-4, "ease {ease}: {} {want}", rig.fov);
+            assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+        }
+        // The kinds differ: at p = 0.255 the sine table is about 0.154, kind 3 about 0.39.
+        let fovs: Vec<f32> = (0..4)
+            .map(|ease| {
+                let mut rig = scalar_rig(0.0, 1.0, 0.25, 2.0, ease);
+                rig.update_blends(0.01);
+                rig.fov
+            })
+            .collect();
+        assert!(
+            (fovs[1] - 0.154).abs() < 0.01 && (fovs[3] - 0.39).abs() < 0.01,
+            "{fovs:?}"
+        );
+        assert!((fovs[2] - (fovs[0] + fovs[1]) / 2.0).abs() < 1e-6, "{fovs:?}");
+    }
+
+    /// 0x006C225C..0x006C2269: a NaN progress (a NaN duration: dt / NaN) is not 1 or more, so the blend goes on, writing the
+    /// NaN it computes, and its record stays.
+    #[test]
+    fn update_scalar_blend_0x006c2220_a_nan_progress_does_not_end_the_blend() {
+        let mut rig = Rig::default();
+        rig.set_fov(60.0, 0.0, 0);
+        rig.set_fov(30.0, f32::NAN, 0);
+        for _ in 0..10 {
+            rig.update_blends(0.1);
+        }
+        assert!(scalar_progress(&rig).unwrap().is_nan());
+        assert!(rig.fov.is_nan());
+        assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
+    }
 }
