@@ -4050,4 +4050,27 @@ mod tests {
         layer.scene_shown(true, &h, true);
         assert_eq!(icons_of(&layer, ids[0]), made, "not made again while it stays up");
     }
+
+    /// 0x005238A1-0x005238A8: once made, the layer is kept and handed back to every caller: a floaty one caller adds is
+    /// there for the next, and the id counter carries on rather than starting over.
+    #[test]
+    fn get_0x00523880_every_caller_shares_the_one_layer() {
+        let mut layer = FloatyLayer::default();
+        let first = layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None);
+        assert_eq!(first, Some(1));
+        let second = layer.add_message_floaty(5, "Again", 0, 0xFFFFFF, 2.0, None);
+        assert_eq!(second, Some(2), "the counter carries on");
+        let b = layer.pass(0.1, &Plate::new(true));
+        assert_eq!(b.message_ids, [1, 2], "both callers' floaties are in the one layer");
+    }
+
+    /// 0x0063E400 through 0x005238C6: the layer made at the first call is empty: no floaties, nothing queued, and the
+    /// counter not yet advanced, so the first floaty gets id 1.
+    #[test]
+    fn get_0x00523880_the_first_layer_is_empty() {
+        let mut layer = FloatyLayer::default();
+        assert_eq!(layer.stats_owners().count(), 0);
+        assert!(layer.pass(0.1, &Plate::new(true)).is_empty(), "nothing queued");
+        assert_eq!(layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None), Some(1));
+    }
 }
