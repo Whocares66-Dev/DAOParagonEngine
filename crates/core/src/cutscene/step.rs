@@ -3693,6 +3693,68 @@ mod tests {
         assert!(same_turn(turn, stage.1 * local), "{turn:?}");
     }
 
+    /// `ActionRotate::Update` (0x007D3460): the origin is the left operand of its `Quaternion::Multiply` (0x004CB640, CALL
+    /// 0x007D34D9, +0xF0 pushed first): origin x curves' turn, not curves' turn x origin.
+    #[test]
+    fn action_rotate_update_0x007d3460_turns_the_curves_by_the_origin_on_the_left() {
+        let mut a = actor(1, Vec::new());
+        a.origin_orientation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let ypr = crate::cutscene::euler(0.0, 90.0, 0.0);
+        let turn = track_orientation(&a, Vec3::new(0.0, 90.0, 0.0), (Vec3::ZERO, Quat::IDENTITY));
+        assert!(same_turn(turn, a.origin_orientation * ypr), "{turn:?}");
+        assert!(!same_turn(turn, ypr * a.origin_orientation), "{turn:?}");
+    }
+
+    /// One Rotate action's update at the cut's 1 over a [`Curves`] host (curve c reads 100 c + 1), from `before`.
+    fn rotate_from(before: ActorState) -> ActorState {
+        let actors = [actor(7, vec![action(ActionKind::Rotate, 10, 0.0, 4.0)])];
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &Curves,
+        };
+        let (mut state, mut player) = (before, PlayerState::default());
+        update_action(&ctx, 0, 0, 1.0, &mut state, &mut player);
+        state
+    }
+
+    /// 0x007D3470..0x007D34C4: curve 0 is the yaw, curve 1 the pitch, curve 2 the roll (`FromYawPitchRoll` 0x004EE200),
+    /// each read at the cut's time; the turn is set absolutely, whatever the actor's was.
+    #[test]
+    fn action_rotate_update_0x007d3460_sets_the_turn_from_yaw_pitch_roll_curves() {
+        let state = rotate_from(ActorState {
+            orientation: Some(Quat::from_rotation_x(1.0)),
+            ..ActorState::default()
+        });
+        let turn = state.orientation.expect("the rotate sets a turn");
+        assert!(same_turn(turn, crate::cutscene::euler(1.0, 101.0, 201.0)), "{turn:?}");
+        assert!(!same_turn(turn, crate::cutscene::euler(201.0, 101.0, 1.0)), "{turn:?}");
+    }
+
+    /// 0x007D34E5: only `SetStageLocalOrientation` is called, so the actor's place is left as it stood.
+    #[test]
+    fn action_rotate_update_0x007d3460_leaves_the_place() {
+        let place = Vec3::new(3.0, 4.0, 5.0);
+        let state = rotate_from(ActorState {
+            position: Some(place),
+            ..ActorState::default()
+        });
+        assert_eq!(state.position, Some(place));
+        assert_eq!(rotate_from(ActorState::default()).position, None);
+    }
+
     /// The stage is the left operand: stage x local, not local x stage.
     #[test]
     fn set_stage_local_orientation_stage_is_left_operand() {
