@@ -498,8 +498,9 @@ fn heroes_for_import(t: &mut paragon_core::gui_tree::Tree, heroes: Vec<HeroEntry
     t.saves.heroes = heroes;
 }
 
-/// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): every kind but in the save screen's
-/// mode, which lists the manual saves with "New Save" first, its class and time played the hero's.
+/// The current hero's saves listed again (`SaveLoadProxy::RefreshSaves` 0x006D1160): the rule is
+/// [`paragon_core::views::SaveView::refresh_saves`], given here the listing from the install (`GatherSaves` 0x006D0A50,
+/// [`saves_of`]) and the "New Save" entry, its class and time played the hero's.
 pub(crate) fn list_saves(
     saves: &mut paragon_core::gui_tree::SaveView,
     class_id: i32,
@@ -507,38 +508,32 @@ pub(crate) fn list_saves(
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
-    let hero = saves.hero.clone();
     let mode = saves.mode;
-    // An empty current hero lists nothing and adds no New Save entry (0x006D11A5).
-    if hero.is_empty() {
-        saves.files.clear();
-        return;
-    }
-    let mut files = saves_of(install, &hero, mode != 1, talks);
-    // The story text is read in the load mode alone (0x006CF8FF).
-    if !paragon_core::panels::saves::story_listed(mode) {
-        for e in &mut files {
-            e.story.clear();
-        }
-    }
-    if mode == 1 {
-        let used: Vec<i32> = files.iter().map(|e| e.slot).collect();
-        let next = (1..=500).find(|n| !used.contains(n)).unwrap_or(0);
-        saves.open_slot = next;
-        files.insert(
-            0,
-            SaveEntry {
-                name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
-                slot: -1,
-                class_id,
-                time_played: crate::ui::datetime::dates(install, talks).format_elapsed_time(play_time as i64),
-                hero: hero.clone(),
-                own: true,
-                ..Default::default()
-            },
-        );
-    }
-    saves.files = files;
+    saves.refresh_saves(
+        |hero, all| {
+            let mut files = saves_of(install, hero, all, talks);
+            // The story text is read in the load mode alone (0x006CF8FF).
+            if !paragon_core::panels::saves::story_listed(mode) {
+                for e in &mut files {
+                    e.story.clear();
+                }
+            }
+            // The next free manual slot (kind 0's gather, 0x006D1217) of those a new save can take, Paragon's own.
+            let used: Vec<i32> = files.iter().filter(|e| e.own && e.kind == 0).map(|e| e.slot).collect();
+            let end = paragon_core::panels::saves::MANUAL_SLOT_END as i32;
+            let open_slot = (1..end).find(|n| !used.contains(n)).unwrap_or(0);
+            (files, open_slot)
+        },
+        |hero| SaveEntry {
+            name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
+            slot: -1,
+            class_id,
+            time_played: crate::ui::datetime::dates(install, talks).format_elapsed_time(play_time as i64),
+            hero: hero.to_owned(),
+            own: true,
+            ..Default::default()
+        },
+    );
 }
 
 /// What a save or a load is asked to do; the exclusive system takes it, for both need the whole world.
@@ -1129,6 +1124,26 @@ mod tests {
         let mut tree = listed_tree();
         assert!(heroes_refreshed(&mut tree, Vec::new()));
         assert!(heroes_refreshed(&mut tree, vec![hero("Lyna")]));
+    }
+
+    /// `RefreshSaves` 0x006D1160: New Save's class is the party hero's (`GetClass` 0x006D13AE into +0xA8) where the hero
+    /// creature is found (0x006D139F), else the 0 the entry is made with.
+    #[test]
+    fn refresh_saves_new_save_class_is_the_party_heros() {
+        let mut tree = paragon_core::gui_tree::Tree {
+            hero: 5,
+            ..Default::default()
+        };
+        assert_eq!(hero_class_id(&tree), 0);
+        let mut member = paragon_core::views::Member {
+            id: 5,
+            ..Default::default()
+        };
+        member.attributes.insert(paragon_core::CURRENT_CLASS, (2.0, 2.0));
+        tree.members.push(member);
+        assert_eq!(hero_class_id(&tree), 2);
+        tree.hero = 6;
+        assert_eq!(hero_class_id(&tree), 0);
     }
 
     /// `GUIInventory::Close` zeroes the screen's tab (+0x1F4, 0x007318C1).

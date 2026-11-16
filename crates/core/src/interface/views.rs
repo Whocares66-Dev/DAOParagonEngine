@@ -493,6 +493,47 @@ impl SaveView {
         self.files.clear();
     }
 
+    /// The open slot `RefreshSaves` (0x006D1160) sets once a hero is chosen, before the listing (`PUSH 0x1` at 0x006D11B4):
+    /// what OpenSlot keeps where the hero's folder is empty and nothing is gathered.
+    pub const REFRESHED_SLOT: i32 = 1;
+
+    /// `SaveLoadProxy::RefreshSaves` (0x006D1160): the saves of the hero chosen listed again.
+    /// - The saves are cleared first ([`SaveView::clear_saves`], 0x006D1191); with no current hero (CurrentHero +0xBC empty,
+    ///   [`SaveView::current_hero`], 0x006D11A5) nothing more: the list empty, OpenSlot -1.
+    /// - OpenSlot is set to [`SaveView::REFRESHED_SLOT`] (0x006D11B6).
+    /// - Where the hero's folder (CurrentHeroDir +0xE4, [`SaveView::hero`]) is not empty (0x006D1200), `gather` lists its
+    ///   saves (`GatherSaves` 0x006D0A50) and answers them with the next free manual slot, which OpenSlot takes
+    ///   (0x006D122A): `gather`'s flag is false in the save mode, which lists the manual saves alone (kind 0, 0x006D123A),
+    ///   true in another, which lists the autosaves, quicksave and post-campaign save too (kinds 1 to 3, 0x006D124D,
+    ///   0x006D126F, 0x006D1290).
+    /// - In the save mode (0x006D12B1), `new_save` (the "New Save" entry, slot -1, made at 0x006D1302, given the folder) goes
+    ///   first in the list (`InsertAt` 0x006CE860 at index 0), with or without a folder.
+    ///
+    /// Not carried: the slots kinds 1 to 3 gather (+0x7C, +0x8C, +0x9C, each 1 first at 0x006D11C5, 0x006D11DA and
+    /// 0x006D11EF) have no name the movie reads and are not kept here, as [`SaveView::clear_saves`] says; the list's
+    /// notice (slot +0x24, 0x006D1412) is the movie's reading of `SaveLoad.SaveFileList`.
+    pub fn refresh_saves(
+        &mut self,
+        gather: impl FnOnce(&str, bool) -> (Vec<SaveEntry>, i32),
+        new_save: impl FnOnce(&str) -> SaveEntry,
+    ) {
+        use crate::panels::saves::MODE_SAVE;
+        self.clear_saves();
+        if self.current_hero().is_empty() {
+            return;
+        }
+        self.open_slot = Self::REFRESHED_SLOT;
+        if !self.hero.is_empty() {
+            let (files, open_slot) = gather(&self.hero, self.mode != MODE_SAVE);
+            self.files = files;
+            self.open_slot = open_slot;
+        }
+        if self.mode == MODE_SAVE {
+            let entry = new_save(&self.hero);
+            self.files.insert(0, entry);
+        }
+    }
+
     /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues (+0x170) takes `value` (0x006CBAA2), then the attribute
     /// tells its observers (vtable slot +0x24, 0x006CBAAB), whose notice is the movie's reading of `SaveLoad.ImportItemIssues`.
     pub fn set_flag_0x170(&mut self, value: bool) {
@@ -2728,6 +2769,178 @@ mod tests {
         assert!(v.files.is_empty());
         assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
         assert_eq!(v.hero, "Surana");
+        assert_eq!(v.heroes.len(), 2);
+    }
+
+    /// A save of `kind` at `slot` as the gather answers it.
+    fn listed_save(slot: i32, kind: i32) -> crate::views::SaveEntry {
+        crate::views::SaveEntry {
+            name: format!("{kind}/{slot}"),
+            slot,
+            kind,
+            ..Default::default()
+        }
+    }
+
+    /// A view in `mode` with the hero `folder` chosen (none where empty) and an old list and open slot.
+    fn refreshing(mode: i32, folder: &str) -> SaveView {
+        SaveView {
+            mode,
+            hero: folder.into(),
+            files: vec![listed_save(7, 0), listed_save(8, 0)],
+            open_slot: 9,
+            ..Default::default()
+        }
+    }
+
+    /// "New Save" as the caller makes it (slot -1, 0x006D12F2).
+    fn new_save(folder: &str) -> crate::views::SaveEntry {
+        crate::views::SaveEntry {
+            name: "New Save".into(),
+            slot: -1,
+            hero: folder.into(),
+            ..Default::default()
+        }
+    }
+
+    fn names(v: &SaveView) -> Vec<&str> {
+        v.files.iter().map(|e| e.name.as_str()).collect()
+    }
+
+    /// `RefreshSaves` 0x006D1160 calls `ClearSaves` (0x006D1191) first: nothing listed before survives, only what the gather
+    /// answers is listed.
+    #[test]
+    fn refresh_saves_0x006d1160_drops_the_old_list_first() {
+        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        v.refresh_saves(|_, _| (vec![listed_save(1, 1)], 2), new_save);
+        assert_eq!(names(&v), ["1/1"]);
+        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        v.refresh_saves(|_, _| (Vec::new(), 1), new_save);
+        assert!(v.files.is_empty());
+    }
+
+    /// 0x006D11A5: with no current hero (CurrentHero +0xBC empty) the refresh ends after the clear: nothing gathered, the
+    /// list empty and OpenSlot -1, and the save mode gets no New Save entry.
+    #[test]
+    fn refresh_saves_0x006d1160_with_no_hero_leaves_the_list_cleared() {
+        for mode in [crate::panels::saves::MODE_SAVE, crate::panels::saves::MODE_LOAD] {
+            let mut v = refreshing(mode, "");
+            let mut gathered = false;
+            v.refresh_saves(
+                |_, _| {
+                    gathered = true;
+                    (vec![listed_save(1, 0)], 2)
+                },
+                new_save,
+            );
+            assert!(!gathered, "mode {mode}");
+            assert!(v.files.is_empty(), "mode {mode}");
+            assert_eq!(v.open_slot, SaveView::CLEARED_SLOT, "mode {mode}");
+        }
+    }
+
+    /// 0x006D11B4: a hero chosen sets OpenSlot to 1; with its folder (CurrentHeroDir +0xE4) empty nothing is gathered
+    /// (0x006D1200) and OpenSlot stays 1.
+    #[test]
+    fn refresh_saves_0x006d1160_with_no_folder_keeps_open_slot_1() {
+        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "");
+        v.hero_name = Some("Lyna".into());
+        let mut gathered = false;
+        v.refresh_saves(
+            |_, _| {
+                gathered = true;
+                (Vec::new(), 5)
+            },
+            new_save,
+        );
+        assert!(!gathered);
+        assert!(v.files.is_empty());
+        assert_eq!(v.open_slot, SaveView::REFRESHED_SLOT);
+    }
+
+    /// 0x006D1217 and 0x006D122A: the hero's folder is gathered and OpenSlot takes the gather's free manual slot, in the
+    /// load mode as in the save mode; a gather that finds none free answers 0, which OpenSlot takes.
+    #[test]
+    fn refresh_saves_0x006d1160_open_slot_is_the_gathered_free_slot_in_every_mode() {
+        for mode in [crate::panels::saves::MODE_SAVE, crate::panels::saves::MODE_LOAD] {
+            for free in [4, 0] {
+                let mut v = refreshing(mode, "Surana");
+                let mut folder = String::new();
+                v.refresh_saves(
+                    |hero, _| {
+                        folder = hero.to_owned();
+                        (vec![listed_save(1, 0)], free)
+                    },
+                    new_save,
+                );
+                assert_eq!(folder, "Surana");
+                assert_eq!(v.open_slot, free, "mode {mode}");
+            }
+        }
+    }
+
+    /// 0x006D123A: the save mode gathers the manual saves alone (kind 0), any other mode the kinds 1 to 3 too.
+    #[test]
+    fn refresh_saves_0x006d1160_gathers_every_kind_but_in_the_save_mode() {
+        for (mode, every_kind) in [
+            (crate::panels::saves::MODE_SAVE, false),
+            (crate::panels::saves::MODE_LOAD, true),
+            (crate::panels::saves::MODE_NONE, true),
+        ] {
+            let mut v = refreshing(mode, "Surana");
+            let mut asked = None;
+            v.refresh_saves(
+                |_, all| {
+                    asked = Some(all);
+                    (Vec::new(), 1)
+                },
+                new_save,
+            );
+            assert_eq!(asked, Some(every_kind), "mode {mode}");
+        }
+    }
+
+    /// 0x006D12B1 and 0x006D13FE: the save mode puts New Save (slot -1) first, before the gathered saves, and with an empty
+    /// folder too; the load mode adds none.
+    #[test]
+    fn refresh_saves_0x006d1160_new_save_goes_first_in_the_save_mode_alone() {
+        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "Surana");
+        v.refresh_saves(|_, _| (vec![listed_save(2, 0), listed_save(1, 0)], 3), new_save);
+        assert_eq!(names(&v), ["New Save", "0/2", "0/1"]);
+        assert_eq!(v.files[0].slot, -1);
+
+        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "");
+        v.hero_name = Some("Lyna".into());
+        v.refresh_saves(|_, _| (vec![listed_save(2, 0)], 3), new_save);
+        assert_eq!(names(&v), ["New Save"]);
+
+        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        v.refresh_saves(|_, _| (vec![listed_save(2, 0)], 3), new_save);
+        assert_eq!(names(&v), ["0/2"]);
+    }
+
+    /// The callers choose the hero before the refresh (`ChooseHeroAndRefreshSaves` 0x006D15D0): the folder gathered is the
+    /// one just chosen, and the hero list itself is left as it is.
+    #[test]
+    fn refresh_saves_0x006d1160_after_choose_hero_gathers_the_chosen_folder() {
+        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Cousland");
+        v.heroes = ["Tabris", "Surana"]
+            .map(|f| HeroEntry {
+                name: f.into(),
+                ..new_hero(f)
+            })
+            .into();
+        let mut folder = String::new();
+        v.choose_hero_and_refresh_saves(None, |s| {
+            s.refresh_saves(
+                |hero, _| {
+                    folder = hero.to_owned();
+                    (Vec::new(), 1)
+                },
+                new_save,
+            )
+        });
+        assert_eq!(folder, "Tabris");
         assert_eq!(v.heroes.len(), 2);
     }
 
