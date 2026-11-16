@@ -138,25 +138,16 @@ pub fn parse_material_category(token: &str) -> u64 {
         .map_or(0, |&(_, bit)| bit)
 }
 
-/// The wide characters of a category list `ParseMaterialCategories` reads: its static buffer's 512 less the
-/// terminator (the CMP with 0x200 and the 0x1FF at 0x004F6B5F to 0x004F6B66); the rest of a longer list is not read.
-pub const MATERIAL_CATEGORIES_MAX_LEN: usize = 0x1FF;
-
 /// `Graphics::ParseMaterialCategories` (0x004F6B40): the categories a list names, the bits of its names or'd together.
 /// The list is split at commas and spaces, empty names between them skipped (`wcstok` with ", ", 0x00AF0C98), and a name
-/// that is no category adds nothing ([`parse_material_category`]). Only its first [`MATERIAL_CATEGORIES_MAX_LEN`] wide
-/// characters are read.
+/// that is no category adds nothing ([`parse_material_category`]).
+///
+/// Left: the exe reads only the list's first 0x1FF wide characters (its static buffer at 0xC30488, the CMP with 0x200
+/// at 0x004F6B5F). No list reaches that: every caller but `MaterialSemantic::SetCategories` (0x004F6D60) passes one
+/// name, and all 38 names in one list, each once with ", " between them, are 381 characters. The buffer and
+/// `wcstok`'s shared state are the C build's storage; a borrowed `&str` is split here and nothing is kept.
 pub fn parse_material_categories(list: &str) -> u64 {
-    let mut units = 0;
-    let end = list
-        .char_indices()
-        .find(|&(_, c)| {
-            units += c.len_utf16();
-            units > MATERIAL_CATEGORIES_MAX_LEN
-        })
-        .map_or(list.len(), |(at, _)| at);
-    list[..end]
-        .split([',', ' '])
+    list.split([',', ' '])
         .filter(|token| !token.is_empty())
         .fold(0, |categories, token| categories | parse_material_category(token))
 }
@@ -771,29 +762,58 @@ mod tests {
         assert_eq!(parse_material_category("occluder"), 0x100);
         assert_eq!(parse_material_category("lowlod"), 1 << 37);
         assert_eq!(parse_material_categories("ShadowReceiver"), 0x800);
+        assert_eq!(parse_material_categories("TERRAIN, multipasshair"), 0x200 | 0x4000_0000);
+        // Only A to Z fold: the Kelvin sign is not a k.
+        assert_eq!(parse_material_category("s\u{212A}y"), 0);
     }
 
-    /// 0x004F6A51: a name that is no category gives 0; so does an empty list or one of separators only.
+    /// 0x004F6A51: a name that is no category gives 0; a name is matched whole, a separator in it included.
     #[test]
-    fn unknown_category_and_empty_list_give_nothing() {
+    fn unknown_category_gives_nothing() {
         assert_eq!(parse_material_category("glass"), 0);
         assert_eq!(parse_material_category(""), 0);
         assert_eq!(parse_material_category("opaque "), 0);
-        assert_eq!(parse_material_categories(""), 0);
-        assert_eq!(parse_material_categories(" , ,, "), 0);
     }
 
-    /// `wcstok` with ", ": commas and spaces both split, runs and ends of them add no name, and every name's bits are
-    /// or'd, the high word's with the low's.
+    /// 0x004F6BA4 to 0x004F6BA6: every name's bits are or'd, the high word's (EDX) with the low's (EAX); the whole
+    /// table in one list gives all 38 bits.
     #[test]
-    fn categories_split_at_commas_and_spaces_and_or_together() {
+    fn categories_or_together_low_and_high_words() {
         assert_eq!(parse_material_categories("opaque,terrain"), 4 | 0x200);
-        assert_eq!(parse_material_categories("opaque terrain"), 4 | 0x200);
-        assert_eq!(parse_material_categories(" ,opaque ,  ,water, "), 4 | (1 << 34));
         assert_eq!(
             parse_material_categories("Black, LowLOD, transparent"),
             0x8000_0000 | (1 << 37) | 1
         );
+        assert_eq!(
+            parse_material_categories("water,StaticBlendFlat"),
+            (1 << 34) | (1 << 36)
+        );
+        let all = MATERIAL_CATEGORIES.map(|(name, _)| name).join(", ");
+        assert_eq!(parse_material_categories(&all), (1 << 38) - 1);
+    }
+
+    /// `wcstok` with ", ": a comma, a space, or any mix of the two ends a name; nothing else does.
+    #[test]
+    fn categories_split_at_commas_and_spaces() {
+        assert_eq!(parse_material_categories("opaque,terrain"), 4 | 0x200);
+        assert_eq!(parse_material_categories("opaque terrain"), 4 | 0x200);
+        assert_eq!(
+            parse_material_categories("opaque, terrain sky,eye"),
+            4 | 0x200 | 0x20_0000 | 0x4_0000
+        );
+        assert_eq!(parse_material_categories("opaque;terrain"), 0);
+        assert_eq!(parse_material_categories("opaque\tterrain"), 0);
+    }
+
+    /// `wcstok` skips runs of separators and the ones at a list's ends: they give no name, and an empty list or one of
+    /// separators only gives 0 (0x004F6B95).
+    #[test]
+    fn empty_names_and_empty_lists_give_nothing() {
+        assert_eq!(parse_material_categories(""), 0);
+        assert_eq!(parse_material_categories(" , ,, "), 0);
+        assert_eq!(parse_material_categories(" ,opaque ,  ,water, "), 4 | (1 << 34));
+        assert_eq!(parse_material_categories(",,opaque"), 4);
+        assert_eq!(parse_material_categories("opaque  "), 4);
     }
 
     /// A name that is no category adds nothing; the names around it still count.
@@ -801,24 +821,6 @@ mod tests {
     fn unknown_name_in_list_adds_nothing() {
         assert_eq!(parse_material_categories("opaque, glass, hair"), 4 | 0x80000);
         assert_eq!(parse_material_categories("opaque-hair"), 0);
-    }
-
-    /// 0x004F6B5F: only the first 0x1FF wide characters are read; a name past them, or cut by the end, is not read whole.
-    #[test]
-    fn categories_list_read_up_to_its_cap() {
-        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - "opaque".len());
-        assert_eq!(parse_material_categories(&format!("{pad}opaque")), 4);
-        assert_eq!(parse_material_categories(&format!("{pad} opaque")), 0);
-        // Cut to "opaq", no category; "eye" read whole just before the end.
-        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 4);
-        assert_eq!(parse_material_categories(&format!("{pad}opaque")), 0);
-        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 4);
-        assert_eq!(parse_material_categories(&format!("{pad}eye,hair")), 1 << 18);
-        // A wide character counts as its UTF-16 units: one surrogate pair takes two.
-        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 2 - "sky".len());
-        assert_eq!(parse_material_categories(&format!("\u{1F600}{pad}sky")), 1 << 21);
-        let pad = " ".repeat(MATERIAL_CATEGORIES_MAX_LEN - 1 - "sky".len());
-        assert_eq!(parse_material_categories(&format!("\u{1F600}{pad}sky")), 0);
     }
 
     /// A category named twice gives its bit once.
