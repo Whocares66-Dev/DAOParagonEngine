@@ -799,6 +799,100 @@ mod tests {
         assert!(reached);
     }
 
+    /// A record running at `rate`, bound to a partner.
+    fn stepping(rate: f32) -> SyncAlign {
+        let mut s = bound(1, 2);
+        s.set_rate(rate);
+        s
+    }
+
+    /// 0x007C18EE-0x007C1908: within [`GOAL_RADIUS`] of the goal the step is 0, the rotation is the goal's and the goal is reached.
+    #[test]
+    fn step_to_goal_within_the_radius_stays_and_takes_the_goals_rotation() {
+        let s = stepping(RATE);
+        let turned = Quat::from_rotation_z(1.0);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let goal = at + Vec3::new(0.0, GOAL_RADIUS / 2.0, 0.0);
+        let (p, r, reached) = s.step_to_goal(SECOND, (at, Quat::IDENTITY), (goal, turned), 1.0);
+        assert_eq!(p, at);
+        assert_eq!(r, turned);
+        assert!(reached);
+    }
+
+    /// 0x007C18FD-0x007C1908: the test is "above 0.1"; a goal exactly [`GOAL_RADIUS`] away is reached.
+    #[test]
+    fn step_to_goal_exactly_at_the_radius_is_reached() {
+        let s = stepping(RATE);
+        let turned = Quat::from_rotation_z(1.0);
+        let goal = Vec3::new(GOAL_RADIUS, 0.0, 0.0);
+        let (p, r, reached) = s.step_to_goal(SECOND, (Vec3::ZERO, Quat::IDENTITY), (goal, turned), 1.0);
+        assert_eq!(p, Vec3::ZERO);
+        assert_eq!(r, turned);
+        assert!(reached);
+    }
+
+    /// 0x007C1895-0x007C190E: beyond the radius the step is the record's rate times the scale times `dt`, and the goal is not reached.
+    #[test]
+    fn step_to_goal_steps_the_rate_times_the_scale_times_dt() {
+        let s = stepping(SLOW_RATE);
+        let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
+        // 2 * 0.5 * 0.5: a step of 0.5.
+        let (p, _, reached) = s.step_to_goal(STEP, (Vec3::ZERO, Quat::IDENTITY), (goal, Quat::IDENTITY), STEP);
+        assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
+        assert_eq!((p.y, p.z), (0.0, 0.0));
+        assert!(!reached);
+    }
+
+    /// 0x007C1911-0x007C191C: a step longer than the distance is cut to it, and the slerp's share is then 1.
+    #[test]
+    fn step_to_goal_caps_the_step_at_the_distance() {
+        let s = stepping(RATE);
+        let turned = Quat::from_rotation_z(1.0);
+        let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
+        let (p, r, reached) = s.step_to_goal(SECOND, (Vec3::ZERO, Quat::IDENTITY), (goal, turned), 1.0);
+        assert!(near(p.x, walked(GOAL_DISTANCE, GOAL_DISTANCE)), "{p:?}");
+        assert_eq!(r, Quat::IDENTITY.slerp(turned, 1.0));
+        assert!(!reached);
+    }
+
+    /// 0x007C1922-0x007C194E: the rotation is `Slerp` (0x004CBC10) from the pose's to the goal's by the step over the distance.
+    #[test]
+    fn step_to_goal_slerps_by_the_share_of_the_distance_stepped() {
+        let s = stepping(SLOW_RATE);
+        let from = Quat::from_rotation_z(0.2);
+        let turned = Quat::from_rotation_z(1.4);
+        let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
+        // A step of 0.5 over a distance of 2.
+        let (_, r, _) = s.step_to_goal(STEP, (Vec3::ZERO, from), (goal, turned), STEP);
+        assert_eq!(r, from.slerp(turned, SHORT_STEP / GOAL_DISTANCE));
+    }
+
+    /// 0x007C197A-0x007C19DA: the move is along goal - pos, its xyz divided by the length of (x, y, z, 1) (`NormalizedXYZ`
+    /// 0x00462060), added to the pose's place (`AddHomogeneous` 0x004D46C0).
+    #[test]
+    fn step_to_goal_moves_along_the_difference_over_its_homogeneous_length() {
+        let s = stepping(SLOW_RATE);
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        let d = Vec3::new(3.0, 0.0, 4.0);
+        // A step of 1 toward a goal 5 away: the move is d / sqrt(25 + 1).
+        let (p, _, _) = s.step_to_goal(STEP, (at, Quat::IDENTITY), (at + d, Quat::IDENTITY), 1.0);
+        let along = 1.0 / 26.0f32.sqrt();
+        assert!(near(p.x, at.x + d.x * along), "{p:?}");
+        assert!(near(p.y, at.y), "{p:?}");
+        assert!(near(p.z, at.z + d.z * along), "{p:?}");
+    }
+
+    /// The reverse's caller (`ApplyRootMotion` 0x006A342E) passes a scale of -1.0 with a negative rate: their product steps toward the goal.
+    #[test]
+    fn step_to_goal_with_a_negative_rate_and_scale_steps_toward_the_goal() {
+        let s = stepping(REVERSE_RATE);
+        let goal = Vec3::new(GOAL_DISTANCE, 0.0, 0.0);
+        // -10 * -1 * 0.05: a step of 0.5.
+        let (p, _, reached) = s.step_to_goal(0.05, (Vec3::ZERO, Quat::IDENTITY), (goal, Quat::IDENTITY), -1.0);
+        assert!(near(p.x, walked(SHORT_STEP, GOAL_DISTANCE)), "{p:?}");
+        assert!(!reached);
+    }
+
     /// `SetDwarfOffsetFromTable` (0x007C1600): a creature of appearance row 3 with a table value above 1e-6 takes that value as
     /// its dwarf offset (`SetDwarfOffset` 0x007C15C0), and the record is made where it had none (`GetRecord` 0x007C1570).
     #[test]
