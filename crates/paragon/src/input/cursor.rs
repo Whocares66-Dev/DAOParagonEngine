@@ -274,11 +274,7 @@ fn choose(
                                 inputs.is_down(paragon_core::input::tables::NumberedInput::ShowSecondaryInteraction);
                             let dialog = paragon_core::conversation::conversation_resref(w, id).is_some();
                             let name = object_cursor(w, &install.0, id, secondary, dialog);
-                            if name != STANDARD && mouse.pressed(buttons.act) {
-                                format!("{name}_pressed")
-                            } else {
-                                name
-                            }
+                            paragon_core::pressed_cursor_name(name, mouse.pressed(buttons.act))
                         }
                         UnderCursor::Ground { walkable: true, .. } => {
                             if orbit.armed() {
@@ -350,33 +346,29 @@ fn object_cursor(
         paragon_core::ObjectType::Creature => {
             // The kind the click would carry out: the secondary's (0x0070CC50) with Shift held, else the primary's (0x0070CAD0).
             let host = crate::input::controls::ClickHost::new(install, if has_dialog { vec![id] } else { Vec::new() });
-            let kind = if secondary {
-                paragon_core::get_secondary_action_kind(w, &host, id)
-            } else {
-                paragon_core::get_primary_action_kind(w, &host, id)
-            };
+            let kind = paragon_core::creature_cursor_kind(w, &host, id, secondary);
             // 0x0070CDA0's creature half, core's `creature_cursor_name`.
             let data = crate::scripting::install_data::InstallData::new(install, None);
             paragon_core::creature_cursor_name(w, Some(&data as &dyn paragon_core::Data), id, kind).to_owned()
         }
         paragon_core::ObjectType::Placeable => {
-            if o.state.get("interactive").copied().unwrap_or(1) == 0 {
-                return STANDARD.to_owned();
-            }
+            let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
             let action = crate::world::interact::placeable_action_of(install, o, u8::from(secondary));
-            // With the secondary key held the mode never asks (0x0070CDA0 reads the secondary action and takes the enabled column);
-            // else the controlled creature's `CanPerformPlaceableAction` (0x006A8860), which also refreshes the labels.
+            // The controlled creature's `CanPerformPlaceableAction` (0x006A8860), which also refreshes the labels, asked only
+            // without the secondary key (core's `placeable_cursor_column`).
             let data = crate::scripting::install_data::InstallData::new(install, None);
             let controlled = paragon_core::controlled(w);
-            let enabled = secondary
-                || paragon_core::can_perform_placeable_action(
+            let Some(column) = paragon_core::placeable_cursor_column(interactive, secondary, || {
+                paragon_core::can_perform_placeable_action(
                     w,
                     Some(&data as &dyn paragon_core::Data),
                     controlled,
                     id,
                     action,
-                );
-            let column = if enabled { "CursorID" } else { "Disabledcursorid" };
+                )
+            }) else {
+                return STANDARD.to_owned();
+            };
             install
                 .table_cell("placeable_interactions.gda", action, column)
                 .ok()

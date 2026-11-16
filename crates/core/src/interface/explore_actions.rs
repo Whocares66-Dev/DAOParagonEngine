@@ -110,6 +110,57 @@ pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u
     kind(world, host, object, Which::Secondary)
 }
 
+/// The kind `GameModeExplore::GetObjectCursorName` (0x0070CDA0) names a creature's cursor by: the secondary's (0x0070CC50)
+/// while input 0x32 `ShowSecondaryInteraction` is down (`secondary`), else the primary's (0x0070CAD0), 0x0070CDF6 to 0x0070CE16.
+pub fn creature_cursor_kind(world: &World, host: &dyn ActionHost, creature: u32, secondary: bool) -> i32 {
+    if secondary {
+        get_secondary_action_kind(world, host, creature)
+    } else {
+        get_primary_action_kind(world, host, creature)
+    }
+}
+
+/// `placeable_interactions` (table 100)'s column `GameModeExplore::GetObjectCursorName` (0x0070CDA0) reads where the action
+/// can be done (the column hash 0x4F6F860F, 0x0070CF69 and 0x0070CFA6).
+pub const PLACEABLE_CURSOR_COLUMN: &str = "CursorID";
+/// The column it reads where the controlled creature cannot do it (the column hash 0xD930276D, 0x0070CF73).
+pub const PLACEABLE_DISABLED_CURSOR_COLUMN: &str = "Disabledcursorid";
+
+/// The placeable half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the column of `placeable_interactions`, at the
+/// placeable's action (Action1 with `secondary`, input 0x32, down, else Action0), its cursor is read from; none for a
+/// placeable that is not interactive (+0x42C clear, 0x0070CEFC), which keeps "standard". With `secondary` the controlled
+/// creature is not asked (0x0070CF7D): [`PLACEABLE_CURSOR_COLUMN`]; else `can_perform`, its `CanPerformPlaceableAction`
+/// (0x006A8860, which refreshes the labels too), chooses it.
+pub fn placeable_cursor_column(
+    interactive: bool,
+    secondary: bool,
+    can_perform: impl FnOnce() -> bool,
+) -> Option<&'static str> {
+    if !interactive {
+        return None;
+    }
+    Some(if secondary || can_perform() {
+        PLACEABLE_CURSOR_COLUMN
+    } else {
+        PLACEABLE_DISABLED_CURSOR_COLUMN
+    })
+}
+
+/// What `GameModeExplore::GetObjectCursorName` (0x0070CDA0) appends (the string at 0x00B16670, 0x0070CFDD) while the act button
+/// is down.
+pub const CURSOR_PRESSED_SUFFIX: &str = "_pressed";
+
+/// The end of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): a name other than "standard" exactly (the whole,
+/// case-sensitive compare 0x004C0E80 at 0x0070CFB7) takes [`CURSOR_PRESSED_SUFFIX`] while input 0x49 `Pre_PerformAction`
+/// (the act button) is down (`act_down`, 0x0070CFD4); "standard" is left as it is.
+pub fn pressed_cursor_name(name: String, act_down: bool) -> String {
+    if name != CURSOR_STANDARD && act_down {
+        name + CURSOR_PRESSED_SUFFIX
+    } else {
+        name
+    }
+}
+
 /// The creature half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for a creature by the `kind`
 /// its click carries out (the primary's, or the secondary's with input 0x32 down: the caller's).
 ///
@@ -1103,6 +1154,144 @@ mod explore_mode_tests {
         restore_follower_state(&mut w, member, 1);
         assert_eq!(creature_cursor_name(&w, None, outsider, KIND_INVALID), CURSOR_INVALID);
         assert_eq!(creature_cursor_name(&w, None, member, KIND_INVALID), CURSOR_STANDARD);
+    }
+
+    /// A host with no game data and no conversations.
+    struct NoHost;
+
+    impl crate::ActionHost for NoHost {
+        fn data(&self) -> Option<&dyn crate::Data> {
+            None
+        }
+        fn has_conversation(&self, _creature: u32) -> bool {
+            false
+        }
+    }
+
+    /// 0x0070CE20-0x0070CE65: kind 4 is "attack" while the party's common effect flags lack bit 4 (DISABLE_COMBAT), "standard"
+    /// with it: a selected creature with combat disabled, or nobody selected (the flags all ones).
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_attack_is_standard_while_the_party_cannot_fight() {
+        use crate::{CURSOR_ATTACK, EffectData, FLAG_DISABLE_COMBAT, KIND_ATTACK};
+        let (mut w, area) = world();
+        let target = creature(&mut w, area, 0, Vec3::ZERO);
+        let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_ATTACK);
+        w.get_mut(hero).unwrap().effects = vec![EffectData {
+            id: 1,
+            kind: 1014,
+            duration_type: 3,
+            creator: hero,
+            flags: FLAG_DISABLE_COMBAT,
+            ..EffectData::default()
+        }];
+        assert_eq!(creature_cursor_name(&w, None, target, KIND_ATTACK), CURSOR_STANDARD);
+        w.get_mut(hero).unwrap().effects.clear();
+        w.party_state.selection.clear();
+        assert_eq!(
+            creature_cursor_name(&w, None, target, KIND_ATTACK),
+            CURSOR_STANDARD,
+            "nobody selected: all ones"
+        );
+    }
+
+    /// 0x0070CE6F-0x0070CE93: kind 3 is "converse", or "examine" for a creature whose statue byte (+0xC94) is set.
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_talk_is_converse_or_examine_for_a_statue() {
+        use crate::{CURSOR_CONVERSE, CURSOR_EXAMINE, KIND_TALK};
+        let (mut w, area) = world();
+        let speaker = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_CONVERSE);
+        w.get_mut(speaker).unwrap().state.insert("statue", 1);
+        assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_EXAMINE);
+    }
+
+    /// 0x0070CE9D: kind 8 is "chest".
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_use_is_chest() {
+        use crate::{CURSOR_CHEST, KIND_USE};
+        let (mut w, area) = world();
+        let corpse = creature(&mut w, area, 0, Vec3::ZERO);
+        assert_eq!(creature_cursor_name(&w, None, corpse, KIND_USE), CURSOR_CHEST);
+    }
+
+    /// 0x0070CEB3-0x0070CEDF: any kind but 4, 3, 8 and -1 (outside the party) is "standard".
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_other_kinds_are_standard() {
+        use crate::{KIND_DESELECT, KIND_ITEM, KIND_NONE, KIND_SELECT};
+        let (mut w, area) = world();
+        let someone = creature(&mut w, area, 0, Vec3::ZERO);
+        for kind in [KIND_NONE, KIND_SELECT, KIND_DESELECT, KIND_ITEM] {
+            assert_eq!(creature_cursor_name(&w, None, someone, kind), CURSOR_STANDARD, "{kind}");
+        }
+    }
+
+    /// 0x0070CDF6-0x0070CE16: the kind is the secondary's with input 0x32 down, else the primary's: a member of the party the
+    /// controlled creature is not shows "converse" (the primary's talk, 3) and, with the secondary, "standard" (its -1, a
+    /// member's).
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_takes_the_secondary_kind_with_shift() {
+        use crate::{CURSOR_CONVERSE, KIND_TALK, creature_cursor_kind};
+        let (mut w, area) = world();
+        let member = creature(&mut w, area, 0, Vec3::ZERO);
+        restore_follower_state(&mut w, member, 1);
+        let primary = creature_cursor_kind(&w, &NoHost, member, false);
+        let secondary = creature_cursor_kind(&w, &NoHost, member, true);
+        assert_eq!((primary, secondary), (KIND_TALK, KIND_INVALID));
+        assert_eq!(creature_cursor_name(&w, None, member, primary), CURSOR_CONVERSE);
+        assert_eq!(creature_cursor_name(&w, None, member, secondary), CURSOR_STANDARD);
+    }
+
+    /// 0x0070CEFC: a placeable that is not interactive reads no column (it stays "standard") and asks nothing.
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_a_placeable_not_interactive_keeps_standard() {
+        use crate::placeable_cursor_column;
+        for secondary in [false, true] {
+            let column = placeable_cursor_column(false, secondary, || panic!("the creature is not asked"));
+            assert_eq!(column, None);
+        }
+    }
+
+    /// 0x0070CF7D-0x0070CFAE: with input 0x32 down the column is CursorID and the controlled creature is not asked.
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_a_placeable_with_shift_takes_the_cursor_column_unasked() {
+        use crate::{PLACEABLE_CURSOR_COLUMN, placeable_cursor_column};
+        let column = placeable_cursor_column(true, true, || panic!("the creature is not asked"));
+        assert_eq!(column, Some(PLACEABLE_CURSOR_COLUMN));
+    }
+
+    /// 0x0070CF37-0x0070CF7B: without input 0x32 the controlled creature is asked once: CursorID where it can, Disabledcursorid
+    /// where it cannot.
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_a_placeable_takes_the_disabled_column_where_the_creature_cannot() {
+        use crate::{PLACEABLE_CURSOR_COLUMN, PLACEABLE_DISABLED_CURSOR_COLUMN, placeable_cursor_column};
+        for (can, want) in [
+            (true, PLACEABLE_CURSOR_COLUMN),
+            (false, PLACEABLE_DISABLED_CURSOR_COLUMN),
+        ] {
+            let mut asked = 0;
+            let column = placeable_cursor_column(true, false, || {
+                asked += 1;
+                can
+            });
+            assert_eq!((column, asked), (Some(want), 1));
+        }
+    }
+
+    /// 0x0070CFB0-0x0070CFF9: "_pressed" goes on a name other than "standard" exactly while the act button is down; "standard"
+    /// never takes it, and a name differing only in case from it does.
+    #[test]
+    fn get_object_cursor_name_0x0070cda0_appends_pressed_but_not_to_standard() {
+        use crate::{CURSOR_ATTACK, CURSOR_PRESSED_SUFFIX, pressed_cursor_name};
+        assert_eq!(
+            pressed_cursor_name(CURSOR_ATTACK.to_owned(), true),
+            format!("{CURSOR_ATTACK}{CURSOR_PRESSED_SUFFIX}")
+        );
+        assert_eq!(pressed_cursor_name(CURSOR_ATTACK.to_owned(), false), CURSOR_ATTACK);
+        assert_eq!(pressed_cursor_name(CURSOR_STANDARD.to_owned(), true), CURSOR_STANDARD);
+        assert_eq!(pressed_cursor_name("Standard".to_owned(), true), "Standard_pressed");
+        assert_eq!(pressed_cursor_name(String::new(), true), "_pressed");
     }
 
     /// `GameModeExplore::HandleMessage_PerformUseObjectMessage` 0x0070BC60 (0x0070BC83): `Orders::UseObject` is called with the
