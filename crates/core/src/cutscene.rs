@@ -1353,6 +1353,57 @@ mod tests {
         (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5
     }
 
+    /// Whether two turns agree to within float rounding.
+    fn near_turn(a: Quat, b: Quat) -> bool {
+        (a.x - b.x).abs() < 1e-5 && (a.y - b.y).abs() < 1e-5 && (a.z - b.z).abs() < 1e-5 && (a.w - b.w).abs() < 1e-5
+    }
+
+    /// `GetStageLocalOrientation` (0x007CF6F0): conj(stage) x world, the conjugate the first operand of `Multiply`.
+    #[test]
+    fn stage_local_orientation_is_conjugate_times_world() {
+        let stage = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
+        let world = Quat::from_yaw_pitch_roll(-30.0, 20.0, 15.0);
+        assert_eq!(get_stage_local_orientation(world, stage), stage.conjugate() * world);
+    }
+
+    #[test]
+    fn stage_local_orientation_conjugate_is_left_operand() {
+        let stage = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let world = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let local = get_stage_local_orientation(world, stage);
+        assert!(near_turn(local, stage.conjugate() * world), "{local:?}");
+        assert!(!near_turn(local, world * stage.conjugate()), "{local:?}");
+    }
+
+    #[test]
+    fn stage_local_orientation_identity_either_side() {
+        let world = Quat::from_yaw_pitch_roll(-30.0, 20.0, 15.0);
+        assert!(near_turn(get_stage_local_orientation(world, Quat::IDENTITY), world));
+        let stage = Quat::from_yaw_pitch_roll(40.0, 10.0, -5.0);
+        assert!(near_turn(get_stage_local_orientation(stage, stage), Quat::IDENTITY));
+    }
+
+    /// The inverse of `SetStageLocalOrientation` (0x007CF6B0, stage x local), both ways.
+    #[test]
+    fn stage_local_orientation_undoes_set() {
+        let stage = Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0);
+        let local = Quat::from_yaw_pitch_roll(30.0, 15.0, 5.0);
+        assert!(near_turn(get_stage_local_orientation(stage * local, stage), local));
+        let world = Quat::from_yaw_pitch_roll(-60.0, 5.0, 25.0);
+        assert!(near_turn(stage * get_stage_local_orientation(world, stage), world));
+    }
+
+    /// `Quaternion::Conjugate` (0x004CBCB0) only negates x, y and z: a stage turn that is not unit is not inverted, and
+    /// scales the result by its squared length.
+    #[test]
+    fn stage_local_orientation_uses_conjugate_not_inverse() {
+        let stage = Quat::from_xyzw(0.0, 0.0, 0.0, 2.0);
+        let world = Quat::from_yaw_pitch_roll(-30.0, 20.0, 15.0);
+        let local = get_stage_local_orientation(world, stage);
+        let doubled = Quat::from_xyzw(world.x * 2.0, world.y * 2.0, world.z * 2.0, world.w * 2.0);
+        assert!(near_turn(local, doubled), "{local:?}");
+    }
+
     #[test]
     fn stage_local_position_unturned_stage_is_world_less_stage() {
         let local = get_stage_local_position(Vec3::new(5.0, -2.0, 7.0), Vec3::new(1.0, 3.0, 2.0), Quat::IDENTITY);
