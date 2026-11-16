@@ -169,7 +169,15 @@ pub const WRITE_THRESHOLD: f32 = 0.0001;
 
 /// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's time runs
 /// from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
-const FRAME_SECONDS: f32 = 1.0 / 30.0;
+pub const FRAME_SECONDS: f32 = 1.0 / 30.0;
+
+/// `PartLookAtController::NormalizedToClipTime` (0x007F53C0): the clips' time for `u`, the sweep's place from 0 at the least yaw
+/// to 1 at the most: the sweep's length (`sweep_length`, the controller's +0x20, the clips' length less the placeholder frame)
+/// times `u`, plus one frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened). The product is not rounded before the frame
+/// is added (`FMUL` then `FADD` at 0x007F53C3 and 0x007F53C7); the sum is stored as a float once (`FSTP` 0x007F53CD).
+pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
+    (f64::from(sweep_length) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32
+}
 
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
 /// (a quaternion from the creature's facing), the speed it turns at (-1 for none begun), and the settings' speeds times the
@@ -310,7 +318,7 @@ impl Controller {
         };
         let now = Pose {
             weights: [1.0 - (up + down), up, down],
-            time: sweep * sweep_length + FRAME_SECONDS,
+            time: normalized_to_clip_time(sweep_length, sweep),
         };
         let moved = |a: f32, b: f32| (a - b).abs() >= WRITE_THRESHOLD;
         if force
@@ -2265,6 +2273,82 @@ mod tests {
         p.apply(Quat::IDENTITY, 10.0);
         assert_ne!(p.body.current(), at.current(), "sent back");
         assert!(yaw_degrees(&p.body).abs() < 1e-4, "{}", yaw_degrees(&p.body));
+    }
+
+    /// A sweep 6 s clips give: their length less the placeholder frame (`StartClips` 0x007F5A20).
+    fn sweep_of_six() -> f32 {
+        6.0 - FRAME_SECONDS
+    }
+
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's start is one frame in (the double at 0x00B231B8), past the
+    /// placeholder first frame.
+    #[test]
+    fn normalized_to_clip_time_0x007f53c0_the_start_is_one_frame_in() {
+        assert_eq!(normalized_to_clip_time(sweep_of_six(), 0.0), FRAME_SECONDS);
+        assert_eq!(normalized_to_clip_time(0.0, 0.7), FRAME_SECONDS);
+    }
+
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the sweep's end is the clips' whole length, the sweep plus the frame.
+    #[test]
+    fn normalized_to_clip_time_0x007f53c0_the_end_is_the_clips_length() {
+        let end = normalized_to_clip_time(sweep_of_six(), 1.0);
+        assert!((end - 6.0).abs() < 1e-6, "{end}");
+        assert_eq!(end, (f64::from(sweep_of_six()) + f64::from(FRAME_SECONDS)) as f32);
+    }
+
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: linear in u (FMUL 0x007F53C3, FADD 0x007F53C7), nothing clamped: a u
+    /// outside 0..1 goes past the ends.
+    #[test]
+    fn normalized_to_clip_time_0x007f53c0_is_linear_and_unclamped() {
+        let s = 3.0;
+        assert_eq!(normalized_to_clip_time(s, 0.5), (1.5 + f64::from(FRAME_SECONDS)) as f32);
+        assert_eq!(normalized_to_clip_time(s, 2.0), (6.0 + f64::from(FRAME_SECONDS)) as f32);
+        assert_eq!(
+            normalized_to_clip_time(s, -1.0),
+            (-3.0 + f64::from(FRAME_SECONDS)) as f32
+        );
+    }
+
+    /// PartLookAtController::NormalizedToClipTime 0x007F53C0: the product is added to the frame unrounded and the sum is stored
+    /// as a float once (0x007F53CD). Some u then differs from rounding the product to a float first.
+    #[test]
+    fn normalized_to_clip_time_0x007f53c0_rounds_once() {
+        let s = sweep_of_six();
+        let mut differs = false;
+        for i in 0..=10_000 {
+            let u = i as f32 / 10_000.0;
+            let got = normalized_to_clip_time(s, u);
+            assert_eq!(
+                got,
+                (f64::from(s) * f64::from(u) + f64::from(FRAME_SECONDS)) as f32,
+                "{u}"
+            );
+            differs |= got != s * u + FRAME_SECONDS;
+        }
+        assert!(differs, "no u tells one rounding from two");
+    }
+
+    /// PartLookAtController::Update 0x007F53E0 hands NormalizedToClipTime the clamped yaw's place in the sweep,
+    /// (yaw - min) / (max - min). Straight ahead, the middle of a symmetric range, the time is the sweep's half exactly. Turned
+    /// past either end, it is the sweep's start or its end.
+    #[test]
+    fn normalized_to_clip_time_0x007f53c0_update_hands_it_the_yaws_place() {
+        let at = |yaw: f32| {
+            let mut c = Controller::new(PartConfig::shipped()[HEAD], Some(6.0));
+            c.update(10.0, turn_of((yaw.to_radians(), 0.0)));
+            c.clip_time()
+        };
+        assert_eq!(at(0.0), normalized_to_clip_time(sweep_of_six(), 0.5));
+        let (start, end) = (
+            normalized_to_clip_time(sweep_of_six(), 0.0),
+            normalized_to_clip_time(sweep_of_six(), 1.0),
+        );
+        let (left, right) = (at(-90.0), at(90.0));
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(
+            (near(left, start) && near(right, end)) || (near(left, end) && near(right, start)),
+            "{left} {right}"
+        );
     }
 
     /// The clips' pose: the yaw sets the time in the clips from -45 degrees at their start to +45 at their end, the pitch the
