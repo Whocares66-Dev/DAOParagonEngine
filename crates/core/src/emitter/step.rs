@@ -274,13 +274,8 @@ pub fn step_emitter_over(
     } else {
         0.0
     };
-    // A ribbon's one frame is not stepped by `UpdateParticles` (0x00584C20 has no flipbook step): its divisor stays
-    // clamped to a cell.
-    let fps_step = if emitter.flipbook_type != 0 {
-        emitter.flipbook_frames_per_second * h / (emitter.flipbook_rows.max(1) * emitter.flipbook_columns.max(1)) as f32
-    } else {
-        0.0
-    };
+    // A ribbon's one frame is not stepped here (`UpdateParticles` 0x00584C20 has no flipbook step): its fill moves it
+    // (`fill::quads`, 0x005851BF-0x0058540E).
     let mut landed: Vec<Vec3> = Vec::new();
     // A sprite's spin, angle and facing after its step (`UpdateOrientation` 0x0057C7B0, from the sprite updates
     // 0x005528E0, 0x005523E0, 0x00584C20 and 0x00584FC0). A mesh particle's spin is its own
@@ -477,11 +472,6 @@ pub fn step_emitter_over(
         }
         for p in &mut sim.particles {
             moving(p, random);
-        }
-        if let Some(r) = sim.ribbon.as_mut()
-            && emitter.flipbook_type != 0
-        {
-            r.frame += fps_step;
         }
     } else {
         let mut limit = updated
@@ -897,6 +887,25 @@ mod tests {
         ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
         assert_eq!(sim.ribbon.unwrap().frame, frame);
         assert_eq!(random.0, after_one);
+    }
+
+    /// `UpdateParticles` 0x00584C20 has no flipbook step: a ribbon's frame (+0x52C) is moved by its fill (0x005853F8)
+    /// alone, so a step, with a flipbook type, leaves it.
+    #[test]
+    fn a_ribbons_step_leaves_its_frame_to_the_fill() {
+        let emitter = Emitter {
+            flipbook_type: 1,
+            flipbook_frames_per_second: 8.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            ..linked(false)
+        };
+        let a = Default::default();
+        let mut sim = EmitterSim::bare(&emitter);
+        let mut random = Lcg::default();
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0);
     }
 
     /// ObjectNodeEmitterSpriteLinked 0x00586090, 0x005860F5 and 0x005860FF: a new ribbon's ring is empty (head and

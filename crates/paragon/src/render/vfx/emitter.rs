@@ -24,7 +24,7 @@ use bevy::prelude::*;
 use paragon_core::emitter::blueprint::Emitter;
 use paragon_core::emitter::blueprint::ShapeKind;
 use paragon_core::emitter::emitter_cutoff_opacity;
-use paragon_core::emitter::fill::fill_bounds;
+use paragon_core::emitter::fill::{LinkedFill, fill_bounds};
 use paragon_core::emitter::sim::{NodeFrame, ParticleScene, Pose, UpdateInput, WorldShape, attachment_shapes, update};
 use paragon_core::emitter::step;
 use paragon_core::particle_orientation::Eye;
@@ -499,6 +499,13 @@ pub(crate) fn simulate_emitters(
                     effect.scale,
                     opacity,
                     tangents,
+                    // A ribbon's own gate and frame (0x005850E0): its opacity without the fade, its object seen, the
+                    // object's frame delta.
+                    LinkedFill {
+                        emitter_opacity: effect.opacity * cut,
+                        seen,
+                        frame_delta: step,
+                    },
                     budget,
                     meshes,
                     writes,

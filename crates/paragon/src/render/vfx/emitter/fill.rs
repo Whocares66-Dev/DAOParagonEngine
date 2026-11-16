@@ -83,13 +83,15 @@ fn facing(quad: &rules::Quad, ribbon: bool) -> (Vec3, Vec4) {
 /// An emitter's quads (the fill, 0x00550860) written into its mesh, the quads it holds past them collapsed. Returns the
 /// quads' bounds and how many were filled, or none where there is nothing to draw: the bounds are the emitter's place for
 /// the transparent sort, which orders emitters farthest first, per emitter (DAOLib EFFECTS.md, "Sorting"; #380).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fill(
-    sim: &EmitterSim,
+    sim: &mut EmitterSim,
     emitter: &Emitter,
     emitter_at: Vec3,
     scale: f32,
     opacity: f32,
     tangents: bool,
+    linked: rules::LinkedFill,
     budget: &mut QuadBudget,
     meshes: &mut Assets<Mesh>,
     writes: &mut VertexWrites,
@@ -98,7 +100,16 @@ pub(crate) fn fill(
         return None;
     }
     let held = meshes.get(&sim.mesh)?.count_vertices() / CORNERS;
-    let quads = rules::quads(sim, emitter, emitter_at.core(), scale, opacity, tangents, &mut budget.0)?;
+    let quads = rules::quads(
+        &mut sim.sim,
+        emitter,
+        emitter_at.core(),
+        scale,
+        opacity,
+        tangents,
+        linked,
+        &mut budget.0,
+    )?;
     let ribbon = is_ribbon(emitter);
     let n = quads.len();
     let room = room_for(n, held);
@@ -175,6 +186,13 @@ mod tests {
 
     use bevy::mesh::{PrimitiveTopology, VertexAttributeValues};
 
+    /// A ribbon's fill let through: its emitter's opacity 1, its object seen, no time passed.
+    const SHOWN: rules::LinkedFill = rules::LinkedFill {
+        emitter_opacity: 1.0,
+        seen: true,
+        frame_delta: 0.0,
+    };
+
     /// A physics emitter flat to its birth axes (A along x, B along y) with one age key: `colour`, scales A and B.
     fn physics_emitter(colour: [f32; 4], sa: f32, sb: f32) -> Emitter {
         Emitter {
@@ -239,12 +257,13 @@ mod tests {
         sim.particles = particles;
         let mut writes = VertexWrites::default();
         let (_, quads) = fill(
-            &sim,
+            &mut sim,
             emitter,
             Vec3::ZERO,
             scale,
             opacity,
             tangents,
+            SHOWN,
             budget,
             &mut meshes,
             &mut writes,
@@ -324,12 +343,13 @@ mod tests {
                 .collect();
             let mut writes = VertexWrites::default();
             fill(
-                &sim,
+                &mut sim,
                 &emitter,
                 Vec3::ZERO,
                 1.0,
                 1.0,
                 false,
+                SHOWN,
                 &mut QuadBudget::default(),
                 &mut meshes,
                 &mut writes,

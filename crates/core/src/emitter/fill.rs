@@ -73,6 +73,16 @@ pub(super) fn saturated(c: Colour) -> Colour {
     c.map(|x| x.clamp(0.0, 1.0))
 }
 
+/// What a colour channel is scaled by into its vertex byte (the float 255.0 at 0x00AF7EE0, `Vector4f::Scaled` 0x0053DEC0).
+const BYTE_SCALE: f32 = 255.0;
+
+/// A colour as a ribbon's vertex holds it (0x0058534D-0x005853A1, 0x005856B0-0x00585700), back in 0..1: each channel
+/// times [`BYTE_SCALE`], cut toward 0 (`CVTTSS2SI`) and its low byte kept (`MOVZX` of red, green and blue; alpha shifted
+/// past bit 31), so a channel past 0..1 wraps.
+fn vertex_bytes(c: Colour) -> Colour {
+    c.map(|x| f32::from((x * BYTE_SCALE) as i32 as u8) / BYTE_SCALE)
+}
+
 /// `EvaluateAgeMap` (0x005607C0): the age map at a share of life, linear between keys, flat beyond the ends. The first key
 /// whose time is past `t` (0x0056081A: `t < key.time`) is the upper one; none past `t` gives the last key (0x00560837),
 /// and the first key past `t` gives key 0 (0x0056082D). Between two keys the factor is `(t - lower.time) * upper.inverse_gap`
@@ -149,27 +159,58 @@ pub struct Quad {
 /// multipliers and its size, its axes by the emitter's facing, corners P -/+ A -/+ B; a ribbon's by its own fill
 /// (`emitter_at` its newest end). The pool's grant (0x00562570) is taken here: the first so many particles; a refusal
 /// (none) draws nothing this frame. A ribbon's are the 32-byte pool's whatever its material (0x00585234).
+///
+/// A ribbon's fill (`ObjectNodeEmitterSpriteLinked::Fill` 0x005850E0) is gated first: nothing is filled, so nothing
+/// drawn (its filled byte +0x50C stays 0), unless the emitter's own opacity (+0x4E0) is above 0 (a NaN is not,
+/// `TEST AH, 0x1` at 0x00585125) and its object was seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is
+/// updated only when seen. Granted, the ribbon's frame (+0x52C) moves on before its quads take it (0x005853F8): by the
+/// object's frame delta times the flipbook's frames a second over its rows times its columns, the bytes' product as it
+/// is (0x005851E6, unclamped), only with a flipbook type (0x005851AC); a refused fill leaves it.
+#[allow(clippy::too_many_arguments)]
 pub fn quads(
-    sim: &EmitterSim,
+    sim: &mut EmitterSim,
     emitter: &Emitter,
     emitter_at: Vec3,
     scale: f32,
     opacity: f32,
     tangents: bool,
+    linked: LinkedFill,
     budget: &mut QuadBudget,
 ) -> Option<Vec<Quad>> {
+    let ribbon = is_ribbon(emitter);
+    if ribbon && !(linked.emitter_opacity > 0.0 && linked.seen) {
+        return None;
+    }
     if sim.particles.is_empty() {
         return None;
     }
-    let mut quads = if is_ribbon(emitter) {
+    let pool = usize::from(tangents && !ribbon);
+    let granted = budget.allocate(pool, sim.particles.len() as u32)?;
+    if ribbon
+        && emitter.flipbook_type != 0
+        && let Some(r) = sim.ribbon.as_mut()
+    {
+        r.frame += linked.frame_delta * emitter.flipbook_frames_per_second
+            / emitter.flipbook_rows.wrapping_mul(emitter.flipbook_columns) as f32;
+    }
+    let mut quads = if ribbon {
         ribbon_quads(sim, emitter, emitter_at, opacity)
     } else {
         sprite_quads(sim, emitter, scale, opacity, tangents)
     };
-    let pool = usize::from(tangents && !is_ribbon(emitter));
-    let granted = budget.allocate(pool, quads.len() as u32)?;
     quads.truncate(granted as usize);
     Some(quads)
+}
+
+/// What a ribbon's fill (`ObjectNodeEmitterSpriteLinked::Fill` 0x005850E0) reads of its frame beyond a sprite's.
+#[derive(Clone, Copy, Debug)]
+pub struct LinkedFill {
+    /// The emitter's own opacity (+0x4E0), without the distance fade (+0x4F4).
+    pub emitter_opacity: f32,
+    /// Whether the emitter's object was seen this frame (its flag 0x20, 0x0058513F).
+    pub seen: bool,
+    /// The object's frame delta (`Object::GetFrameDelta` 0x005502D0, called at 0x005851E1).
+    pub frame_delta: f32,
 }
 
 /// The least a sprite fill pads its box by: each of the four starts the largest half-size at 0.05 (0x00550860, 0x00550D80,
@@ -253,9 +294,8 @@ const JOINT_AXES: f32 = 2.0;
 /// newest to the emitter; the half-width each joint's axis B (two joints' halved by `Vector3::DivideScalar` 0x004D47E0 and made
 /// unit by `Vector3::Normalized` 0x00451A30, the call at 0x005855E4) times the older's age-map ScaleY; u across (1 on +W), v along, 0 to 1 over the ribbon
 /// or repeating every UvDistributionSize joints with the particles. As read, only the oldest's
-/// colour is faded by the emitter and clamped; the later ones, which the engine leaves to wrap
-/// in their bytes above 1, are clamped here (a departure: the wrap is a fault). The object's
-/// scale isn't applied.
+/// colour is faded by the emitter and held to 0..1 (`Vector4f::Saturate` 0x0053DD70); the later ones are not, so a
+/// channel past 0..1 wraps in its byte ([`vertex_bytes`]). The object's scale isn't applied.
 pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opacity: f32) -> Vec<Quad> {
     let live = &sim.live;
     let count = sim.particles.len();
@@ -271,14 +311,14 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
     let sample = |p: &Particle| {
         // The linked fill's calls, 0x005852C4 and 0x00585675.
         let (colour, _, sy) = evaluate_age_map(&emitter.age_map, life_share(p));
-        (saturated(times(colour, live.colour)), sy * live.scale_y * p.size)
+        (vertex_bytes(times(colour, live.colour)), sy * live.scale_y * p.size)
     };
     let axis_b = |p: &Particle| axes_of(p).1;
     let first = &sim.particles[0];
     let (_, mut sy) = sample(first);
     let (raw, _, _) = evaluate_age_map(&emitter.age_map, life_share(first));
     let [r, g, b, a] = times(raw, live.colour);
-    let mut colour = saturated([r, g, b, a * opacity]);
+    let mut colour = vertex_bytes(saturated([r, g, b, a * opacity]));
     let mut w = axis_b(first) * sy;
     let mut at = first.position;
     let mut u_prev = 0.0;
@@ -325,6 +365,13 @@ mod tests {
     use crate::emitter::test_frames::*;
     #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+
+    /// A ribbon's fill let through: its emitter's opacity 1, its object seen, no time passed.
+    const SHOWN: LinkedFill = LinkedFill {
+        emitter_opacity: 1.0,
+        seen: true,
+        frame_delta: 0.0,
+    };
 
     #[test]
     fn the_age_map_is_linear_and_flat_past_its_ends() {
@@ -1007,7 +1054,10 @@ mod tests {
         let emitter = sized(1.0, 1.0);
         let mut sim = holding(&emitter, &[]);
         let mut budget = QuadBudget::default();
-        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget), None);
+        assert_eq!(
+            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget),
+            None
+        );
         assert_eq!(budget.requested, [0, 0]);
         fill_bounds(&mut sim, &emitter, 1.0, false, 0);
         assert!(!sim.bounds.boxed);
@@ -1019,16 +1069,19 @@ mod tests {
     fn a_fill_takes_the_first_quads_the_pool_grants_and_none_when_refused() {
         let emitter = sized(1.0, 1.0);
         let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
-        let sim = holding(&emitter, &places);
+        let mut sim = holding(&emitter, &places);
         let mut budget = QuadBudget::default();
         budget.percentage[0] = 50;
-        let got = quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget).expect("granted");
+        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget).expect("granted");
         assert_eq!(budget.requested, [4, 0], "the 32-byte pool is asked");
         assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, false)[..2].to_vec());
 
         let mut budget = QuadBudget::default();
         budget.used[0] = POOL_QUADS[0];
-        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, &mut budget), None);
+        assert_eq!(
+            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget),
+            None
+        );
     }
 
     /// The age map at each particle's share of life (0x00550A10-0x00550A54: 0 for an inverse life of exactly -1, 1 for an
@@ -1144,7 +1197,10 @@ mod tests {
         let emitter = sized(1.0, 1.0);
         let mut sim = holding(&emitter, &[]);
         let mut budget = QuadBudget::default();
-        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget), None);
+        assert_eq!(
+            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget),
+            None
+        );
         assert_eq!(budget.requested, [0, 0]);
         fill_bounds(&mut sim, &emitter, 1.0, true, 0);
         assert!(!sim.bounds.boxed);
@@ -1156,19 +1212,22 @@ mod tests {
     fn a_tangent_fill_takes_the_tangent_pools_grant() {
         let emitter = sized(1.0, 1.0);
         let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
-        let sim = holding(&emitter, &places);
+        let mut sim = holding(&emitter, &places);
         let mut budget = QuadBudget::default();
         budget.percentage[1] = 50;
-        let got = quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget).expect("granted");
+        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).expect("granted");
         assert_eq!(budget.requested, [0, 4], "the tangent pool is asked");
         assert_eq!(got, sprite_quads(&sim, &emitter, 1.0, 1.0, true)[..2].to_vec());
 
         let mut budget = QuadBudget::default();
         budget.used[1] = POOL_QUADS[1];
-        assert_eq!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget), None);
+        assert_eq!(
+            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget),
+            None
+        );
         let mut budget = QuadBudget::default();
         budget.used[0] = POOL_QUADS[0];
-        assert!(quads(&sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, &mut budget).is_some());
+        assert!(quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).is_some());
     }
 
     /// 0x00550D80 reads the age map at the share of life (0x00550F48-0x00550F8C: 0 for an inverse life of -1, 1 for an
@@ -1328,5 +1387,306 @@ mod tests {
         fill_bounds(&mut sim, &ribbon, 1.0, false, 1);
         assert!(!sim.bounds.boxed);
         assert_eq!(sim.bounds, crate::emitter::EmitterBounds::default());
+    }
+
+    /// A ribbon (linked) whose age map holds the half-sizes 1 and `sy` and the colour `colour` all its life, its live
+    /// multipliers 1, its frame 0 and its UV counter `uv_count`, with joints at `places` (axes +x and +y).
+    fn ribbon_of(places: &[Vec3], sy: f32, colour: Colour, uv_count: i64) -> (Emitter, EmitterSim) {
+        let mut emitter = Emitter {
+            link_particles_together: true,
+            ..sized(1.0, sy)
+        };
+        emitter.age_map[0].colour = colour;
+        let mut sim = one_at(&emitter, Vec3::ZERO);
+        sim.particles = holding(&emitter, places).particles;
+        sim.ribbon = Some(Ribbon { frame: 0.0, uv_count });
+        (emitter, sim)
+    }
+
+    fn linked_fill(emitter_opacity: f32, seen: bool, frame_delta: f32) -> LinkedFill {
+        LinkedFill {
+            emitter_opacity,
+            seen,
+            frame_delta,
+        }
+    }
+
+    /// A flipbook of 2 by 2 cells at 8 frames a second.
+    fn flipbook(emitter: Emitter) -> Emitter {
+        Emitter {
+            flipbook_type: 1,
+            flipbook_frames_per_second: 8.0,
+            flipbook_rows: 2,
+            flipbook_columns: 2,
+            ..emitter
+        }
+    }
+
+    fn close(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    /// 0x00585116-0x00585128: an emitter opacity (+0x4E0) of 0, below 0 or NaN fills nothing: no pool asked, the frame
+    /// unmoved. The gate is the emitter's own opacity, not the faded one the alpha takes: a fade of 0 still fills.
+    #[test]
+    fn a_ribbon_at_no_opacity_fills_nothing_and_keeps_its_frame() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
+        let emitter = flipbook(emitter);
+        for gate in [0.0, -1.0, f32::NAN] {
+            let mut budget = QuadBudget::default();
+            let got = quads(
+                &mut sim,
+                &emitter,
+                Vec3::ZERO,
+                1.0,
+                1.0,
+                false,
+                linked_fill(gate, true, 1.0),
+                &mut budget,
+            );
+            assert_eq!(got, None, "{gate}");
+            assert_eq!(budget.requested, [0, 0]);
+            assert_eq!(sim.ribbon.unwrap().frame, 0.0);
+        }
+        let mut budget = QuadBudget::default();
+        let got = quads(
+            &mut sim,
+            &emitter,
+            Vec3::ZERO,
+            1.0,
+            0.0,
+            false,
+            linked_fill(1.0, true, 0.0),
+            &mut budget,
+        );
+        assert_eq!(got.expect("filled").len(), 2);
+    }
+
+    /// 0x00585141: an object not seen (flag 0x20 clear) fills nothing, even for an emitter not updated only when seen.
+    #[test]
+    fn an_unseen_ribbon_fills_nothing_even_one_updated_unseen() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO], 1.0, [1.0; 4], -1);
+        let emitter = Emitter {
+            update_only_when_visible: false,
+            ..flipbook(emitter)
+        };
+        let mut budget = QuadBudget::default();
+        let got = quads(
+            &mut sim,
+            &emitter,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            false,
+            linked_fill(1.0, false, 1.0),
+            &mut budget,
+        );
+        assert_eq!(got, None);
+        assert_eq!(budget.requested, [0, 0]);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0);
+    }
+
+    /// 0x0058516F: a ribbon of no joints asks nothing, draws nothing and keeps its frame.
+    #[test]
+    fn a_ribbon_without_joints_asks_and_draws_nothing() {
+        let (emitter, mut sim) = ribbon_of(&[], 1.0, [1.0; 4], -1);
+        let emitter = flipbook(emitter);
+        let mut budget = QuadBudget::default();
+        let shown = linked_fill(1.0, true, 1.0);
+        assert_eq!(
+            quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, shown, &mut budget),
+            None
+        );
+        assert_eq!(budget.requested, [0, 0]);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0);
+    }
+
+    /// 0x00585234: the 32-byte pool is asked for a quad a joint, even for a material with tangents; the granted quads are
+    /// the oldest; a refusal (0x0058523F) draws nothing and leaves the frame.
+    #[test]
+    fn a_ribbon_asks_the_32_byte_pool_and_draws_its_oldest_granted_quads() {
+        let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
+        let (emitter, mut sim) = ribbon_of(&places, 1.0, [1.0; 4], -1);
+        let mut budget = QuadBudget::default();
+        budget.percentage[0] = 50;
+        let got = quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, true, SHOWN, &mut budget).expect("granted");
+        assert_eq!(budget.requested, [4, 0], "the 32-byte pool is asked");
+        assert_eq!(got, ribbon_quads(&sim, &emitter, Vec3::ZERO, 1.0)[..2].to_vec());
+
+        let emitter = flipbook(emitter);
+        let mut budget = QuadBudget::default();
+        budget.used[0] = POOL_QUADS[0];
+        let got = quads(
+            &mut sim,
+            &emitter,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            true,
+            linked_fill(1.0, true, 1.0),
+            &mut budget,
+        );
+        assert_eq!(got, None);
+        assert_eq!(sim.ribbon.unwrap().frame, 0.0, "a refused fill leaves the frame");
+    }
+
+    /// 0x005851BF-0x00585203, 0x005853F8: granted, the frame moves by the frame delta times the frames a second over
+    /// the rows times the columns, before the vertices take it; with no flipbook type it stays; the product is not
+    /// clamped, so a sheet of no rows makes it infinite.
+    #[test]
+    fn a_granted_ribbon_moves_its_frame_before_its_vertices_take_it() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
+        let animated = flipbook(emitter.clone());
+        let mut budget = QuadBudget::default();
+        let got = quads(
+            &mut sim,
+            &animated,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            false,
+            linked_fill(1.0, true, 0.5),
+            &mut budget,
+        )
+        .expect("granted");
+        assert_eq!(sim.ribbon.unwrap().frame, 1.0);
+        assert!(got.iter().flat_map(|q| q.corners).all(|c| c.texcoord[2] == 1.0));
+
+        let mut budget = QuadBudget::default();
+        quads(
+            &mut sim,
+            &emitter,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            false,
+            linked_fill(1.0, true, 0.5),
+            &mut budget,
+        );
+        assert_eq!(sim.ribbon.unwrap().frame, 1.0, "no flipbook type: unmoved");
+
+        let rowless = Emitter {
+            flipbook_rows: 0,
+            ..animated
+        };
+        let mut budget = QuadBudget::default();
+        quads(
+            &mut sim,
+            &rowless,
+            Vec3::ZERO,
+            1.0,
+            1.0,
+            false,
+            linked_fill(1.0, true, 0.5),
+            &mut budget,
+        );
+        assert_eq!(sim.ribbon.unwrap().frame, f32::INFINITY);
+    }
+
+    /// A quad a joint, oldest first: joint to joint, the last from the newest joint to the emitter (slot 0x74,
+    /// 0x0058574E); corners at+w (u 1), at-w (u 0), then far at-w (u 0), at+w (u 1).
+    #[test]
+    fn a_ribbon_runs_joint_to_joint_and_the_newest_to_the_emitter() {
+        let (emitter, sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 0.5, [1.0; 4], -1);
+        let to = Vec3::new(3.0, 0.0, 0.0);
+        let q = ribbon_quads(&sim, &emitter, to, 1.0);
+        assert_eq!(q.len(), 2);
+        let w = Vec3::Y * 0.5;
+        let at = |q: &Quad| q.corners.map(|c| c.at);
+        let u = |q: &Quad| q.corners.map(|c| c.texcoord[0]);
+        assert_eq!(at(&q[0]), [w, -w, Vec3::X - w, Vec3::X + w]);
+        assert_eq!(at(&q[1]), [Vec3::X + w, Vec3::X - w, to - w, to + w]);
+        assert_eq!(u(&q[0]), [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(u(&q[1]), [1.0, 0.0, 0.0, 1.0]);
+    }
+
+    /// The half-width: the oldest joint's axis B times its ScaleY; between two joints their axes B summed, halved
+    /// (`DivideScalar` 0x004D47E0) and made unit (`Normalized` 0x00451A30) times the older's ScaleY; at the emitter the
+    /// newest's own axis B, not made unit, times its ScaleY (0x00585704-0x00585737).
+    #[test]
+    fn a_ribbons_half_width_is_the_older_joints_scale_on_the_joints_mean_axis() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
+        sim.particles[1].axes.b = Vec3::Z * 3.0;
+        sim.particles[1].size = 2.0;
+        let q = ribbon_quads(&sim, &emitter, Vec3::new(3.0, 0.0, 0.0), 1.0);
+        let mean = (Vec3::Y + Vec3::Z * 3.0) * (1.0 / 10f32.sqrt());
+        assert!(close(q[0].corners[0].at, Vec3::Y));
+        assert!(close(q[0].corners[3].at, Vec3::X + mean));
+        assert!(close(q[1].corners[0].at, Vec3::X + mean));
+        assert!(close(q[1].corners[3].at, Vec3::new(3.0, 0.0, 0.0) + Vec3::Z * 6.0));
+    }
+
+    /// v runs k/d to (k+1)/d by quad. With UvDistributionSize n it repeats every n, starting from the UV counter at
+    /// (counter - count mod n + n + 1) mod n; with none, d is the joints' count and each quad starts at the last one's end.
+    /// TEXCOORD0.w is 1.
+    #[test]
+    fn a_ribbons_v_runs_over_it_or_repeats_with_the_uv_distribution_size() {
+        let places = [Vec3::ZERO, Vec3::X, Vec3::Y];
+        let v = |q: &[Quad]| {
+            q.iter()
+                .map(|q| [q.corners[0].texcoord[1], q.corners[3].texcoord[1]])
+                .collect::<Vec<_>>()
+        };
+        let (emitter, sim) = ribbon_of(&places, 1.0, [1.0; 4], 5);
+        let q = ribbon_quads(&sim, &emitter, Vec3::ZERO, 1.0);
+        assert_eq!(v(&q), [[0.0, 1.0 / 3.0], [1.0 / 3.0, 2.0 / 3.0], [2.0 / 3.0, 1.0]]);
+        assert!(q.iter().flat_map(|q| q.corners).all(|c| c.texcoord[3] == 1.0));
+
+        let (emitter, sim) = ribbon_of(&places, 1.0, [1.0; 4], 0);
+        let emitter = Emitter {
+            uv_distribution_size: 2,
+            ..emitter
+        };
+        // (0 - 3 mod 2 + 2 + 1) mod 2 = 0.
+        assert_eq!(
+            v(&ribbon_quads(&sim, &emitter, Vec3::ZERO, 1.0)),
+            [[0.0, 0.5], [0.5, 1.0], [0.0, 0.5]]
+        );
+        let (_, sim) = ribbon_of(&places, 1.0, [1.0; 4], -1);
+        let emitter = Emitter {
+            uv_distribution_size: 4,
+            ..emitter
+        };
+        // (-1 - 3 + 4 + 1) mod 4 = 1.
+        assert_eq!(
+            v(&ribbon_quads(&sim, &emitter, Vec3::ZERO, 1.0)),
+            [[0.25, 0.5], [0.5, 0.75], [0.75, 1.0]]
+        );
+    }
+
+    /// The oldest joint's colour: the age map's times the live multiplier, its alpha faded by the opacity, held to 0..1
+    /// (`Saturate` 0x0053DD70) and cut to bytes of 255 (0x0058534D-0x005853A1).
+    #[test]
+    fn a_ribbons_oldest_colour_is_faded_held_and_cut_to_bytes() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO], 1.0, [0.5, 0.5, 0.5, 1.0], -1);
+        sim.live.colour = [4.0, -1.0, 1.0, 1.0];
+        let q = ribbon_quads(&sim, &emitter, Vec3::ZERO, 0.5);
+        let byte = |b: f32| b / BYTE_SCALE;
+        assert_eq!(q[0].corners[0].colour, [1.0, 0.0, byte(127.0), byte(127.0)]);
+        assert_eq!(q[0].corners[1].colour, q[0].corners[0].colour);
+    }
+
+    /// A later joint's colour (0x0058567A-0x00585700) is not faded or held: each channel times 255, cut toward 0 and its
+    /// low byte kept, so 2.0 is 254 and -0.5 is 129. It colours the quads' far ends and the next quad's near ones.
+    #[test]
+    fn a_ribbons_later_colours_wrap_in_their_bytes() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [0.5, 0.5, 0.5, 1.0], -1);
+        sim.live.colour = [4.0, -1.0, 1.0, 1.0];
+        let q = ribbon_quads(&sim, &emitter, Vec3::ZERO, 0.5);
+        let byte = |b: f32| b / BYTE_SCALE;
+        let later = [byte(254.0), byte(129.0), byte(127.0), 1.0];
+        assert_eq!(q[0].corners[2].colour, later);
+        assert_eq!(q[0].corners[3].colour, later);
+        assert_eq!(q[1].corners.map(|c| c.colour), [later; 4]);
+    }
+
+    /// A ribbon's fill leaves the emitter's box as it was.
+    #[test]
+    fn a_ribbons_fill_leaves_the_emitters_box() {
+        let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
+        let before = sim.bounds;
+        let mut budget = QuadBudget::default();
+        assert!(quads(&mut sim, &emitter, Vec3::ZERO, 1.0, 1.0, false, SHOWN, &mut budget).is_some());
+        assert_eq!(sim.bounds, before);
     }
 }
