@@ -656,8 +656,8 @@ impl<N> MovementController<N> {
     /// (`MvmtUnlock`) reaching the anim controller: the start's lock (+0x6E) set (0x00A6C073) or cleared (0x00A6C0B0), only
     /// where the clip raising the event is the transition clip held: the event's clip name (+0x18, 0x00A6C060 and 0x00A6C09D)
     /// equal to the `AnimName` of the row held (`GetAnimName` 0x005CB720 of +0x5C, and found). `raised_by` answers whether
-    /// the raising clip is a row's own. The event's text (+0x1C) is not read, nor the mode: a held stop or turn raising one
-    /// sets the byte as a start does. With no clip held (+0x5C 0) none is its own.
+    /// the raising clip is a row's own. These cases load neither the event's text (+0x1C) nor the mode (+0x54): a held
+    /// stop or turn raising one sets the byte as a start does. With no clip held (+0x5C 0) none is its own.
     pub fn on_mvmt_lock(&mut self, locked: bool, raised_by: impl FnOnce(i32) -> bool) {
         if self.held.as_ref().is_some_and(|held| raised_by(held.row)) {
             self.start_locked = locked;
@@ -3456,12 +3456,14 @@ mod on_anim_event {
     /// 0x00A6C1CB: a transition clip's event stores at once, held or not, moving or not.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_transition_clip_stores_at_once() {
-        let mut c = MovementController::default();
-        c.held = Some(Held {
-            kind: Kind::Start,
-            row: 84,
-            node: (),
-        });
+        let mut c = MovementController {
+            held: Some(Held {
+                kind: Kind::Start,
+                row: 84,
+                node: (),
+            }),
+            ..MovementController::default()
+        };
         c.on_set_transition(84, 97);
         assert_eq!(c.stop_row, 97);
     }
@@ -3550,7 +3552,8 @@ mod on_anim_event {
         assert!(!c.start_locked);
     }
 
-    /// The lock cases test no mode (+0x54 is not read before 0x00A6C073): a held stop or turn raising event 23 sets the byte
+    /// The lock cases test no mode (no load of +0x54 from 0x00A6C03F to 0x00A6C073): a held stop or turn raising event 23
+    /// sets the byte
     /// as a start does.
     #[test]
     fn on_anim_event_0x00a6bfa0_the_lock_tests_no_mode() {
