@@ -1107,48 +1107,8 @@ mod tests {
         advance(&ctx, 0, t, true, &vec![None; n], state, player);
     }
 
-    /// A host whose stage camera is `camera` moved up 1 in z by each call after the first, counting its calls.
-    struct Cameras {
-        camera: Option<JumpPose>,
-        calls: std::cell::Cell<u32>,
-    }
-
-    impl Host for Cameras {
-        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
-            0.0
-        }
-        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
-            (None, None)
-        }
-        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
-            Vec::new()
-        }
-        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
-            None
-        }
-        fn has_stage_file(&self) -> bool {
-            true
-        }
-        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
-            None
-        }
-        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
-            let calls = self.calls.get();
-            self.calls.set(calls + 1);
-            self.camera.map(|c| JumpPose {
-                position: c.position + Vec3::new(0.0, 0.0, calls as f32),
-                ..c
-            })
-        }
-        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
-            false
-        }
-    }
-
-    /// A camera actor (id 7) whose one JumpToCamera is live from 0 to 10, stepped at `t` over `host`.
+    /// A camera actor (id 7) whose one JumpToCamera is live from 0 to 10, stepped at `t` over `host` (the counting
+    /// stage-camera host `Cameras`, below).
     fn jump_to_camera_at(host: &Cameras, t: f32, state: &mut ActorState) {
         let actors = [actor(7, vec![action(ActionKind::JumpToCamera, 10, 0.0, 10.0)])];
         let ctx = Ctx {
@@ -1181,18 +1141,18 @@ mod tests {
     }
 
     /// 0x007DF318, 0x007DF45D: the camera is found by the action's first update alone (the done byte +0x46); every later
-    /// one puts back that pose, however the stage camera would be placed now.
+    /// one puts back that pose without asking for the stage camera again.
     #[test]
     fn action_jump_to_camera_update_0x007df2f0_finds_its_camera_once() {
         let host = Cameras {
             camera: Some(stage_camera_pose()),
-            calls: std::cell::Cell::new(0),
+            asked: std::cell::Cell::new(0),
         };
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
         jump_to_camera_at(&host, 2.0, &mut state);
         jump_to_camera_at(&host, 3.0, &mut state);
-        assert_eq!(host.calls.get(), 1);
+        assert_eq!(host.asked.get(), 1);
         assert_eq!(state.position, Some(stage_camera_pose().position));
     }
 
@@ -1202,7 +1162,7 @@ mod tests {
     fn action_jump_to_camera_update_0x007df2f0_without_a_camera_takes_the_constructors_pose() {
         let host = Cameras {
             camera: None,
-            calls: std::cell::Cell::new(0),
+            asked: std::cell::Cell::new(0),
         };
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
@@ -1210,7 +1170,7 @@ mod tests {
         assert_eq!(state.orientation, Some(Quat::IDENTITY));
         assert_eq!(state.fov, Some(STAGE_CAMERA_DEFAULT_FOV));
         jump_to_camera_at(&host, 2.0, &mut state);
-        assert_eq!(host.calls.get(), 1);
+        assert_eq!(host.asked.get(), 1);
     }
 
     /// 0x007DF461..0x007DF483: each update sets the actor's place, its turn and its field of view (+0x64) from the pose,
@@ -1219,7 +1179,7 @@ mod tests {
     fn action_jump_to_camera_update_0x007df2f0_puts_the_pose_back_on_every_update() {
         let host = Cameras {
             camera: Some(stage_camera_pose()),
-            calls: std::cell::Cell::new(0),
+            asked: std::cell::Cell::new(0),
         };
         let mut state = ActorState::default();
         jump_to_camera_at(&host, 1.0, &mut state);
