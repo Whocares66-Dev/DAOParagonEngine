@@ -489,6 +489,22 @@ pub fn remove_remote_material<M: PartialEq>(laid: &mut Option<M>, effects: Optio
     true
 }
 
+/// `GraphicsStructures::Object::ApplyRemoteMaterial` (0x00546350): the object lays `remote` on itself. Each mesh node's
+/// material (slot +0x18) that has the `mml_tRMPDecal` texture parameter (`HasTextureParameter` 0x004FF330) is given the
+/// remote material's decal (`SetTextureParameter` 0x004F5CE0, its +0x10); `takes_decal` says whether any of the object's
+/// materials has it. When one does, the object holds `remote` as the one laid (+0x2F8, its byte +0x2FC set, 0x0054645C),
+/// over whatever was laid, and true is returned. With no remote material (null, 0x0054637F; `TakeOverFrom` 0x0054E725
+/// hands on the other object's slot, which may be empty) or no material taking the decal, nothing changes.
+pub fn apply_remote_material<M>(laid: &mut Option<M>, remote: Option<M>, takes_decal: bool) -> bool {
+    match remote {
+        Some(remote) if takes_decal => {
+            *laid = Some(remote);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// One dependency on an object's list of those bound to it (the vector at +0x25C from the `this`
 /// `Object::OnObjectAttached` 0x00549970 is given), as that function reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1803,9 +1819,53 @@ mod tests {
     #[test]
     fn remove_remote_material_by_a_replaced_effect_leaves_the_later_one() {
         let mut laid = Some(1);
-        laid = Some(2).or(laid);
+        assert!(apply_remote_material(&mut laid, Some(2), true));
         assert!(!remove_remote_material(&mut laid, Some(&1)));
         assert_eq!(laid, Some(2));
+        assert!(remove_remote_material(&mut laid, Some(&2)));
+        assert_eq!(laid, None);
+    }
+
+    /// 0x0054637F: with no remote material nothing is laid, and the one laid stays.
+    #[test]
+    fn apply_remote_material_0x00546350_without_a_material_changes_nothing() {
+        let mut laid = Some(1);
+        assert!(!apply_remote_material(&mut laid, None, true));
+        assert_eq!(laid, Some(1));
+        let mut none: Option<u32> = None;
+        assert!(!apply_remote_material(&mut none, None, true));
+        assert_eq!(none, None);
+    }
+
+    /// 0x005463D4, 0x0054641F: no material of the object has `mml_tRMPDecal`, so the slot is not written; what was laid
+    /// stays, and an empty slot stays empty.
+    #[test]
+    fn apply_remote_material_0x00546350_with_no_material_taking_the_decal_lays_nothing() {
+        let mut laid = Some(1);
+        assert!(!apply_remote_material(&mut laid, Some(2), false));
+        assert_eq!(laid, Some(1));
+        let mut none = None;
+        assert!(!apply_remote_material(&mut none, Some(2), false));
+        assert_eq!(none, None);
+    }
+
+    /// 0x0054645C: a material taking the decal has the object hold the remote material as the one laid.
+    #[test]
+    fn apply_remote_material_0x00546350_a_material_taking_the_decal_lays_it() {
+        let mut laid = None;
+        assert!(apply_remote_material(&mut laid, Some(7), true));
+        assert_eq!(laid, Some(7));
+    }
+
+    /// No priority or sameness test: the new material replaces the one laid, and laying the same one again keeps it.
+    #[test]
+    fn apply_remote_material_0x00546350_lays_over_the_one_laid() {
+        let mut laid = Some(1);
+        assert!(apply_remote_material(&mut laid, Some(2), true));
+        assert_eq!(laid, Some(2));
+        assert!(apply_remote_material(&mut laid, Some(2), true));
+        assert_eq!(laid, Some(2));
+        assert!(!remove_remote_material(&mut laid, Some(&1)));
         assert!(remove_remote_material(&mut laid, Some(&2)));
         assert_eq!(laid, None);
     }
@@ -1928,18 +1988,16 @@ mod tests {
     #[test]
     fn on_object_attached_lays_over_the_material_laid() {
         let mut laid = Some(1);
-        if let Some(material) = on_object_attached(Some(&5), Some(2), &[dependent(true, 5)]) {
-            laid = Some(material);
-        }
+        let remote = on_object_attached(Some(&5), Some(2), &[dependent(true, 5)]);
+        assert!(apply_remote_material(&mut laid, remote, true));
         assert_eq!(laid, Some(2));
         assert!(!remove_remote_material(&mut laid, Some(&1)));
         assert!(remove_remote_material(&mut laid, Some(&2)));
         assert_eq!(laid, None);
         // An attach that lays nothing leaves the one laid.
         let mut kept = Some(1);
-        if let Some(material) = on_object_attached(Some(&5), Some(2), &[dependent(false, 5)]) {
-            kept = Some(material);
-        }
+        let remote = on_object_attached(Some(&5), Some(2), &[dependent(false, 5)]);
+        assert!(!apply_remote_material(&mut kept, remote, true));
         assert_eq!(kept, Some(1));
     }
 

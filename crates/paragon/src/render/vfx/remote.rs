@@ -59,6 +59,23 @@ pub(crate) fn remote_materials(
         }
         paragon_core::select_top_effect_visual(&data, &world.0, holder, effect, applying).map(|top| (holder, top))
     };
+    // Whether any material of the owner takes a remote material's decal (`mml_tRMPDecal`, 0x004FF330): every character
+    // material does, as `set` below lays it on each.
+    let takes_decal = |owner: Entity| {
+        std::iter::once(owner).chain(children.iter_descendants(owner)).any(|e| {
+            handles.contains(e)
+                || paths
+                    .get(e)
+                    .is_ok_and(|p| matches!(p.vanilla, crate::render::render_path::Vanilla::Character(_)))
+        })
+    };
+    // The owner lays an effect's material (0x00546350): only where a material of its takes the decal.
+    let lay = |laid: &mut HashMap<Entity, Entity>, owner: Entity, effect: Entity| {
+        let mut slot = laid.get(&owner).copied();
+        if paragon_core::scene_object::apply_remote_material(&mut slot, Some(effect), takes_decal(owner)) {
+            laid.insert(owner, effect);
+        }
+    };
     // An effect gone takes its material off, if it is the one laid (0x00546490); nothing is chosen then.
     // Here an owner's slot holds the effect whose material is laid, and the materials are put back below.
     laid.retain(|_, effect| {
@@ -89,17 +106,21 @@ pub(crate) fn remote_materials(
                     dependents.as_slice(),
                 )
             {
-                laid.insert(owner, effect);
+                lay(&mut *laid, owner, effect);
             }
-            if let Some(key) = e.key {
-                apply_remote_material(&list, c.owner, choose(key, true), &mut laid);
+            if let Some(key) = e.key
+                && let Some(effect) = apply_remote_material(&list, choose(key, true))
+            {
+                lay(&mut *laid, c.owner, effect);
             }
         }
         // Its removal's selection (0x007A0150: flag clear) chooses among the others from a baseline of 0.
         if e.removed && !e.remote_removed {
             e.remote_removed = true;
-            if let Some(key) = e.key {
-                apply_remote_material(&list, c.owner, choose(key, false), &mut laid);
+            if let Some(key) = e.key
+                && let Some(effect) = apply_remote_material(&list, choose(key, false))
+            {
+                lay(&mut *laid, c.owner, effect);
             }
         }
     }
@@ -192,22 +213,15 @@ pub(super) fn crust_attached(asset: &EffectAsset) -> bool {
 }
 
 /// `VfxManager::ApplyRemoteMaterial` (0x0079ECA0) on the top effect `SelectTopEffectVisual` (0x0079F7A0) chose, by its key:
-/// the visual playing for it (not one already taken off) lays its material on `owner` if it is crust-attached with one
-/// (0x0079ECB8); none chosen, or one that does not lay, leaves the material laid as it is.
-fn apply_remote_material(
-    list: &[Candidate],
-    owner: Entity,
-    top: Option<(u32, i32)>,
-    laid: &mut HashMap<Entity, Entity>,
-) {
-    let Some(top) = top else { return };
-    if let Some(c) = list
-        .iter()
+/// the visual playing for it (not one already taken off) is the effect whose material the owner lays (the object's
+/// 0x00546350) if it is crust-attached with one (0x0079ECB8); none chosen, or one that does not lay, gives none and
+/// leaves the material laid as it is.
+fn apply_remote_material(list: &[Candidate], top: Option<(u32, i32)>) -> Option<Entity> {
+    let top = top?;
+    list.iter()
         .find(|c| c.key == Some(top) && !c.removed)
         .filter(|c| c.lays)
-    {
-        laid.insert(owner, c.entity);
-    }
+        .map(|c| c.entity)
 }
 
 #[cfg(test)]
