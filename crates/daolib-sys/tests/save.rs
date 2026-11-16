@@ -988,6 +988,22 @@ fn read_meta_story_text_0x006cc270_gives_empty_without_a_story() {
     assert_eq!(Meta::parse(&bytes).expect("reads").story, "");
 }
 
+/// `SaveLoadProxy::ReadMetaClass` (0x006CC300): the class ID is the metadata's dword 0x41A3 (16803), read as written,
+/// and 0 where the file has none (the default at 0x006CC38B: core's blank metadata leaves every number 0).
+#[test]
+fn read_meta_class_0x006cc300_reads_the_class_dword_else_0() {
+    let meta = Meta {
+        class: 2,
+        level: 5,
+        race: 3,
+        ..Default::default()
+    };
+    let bytes = meta.write(None).expect("written");
+    assert_eq!(Meta::parse(&bytes).expect("reads").class, 2);
+    let blank = Meta::default().write(None).expect("written");
+    assert_eq!(Meta::parse(&blank).expect("reads").class, 0);
+}
+
 /// `SaveGame::WriteMetadata` (0x00648110, 0x41A9 and 0x41AA): the module lists given are written together, an empty override
 /// list too; with no module list the file's ride along.
 #[test]

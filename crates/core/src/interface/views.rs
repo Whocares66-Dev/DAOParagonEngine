@@ -649,6 +649,37 @@ pub fn read_meta_gender(
         .unwrap_or_default()
 }
 
+/// The classes' table (m2da_base 3), the one `SaveLoadProxy::ReadMetaClass` asks `GdaStore::FindTable` for (`PUSH 0x3` at
+/// 0x006CC3C9).
+pub const CLASSES_TABLE: i32 = 3;
+
+/// The hash of the name of the classes' `NameStrRef` column, the immediate `SaveLoadProxy::ReadMetaClass` hands the
+/// table's getter (`PUSH 0x3273f70d` at 0x006CC3E3).
+pub const CLASS_NAME_HASH: u32 = 0x3273_F70D;
+
+/// `SaveLoadProxy::ReadMetaClass` (0x006CC300): a hero's `Class` is the text of the string the classes' table
+/// ([`CLASSES_TABLE`]) names in its `NameStrRef` column ([`CLASS_NAME_HASH`]) at the row whose ID is the `.das.met`'s
+/// class (its field 0x41A3, read as a dword with 0 as the default, 0x006CC37A to 0x006CC3B2, which is also handed back
+/// as the class ID, 0x006CC3BE), `class` here. The name is first made the empty string (0x006CC325 to 0x006CC375) and
+/// stays so where the install has no such table (`JZ` at 0x006CC3D2) or the table's int getter by row ID and column hash
+/// (its slot +0x28, `CALL EDX` at 0x006CC3EB) answers false, no such row or cell (`JZ` at 0x006CC3EF); else it is the
+/// string of the id the getter wrote (0x006CC3F1 to 0x006CC40D). `name`: that getter, by table, row ID and column hash;
+/// `string`: the talk table's text of an id.
+///
+/// Left: the exe keeps the string's id in the LocString (0x004D1C70, 0x00401E90) for the interface to resolve, where
+/// the hero list here holds the text itself, the empty string where the talk table has none. The field is read from
+/// the GFF through its template view (0x004D54D0, 0x004D5230, 0x004E4300), here by the native `Meta::parse`. The table
+/// store's global (0x00C1D090) and `FindTable` loading a worksheet on first use (0x004DF580) are the host's tables.
+pub fn read_meta_class(
+    class: i32,
+    name: impl Fn(i32, i32, u32) -> Option<u32>,
+    string: impl Fn(u32) -> Option<String>,
+) -> String {
+    name(CLASSES_TABLE, class, CLASS_NAME_HASH)
+        .and_then(string)
+        .unwrap_or_default()
+}
+
 /// The backgrounds' names' table (m2da_base 210), the second `HeroInfo::ReadMetaBackground` asks `GdaStore::FindTable`
 /// for (`PUSH 0xd2` at 0x006CC7B4).
 pub const BACKGROUND_NAMES_TABLE: i32 = 0xD2;
@@ -1707,6 +1738,76 @@ mod tests {
     #[test]
     fn read_meta_gender_0x006cc570_is_empty_where_the_string_has_no_text() {
         assert_eq!(read_meta_gender(2, |_, _, _| Some(701), gender_text), "");
+    }
+
+    /// A classes' table of one row, ID 1, whose `NameStrRef` is string 900, and a row 0 whose is string 901, as the
+    /// table's int getter by row ID and column hash answers it; any other table, row or column has no cell.
+    fn class_name(table: i32, row: i32, column: u32) -> Option<u32> {
+        match (table == CLASSES_TABLE && column == CLASS_NAME_HASH, row) {
+            (true, 1) => Some(900),
+            (true, 0) => Some(901),
+            _ => None,
+        }
+    }
+
+    /// A talk table of strings 900 and 901.
+    fn class_text(id: u32) -> Option<String> {
+        match id {
+            900 => Some("Warrior".to_owned()),
+            901 => Some("Zero".to_owned()),
+            _ => None,
+        }
+    }
+
+    /// `SaveLoadProxy::ReadMetaClass` (0x006CC300) asks the classes' table (3, 0x006CC3C9) for the row whose ID is the
+    /// `.das.met`'s class (0x006CC3E1) in the column of hash 0x3273F70D (0x006CC3E3), once.
+    #[test]
+    fn read_meta_class_0x006cc300_asks_the_classes_table_for_the_metas_row_and_the_name_column() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        read_meta_class(
+            1,
+            |table, row, column| {
+                asked.borrow_mut().push((table, row, column));
+                None
+            },
+            |_| None,
+        );
+        assert_eq!(*asked.borrow(), [(CLASSES_TABLE, 1, CLASS_NAME_HASH)]);
+        assert_eq!((CLASSES_TABLE, CLASS_NAME_HASH), (3, 0x3273_F70D));
+    }
+
+    /// The id the getter writes becomes the hero's class's string (0x006CC3F1 to 0x006CC40D): the list shows its text.
+    #[test]
+    fn read_meta_class_0x006cc300_is_the_string_the_tables_name_cell_names() {
+        let entry = HeroEntry {
+            class: read_meta_class(1, class_name, class_text),
+            ..Default::default()
+        };
+        assert_eq!(entry.field(&["Class"]).as_deref(), Some("Warrior"));
+    }
+
+    /// With no classes' table (`JZ` at 0x006CC3D2) the class stays the empty string it was first made (0x006CC325), and
+    /// no string is looked up.
+    #[test]
+    fn read_meta_class_0x006cc300_is_empty_without_the_classes_table() {
+        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
+        assert_eq!(read_meta_class(1, |_, _, _| None, no_string), "");
+    }
+
+    /// With no row of that ID or no `NameStrRef` cell (`JZ` at 0x006CC3EF) the class is empty; an id the talk table has
+    /// no text for gives an empty class too.
+    #[test]
+    fn read_meta_class_0x006cc300_is_empty_where_the_table_has_no_such_cell() {
+        let no_string = |_: u32| -> Option<String> { panic!("no string is looked up without a cell") };
+        assert_eq!(read_meta_class(7, class_name, no_string), "");
+        assert_eq!(read_meta_class(1, |_, _, _| Some(902), class_text), "");
+    }
+
+    /// A `.das.met` without the class field reads 0 (0x006CC38B), and row ID 0 is looked up like any other: a table that
+    /// has a row 0 names it.
+    #[test]
+    fn read_meta_class_0x006cc300_looks_up_row_0_for_an_absent_class() {
+        assert_eq!(read_meta_class(0, class_name, class_text), "Zero");
     }
 
     /// A races' table of one row, ID 4, whose `Label` is "Name", as the table's string getter by row ID and column hash

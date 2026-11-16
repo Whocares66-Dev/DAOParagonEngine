@@ -230,8 +230,7 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
         let newest = Some(saves_of(install, &name, true, talks).into_iter().next()?);
         let at = newest.as_ref().map_or(0, |e| e.at);
         // A table's string at the row the `.das.met` names (HeroInfo's readers: `ReadMetaRace` 0x006CC440, races' `Name`
-        // 0xB22D0123 at 16805; `ReadMetaClass` 0x006CC300,
-        // classes' `NameStrRef` 0x3273F70D at 16803): empty where the table has no such row or cell.
+        // 0xB22D0123 at 16805): empty where the table has no such row or cell.
         let row_name = |table: i32, row: i32, column: &str| -> String {
             install
                 .worksheet_cell(table, row, column)
@@ -302,7 +301,16 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks, for_import: Option<&str>) 
                 },
                 |id| talks.string(id),
             ),
-            class: row_name(3, meta.class, "NameStrRef"),
+            // `ReadMetaClass` (0x006CC300): the classes' `NameStrRef` at the `.das.met`'s class (16803), by the table's
+            // getter by row ID and column hash.
+            class: paragon_core::views::read_meta_class(
+                meta.class,
+                |table, row, column| {
+                    let cell = install.worksheet_cell_hashed(table, row, column).ok()?;
+                    cell.number().map(|n| n as u32)
+                },
+                |id| talks.string(id),
+            ),
             class_id: newest.as_ref().map_or(0, |e| e.class_id),
             level: newest.as_ref().map_or(0, |e| e.level),
             time_played: newest.as_ref().map(|e| e.time_played.clone()).unwrap_or_default(),
