@@ -177,18 +177,47 @@ mod tests {
         assert_eq!(summon_redirect(&[link(1, vec![42])], 7, true, true), Some(42));
     }
 
-    /// `SelectDefaultCharacter` 0x0060C890 (0x0060C906): a summoned controlled creature's screens open on its summon link's object, in
-    /// game mode 3 only.
+    /// `SelectDefaultCharacter` 0x0060C890 (0x0060C906-0x0060C910): in game mode 3, a summoned controlled creature in the pool
+    /// (+0x604) has its screens open on its summon link's object.
     #[test]
-    fn select_default_character_redirects_to_the_summon_effects_object() {
-        let mut link = effect(1, SUMMON_LINK, 3, false);
-        link.objects = vec![42];
-        assert_eq!(summon_redirect(&[link.clone()], 7, true, true), Some(42));
-        assert_eq!(summon_redirect(&[link.clone()], 7, true, false), None);
-        assert_eq!(summon_redirect(&[link.clone()], 7, false, true), None);
-        // The link's object is the creature itself: not summoned (0x006BBE89).
-        assert_eq!(summon_redirect(&[link.clone()], 42, true, true), None);
-        assert_eq!(summon_redirect(&[link.clone(), link], 7, true, true), None);
+    fn select_default_character_0x0060c890_redirects_a_summon_in_gui_mode_to_its_links_object() {
+        assert_eq!(summon_redirect(&[link(1, vec![42])], 7, true, true), Some(42));
+    }
+
+    /// 0x0060C902 (`CMP EAX, 3` / `JNZ`): outside the GUI mode a summoned controlled creature is selected itself.
+    #[test]
+    fn select_default_character_0x0060c890_redirects_nothing_outside_gui_mode() {
+        assert_eq!(summon_redirect(&[link(1, vec![42])], 7, true, false), None);
+    }
+
+    /// 0x0060C8F2: no redirect for a creature whose +0x604 is 0: out of the pool (`RefreshPoolMemberState` sets it only for
+    /// pool members), no link, two links, or one link naming the creature itself (0x006BBE89).
+    #[test]
+    fn select_default_character_0x0060c890_redirects_nothing_for_a_creature_not_summoned() {
+        assert_eq!(summon_redirect(&[link(1, vec![42])], 7, false, true), None);
+        assert_eq!(summon_redirect(&[], 7, true, true), None);
+        assert_eq!(summon_redirect(&[effect(1, 4, 3, false)], 7, true, true), None);
+        assert_eq!(
+            summon_redirect(&[link(1, vec![42]), link(2, vec![43])], 7, true, true),
+            None
+        );
+        assert_eq!(summon_redirect(&[link(1, vec![7])], 7, true, true), None);
+    }
+
+    /// 0x0060C90E (`CMP EAX, -1` / `JZ`): a summoned creature whose link has no object (`GetSummonEffectObject` answering -1)
+    /// keeps the controlled creature selected.
+    #[test]
+    fn select_default_character_0x0060c890_redirects_nothing_when_the_link_object_is_invalid() {
+        assert!(is_summoned_creature(&[link(1, vec![])], 7));
+        assert_eq!(summon_redirect(&[link(1, vec![])], 7, true, true), None);
+        assert!(is_summoned_creature(
+            &[link(1, vec![crate::vm::value::OBJECT_INVALID])],
+            7
+        ));
+        assert_eq!(
+            summon_redirect(&[link(1, vec![crate::vm::value::OBJECT_INVALID])], 7, true, true),
+            None
+        );
     }
 
     /// `EffectsHolder::WriteToSave` 0x00A64E20 (0x00A64F33): every effect whose invalid word is not 1 is written, in order, an instant
