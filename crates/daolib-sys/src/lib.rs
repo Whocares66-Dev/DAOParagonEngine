@@ -8955,6 +8955,114 @@ mod conversation_get_line_active_key_tag_tests {
 }
 
 #[cfg(test)]
+mod conversation_get_line_active_value_tag_tests {
+    //! `Conversation::GetLineActiveValueTag` (0x007EFF80): a line's switch `index` has as its value the dword of field 0x2F47
+    //! of entry `index` of its ConversationLineActive list, 0 where the entry has no such field.
+    use super::Conversation;
+    use super::conversation_end_plot_guid_tests::{Field, file, text};
+
+    /// ConversationLineActive, the line's list of switches (`PUSH 0x30d4` at 0x007EFF9D).
+    const LINE_ACTIVE: u32 = 0x30D4;
+    /// A switch's tag (DAOLib dao/core/Conversation.h `kSwitchTag`, `PUSH 0x2f46` at 0x007EFF45).
+    const SWITCH_TAG: u32 = 0x2F46;
+    /// A switch's value, when it acts (`PUSH 0x2f47` at 0x007EFFD5).
+    const SWITCH_VALUE: u32 = 0x2F47;
+    /// The root's list of lines (DAOLib dao/core/Conversation.h `kLineList`).
+    const LINE_LIST: u32 = 12002;
+    /// A GFF4 field's flags: a list, a struct, and a reference whose slot is an offset into the data (DAOLib dao/core/Gff4.h
+    /// `kList`, `kStruct`, `kReference`).
+    const LIST: u32 = 0x8000;
+    const STRUCT: u32 = 0x4000;
+    const REFERENCE: u32 = 0x2000;
+    /// A GFF4 field's types: a signed 32-bit number and a string (DAOLib dao/core/Gff4.h `Type::S32`, `Type::String`).
+    const S32: u32 = 5;
+    const STRING: u32 = 14;
+    /// The templates' indices in the file [`with_values`] writes.
+    const NTRY: u32 = 1;
+    const SWCH: u32 = 2;
+
+    /// A conversation of NPC lines, each with a ConversationLineActive list of (tag, value) switches. With `valued` false
+    /// the switch template has no value field, and the values given are not read.
+    fn with_values(lines: &[Vec<(&str, i32)>], valued: bool) -> Conversation {
+        let root: &[Field] = &[(LINE_LIST, NTRY | ((LIST | STRUCT | REFERENCE) << 16), 0)];
+        let line: &[Field] = &[(LINE_ACTIVE, SWCH | ((LIST | STRUCT) << 16), 0)];
+        let both: &[Field] = &[(SWITCH_TAG, STRING, 0), (SWITCH_VALUE, S32, 4)];
+        let tag_only: &[Field] = &[(SWITCH_TAG, STRING, 0)];
+        let switch = if valued { both } else { tag_only };
+        let n = lines.len() as u32;
+        let lines_at = 8 + 4 * n;
+        let lists_at = lines_at + 4 * n;
+        let mut strings_at = lists_at + lines.iter().map(|l| 4 + 8 * l.len() as u32).sum::<u32>();
+        let mut data = 4u32.to_le_bytes().to_vec();
+        data.extend(n.to_le_bytes());
+        for i in 0..n {
+            data.extend((lines_at + 4 * i).to_le_bytes());
+        }
+        let mut list_at = lists_at;
+        for l in lines {
+            data.extend(list_at.to_le_bytes());
+            list_at += 4 + 8 * l.len() as u32;
+        }
+        let mut strings = Vec::new();
+        for l in lines {
+            data.extend((l.len() as u32).to_le_bytes());
+            for (tag, value) in l {
+                let t = text(tag);
+                data.extend(strings_at.to_le_bytes());
+                strings_at += t.len() as u32;
+                strings.extend(t);
+                data.extend(value.to_le_bytes());
+            }
+        }
+        data.extend(strings);
+        Conversation::parse(&file(
+            &[(b"ROOT", 4, root), (b"NTRY", 4, line), (b"SWCH", 8, switch)],
+            &data,
+        ))
+        .expect("a conversation")
+    }
+
+    /// Each line's switch values, in its list's order.
+    fn values(c: &Conversation) -> Vec<Vec<i32>> {
+        c.lines
+            .iter()
+            .map(|l| l.as_ref().expect("a line").switches.iter().map(|s| s.1).collect())
+            .collect()
+    }
+
+    /// The value is the entry's 0x2F47 dword (ReadDword 0x004E4300 at 0x007EFFF7 on GetStructElement's entry).
+    #[test]
+    fn get_line_active_value_tag_0x007eff80_is_the_entrys_dword() {
+        let c = with_values(&[vec![("gate", 3)]], true);
+        assert_eq!(values(&c), [vec![3]]);
+    }
+
+    /// The whole dword is the value: ReadDwordAt (0x004EBCF0) reads 32 bits and EAX is returned untouched (0x007F0000), so
+    /// a value past 16 bits or a negative one is kept as it is.
+    #[test]
+    fn get_line_active_value_tag_0x007eff80_is_the_whole_dword() {
+        let c = with_values(&[vec![("a", 0x0001_0001), ("b", -1)]], true);
+        assert_eq!(values(&c), [vec![0x0001_0001, -1]]);
+    }
+
+    /// An entry without the value field has 0 (the out dword zeroed at 0x007EFF8E, returned by ReadDword with no field at
+    /// 0x004E433A): no switch of it acts.
+    #[test]
+    fn get_line_active_value_tag_0x007eff80_an_entry_without_the_field_has_0() {
+        let c = with_values(&[vec![("gate", 1), ("door", 4)]], false);
+        assert!(values(&c).iter().flatten().all(|&v| v == 0), "{:?}", values(&c));
+    }
+
+    /// Value `index` is entry `index`'s (GetStructElement 0x004D5470 at 0x007EFFD0) and each line's are its own list's
+    /// (GetLine 0x0068D840 at 0x007EFF96).
+    #[test]
+    fn get_line_active_value_tag_0x007eff80_each_entry_and_line_has_its_own_values() {
+        let c = with_values(&[vec![("a", 1), ("b", 2), ("c", 4)], vec![], vec![("d", 3)]], true);
+        assert_eq!(values(&c), [vec![1, 2, 4], vec![], vec![3]]);
+    }
+}
+
+#[cfg(test)]
 mod conversation_end_plot_guid_tests {
     //! `ConversationFile::EndPlotGuid` (0x007EEF90): the end action's plot, read from the root's ConversationEnd struct.
     use super::Conversation;

@@ -2199,6 +2199,27 @@ mod tests {
         assert!(!world.get(a).unwrap().active, "3: deactivated at its start");
     }
 
+    /// A switch's value (GetLineActiveValueTag 0x007EFF80, the whole dword, 0 for an entry without one) acts only when it is
+    /// exactly 1..4 (0x007F0703..0x007F0767): 0, a value past 16 bits whose low half is 1 or 3, a negative one and 5 switch
+    /// nothing at either time.
+    #[test]
+    fn get_line_active_value_tag_0x007eff80_only_an_exact_value_acts() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let a = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
+        let l = L {
+            switches: [0, 0x0001_0003, 0x0003_0003, -1, 5]
+                .into_iter()
+                .map(|v| ("guard".to_string(), v))
+                .collect(),
+            ..L::default()
+        };
+        for at_start in [true, false] {
+            switch(&mut world, a, &l, at_start);
+            assert!(world.get(a).unwrap().active, "at_start {at_start}: still active");
+        }
+    }
+
     /// The replies offered: the worded ones, the first empty one alone as the "continue" where none has text (or the line's
     /// own -1 where it has no reply), an ambient conversation's all, the fast path first, six at most.
     #[test]
