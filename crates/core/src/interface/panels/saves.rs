@@ -149,12 +149,21 @@ pub const MANUAL_SLOT_END: u32 = 0x1F5;
 /// Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's `write_slot` writes only
 /// to a folder that is not there, so a slot whose folder is empty must stay taken.
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
-    let taken: std::collections::HashSet<u32> = names
-        .into_iter()
-        .filter_map(|name| u32::try_from(crate::vm::strings::wcstol(name.strip_prefix(slot_prefix(0))?)).ok())
-        .collect();
-    let free = (1..MANUAL_SLOT_END).find(|n| !taken.contains(n)).unwrap_or(0);
+    let free = free_manual_slot(
+        names
+            .into_iter()
+            .filter_map(|name| Some(crate::vm::strings::wcstol(name.strip_prefix(slot_prefix(0))?))),
+    );
     format!("{}{free}", slot_prefix(0))
+}
+
+/// The free manual slot `SaveLoadProxy::GatherSaves` (0x006D0A50) answers for kind 0, `taken` the slots of the manual
+/// saves it listed (each put in the set as its save is listed, 0x006D0D67): the lowest from 1 that none has (the set's
+/// `count` at 0x006D0FB9), short of [`MANUAL_SLOT_END`]; with every one taken the 0 `RefreshSaves` sets before the call
+/// (0x006D120F) is left, and kind 0 has no oldest save to fall back on (the kinds 1 to 3 alone do, 0x006D0FD9).
+pub fn free_manual_slot(taken: impl IntoIterator<Item = i32>) -> i32 {
+    let taken: std::collections::HashSet<i32> = taken.into_iter().collect();
+    (1..MANUAL_SLOT_END as i32).find(|n| !taken.contains(n)).unwrap_or(0)
 }
 
 /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name

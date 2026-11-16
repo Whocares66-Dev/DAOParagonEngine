@@ -510,11 +510,7 @@ pub(crate) fn list_saves(
                     e.story.clear();
                 }
             }
-            // The next free manual slot (kind 0's gather, 0x006D1217) of those a new save can take, Paragon's own.
-            let used: Vec<i32> = files.iter().filter(|e| e.own && e.kind == 0).map(|e| e.slot).collect();
-            let end = paragon_core::panels::saves::MANUAL_SLOT_END as i32;
-            let open_slot = (1..end).find(|n| !used.contains(n)).unwrap_or(0);
-            (files, open_slot)
+            files
         },
         |hero| SaveEntry {
             name: talks.string(NEW_SAVE_NAME).unwrap_or_else(|| "New Save".into()),
