@@ -3450,6 +3450,97 @@ mod tests {
         assert_eq!(route_between(&["a", "b"], &other, 0, 1), points(&[(2, 0), (2, 1)]));
     }
 
+    /// `MapPathSearch::MapPathSearch` 0x007C70B0 searches from the destination, the start `BuildTravelPath` passes it
+    /// (0x007C7149), to the traveller's pin as the goal (0x007C7185): of two ways of equal cost, `a`-`b`-`d` (1 + 2) and
+    /// `a`-`c`-`d` (2 + 1), the one whose near side to `d` is cheaper, by `c`, is taken. A search from `a` would go by `b`.
+    #[test]
+    fn map_path_search_0x007c70b0_searches_from_the_destination() {
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("a", "b", &[(1, 0)]),
+            ("b", "d", &[(2, 0), (2, 1)]),
+            ("a", "c", &[(3, 0), (3, 1)]),
+            ("c", "d", &[(4, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "c", "d"], &trails, 0, 3),
+            points(&[(3, 0), (3, 1), (4, 0)])
+        );
+    }
+
+    /// 0x007C70B0 finds a way of least cost by the trails' point counts: two short trails (1 + 1) are taken over one long
+    /// one (3).
+    #[test]
+    fn map_path_search_0x007c70b0_finds_the_way_of_least_cost() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("a", "d", &[(9, 0), (9, 1), (9, 2)]),
+            ("a", "b", &[(1, 0)]),
+            ("b", "d", &[(2, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["a", "b", "d"], &trails, 0, 2),
+            points(&[(1, 0), (2, 0)])
+        );
+        // With the long trail shorter than the two together, it is the way.
+        let short: [(&str, &str, &[(i32, i32)]); 3] =
+            [("a", "d", &[(9, 0)]), ("a", "b", &[(1, 0)]), ("b", "d", &[(2, 0)])];
+        assert_eq!(route_between(&["a", "b", "d"], &short, 0, 2), points(&[(9, 0)]));
+    }
+
+    /// 0x007C70B0 marks each pin taken done (0x007C7189) before relaxing from it: `c`, taken first, is not reopened when `b`
+    /// is taken and reaches it by a free trail, so `a`'s way goes from `c` straight to `d`.
+    #[test]
+    fn map_path_search_0x007c70b0_never_reopens_a_pin_taken() {
+        let trails: [(&str, &str, &[(i32, i32)]); 4] = [
+            ("d", "c", &[(1, 0)]),
+            ("d", "b", &[(2, 0)]),
+            ("c", "b", &[]),
+            ("c", "a", &[(3, 0)]),
+        ];
+        assert_eq!(
+            route_between(&["d", "c", "b", "a"], &trails, 3, 0),
+            points(&[(3, 0), (1, 0)])
+        );
+    }
+
+    /// 0x007C70B0 collects the trails from the goal (the traveller's pin) back along the previous pins to the search's
+    /// start (0x007C71C5-0x007C720F): the route runs from the traveller to the destination, each trail in the way it is
+    /// walked.
+    #[test]
+    fn map_path_search_0x007c70b0_runs_from_the_traveller_to_the_destination() {
+        let trails: [(&str, &str, &[(i32, i32)]); 3] = [
+            ("b", "a", &[(1, 0), (1, 1)]),
+            ("b", "c", &[(2, 0), (2, 1)]),
+            ("d", "c", &[(3, 0), (3, 1)]),
+        ];
+        let tags = ["a", "b", "c", "d"];
+        assert_eq!(
+            route_between(&tags, &trails, 0, 3),
+            points(&[(1, 1), (1, 0), (2, 0), (2, 1), (3, 1), (3, 0)])
+        );
+        assert_eq!(
+            route_between(&tags, &trails, 3, 0),
+            points(&[(3, 0), (3, 1), (2, 1), (2, 0), (1, 0), (1, 1)])
+        );
+    }
+
+    /// 0x007C70B0 with the goal the start (the traveller at the destination) leaves the trail list empty (`JZ` at
+    /// 0x007C71C3): no route, though trails leave the pin.
+    #[test]
+    fn map_path_search_0x007c70b0_no_trails_when_the_traveller_is_at_the_destination() {
+        let trails: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(1, 0)]), ("b", "a", &[(2, 0)])];
+        assert!(route_between(&["a", "b"], &trails, 0, 0).is_empty());
+        assert!(route_between(&["a", "b"], &trails, 1, 1).is_empty());
+    }
+
+    /// 0x007C70B0 with the open pins run out before the goal is taken leaves the trail list empty (`JNZ` at 0x007C71BD):
+    /// `a` and `d` lie on trails that do not join.
+    #[test]
+    fn map_path_search_0x007c70b0_no_trails_when_no_way_joins_them() {
+        let trails: [(&str, &str, &[(i32, i32)]); 2] = [("a", "b", &[(1, 0)]), ("c", "d", &[(2, 0)])];
+        assert!(route_between(&["a", "b", "c", "d"], &trails, 0, 3).is_empty());
+        assert!(route_between(&["a", "b", "c", "d"], &trails, 3, 0).is_empty());
+    }
+
     /// 0x007C57E0: the open pin of the lowest cost is taken (a later one replaces the best only for a strictly lower cost,
     /// 0x007C5877): the search from `d` takes `c` (5) before `a` (11, by `b`), and `a` is then reached by `c` (6). Taking
     /// the first open pin instead would take `a` by `b`.
