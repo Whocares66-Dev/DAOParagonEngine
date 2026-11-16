@@ -318,6 +318,29 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
     crate::input::cursor::STANDARD
 }
 
+/// What the cancel ([`handle_message_cancel_ability_targeting_message`]) has the host do: the interface sound played and
+/// the cursor given to the GUI system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CancelledAim {
+    /// `sound_gui`'s row and the column's name played (`GUISystem` slot 0x124).
+    pub sound: (i32, &'static str),
+    /// The cursor [`end_targeting`] sets.
+    pub cursor: &'static str,
+}
+
+/// `GameModeExplore::HandleMessage_CancelAbilityTargetingMessage` (0x00711AC0): the interface's "Click" played (the GUI
+/// system, the app's +0x158, slot 0x124 at 0x00711B16 with row 3 pushed at 0x00711B0C and the wstring of 0x00B05DAC,
+/// [`crate::CLICK_SOUND_INDEX`] and [`crate::CLICK_SOUND`]), then the aim ended ([`end_targeting`] at 0x00711B2B). There
+/// is no test: the sound is played and the aim ended whether or not one was up; the input contexts that bind the
+/// message are the targeting ones alone (0x00710120). The message is always taken (`MOV AL, 1` at 0x00711B30).
+pub fn handle_message_cancel_ability_targeting_message<A>(aim: &mut Option<A>) -> CancelledAim {
+    let sound = (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND);
+    CancelledAim {
+        sound,
+        cursor: end_targeting(aim),
+    }
+}
+
 /// What the aim's click picks ([`perform_ability_on_target_under_cursor_message`]): an object, which the ability is used on
 /// (its point the zero vector) or the script's event is delivered with (its position, +0x120); or a point on nothing,
 /// target -1.
@@ -1522,6 +1545,69 @@ mod tests {
     fn perform_ability_on_player_message_0x00711940_picks_nothing_with_no_aim_up() {
         let (w, _, a, _) = click_world();
         assert_eq!(perform_ability_on_player_message(&w, None, a), None);
+    }
+
+    /// 0x00711AEF to 0x00711B16: the cancel plays sound_gui row 3 (PUSH 0x3), column "Click" (0x00B05DAC).
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_the_click() {
+        let mut aim = Some(1);
+        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
+        assert_eq!(cancelled.sound, (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND));
+        assert_eq!(cancelled.sound, (3, "Click"));
+    }
+
+    /// 0x00711B2B: EndTargeting leaves an ability's aim ended.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_an_abilitys_aim() {
+        let mut aim = Some(42);
+        handle_message_cancel_ability_targeting_message(&mut aim);
+        assert_eq!(aim, None);
+    }
+
+    /// 0x00711B2B: EndTargeting's reset clears a script's request alike.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_a_scripts_request() {
+        let mut aim = Some(ScriptTarget {
+            target_type: TARGET_PLACEABLE,
+            event: 7,
+            caller: OBJECT_INVALID,
+            receiver: OBJECT_INVALID,
+            text: String::new(),
+            size: 2.0,
+        });
+        handle_message_cancel_ability_targeting_message(&mut aim);
+        assert_eq!(aim, None);
+    }
+
+    /// 0x00711455 inside EndTargeting: the cancel gives the GUI system the "standard" cursor.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_sets_the_standard_cursor() {
+        let mut aim = Some(1);
+        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
+        assert_eq!(cancelled.cursor, crate::input::cursor::STANDARD);
+    }
+
+    /// No branch in 0x00711AC0 to 0x00711B42: with no aim up the click is still played and the cursor still set.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_acts_with_no_aim_up() {
+        let mut aim: Option<i32> = None;
+        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
+        assert_eq!(
+            cancelled,
+            CancelledAim {
+                sound: (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND),
+                cursor: crate::input::cursor::STANDARD,
+            }
+        );
+        assert_eq!(aim, None);
+    }
+
+    /// 0x00711B16 before 0x00711B2B: the sound is played before the end, so it is the same whatever aim was up.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_before_the_end_whatever_the_aim() {
+        let with_aim = handle_message_cancel_ability_targeting_message(&mut Some(5));
+        let without = handle_message_cancel_ability_targeting_message::<i32>(&mut None);
+        assert_eq!(with_aim, without);
     }
 
     /// 0x00711A06 to 0x00711A2F: the selected target (g_selectedTarget) is found and judged by ValidTarget with the aim's

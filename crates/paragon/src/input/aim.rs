@@ -85,9 +85,6 @@ const TARGET_GROUND: i32 = 0x20;
 /// `UseType` 2: a mode, switched on and off.
 const USE_MODE: i32 = 2;
 
-/// `sound_gui`'s row the cancel plays, in its "Click" column (0x00711AC0: the GUI's slot 0x124 with 3, "Click").
-const CANCEL_SOUND: i32 = 3;
-
 use paragon_core::targeting_rules::AimShape;
 
 /// An ability waiting for its target (`g_abilityTargeting` 0x00C35F60 while its +0x40 is not 0).
@@ -545,12 +542,14 @@ fn end_checks(
     }
 }
 
-/// `CancelAbilityTargetingMessage` (0x00711AC0): the "Click" and the aim ended.
+/// `CancelAbilityTargetingMessage` (0x00711AC0), core's `handle_message_cancel_ability_targeting_message`: its sound
+/// played and the aim ended, the cursor the end sets kept for the GUI system. The callers deliver it only where an aim
+/// is up, as the targeting input contexts alone bind it (0x00710120).
 pub fn cancel(targeting: &mut AbilityTargeting, sounds: &crate::audio::gamesound::InterfaceSounds) {
-    if targeting.is_in_targeting_mode() {
-        sounds.push(CANCEL_SOUND, "Click");
-        targeting.end();
-    }
+    let cancelled = paragon_core::targeting_rules::handle_message_cancel_ability_targeting_message(&mut targeting.aim);
+    let (row, column) = cancelled.sound;
+    sounds.push(row, column);
+    targeting.ended_cursor = Some(cancelled.cursor);
 }
 
 /// `CancelAbilityTargetingMessage` cancels: Escape's press (0x006E683D) or the right button's release, whatever is
