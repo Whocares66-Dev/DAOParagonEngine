@@ -2084,6 +2084,58 @@ mod tests {
         assert_eq!(slope_at(&v, 2.0), 0.0);
     }
 
+    /// `Curve::GetVertexValue` (0x007D0310): the vertex at an index answers its own value (field 0x14FB of that element,
+    /// 0x007D031E to 0x007D034E), not its time and not a neighbour's, so `SlopeAt` takes each segment's rise from the
+    /// values of the two vertices that bound it.
+    #[test]
+    fn get_vertex_value_0x007d0310_answers_each_vertex_its_own_value() {
+        let v = [
+            slope_vertex(0.0, 3.0, 1),
+            slope_vertex(1.0, 13.0, 1),
+            slope_vertex(2.0, 7.0, 1),
+            slope_vertex(3.0, 8.0, 1),
+        ];
+        assert_eq!(slope_at(&v, 0.5), 10.0);
+        assert_eq!(slope_at(&v, 1.5), -6.0);
+        assert_eq!(slope_at(&v, 2.5), 1.0);
+        // The same times with other values give other slopes: the rise is the values', not the times'.
+        let flat: Vec<Vertex> = v.iter().map(|x| slope_vertex(x.time, 4.0, 1)).collect();
+        for time in [0.5, 1.5, 2.5] {
+            assert_eq!(slope_at(&flat, time), 0.0);
+        }
+    }
+
+    /// `Curve::GetVertexValue` (0x007D0310): a Bezier segment's value curve ends on its two vertices' values, with the
+    /// controls between them (`SlopeAt` 0x007D2760): moving the later vertex's value alone changes the slope.
+    #[test]
+    fn get_vertex_value_0x007d0310_ends_a_bezier_segments_value_curve() {
+        // Half way (s = 0.5) dV/ds is 0.75 * (v3 + v2 - v1 - v0), over a span of 3.
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 2.0, 4.0, 6.0]);
+        assert_eq!(slope_at(&v, 1.5), 2.0);
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [0.0, 2.0, 4.0, 12.0]);
+        assert_eq!(slope_at(&v, 1.5), 3.5);
+        let v = slope_bezier([0.0, 1.0, 2.0, 3.0], [-8.0, 2.0, 4.0, 6.0]);
+        assert_eq!(slope_at(&v, 1.5), 4.0);
+    }
+
+    /// `Curve::GetVertexValue` (0x007D0310): a vertex with no value field answers 0.0 (`FLDZ` at 0x007D0317, returned by
+    /// `ReadFloat` 0x004EBF70 at 0x004EBFAE), so `SlopeAt` takes it as a vertex of value 0.
+    #[test]
+    fn get_vertex_value_0x007d0310_of_a_vertex_with_no_value_is_zero() {
+        let unset = |time: f32| Vertex {
+            time,
+            transition: 1,
+            ..Default::default()
+        };
+        assert_eq!(unset(0.0).value, 0.0);
+        // The rise runs from 0 up to 10 over a span of 4.
+        let v = [unset(0.0), slope_vertex(4.0, 10.0, 1)];
+        assert_eq!(slope_at(&v, 2.0), 2.5);
+        // As the later vertex it ends a fall from 8 to 0.
+        let v = [slope_vertex(0.0, 8.0, 1), unset(4.0)];
+        assert_eq!(slope_at(&v, 2.0), -2.0);
+    }
+
     #[test]
     fn slope_at_is_zero_under_two_vertices() {
         assert_eq!(slope_at(&[], 1.0), 0.0);
