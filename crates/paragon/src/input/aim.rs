@@ -993,6 +993,46 @@ mod tests {
         assert_eq!(aim.target_type, TARGET_TYPE);
     }
 
+    /// `IsInTargetingMode` 0x0070B4E0 reads the targeting attribute of `g_abilityTargeting` (0x00C35F60), 0 until an aim is
+    /// begun: no aim up is not targeting mode.
+    #[test]
+    fn is_in_targeting_mode_0x0070b4e0_is_false_with_no_aim() {
+        let targeting = AbilityTargeting::default();
+        assert!(!targeting.is_in_targeting_mode());
+    }
+
+    /// 0x0070B4E0: `BeginScriptTargeting` (0x0070BB70) sets the same attribute, so a script's request up is targeting mode too,
+    /// and its end (0x0070AB60) takes it away.
+    #[test]
+    fn is_in_targeting_mode_0x0070b4e0_is_true_for_a_scripts_request() {
+        let mut targeting = AbilityTargeting::default();
+        script_aim(&mut targeting);
+        assert!(targeting.is_in_targeting_mode());
+        targeting.end();
+        assert!(!targeting.is_in_targeting_mode());
+    }
+
+    /// 0x0070B4E0 reads the global 0x00C35F60 (MOV ECX, 0xc35f60), not a field of the mode: the explore and combat modes
+    /// answer alike, so an aim begun in explore is still targeting mode once the mode is combat.
+    #[test]
+    fn is_in_targeting_mode_0x0070b4e0_is_one_answer_for_explore_and_combat() {
+        let mut interface = paragon_core::Interface::default();
+        interface.game_mode = paragon_core::GameMode::Explore;
+        let mut targeting = AbilityTargeting::default();
+        begin_targeting_from(
+            &mut interface,
+            &no_cells,
+            &mut targeting,
+            ABILITY,
+            CASTER,
+            ITEM,
+            TARGET_TYPE,
+        );
+        assert!(targeting.is_in_targeting_mode());
+        interface.game_mode = paragon_core::GameMode::Combat;
+        assert!(targeting.is_in_targeting_mode());
+    }
+
     /// `GameModeExplore::BeginTargeting` 0x0070BA30, the JZ at 0x0070BA69 not taken: with ClientOptions +0x614 set it shows
     /// "Target Required" and returns before `ResetAbilityTargeting` (0x0070BAC6), so the aim already up stays as it was.
     #[test]
