@@ -661,6 +661,135 @@ mod tests {
         );
     }
 
+    /// `AddCodexAlert` 0x00629D00 in the loading mode (`CMP EAX,9 / JZ` at 0x00629D32): no record made or rewritten, and
+    /// `Alerts` not notified.
+    #[test]
+    fn add_codex_alert_0x00629d00_in_the_loading_mode_does_nothing() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Loading, "cod_a", true);
+        assert!(alerts.list.is_empty());
+        assert_eq!(alerts.notified, 0);
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        let before = alerts.list.clone();
+        let notified = alerts.notified;
+        alerts.codex_alert(GameMode::Loading, "cod_b", true);
+        assert_eq!(alerts.list, before);
+        assert_eq!(alerts.notified, notified);
+    }
+
+    /// `AddCodexAlert` 0x00629D00 with no type 2 alert: `GetOrCreateByType(2)` (0x00629D3B) appends a new record, `New` set and
+    /// `ObjectID` 0xFFFFFFFF as `Alert::Alert` leaves them, after the others.
+    #[test]
+    fn add_codex_alert_0x00629d00_appends_a_new_codex_record() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", false, false);
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(alerts.list.len(), 2);
+        let a = &alerts.list[1];
+        assert_eq!((a.kind, a.new, a.object), (ALERT_CODEX, true, u32::MAX));
+    }
+
+    /// `AddCodexAlert` 0x00629D00: the first type 2 alert is rewritten in place; no record added, a later one left alone,
+    /// and the members it does not write (`New`, `ObjectID`, `IntegerArg`) kept.
+    #[test]
+    fn add_codex_alert_0x00629d00_rewrites_the_first_codex_alert_in_place() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView {
+            new: false,
+            object: 4,
+            amount: 6,
+            quest_resref: "old1".into(),
+            ..AlertView::of(ALERT_CODEX)
+        });
+        alerts.list.push(AlertView {
+            quest_resref: "old2".into(),
+            ..AlertView::of(ALERT_CODEX)
+        });
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(alerts.list.len(), 2);
+        let a = &alerts.list[0];
+        assert_eq!(
+            (a.quest_resref.as_str(), a.new, a.object, a.amount),
+            ("cod_a", false, 4, 6)
+        );
+        assert_eq!(alerts.list[1].quest_resref, "old2");
+    }
+
+    /// `AddCodexAlert` 0x00629D00 through `Alert::SetQuest` (0x00629D6A): `QuestResRef` becomes the entry passed.
+    #[test]
+    fn add_codex_alert_0x00629d00_writes_the_entry_as_quest_resref() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(alerts.list[0].quest_resref, "cod_a");
+        alerts.codex_alert(GameMode::Explore, "cod_b", false);
+        assert_eq!(
+            get(&[], &alerts, &["Alerts", "0", "QuestResRef"]).as_deref(),
+            Some("cod_b")
+        );
+    }
+
+    /// `AddCodexAlert` 0x00629D00 passes an empty wstring (0x00629D4F) as the name: a name the record held is cleared.
+    #[test]
+    fn add_codex_alert_0x00629d00_clears_the_name() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView {
+            quest_name: "Ants".into(),
+            ..AlertView::of(ALERT_CODEX)
+        });
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "QuestName"]).as_deref(), Some(""));
+    }
+
+    /// `AddCodexAlert` 0x00629D00 passes 0 as completed (`PUSH 0` at 0x00629D58): a true is cleared.
+    #[test]
+    fn add_codex_alert_0x00629d00_clears_completed() {
+        let mut alerts = Alerts::default();
+        alerts.list.push(AlertView {
+            quest_completed: true,
+            ..AlertView::of(ALERT_CODEX)
+        });
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(
+            get(&[], &alerts, &["Alerts", "0", "QuestCompleted"]).as_deref(),
+            Some("0")
+        );
+    }
+
+    /// `AddCodexAlert` 0x00629D00 writes its flag to `WasUber` (+0x170, slot +0x54 at 0x00629D94), either way.
+    #[test]
+    fn add_codex_alert_0x00629d00_writes_the_flag_as_was_uber_either_way() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Explore, "cod_a", true);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "WasUber"]).as_deref(), Some("1"));
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(get(&[], &alerts, &["Alerts", "0", "WasUber"]).as_deref(), Some("0"));
+    }
+
+    /// `AddCodexAlert` 0x00629D00 notifies `Alerts` (slot +0x24 at 0x00629D9F) on each call outside loading, even when the
+    /// fields are the same, so the list's digest changes; `UberAlerts` is not notified.
+    #[test]
+    fn add_codex_alert_0x00629d00_notifies_alerts_on_every_call() {
+        let mut alerts = Alerts::default();
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(alerts.notified, 1);
+        let digest = get(&[], &alerts, &["Alerts"]);
+        alerts.codex_alert(GameMode::Explore, "cod_a", false);
+        assert_eq!(alerts.notified, 2);
+        assert_ne!(get(&[], &alerts, &["Alerts"]), digest);
+        assert_eq!(alerts.uber_notified, 0);
+    }
+
+    /// `AddCodexAlert` 0x00629D00 touches only the type 2 record: the other types' alerts are as they were.
+    #[test]
+    fn add_codex_alert_0x00629d00_leaves_other_types_alone() {
+        let mut alerts = Alerts::default();
+        alerts.journal_alert(GameMode::Explore, "q", "Quest", true, false);
+        alerts.add_approval_change(7, "Alistair".into(), 2);
+        let before = alerts.list.clone();
+        alerts.codex_alert(GameMode::Explore, "cod_a", true);
+        assert_eq!(alerts.list[..2], before[..]);
+    }
+
     /// `Notifications::FindByType` 0x00628500, through `RemoveByType` 0x00628970: of several alerts of the type, the first
     /// in the list (the JZ at 0x0062854E) is the one found; the later stays.
     #[test]
