@@ -2714,6 +2714,16 @@ mod tests {
         }
     }
 
+    /// `ActionAnimateFace::SetPaused` (0x007CE990): the facial player is fetched (CALL 0x007CE3A0) and dropped, `paused` unread,
+    /// so a face plays on through a cut's pause; and a line with a face leaves its sound alone too (`ActionSpeakLine::SetPaused`).
+    #[test]
+    fn action_animate_face_set_paused_0x007ce990_never_pauses_the_face() {
+        assert!(!ANIMATE_FACE_PAUSES);
+        for paused in [true, false] {
+            assert_eq!(speak_line_pause(true, true, paused), None, "paused {paused}");
+        }
+    }
+
     /// A cut's actors bind and start as the exe's do: put back unless it is a line cut (except the leader when flagged), the
     /// pose's idle clip crossfades over the first half second and loops after its length, and the player starts at 45 degrees.
     #[test]
