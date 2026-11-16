@@ -82,8 +82,9 @@ pub fn room_passes<'a>(
 ///
 /// The room test (0x0053D210) in front of the Version is [`candidates`]'s, on the one room. The second room the exe tries
 /// where the first fails (0x0053D32D-0x0053D33F, skipped at -1) is not ported: `ChooseForMoving` (0x00464560) passes -1
-/// in each of its calls, and only `ChooseForLevel` (0x00464310) passes one, read through the object's slot +0x178 by
-/// its flag 0x100000 (0x0046437E), which Paragon's level props do not read yet.
+/// in each of its calls, and `ChooseForLevel` (0x00464310) passes -1 too (0x00464360) but for a renderable whose owner
+/// (slot +0x38) has the flag 0x100000 (0x0046437E), whose slot +0x178 then gives both rooms (0x0046439B); the level's
+/// props choose through [`candidates`] with the one room.
 pub fn point_light_score(light: &impl PointLightNode, at: Vec3, size: f32) -> f32 {
     let reach = light.reach() + size;
     let squared = light.position().distance_squared(at);
@@ -157,8 +158,8 @@ pub fn choose<'a, L: PointLightNode>(
 /// The room test (0x0053D210) in front of it is [`nearest_probe`]'s, on the one room: a probe that fails it is left out
 /// of the choice, where the exe stores it a score of 0 (0x0053D411) that `ChooseFor` does not count (0x00463FF9). The
 /// second room the exe tries when the first fails (0x0053D400) is left as [`point_light_score`]'s is: -1 from
-/// `ChooseForMoving` (0x00464560), and `ChooseForLevel` (0x00464310) passes one only for an object of flag 0x100000,
-/// read through its slot +0x178 (0x0046437E), which Paragon's level props do not read yet.
+/// `ChooseForMoving` (0x00464560), and from `ChooseForLevel` (0x00464310) one only for a renderable whose owner has the
+/// flag 0x100000 (0x0046437E), given by the owner's slot +0x178 (0x0046439B).
 pub fn light_probe_score(place: Vec3, at: Vec3) -> f32 {
     let d = place.distance(at);
     let d = if d == 0.0 { PROBE_LEAST_DISTANCE } else { d };
