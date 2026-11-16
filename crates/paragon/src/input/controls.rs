@@ -105,7 +105,7 @@ pub struct Orbit {
     /// The pre-move byte `s_movePressed` (0x00C35E77): set by `PreMoveCharacterToLocationMessage` (0x0070AAF0), which the act button's
     /// press sends where the input context lets it through; cleared by `MoveCharacterToLocationMessage` (0x0070C9CF) and by
     /// `UpdateInputContext` ([`Orbit::disarm`]).
-    pre_move: bool,
+    pre_move: paragon_core::MovePressed,
     /// The latch and its travel (`ReadInput`'s +0x10 and +0x18, core's rule): the camera takes the mouse only while
     /// `latched` is set (camera.rs).
     #[deref]
@@ -119,14 +119,14 @@ impl Orbit {
     /// The pre-move byte (0x00C35E77): armed by the act button's press (`PreMoveCharacterToLocationMessage`), cleared
     /// once the orbit latches (0x0071016C).
     pub fn armed(&self) -> bool {
-        self.pre_move
+        self.pre_move.armed()
     }
 
     /// `s_movePressed = 0` (0x00C35E77), as `GameModeExplore::UpdateInputContext` (0x00710120) writes it: while the camera looks
     /// (0x0071016C), a box is dragged (0x00710191), an ability is aimed (0x007101B6), and, at its end, when the pick's ground record
     /// (+0xD0) is not there or not walkable (+0xD4: 0x007108D9).
     pub fn disarm(&mut self) {
-        self.pre_move = false;
+        self.pre_move.disarm();
     }
 }
 
@@ -281,9 +281,6 @@ fn can_move_to(
     walkable_byte && mover_exists && grid.is_none_or(|g| crate::movement::walk::is_location_safe(g, at, probe))
 }
 
-/// The index `sound_gui`'s "Click" is played with (`PUSH 3` before the slot 0x124 call, 0x0070CA00).
-const CLICK_SOUND_INDEX: i32 = 3;
-
 /// The act button: its press arms, its travel latches the orbit, its release acts on what is under the cursor
 /// ([`UnderCursor`], this frame's pick).
 pub(crate) fn act_button(
@@ -311,7 +308,7 @@ pub(crate) fn act_button(
         // `PreMoveCharacterToLocationMessage` (0x0070AAF0: `s_movePressed = 1`) is sent on the press (and on a double-click) where the
         // context gate lets it through (the cursor over nothing or bare ground).
         if orbit.move_context {
-            orbit.pre_move = true;
+            orbit.pre_move.press();
         }
     }
     // The camera's buttons (CameraControlMode 14, CameraPanMode 16, LookAndRunForward 6) are allowed by the explore and
@@ -343,10 +340,10 @@ pub(crate) fn act_button(
         }
         return;
     }
-    // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" (row 3: 0x0070CA00
-    // `CALL` slot 0x124 on the GUI system, `PlayGUISound(3, "Click")`) and stops; else it clears the byte and goes on to the move.
-    if move_message && !std::mem::take(&mut orbit.pre_move) {
-        sounds.push(CLICK_SOUND_INDEX, "Click");
+    // `MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear the handler plays the interface's "Click" and stops;
+    // else it clears the byte and goes on to the move (core's `MovePressed::release`).
+    if move_message && !orbit.pre_move.release() {
+        sounds.push(paragon_core::CLICK_SOUND_INDEX, paragon_core::CLICK_SOUND);
         return;
     }
     if !acts {
@@ -374,10 +371,12 @@ pub(crate) fn act_button(
                 act_on(&mut world, &install.0, &mut cache, talks.as_deref(), target, talkers);
             }
         }
-        UnderCursor::Ground { walkable: true, at } => ground.0 = Some(Clicked::At(at)),
         // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
-        // unwalkable ground leaves the destination where it was (DAOLib dev/LIBRARY.md).
-        UnderCursor::Ground { walkable: false, .. } => info!("the ground under the cursor is not walkable"),
+        // unwalkable ground leaves the destination where it was (core's `move_destination`, 0x0070CA50).
+        UnderCursor::Ground { walkable, at } => match paragon_core::move_destination(at, walkable) {
+            Some(at) => ground.0 = Some(Clicked::At(at)),
+            None => info!("the ground under the cursor is not walkable"),
+        },
         UnderCursor::Nothing => {}
     }
 }

@@ -923,6 +923,50 @@ pub fn move_click(f: &mut Functions<'_>, point: Vec3, ground: Option<Ground>) {
     f.send_training_event(TRAINING_MOVE, None);
 }
 
+/// The pre-move byte `s_movePressed` (0x00C35E77), which `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0) tests. It is
+/// set by `PreMoveCharacterToLocationMessage` (0x0070AAF0) on the act button's press, and cleared by the release's handler
+/// (0x0070CA18) and by `GameModeExplore::UpdateInputContext` (0x00710120).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MovePressed(bool);
+
+impl MovePressed {
+    /// `PreMoveCharacterToLocationMessage` (0x0070AAF0): `s_movePressed = 1`.
+    pub fn press(&mut self) {
+        self.0 = true;
+    }
+
+    /// Whether a press has armed the move.
+    pub fn armed(self) -> bool {
+        self.0
+    }
+
+    /// `s_movePressed = 0`, as `UpdateInputContext` (0x00710120) writes it.
+    pub fn disarm(&mut self) {
+        self.0 = false;
+    }
+
+    /// The release's test of the byte in `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0). Unarmed
+    /// (`0070c9c7 CMP byte ptr [0x00c35e77],0 / JNZ`), the handler plays the interface's [`CLICK_SOUND`] at row
+    /// [`CLICK_SOUND_INDEX`] and does nothing else: the answer is false. Armed, it clears the byte (`0070ca18`) and goes on
+    /// to the move: the answer is true.
+    pub fn release(&mut self) -> bool {
+        std::mem::take(&mut self.0)
+    }
+}
+
+/// The interface sound row an unarmed move release plays (`0070c9f6 PUSH 0x3` for the GUI system's slot 0x124 call at 0x0070CA00).
+pub const CLICK_SOUND_INDEX: i32 = 3;
+/// The name played with it (the wide string at 0x00B05DAC, pushed at 0x0070C9D0).
+pub const CLICK_SOUND: &str = "Click";
+
+/// The armed release's ground test in `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0). The move goes to the pick's
+/// ground point only where `CanMoveTo` judged it walkable (the explore's +0xD4, `0070ca50 CMP byte ptr [ESI+0xd4],AL / JZ`).
+/// With no ground picked (+0xD0 null, `0070ca5e TEST EAX,EAX / JZ`) the caller has no point to pass. Where there is a point,
+/// [`move_click`] does the move.
+pub fn move_destination<P>(at: P, walkable: bool) -> Option<P> {
+    walkable.then_some(at)
+}
+
 /// The training mode's step a move click answers (`SendEvent(0x431, 0)` at the end of 0x0070C9A0).
 const TRAINING_MOVE: i32 = 0x431;
 
@@ -4221,6 +4265,80 @@ mod tests {
         move_click(&mut functions, here, None);
         assert!(w.get(hero).unwrap().commands.is_empty(), "the repeat ordered nothing");
         assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), Some(&1));
+    }
+
+    /// `HandleMessage_MoveCharacterToLocationMessage` (0x0070C9A0): with `s_movePressed` clear (`0070c9ce JNZ` not taken) the
+    /// release only plays the Click and goes no further: no move.
+    #[test]
+    fn move_character_to_location_0x0070c9a0_an_unarmed_release_only_clicks() {
+        let mut pressed = MovePressed::default();
+        assert!(!pressed.release(), "unarmed: the Click, no move");
+        assert!(!pressed.armed());
+    }
+
+    /// 0x0070C9A0: an armed release clears the byte (`0070ca18 MOV byte ptr [0x00c35e77],0`) and goes on to the move; a second
+    /// release with no press between finds it clear and only clicks.
+    #[test]
+    fn move_character_to_location_0x0070c9a0_the_armed_release_disarms() {
+        let mut pressed = MovePressed::default();
+        pressed.press();
+        assert!(pressed.release(), "armed: on to the move");
+        assert!(!pressed.armed());
+        assert!(!pressed.release(), "the second release: the Click");
+        pressed.press();
+        pressed.disarm();
+        assert!(!pressed.release(), "disarmed by the input context: the Click");
+    }
+
+    /// 0x0070C9A0: the move goes to the picked ground only where it is walkable (`0070ca50 CMP byte ptr [ESI+0xd4],AL / JZ`).
+    #[test]
+    fn move_character_to_location_0x0070c9a0_unwalkable_ground_is_no_move() {
+        let at = Vec3::new(1.0, 2.0, 3.0);
+        assert_eq!(move_destination(at, false), None);
+        assert_eq!(move_destination(at, true), Some(at));
+    }
+
+    /// 0x0070C9A0: a dead controlled creature (slot 0x1D0 nonzero, `0070ca4e JNZ 0x0070cab5`) skips the MoveTo and the tutorial's
+    /// event both: a training step waiting for 1073 is not answered.
+    #[test]
+    fn move_character_to_location_0x0070c9a0_a_dead_creature_tells_the_training_nothing() {
+        use crate::vm::machine::{Op, Script};
+        use crate::vm::value::Value;
+        use std::sync::Arc;
+        struct Tutorial(Arc<Script>);
+        impl crate::vm::events::Scripts for Tutorial {
+            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+                (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
+            }
+        }
+        let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
+        let hero = w.hero();
+        crate::party::select_all(&mut w);
+        w.interface.training_mode = 2;
+        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+            step: 1,
+            kind: TRAINING_MOVE,
+            event: None,
+        });
+        w.set_dead_for_test(hero, true);
+        let mut scripts = Tutorial(Arc::new(Script::assemble(
+            crate::tutorials::TUTORIAL_EVENT_SCRIPT,
+            vec![
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::String("moved".into())),
+                Op::Const(Value::Object(hero)),
+                Op::Action {
+                    command: SET_LOCAL_INT,
+                    args: 3,
+                },
+                Op::Retn,
+            ],
+        )));
+        let mut functions = commands(&mut w);
+        functions.scripts = Some(&mut scripts);
+        move_click(&mut functions, Vec3::new(0.0, 10.0, 0.0), None);
+        assert_eq!(goal(&w, f[0]), None);
+        assert_eq!(w.get(hero).unwrap().locals.ints.get("moved"), None);
     }
 
     /// The events a move click queued, as (kind, creator, target), in order (no scripts given: `order_received`'s event
