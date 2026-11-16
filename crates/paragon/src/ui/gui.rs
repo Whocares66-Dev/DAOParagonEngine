@@ -4084,13 +4084,10 @@ fn chargen_message(
             for step in steps {
                 match step {
                     ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
-                    ResetCreatureStep::RefreshPaperdoll(Some(hero)) => {
+                    ResetCreatureStep::RefreshPaperdoll(hero) => {
                         state.preset_at = 0.0;
                         appearance_sliders(state, &mut tree, install, talks);
                         info!("character creation: the hero made again ({hero})");
-                    }
-                    ResetCreatureStep::RefreshPaperdoll(None) => {
-                        warn!("character creation: the hero could not be made again");
                     }
                     ResetCreatureStep::SetCharGenCreature(_) => {}
                 }

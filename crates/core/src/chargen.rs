@@ -1416,12 +1416,10 @@ pub enum ResetCreatureStep {
     ClearCharGenCreature,
     /// The paperdoll given the new hero with its preset reloaded (`GUIPaperdoll::Refresh(hero, 1, 1)` 0x007B8470 at
     /// 0x007384C4): the Preset slider put at 0 (`FLDZ` at 0x007B84DD) and that entry's head loaded, the paper creature
-    /// made again. None where the reset left no hero creature, for which `Refresh` only forgets its creature
-    /// (`JZ` at 0x007B84AB).
-    RefreshPaperdoll(Option<u32>),
-    /// `CharGenCreature` published as the hero (`SetObject` 0x005C6650 at 0x00738510), none where there is no hero
-    /// creature (EBX left 0, 0x007384C9).
-    SetCharGenCreature(Option<u32>),
+    /// made again.
+    RefreshPaperdoll(u32),
+    /// `CharGenCreature` published as the new hero (`SetObject` 0x005C6650 at 0x00738510).
+    SetCharGenCreature(u32),
 }
 
 /// `GUI::GUICharGen::HandleMessage_CharGenResetCreatureMessage` (0x00738410), which the movie sends as creation's first
@@ -1429,13 +1427,21 @@ pub enum ResetCreatureStep {
 /// 0x0069E120 at 0x0073848E, `load_template` passed on), then the party's hero after the reset (`CCParty::GetHero`
 /// 0x0062F390 at 0x0073849C, `GetCreatureById` 0x005D58C0) made the screen's creature (+0xC0, 0x007384BE), given to the
 /// paperdoll and published as `CharGenCreature`. The message is always handled (`MOV AL,1` at 0x00738537).
+///
+/// Left, as the game cannot reach them:
+/// - No player on the client (`JZ` at 0x0073848A) skips the reset, and the very next instruction reads that null
+///   player's party (`[ESI+0x58]`, 0x00738493): the client holds its player throughout creation.
+/// - No hero creature after the reset: the null test at 0x007384CB comes after the hero's id is read through that
+///   pointer (`Attribute::Get` of hero+4, `[ECX+0xC]`, at 0x007384AE), which faults on none. The reset leaves none only
+///   where the default player's template cannot be loaded (`CreateHero` 0x0069D910), and every install has it. The steps
+///   so carry the world's hero as it stands after the reset.
 pub fn handle_message_char_gen_reset_creature_message(
     world: &mut crate::World,
     load_template: impl FnOnce(&mut crate::World, u32) -> bool,
 ) -> Vec<ResetCreatureStep> {
     let mut steps = vec![ResetCreatureStep::ClearCharGenCreature];
     reset_for_char_gen(world, load_template);
-    let hero = Some(world.hero()).filter(|h| world.get(*h).is_some());
+    let hero = world.hero();
     steps.push(ResetCreatureStep::RefreshPaperdoll(hero));
     steps.push(ResetCreatureStep::SetCharGenCreature(hero));
     steps
@@ -5353,6 +5359,26 @@ mod chargen_tests {
         assert!(matches!(steps[2], ResetCreatureStep::SetCharGenCreature(_)));
     }
 
+    /// `CharGenResetCreature` (0x00738410) resets the player for creation (`ResetForCharGen` 0x0069E120 at 0x0073848E):
+    /// the play time is back to 0, the old hero and the old party are deleted, a new party holds the new hero alone, and
+    /// the default template is asked for once, over the new hero.
+    #[test]
+    fn char_gen_reset_creature_0x0073848e_resets_the_player_for_creation() {
+        let mut w = World::default();
+        w.tick(30.0);
+        let (old, party) = (w.hero(), w.party());
+        let mut laid_on = Vec::new();
+        crate::chargen::handle_message_char_gen_reset_creature_message(&mut w, |_, h| {
+            laid_on.push(h);
+            true
+        });
+        assert_eq!(laid_on, [w.hero()]);
+        assert!(w.get(old).is_none() && w.get(party).is_none());
+        assert_ne!(w.party(), party);
+        assert_eq!(party_members(&w), [w.hero()]);
+        assert_eq!(w.play_time() as i32, 0);
+    }
+
     /// `CharGenResetCreature` (0x00738410): the player is reset for creation (`ResetForCharGen` at 0x0073848E) before the
     /// hero is read, so the paperdoll is refreshed with the new hero (0x007384C4) and `CharGenCreature` published as it
     /// (0x00738510), the old hero and party deleted and the play time back to 0.
@@ -5376,26 +5402,8 @@ mod chargen_tests {
             steps,
             [
                 ResetCreatureStep::ClearCharGenCreature,
-                ResetCreatureStep::RefreshPaperdoll(Some(hero)),
-                ResetCreatureStep::SetCharGenCreature(Some(hero)),
-            ]
-        );
-    }
-
-    /// `CharGenResetCreature` (0x00738410): where the template's load fails the reset leaves no hero creature, so the
-    /// paperdoll is refreshed with none (`Refresh`'s `JZ` at 0x007B84AB: no preset reloaded) and `CharGenCreature` is
-    /// published as none (EBX left 0, 0x007384C9).
-    #[test]
-    fn char_gen_reset_creature_0x007384c9_an_unmade_hero_is_published_as_none() {
-        use crate::chargen::{ResetCreatureStep, handle_message_char_gen_reset_creature_message};
-        let mut w = World::default();
-        let steps = handle_message_char_gen_reset_creature_message(&mut w, |_, _| false);
-        assert_eq!(
-            steps,
-            [
-                ResetCreatureStep::ClearCharGenCreature,
-                ResetCreatureStep::RefreshPaperdoll(None),
-                ResetCreatureStep::SetCharGenCreature(None),
+                ResetCreatureStep::RefreshPaperdoll(hero),
+                ResetCreatureStep::SetCharGenCreature(hero),
             ]
         );
     }
