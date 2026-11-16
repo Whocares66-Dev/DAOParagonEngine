@@ -2710,6 +2710,65 @@ mod tests {
         }
     }
 
+    /// A conversation's header as `HasConvHeader` (0x007EF150) reads it, padded with zeros to `len` bytes.
+    fn conv_file(len: usize) -> Vec<u8> {
+        let mut file = b"GFF V4.0PC  CONVV0.1".to_vec();
+        file.resize(len, 0);
+        file
+    }
+
+    /// `HasConvHeader` (0x007EF150): "GFF ", "V4.0" at 0 and 4, "CONV", "V0.1" at 12 and 16, past 0x1C bytes, is a conversation.
+    #[test]
+    fn has_conv_header_0x007ef150_a_full_header_is_a_conversation() {
+        assert!(has_conv_header(&conv_file(0x40)));
+    }
+
+    /// `HasConvHeader` (0x007EF150): the length must be above 0x1C (JBE at 0x007EF15A): 0x1C bytes are refused, 0x1D taken.
+    #[test]
+    fn has_conv_header_0x007ef150_needs_more_than_0x1c_bytes() {
+        assert!(!has_conv_header(&conv_file(0x1C)));
+        assert!(has_conv_header(&conv_file(0x1D)));
+        assert!(!has_conv_header(&conv_file(0x14)));
+    }
+
+    /// `HasConvHeader` (0x007EF150): the GFF magic and version are checked (0x007EF15C, 0x007EF164).
+    #[test]
+    fn has_conv_header_0x007ef150_checks_the_gff_magic_and_version() {
+        let mut file = conv_file(0x20);
+        file[0..4].copy_from_slice(b"GFX ");
+        assert!(!has_conv_header(&file));
+        let mut file = conv_file(0x20);
+        file[4..8].copy_from_slice(b"V3.2");
+        assert!(!has_conv_header(&file));
+    }
+
+    /// `HasConvHeader` (0x007EF150): the file type and its version are checked (0x007EF16D, 0x007EF176).
+    #[test]
+    fn has_conv_header_0x007ef150_checks_the_file_type_and_version() {
+        let mut file = conv_file(0x20);
+        file[12..16].copy_from_slice(b"UTC ");
+        assert!(!has_conv_header(&file));
+        let mut file = conv_file(0x20);
+        file[16..20].copy_from_slice(b"V0.2");
+        assert!(!has_conv_header(&file));
+    }
+
+    /// `HasConvHeader` (0x007EF150) reads no word at 8: the platform may be anything.
+    #[test]
+    fn has_conv_header_0x007ef150_ignores_the_platform() {
+        for platform in [b"PC  ", b"\0\0\0\0", b"X360", b"zzzz"] {
+            let mut file = conv_file(0x20);
+            file[8..12].copy_from_slice(platform);
+            assert!(has_conv_header(&file));
+        }
+    }
+
+    /// `HasConvHeader` (0x007EF150): no data is no conversation (0x007EF154).
+    #[test]
+    fn has_conv_header_0x007ef150_no_data_is_no_conversation() {
+        assert!(!has_conv_header(&[]));
+    }
+
     #[test]
     fn opening_and_ending_a_conversation() {
         let mut file = b"GFF V4.0\0\0\0\0CONVV0.1".to_vec();
