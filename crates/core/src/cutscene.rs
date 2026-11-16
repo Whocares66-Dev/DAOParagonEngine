@@ -2971,7 +2971,6 @@ mod tests {
             [2, 0, 1],
             "the flagged actor first"
         );
-        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.00005) && !has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
         assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
         assert!(!skip(2.0, 1.0).set_skipped);
     }
@@ -3087,6 +3086,56 @@ mod tests {
         const STOP: f32 = 2.0;
         assert!(TIME + SEEK_NEAR as f32 >= START, "a float sum would hold it");
         assert!(!has_realign_cont_at(&[(true, START, STOP)], TIME));
+    }
+
+    /// `HasRealignContAt` (0x007D0A50): a head tracking with RealignCont clear (+0x31, 0x007D0ACF) never holds the time.
+    #[test]
+    fn has_realign_cont_at_needs_realign_cont() {
+        assert!(!has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
+        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.5));
+    }
+
+    /// `HasRealignContAt` (0x007D0A50): a time strictly inside [start, stop] is held.
+    #[test]
+    fn has_realign_cont_at_holds_inside_the_interval() {
+        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.0));
+        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 1.25));
+        assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.0));
+        assert!(!has_realign_cont_at(&[(true, 1.0, 2.0)], 0.5));
+        assert!(!has_realign_cont_at(&[(true, 1.0, 2.0)], 2.5));
+    }
+
+    /// `HasRealignContAt` (0x007D0A50): the start holds up to time + 1e-4 (0x007D0AEC): at time 0 a start of the float just under
+    /// 1e-4 holds, the float just over it does not.
+    #[test]
+    fn has_realign_cont_at_start_edge_has_1e4_slack() {
+        let under = 1e-4_f32;
+        let over = f32::from_bits(under.to_bits() + 1);
+        assert!(f64::from(under) < SEEK_NEAR && f64::from(over) > SEEK_NEAR);
+        assert!(has_realign_cont_at(&[(true, under, 1.0)], 0.0));
+        assert!(!has_realign_cont_at(&[(true, over, 1.0)], 0.0));
+    }
+
+    /// `HasRealignContAt` (0x007D0A50): the stop holds while time - 1e-4 <= stop (0x007D0AFC): a stop of 0 holds at the float just
+    /// under 1e-4, not at the float just over it.
+    #[test]
+    fn has_realign_cont_at_stop_edge_has_1e4_slack() {
+        let under = 1e-4_f32;
+        let over = f32::from_bits(under.to_bits() + 1);
+        assert!(has_realign_cont_at(&[(true, -1.0, 0.0)], under));
+        assert!(!has_realign_cont_at(&[(true, -1.0, 0.0)], over));
+    }
+
+    /// `HasRealignContAt` (0x007D0A50): one holding action among others is enough; none, or none holding, is false.
+    #[test]
+    fn has_realign_cont_at_any_one_is_enough() {
+        let miss = (true, 5.0, 6.0);
+        let off = (false, 0.0, 10.0);
+        let hit = (true, 1.0, 2.0);
+        assert!(has_realign_cont_at(&[miss, off, hit], 1.5));
+        assert!(has_realign_cont_at(&[hit, miss], 1.5));
+        assert!(!has_realign_cont_at(&[miss, off], 1.5));
+        assert!(!has_realign_cont_at(&[], 1.5));
     }
 
     /// The exe's rules for what a cut does to its actors: a jump made at bind only from a start at or before 0; the active camera kept
