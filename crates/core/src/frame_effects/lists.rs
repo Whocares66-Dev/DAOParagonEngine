@@ -555,10 +555,11 @@ impl<F: EffectFiles> FrameEffects<F> {
     }
 
     /// The area's row of areadata.gda over its list's da_hsvmatrix, where it has one (0x0067AFD0): an area's list without
-    /// one has no matrix and no curve drawn.
+    /// one has no matrix and no curve drawn. The matrix is the first of the list named so in any case (`Find` 0x00456CA0
+    /// at 0x0067B03E); each value goes by `SetFloatParameter` 0x0067A1D0, the resource named exactly and set at once.
     pub fn apply_grade(&mut self, grade: Option<&Grade>) {
         let Some(grade) = grade else { return };
-        if let Some(matrix) = self.area.iter_mut().find(|i| i.program.id == "da_hsvmatrix") {
+        if let Some(matrix) = self.find_area("da_hsvmatrix") {
             matrix.set_value("Brightness", grade.brightness);
             matrix.set_value("Contrast", grade.contrast);
             matrix.set_value("Hue", grade.hue);
@@ -1089,6 +1090,146 @@ mod tests {
         assert_eq!(e.book_state, BLUR_OFF);
         e.book_blur(false, &mut was_up, false, &mut was_back);
         assert!(e.last[0].enabled, "no fall of the back: no second close");
+    }
+
+    /// A program `id` with the four floats ApplyAreaDataGrade 0x0067AFD0 sets, named `names`, each at 0.5.
+    fn graded(id: &str, names: [&str; 4]) -> Arc<Program> {
+        Arc::new(Program {
+            floats: names
+                .map(|name| FloatResource {
+                    name: name.to_owned(),
+                    value: 0.5,
+                })
+                .to_vec(),
+            ..Arc::unwrap_or_clone(named(id, 0, 0, true))
+        })
+    }
+
+    const GRADE_FLOATS: [&str; 4] = ["Brightness", "Contrast", "Hue", "Saturation"];
+
+    fn a_grade() -> Grade {
+        Grade {
+            brightness: 1.25,
+            contrast: 1.5,
+            hue: 4.0,
+            saturation: 0.75,
+        }
+    }
+
+    fn values(i: &Instance) -> [f32; 4] {
+        GRADE_FLOATS.map(|n| i.get(n))
+    }
+
+    /// LoadFile 0x004582B0 runs first (0x0067B00F), so the row's values replace the `.arl`'s on the da_hsvmatrix it loaded.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_after_the_load_replaces_the_arl_values() {
+        let mut e = Effects::default();
+        e.library
+            .insert("da_hsvmatrix".to_owned(), Some(graded("da_hsvmatrix", GRADE_FLOATS)));
+        let arl = [("Brightness".to_owned(), 3.0), ("Hue".to_owned(), 9.0)];
+        e.set_area([("da_hsvmatrix", &arl[..])], Some(&a_grade()));
+        assert_eq!(values(&e.area[0]), [1.25, 1.5, 4.0, 0.75]);
+    }
+
+    /// Find 0x00456CA0 (0x0067B03E): the first of the area's list named da_hsvmatrix in any case.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_finds_the_first_matrix_in_any_case() {
+        let mut e = Effects::default();
+        e.area
+            .push(Instance::new(graded("DA_HSVMatrix", GRADE_FLOATS), Owner::Game));
+        e.area
+            .push(Instance::new(graded("da_hsvmatrix", GRADE_FLOATS), Owner::Game));
+        e.apply_grade(Some(&a_grade()));
+        assert_eq!(values(&e.area[0]), [1.25, 1.5, 4.0, 0.75]);
+        assert_eq!(values(&e.area[1]), [0.5; 4]);
+    }
+
+    /// No da_hsvmatrix in the list (0x0067B0A5): nothing is set.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_without_a_matrix_touches_nothing() {
+        let mut e = Effects::default();
+        e.area
+            .push(Instance::new(graded("da_bloom", GRADE_FLOATS), Owner::Game));
+        e.apply_grade(Some(&a_grade()));
+        assert_eq!(values(&e.area[0]), [0.5; 4]);
+    }
+
+    /// The row's Brightness, Contrast, Hue and Saturation each go to the matrix's float of that name (0x0067B0DA,
+    /// 0x0067B10E, 0x0067B142, 0x0067B176).
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_sets_the_four_values() {
+        let mut e = Effects::default();
+        e.area
+            .push(Instance::new(graded("da_hsvmatrix", GRADE_FLOATS), Owner::Game));
+        let grade = Grade {
+            brightness: 2.0,
+            contrast: 3.0,
+            hue: -20.0,
+            saturation: 0.0,
+        };
+        e.apply_grade(Some(&grade));
+        assert_eq!(e.area[0].get("Brightness"), 2.0);
+        assert_eq!(e.area[0].get("Contrast"), 3.0);
+        assert_eq!(e.area[0].get("Hue"), -20.0);
+        assert_eq!(e.area[0].get("Saturation"), 0.0);
+    }
+
+    /// SetValue 0x0045ED90: the value at once, no clamp, a running ramp stopped.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_sets_at_once_stopping_a_ramp() {
+        let mut e = Effects::default();
+        e.area
+            .push(Instance::new(graded("da_hsvmatrix", GRADE_FLOATS), Owner::Game));
+        let at = e.area[0].float_at("Brightness").expect("brightness");
+        e.area[0].floats[at] = Float {
+            value: 0.5,
+            ramp: Some(ramp(0.0, 2.0, 1.0)),
+        };
+        let grade = Grade {
+            brightness: 40.0,
+            ..a_grade()
+        };
+        e.apply_grade(Some(&grade));
+        assert_eq!(e.area[0].floats[at].value, 40.0);
+        assert!(e.area[0].floats[at].ramp.is_none());
+        assert_eq!(e.area[0].get("Brightness"), 40.0);
+    }
+
+    /// FindResource 0x004602D0 names the resource exactly: a float in another case, or none, is not set.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_names_the_resources_exactly() {
+        let mut e = Effects::default();
+        e.area.push(Instance::new(
+            graded("da_hsvmatrix", ["brightness", "Contrast", "HUE", "Other"]),
+            Owner::Game,
+        ));
+        e.apply_grade(Some(&a_grade()));
+        assert_eq!(e.area[0].get("brightness"), 0.5);
+        assert_eq!(e.area[0].get("Contrast"), 1.5);
+        assert_eq!(e.area[0].get("HUE"), 0.5);
+        assert_eq!(e.area[0].get("Other"), 0.5);
+    }
+
+    /// No row for the area (GetFloat false at 0x0067B0C8 and after): the matrix keeps its values.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_without_a_row_keeps_the_values() {
+        let mut e = Effects::default();
+        e.area
+            .push(Instance::new(graded("da_hsvmatrix", GRADE_FLOATS), Owner::Game));
+        e.apply_grade(None);
+        assert_eq!(values(&e.area[0]), [0.5; 4]);
+    }
+
+    /// Only da_hsvmatrix is graded: another area effect with the same floats keeps its own.
+    #[test]
+    fn apply_area_data_grade_0x0067afd0_grades_only_the_matrix() {
+        let mut e = Effects::default();
+        e.area.push(Instance::new(graded("da_tint", GRADE_FLOATS), Owner::Game));
+        e.area
+            .push(Instance::new(graded("da_hsvmatrix", GRADE_FLOATS), Owner::Game));
+        e.apply_grade(Some(&a_grade()));
+        assert_eq!(values(&e.area[0]), [0.5; 4]);
+        assert_eq!(values(&e.area[1]), [1.25, 1.5, 4.0, 0.75]);
     }
 
     /// SetBlurState 0x0064C420 with no blur effect (this+0 null, 0x0064C42C): the mode is only stored.
