@@ -2971,10 +2971,33 @@ mod tests {
             [2, 0, 1],
             "the flagged actor first"
         );
-        assert!(has_headtracking_action(&[4, 28]) && !has_headtracking_action(&[4]));
         assert!(has_realign_cont_at(&[(true, 1.0, 2.0)], 2.00005) && !has_realign_cont_at(&[(false, 1.0, 2.0)], 1.5));
         assert_eq!(skip(0.0, 1.0).state, STATE_ENDING);
         assert!(!skip(2.0, 1.0).set_skipped);
+    }
+
+    /// `HasHeadtrackingAction` (0x007D09C0): any action of kind 28 (0x007D0A10), first, last or among others, is a head tracking.
+    #[test]
+    fn has_headtracking_action_finds_one_anywhere_in_the_list() {
+        let ht = ActionKind::Headtracking as u8;
+        assert_eq!(ht, 28);
+        assert!(has_headtracking_action(&[ht]));
+        assert!(has_headtracking_action(&[ht, 4, 7]), "first");
+        assert!(has_headtracking_action(&[4, 7, ht]), "last");
+        assert!(has_headtracking_action(&[4, ht, 7, ht]), "among others, twice");
+    }
+
+    /// `HasHeadtrackingAction` (0x007D09C0): no action of kind 28 is no head tracking, kinds next to 28 included.
+    #[test]
+    fn has_headtracking_action_is_false_without_kind_28() {
+        assert!(!has_headtracking_action(&[4]));
+        assert!(!has_headtracking_action(&[27, 29, 0, 255]));
+    }
+
+    /// `HasHeadtrackingAction` (0x007D09C0): an actor with no actions has none (the loop never runs, 0x007D09DE).
+    #[test]
+    fn has_headtracking_action_is_false_with_no_actions() {
+        assert!(!has_headtracking_action(&[]));
     }
 
     /// 0x00691E23 / 0x00691E2A: with a marker the seconds have not reached, the skip seeks there and does nothing else: the
