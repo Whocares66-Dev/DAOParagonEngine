@@ -2475,6 +2475,111 @@ mod tests {
         assert_eq!(off.mode, Mode::Off);
     }
 
+    /// `ResetToNeutralNoRestart` (0x006CAB40) on an automatic look-at: one `Apply` with the returning aim (the identity) and
+    /// [`RESET_TO_NEUTRAL_DT`] snaps every turned part to neutral in that single call.
+    #[test]
+    fn reset_to_neutral_no_restart_snaps_an_automatic_look_at_to_neutral() {
+        let mut p = parts([true; 3]);
+        p.switches.primary = [true; 3];
+        run(&mut p, (0.6, 0.3), 1.0);
+        assert_ne!(p.head.current(), Quat::IDENTITY);
+        assert_ne!(p.eyes.current(), Quat::IDENTITY);
+        assert_ne!(p.body.current(), Quat::IDENTITY);
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral_no_restart(&mut p);
+        for c in [p.eyes, p.head, p.body] {
+            assert!(angle_of(c.current()) < 1e-6, "{:?}", c.current());
+        }
+    }
+
+    /// `ResetToNeutralNoRestart` (0x006CAB40) ends with the mode 0 whatever it was (0x006CAB74), and an automatic look-at is not
+    /// enabled again, unlike `ResetToNeutral` (0x006CAB90).
+    #[test]
+    fn reset_to_neutral_no_restart_ends_off_from_every_mode() {
+        for mode in [Mode::Off, Mode::Automatic, Mode::Returning] {
+            let mut p = parts([true; 3]);
+            run(&mut p, (0.6, 0.0), 1.0);
+            let mut aim = Aim { mode, ..Aim::default() };
+            aim.reset_to_neutral_no_restart(&mut p);
+            assert_eq!(aim.mode, Mode::Off, "from {mode:?}");
+        }
+    }
+
+    /// `ResetToNeutralNoRestart` (0x006CAB40) sets the three blend timers (+0x24, +0x68, +0xAC) to -1.0 in every mode
+    /// (0x006CAB7E to 0x006CAB84): a turn in hand is forgotten even where the look-at was off and no `Apply` ran.
+    #[test]
+    fn reset_to_neutral_no_restart_forgets_the_turns_in_every_mode() {
+        for mode in [Mode::Off, Mode::Automatic, Mode::Returning] {
+            let mut p = parts([true; 3]);
+            p.switches.primary = [true; 3];
+            // Two frames: every part is mid-turn, its speed not yet back at -1.
+            run(&mut p, (0.6, 0.0), 2.0 / 60.0);
+            let mut aim = Aim { mode, ..Aim::default() };
+            let mut expected = p;
+            if mode != Mode::Off {
+                expected.apply(Quat::IDENTITY, RESET_TO_NEUTRAL_DT);
+            }
+            let unforgotten = expected;
+            expected.forget_turns();
+            if mode == Mode::Off {
+                assert_ne!(unforgotten, expected, "the parts are mid-turn");
+            }
+            aim.reset_to_neutral_no_restart(&mut p);
+            assert_eq!(p, expected, "from {mode:?}");
+        }
+    }
+
+    /// An off look-at is not applied (`Apply` exits in mode 0, 0x006CA996): a part left turned stays where it is.
+    #[test]
+    fn reset_to_neutral_no_restart_leaves_an_off_look_ats_parts_turned() {
+        let mut p = parts([true; 3]);
+        run(&mut p, (0.6, 0.0), 1.0);
+        let head = p.head.current();
+        let eyes = p.eyes.current();
+        assert!(angle_of(head) > 0.1);
+        let mut aim = Aim::default();
+        aim.reset_to_neutral_no_restart(&mut p);
+        assert_eq!(p.head.current(), head);
+        assert_eq!(p.eyes.current(), eyes);
+        assert_eq!(aim.mode, Mode::Off);
+    }
+
+    /// A returning look-at (mode 2) passes the mode-not-0 test (0x006CAB43) too: its parts are snapped to neutral.
+    #[test]
+    fn reset_to_neutral_no_restart_snaps_a_returning_look_at() {
+        let mut p = parts([true; 3]);
+        run(&mut p, (0.6, 0.0), 1.0);
+        assert!(angle_of(p.head.current()) > 0.1);
+        let mut aim = Aim {
+            mode: Mode::Returning,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral_no_restart(&mut p);
+        assert!(angle_of(p.head.current()) < 1e-6 && angle_of(p.eyes.current()) < 1e-6);
+    }
+
+    /// `Apply` (0x006CA990) inside the reset sends a part that is switched off but left turned to neutral too (`ApplyPart`
+    /// 0x006CA150 updates an off part toward the identity), so the reset snaps it as well.
+    #[test]
+    fn reset_to_neutral_no_restart_snaps_a_switched_off_part() {
+        let mut p = parts([true; 3]);
+        p.switches.primary = [true; 3];
+        run(&mut p, (0.6, 0.3), 1.0);
+        assert!(angle_of(p.body.current()) > 0.1);
+        p.switches.primary = [false; 3];
+        let mut aim = Aim {
+            mode: Mode::Automatic,
+            ..Aim::default()
+        };
+        aim.reset_to_neutral_no_restart(&mut p);
+        for c in [p.eyes, p.head, p.body] {
+            assert!(angle_of(c.current()) < 1e-6, "{:?}", c.current());
+        }
+    }
+
     /// A point ahead is yaw 0, one to the creature's left (the game's +x negative: facing 0 is along +y) is positive about
     /// the exe's sign; the first of the four slots near enough (strictly under its squared limit) and in front (the dot of the forward and
     /// the unit direction above 0, 0x006CB0A8) is the aim.
