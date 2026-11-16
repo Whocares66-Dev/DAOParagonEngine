@@ -556,6 +556,68 @@ mod tests {
         assert!((s.current() - 0.5).abs() < 1e-6);
     }
 
+    /// 0x005D81DC JZ 0x005D8235: a call from a creature that holds nothing returns before any write, so a ramp under way
+    /// is neither restarted nor redirected and runs on to its own scale.
+    #[test]
+    fn a_dropped_call_leaves_a_running_ramp() {
+        let mut s = TimeScale::default();
+        s.acquire(1);
+        s.set_time_scale(0.5, 0.1, Some(1));
+        s.advance(0.05);
+        s.set_time_scale(0.2, 0.0, Some(9));
+        s.set_time_scale(0.2, 0.4, Some(9));
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(0.05);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+    }
+
+    /// 0x005D8206-0x005D820D jumps to 0x005D8228 for a ramp of 0 or less: the scale is the current value at once, and the
+    /// frame's advance (duration not above 0, 0x005CC4DD) leaves it there.
+    #[test]
+    fn no_ramp_or_a_negative_one_sets_the_scale_at_once() {
+        let mut s = TimeScale::default();
+        s.set_time_scale(0.5, 0.0, None);
+        assert_eq!(s.current(), 0.5);
+        s.advance(1.0);
+        assert_eq!(s.current(), 0.5);
+        s.set_time_scale(0.25, -1.0, None);
+        assert_eq!(s.current(), 0.25);
+        s.advance(1.0);
+        assert_eq!(s.current(), 0.25);
+    }
+
+    /// 0x005D820F-0x005D821E: with a ramp above 0 the current value stays as it was until the frame advances it, and then
+    /// it eases from that value (from = +0x2C8 at 0x005D81DE) to the scale over the ramp.
+    #[test]
+    fn a_positive_ramp_leaves_the_scale_until_the_frame_moves_it() {
+        let mut s = TimeScale::default();
+        s.set_time_scale(0.5, 0.0, None);
+        s.set_time_scale(1.5, 2.0, None);
+        assert_eq!(s.current(), 0.5);
+        s.advance(0.0);
+        assert!((s.current() - 0.5).abs() < 1e-6);
+        s.advance(1.0);
+        assert!((s.current() - 1.0).abs() < 1e-5);
+        s.advance(1.0);
+        assert!((s.current() - 1.5).abs() < 1e-6);
+    }
+
+    /// A call mid-ramp restarts the fade (elapsed 0 at 0x005D8200) from where the scale stands now (0x005D81DE-0x005D81E4),
+    /// not from the earlier ramp's start or end, over the new ramp.
+    #[test]
+    fn a_call_mid_ramp_eases_on_from_where_the_scale_stands() {
+        let mut s = TimeScale::default();
+        s.set_time_scale(0.5, 0.1, None);
+        s.advance(0.05);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.set_time_scale(0.25, 0.2, None);
+        assert!((s.current() - 0.75).abs() < 1e-5);
+        s.advance(0.1);
+        assert!((s.current() - 0.5).abs() < 1e-5);
+        s.advance(0.1);
+        assert!((s.current() - 0.25).abs() < 1e-6);
+    }
+
     /// A text that isn't above zero changes nothing (0x00696D20).
     #[test]
     fn a_game_speed_event_needs_a_positive_number() {
