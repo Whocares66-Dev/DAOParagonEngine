@@ -11,7 +11,7 @@
 //! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and stepped
 //!   in that list sorted by what each depends on (core's `cutscene::bind_order` and `step_order`).
 //! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start
-//!   and stop in (prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
+//!   and stop in [prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
 //!   was last updated at its stop, and an instant one (a camera cut, a line) holds from its start
 //!   until the next of its kind. Each actor carries its state from step to step (`Playing::step_to`, `step_times`,
 //!   core's `cutscene::step::advance`): at each of those times its live actions run by category, in file order within it
@@ -543,7 +543,7 @@ fn quat(q: [f32; 4]) -> Quat {
 }
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::cutscene::step_times`):
-/// every action's start and stop in (before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
+/// every action's start and stop in [before, t], ascending, once each, and t where none is within 1e-4 below it. The cut's first
 /// step has no time before it. Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0
 /// at 0x007D8D0B, once per action the actor has, so only an actor with one): the actor's transition delay (the pose's start, read by the constructor 0x007DFC60) plus its pose clip's
 /// length once the actor's update has set it (`Acted::pose_length`), `acted` being the actors as played, in the cut's order.
@@ -1144,7 +1144,7 @@ impl Playing {
         self.clock.seek_to_next_skip_marker(&self.markers)
     }
 
-    /// The step (`0x007DD4C0`): every action's start and stop in (the time before, t] and t itself, each time in turn, each
+    /// The step (`0x007DD4C0`): every action's start and stop in [the time before, t] and t itself, each time in turn, each
     /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
     /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
     /// At its end each actor's room is found again where it has none or the step moved it (0x007DD770, core's
@@ -5445,6 +5445,29 @@ mod tests {
         );
     }
 
+    /// `Actor::CollectStepTimes` (0x007D8B00): the pose end's test sits inside the loop over the actor's actions
+    /// (0x007D8CED, reached once per action), so an actor with a pose and no action adds no pose end.
+    #[test]
+    fn collect_step_times_0x007d8b00_an_actor_with_no_action_adds_no_pose_end() {
+        let acted = [Acted {
+            state: step::ActorState {
+                pose_length: POSE_LENGTH,
+                ..Default::default()
+            },
+            ..Default::default()
+        }];
+        let cut = Cutscene {
+            run_time: CUT_RUN_TIME,
+            actors: vec![CutsceneActor {
+                pose: Some(1),
+                transition_delay: POSE_START,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(step_times(&cut, &acted, false, f32::NEG_INFINITY, STEP_END), [STEP_END]);
+    }
+
     /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the pose's length is 0
     /// until the actor's first update, so its end is no step time before it and start + length after.
     #[test]
@@ -6911,9 +6934,10 @@ mod tests {
             step_times(&cut, &[], false, f32::NEG_INFINITY, TRACK_STOPS_AFTER),
             [TRACK_STARTS, JUMP_STARTS, TRACK_STOPS, TRACK_STOPS_AFTER]
         );
+        // A start on the step before is taken again (`prev <= start`, 0x007D8B5C).
         assert_eq!(
             step_times(&cut, &[], false, JUMP_STARTS, JUMP_STOPS),
-            [TRACK_STOPS, JUMP_STOPS]
+            [JUMP_STARTS, TRACK_STOPS, JUMP_STOPS]
         );
         let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the constructor's
@@ -7730,6 +7754,28 @@ mod tests {
         let acted = [Acted::default()];
         assert_eq!(step_times(&cut(ANIMATION), &acted, true, 0.1, 0.2), [0.2]);
         assert!(step_times(&cut(HEADTRACKING), &acted, true, 0.1, 0.2).len() > 1);
+    }
+
+    /// `Actor::CollectStepTimes` (0x007D8B00, `CMP [EAX + 0x94], 0x5` / `JNZ` at 0x007D8D57): the 1/30 s grid is added only
+    /// while the player is seeking; a frame's step over a head tracking adds none.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_substeps_only_while_seeking() {
+        let cut = Cutscene {
+            actors: vec![CutsceneActor {
+                id: 1,
+                actions: vec![CutsceneAction {
+                    kind_type: HEADTRACKING,
+                    start: 0.0,
+                    stop: 1.0,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let acted = [Acted::default()];
+        assert_eq!(step_times(&cut, &acted, false, 0.1, 0.2), [0.2]);
+        assert!(step_times(&cut, &acted, true, 0.1, 0.2).len() > 1);
     }
 
     /// A scripts double that runs nothing: a bind delivers EVENT_TYPE_CREATURE_ENTERS_DIALOGUE to the module at once

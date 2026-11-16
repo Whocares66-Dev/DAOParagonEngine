@@ -270,7 +270,7 @@ pub fn follower_pose_end(has_pose: bool, length: f32, start: f32) -> Option<f32>
 }
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0 over `Actor::CollectStepTimes` 0x007D8B00):
-/// each action's start and stop that lies in (`before`, `t`], once each in the order met, then the `extra` times (an actor's
+/// each action's start and stop that lies in [`before`, `t`], once each in the order met, then the `extra` times (an actor's
 /// follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor 0x007DFC60, and its clip's length, which
 /// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED; [`follower_pose_end`]), the whole sorted
 /// ascending, and `t` itself added when there is none or the last is more than 1e-4 below it. `intervals` are the actions'
@@ -284,8 +284,11 @@ pub fn step_times(
     t: f32,
 ) -> Vec<f32> {
     let mut times: Vec<f32> = Vec::new();
+    // `Actor::CollectStepTimes` (0x007D8B00) takes a time at the step before too: `prev <= x` (FCOMPP of prev against x,
+    // `TEST AH, 0x41` / `JP` at 0x007D8B5C, 0x007D8C48 and 0x007D8D20 let equality through), then `x <= time` (`TEST AH, 0x1`
+    // at 0x007D8B96, 0x007D8C80 and 0x007D8D2C); a NaN passes neither.
     let mut add = |x: f32| {
-        if x > before && x <= t && !times.contains(&x) {
+        if before <= x && x <= t && !times.contains(&x) {
             times.push(x);
         }
     };
@@ -2662,7 +2665,7 @@ mod tests {
     }
 
     /// An action is live a hair beyond its interval, a clip only from its start to before its end, and a step goes through
-    /// every start and stop inside (before, t] once each.
+    /// every start and stop inside [before, t] once each (`Actor::CollectStepTimes` 0x007D8B00).
     #[test]
     fn intervals_and_steps() {
         assert!(live(1.0, 2.0, 2.00005) && !live(1.0, 2.0, 2.01));
@@ -2670,8 +2673,8 @@ mod tests {
         let times = step_times([(0.0, 1.0), (1.0, 1.0), (0.5, 3.0)], [], &[], 0.0, 1.0);
         assert_eq!(
             times,
-            [0.5, 1.0],
-            "a start equal to a stop is once; the time itself ends the list"
+            [0.0, 0.5, 1.0],
+            "a start on the time before is taken; a start equal to a stop is once; the time itself ends the list"
         );
         assert_eq!(
             step_times([], [], &[], 0.0, 0.2),
@@ -2693,6 +2696,118 @@ mod tests {
         assert!(seek_substeps(f32::NEG_INFINITY, 1.0).is_empty());
         assert!(wants_substeps(false, false) && wants_substeps(true, true));
         assert!(!wants_substeps(true, false), "0x007CD329");
+    }
+
+    /// Fixture: the step's time before.
+    const PREV: f32 = 1.0;
+    /// Fixture: the step's time.
+    const TIME: f32 = 2.0;
+
+    /// The step's times over one action's (start, stop), with nothing else.
+    fn times_of(start: f32, stop: f32) -> Vec<f32> {
+        step_times([(start, stop)], [], &[], PREV, TIME)
+    }
+
+    /// 0x007D8B52..0x007D8B99: a start is taken from `prev <= start` (FCOMPP, `TEST AH, 0x41` / `JP`: equality passes) to
+    /// `start <= time` (`TEST AH, 0x1` / `JNZ`): both ends included.
+    #[test]
+    fn collect_step_times_0x007d8b00_takes_a_start_from_prev_to_time_both_included() {
+        assert_eq!(times_of(PREV, 9.0), [PREV, TIME], "a start at prev");
+        assert_eq!(times_of(1.5, 9.0), [1.5, TIME]);
+        assert_eq!(times_of(TIME, 9.0), [TIME], "a start at time, once");
+    }
+
+    /// 0x007D8B5F, 0x007D8B99: a start before prev or after time is no step time.
+    #[test]
+    fn collect_step_times_0x007d8b00_leaves_a_start_outside_the_window() {
+        assert_eq!(times_of(0.5, 9.0), [TIME]);
+        assert_eq!(times_of(3.0, 9.0), [TIME]);
+    }
+
+    /// 0x007D8C3E..0x007D8C83: a stop has the same window, [prev, time].
+    #[test]
+    fn collect_step_times_0x007d8b00_takes_a_stop_from_prev_to_time_both_included() {
+        assert_eq!(times_of(-5.0, PREV), [PREV, TIME], "a stop at prev");
+        assert_eq!(times_of(-5.0, 1.5), [1.5, TIME]);
+        assert_eq!(times_of(-5.0, TIME), [TIME]);
+        assert_eq!(times_of(-5.0, 0.5), [TIME], "before prev");
+        assert_eq!(times_of(-5.0, 3.0), [TIME], "after time");
+    }
+
+    /// 0x007D8B5F, 0x007D8C4B: an unordered compare sets C0, C2 and C3, so a start or stop that is not a number is skipped.
+    #[test]
+    fn collect_step_times_0x007d8b00_takes_no_time_that_is_not_a_number() {
+        assert_eq!(times_of(f32::NAN, f32::NAN), [TIME]);
+        assert_eq!(step_times([], [f32::NAN], &[], PREV, TIME), [TIME]);
+    }
+
+    /// `VectorContains` (0x007D3830) before every push: a time already there, from another action, the same action, a pose
+    /// end or a substep, is not added again.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_each_time_once() {
+        assert_eq!(
+            step_times([(1.5, 1.5), (1.5, 1.8), (1.2, 1.8)], [1.2], &[1.5, 1.8], PREV, TIME),
+            [1.2, 1.5, 1.8, TIME]
+        );
+    }
+
+    /// 0x007D8CED..0x007D8D48: an actor with a pose and a length above 0 adds its pose's end, its start plus its length, in
+    /// the same window as the actions' times, both ends included.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_the_pose_end_from_prev_to_time() {
+        assert_eq!(follower_pose_end(true, 0.5, 1.0), Some(1.5));
+        let with_end =
+            |start: f32, length: f32| step_times([], follower_pose_end(true, length, start), &[], PREV, TIME);
+        assert_eq!(with_end(1.0, 0.5), [1.5, TIME]);
+        assert_eq!(with_end(0.5, 0.5), [PREV, TIME], "an end at prev");
+        assert_eq!(with_end(1.5, 0.5), [TIME], "an end at time, once");
+    }
+
+    /// 0x007D8CF4, 0x007D8D03, 0x007D8D23, 0x007D8D2F: no pose, a length of 0 or less or not a number, or an end outside
+    /// [prev, time], adds no pose end.
+    #[test]
+    fn collect_step_times_0x007d8b00_adds_no_pose_end_without_a_pose_and_a_length() {
+        assert_eq!(follower_pose_end(false, 0.5, 1.0), None);
+        assert_eq!(follower_pose_end(true, 0.0, 1.0), None);
+        assert_eq!(follower_pose_end(true, -0.5, 1.0), None);
+        assert_eq!(follower_pose_end(true, f32::NAN, 1.0), None);
+        assert_eq!(
+            step_times([], follower_pose_end(true, 0.25, 0.25), &[], PREV, TIME),
+            [TIME]
+        );
+        assert_eq!(
+            step_times([], follower_pose_end(true, 2.0, 1.0), &[], PREV, TIME),
+            [TIME]
+        );
+    }
+
+    /// 0x007D8D9A..0x007D8DEA: the grid starts at `trunc(prev * 30 + 0.5) / 30`, the nearest 1/30 s, and steps up by 1/30
+    /// while still below prev; each next time is the last plus the float 1/30 (the double at 0x00B231B8).
+    #[test]
+    fn collect_step_times_0x007d8b00_starts_the_substeps_at_the_grid_on_or_after_prev() {
+        let third = |n: f32| ((f64::from(n)) / 30.0) as f32;
+        // 0.12 * 30 + 0.5 = 4.1: 4/30, already past prev.
+        assert_eq!(seek_substeps(0.12, 0.2)[0], third(4.0));
+        // 0.11 * 30 + 0.5 = 3.8: 3/30 is below prev, so it is stepped up once.
+        let first = seek_substeps(0.11, 0.2)[0];
+        assert!((first - third(4.0)).abs() < 1e-6, "{first}");
+        assert!(first >= 0.11);
+        // On the grid: prev itself.
+        assert_eq!(seek_substeps(third(3.0), 0.2)[0], third(3.0));
+        let sub = seek_substeps(0.1, 1.0);
+        for pair in sub.windows(2) {
+            assert_eq!(pair[1], (f64::from(pair[0]) + f64::from(0.033_333_335_f32)) as f32);
+        }
+    }
+
+    /// 0x007D8DF0..0x007D8E8A: the substeps run below time, never to it: entered only where the first is below time, and
+    /// stepped while the next stays below it.
+    #[test]
+    fn collect_step_times_0x007d8b00_stops_the_substeps_below_time() {
+        let sub = seek_substeps(0.1, 0.2);
+        assert!(sub.iter().all(|&t| t < 0.2), "{sub:?}");
+        assert!(seek_substeps(0.1, 0.1).is_empty(), "no time below time");
+        assert_eq!(seek_substeps(0.0, 0.01), [0.0]);
     }
 
     fn slope_vertex(time: f32, value: f32, transition: u8) -> Vertex {
