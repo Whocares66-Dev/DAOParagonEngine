@@ -174,8 +174,8 @@ pub fn update_float_controller(
 
 /// `Animation::AccumulateWeightedRotation` (0x00811130): the accumulated rotation at its total weight and a new one at
 /// its weight make their running mean, `slerp(acc, q, w / (W + w))` (`Quaternion::Slerp` 0x004CBC10), and the total
-/// becomes `W + w`. The exe takes 1 / (W + w) by `RCPSS` with a Newton step, the processor's estimate; the exact value is
-/// used here.
+/// becomes `W + w`. The exe takes 1 / (W + w) by `RCPSS` refined by two Newton steps (0x00811167 to 0x0081119F), the
+/// processor's estimate; the exact value is used here.
 fn accumulate_weighted_rotation(acc: Quat, total: &mut f32, q: Quat, w: f32) -> Quat {
     *total += w;
     acc.slerp(q, w / *total)
@@ -1220,6 +1220,47 @@ mod tests {
         assert!(same_turn(v, turn(0.8)), "{v:?}");
         let v = update_rotation_controller(turn(1.0), [(turn(0.0), 0.25), (turn(0.4), 0.25)], no_turns());
         assert!(same_turn(v, turn(0.6)), "{v:?}");
+    }
+
+    /// `AccumulateWeightedRotation` (0x00811130) grows the total by the new weight (0x00811139 to 0x00811157): two override
+    /// entries of one turn at 0.5 and 0.25 make a total of 0.75, by which the override replaces the normal blend; two at
+    /// 0.5 reach 1, the override alone.
+    #[test]
+    fn accumulate_weighted_rotation_0x00811130_grows_the_total_by_the_weight() {
+        let v = update_rotation_controller(turn(1.0), [(turn(0.4), 0.5), (turn(0.4), 0.25)], no_turns());
+        assert!(same_turn(v, turn(0.55)), "{v:?}");
+        let v = update_rotation_controller(turn(1.0), [(turn(0.4), 0.5), (turn(0.4), 0.5)], no_turns());
+        assert!(same_turn(v, turn(0.4)), "{v:?}");
+    }
+
+    /// `AccumulateWeightedRotation` (0x00811130) slerps the accumulated rotation to the new one by the new weight's share of
+    /// the grown total, w / (W + w) (0x0081116B to 0x008111B7, `Quaternion::Slerp` 0x004CBC10): a weight of 3 after 1 goes
+    /// three quarters of the way; 0.5 after 0.25 two thirds, then that mean at 0.75 against the normal blend.
+    #[test]
+    fn accumulate_weighted_rotation_0x00811130_moves_by_the_weights_share_of_the_total() {
+        let v = update_rotation_controller(turn(2.0), [(turn(0.0), 1.0), (turn(1.2), 3.0)], no_turns());
+        assert!(same_turn(v, turn(0.9)), "{v:?}");
+        let v = update_rotation_controller(turn(2.0), [(turn(0.0), 0.25), (turn(0.8), 0.5)], no_turns());
+        let mean = 0.8 * 2.0 / 3.0;
+        assert!(same_turn(v, turn(2.0 + (mean - 2.0) * 0.75)), "{v:?}");
+    }
+
+    /// `AccumulateWeightedRotation` (0x00811130) at a total of 0 takes the first rotation whole (w / w = 1), not a share of
+    /// it from the no turn it starts at.
+    #[test]
+    fn accumulate_weighted_rotation_0x00811130_from_no_weight_takes_the_rotation_whole() {
+        let v = update_rotation_controller(turn(1.0), [(turn(0.7), 0.3)], no_turns());
+        assert!(same_turn(v, turn(1.0 + (0.7 - 1.0) * 0.3)), "{v:?}");
+        assert!(!same_turn(v, turn(1.0 + (0.21 - 1.0) * 0.3)), "{v:?}");
+    }
+
+    /// A weight of 0 is a share of 0 (0x008111A5): the accumulated rotation and its total stay as they were.
+    #[test]
+    fn accumulate_weighted_rotation_0x00811130_at_weight_0_changes_nothing() {
+        let v = update_rotation_controller(turn(2.0), [(turn(0.4), 1.0), (turn(2.5), 0.0)], no_turns());
+        assert!(same_turn(v, turn(0.4)), "{v:?}");
+        let v = update_rotation_controller(turn(1.0), [(turn(0.2), 0.25), (turn(1.5), 0.0)], no_turns());
+        assert!(same_turn(v, turn(0.8)), "{v:?}");
     }
 
     /// Each additive entry above 0 turns the rotation on its left by its key from no turn by its weight, after the
