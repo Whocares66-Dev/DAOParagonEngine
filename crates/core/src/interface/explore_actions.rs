@@ -104,7 +104,8 @@ pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32
 
 /// `GetSecondaryActionKind` (0x0070CC50, ID 16226): the kind Shift's click carries out.
 ///
-/// A creature: the controlled one 0; a member of the party -1; no stealth test; a corpse 8 where its body bag link (+0x790)
+/// A creature: the controlled one 0; a member of the party -1; then straight to slot 0x1D0 (0x0070CCC3..0x0070CCEE, where the
+/// primary tests +0x7F0 first), so a stealthed one is read as any other; a corpse 8 where its body bag link (+0x790)
 /// is not -1 (lootable or not, there still or not), else 0; then as the primary.
 /// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
 pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
@@ -1464,8 +1465,9 @@ mod explore_mode_tests {
         assert_eq!(get_secondary_action_kind(&w, &host, fighter), KIND_INVALID);
     }
 
-    /// 0x0070CCC3..0x0070CD08: no stealth flag (+0x7F0) is read: a stealthed hostile gives 4, a stealthed speaker 3 and a
-    /// stealthed corpse with a bag 8, where the primary gives 0 for each.
+    /// 0x0070CCC3..0x0070CD08: after the party test the code goes from the game mode straight to slot 0x1D0, +0x790,
+    /// +0x4E8 and +0x860 (where the primary's `CMP [ESI+0x7f0],0` at 0x0070CB79 stands): a stealthed hostile gives 4, a
+    /// stealthed speaker 3 and a stealthed corpse with a bag 8, where the primary gives 0 for each.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_stealth_is_not_tested() {
         use crate::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
@@ -1652,8 +1654,8 @@ mod explore_mode_tests {
         }
     }
 
-    /// 0x0070F375, 0x0070F3D8: the cached hostile byte is read as stored, not the groups' hostility now, and the target's life
-    /// is not asked: a dead hostile target is still the answer.
+    /// 0x0070F375, 0x0070F3D8: the target's test is `GetCreatureById` then the cached hostile byte (+0x4E8) as stored, the
+    /// groups' hostility now aside, and nothing else of the target: a dead hostile target is still the answer.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_reads_the_cached_byte_and_not_the_targets_life() {
         use crate::{ATTACK, hostile_target_of_creature};
