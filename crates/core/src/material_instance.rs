@@ -1100,7 +1100,7 @@ mod tests {
 
         fn load(&mut self, name: &str) -> Option<String> {
             self.loads.push(name.to_owned());
-            let resource = material_object_resource(name, |n| self.resources.iter().any(|r| *r == n))?;
+            let resource = material_object_resource(name, |n| self.resources.contains(&n))?;
             (!self.unparsed.iter().any(|u| *u == resource)).then_some(resource)
         }
 
