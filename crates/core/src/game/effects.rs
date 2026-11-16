@@ -580,53 +580,53 @@ pub(crate) fn update_timer_and_effects(functions: &mut Functions<'_>, area: u32)
     age_listed(functions, area);
 }
 
-/// `EffectsManager::Update`'s walk of one holder's list: the invalid and the started instant ones dropped, the timed ones
-/// whose time is up ended, and each valid type 2 effect's visual stopped or made again ([`apply::age_type_2_visuals`]).
+/// `EffectsManager::Update` (0x007A1500): the manager's walk over the holder's list with no matcher (`ForEachMatchingEffect`
+/// 0x0079F5D0, the list as it stood when the walk began) and `AgeEffect` (0x007A0B10, [`age_effect`]) as its callback: each
+/// effect's whole update at its turn, in list order, the walk taking off at once each one answered 1.
 fn age_listed(functions: &mut Functions<'_>, holder: u32) {
-    let now = functions.world.now;
-    let Some(o) = functions.world.get_mut(holder) else {
-        return;
+    functions.for_each_matching_effect(holder, &manager::EffectFilter::default(), manager::Callback::Age, true);
+}
+
+/// `EffectsManager::AgeEffect` (0x007A0B10) on the holder's effect at `at`, in the exe's order:
+/// - an effect listed invalid (+0x48 == 1, 0x007A0B28) is answered 1 with nothing done: the walk drops it, silently;
+/// - a temporary effect whose time is up (0x007A0BA6) is ended (`EndEffect` 0x007A0A90, CALL at 0x007A0BAC), its
+///   REMOVE_EFFECT run now, with the list as the walk has left it so far;
+/// - a type 2 effect's visual is shown or hidden (0x007A0BB1, [`apply::age_type_2_visual`]);
+/// - the answer is 1 for an effect invalid by now (0x007A0BF6: the one just ended leaves in this same update) and for a
+///   started instant one (0x007A0C02), else 3.
+///
+/// The start (+0x50, 0x007A0B36..0x007A0B71) is the host's: it starts a visual on the frame it is asked and fits the duration
+/// to it (`EffectData::visual_fitted`), so an instant effect's first age finds it started. The time is the world clock's
+/// end time ([`EffectData::ends`]) where the exe adds the holder's timer step to the elapsed time (0x007A0B8E).
+///
+/// Not ported: the type 2 step is not asked of an effect this age has just ended (the exe tests no validity at 0x007A0BB1, so
+/// a temporary type 2 effect would have its visual made again as it ends); the engine's type 2 effects are innate
+/// (`AddInteractiveEffect` 0x0069B900), which never end here.
+pub(crate) fn age_effect(functions: &mut Functions<'_>, holder: u32, id: i32, at: usize) -> manager::Walked {
+    use manager::Walked;
+    // What the age reads of the listed effect: its invalid word, type, duration type and end time.
+    let read = |world: &World| {
+        let p = manager::place_of(world, holder, id, at)?;
+        let e = &world.get(holder)?.effects[p];
+        Some((e.invalid, e.kind, e.duration_type, e.ends))
     };
-    let listed = o.effects.len();
-    // An invalid effect dropped here with a picture still made has it stopped (`AgeEffect` 0x007A0B10 drops it, the manager's
-    // removal releases the handle); a started instant one has none held (its picture is the host's to play once).
-    let pictured: Vec<i32> = o
-        .effects
-        .iter()
-        .filter(|e| e.invalid && apply::had_picture(e)) // AgeEffect's stop of its picture, CALL 0x007A0BF1
-        .map(|e| e.id)
-        .collect();
-    let mut at = 0;
-    while at < o.effects.len() {
-        if o.effects[at].invalid || o.effects[at].duration_type == DURATION_INSTANT {
-            animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
-        } else {
-            at += 1;
-        }
-    }
-    let dropped = o.effects.len() != listed;
-    for id in pictured {
-        apply::stop_picture(functions.world, holder, id); // CALL 0x007A0BF1
-    }
-    let Some(o) = functions.world.get(holder) else {
-        return;
+    let Some((invalid, kind, _, ends)) = read(functions.world) else {
+        return Walked::Keep;
     };
-    let due: Vec<i32> = o
-        .effects
-        .iter()
-        .filter(|e| e.ends.is_some_and(|t| t <= now))
-        .map(|e| e.id)
-        .collect();
-    if dropped {
-        crate::game::creature_update::mark_effects_dirty(functions.world, holder); // the holder's slot 0x34 (0x0069EB30)
+    if invalid {
+        return Walked::Drop; // 0x007A0B28
     }
-    for id in due {
-        // `AgeEffect` ends it (`EndEffect`, CALL at 0x007A0BAC) and answers 1 for an effect invalid by now (0x007A0BF6): it
-        // leaves the list in this same update.
-        functions.end_effect(holder, id, true);
-        functions.drop_ended_effect(holder, id);
+    if ends.is_some_and(|t| t <= functions.world.now) {
+        functions.end_effect(holder, id, true); // CALL 0x007A0BAC
     }
-    apply::age_type_2_visuals(functions.world, holder); // AgeEffect's type 2 step, 0x007A0BB1
+    if kind == apply::TYPE_2 {
+        apply::age_type_2_visual(functions.world, holder, id); // 0x007A0BB1
+    }
+    match read(functions.world) {
+        // 0x007A0BF6 (invalid by now), 0x007A0C02 (a started instant one).
+        Some((invalid, _, duration_type, _)) if invalid || duration_type == DURATION_INSTANT => Walked::Drop,
+        _ => Walked::Keep,
+    }
 }
 
 /// A dying creature's death after its effects' ageing: brought down to health 0 ([`Functions::drop_dying_health`]) where

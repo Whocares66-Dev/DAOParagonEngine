@@ -287,45 +287,37 @@ pub(crate) fn stop_type_2_visuals(world: &mut World, holder: u32) {
 }
 
 /// `EffectsManager::AgeEffect` (0x007A0B10), its step for a type 2 effect (`CMP [ESI+0x24],EBX`, EBX 2, at 0x007A0BB1), run on
-/// every valid one at each age of its holder (an invalid one is answered 1 at 0x007A0B28 before it): with the LootShimmer
+/// a valid one at its turn in each age of its holder (an invalid one is answered 1 at 0x007A0B28 before it): with the LootShimmer
 /// option off (`GetByte_0xC` of the client options +0x1D8, CALL at 0x007A0BCF) or in a cutscene or a conversation (`GetGameMode`
 /// 0x005D5E70 answering 5 or 4, 0x007A0BD8 and 0x007A0BDD) its visual is stopped (`RemoveVisualEffect` 0x007A0150, CALL at
 /// 0x007A0BF1), else made where it is not ([`make_type_2_visual`], whose answer the age drops: `JMP` at 0x007A0BEB to the `MOV EAX,1` at
 /// 0x007A0BF6). A cutscene's holders are not aged by the world's pass, which mode 5 does not run (`World::update_held`). So the shimmer a
 /// conversation's enter stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0) comes back at the first age after it, and the
 /// option takes effect at the next.
-pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
+pub(super) fn age_type_2_visual(world: &mut World, holder: u32, id: i32) {
     let hidden = !world.interface.loot_shimmer
         || matches!(
             world.interface.game_mode,
             crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog
         );
-    let ids: Vec<i32> = world.get(holder).map_or_else(Vec::new, |o| {
-        o.effects
-            .iter()
-            .filter(|e| e.kind == TYPE_2 && !e.invalid)
-            .map(|e| e.id)
-            .collect()
-    });
-    for id in ids {
-        if hidden {
-            remove_visual_effect(world, holder, id);
-            continue;
-        }
-        let Some(mut e) = world
-            .get(holder)
-            .and_then(|o| o.effects.iter().find(|e| e.id == id && !e.invalid))
-            .cloned()
-        else {
-            continue;
-        };
-        make_type_2_visual(world, holder, &mut e);
-        if let Some(listed) = world
-            .get_mut(holder)
-            .and_then(|o| o.effects.iter_mut().find(|x| x.id == id && !x.invalid))
-        {
-            *listed = e;
-        }
+    let valid = |e: &EffectData| e.id == id && e.kind == TYPE_2 && !e.invalid;
+    let Some(mut e) = world
+        .get(holder)
+        .and_then(|o| o.effects.iter().find(|e| valid(e)))
+        .cloned()
+    else {
+        return;
+    };
+    if hidden {
+        remove_visual_effect(world, holder, id);
+        return;
+    }
+    make_type_2_visual(world, holder, &mut e);
+    if let Some(listed) = world
+        .get_mut(holder)
+        .and_then(|o| o.effects.iter_mut().find(|x| valid(x)))
+    {
+        *listed = e;
     }
 }
 

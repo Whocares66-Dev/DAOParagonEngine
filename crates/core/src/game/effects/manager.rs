@@ -94,6 +94,8 @@ pub(crate) enum Callback {
     /// `ApplyEffect` (0x007A0E30) on an effect the list holds: applied again, and kept (its answers are 0 and 3 for a listed
     /// effect; 1, a drop, is for a null one). [`super::apply::apply_all_effects`].
     Apply,
+    /// `AgeEffect` (0x007A0B10): the effect's update at its holder's update ([`super::age_effect`]).
+    Age,
 }
 
 impl Functions<'_> {
@@ -158,7 +160,10 @@ impl Functions<'_> {
             if let Some(p) = place(self.world)
                 && let Some(o) = self.world.get_mut(holder)
             {
-                let pictured = super::apply::had_picture(&o.effects[p]);
+                // An effect dropped with a picture still made has it stopped; a started instant one its age drops has none
+                // held (its picture is the host's to play once).
+                let aged_instant = callback == Callback::Age && !o.effects[p].invalid;
+                let pictured = super::apply::had_picture(&o.effects[p]) && !aged_instant;
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
                 if pictured {
                     super::apply::stop_picture(self.world, holder, id); // the walk's removal stops its picture (RemoveEffect, CALL 0x007A0C5F)
@@ -194,6 +199,7 @@ impl Functions<'_> {
                 }
                 Walked::Drop
             }
+            Callback::Age => super::age_effect(self, holder, id, at), // PUSH 0x7A0B10 in `Update` 0x007A1500
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
                 super::apply::apply_listed_effect(self, holder, id, at, events); // PUSH 0x7A0E30 at 0x007A1699

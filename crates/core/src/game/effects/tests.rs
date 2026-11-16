@@ -8651,3 +8651,46 @@ fn end_effect_0x007a0a90_an_effect_a_script_removes_owns_the_animation_until_the
     assert_eq!(listed_ids(&world, keeper), [LOW]);
     assert_eq!(owner(&world), Some(LOW));
 }
+
+/// `EffectsManager::Update` (0x007A1500) walks the holder's list with no matcher and `AgeEffect` (0x007A0B10) does all of one
+/// effect's update at its turn: a temporary effect whose time is up is ended at its own place in the list (`EndEffect`, CALL
+/// at 0x007A0BAC), so its REMOVE_EFFECT runs while an instant effect listed after it is still there (that one's own turn
+/// drops it, 0x007A0C02) and after an instant effect listed before it has gone. The handler's GetHasEffects says which.
+#[test]
+fn age_effect_0x007a0b10_an_ending_effects_remove_effect_sees_the_instant_effects_listed_after_it() {
+    const ENDING: i32 = 1;
+    let has_effects_in_remove_effect = |instant_before: bool, instant_after: bool| {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        let mut due = held(TYPE_DAMAGE, DURATION_TEMPORARY, 0, keeper, ENDING);
+        due.ends = Some(world.now);
+        let mut effects = Vec::new();
+        if instant_before {
+            effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 2));
+        }
+        effects.push(due);
+        if instant_after {
+            effects.push(held(TYPE_DAMAGE, DURATION_INSTANT, 0, keeper, 3));
+        }
+        world.get_mut(keeper).unwrap().effects = effects;
+        let log = expire(&mut world);
+        assert_eq!(log[0], EVENT_REMOVE.to_string());
+        assert!(
+            listed_ids(&world, keeper).is_empty(),
+            "all three gone in the one update"
+        );
+        // The keeper's handler prints GetHasEffects(OBJECT_SELF) last.
+        log.last().unwrap().clone()
+    };
+    assert_eq!(
+        has_effects_in_remove_effect(false, true),
+        "1",
+        "an instant effect after it is still listed"
+    );
+    assert_eq!(
+        has_effects_in_remove_effect(true, false),
+        "0",
+        "one before it was dropped at its own turn"
+    );
+    assert_eq!(has_effects_in_remove_effect(false, false), "0");
+}
