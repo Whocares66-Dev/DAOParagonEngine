@@ -2134,6 +2134,8 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x006D1790,SaveLoadProxy::HandleMessage_SelectHeroMessage,changed,True,,b2-1115-161025-7880,1.08,2.5
 0x006D1850,SaveLoadProxy::ImportHeroFromSave,changed,True,,b12-1115-110901-49640,3.36,7.1
 0x006D1A50,SaveLoadProxy::SetMode,changed,True,,b7-1114-221557-44076,1.79,3.7
+0x006D1C40,SaveLoadProxy::HandleMessage_SetSaveLoadModeMessage,changed,True,,b2-1115-224118-7880,0.95,2.4
+0x006D1E60,SaveLoadProxy::HandleMessage_LoadGameMessage,changed,True,,b2-1115-224118-7880,2.21,4.6
 0x006D4230,ClientScriptCommand::PRINTTOLOGWINDOW,changed,True,False,b10-1115-111651-49640,3.75,9.3
 0x006D8130,Console::Command_RunScript,changed,True,False,b3-1112-201042-10424,4.4,8.7
 0x006DBFE0,CClientOptions::GetStartupMovie,changed,True,True,b5-1112-212438-10424,0.75,2.7

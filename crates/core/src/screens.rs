@@ -431,7 +431,10 @@ pub enum LoadGameAsk {
     Nothing,
     /// Kind 2 with slot -1: the proxy's own ResumeGame (0x006D15E0).
     Resume,
-    /// The save at `slot` of `kind` is loaded (`CClientExoApp::LoadGameFromSlot`), and the proxy's mode goes to 0 once it was.
+    /// The save at `slot` of `kind` is loaded (`CClientExoApp::LoadGameFromSlot` 0x005DA500, the call at 0x006D1FCE). The
+    /// handler's `SetMode(0)` after it (0x006D1FDB) is never run: it is behind `TEST AL, AL` / `JZ` (0x006D1FD3) on the
+    /// load's answer, and `LoadGameFromSlot` answers 0 on every path (`XOR AL, AL` at 0x005DA784, its one exit), so the
+    /// mode and the save list stay as they are, loaded or not.
     Slot(i32, i32),
 }
 
@@ -1648,30 +1651,64 @@ mod tests {
         }
     }
 
-    /// 0x006D1FDB: a slot that loads is followed by the proxy's SetMode(0), which stores mode 0 and clears the saves
-    /// (open slot back to -1, list empty) while the hero chosen stays.
+    /// 0x006D1FBA to 0x006D1FCE: a slot of its kind goes to `LoadGameFromSlot` with the message's own slot and kind, in
+    /// every mode. The answer asks nothing of the mode: the `SetMode(0)` at 0x006D1FDB is behind the load's answer
+    /// (0x006D1FD3), which is 0 on every path (`XOR AL, AL` at 0x005DA784), so the load screen's mode and list stay.
     #[test]
-    fn load_game_message_0x006d1e60_a_loaded_slot_sets_mode_0_and_clears_the_saves() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+    fn load_game_message_0x006d1e60_a_slot_load_carries_its_slot_and_kind_and_leaves_the_mode() {
+        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         use crate::views::{SaveEntry, SaveView};
         let w = World::default();
-        let mut saves = SaveView {
+        let saves = SaveView {
             mode: MODE_LOAD,
-            hero: "Hero".into(),
             files: vec![SaveEntry::default(), SaveEntry::default()],
             open_slot: 3,
             ..SaveView::default()
         };
+        for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD] {
+            for (slot, kind) in [(0, 0), (500, 0), (4, 1), (1, 2), (0, 3), (1, 3)] {
+                let r = load_game_message(&w, mode, slot, kind);
+                assert_eq!(r.ask, LoadGameAsk::Slot(slot, kind), "mode {mode}");
+                assert_eq!(r.choose_hero, mode != MODE_LOAD);
+            }
+        }
+        // The load screen's own load: no hero chosen again, and nothing in the answer touches the view.
         let r = load_game_message(&w, saves.mode, 1, 0);
-        assert_eq!(r.ask, LoadGameAsk::Slot(1, 0));
-        // What the app does once LoadGameFromSlot answered true.
-        let mut listed = false;
-        saves.set_mode(MODE_NONE, None, |_| listed = true);
-        assert_eq!(saves.mode, MODE_NONE);
-        assert!(saves.files.is_empty());
-        assert_eq!(saves.open_slot, SaveView::CLEARED_SLOT);
-        assert_eq!(saves.hero, "Hero");
-        assert!(!listed, "mode 0 lists nothing");
+        assert_eq!(
+            r,
+            LoadGameMessage {
+                click: true,
+                choose_hero: false,
+                ask: LoadGameAsk::Slot(1, 0)
+            }
+        );
+        assert_eq!(saves.mode, MODE_LOAD);
+        assert_eq!(saves.files.len(), 2);
+        assert_eq!(saves.open_slot, 3);
+    }
+
+    /// AL = 1 on every return (0x006D1F32, 0x006D1F5A, 0x006D1F7D, 0x006D1F9B, 0x006D1FE0): every message is answered,
+    /// gate open or shut, whatever its slot, kind and mode; the three asks are all there is, each with the handler's
+    /// "handled".
+    #[test]
+    fn load_game_message_0x006d1e60_every_message_is_answered() {
+        let open = World::default();
+        let mut shut = World::default();
+        shut.area_transition = Some(("a".into(), "b".into()));
+        for mode in [-1, 0, 1, 2, 3] {
+            for kind in [i32::MIN, -1, 0, 1, 2, 3, 4, i32::MAX] {
+                for slot in [i32::MIN, -2, -1, 0, 1, 2, 4, 5, 500, 501, i32::MAX] {
+                    let r = load_game_message(&open, mode, slot, kind);
+                    assert!(r.click, "mode {mode} slot {slot} kind {kind}");
+                    match r.ask {
+                        LoadGameAsk::Slot(s, k) => assert_eq!((s, k), (slot, kind)),
+                        LoadGameAsk::Resume => assert_eq!((slot, kind), (-1, 2)),
+                        LoadGameAsk::Nothing => {}
+                    }
+                    assert_eq!(load_game_message(&shut, mode, slot, kind).ask, LoadGameAsk::Nothing);
+                }
+            }
+        }
     }
 
     /// `BuildEntries` 0x0076C4F6 to 0x0076C537: an entry in state LOCKEDACTIVE or the leader's goes in the locked list, once
