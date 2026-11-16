@@ -3007,7 +3007,7 @@ mod look_at_tests {
 
     use super::tests::{EYE_TARGET, placed_at};
     use crate::animation::look_at::{
-        AIM_LIMIT_DEGREES, Aim, AimInfo, EyePlacement, Globals, Mode, ModelPose, PartConfig, Parts,
+        AIM_LIMIT_DEGREES, Aim, AimInfo, AttackSlot, EyePlacement, Globals, Mode, ModelPose, PartConfig, Parts,
         RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, Which, attack_slot,
         clamp_degrees, eyes_of, model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null,
         object_eye_placement, pick, set_target_slot, yaw_pitch,
@@ -3561,6 +3561,146 @@ mod look_at_tests {
         world.get_mut(arrow).unwrap().projectile = Some(shot(4_000));
         assert_eq!(attack_slot(&world, archer).slot, Some(4_000));
         assert_eq!(eyes_of(&world, foe, None), Some(Vec3::new(5.0, 0.0, 0.0)));
+    }
+
+    /// A projectile aimed at `target`, its crust hook `hook`, its destination `point`.
+    fn aimed_shot(target: u32, hook: u32, point: Vec3) -> Projectile {
+        Projectile {
+            kind: 1,
+            point,
+            target,
+            crust: 0,
+            hook,
+            wide_angle: false,
+            event_target: OBJECT_INVALID,
+            owner: OBJECT_INVALID,
+            base_item: 0,
+            launched: false,
+            impact: None,
+            flight: None,
+            flying: Flying::new(Vec3::ZERO),
+            hits: Vec::new(),
+            last: 0.0,
+            landed: false,
+            marked_for_removal: false,
+        }
+    }
+
+    /// A world with an archer whose combat target is a foe: (world, archer, foe).
+    fn archer_with_foe() -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
+        let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
+        world.get_mut(archer).unwrap().creature.attack_target = Some(foe);
+        (world, archer, foe)
+    }
+
+    /// Puts `shot` in the world and loads it on the archer's queue; answers its id.
+    fn load(world: &mut World, archer: u32, shot: Projectile) -> u32 {
+        let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
+        world.get_mut(arrow).unwrap().projectile = Some(shot);
+        world
+            .get_mut(archer)
+            .unwrap()
+            .creature
+            .loaded
+            .on_anim_event_projectile_load(arrow);
+        arrow
+    }
+
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: with no live front projectile (GetProjectileById null, the JZ at 0x006CAD03) the slot is
+    /// the combat target (0x006CACDF) and the aim info is the caller's, hook 0 and no point. A queue whose front is no projectile is the same.
+    #[test]
+    fn look_at_fill_attack_target_slot_0x006cacd0_is_the_combat_target_without_a_shot() {
+        let (mut world, archer, foe) = archer_with_foe();
+        assert_eq!(
+            attack_slot(&world, archer),
+            AttackSlot {
+                slot: Some(foe),
+                aim: AimInfo::default()
+            }
+        );
+        world
+            .get_mut(archer)
+            .unwrap()
+            .creature
+            .loaded
+            .on_anim_event_projectile_load(9_999);
+        assert_eq!(
+            attack_slot(&world, archer),
+            AttackSlot {
+                slot: Some(foe),
+                aim: AimInfo::default()
+            }
+        );
+    }
+
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with a target puts that target in the slot (0x006CAD20), over the
+    /// combat target, and its hook (+0x4A8) in the aim info (0x006CAD18), with no point.
+    #[test]
+    fn look_at_fill_attack_target_slot_0x006cacd0_takes_a_shots_target_and_hook() {
+        let (mut world, archer, _foe) = archer_with_foe();
+        let other = world.add(ObjectType::Creature, "other", "", world.module(), Vec3::ZERO);
+        load(&mut world, archer, aimed_shot(other, 6, Vec3::new(7.0, 7.0, 1.0)));
+        assert_eq!(
+            attack_slot(&world, archer),
+            AttackSlot {
+                slot: Some(other),
+                aim: AimInfo { hook: 6, point: None }
+            }
+        );
+    }
+
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: only -1 is tested (0x006CAD05), so a target id that is in no world fills the slot.
+    #[test]
+    fn look_at_fill_attack_target_slot_0x006cacd0_keeps_a_target_gone_from_the_world() {
+        let (mut world, archer, _foe) = archer_with_foe();
+        load(&mut world, archer, aimed_shot(4_000, 5, Vec3::ZERO));
+        assert!(world.get(4_000).is_none());
+        let filled = attack_slot(&world, archer);
+        assert_eq!(filled.slot, Some(4_000));
+        assert_eq!(filled.aim.hook, 5);
+    }
+
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: a front projectile with no target puts its destination (+0x4E0) in the aim info's point
+    /// and the creature's own id in the slot (0x006CAD63); the hook stays the caller's 0, whatever the projectile's.
+    #[test]
+    fn look_at_fill_attack_target_slot_0x006cacd0_aims_a_targetless_shot_at_its_point() {
+        let (mut world, archer, _foe) = archer_with_foe();
+        let point = Vec3::new(7.0, 8.0, 1.0);
+        load(&mut world, archer, aimed_shot(OBJECT_INVALID, 6, point));
+        assert_eq!(
+            attack_slot(&world, archer),
+            AttackSlot {
+                slot: Some(archer),
+                aim: AimInfo {
+                    hook: 0,
+                    point: Some(point)
+                }
+            }
+        );
+    }
+
+    /// LookAt::FillAttackTargetSlot 0x006CACD0: only the queue's front decides (`std::list::front`, 0x006CACEC): a second shot loaded
+    /// after it is not looked at.
+    #[test]
+    fn look_at_fill_attack_target_slot_0x006cacd0_reads_the_front_shot_alone() {
+        let (mut world, archer, _foe) = archer_with_foe();
+        let point = Vec3::new(1.0, 2.0, 3.0);
+        load(&mut world, archer, aimed_shot(OBJECT_INVALID, 0, point));
+        let other = world.add(ObjectType::Creature, "other", "", world.module(), Vec3::ZERO);
+        load(&mut world, archer, aimed_shot(other, 6, Vec3::ZERO));
+        assert_eq!(
+            attack_slot(&world, archer),
+            AttackSlot {
+                slot: Some(archer),
+                aim: AimInfo {
+                    hook: 0,
+                    point: Some(point)
+                }
+            }
+        );
     }
 
     /// LookAt::Update 0x006CAD80: a candidate is chosen when under its squared limit and in front: the dot of the forward and the unit
