@@ -331,6 +331,111 @@ mod tests {
         assert_eq!((light.colour, light.intensity), ([0.5, 0.5, 0.5, 1.0], 2.0));
     }
 
+    fn colour_cut(c: [f32; 3]) -> Light {
+        Light {
+            colour: Some(c),
+            ..Light::default()
+        }
+    }
+
+    /// `SetColor` (0x0053CE10): with no row bound to the colour, the given rgba is stored as given (0x0053CE2A-0x0053CE41);
+    /// the cutscene's rgba is its three curves and 1.0 (`ActionLightColor::Update` 0x007D3580, FLD1 at 0x007D35D3).
+    #[test]
+    fn set_color_0x0053ce10_unbound_stores_the_cutscenes_colour_with_alpha_one() {
+        for c in [[0.25, 0.5, 0.75], [0.0, 0.0, 0.0], [-1.0, 2.5, 100.0]] {
+            let mut light = sim(0.0);
+            light.colour = [0.1, 0.2, 0.3, 0.4];
+            light.apply_cut(&colour_cut(c), &[]);
+            assert_eq!(light.colour, [c[0], c[1], c[2], 1.0]);
+        }
+    }
+
+    /// `SetColor` (0x0053CE10): a clip's colour channel bound on the light skips the store (JNZ 0x0053CE28), so the
+    /// clip's colour stays, every time the cutscene writes.
+    #[test]
+    fn set_color_0x0053ce10_bound_keeps_the_clips_colour() {
+        let mut light = sim(0.0);
+        let bound = [(0, tag::LIGHT_COLOUR)];
+        for _ in 0..2 {
+            drive_lights(
+                std::slice::from_mut(&mut light),
+                0,
+                tag::LIGHT_COLOUR,
+                [0.2, 0.4, 0.6, 0.8],
+            );
+            light.apply_cut(&colour_cut([1.0, 0.0, 0.0]), &bound);
+            assert_eq!(light.colour, [0.2, 0.4, 0.6, 0.8]);
+        }
+    }
+
+    /// `SetColor` (0x0053CE10) searches this light's own object for its own colour field: a colour channel bound on
+    /// another item, or a radius channel on this one, does not hold the colour.
+    #[test]
+    fn set_color_0x0053ce10_ignores_other_bindings() {
+        for bound in [[(1, tag::LIGHT_COLOUR)], [(0, tag::LIGHT_RADIUS)]] {
+            let mut light = sim(0.0);
+            light.apply_cut(&colour_cut([0.5, 0.25, 0.125]), &bound);
+            assert_eq!(light.colour, [0.5, 0.25, 0.125, 1.0]);
+        }
+    }
+
+    /// `SetColor` (0x0053CE10) writes the colour alone (+0x1A0 to +0x1AC): radius and intensity stay, bound or not.
+    #[test]
+    fn set_color_0x0053ce10_writes_only_the_colour() {
+        for bound in [&[][..], &[(0, tag::LIGHT_COLOUR)][..]] {
+            let mut light = sim(0.0);
+            light.intensity = 2.0;
+            light.apply_cut(&colour_cut([0.5, 0.5, 0.5]), bound);
+            assert_eq!((light.radius, light.intensity), (5.0, 2.0));
+            assert_eq!(light.tint, [1.0; 4]);
+        }
+    }
+
+    /// The light's colour as a Version 1 point light's score reads it (`ObjectNodeLight::Color` 0x0053CD90).
+    struct Scored<'a>(&'a LightSim);
+
+    impl crate::light_choice::PointLightNode for Scored<'_> {
+        fn position(&self) -> crate::math::Vec3 {
+            crate::math::Vec3::new(0.0, 0.0, 0.0)
+        }
+        fn reach(&self) -> f32 {
+            self.0.radius
+        }
+        fn version(&self) -> u8 {
+            1
+        }
+        fn color(&self) -> crate::math::Vec3 {
+            let c = self.0.colour;
+            crate::math::Vec3::new(c[0], c[1], c[2])
+        }
+        fn room(&self) -> Option<i32> {
+            None
+        }
+    }
+
+    /// `SetColor` (0x0053CE10) ends by refreshing the brightness (vcall 0x0053CE4E, `RefreshBrightness` 0x0053CE60, the
+    /// mean of |r|, |g| and |b|): a Version 1 score takes the new colour at once, and a bound light's the clip's colour.
+    #[test]
+    fn set_color_0x0053ce10_refreshes_the_brightness_the_score_reads() {
+        let at = crate::math::Vec3::new(0.0, 0.0, 0.0);
+        let mut light = sim(0.0);
+        light.apply_cut(&colour_cut([0.3, -0.6, 0.9]), &[]);
+        // reach 5, distance 0: (5 - 0) / 5 * (0.3 + 0.6 + 0.9) / 3.
+        let score = crate::light_choice::point_light_score(&Scored(&light), at, 0.0);
+        assert!((score - 0.6).abs() < 1e-6, "{score}");
+
+        let mut bound_light = sim(0.0);
+        drive_lights(
+            std::slice::from_mut(&mut bound_light),
+            0,
+            tag::LIGHT_COLOUR,
+            [0.0, 0.0, 0.3, 1.0],
+        );
+        bound_light.apply_cut(&colour_cut([1.0, 1.0, 1.0]), &[(0, tag::LIGHT_COLOUR)]);
+        let score = crate::light_choice::point_light_score(&Scored(&bound_light), at, 0.0);
+        assert!((score - 0.1).abs() < 1e-6, "{score}");
+    }
+
     /// `SetRadius` (0x0053D0E0): a radius channel bound on another item does not hold this light's radius.
     #[test]
     fn set_radius_0x0053d0e0_ignores_a_channel_bound_on_another_item() {
