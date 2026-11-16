@@ -323,24 +323,23 @@ impl<N> MovementController<N> {
     /// `PlayerSteering::StopMoving` (0x00763810), the keys let go: a controller whose state (+0xB20, the controller's +0xF0) is
     /// neither idle nor stopping (0x00763820, 0x00763825) is asked for state 3 (`SetState(3)` 0x00A63800, [`Self::set_state`]),
     /// a standing turn as a walk or a run; idle or already stopping, nothing changes. Unlike [`Self::stop_movement`] it
-    /// clears no path and places no stamp (no `PlaceObstacle`), and leaves the drive's flag (+0xF4) and the desired facing.
-    /// Paragon's bookkeeping of state 3, as [`Self::stop_movement`] keeps it: the drive's direction and any path are dropped,
-    /// since the controller's update steps nothing in state 3 (0x00A644E0) and the walk system steps whatever is left; the
-    /// speed is 0 as that update makes it; and the stop clip is asked of the walk system (`stop_pending`) where no clip is
-    /// held. The state is read as [`Self::mover`] reads +0xB20: a drive given and not yet stepped is the exe's state 1 or 2
-    /// (`SetMoving` sets it at once) which the walk system has not entered, so it has no walk to stop from: its direction is
-    /// dropped and it stays idle.
+    /// calls nothing else: no `MovementPath::Clear` (the search's record stays), no stamp (`PlaceObstacle`), and the drive's
+    /// flag (+0xF4) and the desired facing are left, the flag going with the state 0 the stop ends in.
+    /// The state is read as [`Self::mover`] reads +0xB20: a drive given and not yet stepped is the exe's state 1 or 2
+    /// (`SetMoving` sets it at once) and goes to 3 as they do, so the stop's end clears its drive flag; left idle, the flag
+    /// would outlive the drive.
+    /// Paragon's bookkeeping of state 3, as [`Self::stop_movement`] keeps it: the drive's direction and the waypoints are
+    /// dropped, since the controller's update steps nothing in state 3 (0x00A644E0) and the walk system takes whatever way is
+    /// left for a new move; the speed is 0 as that update makes it; and the stop clip is asked of the walk system
+    /// (`stop_pending`) where no clip is held.
     pub fn stop_moving(&mut self) {
         use crate::drive::Mover;
         if !matches!(self.mover(), Mover::Moving | Mover::Turning) {
-            return;
+            return; // JZ at 0x00763820 (state 0) and at 0x00763825 (state 3)
         }
         self.path.clear();
         self.next = 0;
         self.desired = None;
-        if self.motion == Motion::Idle {
-            return;
-        }
         self.set_state(Motion::Stopping);
         self.speed = 0.0;
         self.stop_pending = self.held.is_none();
@@ -1985,6 +1984,24 @@ mod steering_tests {
         walker.stop_moving();
         assert_eq!(walker.driving(), None);
         assert!(!walker.is_walking());
+    }
+
+    /// `StopMoving` (0x00763810): a drive given and not yet stepped is state 1 or 2 already (`SetMoving` sets +0xB20 at once),
+    /// so it goes to state 3 still driven, and the stop's end (`SetState(0)`, 0x00A63854) clears the drive.
+    #[test]
+    fn stop_moving_0x00763810_stops_a_drive_not_yet_stepped_and_its_end_clears_the_drive() {
+        let mut walker = MovementController::<()> {
+            driven: true,
+            desired: Some(Vec2::Y),
+            ..Default::default()
+        };
+        walker.stop_moving();
+        assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.driven);
+        assert_eq!(walker.driving(), None);
+        walker.end_stop(true, false);
+        assert_eq!(walker.motion, Motion::Idle);
+        assert!(!walker.driven);
     }
 
     /// `StopIfNoInput` (0x00763C90) jumps to `StopMoving`: a driven standing turn with no kept direction goes to stopping.
