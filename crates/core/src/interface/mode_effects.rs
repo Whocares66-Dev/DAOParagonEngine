@@ -349,6 +349,14 @@ pub fn accepts_load_request(request: LoadRequest, current_mode: GameMode, reques
     }
 }
 
+/// `GameModeLoading::Worker` (0x006C6520), state 10: whether a save of the proxy's kind `save_kind` has its picture
+/// (`SaveLoadProxy::ScreenshotPath` 0x006CB7A0 and the graphics' slot 0x8C, 0x006C6B14 to 0x006C6BE8). The post-campaign save
+/// ([`crate::screens::SAVE_KIND_POST_CAMPAIGN`]) has none (`CMP EDI, 0x3` / `JZ` at 0x006C6B0B): its slot folder, emptied in
+/// state 9 (`ECFileAccess::DeleteTree` 0x006C6A61), keeps no picture.
+pub fn game_mode_loading_worker_takes_picture(save_kind: i32) -> bool {
+    save_kind != crate::screens::SAVE_KIND_POST_CAMPAIGN
+}
+
 /// What `UpdateAreaTransition` (0x006C7380) does in one update of an area transition's load kind (7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TransitionStep {
@@ -1265,5 +1273,21 @@ mod tests {
         assert!(!counted(&mut count, false, 0.25));
         assert!(!counted(&mut count, false, 0.25));
         assert!(counted(&mut count, false, 0.01));
+    }
+
+    /// `GameModeLoading::Worker` 0x006C6B0B: state 10 takes the picture for every kind of save but the post-campaign one
+    /// (`CMP EDI, 0x3` / `JZ 0x006c6bed`, straight to state 11).
+    #[test]
+    fn game_mode_loading_worker_0x006c6b0b_a_post_campaign_save_takes_no_picture() {
+        assert!(!game_mode_loading_worker_takes_picture(
+            crate::screens::SAVE_KIND_POST_CAMPAIGN
+        ));
+        for kind in [
+            crate::screens::SAVE_KIND_MANUAL,
+            SAVE_KIND_AUTO,
+            crate::screens::SAVE_KIND_QUICK,
+        ] {
+            assert!(game_mode_loading_worker_takes_picture(kind), "kind {kind}");
+        }
     }
 }

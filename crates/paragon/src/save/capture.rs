@@ -1147,6 +1147,14 @@ pub fn capture_of_kind(
             }
         }
     }
+    // The worker's state 5 (`GameModeLoading::Worker` 0x006C6520): a post-campaign save writes the hero's record at the
+    // table's place, the hero itself left where it stands.
+    if let Some((position, orientation)) =
+        paragon_core::transition::game_mode_loading_worker_hero_place(world, save_kind, data)
+    {
+        save.hero.position = position;
+        save.hero.orientation = orientation;
+    }
     Ok(save)
 }
 

@@ -418,6 +418,46 @@ pub fn module_write_to_save_entry(world: &World, save_kind: i32, data: Option<&d
     Some(entry)
 }
 
+/// The hashes of [`POST_CAMPAIGN_ENTRY_TABLE`]'s columns a post-campaign save puts the hero at, x, y and z (`PUSH 0xcf96218c`
+/// at 0x006C6799, `PUSH 0xd68d10cd` at 0x006C67AE, `PUSH 0xfda0430e` at 0x006C67C3).
+pub const POST_CAMPAIGN_POSITION_HASHES: [u32; 3] = [0xCF96_218C, 0xD68D_10CD, 0xFDA0_430E];
+
+/// The hashes of [`POST_CAMPAIGN_ENTRY_TABLE`]'s columns of the way a post-campaign save turns the hero, x, y and z
+/// (`PUSH 0x256d749b` at 0x006C67F4, `PUSH 0x3c7645da` at 0x006C6809, `PUSH 0x175b1619` at 0x006C681E).
+pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA, 0x175B_1619];
+
+/// `GameModeLoading::Worker` (0x006C6520), state 5: the place and the turn (the saved quaternion) the hero's record is
+/// written with where they are not the hero's own. A post-campaign save (`save_kind` [`SAVE_KIND_POST_CAMPAIGN`], `CMP
+/// dword ptr [ESI + 0xc], 0x3` at 0x006C66E2) puts the hero (`CCParty::GetHero` 0x006C6708) at the place
+/// [`POST_CAMPAIGN_ENTRY_TABLE`] gives at its row [`POST_CAMPAIGN_ENTRY_ROW`] (the float getter, slot +0x24, which leaves a 0
+/// where the cell is not there: `FLDZ` at 0x006C6781 and 0x006C67DC), turned the way the table gives, writes the player
+/// (`CCPlayer::WriteToSave` 0x0069D450, the hero's record through its slot 0x54) and puts it back (0x006C684F, 0x006C6830), so
+/// only the record has the table's place. `data` is the install's tables, none where the install has no such table (`JZ` at
+/// 0x006C677B: the record is the hero's own). None: the hero's own place and turn.
+///
+/// Left: the test of a player (the app's +0xD0, `JZ` at 0x006C66DC) and of a party (0x006C66F9), which a game in play has.
+pub fn game_mode_loading_worker_hero_place(
+    world: &World,
+    save_kind: i32,
+    data: Option<&dyn crate::Data>,
+) -> Option<([f32; 3], [f32; 4])> {
+    if save_kind != SAVE_KIND_POST_CAMPAIGN {
+        return None;
+    }
+    let data = data?;
+    let mut hero = world.get(world.hero())?.clone();
+    let cells = |hashes: [u32; 3]| {
+        let [x, y, z] = hashes.map(|hash| {
+            data.m2da_float_hashed(POST_CAMPAIGN_ENTRY_TABLE, hash as i32, POST_CAMPAIGN_ENTRY_ROW)
+                .unwrap_or(0.0)
+        });
+        Vec3::new(x, y, z)
+    };
+    hero.position = cells(POST_CAMPAIGN_POSITION_HASHES);
+    hero.orientation = cells(POST_CAMPAIGN_ORIENTATION_HASHES);
+    Some((hero.position.to_array(), hero.saved_rotation().to_array()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -858,6 +898,125 @@ mod tests {
         assert_eq!(w.current_list(), None);
         assert_eq!(
             module_write_to_save_entry(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)),
+            None
+        );
+    }
+
+    /// The tests' float cells of the post-campaign table, by column hash at its row.
+    #[derive(Default)]
+    struct Floats(std::collections::HashMap<u32, f32>);
+
+    impl crate::Data for Floats {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
+            if (table, row) != (POST_CAMPAIGN_ENTRY_TABLE, POST_CAMPAIGN_ENTRY_ROW) {
+                return None;
+            }
+            self.0.get(&(column_hash as u32)).copied()
+        }
+    }
+
+    /// The post-campaign table with the place `position` and the turn `orientation`.
+    fn place_cells(position: [f32; 3], orientation: [f32; 3]) -> Floats {
+        let mut cells = Floats::default();
+        for (hashes, values) in [
+            (POST_CAMPAIGN_POSITION_HASHES, position),
+            (POST_CAMPAIGN_ORIENTATION_HASHES, orientation),
+        ] {
+            for (hash, value) in hashes.into_iter().zip(values) {
+                cells.0.insert(hash, value);
+            }
+        }
+        cells
+    }
+
+    /// A world whose hero stands at (1, 2, 0) facing `facing`.
+    fn hero_world(facing: Vec3) -> World {
+        let mut w = World::default();
+        let hero = w.hero();
+        let h = w.get_mut(hero).unwrap();
+        h.position = Vec3::new(1.0, 2.0, 0.0);
+        h.orientation = facing;
+        w
+    }
+
+    /// The quaternion a hero facing `facing` is saved with.
+    fn saved_turn(facing: Vec3) -> [f32; 4] {
+        let w = hero_world(facing);
+        w.get(w.hero()).unwrap().saved_rotation().to_array()
+    }
+
+    /// 0x006C66E2-0x006C6830: a post-campaign save writes the hero's record at table 0x120 row 1's place, turned the way its
+    /// three orientation columns give.
+    #[test]
+    fn game_mode_loading_worker_0x006c66e2_a_post_campaign_save_writes_the_tables_place() {
+        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        let (position, orientation) =
+            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).expect("the table's place");
+        assert_eq!(position, [10.0, 20.0, 3.0]);
+        assert_eq!(orientation, saved_turn(Vec3::new(0.0, 1.0, 0.0)));
+        assert_ne!(
+            orientation,
+            saved_turn(Vec3::new(1.0, 0.0, 0.0)),
+            "not the hero's own turn"
+        );
+    }
+
+    /// 0x006C6781, 0x006C67DC: each cell starts at 0 (`FLDZ`), and the getter writes only a cell that is there.
+    #[test]
+    fn game_mode_loading_worker_0x006c6781_a_missing_cell_is_zero() {
+        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let mut cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[1]);
+        cells.0.remove(&POST_CAMPAIGN_POSITION_HASHES[2]);
+        let (position, _) = game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        assert_eq!(position, [10.0, 0.0, 0.0]);
+        let (position, orientation) =
+            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&Floats::default())).unwrap();
+        assert_eq!(position, [0.0, 0.0, 0.0]);
+        assert_eq!(orientation, saved_turn(Vec3::ZERO));
+    }
+
+    /// 0x006C684F, 0x006C685E: the hero is put back after the record is written; it keeps its own place and turn.
+    #[test]
+    fn game_mode_loading_worker_0x006c684f_the_hero_keeps_its_own_place() {
+        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
+        let hero = w.get(w.hero()).unwrap();
+        assert_eq!(hero.position, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(hero.orientation, Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    /// 0x006C66E6: a save of another kind (manual, auto, quick) writes the hero's own place, whatever the table holds.
+    #[test]
+    fn game_mode_loading_worker_0x006c66e6_another_kind_writes_the_heros_own_place() {
+        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
+        for kind in [0, 1, 2] {
+            assert_eq!(
+                game_mode_loading_worker_hero_place(&w, kind, Some(&cells)),
+                None,
+                "kind {kind}"
+            );
+        }
+    }
+
+    /// 0x006C677B: with no table a post-campaign save writes the hero's own place.
+    #[test]
+    fn game_mode_loading_worker_0x006c677b_no_table_writes_the_heros_own_place() {
+        let w = hero_world(Vec3::new(1.0, 0.0, 0.0));
+        assert_eq!(
+            game_mode_loading_worker_hero_place(&w, SAVE_KIND_POST_CAMPAIGN, None),
             None
         );
     }

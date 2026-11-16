@@ -181,9 +181,12 @@ pub fn run(world: &mut World) {
         // The mode entered (state 1): paused, the scene shown from the next frame, the picture of this one.
         world.resource_mut::<ScriptWorld>().0.begin_loading(SAVING);
         world.resource_mut::<Time<Virtual>>().pause();
+        // State 10 (0x006C6B0B): a post-campaign save has no picture, so none is asked for and the slot keeps none.
         let picture = Arc::new(Mutex::new(None));
         #[cfg(feature = "gui")]
-        crate::ui::saves::shot_into(world, picture.clone());
+        if paragon_core::mode_effects::game_mode_loading_worker_takes_picture(what.kind) {
+            crate::ui::saves::shot_into(world, picture.clone());
+        }
         let mut saving = world.resource_mut::<Saving>();
         saving.asked = None;
         saving.key_frame = false;
