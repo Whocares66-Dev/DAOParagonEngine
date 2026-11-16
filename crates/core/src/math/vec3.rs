@@ -913,18 +913,6 @@ mod exe_vector_tests {
         );
     }
 
-    /// 0x004EE5A0: the elevation is in degrees with the exe's factor 57.295826, not f32's `to_degrees`.
-    #[test]
-    fn the_elevation_uses_the_exes_degrees_factor() {
-        assert_eq!(elevation([1.0, 0.0, 0.0]), 0.0);
-        assert_eq!(
-            elevation([0.0, 0.0, 1.0]),
-            (std::f64::consts::FRAC_PI_2 as f32 as f64 * DEGREES_PER_RADIAN) as f32
-        );
-        assert!((elevation([1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
-        assert!((elevation([0.0, 3.0, -3.0]) + 45.0).abs() < 1e-4);
-    }
-
     /// 0x004EE200: 90 degrees is 90 * 0.01745328 radians, not pi / 2.
     #[test]
     fn degrees_turn_to_radians_by_the_exes_factor() {
@@ -1111,14 +1099,55 @@ mod maths_tests {
         assert!((n[2] - 1.0).abs() < 1e-6);
     }
 
-    /// Vector3::Elevation 0x004EE5A0: degrees by the double at 0x00AF0E50, atan2 of z over the float length of x and y.
+    /// Vector3::Elevation 0x004EE5A0: atan2(z, h) rounded to a float (0x004EE5F5), h the float square root (0x004EE5E5) of
+    /// the float sum of x*x and y*y, times the double at 0x00AF0E50 and rounded (0x004EE603): (1, 0, 1) is not exactly 45.
     #[test]
-    fn vector3_elevation_0x004ee5a0_is_in_degrees_by_the_exes_factor() {
+    fn elevation_is_the_float_atan2_times_the_exe_constant() {
+        let eighth = (f64::from(std::f64::consts::FRAC_PI_4 as f32) * DEGREES_PER_RADIAN) as f32;
+        assert_eq!(elevation([1.0, 0.0, 1.0]), eighth);
+        assert_ne!(elevation([1.0, 0.0, 1.0]), 45.0);
+        let h = (1.0_f32 * 1.0 + 1.0 * 1.0).sqrt();
+        let radians = 1.0_f64.atan2(f64::from(h)) as f32;
+        assert_eq!(
+            elevation([1.0, 1.0, 1.0]),
+            (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+        );
+    }
+
+    /// Vector3::Elevation 0x004EE5A0: signed by z, above positive, below negative alike, on the ground 0.
+    #[test]
+    fn elevation_is_signed_by_z() {
+        let rising = elevation([3.0, 4.0, 2.0]);
+        assert!(rising > 0.0);
+        assert_eq!(elevation([3.0, 4.0, -2.0]), -rising);
+        assert_eq!(elevation([3.0, 4.0, 0.0]), 0.0);
         assert_eq!(elevation([1.0, 0.0, 0.0]), 0.0);
-        assert!((elevation([1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
-        assert!((elevation([0.0, 3.0, -3.0]) + 45.0).abs() < 1e-4);
+    }
+
+    /// Vector3::Elevation 0x004EE5A0: straight up is atan2(z, 0) = pi/2 by the constant, straight down its negative.
+    #[test]
+    fn elevation_straight_up_and_down_is_a_quarter_turn() {
         let up = (f64::from(std::f64::consts::FRAC_PI_2 as f32) * DEGREES_PER_RADIAN) as f32;
         assert_eq!(elevation([0.0, 0.0, 1.0]), up);
+        assert_eq!(elevation([0.0, 0.0, 5.0]), up);
+        assert_eq!(elevation([0.0, 0.0, -5.0]), -up);
+    }
+
+    /// Vector3::Elevation 0x004EE5A0: the direction alone counts: a longer vector, or the same ground length at another
+    /// bearing, has the same elevation.
+    #[test]
+    fn elevation_reads_the_direction_not_the_length_or_bearing() {
+        let e = elevation([1.0, 0.0, 1.0]);
+        assert_eq!(elevation([2.0, 0.0, 2.0]), e);
+        assert_eq!(elevation([0.0, 1.0, 1.0]), e);
+        assert_eq!(elevation([-1.0, 0.0, 1.0]), e);
+        assert_eq!(elevation([0.0, -1.0, 1.0]), e);
+    }
+
+    /// Vector3::Elevation 0x004EE5A0: the zero vector is atan2(0, 0), 0.
+    #[test]
+    fn elevation_of_the_zero_vector_is_zero() {
+        assert_eq!(elevation([0.0, 0.0, 0.0]), 0.0);
     }
 
     /// Quaternion::FromYawPitchRoll 0x004EE200: the degrees go to radians by the double at 0x00AF14C0, not pi / 180.
