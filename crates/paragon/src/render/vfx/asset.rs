@@ -213,7 +213,8 @@ impl EffectLibrary {
                 .map_err(|e| warn!("visual effect {id}: {file}: {e}"))
                 .ok()
         });
-        let tint = tint_override.or_else(|| tint_of(&row.tint)); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
+        let tint = paragon_core::visual_effect::load_from_row_tint(tint_override.map(Vec4::to_array), &row.tint)
+            .map(Vec4::from_array); // 0x007EAA6E (the params' tint) before 0x007EAA84 (the row's)
         let mut emitters = crate::render::vfx::emitter::blueprints(&effect);
         // The emitter blueprint's post-load (0x00561E30) prepares each age map (`PrepareAgeMap` 0x00560620).
         for emitter in emitters.iter_mut().flatten() {
@@ -335,11 +336,6 @@ fn phase_clip(install: &daolib_sys::Index, effect: &Effect, file: &str) -> Resul
         events,
         sampling: paragon_core::animation::clip_set::Sampling::of(clip.additive, clip.is_override),
     })
-}
-
-/// vfx_base's Tint as the row loader takes it (core's `visual_effect::tint_of`), as the materials' colour.
-fn tint_of(text: &str) -> Option<Vec4> {
-    paragon_core::visual_effect::tint_of(text).map(Vec4::from_array)
 }
 
 /// What a model hierarchy's mesh node gives that core's model reader does not: read with core's generic GFF4 reader.

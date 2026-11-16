@@ -341,8 +341,12 @@ pub fn get_row_priority(data: &dyn crate::Data, row: u32) -> i32 {
 /// The model of ModelName1 to 3 an owner of a size takes, and its scale (0x007EA550): the first
 /// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
 /// one larger than all the last), scaled by size over its Size. ModelName2 and 3 count only with
-/// Size1 above 0 (the row loader, 0x007E9E00).
+/// Size1 above 0 (the row loader, 0x007E9E00). The name is cut of spaces and tabs at its ends, nothing else; a name of
+/// only those is none (`ECString::Trim` 0x004C3310 throws there, [`crate::ec_string::trim`]). Only the names before the
+/// first empty one count (the length test at 0x007EA73B ends the count), and with none there is no model.
 pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32)> {
+    let named = sizes.iter().take_while(|(name, _)| !name.is_empty()).count();
+    let sizes = &sizes[..named];
     let (first, s0) = sizes.first()?;
     let mut chosen = (first.clone(), *s0);
     if size > 0.0 && *s0 > 0.0 && sizes.len() > 1 && size > *s0 {
@@ -367,7 +371,9 @@ pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32
     } else {
         1.0
     };
-    Some((chosen.0.trim().to_owned(), ratio))
+    // The name cut of spaces and tabs at its ends only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x007EA817).
+    let name = crate::ec_string::trim(&chosen.0, &crate::ec_string::SPACE_AND_TAB)?;
+    Some((name.to_owned(), ratio))
 }
 
 /// The cutoff opacity (+0x4E0) of an effect's emitters, the emitters of its emitter groups among them
@@ -1314,6 +1320,88 @@ mod tests {
             model_for_size(&[(" fxe_x".to_owned(), 0.0), ("b".to_owned(), 1.0)], 3.0).unwrap(),
             ("fxe_x".to_owned(), 1.0)
         );
+    }
+
+    /// Fixture: three models of Sizes 1, 2 and 4.
+    fn three() -> [(String, f32); 3] {
+        [("a".to_owned(), 1.0), ("b".to_owned(), 2.0), ("c".to_owned(), 4.0)]
+    }
+
+    /// 0x007EA6FF: an owner of no size (0 or below) takes the first model, unscaled (0x007EAA13).
+    #[test]
+    fn load_from_row_0x007ea550_no_size_takes_the_first_unscaled() {
+        for size in [0.0, -3.0] {
+            assert_eq!(
+                model_for_size(&three(), size),
+                Some(("a".to_owned(), 1.0)),
+                "size {size}"
+            );
+        }
+    }
+
+    /// 0x007EA70E: Size1 not above 0 takes the first model whatever the owner's size, unscaled (0x007EAA38).
+    #[test]
+    fn load_from_row_0x007ea550_size1_not_above_zero_takes_the_first_unscaled() {
+        for s0 in [0.0, -1.0] {
+            let sizes = [("a".to_owned(), s0), ("b".to_owned(), 2.0)];
+            assert_eq!(model_for_size(&sizes, 3.0), Some(("a".to_owned(), 1.0)), "Size1 {s0}");
+        }
+    }
+
+    /// 0x007EA78D: an owner no larger than Size1 takes the first model, scaled by size over Size1.
+    #[test]
+    fn load_from_row_0x007ea550_an_owner_up_to_size1_takes_the_first_scaled() {
+        assert_eq!(model_for_size(&three(), 0.5), Some(("a".to_owned(), 0.5)));
+        assert_eq!(model_for_size(&three(), 1.0), Some(("a".to_owned(), 1.0)));
+    }
+
+    /// 0x007EA8BF: between two Sizes the nearer is taken; a tie takes the smaller (JNZ 0x007EA91B only where the larger
+    /// is strictly nearer).
+    #[test]
+    fn load_from_row_0x007ea550_between_two_sizes_the_nearer_a_tie_the_smaller() {
+        assert_eq!(model_for_size(&three(), 1.25).unwrap().0, "a");
+        assert_eq!(model_for_size(&three(), 1.75).unwrap().0, "b");
+        assert_eq!(model_for_size(&three(), 1.5).unwrap().0, "a", "a tie");
+        assert_eq!(model_for_size(&three(), 3.0).unwrap().0, "b", "a tie");
+        assert_eq!(model_for_size(&three(), 3.5).unwrap().0, "c");
+        assert_eq!(model_for_size(&three(), 2.0), Some(("b".to_owned(), 1.0)), "on Size2");
+    }
+
+    /// 0x007EA7AF-0x007EA7E9: an owner larger than every Size takes the last model, scaled by size over its Size.
+    #[test]
+    fn load_from_row_0x007ea550_larger_than_all_takes_the_last() {
+        assert_eq!(model_for_size(&three(), 8.0), Some(("c".to_owned(), 2.0)));
+    }
+
+    /// 0x007EA73B: the names are counted up to the first empty one; a model after it is never chosen, and one name alone is
+    /// taken whatever the size (0x007EA75B).
+    #[test]
+    fn load_from_row_0x007ea550_names_count_up_to_the_first_empty() {
+        let sizes = [("a".to_owned(), 1.0), (String::new(), 2.0), ("c".to_owned(), 4.0)];
+        assert_eq!(model_for_size(&sizes, 4.0), Some(("a".to_owned(), 4.0)));
+        assert_eq!(
+            model_for_size(&[(String::new(), 1.0), ("b".to_owned(), 2.0)], 2.0),
+            None
+        );
+        assert_eq!(model_for_size(&[], 2.0), None);
+    }
+
+    /// 0x007EAA3A: the scale is size over the chosen model's Size (not Size1's), where both are above 0.
+    #[test]
+    fn load_from_row_0x007ea550_the_scale_is_size_over_the_chosen_size() {
+        assert_eq!(model_for_size(&three(), 1.75).unwrap().1, 1.75 / 2.0);
+        assert_eq!(model_for_size(&three(), 3.5).unwrap().1, 3.5 / 4.0);
+    }
+
+    /// 0x007EA817: the name is cut of spaces and tabs at its ends only (the set at 0x00ADEE0C); inner spaces, newlines and
+    /// carriage returns are kept, and a name of only spaces and tabs is none (Trim throws).
+    #[test]
+    fn load_from_row_0x007ea550_the_name_is_cut_of_spaces_and_tabs_only() {
+        let one = |name: &str| model_for_size(&[(name.to_owned(), 0.0)], 1.0).map(|m| m.0);
+        assert_eq!(one(" \tfx a\t "), Some("fx a".to_owned()));
+        assert_eq!(one("fx\r\n"), Some("fx\r\n".to_owned()));
+        assert_eq!(one("\nfx"), Some("\nfx".to_owned()));
+        assert_eq!(one(" \t "), None);
     }
 
     /// Tables of the test's own: each cell (table, column hash, row ID, value), read by the int getter by row ID and

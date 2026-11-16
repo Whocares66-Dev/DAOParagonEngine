@@ -748,7 +748,9 @@ pub(crate) fn start_effects(
         // its slot 0x10C for a target; the model load (0x007EA550) fails a CrustEffect row with no target
         // (0x007EA853) and the effect is removed at once (0x0079D9F0). The cones' visible crust is their
         // EffectConeCasting's on the caster ([`visual_of`]).
-        if at_location && asset.row.crust {
+        // At a location the owner is the area, which has no model to target (None); any other owner drawn here has one.
+        let crust_target = (!at_location).then_some(object);
+        if paragon_core::visual_effect::load_from_row_lacks_crust_target(asset.row.crust, crust_target) {
             continue;
         }
         // The scene the effect is added to (`VfxManager::AddEffectToScene` 0x0079D410). The level is the one scene

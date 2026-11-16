@@ -399,8 +399,11 @@ pub(crate) fn advance_effects(
         }
         // The real clock's for a PauseAnimate row (object flag 0x2000, 0x007EA9CA; 0x005502D0) or a model given the flag
         // (the paperdoll's copies, 0x007B8BD2), else the game's.
-        let real_clock =
-            effect.asset.row.pause_animate || effect.object_flags & paragon_core::scene_object::PAUSE_ANIMATE != 0;
+        let flags = paragon_core::visual_effect::load_from_row_object_flags(
+            effect.asset.row.pause_animate,
+            effect.object_flags,
+        );
+        let real_clock = flags & paragon_core::scene_object::PAUSE_ANIMATE != 0;
         let step = object_delta(&time, &real, real_clock);
         effect.step = step;
         if effect.phase >= DONE {

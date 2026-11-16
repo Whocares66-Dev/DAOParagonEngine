@@ -297,6 +297,30 @@ pub fn tint_of(text: &str) -> Option<[f32; 4]> {
     })
 }
 
+/// The tint `CCVisualEffect::LoadFromRow` (0x007EA550) hands `VfxObject::SetTint`: the params' own (+0xC, CALL 0x007EAA6E)
+/// where they give one, the row's Tint being then never read (JNZ at 0x007EA5B4); else the row's ([`tint_of`], CALL
+/// 0x007EAA84); else none.
+pub fn load_from_row_tint(params: Option<[f32; 4]>, row: &str) -> Option<[f32; 4]> {
+    params.or_else(|| tint_of(row))
+}
+
+/// `CCVisualEffect::LoadFromRow` (0x007EA550)'s first failure: a crust row (the vfx cache entry's +0xE, read at 0x007EA850)
+/// with no crust target (0, the compare at 0x007EA85F) answers false before any model is loaded (0x007EA86A).
+pub fn load_from_row_lacks_crust_target(crust_row: bool, crust_target: Option<u32>) -> bool {
+    crust_row && crust_target.is_none()
+}
+
+/// `CCVisualEffect::LoadFromRow` (0x007EA550): the flag bits of the effect's model object after the load, a PauseAnimate row
+/// (the vfx cache entry's +0xD, 0x007EA9CA) setting [`crate::scene_object::PAUSE_ANIMATE`] (the model's slot +0x9C with
+/// 0x2000, 0x007EA9ED), so the effect runs on the real clock; any other row leaving them as they are.
+pub fn load_from_row_object_flags(pause_animate_row: bool, flags: u32) -> u32 {
+    if pause_animate_row {
+        flags | crate::scene_object::PAUSE_ANIMATE
+    } else {
+        flags
+    }
+}
+
 /// Whose model an effect's owner answers for its crust (the owner's slot 0x10C, called by `VfxManager::CreateEffect` at
 /// 0x0079E95F).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -868,6 +892,44 @@ mod tests {
             e.remove_effects_of_object(&[(OTHER, false), (WEARER, true)]),
             Some(EffectRemoval::Stop)
         );
+    }
+
+    /// 0x007EA5D5-0x007EA678: the row's Tint is 0xAARRGGBB made (R, G, B, A) / 255; 0 is none (JZ at 0x007EA5CF).
+    #[test]
+    fn load_from_row_0x007ea550_the_rows_tint_is_argb_over_255() {
+        assert_eq!(tint_of("0x80FF0033"), Some([1.0, 0.0, 0.2, 128.0 / 255.0]));
+        assert_eq!(tint_of("0"), None);
+        assert_eq!(tint_of("0x0"), None);
+    }
+
+    /// 0x007EA5B4, 0x007EAA6E, 0x007EAA84: the params' tint wins over the row's; without it the row's; with neither none.
+    #[test]
+    fn load_from_row_0x007ea550_the_params_tint_before_the_rows() {
+        let params = [0.5, 0.25, 1.0, 1.0];
+        assert_eq!(load_from_row_tint(Some(params), "0xFFFF0000"), Some(params));
+        assert_eq!(load_from_row_tint(Some(params), "0"), Some(params));
+        assert_eq!(load_from_row_tint(None, "0xFFFF0000"), Some([1.0, 0.0, 0.0, 1.0]));
+        assert_eq!(load_from_row_tint(None, "0"), None);
+        assert_eq!(load_from_row_tint(None, ""), None);
+    }
+
+    /// 0x007EA853-0x007EA880: a crust row with no crust target fails; one with a target, or a row that is no crust, does not.
+    #[test]
+    fn load_from_row_0x007ea550_a_crust_row_without_a_target_fails() {
+        assert!(load_from_row_lacks_crust_target(true, None));
+        assert!(!load_from_row_lacks_crust_target(true, Some(WEARER)));
+        assert!(!load_from_row_lacks_crust_target(false, None));
+        assert!(!load_from_row_lacks_crust_target(false, Some(WEARER)));
+    }
+
+    /// 0x007EA9CA-0x007EA9ED: a PauseAnimate row sets flag 0x2000 on its model, the other bits kept; any other row sets none.
+    #[test]
+    fn load_from_row_0x007ea550_pause_animate_sets_the_real_clock_flag() {
+        use crate::scene_object::PAUSE_ANIMATE;
+        assert_eq!(load_from_row_object_flags(true, 0), PAUSE_ANIMATE);
+        assert_eq!(load_from_row_object_flags(true, 0x1), 0x1 | PAUSE_ANIMATE);
+        assert_eq!(load_from_row_object_flags(false, 0x1), 0x1);
+        assert_eq!(load_from_row_object_flags(false, PAUSE_ANIMATE), PAUSE_ANIMATE);
     }
 
     #[test]
