@@ -733,6 +733,19 @@ pub const STATE_PLAYING: u32 = 3;
 pub const STATE_SEEKING: u32 = 5;
 pub const STATE_FAILED: u32 = 6;
 pub const STATE_ENDING: u32 = 7;
+/// The state `CutscenePlayer::Load` (0x007E1910) leaves a cut that loaded in (the store at 0x007E21DF).
+pub const STATE_LOADED: u32 = 0;
+
+/// Part of `CutscenePlayer::Load` (0x007E1910): the state (+0x94) a load ends in. A cut whose area-required byte (field 5019,
+/// 0x139B, 1 where unwritten, read at 0x007E1A0F) is set fails where no area is current ([`STATE_FAILED`], 0x007E1A21) and
+/// reads nothing more; any other loads ([`STATE_LOADED`]).
+pub fn load_state(area_required: bool, area_current: bool) -> u32 {
+    if area_required && !area_current {
+        STATE_FAILED
+    } else {
+        STATE_LOADED
+    }
+}
 
 /// What `CutscenePlayer::Skip` (0x007CD0F0) writes: bit 1 of the flags byte (+0x99) cleared, the state set to ending (7), and
 /// the skipped flag (+0x119) set when the cut's run time (+8, `CutscenePlayer::Load` 0x007E1ABF: the last frame is the frames a
@@ -1390,9 +1403,16 @@ pub fn is_cut_header(data: &[u8]) -> bool {
 }
 
 /// `Actor::DispatchMappedCreatureAnimationSounds` (0x007CE560): a mapped creature's clip events are dispatched, sounds only,
-/// while the player's flag +0x11B is set (it is, from the constructor).
+/// while the player's flag +0x11B is set ([`load_fires_clip_events`]).
 pub fn dispatch_mapped_sounds(mapped: bool, player_flag: bool) -> bool {
     mapped && player_flag
+}
+
+/// Part of `CutscenePlayer::Load` (0x007E1910): the player's flag +0x11B, set by the constructors, is the cut's field 5012
+/// (0x1394) read as a byte, 1 where the file has none (the default at 0x007E20B2, `ReadByte` at 0x007E20CB), and on for any
+/// byte but 0 (`SETNZ` at 0x007E20DB, stored at 0x007E20E1). `field` is the file's byte, none for a file without it.
+pub fn load_fires_clip_events(field: Option<u8>) -> bool {
+    field.is_none_or(|byte| byte != 0)
 }
 
 /// `ActionPlayMovie::Reset` (0x007CE920): outside the seeking state the movie is stopped (its own Stop) and the graphics' movie
@@ -5838,6 +5858,93 @@ mod euler_tests {
     fn the_players_flag_gates_the_dispatch() {
         assert!(!dispatch_mapped_sounds(true, false));
         assert!(!dispatch_mapped_sounds(false, false));
+    }
+
+    /// 0x007E20B2: the byte read for field 5012 defaults to 1, so a cut whose file has no such field fires its clips' events.
+    #[test]
+    fn load_0x007e1910_fires_clip_events_where_the_file_has_no_field() {
+        assert!(load_fires_clip_events(None));
+    }
+
+    /// 0x007E20D0, 0x007E20DB: a byte of 0 clears the flag the constructor set.
+    #[test]
+    fn load_0x007e1910_a_zero_byte_stops_the_clip_events() {
+        assert!(!load_fires_clip_events(Some(0)));
+    }
+
+    /// 0x007E20DB: `SETNZ`, so any byte but 0 sets the flag, not 1 alone.
+    #[test]
+    fn load_0x007e1910_any_other_byte_fires_the_clip_events() {
+        assert!(load_fires_clip_events(Some(1)));
+        assert!(load_fires_clip_events(Some(2)));
+        assert!(load_fires_clip_events(Some(255)));
+    }
+
+    /// The flag Load stores at 0x007E20E1 is the one `DispatchMappedCreatureAnimationSounds` (0x007CE560) tests: a cut whose
+    /// file writes 0 dispatches no clip sounds even for a mapped creature, and one without the field does.
+    #[test]
+    fn load_0x007e1910_a_cut_that_stops_its_events_silences_a_mapped_creature() {
+        assert!(!dispatch_mapped_sounds(true, load_fires_clip_events(Some(0))));
+        assert!(dispatch_mapped_sounds(true, load_fires_clip_events(None)));
+        assert!(!dispatch_mapped_sounds(false, load_fires_clip_events(None)));
+    }
+
+    /// 0x007E1A14 to 0x007E1A2B: a cut that requires an area fails (state 6) where none is current.
+    #[test]
+    fn load_0x007e1910_fails_a_cut_that_requires_an_area_with_none_current() {
+        assert_eq!(load_state(true, false), STATE_FAILED);
+        assert_eq!(STATE_FAILED, 6);
+    }
+
+    /// 0x007E1A30: a cut that does not require an area loads with none current.
+    #[test]
+    fn load_0x007e1910_loads_a_cut_that_requires_no_area_with_none_current() {
+        assert_eq!(load_state(false, false), STATE_LOADED);
+    }
+
+    /// 0x007E21DF: a cut that loads is left in state 0, whether or not it required the area that is current.
+    #[test]
+    fn load_0x007e1910_leaves_a_loaded_cut_in_state_zero() {
+        assert_eq!(load_state(true, true), 0);
+        assert_eq!(load_state(false, true), 0);
+        assert_eq!(STATE_LOADED, 0);
+    }
+
+    /// 0x007E1AEB: the rate read defaults to 30 frames a second, so a file without one runs a second in 30 frames: frame 29
+    /// is not the last, frame 30 is.
+    #[test]
+    fn load_0x007e1910_a_file_without_a_rate_runs_at_30_frames_a_second() {
+        assert_eq!(DEFAULT_FPS, 30);
+        let mut clock = Clock::new(DEFAULT_FPS as f32, 1.0);
+        clock.update(0.0);
+        clock.update(0.0);
+        clock.update(0.96);
+        assert!(!clock.ended, "frame 29 of 30");
+        clock.update(0.04);
+        assert!(clock.ended);
+        assert!((clock.t - 1.0).abs() < 1e-6);
+    }
+
+    /// 0x007E1A94: the run time read defaults to 0, so the last frame is 0 and the clock ends on its first frame shown.
+    #[test]
+    fn load_0x007e1910_a_file_without_a_run_time_ends_at_frame_zero() {
+        let mut clock = Clock::new(30.0, 0.0);
+        clock.update(0.0);
+        assert!(!clock.ended, "the first update shows no frame");
+        clock.update(0.0);
+        assert!(clock.ended);
+        assert_eq!(clock.t, 0.0);
+    }
+
+    /// 0x007E1B27: the product is truncated toward zero, so 24 frames a second over 1.99 s end at frame 47 (47.76), not 48.
+    #[test]
+    fn load_0x007e1910_truncates_the_last_frame() {
+        let mut clock = Clock::new(24.0, 1.99);
+        clock.update(0.0);
+        clock.update(0.0);
+        clock.update(1.99);
+        assert!(clock.ended);
+        assert!((clock.t - 47.0 / 24.0).abs() < 1e-6);
     }
 
     fn stop_on_movie() -> crate::SoundRequest {

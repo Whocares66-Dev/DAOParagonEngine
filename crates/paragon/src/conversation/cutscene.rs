@@ -2055,7 +2055,9 @@ fn take_asked(world: &mut ScriptWorld, install: &daolib_sys::Index, area_shown: 
     for (name, replacements) in std::mem::take(&mut world.0.cutscenes_asked) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         match install.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b)) {
-            Ok(c) if c.area_required && !area_shown => warn!("cutscene {stem}: no area current"),
+            Ok(c) if rules::load_state(c.area_required, area_shown) == rules::STATE_FAILED => {
+                warn!("cutscene {stem}: no area current")
+            }
             Ok(_) => world.0.load_cutscene(name, replacements),
             Err(e) => warn!("cutscene {stem}: {e}"),
         }
@@ -2094,7 +2096,7 @@ pub(crate) fn load(
     let cut = install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b));
     let cut = match cut {
         // Its area required and none current: the player fails to load and nothing happens.
-        Ok(c) if c.area_required && shown.0.is_none() => {
+        Ok(c) if rules::load_state(c.area_required, shown.0.is_some()) == rules::STATE_FAILED => {
             warn!("cutscene {stem}: no area current");
             world.0.leave_cutscene();
             return;
@@ -2702,10 +2704,6 @@ fn with_sounds(acted: &mut Acted, install: &daolib_sys::Index, clip: Option<Clip
     clip
 }
 
-/// The cut's player fires a clip's events as it sets the clip's time: `SetAnimationTime` (0x007CE1B0) passes the player's
-/// +0x11B to the seek, which its constructor (0x007E26E0) sets and nothing clears.
-const PLAYER_FIRES_CLIP_EVENTS: bool = true;
-
 /// The sound events an actor's clips passed in this update, as the cut's `ActionPlayAnimation::Update` (0x007DB400) has
 /// them heard: each clip's time set (`SetAnimationTime` 0x007CE1B0) fires the events between its last time and its new one
 /// into the animation manager's list, and the update then dispatches that list's sounds alone for a mapped creature
@@ -2713,17 +2711,19 @@ const PLAYER_FIRES_CLIP_EVENTS: bool = true;
 /// `CCCreature::OnAnimationEvent` 0x006C0BF0 plays `PlayAnimationEventSound` and returns: core's
 /// `cutscene::dispatch_mapped_sounds`). An update with no animation action live dispatches nothing, and the frame's events
 /// not taken are dropped (`ClientAIMaster::Update` 0x0064A2D0's `ClearEvents`). `mapped` is whether the actor drives an
-/// area's creature, `sounds` its clips' sound events, `playing` each clip set now: its node, its weight and its time within
-/// the clip; `heard` is updated to those times, a clip not set now dropped.
+/// area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the cut's file sets it,
+/// core's `cutscene::load_fires_clip_events`), `sounds` its clips' sound events, `playing` each clip set now: its node, its
+/// weight and its time within the clip; `heard` is updated to those times, a clip not set now dropped.
 fn hear_clips(
     entity: Entity,
     mapped: bool,
+    fires: bool,
     animating: bool,
     sounds: &HashMap<AnimationNodeIndex, crate::audio::creature_sound::ClipSounds>,
     playing: &[(AnimationNodeIndex, f32, f32)],
     heard: &mut HashMap<AnimationNodeIndex, f32>,
 ) -> Vec<crate::audio::creature_sound::ClipSound> {
-    let dispatching = animating && paragon_core::cutscene::dispatch_mapped_sounds(mapped, PLAYER_FIRES_CLIP_EVENTS);
+    let dispatching = animating && paragon_core::cutscene::dispatch_mapped_sounds(mapped, fires);
     // A node set twice (two actions of one clip) is at the time and weight set last, as the player has it.
     let set: HashMap<AnimationNodeIndex, (f32, f32)> = playing
         .iter()
@@ -3231,6 +3231,7 @@ fn update(
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
+    let fires = paragon_core::cutscene::load_fires_clip_events(playing.cut.clip_events);
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
@@ -3373,7 +3374,7 @@ fn update(
         }
         let animating = !live[i].is_empty();
         let mapped = acted.object.is_some();
-        for sound in hear_clips(entity, mapped, animating, &acted.sounds, &set, &mut acted.heard) {
+        for sound in hear_clips(entity, mapped, fires, animating, &acted.sounds, &set, &mut acted.heard) {
             clip_sounds.write(sound);
         }
     }
@@ -3696,12 +3697,12 @@ mod tests {
 
         let mut heard = HashMap::default();
         assert!(
-            hear_clips(entity, true, true, &sounds, &set(0.6), &mut heard).is_empty(),
+            hear_clips(entity, true, true, true, &sounds, &set(0.6), &mut heard).is_empty(),
             "added: none fired"
         );
         assert_eq!(heard, was(0.6));
         let mut heard = was(0.4);
-        let raised = hear_clips(entity, true, true, &sounds, &set(0.6), &mut heard);
+        let raised = hear_clips(entity, true, true, true, &sounds, &set(0.6), &mut heard);
         assert_eq!(raised.len(), 1);
         assert_eq!(
             (raised[0].entity, raised[0].id, raised[0].text.as_str()),
@@ -3710,18 +3711,50 @@ mod tests {
 
         let mut heard = was(0.4);
         assert!(
-            hear_clips(entity, false, true, &sounds, &set(0.6), &mut heard).is_empty(),
+            hear_clips(entity, false, true, true, &sounds, &set(0.6), &mut heard).is_empty(),
             "a figure"
         );
         let mut heard = was(0.4);
         assert!(
-            hear_clips(entity, true, false, &sounds, &set(0.6), &mut heard).is_empty(),
+            hear_clips(entity, true, true, false, &sounds, &set(0.6), &mut heard).is_empty(),
             "no animation live"
         );
         assert_eq!(heard, was(0.6), "its events are dropped, its time moved on");
 
-        hear_clips(entity, true, true, &sounds, &[], &mut heard);
+        hear_clips(entity, true, true, true, &sounds, &[], &mut heard);
         assert!(heard.is_empty(), "a clip not set starts again");
+    }
+
+    /// `CutscenePlayer::Load` (0x007E1910) stores the cut's field 5012 in the player's +0x11B (0x007E20E1), which
+    /// `SetAnimationTime` (0x007CE1B0) passes to the seek: a cut whose file writes 0 there has a mapped creature's clip pass
+    /// its events unheard, its time still moved on; one without the field (a cut as `Default` makes it) hears them.
+    #[test]
+    fn load_0x007e1910_a_cut_whose_file_stops_clip_events_hears_none() {
+        use crate::audio::creature_sound::ClipSounds;
+        let node = AnimationNodeIndex::new(1);
+        let step = daolib_sys::ClipEvent {
+            time: 0.5,
+            id: 9,
+            text: "step".into(),
+            ..Default::default()
+        };
+        let mut sounds = HashMap::default();
+        sounds.insert(node, ClipSounds::new("clip".into(), vec![step]));
+        let entity = Entity::PLACEHOLDER;
+        let was = |time: f32| -> HashMap<AnimationNodeIndex, f32> { [(node, time)].into_iter().collect() };
+        let hear = |cut: &Cutscene| {
+            let fires = paragon_core::cutscene::load_fires_clip_events(cut.clip_events);
+            let mut heard = was(0.4);
+            let raised = hear_clips(entity, true, fires, true, &sounds, &[(node, 1.0, 0.6)], &mut heard);
+            (raised.len(), heard)
+        };
+
+        let silent = Cutscene {
+            clip_events: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(hear(&silent), (0, was(0.6)));
+        assert_eq!(hear(&Cutscene::default()), (1, was(0.6)));
     }
 
     /// A curve's slope at a time: core's `slope_at` (`Curve::SlopeAt` 0x007D2760) over the file's vertices.

@@ -4374,6 +4374,10 @@ pub struct Cutscene {
     /// CutsceneLightOcclusion (5021): the sun's shade under figures (the light manager's subset switch) while the cut
     /// plays; false where unwritten.
     pub light_occlusion: bool,
+    /// The cut's field 5012 (0x1394) as the file has it, a byte; None where unwritten. `CutscenePlayer::Load` (0x007E1910)
+    /// reads it into the player's +0x11B, whether its clips' events are fired (core's `cutscene::load_fires_clip_events`).
+    /// Core's CutsceneOf does not read it, so it is read from the file by its label.
+    pub clip_events: Option<u8>,
     /// CutsceneHenchmanActions (5051): actions added to the henchman's actor, read as an actor's are.
     pub henchman_actions: Vec<CutsceneAction>,
     /// The player's LOD position by time (CutsceneLodCurves: x, y and z in the origin's frame; none, or not three, for a
@@ -4617,6 +4621,13 @@ impl CutsceneCurve {
     }
 }
 
+/// The label of the cut's field `CutscenePlayer::Load` reads into the player's +0x11B (PUSH 0x1394 at 0x007E20A6).
+const CUTSCENE_CLIP_EVENTS: u32 = 5012;
+/// The label of a conversation's list of lines (0x2EE2, `Conversation::GetLine` 0x0068D840).
+const CONVERSATION_LINES: u32 = 12002;
+/// The label of a line's own cut struct (0x2FB3, `Conversation::GetLineCut` 0x007EFCC0).
+const CONVERSATION_LINE_CUT: u32 = 12211;
+
 impl Cutscene {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Cutscene::parse");
@@ -4624,8 +4635,12 @@ impl Cutscene {
         if raw.is_null() {
             return Err(last_error());
         }
-        let out = Self::of(raw);
+        let mut out = Self::of(raw);
         unsafe { ffi::dl_cutscene_free(raw) };
+        out.clip_events = Gff4::parse(bytes)
+            .ok()
+            .and_then(|file| file.root()?.int(CUTSCENE_CLIP_EVENTS))
+            .map(|byte| byte as u8);
         Ok(out)
     }
 
@@ -4640,8 +4655,20 @@ impl Cutscene {
         let out = if cut.is_null() {
             Err(last_error())
         } else {
-            let out = Self::of(cut);
+            let mut out = Self::of(cut);
             unsafe { ffi::dl_cutscene_free(cut) };
+            // The line's cut where the engine finds it: the line of that index in the conversation's list
+            // (`Conversation::GetLine` 0x0068D840), its cut struct (`Conversation::GetLineCut` 0x007EFCC0).
+            out.clip_events = Gff4::parse(conversation)
+                .ok()
+                .and_then(|file| {
+                    file.root()?
+                        .list(CONVERSATION_LINES)
+                        .get(line as usize)?
+                        .child(CONVERSATION_LINE_CUT)?
+                        .int(CUTSCENE_CLIP_EVENTS)
+                })
+                .map(|byte| byte as u8);
             Ok(out)
         };
         unsafe { ffi::dl_conversation_free(raw) };
@@ -4703,6 +4730,8 @@ impl Cutscene {
             shadow_radius: unsafe { ffi::dl_cutscene_shadow_radius(raw) },
             enable_level_fbes: unsafe { ffi::dl_cutscene_enable_level_fbes(raw) } != 0,
             light_occlusion: unsafe { ffi::dl_cutscene_light_occlusion(raw) } != 0,
+            // Read from the file by the callers (`parse`, `of_line`).
+            clip_events: None,
             // The shim keeps the list as the actor one past the last.
             henchman_actions: (0..unsafe { ffi::dl_cutscene_henchman_action_count(raw) })
                 .filter_map(|n| cutscene_action(raw, unsafe { ffi::dl_cutscene_actor_count(raw) }, n))
