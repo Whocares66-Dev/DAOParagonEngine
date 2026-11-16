@@ -1524,6 +1524,78 @@ mod tests {
         assert_eq!(perform_ability_on_player_message(&w, None, a), None);
     }
 
+    /// 0x00711A06 to 0x00711A2F: the selected target (g_selectedTarget) is found and judged by ValidTarget with the aim's
+    /// target type; one it takes is picked, its own id.
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_picks_a_taken_selected_target() {
+        let (w, _, a, b) = click_world();
+        assert_eq!(
+            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), a),
+            Some(a)
+        );
+        assert_eq!(
+            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), b),
+            Some(b)
+        );
+    }
+
+    /// 0x00711A38 to 0x00711A6E: an ability's aim picks the selected object for UseAbility, the object itself the target
+    /// (no point of its own: the zero vector at 0x00711A42 is the point passed).
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_an_abilitys_aim_picks_the_object_itself() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(
+            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE | TARGET_HOSTILE), a),
+            Some(a)
+        );
+    }
+
+    /// 0x00711A7E to 0x00711AA3: a script's aim, judged by its own mask, picks the selected object; the event delivered
+    /// carries the object and its position (+0x120), and EndTargeting then leaves no aim up.
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_a_scripts_aim_delivers_the_objects_position() {
+        let (w, _, a, _) = click_world();
+        let request = ScriptTarget {
+            target_type: TARGET_PLACEABLE,
+            event: 7,
+            caller: OBJECT_INVALID,
+            receiver: OBJECT_INVALID,
+            text: String::new(),
+            size: 0.0,
+        };
+        let picked = perform_ability_on_player_message(&w, Some(request.target_type), a).unwrap();
+        let at = w.get(picked).unwrap().position;
+        let event = request.build_target_event(&w, picked, at);
+        assert_eq!(event.objects, vec![a]);
+        assert_eq!(event.locations[0].position, Vec3::new(4.0, 0.0, 0.0));
+        let mut aim = Some(request);
+        assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
+        assert_eq!(aim, None);
+    }
+
+    /// JZ 0x00711AA8 at 0x00711A36: a selected object ValidTarget refuses for the aim's type is not picked.
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_a_refused_selected_target_is_not_picked() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_HOSTILE), a), None);
+        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_FRIENDLY), a), None);
+    }
+
+    /// JZ 0x00711AA8 at 0x00711A85: with no aim up (no ability, no script's request) nothing is picked.
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_picks_nothing_with_no_aim_up() {
+        let (w, _, a, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, None, a), None);
+    }
+
+    /// 0x00711A1A: no selected target (-1) or a gone object finds nothing, which ValidTarget refuses whatever bits are set.
+    #[test]
+    fn perform_ability_on_selected_target_message_0x00711a00_no_selected_object_picks_nothing() {
+        let (w, _, _, _) = click_world();
+        assert_eq!(perform_ability_on_player_message(&w, Some(-1), OBJECT_INVALID), None);
+        assert_eq!(perform_ability_on_player_message(&w, Some(-1), 9999), None);
+    }
+
     /// 0x00711802: nothing under the cursor (no portrait, no cursor object taken, no pick record) picks nothing.
     #[test]
     fn perform_ability_on_target_under_cursor_message_0x007116c0_nothing_under_the_cursor_picks_nothing() {
