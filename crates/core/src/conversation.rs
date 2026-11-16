@@ -2146,6 +2146,73 @@ mod tests {
         assert!(world.get(guard).unwrap().active);
     }
 
+    /// `GameModeDialog::AcceptData` (0x0068FDA0) refuses a conversation `Conversation::Start` (0x007F2210) refuses: no start
+    /// line holds (`FirstAvailableStart` answers -1), whether the list is empty or every start's condition fails.
+    #[test]
+    fn accept_data_0x0068fda0_refuses_a_conversation_with_no_start_line() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let empty = |t: u32| t == 0;
+        let shut = L {
+            text: 5,
+            condition: scripted("no"),
+            ..npc(&[])
+        };
+        let lines = vec![Some(shut)];
+        for starts in [&[][..], &[0][..]] {
+            let probe = probe_start(
+                &mut world,
+                &mut scripts,
+                owner,
+                &lines,
+                starts,
+                &mut HashSet::new(),
+                &mut 0,
+                empty,
+            );
+            assert_eq!(probe, StartProbe::Refused);
+        }
+    }
+
+    /// `Conversation::Start` (0x007F2210) answers `!IsLineAmbient` of the opening it found (0x007F2342): an ambient opening is
+    /// found, so `AcceptData` (0x0068FDA0) refuses the mode and `PlayStartLine` (0x007F2370) plays that very line as a bark.
+    #[test]
+    fn accept_data_0x0068fda0_hands_an_ambient_opening_on_as_found() {
+        let mut world = World::default();
+        let mut scripts = Recorder::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let empty = |t: u32| t == 0;
+        let shut = L {
+            text: 5,
+            condition: scripted("no"),
+            ..npc(&[])
+        };
+        let ambient = L {
+            text: 6,
+            ambient: true,
+            ..npc(&[])
+        };
+        let lines = vec![Some(shut), Some(ambient)];
+        let probe = probe_start(
+            &mut world,
+            &mut scripts,
+            owner,
+            &lines,
+            &[0, 1],
+            &mut HashSet::new(),
+            &mut 0,
+            empty,
+        );
+        assert_eq!(probe, StartProbe::Opening(1));
+        assert!(
+            lines[1].as_ref().unwrap().ambient(),
+            "the opening found is the ambient one"
+        );
+    }
+
     /// Conversation::Start's probe (0x007F2210, PlayLine 0x007F1EF0 with +0x3C = -1): a blank opening with worded replies refuses
     /// the conversation; a blank one with none is spoken (its action run, its own start switches not applied) and the probe goes
     /// on to the line below. Covers 0x007F1F2B (the probe's branch, no switches), 0x007F1F76/0x007F1F82 (passed over), 0x007F2177

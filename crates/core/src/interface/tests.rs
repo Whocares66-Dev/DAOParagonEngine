@@ -2002,6 +2002,103 @@ fn a_request_made_in_a_load_waits_for_the_loads_end() {
     assert!(!world.interface.loading.active);
 }
 
+/// `GameModeDialog::AcceptData` (0x0068FDA0) answering false (no conversation in the data, 0x0068FDBE): the controller does not
+/// switch, and a conversation asked in explore leaves the mode as it was, with no event 60.
+#[test]
+fn accept_data_0x0068fda0_refused_switches_no_mode() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    told(&mut world);
+    world.ask_conversation(crate::interface::ConversationRequest {
+        file: "gone".into(),
+        ..Default::default()
+    });
+    assert_eq!(world.conversation.take().unwrap().file, "gone");
+    world.refuse_conversation();
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    assert!(told(&mut world).is_empty());
+    assert!(world.conversation.is_none());
+    assert!(world.interface.mode_requests.is_empty());
+}
+
+/// `AcceptData` (0x0068FDA0) answering true (`Conversation::Start` accepted it, 0x0068FE3A): the take's switch to dialogue
+/// mode (4), forced, its event 60 telling the mode left.
+#[test]
+fn accept_data_0x0068fda0_accepted_enters_dialogue_mode() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    told(&mut world);
+    world.ask_conversation(crate::interface::ConversationRequest {
+        file: "talk".into(),
+        ..Default::default()
+    });
+    assert_eq!(world.conversation.take().unwrap().file, "talk");
+    world.enter_conversation();
+    assert_eq!(world.interface.game_mode, GameMode::Dialog);
+    assert_eq!(
+        told(&mut world),
+        [(crate::world::GAMEMODE_CHANGE, GameMode::Dialog, vec![GameMode::Explore])]
+    );
+}
+
+/// A forced request (`+0x20D`, the data's byte +4) is accepted though `Start` refused it (0x0068FDE3 `jnz` to the true
+/// return): taken off the stack behind a cut, it enters dialogue mode with the take's switch.
+#[test]
+fn accept_data_0x0068fda0_accepts_a_forced_request_off_the_stack() {
+    let mut world = World::default();
+    world.switch_mode(GameMode::Explore, true);
+    world.switch_mode(GameMode::Cutscene, true);
+    told(&mut world);
+    world.ask_conversation(crate::interface::ConversationRequest {
+        file: "slides".into(),
+        forced: true,
+        ..Default::default()
+    });
+    assert!(world.conversation.is_none(), "it waits for the cut");
+    world.switch_mode(GameMode::Explore, true);
+    let taken = world.conversation.take().unwrap();
+    assert!(taken.forced);
+    assert_eq!(
+        world.interface.game_mode,
+        GameMode::Cutscene,
+        "no switch until it is accepted"
+    );
+    world.enter_conversation();
+    assert_eq!(world.interface.game_mode, GameMode::Dialog);
+    assert_eq!(
+        told(&mut world),
+        [(
+            crate::world::GAMEMODE_CHANGE,
+            GameMode::Dialog,
+            vec![GameMode::Cutscene]
+        )]
+    );
+}
+
+/// A refusal of a conversation taken off the stack (an ambient opening, or none, 0x0068FE33 false): the take goes on to the
+/// next request on the stack, here a second conversation, still with no switch, which the host then accepts.
+#[test]
+fn accept_data_0x0068fda0_refused_off_the_stack_takes_the_next() {
+    let mut world = World::default();
+    let ask = |file: &str| crate::interface::ConversationRequest {
+        file: file.into(),
+        ..Default::default()
+    };
+    world.switch_mode(GameMode::Explore, true);
+    world.switch_mode(GameMode::Cutscene, true);
+    told(&mut world);
+    world.ask_conversation(ask("bark"));
+    world.ask_conversation(ask("talk"));
+    world.switch_mode(GameMode::Explore, true);
+    assert_eq!(world.conversation.take().unwrap().file, "bark");
+    world.refuse_conversation();
+    assert_eq!(world.conversation.take().unwrap().file, "talk");
+    assert_eq!(world.interface.game_mode, GameMode::Cutscene);
+    assert!(told(&mut world).is_empty());
+    world.enter_conversation();
+    assert_eq!(world.interface.game_mode, GameMode::Dialog);
+}
+
 /// Conversations and cuts share the controller's one stack (#367 review 1.5): first in, first out across them, a
 /// conversation asked during a cut taken at the cut's end with no explore between (event 60: 4, 5), one that
 /// `Conversation::Start` refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
