@@ -45,21 +45,30 @@ pub const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
 ///
 /// `ComputePlayRate` (0x00A6AA70) as `UpdatePlayRate` (0x00A6B5D0) asks it of the input's speed (+0x134): equal speeds (|run
 /// - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both its combat
-/// speeds) always do. The run and walk thresholds are each speed less [`RUN_SPEED_EPSILON`], taken in the FPU's register as
-/// `IsRunSpeed` takes it (`FSUB double` 0x00A6AB0F, 0x00A6AB45): above the run's the run's rate, under the walk's the walk's,
-/// at it or between the line, its fraction of the span taken first (0x00A6AB9B) and then times the rates' difference
-/// (0x00A6ABA7). The multiplier at +0x48 the rate is scaled by (0x00A6AB30) is only ever the constructor's 1 (0x00A69F25).
+/// speeds) always do. Above the run's threshold ([`is_run_speed`]'s own: `FSUB double` 0x00A6AB0F) the run's rate; under the
+/// walk speed less [`RUN_SPEED_EPSILON`] (0x00A6AB45) the walk's; at it or between, the line. What the exe keeps in the
+/// FPU's register is taken as a double, as `IsRunSpeed`'s difference is, and what it stores as a float is a float: the two
+/// rates (0x00A6AB7B, 0x00A6AB85) and the speed's fraction of the span (0x00A6AB9F) are stored; the span, the rates'
+/// difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) are not, until the answer is.
+///
+/// Not ported: the multiplier at +0x48 the rate is scaled by (0x00A6AB30), only ever the constructor's 1 (0x00A69F25, the
+/// field's one store); the exe's bare division by the authored speeds (0x00A6AACA), floored here at 0.01 for a walker whose
+/// appearance gave none (apr_base's are above it); `UpdatePlayRate`'s keeping of the last rate for a negative or NaN one
+/// (0x00A6B5F7), which a speed of 0 or more over a floored divisor never gives, and its skip of a rate equal to the last
+/// (0x00A6B609), a saving: walk.rs gives the leaves it holds the rate each frame, where the exe walks the tree's leaf names
+/// (0x00A6B651).
 pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let ((game_walk, anim_walk), (game_run, anim_run)) = (walk, run);
     let (kw, kr) = (game_walk / anim_walk.max(0.01), game_run / anim_run.max(0.01));
     let span = game_run - game_walk;
-    if span.abs() <= PLAY_RATE_SPAN_EPSILON || f64::from(speed) > f64::from(game_run) - RUN_SPEED_EPSILON {
+    if span.abs() <= PLAY_RATE_SPAN_EPSILON || is_run_speed(speed, game_run) {
         speed / anim_run.max(0.01)
     } else if f64::from(speed) < f64::from(game_walk) - RUN_SPEED_EPSILON {
         speed / anim_walk.max(0.01)
     } else {
-        let along = (speed - game_walk) / span;
-        kw + along * (kr - kw)
+        let span = f64::from(game_run) - f64::from(game_walk);
+        let along = ((f64::from(speed) - f64::from(game_walk)) / span) as f32;
+        (f64::from(kw) + (f64::from(kr) - f64::from(kw)) * f64::from(along)) as f32
     }
 }
 
@@ -3027,16 +3036,22 @@ mod tests {
     }
 
     /// 0x00A6AB75..0x00A6ABA9: at the walk speed or between, the line from walk / Anim_WalkSpeed to run / Anim_RunSpeed, the
-    /// speed's fraction of the span taken first and then times the rates' difference.
+    /// speed's fraction of the span taken first and stored as a float (0x00A6AB9F), then times the stored rates' difference
+    /// and added to the walk's rate, neither stored until the answer is (0x00A6ABAB).
     #[test]
     fn update_play_rate_0x00a6b5d0_between_takes_the_line_fraction_first() {
-        let (walk, run) = ((1.7, 1.3), (5.9, 3.7));
+        let (walk, run) = ((1.7f32, 1.3f32), (5.9f32, 3.7f32));
         let (kw, kr) = (1.7f32 / 1.3, 5.9f32 / 3.7);
         assert_eq!(move_rate(1.7, walk, run), kw);
+        let span = f64::from(5.9f32) - f64::from(1.7f32);
         for speed in [2.3f32, 3.1, 4.4, 5.8] {
-            let along = (speed - 1.7) / (5.9 - 1.7);
-            assert_eq!(move_rate(speed, walk, run), kw + along * (kr - kw), "{speed}");
+            let along = ((f64::from(speed) - f64::from(1.7f32)) / span) as f32;
+            let rate = (f64::from(kw) + (f64::from(kr) - f64::from(kw)) * f64::from(along)) as f32;
+            assert_eq!(move_rate(speed, walk, run), rate, "{speed}");
+            assert!(kw < rate && rate < kr, "{speed}");
         }
+        // Halfway along a line whose values are exact: rates 1 and 2, the rate 1.5.
+        assert_eq!(move_rate(3.0, (2.0, 2.0), (4.0, 2.0)), 1.5);
     }
 
     /// 0x00A6AAF6..0x00A6AB01: walk and run speeds within [`PLAY_RATE_SPAN_EPSILON`] (float 0x00B59AB8) of each other take the
