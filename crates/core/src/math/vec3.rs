@@ -54,12 +54,18 @@ impl Vec3 {
         Vec2::new(self.x, self.y)
     }
 
-    /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first (`FADDP` at 0x008D8B72), then z*z' (0x008D8B7A), all on the
-    /// x87 stack, and only the sum stored as a float (`FSTP` at 0x008D8B7C), as [`Self::length`] sums.
+    /// `Vector3::Dot3` (0x008D8B60): y*y' + x*x' summed first (`FADDP` at 0x008D8B72), then z*z' added (0x008D8B7A), and
+    /// the sum stored as a float (`FSTP` at 0x008D8B7C). No test of either vector: a NaN anywhere is a NaN.
+    ///
+    /// Each product and each sum is a float's, though they stay on the x87 stack: the exe's device is created without
+    /// D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610, `CreateDevice` at 0x00865D67), so Direct3D
+    /// leaves the game thread's x87 rounding every result to 24 bits, and the exe never sets the precision back (see
+    /// [`crate::display_gamma::apply_brightness_contrast_gamma`]). So 2^24 + 1 + 1 is 2^24, each 1 lost in turn.
+    ///
+    /// Left: the x87's wider exponent, which holds a product past a float's range that the float here makes infinite;
+    /// it takes components near 1e19, which no place or direction in the game is.
     pub fn dot(self, o: Self) -> f32 {
-        let [x, y, z] = self.to_array().map(f64::from);
-        let [ox, oy, oz] = o.to_array().map(f64::from);
-        (y * oy + x * ox + z * oz) as f32
+        self.y * o.y + self.x * o.x + self.z * o.z
     }
 
     /// `Vector3::Cross` (0x00451AF0): `self` x `o`, each component a float product difference (`FSUBP` at 0x00451B08,
@@ -391,12 +397,18 @@ mod tests {
         assert_eq!(a.dot(Vec3::new(1.0, 1.0, 1.0)), 1.0);
     }
 
-    /// 0x008D8B7C: only the whole sum is stored as a float. 2^24 + 1 + 1 is 2^24 + 2, where rounding 2^24 + 1 to a float
-    /// first (to 2^24) would end at 2^24.
+    /// 0x008D8B6B to 0x008D8B7A under the game's single-precision x87 (no D3DCREATE_FPU_PRESERVE, 0x00865610): each
+    /// product and each sum is rounded to a float. 2^24 + 1 is 2^24 as a float, and 1 more is lost again, where sums
+    /// kept wider would end at 2^24 + 2; (1 + 2^-12)² loses its 2^-24 as a float, so less 1 + 2^-11 it is 0.
     #[test]
-    fn dot3_rounds_only_the_sum_to_a_float() {
+    fn dot3_rounds_each_product_and_sum_to_a_float() {
         let a = Vec3::new(1.0, 16_777_216.0, 1.0);
-        assert_eq!(a.dot(Vec3::new(1.0, 1.0, 1.0)), 16_777_218.0);
+        assert_eq!(a.dot(Vec3::new(1.0, 1.0, 1.0)), 16_777_216.0);
+        let x = 1.0 + 2.0_f32.powi(-12);
+        let a = Vec3::new(x, 1.0 + 2.0_f32.powi(-11), 0.0);
+        assert_eq!(a.dot(Vec3::new(x, -1.0, 0.0)), 0.0);
+        let (a, b) = (Vec3::new(3.0e-4, 1.0e4, 7.0e-4), Vec3::new(0.3, -1.7, 2.9));
+        assert_eq!(a.dot(b).to_bits(), (a.y * b.y + a.x * b.x + a.z * b.z).to_bits());
     }
 
     /// 0x008D8B60: each product is the same pair's, so the order of the vectors is nothing.
