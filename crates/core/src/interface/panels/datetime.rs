@@ -515,6 +515,62 @@ mod tests {
         assert_eq!(at("it-it").format_elapsed_time(3725), "1:02:05");
     }
 
+    /// `FormatDateAndTime` 0x006208D0: the DateTimeFormat pattern, its tokens filled by `ApplyDateTimeFormat` (0x006208F2)
+    /// and its other text kept.
+    #[test]
+    fn format_date_and_time_0x006208d0_fills_the_date_time_pattern() {
+        let d = Dates {
+            date_time: "Saved [d] [mon] [yyyy], [24h]:[mm]".into(),
+            ..dates("en-us")
+        };
+        assert_eq!(d.date_and_time(NOON_FIRST), "Saved 1 January 2026, 12:05");
+        let d = Dates {
+            date_time: "[MM]/[dd]/[yyyy] [12h]:[mm] [AM/PM]".into(),
+            ..dates("en-us")
+        };
+        assert_eq!(
+            d.date_and_time(Parts {
+                month: 3,
+                day: 9,
+                hour: 0,
+                minute: 7,
+                ..NOON_FIRST
+            }),
+            "03/09/2026 12:07 AM"
+        );
+    }
+
+    /// `FormatDateAndTime` 0x006208D0 reads its pattern by `ReadColumn` (0x0061FCC0): the locale's row, else en-us's.
+    #[test]
+    fn format_date_and_time_0x006208d0_falls_back_to_the_en_us_pattern() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, FALLBACK_LOCALE), ("DateTimeFormat", "[M]/[d]/[yyyy]")],
+            &[(TAG_COLUMN, "de-de"), ("DateTimeFormat", "[dd].[MM].[yyyy]")],
+        ]);
+        let at = |locale: &str| Dates {
+            date_time: read_column(&rows, &cell, locale, "DateTimeFormat"),
+            ..dates(locale)
+        };
+        let march = Parts { month: 3, ..NOON_FIRST };
+        assert_eq!(at("de-de").date_and_time(march), "01.03.2026");
+        assert_eq!(at("it-it").date_and_time(march), "3/1/2026");
+    }
+
+    /// `FormatDateAndTime` 0x006208D0: a locale's row with no DateTimeFormat text is still found (`ReadColumn` true), so the
+    /// answer is empty, not en-us's pattern.
+    #[test]
+    fn format_date_and_time_0x006208d0_keeps_a_found_rows_empty_pattern() {
+        let (rows, cell) = table(&[
+            &[(TAG_COLUMN, FALLBACK_LOCALE), ("DateTimeFormat", "[M]/[d]/[yyyy]")],
+            &[(TAG_COLUMN, "de-de")],
+        ]);
+        let d = Dates {
+            date_time: read_column(&rows, &cell, "de-de", "DateTimeFormat"),
+            ..dates("de-de")
+        };
+        assert_eq!(d.date_and_time(NOON_FIRST), "");
+    }
+
     /// A `.das.met` without the field leaves the reader's default, 0 (0x006CC051), which shows 0:00:00.
     #[test]
     fn read_meta_time_played_0x006cc040_shows_zero_for_a_missing_field() {
