@@ -617,9 +617,7 @@ impl paragon_core::Data for InstallData<'_> {
     /// `Conversation::Open` (0x007EF310): a name, its `.dlg` (the name with `.dlg` added where it has none) read from the
     /// install, and the conversation's header (`Conversation::HasConvHeader` 0x007EF150).
     fn conversation_opens(&self, name: &str) -> bool {
-        paragon_core::conversation::dlg_resource_name(name)
-            .and_then(|file| self.install.read(&file).ok())
-            .is_some_and(|bytes| paragon_core::conversation::has_conv_header(&bytes))
+        paragon_core::conversation::open(name, |file| self.install.read(file).ok()).is_some()
     }
 
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's

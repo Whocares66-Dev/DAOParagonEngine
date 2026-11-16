@@ -1090,11 +1090,13 @@ fn start(
             passed: 0,
         };
         let file = s.file.strip_suffix(".dlg").unwrap_or(&s.file);
-        let conversation = match install
-            .0
-            .read(&format!("{file}.dlg"))
-            .and_then(|b| Conversation::parse(&b))
-        {
+        // `Conversation::Open` (0x007EF310): no name, no resource, or no conversation header opens nothing.
+        let Some(bytes) = rules::open(&s.file, |resource| install.0.read(resource).ok()) else {
+            warn!("conversation {file:?}: does not open (no name, no resource or no conversation header)");
+            run.world.0.refuse_conversation();
+            continue;
+        };
+        let conversation = match Conversation::parse(&bytes) {
             Ok(c) => c,
             Err(e) => {
                 warn!("conversation {file}: {e}");

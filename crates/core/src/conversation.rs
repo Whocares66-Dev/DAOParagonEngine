@@ -903,6 +903,14 @@ pub fn dlg_resource_name(name: &str) -> Option<String> {
     })
 }
 
+/// `Conversation::Open` (0x007EF310): the conversation's file, as the engine opens it. The resource is
+/// [`dlg_resource_name`]'s, read by `read`, and must pass [`has_conv_header`]. Nothing opens for an empty name
+/// (0x007EF33E), a resource not found (0x007EF3B3) or bytes with no conversation header (0x007EF3CF).
+pub fn open(name: &str, read: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let resource = dlg_resource_name(name)?;
+    read(&resource).filter(|bytes| has_conv_header(bytes))
+}
+
 /// `Conversation::BeginOnce` (0x007EED30): dialogue mode is begun once per conversation (+0x34 set, then a tail call of
 /// `GameModeDialog::BeginConversation` 0x006913E0), and only while the client has a mode controller (`g_clientExoApp` +0xD0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2767,6 +2775,63 @@ mod tests {
     #[test]
     fn has_conv_header_0x007ef150_no_data_is_no_conversation() {
         assert!(!has_conv_header(&[]));
+    }
+
+    /// `Conversation::Open` (0x007EF310): an empty name opens nothing, and no resource is looked up (0x007EF33E).
+    #[test]
+    fn open_0x007ef310_an_empty_name_opens_nothing() {
+        let mut asked = Vec::new();
+        let opened = open("", |r| {
+            asked.push(r.to_string());
+            Some(conv_file(0x20))
+        });
+        assert!(opened.is_none());
+        assert!(asked.is_empty());
+    }
+
+    /// `Conversation::Open` (0x007EF310): a name with no ".dlg" in it is looked up with ".dlg" appended (0x007EF378).
+    #[test]
+    fn open_0x007ef310_appends_dlg_to_a_bare_name() {
+        let mut asked = Vec::new();
+        let opened = open("bhm_tower", |r| {
+            asked.push(r.to_string());
+            Some(conv_file(0x20))
+        });
+        assert!(opened.is_some());
+        assert_eq!(asked, vec!["bhm_tower.dlg".to_string()]);
+    }
+
+    /// `Conversation::Open` (0x007EF310): ".dlg" found anywhere in the name (Find at 0x007EF368, not a suffix test) keeps it
+    /// as given; the search is case-sensitive, so ".DLG" still gets ".dlg".
+    #[test]
+    fn open_0x007ef310_a_name_holding_dlg_anywhere_is_kept() {
+        for (name, resource) in [("a.dlg", "a.dlg"), ("a.dlg_old", "a.dlg_old"), ("a.DLG", "a.DLG.dlg")] {
+            let mut asked = Vec::new();
+            open(name, |r| {
+                asked.push(r.to_string());
+                None
+            });
+            assert_eq!(asked, vec![resource.to_string()], "{name}");
+        }
+    }
+
+    /// `Conversation::Open` (0x007EF310): a resource not found opens nothing (0x007EF3B3).
+    #[test]
+    fn open_0x007ef310_a_missing_resource_opens_nothing() {
+        assert!(open("missing", |_| None).is_none());
+    }
+
+    /// `Conversation::Open` (0x007EF310): a found resource opens exactly when `HasConvHeader` (0x007EF150, called at
+    /// 0x007EF3CF) takes its bytes, and those bytes are what opens.
+    #[test]
+    fn open_0x007ef310_a_found_resource_opens_by_its_header() {
+        let good = conv_file(0x20);
+        assert_eq!(open("a", |_| Some(good.clone())), Some(good));
+        let mut wrong_type = conv_file(0x20);
+        wrong_type[12..16].copy_from_slice(b"UTC ");
+        assert!(open("a", |_| Some(wrong_type)).is_none());
+        assert!(open("a", |_| Some(conv_file(0x1C))).is_none());
+        assert!(open("a", |_| Some(Vec::new())).is_none());
     }
 
     #[test]
