@@ -961,22 +961,79 @@ mod tests {
         assert_eq!(keymap_label("NoSuchAction_0"), None);
     }
 
-    /// `Input::SetPerformActionKeys` 0x006E2FD0: the two perform actions' keys are taken from any other action
-    /// (the binds at 0x006E304D and 0x006E30A8).
+    /// Fixture: one keymap.gda row, its label and its key's text as the table writes it.
+    fn keymap_row(label: &str, key: InputWord) -> (String, String) {
+        (label.to_owned(), ini_text(key))
+    }
+
+    /// `Input::SetPerformActionKeys` 0x006E2FD0, run last by `ResetKeys`: `PerformPrimaryAction`'s first key is the right
+    /// mouse button with no modifier (`MakeMouse` 0x00880590 of 0xD and 0: 0x2000000D; `SetKey` at 0x006E304D, slot 0).
     #[test]
-    fn set_perform_action_keys_takes_the_mouse_keys() {
+    fn set_perform_action_keys_0x006e2fd0_gives_the_primary_action_the_right_button() {
         let mut keys = ActionKeys::default();
-        let right = InputWord::mouse(mouse::RIGHT);
-        keys.set_key(Action::ToggleMap, 1, right.with(Modifiers::SHIFT));
-        keys.set_key(Action::ToggleJournal, 0, right);
-        keys.set_perform_action_keys();
-        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), right);
+        keys.reset(Vec::new());
+        assert_eq!(
+            keys.get(Action::PerformPrimaryAction, 0),
+            InputWord::mouse(mouse::RIGHT)
+        );
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), InputWord(0x2000_000D));
+    }
+
+    /// `Input::SetPerformActionKeys` 0x006E2FD0: `PerformSecondaryAction`'s first key is Shift with the right mouse button
+    /// (`MakeMouse` of 0xD and 0x100000: 0x2010000D; `SetKey` at 0x006E30A8, slot 0).
+    #[test]
+    fn set_perform_action_keys_0x006e2fd0_gives_the_secondary_action_shift_and_the_right_button() {
+        let mut keys = ActionKeys::default();
+        keys.reset(Vec::new());
         assert_eq!(
             keys.get(Action::PerformSecondaryAction, 0),
-            right.with(Modifiers::SHIFT)
+            InputWord::mouse(mouse::RIGHT).with(Modifiers::SHIFT)
         );
-        assert_eq!(keys.get(Action::ToggleMap, 1), InputWord::NONE);
-        assert_eq!(keys.get(Action::ToggleJournal, 0), InputWord::NONE);
+        assert_eq!(keys.get(Action::PerformSecondaryAction, 0), InputWord(0x2010_000D));
+    }
+
+    /// `Input::SetPerformActionKeys` 0x006E2FD0 after the keymap's rows (0x006EAC6A): each key is taken from whatever slot
+    /// the keymap gave it to (`SetKey`'s `TakeKey`, 0x00894D3E), even the other perform action's.
+    #[test]
+    fn set_perform_action_keys_0x006e2fd0_takes_its_keys_from_the_keymaps_slots() {
+        let right = InputWord::mouse(mouse::RIGHT);
+        let shift_right = right.with(Modifiers::SHIFT);
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row("PerformSecondaryAction_1", right),
+            keymap_row("PerformPrimaryAction_1", shift_right),
+        ]);
+        assert_eq!(keys.get(Action::PerformSecondaryAction, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 1), InputWord::NONE);
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 0), right);
+        assert_eq!(keys.get(Action::PerformSecondaryAction, 0), shift_right);
+        // Each held once: no other action keeps a copy.
+        for action in Action::ALL {
+            for slot in 0..2 {
+                let key = keys.get(action, slot);
+                if key == right {
+                    assert_eq!((action, slot), (Action::PerformPrimaryAction, 0));
+                }
+                if key == shift_right {
+                    assert_eq!((action, slot), (Action::PerformSecondaryAction, 0));
+                }
+            }
+        }
+    }
+
+    /// `Input::SetPerformActionKeys` 0x006E2FD0 sets only slot 0 (the `PUSH 0` at 0x006E3028 and 0x006E3083): a second
+    /// key the keymap gave either perform action stays.
+    #[test]
+    fn set_perform_action_keys_0x006e2fd0_leaves_the_second_slots() {
+        let middle = InputWord::mouse(mouse::MIDDLE);
+        let shift_middle = middle.with(Modifiers::SHIFT);
+        let mut keys = ActionKeys::default();
+        keys.reset(vec![
+            keymap_row("PerformPrimaryAction_1", middle),
+            keymap_row("PerformSecondaryAction_1", shift_middle),
+        ]);
+        assert_eq!(keys.get(Action::PerformPrimaryAction, 1), middle);
+        assert_eq!(keys.get(Action::PerformSecondaryAction, 1), shift_middle);
     }
 
     /// Fixture: DirectInput's F1 (`DIK_F1`).
