@@ -119,6 +119,12 @@ impl Observers {
         }
     }
 
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer held under `id` is dropped, from the label's map and the
+    /// id's (0x0051ABE7, 0x0051ABF3), so it is told nothing more and its id and label are free; an id not held does nothing.
+    fn remove_token_observer_by_id(&mut self, id: i64) {
+        self.list.retain(|o| o.id != id);
+    }
+
     fn add(&mut self, id: i64, path: String, delay: f32) {
         // `AddTokenObserverWithID` 0x0051A4A0: an id held keeps its observer, delay and wait, takes the new path (the delay argument
         // is ignored, 0x0051A59D) and refreshes, so its value is told again; a new id is registered under the label "_cb" and
@@ -989,7 +995,7 @@ impl Gui {
                     None
                 }
             }) {
-                observers.list.retain(|o| o.id != id);
+                observers.remove_token_observer_by_id(id);
             }
             // The batch's triples: id, token path, delay (0x0051A8B0).
             for triple in added.chunks(3) {
@@ -1435,6 +1441,58 @@ mod observer_tests {
         assert!(shared.observers.borrow().list.iter().all(|o| o.id != id));
         assert_eq!(shared.observers.borrow().list.len(), 1);
         assert_eq!(*shared.retval.borrow(), Some(Value::Number(1.0)));
+    }
+
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer under the id is dropped from the id map (0x0051ABF3), so
+    /// an observer added later under that id is a new one, with the new path and nothing told yet.
+    #[test]
+    fn remove_token_observer_by_id_0x0051abc0_drops_the_observer_and_frees_its_id() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.list[0].last = Some("x".into());
+        observers.remove_token_observer_by_id(5);
+        assert!(observers.list.is_empty());
+        observers.add(5, "C.D".into(), 0.0);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+        assert_eq!(observers.list[0].last, None);
+    }
+
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: the observer's label is erased too (the label map +0x3C, 0x0051ABE7):
+    /// `AddTokenObserver` with that label makes a new observer, with the next id and the new path.
+    #[test]
+    fn remove_token_observer_by_id_0x0051abc0_frees_the_label() {
+        let mut observers = Observers::default();
+        let a = observers.legacy(Some("a".into()), "A.B");
+        observers.remove_token_observer_by_id(a);
+        let b = observers.legacy(Some("a".into()), "C.D");
+        assert_eq!(b, a - 1);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].path, "C.D");
+    }
+
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: only the observer under the id goes; the others keep their places.
+    #[test]
+    fn remove_token_observer_by_id_0x0051abc0_keeps_the_others() {
+        let mut observers = Observers::default();
+        observers.add(5, "A.B".into(), 0.0);
+        observers.add(6, "C.D".into(), 0.0);
+        observers.add(7, "E.F".into(), 0.0);
+        observers.remove_token_observer_by_id(6);
+        let ids: Vec<i64> = observers.list.iter().map(|o| o.id).collect();
+        assert_eq!(ids, [5, 7]);
+    }
+
+    /// `GuiMovie::RemoveTokenObserverByID` 0x0051ABC0: an id not held (the map's value null, 0x0051ABDB) does nothing.
+    #[test]
+    fn remove_token_observer_by_id_0x0051abc0_does_nothing_for_an_id_not_held() {
+        let mut observers = Observers::default();
+        observers.remove_token_observer_by_id(5);
+        assert!(observers.list.is_empty());
+        observers.add(5, "A.B".into(), 0.0);
+        observers.remove_token_observer_by_id(6);
+        assert_eq!(observers.list.len(), 1);
+        assert_eq!(observers.list[0].id, 5);
     }
 
     /// `GuiMovie::HasTokenObserver` 0x00519340: with no observers held (the map's size 0, 0x00519346) no label is held, so
