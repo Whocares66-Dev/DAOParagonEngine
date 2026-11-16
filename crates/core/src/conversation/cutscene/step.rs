@@ -9,10 +9,10 @@ use std::collections::{HashMap, HashSet};
 use super::{
     AFTER_LAST, ActionKind, AppliedGad, BEFORE_FIRST, CrossingActor, Extended, OFFSET_FADE, Placed, Realign, Vertex,
 };
-use crate::light_group::{CutActorSubset, NO_CELL_SUBSET};
+use crate::ai::movement::walkgrid::WalkGrid;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
-use crate::movement::walkgrid::WalkGrid;
+use crate::rendering::light_group::{CutActorSubset, NO_CELL_SUBSET};
 
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
 const ACTIVE_CAMERA: u8 = ActionKind::MakeActiveCamera as u8;
@@ -1306,7 +1306,7 @@ mod tests {
         let ground = [(1.0, false), (50.0, false)];
         let trace = |at: Vec3, range: f32| {
             let below: Vec<(f32, bool)> = ground.iter().copied().filter(|h| h.0 <= at.z + range).collect();
-            crate::cutscene::trace_ground_height(&below)
+            crate::conversation::cutscene::trace_ground_height(&below)
         };
         assert_eq!(snap_to_walkmesh(Vec3::ZERO, trace), Some(Vec3::new(0.0, 0.0, 1.0)));
         // From well above both the far ray would have found the floor, as the near one does from there.
@@ -2803,7 +2803,7 @@ mod tests {
         let mut player = PlayerState::default();
         shake_at(&a, &host, on(stage), 0.5, &mut state, &mut player);
         let turn = state.orientation.unwrap();
-        let shaken = crate::cutscene::euler(10.0, 20.0, 5.0);
+        let shaken = crate::conversation::cutscene::euler(10.0, 20.0, 5.0);
         assert!(same_turn(turn, old * shaken), "{turn:?}");
         assert!(!same_turn(turn, shaken * old), "{turn:?}");
         assert_eq!(state.position, Some(Vec3::ZERO), "a turn leaves the place");
@@ -2857,7 +2857,7 @@ mod tests {
         let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
         let mut turned = ActorState::default();
         shake_at(&turns, &yaw, bound_on(bound), 0.5, &mut turned, &mut player);
-        let expect = Quat::from_rotation_z(0.5) * crate::cutscene::euler(10.0, 0.0, 0.0);
+        let expect = Quat::from_rotation_z(0.5) * crate::conversation::cutscene::euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), expect),
             "{:?}",
@@ -2884,7 +2884,8 @@ mod tests {
         let mut turned = placed(Vec3::ZERO, Quat::IDENTITY);
         shake_at(&turns, &yaw, on(UNTURNED), 0.5, &mut turned, &mut player);
         shake_at(&turns, &yaw, on(UNTURNED), 0.6, &mut turned, &mut player);
-        let twice = crate::cutscene::euler(10.0, 0.0, 0.0) * crate::cutscene::euler(10.0, 0.0, 0.0);
+        let twice =
+            crate::conversation::cutscene::euler(10.0, 0.0, 0.0) * crate::conversation::cutscene::euler(10.0, 0.0, 0.0);
         assert!(
             same_turn(turned.orientation.unwrap(), twice),
             "{:?}",
@@ -2979,7 +2980,7 @@ mod tests {
 
     /// Fixture: a walk grid of two 1 m cells along x from the origin, the first of subset 4, the second of none (0xFF).
     fn two_cell_grid() -> WalkGrid {
-        WalkGrid::new(crate::movement::walkgrid::Grid {
+        WalkGrid::new(crate::ai::movement::walkgrid::Grid {
             columns: 2,
             rows: 1,
             cell_size: 1.0,
@@ -4163,8 +4164,14 @@ mod tests {
             assert_eq!(state.weapons.map(|(m, _)| m), Some(main));
         }
         // AttachSlot(3, ..)'s column: 0x48859B70 drawn, 0x7083F7D4 sheathed.
-        assert_eq!(crate::cutscene::weapon_node_column(true, true), 0x4885_9B70);
-        assert_eq!(crate::cutscene::weapon_node_column(true, false), 0x7083_F7D4);
+        assert_eq!(
+            crate::conversation::cutscene::weapon_node_column(true, true),
+            0x4885_9B70
+        );
+        assert_eq!(
+            crate::conversation::cutscene::weapon_node_column(true, false),
+            0x7083_F7D4
+        );
     }
 
     /// 0x007D122C: slot 4 (the off hand) follows +0x29 (`draw_off`) alone.
@@ -4180,8 +4187,14 @@ mod tests {
             assert_eq!(state.weapons.map(|(_, o)| o), Some(off));
         }
         // AttachSlot(4, ..)'s column: 0x9CC4A4AF drawn, 0xA4C2C80B sheathed.
-        assert_eq!(crate::cutscene::weapon_node_column(false, true), 0x9CC4_A4AF);
-        assert_eq!(crate::cutscene::weapon_node_column(false, false), 0xA4C2_C80B);
+        assert_eq!(
+            crate::conversation::cutscene::weapon_node_column(false, true),
+            0x9CC4_A4AF
+        );
+        assert_eq!(
+            crate::conversation::cutscene::weapon_node_column(false, false),
+            0xA4C2_C80B
+        );
     }
 
     /// 0x007D1210: the two bytes are read apart, so every pair is passed as it is (the off hand drawn, the main not).
@@ -4422,7 +4435,7 @@ mod tests {
             value: 0.0,
             ground: None,
         };
-        let run = |actor: Actor, transition_clip: Option<f32>, timer: crate::cutscene::PoseTimer| {
+        let run = |actor: Actor, transition_clip: Option<f32>, timer: crate::conversation::cutscene::PoseTimer| {
             let actors = [actor];
             let clips = [transition_clip];
             let ctx = Ctx {
@@ -4449,7 +4462,7 @@ mod tests {
             advance(&ctx, 0, 0.0, true, &[None], &mut state, &mut PlayerState::default());
             state
         };
-        let mut transition = crate::cutscene::PoseTimer::constructed(Some(POSE), Some(BEFORE), 1.0, 1.0);
+        let mut transition = crate::conversation::cutscene::PoseTimer::constructed(Some(POSE), Some(BEFORE), 1.0, 1.0);
         transition.update_pose_transition(None);
         // The transition clip's length is taken (0x007D622C).
         let state = run(posed(Some(POSE)), Some(2.5), transition);
@@ -4464,7 +4477,7 @@ mod tests {
         // Before the transition's start the entering clip plays and the loop has not begun.
         assert!(!run(posed(Some(POSE)), Some(2.5), transition).pose_loop_begun);
         // With no transition the loop plays from the first crossing.
-        let still = crate::cutscene::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
+        let still = crate::conversation::cutscene::PoseTimer::constructed(Some(POSE), None, 0.0, 1.0);
         assert!(run(posed(Some(POSE)), Some(2.5), still).pose_loop_begun);
     }
 
@@ -4476,7 +4489,7 @@ mod tests {
         a.origin_orientation = Quat::from_yaw_pitch_roll(20.0, 0.0, 0.0);
         let stage = (Vec3::new(4.0, 2.0, 0.0), Quat::from_yaw_pitch_roll(45.0, 10.0, 0.0));
         let turn = track_orientation(&a, Vec3::new(30.0, 15.0, 5.0), stage);
-        let local = a.origin_orientation * crate::cutscene::euler(30.0, 15.0, 5.0);
+        let local = a.origin_orientation * crate::conversation::cutscene::euler(30.0, 15.0, 5.0);
         assert!(same_turn(turn, stage.1 * local), "{turn:?}");
     }
 
@@ -4486,7 +4499,7 @@ mod tests {
     fn action_rotate_update_0x007d3460_turns_the_curves_by_the_origin_on_the_left() {
         let mut a = actor(1, Vec::new());
         a.origin_orientation = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let ypr = crate::cutscene::euler(0.0, 90.0, 0.0);
+        let ypr = crate::conversation::cutscene::euler(0.0, 90.0, 0.0);
         let turn = track_orientation(&a, Vec3::new(0.0, 90.0, 0.0), (Vec3::ZERO, Quat::IDENTITY));
         assert!(same_turn(turn, a.origin_orientation * ypr), "{turn:?}");
         assert!(!same_turn(turn, ypr * a.origin_orientation), "{turn:?}");
@@ -4531,8 +4544,14 @@ mod tests {
             ..ActorState::default()
         });
         let turn = state.orientation.expect("the rotate sets a turn");
-        assert!(same_turn(turn, crate::cutscene::euler(1.0, 101.0, 201.0)), "{turn:?}");
-        assert!(!same_turn(turn, crate::cutscene::euler(201.0, 101.0, 1.0)), "{turn:?}");
+        assert!(
+            same_turn(turn, crate::conversation::cutscene::euler(1.0, 101.0, 201.0)),
+            "{turn:?}"
+        );
+        assert!(
+            !same_turn(turn, crate::conversation::cutscene::euler(201.0, 101.0, 1.0)),
+            "{turn:?}"
+        );
     }
 
     /// 0x007D34E5: only `SetStageLocalOrientation` is called, so the actor's place is left as it stood.
@@ -4583,7 +4602,7 @@ mod tests {
     #[test]
     fn set_stage_local_orientation_stage_is_left_operand() {
         let stage_turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        let local = crate::cutscene::euler(0.0, 90.0, 0.0);
+        let local = crate::conversation::cutscene::euler(0.0, 90.0, 0.0);
         let stage = (Vec3::ZERO, stage_turn);
         let turn = track_orientation(&actor(1, Vec::new()), Vec3::new(0.0, 90.0, 0.0), stage);
         assert!(same_turn(turn, stage_turn * local), "{turn:?}");
@@ -4594,7 +4613,7 @@ mod tests {
     /// stage file).
     #[test]
     fn set_stage_local_orientation_identity_either_side() {
-        let local = crate::cutscene::euler(30.0, 15.0, 5.0);
+        let local = crate::conversation::cutscene::euler(30.0, 15.0, 5.0);
         let turn = track_orientation(
             &actor(1, Vec::new()),
             Vec3::new(30.0, 15.0, 5.0),
@@ -4612,9 +4631,9 @@ mod tests {
         let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(70.0, -20.0, 10.0));
         let angles = Vec3::new(30.0, 15.0, 5.0);
         let turn = track_orientation(&actor(1, Vec::new()), angles, stage);
-        let back = crate::cutscene::get_stage_local_orientation(turn, stage.1);
+        let back = crate::conversation::cutscene::get_stage_local_orientation(turn, stage.1);
         assert!(
-            same_turn(back, crate::cutscene::euler(angles.x, angles.y, angles.z)),
+            same_turn(back, crate::conversation::cutscene::euler(angles.x, angles.y, angles.z)),
             "{back:?}"
         );
     }
@@ -4624,10 +4643,10 @@ mod tests {
     fn orientation_follows_curve_is_stage_times_heading() {
         let stage = (Vec3::ZERO, Quat::from_yaw_pitch_roll(25.0, 0.0, 0.0));
         let velocity = Vec3::new(-1.0, 1.0, 0.0);
-        let heading = crate::cutscene::heading_degrees(velocity.xy());
+        let heading = crate::conversation::cutscene::heading_degrees(velocity.xy());
         let turn = heading_turn(velocity, stage);
         assert!(
-            same_turn(turn, stage.1 * crate::cutscene::euler(heading, 0.0, 0.0)),
+            same_turn(turn, stage.1 * crate::conversation::cutscene::euler(heading, 0.0, 0.0)),
             "{turn:?}"
         );
         // Along +y the heading is 0: the turn is the stage's own.
@@ -4856,7 +4875,7 @@ mod tests {
     /// An actor placed at the origin, unturned, with one direct extended entry that moves it by +x.
     fn with_direct_entry() -> ActorState {
         ActorState {
-            extended: vec![crate::cutscene::Extended {
+            extended: vec![crate::conversation::cutscene::Extended {
                 position: Vec3::new(1.0, 0.0, 0.0),
                 orientation: Quat::IDENTITY,
                 weight: None,
@@ -4944,7 +4963,7 @@ mod tests {
         let entry = Quat::from_rotation_x(0.5);
         let blended = Quat::from_rotation_z(0.5);
         let mut state = ActorState {
-            extended: vec![crate::cutscene::Extended {
+            extended: vec![crate::conversation::cutscene::Extended {
                 position: Vec3::ZERO,
                 orientation: entry,
                 weight: None,
@@ -5038,8 +5057,8 @@ mod tests {
         assert!(state.reset_to_neutral_due);
         assert!(state.realign.offset && state.realign.skip_test && state.realign.start);
         assert!(!state.realign_due, "no head tracking: no realign");
-        let under = crate::cutscene::SEEK_NEAR as f32;
-        assert!(f64::from(under) < crate::cutscene::SEEK_NEAR);
+        let under = crate::conversation::cutscene::SEEK_NEAR as f32;
+        assert!(f64::from(under) < crate::conversation::cutscene::SEEK_NEAR);
         let mut state = posed(None, Some(3));
         cross_between(
             &actors,
@@ -5169,7 +5188,7 @@ mod tests {
         let scene = Between { stage, ..between(2) };
         let own = Vec3::new(11.0, 2.0, 0.0);
         let target = Vec3::new(13.0, 5.0, 4.0);
-        let rolled = stage.1 * crate::cutscene::euler(0.0, 0.0, 20.0);
+        let rolled = stage.1 * crate::conversation::cutscene::euler(0.0, 0.0, 20.0);
         let mut state = placed(own, rolled);
         let mut player = PlayerState::default();
         cross_between(
@@ -5181,16 +5200,16 @@ mod tests {
             &[Some(own), Some(target)],
             (&mut state, &mut player),
         );
-        let local = |p: Vec3| crate::cutscene::get_stage_local_position(p, stage.0, stage.1);
+        let local = |p: Vec3| crate::conversation::cutscene::get_stage_local_position(p, stage.0, stage.1);
         let expected = stage.1
-            * crate::cutscene::camera_target_turn(
+            * crate::conversation::cutscene::camera_target_turn(
                 local(own),
                 local(target),
-                crate::cutscene::get_stage_local_orientation(rolled, stage.1),
+                crate::conversation::cutscene::get_stage_local_orientation(rolled, stage.1),
             );
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
-        let local_turn = crate::cutscene::get_stage_local_orientation(turn, stage.1);
+        let local_turn = crate::conversation::cutscene::get_stage_local_orientation(turn, stage.1);
         assert!((local_turn.roll() - 20.0).abs() < 1e-3, "{}", local_turn.roll());
     }
 
@@ -5294,7 +5313,7 @@ mod tests {
         let own = stage.1 * Quat::from_rotation_z(0.3);
         let mut state = placed(Vec3::ZERO, own);
         let mut player = camera_player();
-        let half = crate::cutscene::OFFSET_FADE / 2.0;
+        let half = crate::conversation::cutscene::OFFSET_FADE / 2.0;
         cross_between(
             &actors,
             &host,
@@ -5305,7 +5324,7 @@ mod tests {
             (&mut state, &mut player),
         );
         assert!(near(player.offset, Vec3::new(15.0, 5.0, 0.0)), "{:?}", player.offset);
-        let expected = stage.1 * (Quat::from_rotation_z(0.3) * crate::cutscene::euler(15.0, 5.0, 0.0));
+        let expected = stage.1 * (Quat::from_rotation_z(0.3) * crate::conversation::cutscene::euler(15.0, 5.0, 0.0));
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
         let mut state = placed(Vec3::ZERO, own);
@@ -5315,7 +5334,7 @@ mod tests {
             &host,
             &scene,
             (49, 50),
-            crate::cutscene::OFFSET_FADE,
+            crate::conversation::cutscene::OFFSET_FADE,
             &[None],
             (&mut state, &mut player),
         );
@@ -5350,7 +5369,7 @@ mod tests {
             ..between(1)
         };
         let q = Quat::from_rotation_z(0.3);
-        for t in [crate::cutscene::OFFSET_FADE + 0.01, f32::NAN] {
+        for t in [crate::conversation::cutscene::OFFSET_FADE + 0.01, f32::NAN] {
             let mut state = placed(Vec3::ZERO, q);
             let mut player = camera_player();
             cross_between(&actors, &host, &scene, (49, 50), t, &[None], (&mut state, &mut player));
@@ -5415,8 +5434,8 @@ mod tests {
             &[Some(Vec3::ZERO), Some(target)],
             (&mut state, &mut player),
         );
-        let aimed = crate::cutscene::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
-        let expected = aimed * crate::cutscene::euler(30.0, 0.0, 0.0);
+        let aimed = crate::conversation::cutscene::camera_target_turn(Vec3::ZERO, target, Quat::IDENTITY);
+        let expected = aimed * crate::conversation::cutscene::euler(30.0, 0.0, 0.0);
         let turn = state.orientation.expect("turned");
         assert!(same_turn(turn, expected), "{turn:?} {expected:?}");
     }
@@ -6240,7 +6259,7 @@ mod tests {
             future: false,
         }];
         let mut blend = vec![(3.0, Vec3::new(4.0, 0.0, 0.0), Quat::IDENTITY)];
-        crate::cutscene::cross_twenty(&mut placed, quarter, &extended, &mut blend);
+        crate::conversation::cutscene::cross_twenty(&mut placed, quarter, &extended, &mut blend);
         // Live (4, 0, 0) at 3/4 and extended (0, 4, 0) at 1/4: (3, 1, 0), turned a quarter about z: (-1, 3, 0).
         let p = placed.map(|p| p.position);
         assert!(p.is_some_and(|p| near(p, Vec3::new(-1.0, 3.0, 0.0))), "{p:?}");

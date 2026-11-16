@@ -621,9 +621,7 @@ pub const MODEL_KIND_P: u32 = 8;
 /// row's `ModelType` (0x5D092182) lowered (`String::ToLowerAscii` 0x004C3970), its first letter's kind, and 0 for another
 /// letter, an empty cell or none (0x00749148).
 pub fn get_model_kind(data: &dyn crate::world::game::Data, row: i32) -> u32 {
-    model_kind_of_row(row, || {
-        data.m2da_string(crate::tables::TABLE_APPEARANCE, "ModelType", row, "")
-    })
+    model_kind_of_row(row, || data.m2da_string(crate::TABLE_APPEARANCE, "ModelType", row, ""))
 }
 
 /// [`get_model_kind`] for a caller that reads apr_base itself: `model_type` gives the row's `ModelType` cell, none where
@@ -678,7 +676,7 @@ pub fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
 /// m2da_base's number of the tint override table.
 pub const TINT_OVERRIDE: i32 = 87;
 /// m2da_base's number of the material types table.
-pub use crate::items::MATERIAL_TYPES;
+pub use crate::game::items::MATERIAL_TYPES;
 
 /// `TintFile::LoadMaterialTypeTint` (0x00749AE0): the tint file an item's material type gives its slot, `file` being
 /// a table's TintFile cell for a row. None for row 0 (0x00749AE4), else the cell of the row of materialtypes
@@ -771,13 +769,17 @@ pub fn update_head_part_visibility(headless: bool, mut set: impl FnMut(&str, boo
 
 /// `CCCreature::OnDecapitateEvent` (0x006AAC20), the animation event 28 (`CCCreature::OnAnimationEvent` 0x006C0BF0's case
 /// 0x1C): the creature's appearance is made headless (its byte +0x5D set to 1 at 0x006AAC26,
-/// [`crate::combat::CreatureData::decapitated`]), then its model's head parts are shown or hidden by that byte
+/// [`crate::game::combat::CreatureData::decapitated`]), then its model's head parts are shown or hidden by that byte
 /// ([`update_head_part_visibility`], the CALL at 0x006AAC3E over the model its slot 0x60 gives); `set` is that call's, the
 /// model's node lookup. The event is a creature's: an object that is not one is left alone. The exe answers true (0x006AAC46).
-pub fn on_decapitate_event(world: &mut crate::World, creature: u32, set: impl FnMut(&str, bool) -> bool) -> bool {
+pub fn on_decapitate_event(
+    world: &mut crate::world::World,
+    creature: u32,
+    set: impl FnMut(&str, bool) -> bool,
+) -> bool {
     let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
     else {
         return true;
     };
@@ -1546,7 +1548,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::tables::TABLE_APPEARANCE && column == "ModelType")
+            (table == crate::TABLE_APPEARANCE && column == "ModelType")
                 .then(|| self.0.iter().find(|(r, _)| *r == row).map(|(_, v)| (*v).to_owned()))
                 .flatten()
         }
@@ -2623,16 +2625,16 @@ mod tests {
     }
 
     /// A world with one creature and, apart, one placeable.
-    fn decapitation_world() -> (crate::World, u32, u32) {
-        let mut w = crate::World::default();
-        let c = w.add(crate::ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
+    fn decapitation_world() -> (crate::world::World, u32, u32) {
+        let mut w = crate::world::World::default();
+        let c = w.add(crate::world::ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         (w, c, p)
     }
 
     /// Runs `on_decapitate_event` over a model of named nodes (looked up in any letter case), answering the event's answer,
     /// and the model's flags afterwards.
-    fn decapitate(w: &mut crate::World, c: u32, nodes: &[(&str, bool)]) -> (bool, Vec<(String, bool)>) {
+    fn decapitate(w: &mut crate::world::World, c: u32, nodes: &[(&str, bool)]) -> (bool, Vec<(String, bool)>) {
         let mut model: Vec<(String, bool)> = nodes.iter().map(|&(n, h)| (n.to_owned(), h)).collect();
         let answer = on_decapitate_event(w, c, |name, hidden| {
             match model.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {

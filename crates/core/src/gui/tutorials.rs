@@ -42,7 +42,7 @@ impl Functions<'_> {
         let Some(mode) = self.world.interface.tutorials.send_event(mode, kind, event) else {
             return false;
         };
-        let controlled = crate::party::controlled(self.world);
+        let controlled = crate::game::party::controlled(self.world);
         if self.world.get(controlled).is_none() {
             return false;
         }
@@ -55,7 +55,7 @@ impl Functions<'_> {
     }
 
     /// `CClientExoApp::SetPaused(paused, byPlayer = 1)` (0x005D6740), the one call that passes byPlayer
-    /// (`UserTogglePauseMessage`, 0x006403C7): as [`crate::World::set_paused`], except that in a training mode whose step
+    /// (`UserTogglePauseMessage`, 0x006403C7): as [`crate::world::World::set_paused`], except that in a training mode whose step
     /// waits for `EVENT_TYPE_TRAINING_UNPAUSE` (1069, 0x42D; the test at 0x005D6780 asks only the type and the argument)
     /// the unpause is let through after `SendEvent(1069, 0)` (0x005D67CF), whatever that sent: its script has run before
     /// the game goes on.
@@ -205,7 +205,7 @@ pub fn queue_training_event(world: &mut World, kind: i32) {
     else {
         return;
     };
-    let controlled = crate::party::controlled(world);
+    let controlled = crate::game::party::controlled(world);
     if world.get(controlled).is_none() {
         return;
     }
@@ -385,8 +385,8 @@ mod tests {
         // Flag 0, 1 and 2 are pages (3 is not a flag of the plot: the chain stops).
         assert_eq!(pages, [(7, 100, "tut"), (7, 101, "tut"), (7, 102, "tut")]);
         assert!(list.paused);
-        assert!(crate::plot_stored(&world.plot_words("aa", [0; 4]), 2));
-        assert!(!crate::plot_stored(&world.plot_words("aa", [0; 4]), 4));
+        assert!(crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 2));
+        assert!(!crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 4));
         // A plot of another type adds nothing.
         set(&mut world, "quest", 0);
         assert_eq!(world.interface.tutorials.entries.len(), 3);
@@ -404,7 +404,7 @@ mod tests {
         assert!(world.interface.tutorials.entries.is_empty());
         assert!(!world.interface.tutorials.paused);
         // The flag read back as set.
-        assert!(crate::plot_stored(&world.plot_words("aa", [0; 4]), 0));
+        assert!(crate::world::plots::stored(&world.plot_words("aa", [0; 4]), 0));
     }
 
     #[test]
@@ -415,7 +415,11 @@ mod tests {
         assert!(world.interface.tutorials.entries.is_empty());
         assert!(!world.interface.tutorials.paused);
         let words = world.plot_words("aa", [0; 4]);
-        assert!(crate::plot_stored(&words, 0) && crate::plot_stored(&words, 1) && crate::plot_stored(&words, 2));
+        assert!(
+            crate::world::plots::stored(&words, 0)
+                && crate::world::plots::stored(&words, 1)
+                && crate::world::plots::stored(&words, 2)
+        );
     }
 
     #[test]
@@ -936,8 +940,8 @@ mod tests {
     /// set leaves it (the jump at 0x00692F00), and a change of mode sets it back to 0 (0x00692F18).
     #[test]
     fn the_tokens_training_step_follows_the_script_commands() {
-        use crate::Value::Int as I;
-        use crate::script_commands::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
+        use crate::scripting::commands::{BEGIN_TRAINING_STEP, SET_TRAINING_MODE};
+        use crate::scripting::value::Value::Int as I;
         use crate::test_support::call;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();

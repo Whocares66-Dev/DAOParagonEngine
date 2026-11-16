@@ -9,7 +9,7 @@
 //! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
 
 use super::{BITM_BASE, ITEM_PROPERTIES, MATERIAL_RULES, MATERIAL_TYPES};
-use crate::combat::{TOTAL, read_unsigned};
+use crate::game::combat::{TOTAL, read_unsigned};
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -237,7 +237,7 @@ impl Functions<'_> {
             return true;
         };
         if !ignores_requirements(Some(d), &properties) {
-            let in_pool = crate::party::in_pool(self.world, creature);
+            let in_pool = crate::game::party::in_pool(self.world, creature);
             for index in 0..requirement_count(d, base) {
                 let has_magic = self
                     .world
@@ -308,7 +308,7 @@ pub const CANNOT_EQUIP_ON_CREATURE: &str = "0;CANNOT_EQUIP_ON_CREATURE;";
 /// party's pool (as `MeetsItemRequirement` 0x006ACEB0 asks), and the answer of a restriction's script by the property
 /// (`MeetsItemPropertyCondition` 0x006ACF60).
 pub struct RequirementsCreature<'a> {
-    pub member: &'a crate::views::Member,
+    pub member: &'a crate::gui::views::Member,
     pub in_pool: bool,
     pub condition: &'a dyn Fn(i32) -> bool,
 }
@@ -334,7 +334,7 @@ pub fn get_item_requirements_ids(args: &str) -> (u32, u32) {
 /// No item (`GetItemById` 0x005D5870 none, 0x007155D8) is the empty answer.
 pub fn get_item_requirements(
     d: &dyn Data,
-    item: Option<&crate::views::ItemView>,
+    item: Option<&crate::gui::views::ItemView>,
     creature: Option<RequirementsCreature<'_>>,
 ) -> String {
     let Some(item) = item else {
@@ -419,7 +419,7 @@ pub(crate) fn reserve_for_use(world: &mut crate::world::World, creature: u32, it
     let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
         return true;
     };
-    let owned = i.owner == creature || (i.owner == world.party() && crate::party::in_party(world, creature));
+    let owned = i.owner == creature || (i.owner == world.party() && crate::game::party::in_party(world, creature));
     if !owned || !stack_free_to(i.stack, &i.reservations, creature) {
         return false;
     }
@@ -724,9 +724,9 @@ mod tests {
             .get_mut(other)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.owner = world.party();
         world.get_mut(item).unwrap().item = Some(data);
         let free_to = |world: &World, c: u32| {
@@ -774,7 +774,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.owner = hero;
         data.stack = 2;
         world.get_mut(item).unwrap().item = Some(data);
@@ -789,7 +789,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let hero = world.hero();
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.owner = hero;
         data.stack = 10;
         world.get_mut(item).unwrap().item = Some(data);
@@ -860,7 +860,7 @@ mod tests {
     fn reserved(places: &[u32]) -> (crate::world::World, u32) {
         let mut world = crate::world::World::default();
         let item = world.add(ObjectType::Item, "poultice", "", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.reservations = places.to_vec();
         world.get_mut(item).unwrap().item = Some(data);
         (world, item)
@@ -904,7 +904,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let creature = world.add(ObjectType::Creature, "stranger", "", OBJECT_INVALID, Vec3::ZERO);
         let item = world.add(ObjectType::Item, "sword", "", OBJECT_INVALID, Vec3::ZERO);
-        world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&Default::default()));
+        world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(&Default::default()));
         (world, creature, item)
     }
 
@@ -1166,8 +1166,8 @@ mod tests {
         s
     }
 
-    fn item(base_item: i32, properties: Vec<i32>, slots: i32) -> crate::views::ItemView {
-        crate::views::ItemView {
+    fn item(base_item: i32, properties: Vec<i32>, slots: i32) -> crate::gui::views::ItemView {
+        crate::gui::views::ItemView {
             base_item,
             properties,
             slots,
@@ -1176,15 +1176,19 @@ mod tests {
     }
 
     /// A member with the tag and its properties' totals.
-    fn member(tag: &str, totals: &[(i32, f32)]) -> crate::views::Member {
-        crate::views::Member {
+    fn member(tag: &str, totals: &[(i32, f32)]) -> crate::gui::views::Member {
+        crate::gui::views::Member {
             tag: tag.into(),
             attributes: totals.iter().map(|&(p, t)| (p, (-1.0, t))).collect(),
             ..Default::default()
         }
     }
 
-    fn answer(d: &Sheets, item: &crate::views::ItemView, creature: Option<(&crate::views::Member, bool)>) -> String {
+    fn answer(
+        d: &Sheets,
+        item: &crate::gui::views::ItemView,
+        creature: Option<(&crate::gui::views::Member, bool)>,
+    ) -> String {
         let condition = |p: i32| p == 500;
         let creature = creature.map(|(member, in_pool)| RequirementsCreature {
             member,
@@ -1363,7 +1367,7 @@ mod tests {
     #[test]
     fn creature_can_use_item_0x00715180_answers_a_creature_outside_the_party() {
         let (mut world, creature, item) = creature_and_item();
-        assert!(!crate::party::in_party(&world, creature));
+        assert!(!crate::game::party::in_party(&world, creature));
         assert_eq!(ask(&mut world, &format!("{creature} {item}")), Some(true));
         let hero = world.hero();
         assert_eq!(ask(&mut world, &format!("{hero} {item}")), Some(true));
@@ -1381,7 +1385,7 @@ mod tests {
         (world, creature, item)
     }
 
-    fn item_data(world: &mut crate::world::World, item: u32) -> &mut crate::items::ItemData {
+    fn item_data(world: &mut crate::world::World, item: u32) -> &mut crate::game::items::ItemData {
         world.get_mut(item).unwrap().item.as_mut().unwrap()
     }
 
@@ -1399,16 +1403,16 @@ mod tests {
         world: &mut crate::world::World,
         d: &Sheets,
         scripts: &mut Compiled,
-        cells: &[crate::Value],
-    ) -> (bool, Vec<crate::Value>) {
-        use crate::Op;
+        cells: &[crate::scripting::value::Value],
+    ) -> (bool, Vec<crate::scripting::value::Value>) {
+        use crate::scripting::machine::Op;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::script_commands::CAN_USE_ITEM,
+            command: crate::scripting::commands::CAN_USE_ITEM,
             args: 2,
         });
         ops.push(Op::Retn);
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
         let mut machine = crate::scripting::machine::Machine::default();
         let mut f = Functions::new(world);
         f.data = Some(d);
@@ -1419,8 +1423,8 @@ mod tests {
 
     /// Item property 500 a restriction whose script notes "ran" on the item and lets the creature use it.
     fn noting_restriction(d: &mut Sheets, creature: u32, item: u32) -> Compiled {
-        use crate::Op;
-        use crate::Value::{Int, Object, String as Text};
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Int, Object, String as Text};
         d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
         d.strings
             .insert((ITEM_PROPERTIES, "ConditionScript", 500), "cond_500".into());
@@ -1429,7 +1433,7 @@ mod tests {
             Op::Const(Text(std::sync::Arc::from("ran"))),
             Op::Const(Object(item)),
             Op::Action {
-                command: crate::script_commands::SET_LOCAL_INT,
+                command: crate::scripting::commands::SET_LOCAL_INT,
                 args: 3,
             },
         ];
@@ -1442,7 +1446,7 @@ mod tests {
     /// is no creature and the answer 0.
     #[test]
     fn can_use_item_command_0x00665710_pops_the_creature_then_the_item() {
-        use crate::Value::{Int, Object};
+        use crate::scripting::value::Value::{Int, Object};
         let (mut world, creature, item) = usable_world();
         let d = sheets();
         let mut scripts = Compiled::default();
@@ -1460,7 +1464,7 @@ mod tests {
     /// when it passes, 0 when it refuses (a damaged item, a restriction whose script leaves 0); its restriction script runs.
     #[test]
     fn can_use_item_command_0x00665710_answers_for_script_can_use_item() {
-        use crate::Value::{Int, Object};
+        use crate::scripting::value::Value::{Int, Object};
         let mut d = sheets();
         let (mut world, creature, item) = usable_world();
         let args = [Object(item), Object(creature)];
@@ -1490,7 +1494,7 @@ mod tests {
     /// 0x00665775, JZ at 0x00665779 and 0x0066577D), the item's restriction script never run.
     #[test]
     fn can_use_item_command_0x00665710_answers_zero_without_a_creature_and_an_item() {
-        use crate::Value::{Int, Object};
+        use crate::scripting::value::Value::{Int, Object};
         let mut d = sheets();
         let (mut world, creature, item) = usable_world();
         let placeable = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
@@ -1516,17 +1520,22 @@ mod tests {
     /// (-0x27F at 0x0066572F) and pushes no answer.
     #[test]
     fn can_use_item_command_0x00665710_fails_without_an_item_and_pushes_nothing() {
-        use crate::Value::Object;
+        use crate::scripting::value::Value::Object;
         let (mut world, creature, _) = usable_world();
         let d = sheets();
         let (done, stack) = can_use_command(&mut world, &d, &mut Compiled::default(), &[Object(creature)]);
         assert!(!done);
-        assert!(!stack.iter().any(|v| matches!(v, crate::Value::Int(_))), "{stack:?}");
+        assert!(
+            !stack
+                .iter()
+                .any(|v| matches!(v, crate::scripting::value::Value::Int(_))),
+            "{stack:?}"
+        );
     }
 
     /// The creature's quickbar, locked or not (its party data's lock, `IsQuickbarLocked` 0x0071A1D0).
     fn give_bar(world: &mut crate::world::World, creature: u32, locked: bool) {
-        let bar = crate::Quickbar {
+        let bar = crate::gui::quickbar::Quickbar {
             locked,
             ..Default::default()
         };
@@ -1694,12 +1703,12 @@ mod tests {
     /// object 0 the item, object 1 the creature, int 0 the property.
     #[test]
     fn can_use_item_0x006ae8b0_a_restriction_runs_event_70_with_item_creature_and_property() {
-        use crate::Op;
-        use crate::Value::{Int, Object, String as Text};
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
             SET_LOCAL_OBJECT,
         };
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Int, Object, String as Text};
         let mut d = sheets();
         d.ints.insert((ITEM_PROPERTIES, "IPType", 500), RESTRICTION);
         d.strings
@@ -1868,32 +1877,34 @@ mod tests {
 
     /// Compiled scripts by name.
     #[derive(Default)]
-    struct Compiled(std::collections::HashMap<String, std::sync::Arc<crate::Script>>);
+    struct Compiled(std::collections::HashMap<String, std::sync::Arc<crate::scripting::machine::Script>>);
 
     impl Compiled {
-        fn with(mut self, name: &str, mut ops: Vec<crate::Op>) -> Self {
-            ops.push(crate::Op::Retn);
-            self.0
-                .insert(name.into(), std::sync::Arc::new(crate::Script::assemble(name, ops)));
+        fn with(mut self, name: &str, mut ops: Vec<crate::scripting::machine::Op>) -> Self {
+            ops.push(crate::scripting::machine::Op::Retn);
+            self.0.insert(
+                name.into(),
+                std::sync::Arc::new(crate::scripting::machine::Script::assemble(name, ops)),
+            );
             self
         }
     }
 
-    impl crate::Scripts for Compiled {
-        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::Script>> {
+    impl crate::scripting::events::Scripts for Compiled {
+        fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
             self.0.get(name).cloned()
         }
     }
 
     /// `SetCanUseItem(creature, value)` (813).
-    fn set_can_use(creature: u32, value: i32) -> Vec<crate::Op> {
-        use crate::Op;
-        use crate::Value::{Int, Object};
+    fn set_can_use(creature: u32, value: i32) -> Vec<crate::scripting::machine::Op> {
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Int, Object};
         vec![
             Op::Const(Int(value)),
             Op::Const(Object(creature)),
             Op::Action {
-                command: crate::script_commands::SET_CAN_USE_ITEM,
+                command: crate::scripting::commands::SET_CAN_USE_ITEM,
                 args: 2,
             },
         ]
@@ -1943,12 +1954,12 @@ mod tests {
     /// run on the creature at once.
     #[test]
     fn meets_item_property_condition_0x006acf60_runs_event_70_with_item_creature_and_property() {
-        use crate::Op;
-        use crate::Value::{Int, Object, String as Text};
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_LOCAL_INT,
             SET_LOCAL_OBJECT,
         };
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Int, Object, String as Text};
         let (mut world, creature, item) = creature_and_item();
         let event = || Op::Action {
             command: GET_CURRENT_EVENT,
@@ -2071,9 +2082,9 @@ mod tests {
     /// the creature for the script.
     #[test]
     fn meets_item_property_condition_0x006acf60_event_target_is_the_creature() {
-        use crate::Op;
-        use crate::Value::{Object, String as Text};
-        use crate::script_commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, SET_LOCAL_OBJECT};
+        use crate::scripting::commands::{GET_CURRENT_EVENT, GET_EVENT_TARGET, SET_LOCAL_OBJECT};
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Object, String as Text};
         let (mut world, creature, item) = creature_and_item();
         let mut ops = vec![
             Op::Action {
@@ -2102,11 +2113,11 @@ mod tests {
     /// is sent `EVENT_TYPE_LISTENER` (21), its creator the creature; the answer is the script's all the same.
     #[test]
     fn meets_item_property_condition_0x006acf60_tells_the_creatures_listeners() {
-        use crate::Op;
-        use crate::Value::{Object, String as Text};
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_TYPE, SET_LOCAL_INT, SET_LOCAL_OBJECT,
         };
+        use crate::scripting::machine::Op;
+        use crate::scripting::value::Value::{Object, String as Text};
         let (mut world, creature, item) = creature_and_item();
         let listener = world.add(ObjectType::Creature, "listener", "", OBJECT_INVALID, Vec3::ZERO);
         world.get_mut(listener).unwrap().script = "hears".into();

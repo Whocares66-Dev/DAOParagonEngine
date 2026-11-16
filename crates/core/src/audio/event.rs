@@ -166,9 +166,9 @@ pub struct MusicOrder {
 /// (0x005B9D90, then `ReplaceAll` at 0x005B9DDA), and the track (+0x98) is as many characters of the spaceless rest
 /// (`Left` at 0x005B9E14; all of it where there is no comma, INFERRED as for the duck's category), so a space before the
 /// comma keeps as many characters past it. The hand-back to `main` (+0xB4) is cleared (0x005B9E51) and, past the first comma
-/// of the spaceless rest, set where the number there (`ForScript_StringToInt` 0x004C0950, [`crate::wcstol`]) is 1 or more
+/// of the spaceless rest, set where the number there (`ForScript_StringToInt` 0x004C0950, [`crate::scripting::strings::wcstol`]) is 1 or more
 /// (`JLE` at 0x005B9EBD) and the track is neither `combat` nor `main` (`FUN_004c0e50`, a case-sensitive not-equal, at
-/// 0x005B9EE1 and 0x005B9F15). Past the next comma the number there (`ForScript_StringToFloat`, [`crate::wcstod_f32`]) times
+/// 0x005B9EE1 and 0x005B9F15). Past the next comma the number there (`ForScript_StringToFloat`, [`crate::scripting::strings::wcstod_f32`]) times
 /// 0.001 (0x00AE7118) is the delay in seconds; with no comma there the delay is left as it was (0x005B9F87).
 pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     let rest = super::order_rest(name, super::MUSIC_PREFIX)?;
@@ -182,11 +182,12 @@ pub fn parse_music_order(name: &str, delay: f32) -> Option<MusicOrder> {
     let mut return_to_main = false;
     if let Some(i) = field.find(',') {
         field = &field[i + 1..];
-        return_to_main = crate::wcstol(field) >= 1 && track != super::COMBAT_TRACK && track != super::MAIN_TRACK;
+        return_to_main =
+            crate::scripting::strings::wcstol(field) >= 1 && track != super::COMBAT_TRACK && track != super::MAIN_TRACK;
     }
-    let delay = field
-        .find(',')
-        .map_or(delay, |i| crate::wcstod_f32(&field[i + 1..]) * super::MS_TO_SECONDS);
+    let delay = field.find(',').map_or(delay, |i| {
+        crate::scripting::strings::wcstod_f32(&field[i + 1..]) * super::MS_TO_SECONDS
+    });
     Some(MusicOrder {
         track,
         return_to_main,

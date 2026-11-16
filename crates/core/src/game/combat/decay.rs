@@ -128,10 +128,10 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     let state = |key: &str| o.state.get(key).copied().unwrap_or(0);
     if (state("no_perm_death") != 0 && !pooled(o))
         || state("combatant") != 0
-        || crate::party::pool(f.world).contains(&creature)
+        || crate::game::party::pool(f.world).contains(&creature)
         || o.locals
             .ints
-            .get(crate::effects::death::SPAWN_DEAD)
+            .get(crate::game::effects::death::SPAWN_DEAD)
             .is_some_and(|&v| v > 0)
     {
         return false;
@@ -167,7 +167,7 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     // (0x006B9947 `JZ`), and then nothing more.
     let bag = bag.filter(|&b| f.world.get(b).is_some_and(|b| b.kind == ObjectType::Placeable));
     if let Some(bag) = bag {
-        crate::items::loot::fill_body_bag(f, bag);
+        crate::game::items::loot::fill_body_bag(f, bag);
         init_body_bag_from_creature(f, bag, creature);
         f.add_interactive_effect(bag); // CALL 0x006B995B
     }
@@ -192,20 +192,23 @@ fn init_body_bag_from_creature(f: &mut Functions<'_>, bag: u32, creature: u32) {
         return;
     };
     // The body bag's flag (+0x600, 0x0075272B).
-    if f.world
-        .get(bag)
-        .is_none_or(|b| b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) == 0)
-    {
+    if f.world.get(bag).is_none_or(|b| {
+        b.state
+            .get(crate::world::objects::placeables::IS_BODY_BAG)
+            .copied()
+            .unwrap_or(0)
+            == 0
+    }) {
         return;
     }
     f.emptied(bag);
     if f.world.get(bag).is_none_or(|b| b.destroy_pending) {
         return;
     }
-    crate::doors::cache_body_bag_appearance_type(f.world, bag, Some(creature));
+    crate::world::doors::cache_body_bag_appearance_type(f.world, bag, Some(creature));
     // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
     // destructor (0x006BB17F) leaves it.
-    crate::set_is_body_bag(f.world, bag, 0); // CALL 0x0075276D
+    crate::world::objects::placeables::set_is_body_bag(f.world, bag, 0); // CALL 0x0075276D
     let Some(b) = f.world.get(bag) else { return };
     let ground = f.data.and_then(|d| d.ground_height(b.position));
     let Some(b) = f.world.get_mut(bag) else { return };
@@ -284,7 +287,7 @@ fn decay_by(f: &mut Functions<'_>, id: u32, seconds: f32) {
     if !f
         .world
         .get(id)
-        .is_some_and(|o| crate::effects::has_top_death_effect(o, true))
+        .is_some_and(|o| crate::game::effects::has_top_death_effect(o, true))
     {
         return;
     }
@@ -358,8 +361,8 @@ mod tests {
         w.get_mut(c).unwrap().appearance = appearance;
         w.set_dead_for_test(c, true);
         // Its death effect, DEATH raised (flag 3): what `HasTopDeathEffect(true)` asks before any decay (0x006BC691).
-        w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
-            duration_type: crate::effects::DURATION_DEATH,
+        w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_DEATH,
             marks: vec![0, 0, 0, 1],
             ..Default::default()
         });
@@ -393,7 +396,7 @@ mod tests {
         // The step ran at 59 s and queued the destroy 1.5 s ahead.
         assert_eq!(
             crate::world::destroy::due_at(&w, c),
-            Some(STEP_SECONDS + STEP_LEFT_MS / f64::from(crate::MS_PER_SECOND))
+            Some(STEP_SECONDS + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
         );
         run(&mut w, 1.0, 2);
         assert!(w.get(c).is_none());
@@ -490,22 +493,31 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
-        crate::set_is_body_bag(&mut w, bag, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         // The test's data reads an appearance as its DecayBehaviour: 3 decays.
         w.get_mut(c).unwrap().appearance = DECAYING_APPEARANCE;
         run(&mut w, 1.0, 62);
         // The decay cleared the bag's flag (CALL 0x0075276D), so the creature's destructor left the bag (0x006BB17F) and
         // its link to the creature as it was.
         assert!(w.get(c).is_none() && w.get(bag).is_some());
-        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
+        assert_eq!(
+            w.get(bag)
+                .unwrap()
+                .state
+                .get(crate::world::objects::placeables::IS_BODY_BAG),
+            Some(&0)
+        );
         assert_eq!(w.get(bag).unwrap().state.get("body_bag_of"), Some(&(c as i32)));
         // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
             Some(&DECAYING_APPEARANCE)
         );
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::IS_BODY_BAG),
+            w.get(bag)
+                .unwrap()
+                .state
+                .get(crate::world::objects::placeables::IS_BODY_BAG),
             Some(&0),
             "no longer a body bag"
         );
@@ -652,11 +664,11 @@ mod tests {
         for p in [bag, plain] {
             let o = w.get_mut(p).unwrap();
             o.state.insert("body_bag_of", c as i32);
-            o.state.insert(crate::items::loot::CANNOT_ADD, 1);
-            o.state.insert(crate::items::loot::DESTROY_WHEN_EMPTY, 1);
+            o.state.insert(crate::game::items::loot::CANNOT_ADD, 1);
+            o.state.insert(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
         }
-        crate::set_is_body_bag(&mut w, bag, 1);
-        crate::set_is_body_bag(&mut w, dying, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut w, dying, 1);
         crate::world::destroy::queue(&mut w, dying, 1.0);
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
@@ -664,7 +676,10 @@ mod tests {
         init_body_bag_from_creature(&mut f, dying, c);
         assert!(w.get(bag).is_none(), "emptied and destroyed");
         assert_eq!(
-            w.get(dying).unwrap().state.get(crate::IS_BODY_BAG),
+            w.get(dying)
+                .unwrap()
+                .state
+                .get(crate::world::objects::placeables::IS_BODY_BAG),
             Some(&1),
             "a bag whose destroy is pending is not dressed"
         );
@@ -676,7 +691,7 @@ mod tests {
             !w.get(plain)
                 .unwrap()
                 .state
-                .contains_key(crate::doors::BODY_BAG_APPEARANCE)
+                .contains_key(crate::world::doors::BODY_BAG_APPEARANCE)
         );
     }
 
@@ -697,7 +712,7 @@ mod tests {
                 Vec3::new(4.0, 0.0, 9.0),
             );
             w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
-            crate::set_is_body_bag(&mut w, bag, 1);
+            crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
             bags.push(bag);
         }
         crate::world::destroy::queue(&mut w, bags[1], 1.0);
@@ -712,12 +727,15 @@ mod tests {
         let (live, dying) = (w.get(bags[0]).unwrap(), w.get(bags[1]).unwrap());
         assert_eq!(live.position, Vec3::new(4.0, 0.0, 0.0));
         assert!((live.facing() - 1.25).abs() < 1e-3, "{}", live.facing());
-        assert!(live.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
+        assert!(live.state.contains_key(crate::world::doors::BODY_BAG_APPEARANCE));
         // The dying bag skips the dressing (0x0075273E): it stays a body bag (no `SetIsBodyBag(0)`), keeps its own facing and
         // is not snapped. (Its appearance may still be cached: the emptied check before it, 0x0074E710, names the linked corpse's
         // model at 0x0074E7A5 for a bag not to be added to, as every new placeable is, `InitFields` 0x0074EC94.)
         assert_eq!(dying.position, Vec3::new(4.0, 0.0, 9.0));
-        assert_eq!(dying.state.get(crate::IS_BODY_BAG), Some(&1));
+        assert_eq!(
+            dying.state.get(crate::world::objects::placeables::IS_BODY_BAG),
+            Some(&1)
+        );
         assert_eq!(dying.facing(), dying_facing);
     }
 
@@ -731,7 +749,7 @@ mod tests {
             let area = w.get(c).unwrap().area;
             let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
             w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-            crate::set_is_body_bag(&mut w, bag, flag);
+            crate::world::objects::placeables::set_is_body_bag(&mut w, bag, flag);
             w.destroy(c);
             pairs.push(bag);
         }
@@ -753,10 +771,10 @@ mod tests {
             Vec3::new(1.0, 0.0, 0.0),
         );
         w.get_mut(bag).unwrap().active = true;
-        crate::set_is_body_bag(&mut w, bag, 1);
-        assert!(!crate::party::drawn(&w, bag));
-        crate::set_is_body_bag(&mut w, bag, 0);
-        assert!(crate::party::drawn(&w, bag));
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
+        assert!(!crate::game::party::drawn(&w, bag));
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
+        assert!(crate::game::party::drawn(&w, bag));
     }
 
     /// Fixture: the corpse's money, what the loot's move takes.
@@ -767,7 +785,7 @@ mod tests {
         let area = w.get(c).unwrap().area;
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
-        crate::set_is_body_bag(w, bag, 1);
+        crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         bag
     }
@@ -862,7 +880,7 @@ mod tests {
         assert_eq!(crate::world::destroy::due_at(&w, end), Some(10.0));
         assert_eq!(
             crate::world::destroy::due_at(&w, before),
-            Some(10.0 + STEP_LEFT_MS / f64::from(crate::MS_PER_SECOND))
+            Some(10.0 + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
         );
     }
 
@@ -889,8 +907,8 @@ mod tests {
             fn ground_height(&self, at: Vec3) -> Option<f32> {
                 Behaviours.ground_height(at)
             }
-            fn item_template(&self, resref: &str) -> Option<crate::items::ItemTemplate> {
-                (resref == "gen_im_copper").then(|| crate::items::ItemTemplate {
+            fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
+                (resref == "gen_im_copper").then(|| crate::game::items::ItemTemplate {
                     tag: resref.into(),
                     ability: -1,
                     ..Default::default()
@@ -910,7 +928,7 @@ mod tests {
         assert_eq!(w.money(c), 0, "the money moved");
         assert!(!w.backpack(bag).is_empty(), "as copper in the bag");
         let b = w.get(bag).unwrap();
-        assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&0));
+        assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&0));
         assert!((b.facing() - 1.25).abs() < 1e-3, "{}", b.facing());
     }
 
@@ -980,7 +998,7 @@ mod tests {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.kind == 2 && e.duration_type == crate::effects::DURATION_INNATE && !e.invalid)
+            .filter(|e| e.kind == 2 && e.duration_type == crate::game::effects::DURATION_INNATE && !e.invalid)
             .map(|e| e.creator)
             .collect()
     }
@@ -1020,10 +1038,10 @@ mod tests {
         let c = corpse(&mut w, 0);
         let held = bagged(&mut w, c);
         hold(&mut w, held);
-        w.get_mut(held).unwrap().effects.push(crate::effects::EffectData {
+        w.get_mut(held).unwrap().effects.push(crate::game::effects::EffectData {
             id: 900,
             kind: 2,
-            duration_type: crate::effects::DURATION_INNATE,
+            duration_type: crate::game::effects::DURATION_INNATE,
             creator: c,
             ..Default::default()
         });
@@ -1150,7 +1168,7 @@ mod tests {
         assert!(w.get(c).unwrap().creature.decay.stepped);
         assert_eq!(
             crate::world::destroy::due_at(&w, c),
-            Some(w.now + STEP_LEFT_MS / f64::from(crate::MS_PER_SECOND))
+            Some(w.now + STEP_LEFT_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
         );
     }
 
@@ -1197,7 +1215,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "box", "box", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
-        assert!(crate::party::scene_controlled_list(&w, |id| id == p).contains(&p));
+        assert!(crate::game::party::scene_controlled_list(&w, |id| id == p).contains(&p));
     }
 
     /// A placeable is scene-controlled only by `LoadModel` (0x00752679): none before its model loads; and an inactive one is
@@ -1210,7 +1228,7 @@ mod tests {
         let inactive = w.add(ObjectType::Placeable, "box2", "box2", area, Vec3::ZERO);
         w.get_mut(unloaded).unwrap().active = true;
         w.get_mut(inactive).unwrap().active = false;
-        let list = crate::party::scene_controlled_list(&w, |id| id == inactive);
+        let list = crate::game::party::scene_controlled_list(&w, |id| id == inactive);
         assert!(!list.contains(&unloaded));
         assert!(!list.contains(&inactive));
     }
@@ -1227,7 +1245,7 @@ mod tests {
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
             Some(&CORPSE_LOOK)
         );
     }
@@ -1252,7 +1270,7 @@ mod tests {
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, passed);
         assert_eq!(
-            w.get(bag).unwrap().state.get(crate::doors::BODY_BAG_APPEARANCE),
+            w.get(bag).unwrap().state.get(crate::world::doors::BODY_BAG_APPEARANCE),
             Some(&PASSED)
         );
     }
@@ -1264,11 +1282,17 @@ mod tests {
         let c = corpse(&mut w, 0);
         let bag = bagged(&mut w, c);
         w.get_mut(bag).unwrap().active = true;
-        assert!(!crate::party::drawn(&w, bag), "fixture: a body bag is hidden");
+        assert!(!crate::game::party::drawn(&w, bag), "fixture: a body bag is hidden");
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
-        assert_eq!(w.get(bag).unwrap().state.get(crate::IS_BODY_BAG), Some(&0));
-        assert!(crate::party::drawn(&w, bag));
+        assert_eq!(
+            w.get(bag)
+                .unwrap()
+                .state
+                .get(crate::world::objects::placeables::IS_BODY_BAG),
+            Some(&0)
+        );
+        assert!(crate::game::party::drawn(&w, bag));
         w.destroy(c);
         assert!(w.get(bag).is_some());
     }
@@ -1307,7 +1331,10 @@ mod tests {
         assert_eq!(w.get(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
         assert!(!w.placed.contains(&low), "no position change");
         assert_eq!(
-            w.get(low).unwrap().state.get(crate::IS_BODY_BAG),
+            w.get(low)
+                .unwrap()
+                .state
+                .get(crate::world::objects::placeables::IS_BODY_BAG),
             Some(&0),
             "dressed all the same"
         );
@@ -1331,7 +1358,7 @@ mod tests {
         let p = w.get(plain).unwrap();
         assert_eq!(p.position, Vec3::new(6.0, 3.0, 20.0));
         assert_eq!(p.facing(), facing);
-        assert!(!p.state.contains_key(crate::doors::BODY_BAG_APPEARANCE));
+        assert!(!p.state.contains_key(crate::world::doors::BODY_BAG_APPEARANCE));
         assert!(!w.placed.contains(&plain));
     }
 
@@ -1360,14 +1387,14 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let b = w.get_mut(bag).unwrap();
         b.inventory.push(item);
-        b.state.insert(crate::items::loot::CANNOT_ADD, 1);
-        b.state.insert(crate::items::loot::DESTROY_WHEN_EMPTY, 1);
+        b.state.insert(crate::game::items::loot::CANNOT_ADD, 1);
+        b.state.insert(crate::game::items::loot::DESTROY_WHEN_EMPTY, 1);
         let mut f = Functions::new(&mut w);
         init_body_bag_from_creature(&mut f, bag, c);
         let b = w.get(bag).unwrap();
         assert_eq!(b.inventory, vec![item]);
         assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
-        assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&0));
+        assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&0));
     }
 
     /// `UpdateCorpseDecay` (0x006BC670) has two callers: the client update (slot 0x160) for a shown corpse, which a
@@ -1383,8 +1410,8 @@ mod tests {
         w.get_mut(hero).unwrap().area = area;
         let hidden = corpse(&mut w, 0);
         w.get_mut(hidden).unwrap().area = area;
-        w.get_mut(hidden).unwrap().scene = crate::party::Scene::gone();
-        crate::party::update_all_ai_levels(&mut w);
+        w.get_mut(hidden).unwrap().scene = crate::game::party::Scene::gone();
+        crate::game::party::update_all_ai_levels(&mut w);
         w.frozen.insert(shown);
         w.frozen.insert(hidden);
         let ms = |w: &World, c: u32| w.get(c).unwrap().creature.decay.dead_ms;
@@ -1403,12 +1430,19 @@ mod tests {
 mod corpse_tests {
     use crate::math::Vec3;
     use crate::test_support::{creature, set_health, world};
-    use crate::{DURATION_DEATH, EffectData, Functions, World, decay_corpse_hidden, decay_corpses_shown};
+    use crate::{
+        game::{
+            combat::decay::{decay_corpse_hidden, decay_corpses_shown},
+            effects::{DURATION_DEATH, EffectData},
+        },
+        scripting::functions::Functions,
+        world::World,
+    };
 
     /// No tables: every appearance's DecayBehaviour is 0 (it decays).
     struct NoTables;
 
-    impl crate::Data for NoTables {
+    impl crate::world::game::Data for NoTables {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1511,7 +1545,10 @@ mod corpse_tests {
         );
         run(&mut w, 0.5, 2);
         assert!(w.get(c).is_none_or(|o| o.creature.decay.fade == Some(0.0)));
-        assert!(w.get(c).is_none_or(|_| crate::corpse_fade(&w, c) == Some(0.0)));
+        assert!(
+            w.get(c)
+                .is_none_or(|_| crate::game::combat::decay::corpse_fade(&w, c) == Some(0.0))
+        );
         run(&mut w, 1.0, 1);
         assert!(w.get(c).is_none());
     }
@@ -1523,11 +1560,15 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
-        let faded = crate::corpse_fade(&w, c).expect("fading in its last 2 s");
+        let faded = crate::game::combat::decay::corpse_fade(&w, c).expect("fading in its last 2 s");
         assert!(faded > 0.0 && faded < 1.0, "{faded}");
         set_health(&mut w, c, 5.0);
         run(&mut w, 0.1, 1);
-        assert_eq!(crate::corpse_fade(&w, c), Some(faded), "no SetFade on a revive");
+        assert_eq!(
+            crate::game::combat::decay::corpse_fade(&w, c),
+            Some(faded),
+            "no SetFade on a revive"
+        );
     }
 
     /// CCObject::SetVisible 0x0069A950 (SetVisibilityImmediate 0x00695C20 / UpdateFade 0x00695A90, each ending in SetFade 0x00695060):
@@ -1538,21 +1579,25 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = corpse(&mut w, area, vec![death_effect(true, false)]);
         run(&mut w, 1.0, 59);
-        assert!(crate::corpse_fade(&w, c).is_some());
-        crate::set_visible(&mut w, c, false, 0.0, 0.0);
+        assert!(crate::game::combat::decay::corpse_fade(&w, c).is_some());
+        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(
-            crate::corpse_fade(&w, c).is_some(),
+            crate::game::combat::decay::corpse_fade(&w, c).is_some(),
             "hiding writes no alpha of the corpse's"
         );
-        crate::set_visible(&mut w, c, true, 0.0, 0.0);
-        assert_eq!(crate::corpse_fade(&w, c), None, "SetFade(1.0) on the show: drawn whole");
+        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert_eq!(
+            crate::game::combat::decay::corpse_fade(&w, c),
+            None,
+            "SetFade(1.0) on the show: drawn whole"
+        );
     }
 
     /// `CCPlaceable::CacheBodyBagAppearanceType` 0x0074CB30: the bag keeps the appearance of its creature (+0x664) as it is at the first ask
     /// (+0x668 at 0), not as it is made; a creature gone by then gives 0, which stays.
     #[test]
     fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creatures_appearance_at_the_first_ask() {
-        use crate::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
+        use crate::world::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
         /// Fixture: made as.
         const MADE_AS: i32 = 7;
         /// Fixture: at first ask.
@@ -1564,7 +1609,7 @@ mod corpse_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().appearance = MADE_AS;
-        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
         assert_eq!(
             w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE),
@@ -1581,7 +1626,7 @@ mod corpse_tests {
             Some(&AT_FIRST_ASK),
             "kept"
         );
-        let orphan = w.add(crate::ObjectType::Placeable, "bag2", "bag2", area, Vec3::ZERO);
+        let orphan = w.add(crate::world::ObjectType::Placeable, "bag2", "bag2", area, Vec3::ZERO);
         w.get_mut(orphan).unwrap().state.insert("body_bag_of", GONE);
         cache_body_bag_appearance_type(&mut w, orphan, None);
         assert_eq!(w.get(orphan).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&0));
@@ -1591,7 +1636,7 @@ mod corpse_tests {
     /// and only the appearance row's word is kept (the 16-bit store at 0x0074CB5B).
     #[test]
     fn cache_body_bag_appearance_type_0x0074cb30_takes_the_creature_passed_and_its_word() {
-        use crate::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
+        use crate::world::doors::{BODY_BAG_APPEARANCE, cache_body_bag_appearance_type};
         /// Fixture: an appearance past a word, whose low word is `WORD`.
         const WIDE: i32 = 0x0001_0003;
         /// Fixture: `WIDE`'s low word.
@@ -1603,7 +1648,7 @@ mod corpse_tests {
         let passed = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(held).unwrap().appearance = HELD;
         w.get_mut(passed).unwrap().appearance = WIDE;
-        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", held as i32);
         cache_body_bag_appearance_type(&mut w, bag, Some(passed));
         assert_eq!(w.get(bag).unwrap().state.get(BODY_BAG_APPEARANCE), Some(&WORD));

@@ -39,7 +39,7 @@ use crate::world::ObjectType;
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
 
-use crate::tables::TABLE_ABILITIES;
+use crate::TABLE_ABILITIES;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
@@ -58,8 +58,8 @@ pub const ANIM_MODAL_EXIT: i32 = 0x89; // 0x0071DBFB
 const TREE_KIND_OFF: i32 = crate::animation::trees::REMOVE;
 
 /// The index of the tree kind in a mode's play-animation command's ints: after the six `PlayingAnimation::new` reads
-/// ([`crate::commands::animation::COMMAND_INTS`]); the exe's data int 1 (`QueuePlayAnimation` 0x0073D150) is the seventh here.
-pub const TREE_KIND_INT: usize = crate::commands::animation::COMMAND_INTS;
+/// ([`crate::game::commands::animation::COMMAND_INTS`]); the exe's data int 1 (`QueuePlayAnimation` 0x0073D150) is the seventh here.
+pub const TREE_KIND_INT: usize = crate::game::commands::animation::COMMAND_INTS;
 
 /// A blend tree taken off a creature at once (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a
 /// command, 0x006B9970); the host applies it. A tree put on or off through the queue is the play-animation command of
@@ -92,29 +92,29 @@ pub(crate) fn queue_blend_tree(f: &mut Functions<'_>, creature: u32, tree: Strin
         (ANIM_MODAL_EXIT, TREE_KIND_OFF, 0)
     };
     // Blend in: the block's int 7 is 0 (0x0071DC74), which the constructor reads as TRUE.
-    let ints = crate::commands::animation::command_ints(row, kind);
-    let command = crate::commands::CommandData {
-        kind: crate::commands::PLAY_ANIMATION,
+    let ints = crate::game::commands::animation::command_ints(row, kind);
+    let command = crate::game::commands::CommandData {
+        kind: crate::game::commands::PLAY_ANIMATION,
         ints,
         strings: vec![tree],
         is_static: true,
         ..Default::default()
     };
-    crate::commands::queue::queue_new_command(f, creature, command, behaviour, true);
+    crate::game::commands::queue::queue_new_command(f, creature, command, behaviour, true);
 }
 
 /// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
 /// `CreatureAbilities::FindInstance(ability, 0)` and the instance's Status attribute (+0x68, vtable slot +0x54 is its Set)):
 /// 1 a mode switched on, 0 off. The quickbar's slot reads it as `...QuickSlots.<n>.Status`, 1 showing the slot's
 /// ActiveHighlight (DAOLib dev/GUI.md gui4a; AbilityIcon.as:131, 144-155). The record is the Status itself and is kept, not
-/// drained; the HUD reads it through [`CreatureData::ability_status`](crate::combat::CreatureData).
+/// drained; the HUD reads it through [`CreatureData::ability_status`](crate::game::combat::CreatureData).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AbilityGuiAttribute {
     pub ability: i32,
     pub value: i32,
 }
 
-impl crate::combat::CreatureData {
+impl crate::game::combat::CreatureData {
     /// An ability's Status as its AbilityInstance holds it: what `SetAbilityGuiAttribute` last put there
     /// (`Engine_SetModalAbilityGUI` 0x0071DA90), else 1 for a mode in the stats' list, which the creature's model load
     /// puts there for each of them (`CCCreature::OnModelLoaded` 0x006C0560, a loaded save's modes), else 0.
@@ -129,8 +129,8 @@ impl crate::combat::CreatureData {
 impl crate::world::Object {
     /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`,
     /// `has_party_data`, [`crate::interface::quickbar::has_party_data`]) and `FindInstance` found an instance of the ability
-    /// (`found`, [`crate::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
-    /// interface reads ([`CreatureData::ability_gui`](crate::combat::CreatureData)); else nothing is written. Whether it wrote.
+    /// (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
+    /// interface reads ([`CreatureData::ability_gui`](crate::game::combat::CreatureData)); else nothing is written. Whether it wrote.
     /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A).
     pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, found: bool, ability: i32, value: i32) -> bool {
         if !has_party_data || !found {
@@ -150,8 +150,8 @@ impl crate::world::Object {
 pub const MODE_NO_INSTANCE: i32 = -1;
 
 /// `CCCreatureStats::IsModeOn` (0x0071A1A0): the Status of the ability's instance (`Attribute<int>::Get` of its +0x68,
-/// [`CreatureData::ability_status`](crate::combat::CreatureData)), which `FindInstance(ability, 0)` (0x0062AF90,
-/// [`crate::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
+/// [`CreatureData::ability_status`](crate::game::combat::CreatureData)), which `FindInstance(ability, 0)` (0x0062AF90,
+/// [`crate::game::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
 /// [`crate::interface::quickbar::has_party_data`]); [`MODE_NO_INSTANCE`] without them or without the instance. The order
 /// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
 pub fn is_mode_on(
@@ -161,7 +161,7 @@ pub fn is_mode_on(
     ability: i32,
 ) -> i32 {
     if !crate::gui::quickbar::has_party_data(world, who)
-        || !crate::combat::ability::find_instance(world, data, who, ability)
+        || !crate::game::combat::ability::find_instance(world, data, who, ability)
     {
         return MODE_NO_INSTANCE;
     }
@@ -191,9 +191,9 @@ impl Functions<'_> {
         if self.world.get(creature).is_none() {
             return;
         }
-        let mut e = EventData::new(crate::combat::attack::COMMAND_PENDING);
+        let mut e = EventData::new(crate::game::combat::attack::COMMAND_PENDING);
         e.creator = creature;
-        e.ints = vec![crate::commands::USE_ABILITY, ability];
+        e.ints = vec![crate::game::commands::USE_ABILITY, ability];
         e.objects = vec![creature, creature];
         if let Err(error) = self.run_on_object(creature, e) {
             self.log
@@ -201,7 +201,7 @@ impl Functions<'_> {
         }
         // After the event: the blend tree off, queued when the creature has no command at the head of its list (0x0073C600
         // answering 0 only for an empty list, 0x0073C60A: a queued one counts as its current), else applied at once.
-        let queued = crate::commands::current_command_type(self.world, creature) == 0;
+        let queued = crate::game::commands::current_command_type(self.world, creature) == 0;
         if let Some(tree) = self.blend_tree(ability) {
             if queued {
                 queue_blend_tree(self, creature, tree, false, false);
@@ -224,7 +224,7 @@ impl Functions<'_> {
     /// and only when the ability has one and [`Self::held_items_allow_tree`] says the hands allow it, off as on: sub-action
     /// 0x88 (on, its value `quiet == 0`: the command passes `quiet` 0, a save's load of its modal list 1, 0x0071DC47) or 0x89 (off). Then the interface is told of
     /// the ability (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
-    /// [`CreatureData::ability_gui`](crate::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
+    /// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`Self::switch_modal_off`]) is
     /// another path with no hand test.
     pub fn set_modal_ability(&mut self, creature: u32, ability: i32, on: bool, quiet: bool) {
         if self.world.get(creature).is_none() {
@@ -234,7 +234,7 @@ impl Functions<'_> {
         let hands_allow = self.held_items_allow_tree(creature);
         // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
         let has_party_data = crate::gui::quickbar::has_party_data(self.world, creature);
-        let found = crate::combat::ability::find_instance(self.world, self.data, creature, ability);
+        let found = crate::game::combat::ability::find_instance(self.world, self.data, creature, ability);
         let Some(o) = self.world.get_mut(creature) else { return };
         let listed = o.creature.modal.contains(&ability);
         let changed = on != listed;
@@ -274,7 +274,7 @@ impl Functions<'_> {
                 })
                 .unwrap_or(1)
         };
-        hand(&crate::items::SLOT_MAIN) == 1 || hand(&crate::items::SLOT_OFFHAND) == 1
+        hand(&crate::game::items::SLOT_MAIN) == 1 || hand(&crate::game::items::SLOT_OFFHAND) == 1
     }
 
     /// The four movement sub-actions' check, after their `SetWeaponState` (`Drive` 0x007A8C20 at 0x007A8E06,
@@ -294,7 +294,9 @@ impl Functions<'_> {
                         && e.ability != 0
                         && !matches!(
                             e.duration_type,
-                            DURATION_INSTANT | crate::effects::DURATION_INNATE | crate::effects::DURATION_DEATH
+                            DURATION_INSTANT
+                                | crate::game::effects::DURATION_INNATE
+                                | crate::game::effects::DURATION_DEATH
                         )
                         && !matches!(e.kind, 4 | 6 | 10)
                 })
@@ -387,12 +389,12 @@ pub fn queue_player_command_now(
     scripts: &mut dyn crate::scripting::events::Scripts,
     data: Option<&dyn crate::world::game::Data>,
     object: u32,
-    command: crate::commands::CommandData,
+    command: crate::game::commands::CommandData,
 ) -> (bool, Vec<String>) {
     let mut f = Functions::new(world);
     f.scripts = Some(scripts);
     f.data = data;
-    let queued = crate::commands::queue::queue_player_command(&mut f, object, command, false);
+    let queued = crate::game::commands::queue::queue_player_command(&mut f, object, command, false);
     f.run_queued_ability_checks();
     (queued, f.log)
 }
@@ -428,8 +430,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::commands::{CommandData, USE_ABILITY};
-    use crate::effects::EffectData;
+    use crate::game::commands::{CommandData, USE_ABILITY};
+    use crate::game::effects::EffectData;
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
@@ -624,7 +626,7 @@ mod tests {
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].ints[0], 0x88);
         assert_eq!(
-            crate::performing::animation_tree_order(&queued[0]),
+            crate::game::performing::animation_tree_order(&queued[0]),
             Some((
                 TreeOrder::Apply {
                     kind: APPLY_FIRST,
@@ -902,8 +904,8 @@ mod tests {
         o.effects.push(shapechange(0));
         for (ability, duration) in [
             (30, DURATION_INSTANT),
-            (31, crate::effects::DURATION_INNATE),
-            (32, crate::effects::DURATION_DEATH),
+            (31, crate::game::effects::DURATION_INNATE),
+            (32, crate::game::effects::DURATION_DEATH),
         ] {
             o.effects.push(EffectData {
                 duration_type: duration,
@@ -1073,7 +1075,7 @@ mod tests {
     /// A command that is not a mode's: a wait.
     fn waiting() -> CommandData {
         CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             floats: vec![1.0],
             ..CommandData::default()
         }
@@ -1123,7 +1125,7 @@ mod tests {
         assert!(o.current.is_none());
         assert_eq!(o.commands.len(), 1);
         let command = &o.commands[0];
-        assert_eq!(command.kind, crate::commands::PLAY_ANIMATION);
+        assert_eq!(command.kind, crate::game::commands::PLAY_ANIMATION);
         assert!(command.is_static);
         assert_eq!(command.ints[0], ANIM_MODAL_EXIT);
         assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::REMOVE);
@@ -1148,7 +1150,7 @@ mod tests {
                 o.commands
                     .iter()
                     .chain(o.current.as_ref())
-                    .all(|k| k.kind == crate::commands::WAIT),
+                    .all(|k| k.kind == crate::game::commands::WAIT),
                 "{begun}"
             );
             assert_eq!(o.commands.len() + usize::from(o.current.is_some()), 1, "{begun}");
@@ -1190,10 +1192,12 @@ mod tests {
     fn asked_trees(world: &mut World, c: u32) -> Vec<(i32, String)> {
         std::mem::take(&mut world.get_mut(c).unwrap().commands)
             .into_iter()
-            .filter_map(|command| match crate::performing::animation_tree_order(&command) {
-                Some((crate::world::properties::TreeOrder::Apply { kind, name }, _)) => Some((kind, name)),
-                _ => None,
-            })
+            .filter_map(
+                |command| match crate::game::performing::animation_tree_order(&command) {
+                    Some((crate::world::properties::TreeOrder::Apply { kind, name }, _)) => Some((kind, name)),
+                    _ => None,
+                },
+            )
             .collect()
     }
 
@@ -1205,7 +1209,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+        world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item,
             stack: 1,
             ..Default::default()
@@ -1275,12 +1279,12 @@ mod tests {
         let o = world.get(c).unwrap();
         assert_eq!(o.commands.len(), 2);
         let command = &o.commands[0];
-        assert_eq!(command.kind, crate::commands::PLAY_ANIMATION);
+        assert_eq!(command.kind, crate::game::commands::PLAY_ANIMATION);
         assert!(command.is_static);
         assert_eq!(command.ints[0], ANIM_MODAL_ENTER);
         assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::APPLY_FIRST);
         assert_eq!(command.strings, ["bear_tree"]);
-        assert_eq!(o.commands[1].kind, crate::commands::WAIT);
+        assert_eq!(o.commands[1].kind, crate::game::commands::WAIT);
     }
 
     /// 0x0071DBFB to 0x0071DC16: off queues a static PlayAnimation of row 0x89 at the front, its kind 2 whatever quiet is.
@@ -1295,7 +1299,7 @@ mod tests {
             let o = world.get(c).unwrap();
             assert_eq!(o.commands.len(), 2, "{quiet}");
             let command = &o.commands[0];
-            assert_eq!(command.kind, crate::commands::PLAY_ANIMATION, "{quiet}");
+            assert_eq!(command.kind, crate::game::commands::PLAY_ANIMATION, "{quiet}");
             assert!(command.is_static, "{quiet}");
             assert_eq!(command.ints[0], ANIM_MODAL_EXIT, "{quiet}");
             assert_eq!(command.ints[TREE_KIND_INT], crate::animation::trees::REMOVE, "{quiet}");
@@ -1320,7 +1324,7 @@ mod tests {
     fn a_modal_toggle_asks_for_its_animation_only_on_a_change_and_the_hands_allow_it_either_way() {
         // 0x0071DA90: the blend tree is queued inside the branch that changed the list, on and off alike, when the ability
         // has a tree and `ok` (either hand reading 1, an empty hand counting as 1); an unchanged call asks nothing.
-        use crate::items::{SLOT_MAIN, SLOT_OFFHAND};
+        use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
         let (mut world, _, c) = scene(&[]);
         let toggle = |world: &mut World, ability, on| {
             let mut f = Functions::new(world);
@@ -1422,7 +1426,7 @@ mod tests {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (TABLE_ABILITIES, "AbilityType", PLAIN | OTHER) => Some(TALENT_KIND),
-                (TABLE_ABILITIES, "AbilityType", ITEM_POWER) => Some(crate::combat::ability::ITEM_TYPE),
+                (TABLE_ABILITIES, "AbilityType", ITEM_POWER) => Some(crate::game::combat::ability::ITEM_TYPE),
                 _ => None,
             }
         }
@@ -1470,7 +1474,7 @@ mod tests {
         let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
         for ability in [UNTYPED, OTHER, ITEM_POWER] {
             assert!(
-                !crate::combat::ability::find_instance(&world, data, c, ability),
+                !crate::game::combat::ability::find_instance(&world, data, c, ability),
                 "{ability}"
             );
             switch_on(&mut world, c, ability);
@@ -1501,14 +1505,14 @@ mod tests {
         world.interface.quickbars.insert(c, Default::default());
         world.party_state.item_abilities.insert(
             c,
-            vec![crate::ItemInstance {
+            vec![crate::game::party::item_abilities::ItemInstance {
                 ability: ITEM_POWER,
                 tag: "ring".into(),
                 item: 5,
             }],
         );
         let data: Option<&dyn crate::world::game::Data> = Some(&Kinded);
-        assert!(crate::combat::ability::find_instance(&world, data, c, ITEM_POWER));
+        assert!(crate::game::combat::ability::find_instance(&world, data, c, ITEM_POWER));
         switch_on(&mut world, c, ITEM_POWER);
         assert_eq!(
             world.get(c).unwrap().creature.ability_gui,
@@ -1785,7 +1789,7 @@ mod tests {
         world.interface.quickbars.insert(c, Default::default());
         world.party_state.item_abilities.insert(
             c,
-            vec![crate::ItemInstance {
+            vec![crate::game::party::item_abilities::ItemInstance {
                 ability: ITEM_POWER,
                 tag: "ring".into(),
                 item: 5,

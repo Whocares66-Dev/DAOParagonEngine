@@ -47,8 +47,8 @@
 //! `Party.CapturedOnDeath`: its only setter (0x0062EBA0) is called by ShowDeathScreen alone, and neither that handler nor
 //! the mode's leave (0x0076E2D0) writes it, so it stays what ShowDeathScreen last gave it.
 
+use crate::game::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE};
 use crate::gui::{GameMode, Interface};
-use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE};
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -80,7 +80,7 @@ fn follower_state(world: &World, o: u32) -> i32 {
 /// in the table's order; a pool member whose tag has no row is not offered.
 pub fn picker_offered(world: &World, order: &[String]) -> Vec<u32> {
     let hero = world.hero();
-    crate::party::selection::party_picker_entries(world, order)
+    crate::game::party::selection::party_picker_entries(world, order)
         .into_iter()
         .map(|e| e.creature)
         .filter(|&o| o != hero && o != crate::scripting::value::OBJECT_INVALID)
@@ -105,8 +105,8 @@ pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> 
 /// The creatures the picker's stage makes entries for (`GameModePartyPicker::BuildEntries` 0x0076C170): the party's pool
 /// (+0x244) in its order, but a summoned creature (its `IsSummonedCreature` byte, +0x604+0xC, tested at 0x0076C2A9).
 pub fn picker_pool(world: &World) -> Vec<u32> {
-    use crate::creature_update::IS_SUMMONED_CREATURE;
-    crate::party::pool(world)
+    use crate::game::creature_update::IS_SUMMONED_CREATURE;
+    crate::game::party::pool(world)
         .into_iter()
         .filter(|&o| {
             !world
@@ -125,11 +125,11 @@ pub fn picker_pool(world: &World) -> Vec<u32> {
 /// Left: a fifth pick. The exe counts it (+0xA2 at 0x0076C5CE) without a slot, so its entry stays chosen and the count
 /// stays above four until two are let go; here it is no chosen. The active party is four at most (the hero and three).
 pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
-    let leader = crate::party::leader(world);
+    let leader = crate::game::party::leader(world);
     let mut chosen = Vec::new();
     let mut locked = Vec::new();
     for o in picker_pool(world) {
-        let state = crate::party::follower_state(world, o);
+        let state = crate::game::party::follower_state(world, o);
         let hero = o == leader;
         if (state == LOCKED_ACTIVE || hero) && !locked.contains(&o) {
             locked.push(o);
@@ -160,11 +160,11 @@ pub const PICKER_FREE: u32 = u32::MAX;
 ///
 /// The entry's own tests are `HandleMessage_SelectPartyMemberUnderCursorMessage`'s (0x00768AE0): nothing for the party
 /// leader's entry (its hero byte +0x10, `CMP byte ptr [ESI + 0x10], 0x0` at 0x00768B3A, which `BuildEntries` sets from
-/// [`crate::party::leader`]); a chosen one (+8 of 1, 0x00768B43) deselected, an available one (+8 of 2, 0x00768B48)
+/// [`crate::game::party::leader`]); a chosen one (+8 of 1, 0x00768B43) deselected, an available one (+8 of 2, 0x00768B48)
 /// selected, any other state (3, 5, 7) left.
 pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE
-        || who == crate::party::leader(world)
+        || who == crate::game::party::leader(world)
         || !matches!(follower_state(world, who), ACTIVE | AVAILABLE)
     {
         return false;
@@ -180,19 +180,19 @@ pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who:
 /// nothing while the mode opens (+0xA0, 0x00768AE3) or closes (+0xA1, 0x00768AF0) (`phase`), nothing unless the party's
 /// `PartyPickerGUIStatus` (party +0x74, `status`) is [`PP_GUI_STATUS_USE`] (0x00768B0E), nothing while the pointer is over
 /// the interface (`over_gui`, the GUI system's slot 0x11C at 0x00768B26), nothing where no entry is under the cursor
-/// (`under`, `PickEntryUnderCursor` 0x007675B0 at 0x00768B2F, [`crate::panels::party::pick_entry_under_cursor`]); else
+/// (`under`, `PickEntryUnderCursor` 0x007675B0 at 0x00768B2F, [`crate::gui::panels::party::pick_entry_under_cursor`]); else
 /// the entry toggled ([`picker_toggle`]: `DeselectEntry` 0x007661B0 at 0x00768B66, `SelectEntry` 0x00766040 at
 /// 0x00768B50). True where it changed; the handler answers handled either way (`MOV AL, 0x1` at 0x00768B5D and 0x00768B73).
 ///
 /// Left: the mouse-over tint redrawn after (`RedrawMouseOverTint` 0x007658E0 at 0x00768B57 and 0x00768B6D, for any entry
 /// but the leader's): `SetTint` with an amount of 0, which puts back the pointed entry's untinted look after the toggle's
 /// `RefreshTint`. An entry the click changes (state 1 or 2) has an amount of 0 from `RefreshTint` already
-/// ([`crate::refresh_tint`]), so nothing shows; only an unavailable entry's (3) differs, and that is the mouse-over tint
+/// ([`crate::game::party::selection::refresh_tint`]), so nothing shows; only an unavailable entry's (3) differs, and that is the mouse-over tint
 /// the update gives the pointed entry, which the host's stage does not draw (it tints by state alone).
 pub fn handle_message_select_party_member_under_cursor_message(
     world: &mut World,
     chosen: &mut Vec<u32>,
-    phase: &crate::mode_effects::PartyPickerPhase,
+    phase: &crate::gui::mode_effects::PartyPickerPhase,
     status: i32,
     over_gui: bool,
     under: Option<u32>,
@@ -221,7 +221,7 @@ fn deselect_entry(chosen: &mut Vec<u32>, who: u32) -> bool {
 /// `GameModePartyPicker::SelectEntry` (0x00766040): nothing where four are chosen already (the count +0xA2, `JGE` at
 /// 0x00766050); else the entry chosen (its +8 := 1, 0x0076605D), its creature's portrait rendered again unless the party
 /// is in camp (`CCParty::IsInCamp` 0x0062F250 at 0x00766071, `CCCreature::UpdatePortrait` 0x006AE2D0 at 0x0076608A:
-/// [`crate::Interface::portraits_to_render`]), and the first free slot of the four (the loop at 0x00766111, the first -1)
+/// [`crate::gui::Interface::portraits_to_render`]), and the first free slot of the four (the loop at 0x00766111, the first -1)
 /// given it (0x00766173, the entry's +0x24 at 0x0076618A); a chosen list shorter than four has its free slots past its end.
 /// Whether it was chosen. The pose (the clone's AddAnimation at blend -2.0, 0x007660B2), the AddSound at most once in
 /// 0.1 s (0x007660F2), the crust effect (`PlaceEffect` 0x00765F90) and the tint (`RefreshTint` 0x00765830) follow the entry's
@@ -230,7 +230,7 @@ pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool 
     if chosen.iter().filter(|&&c| c != PICKER_FREE).count() >= PICKER_MOST {
         return false;
     }
-    if !crate::party::in_camp(world) {
+    if !crate::game::party::in_camp(world) {
         world.interface.portraits_to_render.push(who); // CALL 0x006AE2D0 at 0x0076608A
     }
     match chosen.iter().position(|&c| c == PICKER_FREE) {
@@ -243,7 +243,7 @@ pub fn select_entry(world: &mut World, chosen: &mut Vec<u32>, who: u32) -> bool 
 /// `GameModePartyPicker::HandleMessage_UnselectPartyMemberMessage` (0x00767100), a portrait's click (UnselectPartyMember
 /// `slot`): only while the status (`Party.PartyPickerGUIStatus`, party +0x74) is [`PP_GUI_STATUS_USE`] (0x0076713E), the
 /// entry whose slot (+0x24) is the message's (+4, 0x007671B1), when it is not the party leader's (the entry's +0x10,
-/// 0x007671BC, [`crate::party::leader`] as `BuildEntries` marks it) and its state (+8) is chosen (1, 0x007671C2: not
+/// 0x007671BC, [`crate::game::party::leader`] as `BuildEntries` marks it) and its state (+8) is chosen (1, 0x007671C2: not
 /// locked, [`picker_state`]), is deselected ([`deselect_entry`], `DeselectEntry` at 0x007671D3). True where one was; where
 /// none was the handler plays [`PICKER_CLICK`] (0x007671FE), which the caller does. The handler answers handled either way
 /// (`MOV AL, 0x1` at 0x00767214).
@@ -260,7 +260,7 @@ pub fn handle_message_unselect_party_member_message(
     match chosen.get(slot).copied() {
         Some(who)
             if who != PICKER_FREE
-                && who != crate::party::leader(world)
+                && who != crate::game::party::leader(world)
                 && picker_state(world, chosen, locked, who) == ACTIVE =>
         {
             deselect_entry(chosen, who)
@@ -304,7 +304,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
 pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     for &o in offered {
         if togglable(world, o) && !chosen.contains(&o) {
-            crate::party::set_follower_state(world, o, AVAILABLE);
+            crate::game::party::set_follower_state(world, o, AVAILABLE);
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
@@ -327,7 +327,7 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
         return None;
     }
     let mut e = EventData::new(POPUP_RESULT);
-    e.creator = crate::party::controlled(world);
+    e.creator = crate::game::party::controlled(world);
     e.target = module;
     e.objects = vec![owner];
     e.ints = vec![row, button];
@@ -372,14 +372,14 @@ pub fn saving_enabled(world: &World) -> bool {
 }
 
 /// Whether a `SaveGameMessage` of `kind` is carried out (`SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60): every
-/// kind but 3 (the post-campaign save) asks the controller's gate first ([`crate::may_autosave`], 0x006CB740), and a manual
+/// kind but 3 (the post-campaign save) asks the controller's gate first ([`crate::gui::may_autosave`], 0x006CB740), and a manual
 /// (0) or quick (2) save also needs [`saving_enabled`]. An autosave (1) is gated by the first alone, so a script's
 /// `DoAutoSave` is made in a conversation or in combat; a refusal is silent in the handler (the player sees the greyed button).
 pub fn save_allowed(world: &World, kind: i32) -> bool {
     if kind == 3 {
         return true;
     }
-    crate::may_autosave(world) && (kind == 1 || saving_enabled(world))
+    crate::gui::may_autosave(world) && (kind == 1 || saving_enabled(world))
 }
 
 /// The `sound_gui` row of a manual save's click (`PlayGUISound(0x46, "Click")`, `HandleMessage_SaveGameMessage`'s case 0:
@@ -394,7 +394,7 @@ pub const SAVE_KIND_AUTO: i32 = 1;
 /// A `SaveGameMessage`'s kind for a quick save: case 2 of the handler's switch (`JMP [EBX*4 + 0x6D1E4C]` at 0x006D1CB3).
 pub const SAVE_KIND_QUICK: i32 = 2;
 /// The last slot a manual save may go to (`CMP EBP, 0x1F4; JA` at 0x006D1D02, unsigned): a slot of 0 is taken (the free
-/// slot [`crate::panels::saves::free_manual_slot`] leaves where all 500 are used), a negative one is not.
+/// slot [`crate::gui::panels::saves::free_manual_slot`] leaves where all 500 are used), a negative one is not.
 pub const MANUAL_SAVE_SLOT_MAX: u32 = 0x1F4;
 /// The one slot of the quick save and of the post-campaign save: the proxy's +0x8C must be it (`LEA EDX, [EBP - 1]` at
 /// 0x006D1D9D) and its +0x9C too (0x006D1DBB), and kind 3 saves at it whatever +0x9C held.
@@ -406,22 +406,22 @@ pub const SAVE_KIND_POST_CAMPAIGN: i32 = 3;
 /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60): the slot `CClientExoApp::BeginSave` (0x005D7FC0, the CALL
 /// at 0x006D1E0C) is given for a `SaveGameMessage` of `kind` and `slot`, none where the save is refused. `proxy_slot` is the
 /// proxy's slot attribute the kind reads once its saves are listed (`ChooseHeroAndRefreshSaves` 0x006D15D0 for the kinds 1
-/// to 3): the open slot (+0x6C, [`crate::views::SaveView::open_slot`]) for kind 0, the autosave's (+0x7C) for 1, the
+/// to 3): the open slot (+0x6C, [`crate::gui::views::SaveView::open_slot`]) for kind 0, the autosave's (+0x7C) for 1, the
 /// quicksave's (+0x8C) for 2 and the post-campaign save's (+0x9C) for 3.
-/// - Every kind but 3 asks the controller's gate first ([`crate::may_autosave`], `CanSaveOrLoad` 0x006CB740, the `JNZ` at
+/// - Every kind but 3 asks the controller's gate first ([`crate::gui::may_autosave`], `CanSaveOrLoad` 0x006CB740, the `JNZ` at
 ///   0x006D1CA1): shut, nothing, not even the click.
 /// - A manual save (0) and a quick save (2) then play `sound_gui`'s "Click" (rows [`MANUAL_SAVE_CLICK`] and
 ///   [`QUICK_SAVE_CLICK`]) before any of their own tests, so the click is heard where the save is then refused.
 /// - Kind 0 takes the message's slot, or the open slot for a negative one (`JGE` at 0x006D1CF6), up to
-///   [`MANUAL_SAVE_SLOT_MAX`] compared unsigned; kind 1 the autosave slot, 1 to [`crate::panels::saves::AUTOSAVE_SLOTS`]
+///   [`MANUAL_SAVE_SLOT_MAX`] compared unsigned; kind 1 the autosave slot, 1 to [`crate::gui::panels::saves::AUTOSAVE_SLOTS`]
 ///   (0x006D1D38, 0x006D1D41); kind 2 the quicksave slot, which must be [`SINGLE_SAVE_SLOT`]; kind 3 that slot as well, where
 ///   +0x9C is it. Another kind does nothing (`JA` at 0x006D1CAD).
 /// - The manual and quick saves last need [`saving_enabled`] (+0x5C, `GetByte_0xC` at 0x006D1D11).
 ///
 /// The rest of the handler, once the slot passes, is the caller's: the save begun (`BeginSave` with the message's name and the
-/// proxy's description, [`save_game_description`]), then [`crate::gui_tree::Tree::save_game_begun`].
+/// proxy's description, [`save_game_description`]), then [`crate::gui::tree::Tree::save_game_begun`].
 pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32, proxy_slot: i32) -> Option<i32> {
-    if kind != SAVE_KIND_POST_CAMPAIGN && !crate::may_autosave(world) {
+    if kind != SAVE_KIND_POST_CAMPAIGN && !crate::gui::may_autosave(world) {
         return None;
     }
     let click = match kind {
@@ -441,7 +441,7 @@ pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32,
             (slot as u32 <= MANUAL_SAVE_SLOT_MAX).then_some(slot)
         }
         SAVE_KIND_AUTO => {
-            let slots = 1..=crate::panels::saves::AUTOSAVE_SLOTS as i32;
+            let slots = 1..=crate::gui::panels::saves::AUTOSAVE_SLOTS as i32;
             slots.contains(&proxy_slot).then_some(proxy_slot)
         }
         SAVE_KIND_QUICK | SAVE_KIND_POST_CAMPAIGN => (proxy_slot == SINGLE_SAVE_SLOT).then_some(SINGLE_SAVE_SLOT),
@@ -454,7 +454,7 @@ pub fn handle_message_save_game_message(world: &mut World, kind: i32, slot: i32,
 
 /// The description `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) begins a save of `kind` with (`BeginSave`'s
 /// last argument, the proxy's +0x10C read at 0x006D1DF6): `description`, what the save screen's movie wrote there
-/// ([`crate::gui_tree::Tree::SAVE_NAME`]), for a manual save alone. Any other kind sets it to the empty string first
+/// ([`crate::gui::tree::Tree::SAVE_NAME`]), for a manual save alone. Any other kind sets it to the empty string first
 /// (`TEST EBX, EBX; JZ` at 0x006D1DD4, slot 0x54 at 0x006D1DEC), so an autosave, a quick save and the post-campaign save
 /// never carry a description left from the screen.
 pub fn save_game_description(kind: i32, description: String) -> String {
@@ -495,23 +495,23 @@ impl DialogPause {
 }
 
 /// Whether `SaveLoadProxy::HandleMessage_ResumeGameMessage` (0x006D15E0) does anything: the controller's gate
-/// (`CanSaveOrLoad` 0x006CB740, [`crate::may_autosave`]) is open and the proxy's mode is not the save screen's (1). Then it
+/// (`CanSaveOrLoad` 0x006CB740, [`crate::gui::may_autosave`]) is open and the proxy's mode is not the save screen's (1). Then it
 /// chooses the hero, lists the saves and, if there are any, loads the one `FindResumePath` (0x006CC8C0) gives.
 pub fn resume_game_allowed(world: &World, mode: i32) -> bool {
-    crate::may_autosave(world) && mode != crate::panels::saves::MODE_SAVE // `CMP EAX, 0x1` at 0x006D1625
+    crate::gui::may_autosave(world) && mode != crate::gui::panels::saves::MODE_SAVE // `CMP EAX, 0x1` at 0x006D1625
 }
 
 /// `SaveLoadProxy::HandleMessage_ResumeGameMessage` (0x006D15E0), the start menu's Resume, the death screen's Load last save
 /// and the quickload's `LoadGameMessage -1 2`: nothing behind [`resume_game_allowed`] (the gate at 0x006D1618, the mode at
 /// 0x006D1628); else the hero chosen and the saves listed into the proxy's own view (`ChooseHeroAndRefreshSaves` 0x006D15D0,
-/// [`crate::views::SaveView::choose_hero_and_refresh_saves`] with `party_hero` and `refresh_saves`), and only where that list has a save
+/// [`crate::gui::views::SaveView::choose_hero_and_refresh_saves`] with `party_hero` and `refresh_saves`), and only where that list has a save
 /// (+0x134, the JZs at 0x006D1641 and 0x006D164B) the path [`find_resume_path`] gives, which the caller loads
 /// (`CClientExoApp::LoadGameFromFile` 0x005DA7B0, the CALL at 0x006D1679). None where nothing is loaded.
 pub fn handle_message_resume_game_message(
     world: &World,
-    saves: &mut crate::views::SaveView,
-    party_hero: Option<crate::views::PartyHero>,
-    refresh_saves: impl FnOnce(&mut crate::views::SaveView),
+    saves: &mut crate::gui::views::SaveView,
+    party_hero: Option<crate::gui::views::PartyHero>,
+    refresh_saves: impl FnOnce(&mut crate::gui::views::SaveView),
     last_played: impl FnOnce() -> Option<String>,
     can_open_for_read: impl Fn(&str) -> bool,
 ) -> Option<String> {
@@ -530,7 +530,7 @@ pub fn handle_message_resume_game_message(
 /// listed saves (+0x134, its slot +0x60 and kind +0x70 found in the chosen hero's folder, `SaveGame::FindSave` 0x00645E00:
 /// the entry's `load`) where that opens (0x006CC9DF); none else, and none with an empty list (0x006CC92F, 0x006CC93D).
 pub fn find_resume_path(
-    saves: &crate::views::SaveView,
+    saves: &crate::gui::views::SaveView,
     last_played: impl FnOnce() -> Option<String>,
     can_open_for_read: impl Fn(&str) -> bool,
 ) -> Option<String> {
@@ -544,7 +544,7 @@ pub fn find_resume_path(
 /// What a `LoadGameMessage` (slot, kind) comes to (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadGameAsk {
-    /// The controller's gate (`CanSaveOrLoad` 0x006CB740, [`crate::may_autosave`]) is shut, or the slot is not one of the
+    /// The controller's gate (`CanSaveOrLoad` 0x006CB740, [`crate::gui::may_autosave`]) is shut, or the slot is not one of the
     /// kind's: nothing is done and the handler still answers handled. No click is played for a shut gate.
     Nothing,
     /// Kind 2 with slot -1: the proxy's own ResumeGame (0x006D15E0).
@@ -569,7 +569,7 @@ pub struct LoadGameMessage {
 
 /// See [`LoadGameMessage`].
 pub fn load_game_message(world: &World, mode: i32, slot: i32, kind: i32) -> LoadGameMessage {
-    if !crate::may_autosave(world) {
+    if !crate::gui::may_autosave(world) {
         return LoadGameMessage {
             click: false,
             choose_hero: false,
@@ -598,7 +598,7 @@ pub const MODULE_PRESAVE: i32 = 62;
 /// module, delivered at once (`AIMaster::DeliverNow(module, 10)`). Nothing without a controlled creature or a module (the
 /// app's +0x1AC, the module object), so a save in no game raises none. The script's name for type 62 is `EVENT_TYPE_MODULE_PRESAVE` (script.ldf, DAOLib's `EventType::ModulePresave`).
 pub fn module_presave_event(world: &World) -> Option<EventData> {
-    let player = crate::party::controlled(world);
+    let player = crate::game::party::controlled(world);
     let module = world.module();
     if player == OBJECT_INVALID
         || world.get(player).is_none()
@@ -635,7 +635,7 @@ pub fn death_resurrect(world: &mut World) -> bool {
     if world.interface.game_mode != GameMode::Dead {
         return false;
     }
-    let controlled = crate::party::controlled(world);
+    let controlled = crate::game::party::controlled(world);
     if !world
         .get(controlled)
         .is_some_and(|c| c.kind == crate::world::ObjectType::Creature)
@@ -689,7 +689,7 @@ mod tests {
     fn follower(world: &mut World, tag: &str, state: i32) -> u32 {
         let area = world.module();
         let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-        crate::party::set_follower_state(world, o, state);
+        crate::game::party::set_follower_state(world, o, state);
         o
     }
 
@@ -818,9 +818,9 @@ mod tests {
         let module = w.module();
         let area = w.add(ObjectType::Area, "camp", "camp", module, Vec3::ZERO);
         w.get_mut(who).unwrap().area = area;
-        crate::party::set_selection(w, who, false);
+        crate::game::party::set_selection(w, who, false);
         w.get_mut(area).unwrap().locals.ints.insert("AREA_PARTY_CAMP".into(), 1);
-        assert!(crate::party::in_camp(w));
+        assert!(crate::game::party::in_camp(w));
     }
 
     /// The JGE at 0x00766050: with four chosen nothing is done, no slot and no portrait.
@@ -845,7 +845,7 @@ mod tests {
     #[test]
     fn select_entry_0x00766040_renders_the_portrait_again_away_from_camp() {
         let (mut w, hero, [alistair, _, leliana, _, _]) = scene();
-        assert!(!crate::party::in_camp(&w));
+        assert!(!crate::game::party::in_camp(&w));
         let mut chosen = vec![hero, alistair];
         assert!(select_entry(&mut w, &mut chosen, leliana));
         assert_eq!(w.interface.portraits_to_render, [leliana]);
@@ -889,7 +889,7 @@ mod tests {
     #[test]
     fn select_entry_0x00766040_a_refusal_renders_no_portrait() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
-        assert!(!crate::party::in_camp(&w));
+        assert!(!crate::game::party::in_camp(&w));
         let mut chosen = vec![hero, alistair, morrigan, leliana];
         assert!(!select_entry(&mut w, &mut chosen, sten));
         assert!(w.interface.portraits_to_render.is_empty());
@@ -991,7 +991,7 @@ mod tests {
     #[test]
     fn deselect_entry_0x007661b0_renders_no_portrait() {
         let (mut w, _, [alistair, morrigan, leliana, _, _]) = scene();
-        assert!(!crate::party::in_camp(&w));
+        assert!(!crate::game::party::in_camp(&w));
         let (mut chosen, locked) = picker_start(&w);
         assert!(picker_toggle(&mut w, &mut chosen, PP_GUI_STATUS_USE, leliana));
         w.interface.portraits_to_render.clear();
@@ -1487,13 +1487,13 @@ mod tests {
     }
 
     /// A proxy view in `mode` whose hero list is `heroes` (folders), the hero `chosen` and one stale save listed.
-    fn resume_view(mode: i32, heroes: &[&str], chosen: &str) -> crate::views::SaveView {
-        crate::views::SaveView {
+    fn resume_view(mode: i32, heroes: &[&str], chosen: &str) -> crate::gui::views::SaveView {
+        crate::gui::views::SaveView {
             mode,
             hero: chosen.into(),
             heroes: heroes
                 .iter()
-                .map(|f| crate::views::HeroEntry {
+                .map(|f| crate::gui::views::HeroEntry {
                     folder: (*f).into(),
                     ..Default::default()
                 })
@@ -1503,8 +1503,8 @@ mod tests {
         }
     }
 
-    fn save_listed(load: &str) -> crate::views::SaveEntry {
-        crate::views::SaveEntry {
+    fn save_listed(load: &str) -> crate::gui::views::SaveEntry {
+        crate::gui::views::SaveEntry {
             load: load.into(),
             ..Default::default()
         }
@@ -1514,7 +1514,7 @@ mod tests {
     /// the last game played `last` and the files in `opens` the only ones that open: the path loaded and the hero listed.
     fn resume(
         w: &World,
-        view: &mut crate::views::SaveView,
+        view: &mut crate::gui::views::SaveView,
         party_hero: Option<&str>,
         listed: &[&str],
         last: Option<&str>,
@@ -1524,7 +1524,7 @@ mod tests {
         let load = handle_message_resume_game_message(
             w,
             view,
-            party_hero.map(|folder| crate::views::PartyHero {
+            party_hero.map(|folder| crate::gui::views::PartyHero {
                 folder: folder.into(),
                 name: folder.into(),
             }),
@@ -1543,8 +1543,8 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_does_nothing_behind_a_shut_gate() {
         let mut w = World::default();
-        w.begin_loading(crate::LoadKind::Save as i32);
-        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "b");
+        w.begin_loading(crate::gui::mode_effects::LoadKind::Save as i32);
+        let mut view = resume_view(crate::gui::panels::saves::MODE_LOAD, &["a"], "b");
         let (load, listed) = resume(&w, &mut view, Some("p"), &["x"], Some("x"), &["x"]);
         assert_eq!((load, listed), (None, None));
         assert_eq!(view.hero, "b");
@@ -1555,7 +1555,7 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_does_nothing_in_the_save_mode() {
         let w = World::default();
-        let mut view = resume_view(crate::panels::saves::MODE_SAVE, &["a"], "b");
+        let mut view = resume_view(crate::gui::panels::saves::MODE_SAVE, &["a"], "b");
         let (load, listed) = resume(&w, &mut view, Some("p"), &["x"], Some("x"), &["x"]);
         assert_eq!((load, listed), (None, None));
         assert_eq!(view.hero, "b");
@@ -1567,7 +1567,10 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_chooses_the_hero_and_lists_its_saves_into_the_proxy() {
         let w = World::default();
-        for mode in [crate::panels::saves::MODE_NONE, crate::panels::saves::MODE_LOAD] {
+        for mode in [
+            crate::gui::panels::saves::MODE_NONE,
+            crate::gui::panels::saves::MODE_LOAD,
+        ] {
             let mut view = resume_view(mode, &["first", "second"], "old");
             let (_, listed) = resume(&w, &mut view, Some("party"), &["s1", "s2"], None, &[]);
             assert_eq!(listed.as_deref(), Some("party"), "mode {mode}");
@@ -1587,7 +1590,7 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_loads_nothing_with_no_save_listed() {
         let w = World::default();
-        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let mut view = resume_view(crate::gui::panels::saves::MODE_LOAD, &["a"], "");
         let (load, listed) = resume(&w, &mut view, None, &[], Some("last"), &["last"]);
         assert_eq!(listed.as_deref(), Some("a"));
         assert_eq!(load, None);
@@ -1599,7 +1602,7 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_loads_the_last_game_played_where_it_opens() {
         let w = World::default();
-        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let mut view = resume_view(crate::gui::panels::saves::MODE_LOAD, &["a"], "");
         let (load, _) = resume(
             &w,
             &mut view,
@@ -1616,7 +1619,7 @@ mod tests {
     fn resume_0x006d15e0_falls_back_to_the_lists_head() {
         let w = World::default();
         for last in [None, Some("gone")] {
-            let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+            let mut view = resume_view(crate::gui::panels::saves::MODE_LOAD, &["a"], "");
             let (load, _) = resume(&w, &mut view, None, &["head", "older"], last, &["head", "older"]);
             assert_eq!(load.as_deref(), Some("head"), "last {last:?}");
         }
@@ -1626,18 +1629,18 @@ mod tests {
     #[test]
     fn resume_0x006d15e0_loads_nothing_where_neither_opens() {
         let w = World::default();
-        let mut view = resume_view(crate::panels::saves::MODE_LOAD, &["a"], "");
+        let mut view = resume_view(crate::gui::panels::saves::MODE_LOAD, &["a"], "");
         let (load, _) = resume(&w, &mut view, None, &["head", "older"], Some("gone"), &["older"]);
         assert_eq!(load, None);
     }
 
     /// A view of the chosen hero `hero` whose listed saves load as `loads`, newest first.
-    fn listed(hero: &str, loads: &[&str]) -> crate::views::SaveView {
-        crate::views::SaveView {
+    fn listed(hero: &str, loads: &[&str]) -> crate::gui::views::SaveView {
+        crate::gui::views::SaveView {
             hero: hero.into(),
             files: loads
                 .iter()
-                .map(|l| crate::views::SaveEntry {
+                .map(|l| crate::gui::views::SaveEntry {
                     load: (*l).into(),
                     hero: hero.into(),
                     ..Default::default()
@@ -1649,7 +1652,7 @@ mod tests {
 
     /// `find_resume_path` run with the last game played `last` and the files that open `opens`: the path given and every
     /// path the file test (`CanOpenForRead` 0x006CB910) was asked about, in order.
-    fn find(view: &crate::views::SaveView, last: Option<&str>, opens: &[&str]) -> (Option<String>, Vec<String>) {
+    fn find(view: &crate::gui::views::SaveView, last: Option<&str>, opens: &[&str]) -> (Option<String>, Vec<String>) {
         let asked = std::cell::RefCell::new(Vec::new());
         let path = find_resume_path(
             view,
@@ -1705,7 +1708,7 @@ mod tests {
     /// last game played that opens is still given.
     #[test]
     fn find_resume_path_0x006cc8c0_gives_none_for_an_empty_list() {
-        let view = crate::views::SaveView::default();
+        let view = crate::gui::views::SaveView::default();
         let (path, asked) = find(&view, Some("gone"), &[]);
         assert_eq!(path, None);
         assert_eq!(asked, ["gone"]);
@@ -1870,7 +1873,7 @@ mod tests {
         let mut w = World::default();
         w.switch_mode(GameMode::Explore, true);
         w.switch_mode(GameMode::Combat, true);
-        for slot in 1..=crate::panels::saves::AUTOSAVE_SLOTS as i32 {
+        for slot in 1..=crate::gui::panels::saves::AUTOSAVE_SLOTS as i32 {
             assert_eq!(
                 handle_message_save_game_message(&mut w, SAVE_KIND_AUTO, -1, slot),
                 Some(slot)
@@ -1967,7 +1970,7 @@ mod tests {
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![hero])]);
 
         let (mut w, hero, [_, morrigan, _, _, _]) = dead();
-        crate::party::set_selection(&mut w, morrigan, false);
+        crate::game::party::set_selection(&mut w, morrigan, false);
         assert!(death_resurrect(&mut w));
         assert_eq!(events(&mut w), [(DEATH_RES_PARTY, vec![morrigan])]);
         assert_ne!(morrigan, hero);
@@ -2042,7 +2045,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(crate::world::ObjectType::Creature, "a", "", here, Vec3::ZERO);
-        assert!(crate::party::set_selection(&mut w, a, false));
+        assert!(crate::game::party::set_selection(&mut w, a, false));
         let e = module_presave_event(&w).expect("a controlled creature");
         assert_eq!((e.kind, e.creator, e.target), (MODULE_PRESAVE, a, w.module()));
     }
@@ -2107,7 +2110,7 @@ mod tests {
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
         let a = w.add(ObjectType::Creature, "a", "", here, Vec3::ZERO);
-        assert!(crate::party::set_selection(&mut w, a, false));
+        assert!(crate::game::party::set_selection(&mut w, a, false));
         let module = w.module();
         w.get_mut(module).unwrap().script = "module_core".into();
         (w, a)
@@ -2178,8 +2181,8 @@ mod tests {
     /// click, chooses the hero unless the mode is 2, and kind 2 with slot -1 asks the proxy's Resume (0x006D1EF6).
     #[test]
     fn load_game_message_0x006d1e60_quickload_is_gated_clicks_and_resumes() {
-        use crate::screens::{LoadGameAsk, load_game_message};
-        let mut w = crate::World::default();
+        use crate::game_modes::screens::{LoadGameAsk, load_game_message};
+        let mut w = crate::world::World::default();
         let open = load_game_message(&w, 0, -1, 2);
         assert!(open.click, "the click plays");
         assert!(open.choose_hero);
@@ -2194,7 +2197,7 @@ mod tests {
     /// click, chooses no hero and loads nothing, whatever the slot and kind.
     #[test]
     fn load_game_message_0x006d1e60_a_shut_gate_does_nothing_at_all() {
-        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_SAVE};
         let mut w = World::default();
         w.area_transition = Some(("a".into(), "b".into()));
         for mode in [0, MODE_SAVE, MODE_LOAD] {
@@ -2232,7 +2235,7 @@ mod tests {
     /// not the slot then loads.
     #[test]
     fn load_game_message_0x006d1e60_chooses_the_hero_unless_the_mode_is_load() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         let w = World::default();
         for (slot, kind) in [(3, 0), (501, 0), (-1, 2), (0, 9)] {
             assert!(load_game_message(&w, MODE_NONE, slot, kind).choose_hero);
@@ -2337,8 +2340,8 @@ mod tests {
     /// (0x006D1FD3), which is 0 on every path (`XOR AL, AL` at 0x005DA784), so the load screen's mode and list stay.
     #[test]
     fn load_game_message_0x006d1e60_a_slot_load_carries_its_slot_and_kind_and_leaves_the_mode() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
-        use crate::views::{SaveEntry, SaveView};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::views::{SaveEntry, SaveView};
         let w = World::default();
         let saves = SaveView {
             mode: MODE_LOAD,
@@ -2398,7 +2401,7 @@ mod tests {
     fn build_entries_0x0076c170_locks_state_7_and_the_leader_once() {
         let mut w = World::default();
         let hero = w.hero();
-        crate::party::set_follower_state(&mut w, hero, LOCKED_ACTIVE);
+        crate::game::party::set_follower_state(&mut w, hero, LOCKED_ACTIVE);
         let alistair = follower(&mut w, "alistair", LOCKED_ACTIVE);
         follower(&mut w, "morrigan", ACTIVE);
         let (_, locked) = picker_start(&w);
@@ -2415,7 +2418,7 @@ mod tests {
         let b = follower(&mut w, "morrigan", LOCKED_ACTIVE);
         follower(&mut w, "leliana", AVAILABLE);
         let d = follower(&mut w, "sten", ACTIVE);
-        crate::party::for_script_set_party_leader(&mut w, d);
+        crate::game::party::for_script_set_party_leader(&mut w, d);
         let (chosen, locked) = picker_start(&w);
         assert_eq!(chosen, [hero, a, b, d]);
         assert_eq!(locked, [b, d]);
@@ -2430,8 +2433,8 @@ mod tests {
         let mut out = Vec::new();
         for (tag, state) in [
             ("leliana", AVAILABLE),
-            ("jowan", crate::party::UNAVAILABLE),
-            ("sten", crate::party::SUSPENDED),
+            ("jowan", crate::game::party::UNAVAILABLE),
+            ("sten", crate::game::party::SUSPENDED),
         ] {
             out.push(follower(&mut w, tag, state));
         }
@@ -2450,7 +2453,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = follower(&mut w, "alistair", ACTIVE);
-        crate::party::for_script_set_party_leader(&mut w, a);
+        crate::game::party::for_script_set_party_leader(&mut w, a);
         if let Some(h) = w.get_mut(hero) {
             h.state.remove("follower_state");
         }
@@ -2468,7 +2471,7 @@ mod tests {
         w.get_mut(summoned)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
         assert_eq!(picker_pool(&w), [hero]);
         assert_eq!(picker_start(&w), (vec![hero], vec![hero]));
     }
@@ -2610,7 +2613,7 @@ mod tests {
         assert!(t.closing);
     }
 
-    use crate::mode_effects::PartyPickerPhase;
+    use crate::gui::mode_effects::PartyPickerPhase;
 
     /// The picker running (neither +0xA0 nor +0xA1).
     fn running() -> PartyPickerPhase {
@@ -2727,11 +2730,11 @@ mod tests {
         let (mut chosen, _) = picker_start(&w);
         assert!(!click(&mut w, &mut chosen, Some(hero)));
         // Morrigan, chosen and ACTIVE, made the leader: her click deselects nothing.
-        crate::party::set_leader(&mut w, morrigan);
+        crate::game::party::set_leader(&mut w, morrigan);
         assert!(!click(&mut w, &mut chosen, Some(morrigan)));
         assert!(chosen.contains(&morrigan));
         // Leliana, AVAILABLE, made the leader: her click selects nothing.
-        crate::party::set_leader(&mut w, leliana);
+        crate::game::party::set_leader(&mut w, leliana);
         assert!(!click(&mut w, &mut chosen, Some(leliana)));
         assert!(!chosen.contains(&leliana));
         assert!(w.interface.portraits_to_render.is_empty());

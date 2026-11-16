@@ -210,7 +210,7 @@ pub fn pick(
 /// actor (after the fade and +0x23C tests, the caller's):
 ///
 /// - passed over when its slot 0x190 (`CCCreature::IsPickable` 0x006BA810, the call at 0x0070EC18) answers false;
-/// - passed over when it is the creature the pick skips (`skips`: [`crate::gui_rules::pick_skips`], 0x0070EC41 to
+/// - passed over when it is the creature the pick skips (`skips`: [`crate::gui::system::pick_skips`], 0x0070EC41 to
 ///   0x0070EC88);
 /// - passed over when it is dead (slot 0x1D0 answers 1, 0x0070EC9A) with no lootable body bag
 ///   (`CCCreature::HasLootableBodyBag` 0x006AB100, `has_lootable_body_bag`);
@@ -221,17 +221,17 @@ pub fn pick(
 /// - else as its slot 0x194 answers (`CCObject::GetObjectInteractive` 0x0069A020, the entry of the creature's vtable
 ///   0x00B10484: its interactive byte +0x42C): taken, or the walk ended with nothing.
 pub fn creature_verdict(
-    w: &crate::World,
+    w: &crate::world::World,
     id: u32,
     skips: u32,
     aim_target_type: i32,
     has_lootable_body_bag: impl FnOnce() -> bool,
 ) -> Verdict {
-    let aims_at_ground = aim_target_type & crate::combat::ability::TARGET_GROUND != 0;
-    if !crate::is_pickable(w, id)
+    let aims_at_ground = aim_target_type & crate::game::combat::ability::TARGET_GROUND != 0;
+    if !crate::game::party::is_pickable(w, id)
         || id == skips
         || (w.creature_dead(id) && !has_lootable_body_bag())
-        || (aims_at_ground && !crate::targeting_rules::valid_target(w, id, aim_target_type))
+        || (aims_at_ground && !crate::gui::explore_targeting::valid_target(w, id, aim_target_type))
     {
         Verdict::Skip
     } else if w
@@ -246,7 +246,7 @@ pub fn creature_verdict(
 
 /// `GameModeExplore::UpdateCursor` (0x0070F270): what is under the cursor after a pick, built anew each time (+0xCC to -1,
 /// +0xD0 and +0xD4 to 0 at 0x0070F287-0x0070F29B). A portrait's creature (`GUITargetedPlayer`, neither 0 nor -1:
-/// [`crate::gui_rules::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an object
+/// [`crate::gui::system::targeted_player`]) is the object whatever the pick met (0x0070F2A7-0x0070F2C0). Otherwise an object
 /// the pick took is the object (kind 2, 0x0070F2B7). Ground the pick took (kind 1, 0x0070F2C8) is kept, with
 /// `GameModeExplore::CanMoveTo`'s (0x0070C840) answer for it as its walkable byte (+0xD4, 0x0070F2DB), not the record's
 /// own; `can_move_to` gets the point and the record's byte. Nothing picked is nothing.
@@ -271,7 +271,7 @@ pub fn update_cursor(
 /// the object last highlighted (+0x6F0) and the cursor object (+0xCC), each as `GetObjectById` (0x005D5BE0) finds it, are
 /// not the same, the old one is given `SetHighlighted(0)` (slot 0x1AC) and +0x6F0 set to -1, then the new one
 /// `SetHighlighted(1)` and +0x6F0 its id. Neither found, nothing is done: +0x6F0 keeps the id of one since gone.
-pub fn update_highlighted_object(world: &mut crate::World, cursor: Option<u32>) {
+pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option<u32>) {
     let old = world.interface.highlighted_object.filter(|&id| world.get(id).is_some());
     let new = cursor.filter(|&id| world.get(id).is_some());
     if old == new {
@@ -290,17 +290,22 @@ pub fn update_highlighted_object(world: &mut crate::World, cursor: Option<u32>) 
 /// Slot 0x1AC: `CCObject::SetHighlighted` (0x00694E10) writes the object's byte (+0x42D); a creature's
 /// (`CCCreature::SetHighlighted` 0x0069FFB0) also gives the same to its recorded body bag (+0x790) where `GetPlaceableById`
 /// (0x005D5B40) finds it and it is still a body bag (+0x600, 0x0069FFD4).
-fn set_highlighted(world: &mut crate::World, id: u32, on: bool) {
+fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     let Some(o) = world.get_mut(id) else { return };
     o.highlighted = on;
-    if o.kind != crate::ObjectType::Creature {
+    if o.kind != crate::world::ObjectType::Creature {
         return;
     }
     let Some(bag) = o.state.get("body_bag").map(|&b| b as u32) else {
         return;
     };
     if let Some(b) = world.get_mut(bag).filter(|b| {
-        b.kind == crate::ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) != 0
+        b.kind == crate::world::ObjectType::Placeable
+            && b.state
+                .get(crate::world::objects::placeables::IS_BODY_BAG)
+                .copied()
+                .unwrap_or(0)
+                != 0
     }) {
         b.highlighted = on;
     }
@@ -368,7 +373,7 @@ mod tests {
     #[test]
     fn update_cursor_0x0070f270_stores_the_attributes_id_unexamined() {
         let id = 0x7FFF_FFF0;
-        let portrait = crate::gui_rules::targeted_player(i64::from(id));
+        let portrait = crate::gui::system::targeted_player(i64::from(id));
         assert_eq!(portrait, Some(id));
         assert_eq!(
             update_cursor(portrait, Picked::Nothing, |_, _| false),
@@ -380,7 +385,7 @@ mod tests {
     #[test]
     fn update_cursor_0x0070f270_an_attribute_of_0_or_minus_1_leaves_the_pick() {
         for value in [0, -1] {
-            let portrait = crate::gui_rules::targeted_player(value);
+            let portrait = crate::gui::system::targeted_player(value);
             assert_eq!(
                 update_cursor(portrait, Picked::Object(7), |_, _| false),
                 Picked::Object(7)
@@ -635,9 +640,12 @@ mod tests {
         }
     }
 
-    use crate::combat::ability::TARGET_GROUND;
-    use crate::targeting_rules::{TARGET_HOSTILE, TARGET_SELF};
-    use crate::{OBJECT_INVALID, ObjectType, World};
+    use crate::game::combat::ability::TARGET_GROUND;
+    use crate::gui::explore_targeting::{TARGET_HOSTILE, TARGET_SELF};
+    use crate::{
+        scripting::value::OBJECT_INVALID,
+        world::{ObjectType, World},
+    };
 
     /// A world with its hero alive, active in the party and the one selected (so controlled), and a living creature
     /// outside the party.
@@ -646,7 +654,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let stranger = w.add(ObjectType::Creature, "s", "s", area, crate::math::Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, stranger, 10.0);
@@ -678,7 +686,7 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_the_one_selected_member_is_passed_over() {
         let (w, hero, stranger) = with_stranger();
-        let skips = |tactical, aiming| crate::gui_rules::pick_skips(&w, tactical, aiming);
+        let skips = |tactical, aiming| crate::gui::system::pick_skips(&w, tactical, aiming);
         assert_eq!(skips(false, false), hero);
         assert_eq!(skipping(&w, hero, skips(false, false)), Verdict::Skip);
         assert_eq!(skipping(&w, stranger, skips(false, false)), Verdict::Take);
@@ -712,10 +720,14 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_an_aim_at_the_ground_passes_over_an_invalid_target() {
         let (w, hero, _) = with_stranger();
-        let controlled = crate::controlled(&w);
+        let controlled = crate::game::party::controlled(&w);
         assert_eq!(controlled, hero);
         let aimed = |target_type| creature_verdict(&w, controlled, OBJECT_INVALID, target_type, || false);
-        assert!(!crate::targeting_rules::valid_target(&w, controlled, TARGET_GROUND));
+        assert!(!crate::gui::explore_targeting::valid_target(
+            &w,
+            controlled,
+            TARGET_GROUND
+        ));
         assert_eq!(aimed(TARGET_GROUND), Verdict::Skip);
         assert_eq!(aimed(TARGET_GROUND | TARGET_HOSTILE), Verdict::Skip);
         assert_eq!(aimed(TARGET_GROUND | TARGET_SELF), Verdict::Take);
@@ -729,10 +741,10 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_a_creature_is_taken_by_its_interactive_byte() {
         let (mut w, hero, stranger) = with_stranger();
-        assert!(crate::is_pickable(&w, hero));
+        assert!(crate::game::party::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Take);
         w.get_mut(hero).unwrap().state.insert("interactive", 0);
-        assert!(crate::is_pickable(&w, hero));
+        assert!(crate::game::party::is_pickable(&w, hero));
         assert_eq!(plain(&w, hero), Verdict::Stop);
         // Outside the party a clear byte fails slot 0x190 first: passed over.
         w.get_mut(stranger).unwrap().state.insert("interactive", 0);
@@ -970,7 +982,7 @@ mod tests {
     /// A creature `c` with a body bag recorded (+0x790), the bag's body-bag flag (+0x600) as given.
     fn with_bag(w: &mut World, c: u32, flag: i32) -> u32 {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", 0, crate::math::Vec3::ZERO);
-        crate::set_is_body_bag(w, bag, flag);
+        crate::world::objects::placeables::set_is_body_bag(w, bag, flag);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         bag
     }
@@ -1076,10 +1088,10 @@ mod tests {
         assert!(!lit(&w, bag), "not set");
         // Lit while a body bag, then no longer one: the creature's clear leaves it lit.
         update_highlighted_object(&mut w, None);
-        crate::set_is_body_bag(&mut w, bag, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 1);
         update_highlighted_object(&mut w, Some(a));
         assert!(lit(&w, bag));
-        crate::set_is_body_bag(&mut w, bag, 0);
+        crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
         update_highlighted_object(&mut w, Some(b));
         assert!(!lit(&w, a));
         assert!(lit(&w, bag), "not cleared");

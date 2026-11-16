@@ -342,7 +342,7 @@ impl Functions<'_> {
             let text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
             let mode = self.world.interface.game_mode;
             self.world.interface.tutorials.add_tutorial(
-                crate::tutorials::Tutorial {
+                crate::gui::tutorials::Tutorial {
                     title: data.name,
                     text,
                     codex: data.resref.clone(),
@@ -498,7 +498,7 @@ impl Functions<'_> {
     /// the Chanter's board shows the quest then, and the flag files no journal entry (0x0075FCD1 to 0x0075FD97). The PlotRef is
     /// compared with the plot's template resref by `std::operator==` (0x004C0DE0, the call at 0x0075FD41): exactly, case and all.
     fn is_board_visible_flag(&self, resref: &str, flag: i32) -> bool {
-        use crate::chanters::JOB_BOARD_PLOTS;
+        use crate::game::chanters::JOB_BOARD_PLOTS;
         let Some(data) = self.data else { return false };
         (0..data.m2da_rows(JOB_BOARD_PLOTS, "").unwrap_or(0)).any(|index| {
             let row = data.m2da_row_id(JOB_BOARD_PLOTS, index, "").unwrap_or(index);
@@ -783,7 +783,7 @@ impl Functions<'_> {
         }
         // The caller is the controlled creature (`CClientExoApp::GetControlledCreatureId` 0x005D5CA0, the player's +0x5C, resolved
         // at 0x0075BEEB): none, with no party (the player's +0x58 null, 0x0075BED9) or none controlled (0x0075BEF4), runs nothing.
-        let caller = crate::party::controlled(self.world);
+        let caller = crate::game::party::controlled(self.world);
         if self.world.get(caller).is_none() {
             return true;
         }
@@ -919,14 +919,14 @@ pub fn load_plot_resources<'a>(
 }
 
 /// `PlotManager::Load` (0x0075E300), the codex's part, after the save's stored words were put back (the map's 0x4011 list,
-/// [`crate::World::restore_plot`]). `plots`: the plots the resources gave (an entry with a resource, its +0x24 not -1,
+/// [`crate::world::World::restore_plot`]). `plots`: the plots the resources gave (an entry with a resource, its +0x24 not -1,
 /// 0x0075E636); `codex_types`: plottypes' IsCodex rows (`Plots::IsCodexType` 0x0075BCB0); `saved_unread`: the save's unread
 /// list (0x4089). Each plot of a codex type has every stored flag 0 to 127 set in its words (`Plots::GetStoredFlag` 0x0075BC70,
 /// the loop 0x0075E730 to 0x0075E7B1) replayed with its journal text, none for a flag the plot does not define
 /// (`Plots::GetFlagJournalText` 0x0075C720 gives an empty LocString then, and the call is still made), through
-/// [`crate::Codex::load_plot`]. A plot the save does not name keeps the words its file gives.
+/// [`crate::world::codex::Codex::load_plot`]. A plot the save does not name keeps the words its file gives.
 pub fn plot_manager_load<'a>(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     codex_types: &[i32],
     plots: impl IntoIterator<Item = &'a Arc<PlotData>>,
     saved_unread: &[String],
@@ -952,8 +952,12 @@ mod tests {
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Pair, Script};
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::{
+        JournalEntry,
+        game::Data,
+        plots::{PlotData, PlotFlagData},
+    };
     use crate::world::{ObjectType, World};
-    use crate::{Data, JournalEntry, PlotData, PlotFlagData};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -2467,7 +2471,7 @@ mod tests {
         let (mut world, mut scripts) = setup();
         let (hero, party) = (world.hero(), world.party());
         world.destroy(party);
-        assert_eq!(crate::party::get_party(&world), None);
+        assert_eq!(crate::game::party::get_party(&world), None);
         for (flag, call) in [(3, 0), (3, 1), (256, 1)] {
             let (ran, stack, log) = get_party_plot_flag(
                 &mut world,
@@ -4167,7 +4171,7 @@ mod codex_flag_tests {
     mod get_flag_ends_plot {
         use super::*;
         use crate::scripting::value::OBJECT_INVALID;
-        use crate::{Data, JournalEntry};
+        use crate::world::{JournalEntry, game::Data};
 
         /// A quest "quest" (type 1, no parent), its flags 0, 1 and 2 all with journal text, flag 1 alone ending the plot.
         struct Ending;
@@ -4234,7 +4238,6 @@ mod codex_flag_tests {
     /// script run as the controlled creature on the event it builds, its answer the script's integer return, not 0.
     mod run_plot_script {
         use super::*;
-        use crate::Data;
         use crate::math::Vec3;
         use crate::scripting::commands::{
             GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_STRING,
@@ -4244,6 +4247,7 @@ mod codex_flag_tests {
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::OBJECT_INVALID;
         use crate::world::ObjectType;
+        use crate::world::game::Data;
         use std::collections::HashMap;
 
         /// The scripts by name.
@@ -4641,8 +4645,8 @@ mod codex_flag_tests {
     /// zero or no row not one (the 0 stored at 0x0075BCF6 stands).
     mod is_tutorial_type {
         use super::*;
-        use crate::Data;
         use crate::scripting::value::OBJECT_INVALID;
+        use crate::world::game::Data;
 
         /// IsTutorial 2: a tutorial type of a value other than 1.
         const TUTORIAL_TWO: i32 = 20;
@@ -4748,8 +4752,8 @@ mod codex_flag_tests {
     /// found with its resource has a flag where `FindFlagStruct` finds it in its list; flag + 1 is set next only where it has it.
     mod has_flag_0x0075f640 {
         use super::*;
-        use crate::Data;
         use crate::scripting::value::OBJECT_INVALID;
+        use crate::world::game::Data;
 
         /// A plottypes row with IsTutorial 1.
         const TUTORIAL: i32 = 40;
@@ -4858,8 +4862,8 @@ mod codex_flag_tests {
     /// call passes that key on (0x007601AE).
     mod set_plot_flag_0x0075f7e0 {
         use super::*;
-        use crate::Data;
         use crate::scripting::value::OBJECT_INVALID;
+        use crate::world::game::Data;
 
         /// A plottypes row with IsTutorial 1.
         const TUTORIAL: i32 = 40;
@@ -5065,8 +5069,8 @@ mod codex_flag_tests {
     /// word n / 32 (`AND ECX,0x1f / SHL EDX,CL` and `SHR EAX,0x5`), OR'd in for TRUE (0x0075BC5E), AND'd out for FALSE (0x0075BC64).
     mod set_stored_flag {
         use super::*;
-        use crate::Data;
         use crate::scripting::value::OBJECT_INVALID;
+        use crate::world::game::Data;
 
         /// One plot, "words", of no script, defining every stored flag, its file's words those given.
         struct Words([u32; 4]);

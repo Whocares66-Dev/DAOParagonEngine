@@ -3,10 +3,10 @@
 //! that plan them from clip lengths and events. The command's carrier ([`carry_out`]) runs them over its host, the app,
 //! which reads the creature's clips, plays them and draws the arrows.
 
-use crate::World;
-use crate::carrier::Blend;
+use crate::game::carrier::Blend;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
+use crate::world::World;
 
 pub mod carry_out;
 
@@ -201,7 +201,7 @@ impl CombatAnimTable {
         found.iter().map(|r| r.animation).collect()
     }
 
-    /// The animations of the rows a swing can play (a merged result of 1, 3 or 9, `crate::merge_attack_results`: a hit, a
+    /// The animations of the rows a swing can play (a merged result of 1, 3 or 9, `crate::game::combat::attack::merge_attack_results`: a hit, a
     /// miss, a backstab), in the table's order: the clips a creature is given for its swings. A deathblow's row (4) is never
     /// a swing's: GetSwingResults fails on it.
     pub fn swing_animations(&self) -> Vec<i32> {
@@ -222,7 +222,7 @@ pub struct AttackState {
     pub command: u64,
     pub target: u32,
     /// The walk into reach (approach.rs; the AIMaster time slice, DAOLib dev/TURN_BASED.md:209).
-    pub approach: crate::approach::Approach,
+    pub approach: crate::game::approach::Approach,
     /// The approach is over and the turn to face (sub-action 39) has begun: the arrival is not asked again, as the exe's
     /// sub-actions are separate (0x007A6150 queues them in a row).
     pub turning: bool,
@@ -255,7 +255,7 @@ pub fn attack_start(
     f: &crate::scripting::functions::Functions<'_>,
     attacker: u32,
     target: u32,
-    command: &crate::commands::CommandData,
+    command: &crate::game::commands::CommandData,
     now: f32,
 ) -> Option<AttackState> {
     if f.world.get(attacker)?.kind != crate::world::ObjectType::Creature {
@@ -264,13 +264,13 @@ pub fn attack_start(
     f.world.get(target)?;
     let ranged = f.ranged_attack_range(attacker);
     let spaces = match ranged {
-        Some(_) => crate::ranged_spaces(f, attacker, target),
-        None => crate::combat::attack::per_space(f, attacker),
+        Some(_) => crate::game::combat::attack::ranged_spaces(f, attacker, target),
+        None => crate::game::combat::attack::per_space(f, attacker),
     };
     Some(AttackState {
         command: command.id,
         target,
-        approach: crate::approach::Approach::new(now, crate::approach::approach_timeout(command)),
+        approach: crate::game::approach::Approach::new(now, crate::game::approach::approach_timeout(command)),
         turning: false,
         prepared: None,
         side_attack: false,
@@ -287,7 +287,7 @@ pub fn attack_start(
 pub struct ArrowAway {
     pub target: u32,
     /// The records the arrow strikes with, taken at its launch.
-    pub swing: crate::Swing,
+    pub swing: crate::game::combat::attack::Swing,
     pub impact: Impact,
     pub shot: Shot,
 }
@@ -298,7 +298,7 @@ pub struct ArrowAway {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SwingEvents {
     /// Seconds into the clip, the hand (0 main, 1 off) and whether the main hand's weapon strikes
-    /// ([`crate::swing_is_main_hand`] of its string) of each event 1. A clip may carry several: the rage demon's atk_v3 has
+    /// ([`crate::game::combat::attack::swing_is_main_hand`] of its string) of each event 1. A clip may carry several: the rage demon's atk_v3 has
     /// a "|Left" one at 0.53 s and a plain one at 1.17 s.
     pub impacts: Vec<(f32, usize, bool)>,
     pub reacts: Vec<(f32, usize)>,
@@ -312,7 +312,13 @@ impl SwingEvents {
                 .clone()
                 .into_iter()
                 .filter(|e| e.0 == id)
-                .map(|e| (e.1 as f32, crate::impact_hand(e.2), crate::swing_is_main_hand(e.2)))
+                .map(|e| {
+                    (
+                        e.1 as f32,
+                        crate::game::combat::attack::impact_hand(e.2),
+                        crate::game::combat::attack::swing_is_main_hand(e.2),
+                    )
+                })
                 .collect();
             out.sort_by(|a, b| a.0.total_cmp(&b.0));
             out
@@ -353,9 +359,9 @@ pub fn swing_impacts(events: Option<&SwingEvents>, now: f32, speed: f32, seconds
 
 /// The swing played: the scripts' results, when it lands and when it ends.
 pub struct SwingState {
-    pub swing: crate::Swing,
+    pub swing: crate::game::combat::attack::Swing,
     /// The melee swing, sub-action 1 (`CSSubActionHandler::Swing` 0x007A87C0), whose every run tests its attacker first
-    /// (`crate::combat::attack::swing_run_failure`); not the side turn attack's clip (sub-action 37) nor a shot's steps.
+    /// (`crate::game::combat::attack::swing_run_failure`); not the side turn attack's clip (sub-action 37) nor a shot's steps.
     pub is_swing: bool,
     /// A melee swing (the evade's gate: not a shot).
     pub melee: bool,
@@ -411,7 +417,7 @@ impl SwingState {
 pub struct Impact {
     pub at: f32,
     pub hand: Option<usize>,
-    /// Its event's string lacks "|Left" (`CCCreature::SwingIsMainHand` 0x0069E690, [`crate::swing_is_main_hand`]): the main
+    /// Its event's string lacks "|Left" (`CCCreature::SwingIsMainHand` 0x0069E690, [`crate::game::combat::attack::swing_is_main_hand`]): the main
     /// hand's item, not the off hand's, is the blow's weapon for its on-hit events. True where no event names it.
     pub main_hand: bool,
     pub done: bool,
@@ -427,13 +433,13 @@ pub struct Shot {
     pub seconds: f32,
     pub launched: bool,
     /// The row's flight (the distance it must fly before its static test runs is asked at each sweep: `arrow_sweep_skip`).
-    pub flight: Option<crate::Flight>,
+    pub flight: Option<crate::game::combat::ability::Flight>,
     /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
     /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
-    pub arrow: Option<crate::Flying>,
+    pub arrow: Option<crate::game::combat::attack::Flying>,
     pub last: f32,
     pub arrived: bool,
-    pub stuck: Option<crate::ArrowStop>,
+    pub stuck: Option<crate::game::combat::attack::ArrowStop>,
     /// A miss's fixed destination (`paragon_core::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
     /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
     pub miss: Option<Vec3>,
@@ -459,7 +465,7 @@ impl Shot {
 }
 
 /// The aim point of an arrow at a target (`CProjectile::GetTargetHookNode` 0x007E6F00 through `GetDestination` 0x007E7120,
-/// [`crate::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
+/// [`crate::game::cast::get_target_hook_node`]): the target's crust node of the arrow's own hook (`hook`, +0x4A8, 0x007E6F38; none
 /// is the 0 the arrow was made with, 0x007E8522) as the host last posed it, else its CrustHook1, which the arrow's hook then
 /// becomes for good (0x007E6F4A); with no node, the target's position as it stands (+0x120, 0x007E71AA). None where the
 /// target is gone: an arrow keeps no point to fly to.
@@ -467,7 +473,7 @@ pub fn arrow_aim_of(world: &World, target: u32, hook: &mut Option<u32>) -> Optio
     let position = world.get(target)?.position;
     let made_with = hook.unwrap_or(0);
     let mut asked = made_with;
-    let aim = crate::cast::get_destination(world, target, &mut asked, position);
+    let aim = crate::game::cast::get_destination(world, target, &mut asked, position);
     if asked != made_with {
         *hook = Some(asked);
     }
@@ -497,28 +503,28 @@ pub fn aim_wait_failure(
     point: Option<Vec3>,
     orientation: Vec3,
     sees: impl FnOnce() -> bool,
-    sees_point: impl FnOnce(crate::SightRay) -> bool,
+    sees_point: impl FnOnce(crate::game::combat::attack::SightRay) -> bool,
 ) -> Option<i32> {
     let here = world.get(shooter)?.position;
     let there = match world.get(target) {
         Some(t) => {
             if world.creature_dead(target) {
-                return Some(crate::TARGET_DESTROYED);
+                return Some(crate::game::combat::attack::TARGET_DESTROYED);
             }
             if !sees() {
-                return Some(crate::FAILED);
+                return Some(crate::game::combat::attack::FAILED);
             }
             t.position
         }
         None => {
             let point = point.unwrap_or(Vec3::ZERO);
-            match crate::combat::attack::point_sight_ray(world, shooter, point) {
+            match crate::game::combat::attack::point_sight_ray(world, shooter, point) {
                 Some(ray) if sees_point(ray) => point,
-                _ => return Some(crate::FAILED),
+                _ => return Some(crate::game::combat::attack::FAILED),
             }
         }
     };
-    past_aim_cone(orientation, there - here).then_some(crate::FAILED)
+    past_aim_cone(orientation, there - here).then_some(crate::game::combat::attack::FAILED)
 }
 
 /// The clips a ranged shot has to play, by their lengths in seconds (none: the creature has no such clip).
@@ -628,11 +634,17 @@ pub fn plan_shot(
     }
 }
 
-/// A blow landed: ATTACK_IMPACT for its hands ([`crate::attack_impact`]) and what a landed blow does to the weapons'
-/// properties ([`crate::landed_blow`]). The hands' results, for the trace.
-pub fn strike(f: &mut Functions<'_>, attacker: u32, target: u32, blow: &crate::Swing, shot: bool) -> Vec<i32> {
-    crate::attack_impact(f.world, attacker, target, blow);
-    crate::landed_blow(f, attacker, target, blow, shot);
+/// A blow landed: ATTACK_IMPACT for its hands ([`crate::game::combat::attack::attack_impact`]) and what a landed blow does to the weapons'
+/// properties ([`crate::game::items::item_props::landed_blow`]). The hands' results, for the trace.
+pub fn strike(
+    f: &mut Functions<'_>,
+    attacker: u32,
+    target: u32,
+    blow: &crate::game::combat::attack::Swing,
+    shot: bool,
+) -> Vec<i32> {
+    crate::game::combat::attack::attack_impact(f.world, attacker, target, blow);
+    crate::game::items::item_props::landed_blow(f, attacker, target, blow, shot);
     blow.hands.iter().map(|h| h.result).collect()
 }
 
@@ -671,14 +683,14 @@ pub trait ArrowsHost {
     fn say(&mut self, line: String);
     /// The level's ray for a projectile from `from` to `to` under `mask` (the world's ray, 0x00648C60): where it met a
     /// shape and what it struck.
-    fn arrow_ray(&self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, crate::Struck)>;
+    fn arrow_ray(&self, from: Vec3, to: Vec3, mask: u32) -> Option<(Vec3, crate::game::combat::attack::Struck)>;
     /// An arrow after this frame's step: `before` where it was, `at` where it is, `aim` where it flies to.
     fn seen(&mut self, shooter: u32, shot: &Shot, before: Vec3, at: Vec3, aim: Vec3, sight: ArrowSight);
     /// An arrow met a wall at `at` whose surface has a sound row (0x007E67F0 plays it there).
     fn met_wall(&mut self, shooter: u32, target: u32, row: i32, at: Vec3, surface: i32);
     /// An arrow's flight at `target` is over (`CProjectile::Arrive` 0x007E90B0): its flight sound stops (0x007E9155), and
     /// `ended` is the object it ended on (its +0x4C0: none for a miss's flight or a wall) with the arrow's place, where
-    /// that object plays its impact ([`crate::arrive`]).
+    /// that object plays its impact ([`crate::game::effects::projectiles::arrive`]).
     fn arrived(&mut self, shooter: u32, target: u32, row: i32, ended: Option<(u32, Vec3)>);
 }
 
@@ -716,13 +728,13 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
             let due = shot.miss.is_none() && now >= a.impact.at;
             let dt = (now - shot.last).max(0.0);
             shot.last = now;
-            let skip = crate::arrow_sweep_skip(f, object);
+            let skip = crate::game::combat::attack::arrow_sweep_skip(f, object);
             let mut ray = |p: Vec3, q: Vec3, m: u32| host.arrow_ray(p, q, m);
             let world = &mut *f.world;
             let mut roll = || world.random.crt_rand();
             // A miss flies to its own point and is stopped by anything in its way, its target too.
             let ignored = if shot.miss.is_some() {
-                crate::OBJECT_INVALID
+                crate::scripting::value::OBJECT_INVALID
             } else {
                 target
             };
@@ -750,7 +762,7 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
                 // It sticks in the object it ended on only where its row stays (`Arrive`'s ImpactTimeout test, 0x007E90FF).
                 let stuck_in = ended_on.filter(|&id| {
                     f.data
-                        .and_then(|data| crate::arrive(data, f.world, shot.row, id))
+                        .and_then(|data| crate::game::effects::projectiles::arrive(data, f.world, shot.row, id))
                         .is_some_and(|arrival| arrival.stick)
                 });
                 ArrowSight::Arrived {
@@ -779,7 +791,7 @@ pub fn fly_arrows(f: &mut Functions<'_>, host: &mut dyn ArrowsHost, away: &mut V
                     host.met_wall(object, target, shot.row, stop.point, surface);
                 }
                 if shot.miss.is_none() {
-                    crate::block_arrow(&mut a.swing);
+                    crate::game::combat::attack::block_arrow(&mut a.swing);
                 }
                 if !a.impact.done {
                     a.impact.at = a.impact.at.min(now);
@@ -1257,18 +1269,27 @@ mod tests {
     #[test]
     fn the_wait_fails_on_a_dead_target_and_past_the_cone_and_a_gone_one_falls_to_the_point() {
         let mut world = World::default();
-        let area = world.add(crate::ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        let shooter = world.add(crate::ObjectType::Creature, "s", "", area, Vec3::ZERO);
-        let target = world.add(crate::ObjectType::Creature, "t", "", area, Vec3::new(0.0, 5.0, 0.0));
+        let area = world.add(crate::world::ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let shooter = world.add(crate::world::ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let target = world.add(
+            crate::world::ObjectType::Creature,
+            "t",
+            "",
+            area,
+            Vec3::new(0.0, 5.0, 0.0),
+        );
         // Dead is current health (property 7, kind 3) at or below 0: there is no flag.
         let health = (7, 3);
         world.get_mut(target).unwrap().properties.insert(health, 10.0);
         let failure =
             |w: &World, target, point, facing| aim_wait_failure(w, shooter, target, point, facing, || true, |_| true);
         assert_eq!(failure(&world, target, None, Vec3::Y), None);
-        assert_eq!(failure(&world, target, None, -Vec3::Y), Some(crate::FAILED));
+        assert_eq!(
+            failure(&world, target, None, -Vec3::Y),
+            Some(crate::game::combat::attack::FAILED)
+        );
         // No such object: the point, or with none the origin (`GetVector`'s zero vector); the sight closures here see both.
-        let gone = crate::OBJECT_INVALID;
+        let gone = crate::scripting::value::OBJECT_INVALID;
         for facing in [Vec3::Y, -Vec3::Y] {
             assert_eq!(
                 failure(&world, gone, None, facing),
@@ -1278,10 +1299,13 @@ mod tests {
         assert_eq!(failure(&world, gone, Some(Vec3::new(0.0, 1.0, 0.0)), Vec3::Y), None);
         assert_eq!(
             failure(&world, gone, Some(Vec3::new(0.0, -1.0, 0.0)), Vec3::Y),
-            Some(crate::FAILED)
+            Some(crate::game::combat::attack::FAILED)
         );
         world.get_mut(target).unwrap().properties.insert(health, 0.0);
-        assert_eq!(failure(&world, target, None, Vec3::Y), Some(crate::TARGET_DESTROYED));
+        assert_eq!(
+            failure(&world, target, None, Vec3::Y),
+            Some(crate::game::combat::attack::TARGET_DESTROYED)
+        );
     }
 
     /// A shooter at `at` and a living target at `target_at`, in one area.
@@ -1309,11 +1333,11 @@ mod tests {
                 || panic!("no sight of a dead target"),
                 |_| panic!("no point's sight"),
             );
-            assert_eq!(got, Some(crate::TARGET_DESTROYED));
+            assert_eq!(got, Some(crate::game::combat::attack::TARGET_DESTROYED));
         }
         crate::test_support::set_health(&mut w, target, -3.0);
         let got = aim_wait_failure(&w, shooter, target, None, Vec3::Y, || true, |_| true);
-        assert_eq!(got, Some(crate::TARGET_DESTROYED));
+        assert_eq!(got, Some(crate::game::combat::attack::TARGET_DESTROYED));
     }
 
     /// A living target not seen (`Combat::LineOfSight` 0x0067C750, at 0x007A24CD) fails with -1 (0x007A24D9) even straight
@@ -1331,7 +1355,7 @@ mod tests {
                 || false,
                 |_| panic!("no point's sight"),
             );
-            assert_eq!(got, Some(crate::FAILED));
+            assert_eq!(got, Some(crate::game::combat::attack::FAILED));
         }
     }
 
@@ -1343,10 +1367,10 @@ mod tests {
         let run = |facing: Vec3| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| panic!("no point"));
         assert_eq!(run(Vec3::Y), None);
         // From +x the target's own position is 27 degrees off, but the way to it is 90.
-        assert_eq!(run(Vec3::X), Some(crate::FAILED));
+        assert_eq!(run(Vec3::X), Some(crate::game::combat::attack::FAILED));
         // The orientation vector as it stands, three components: straight up is a quarter turn off.
-        assert_eq!(run(Vec3::Z), Some(crate::FAILED));
-        assert_eq!(run(-Vec3::Y), Some(crate::FAILED));
+        assert_eq!(run(Vec3::Z), Some(crate::game::combat::attack::FAILED));
+        assert_eq!(run(-Vec3::Y), Some(crate::game::combat::attack::FAILED));
     }
 
     /// The cone fails only past `AIM_CONE` (`FCOMP` with 0x00B2117C, `TEST AH, 0x41` / JZ at 0x007A25A2): an angle of exactly
@@ -1374,13 +1398,13 @@ mod tests {
             .expect("a facing past the cone");
         let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
         assert_eq!(run(at), None);
-        assert_eq!(run(over), Some(crate::FAILED));
-        let gone = crate::OBJECT_INVALID;
+        assert_eq!(run(over), Some(crate::game::combat::attack::FAILED));
+        let gone = crate::scripting::value::OBJECT_INVALID;
         let point = Some(Vec3::new(0.0, 5.0, 0.0));
         assert_eq!(aim_wait_failure(&w, shooter, gone, point, at, || true, |_| true), None);
         assert_eq!(
             aim_wait_failure(&w, shooter, gone, point, over, || true, |_| true),
-            Some(crate::FAILED)
+            Some(crate::game::combat::attack::FAILED)
         );
     }
 
@@ -1390,7 +1414,7 @@ mod tests {
     #[test]
     fn aim_wait_0x007a2410_aims_at_the_point_where_no_target_is() {
         let (w, shooter, _) = aim_pair(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO);
-        let gone = crate::OBJECT_INVALID;
+        let gone = crate::scripting::value::OBJECT_INVALID;
         let point = Some(Vec3::new(10.0, 5.0, 0.0));
         let run = |facing: Vec3, sees: bool| {
             aim_wait_failure(
@@ -1403,10 +1427,10 @@ mod tests {
                 |_| sees,
             )
         };
-        assert_eq!(run(Vec3::Y, false), Some(crate::FAILED));
+        assert_eq!(run(Vec3::Y, false), Some(crate::game::combat::attack::FAILED));
         assert_eq!(run(Vec3::Y, true), None);
-        assert_eq!(run(Vec3::X, true), Some(crate::FAILED));
-        assert_eq!(run(-Vec3::Y, true), Some(crate::FAILED));
+        assert_eq!(run(Vec3::X, true), Some(crate::game::combat::attack::FAILED));
+        assert_eq!(run(-Vec3::Y, true), Some(crate::game::combat::attack::FAILED));
     }
 
     /// A target on the shooter's very spot has no way to it: `Vector3::Normalized` (0x00451A30) makes it (1, 0, 0), so the
@@ -1416,8 +1440,8 @@ mod tests {
         let (w, shooter, target) = aim_pair(Vec3::new(3.0, 4.0, 0.0), Vec3::new(3.0, 4.0, 0.0));
         let run = |facing| aim_wait_failure(&w, shooter, target, None, facing, || true, |_| true);
         assert_eq!(run(Vec3::X), None);
-        assert_eq!(run(Vec3::Y), Some(crate::FAILED));
-        assert_eq!(run(-Vec3::X), Some(crate::FAILED));
+        assert_eq!(run(Vec3::Y), Some(crate::game::combat::attack::FAILED));
+        assert_eq!(run(-Vec3::X), Some(crate::game::combat::attack::FAILED));
     }
 
     #[test]
@@ -1441,14 +1465,14 @@ mod tests {
     /// A creature with only a main-hand record strikes at a plain impact and not at a "|Left" one.
     #[test]
     fn a_hand_with_no_record_strikes_nothing() {
-        let swing = crate::Swing {
+        let swing = crate::game::combat::attack::Swing {
             hands: [
-                crate::Hand {
+                crate::game::combat::attack::Hand {
                     result: 1,
                     target: 2,
                     effect: 106,
                 },
-                crate::Hand::default(),
+                crate::game::combat::attack::Hand::default(),
             ],
             duration: None,
             aim_loop: None,
@@ -1465,7 +1489,7 @@ mod tests {
     #[test]
     fn a_swings_events_wait_for_the_creatures_return_and_its_end_does_not() {
         let mut s = SwingState {
-            swing: crate::Swing::default(),
+            swing: crate::game::combat::attack::Swing::default(),
             is_swing: true,
             melee: true,
             reacts: vec![Impact {
@@ -1674,7 +1698,7 @@ mod tests {
 
     /// An arrow whose target is no object has no aim.
     fn aim_gone(w: &World) -> Option<Vec3> {
-        arrow_aim_of(w, crate::OBJECT_INVALID, &mut None)
+        arrow_aim_of(w, crate::scripting::value::OBJECT_INVALID, &mut None)
     }
 
     /// An arrow in flight reads `GetDestination` (0x007E7120) each frame as every projectile does (`UpdateFlying` 0x007E9170):
@@ -1697,7 +1721,7 @@ mod tests {
     }
 
     /// Fixture: a straight prj_base row at 60 m/s, swept against the level, and its row number.
-    const FLOWN: crate::Flight = crate::Flight {
+    const FLOWN: crate::game::combat::ability::Flight = crate::game::combat::ability::Flight {
         initial: 60.0,
         acceleration: 0.0,
         min: 60.0,
@@ -1718,7 +1742,7 @@ mod tests {
     /// where a step reaches that x.
     #[derive(Default)]
     struct Told {
-        stopper: Option<(f32, crate::Struck)>,
+        stopper: Option<(f32, crate::game::combat::attack::Struck)>,
         sights: Vec<ArrowSight>,
         ended: Vec<Option<(u32, Vec3)>>,
     }
@@ -1726,7 +1750,7 @@ mod tests {
     impl ArrowsHost for Told {
         fn say(&mut self, _: String) {}
 
-        fn arrow_ray(&self, from: Vec3, to: Vec3, _: u32) -> Option<(Vec3, crate::Struck)> {
+        fn arrow_ray(&self, from: Vec3, to: Vec3, _: u32) -> Option<(Vec3, crate::game::combat::attack::Struck)> {
             self.stopper
                 .filter(|(x, _)| to.x >= *x)
                 .map(|(x, struck)| (Vec3::new(x, from.y, from.z), struck))
@@ -1752,7 +1776,7 @@ mod tests {
         }
 
         fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::PROJECTILES_TABLE && column == "ImpactTimeout").then_some(self.0)
+            (table == crate::game::combat::ability::PROJECTILES_TABLE && column == "ImpactTimeout").then_some(self.0)
         }
 
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
@@ -1763,10 +1787,10 @@ mod tests {
     /// An arrow just loosed from the origin at `target` with the attack's `result`, its impact planned for `impact_at`; a
     /// miss flies at `miss`.
     fn loosed(target: u32, result: i32, impact_at: f32, miss: Option<Vec3>) -> Vec<ArrowAway> {
-        use crate::combat::attack::Hand;
+        use crate::game::combat::attack::Hand;
         vec![ArrowAway {
             target,
-            swing: crate::Swing {
+            swing: crate::game::combat::attack::Swing {
                 hands: [
                     Hand {
                         result,
@@ -1790,7 +1814,7 @@ mod tests {
                 seconds: 0.0,
                 launched: true,
                 flight: Some(FLOWN),
-                arrow: Some(crate::Flying::new(Vec3::ZERO)),
+                arrow: Some(crate::game::combat::attack::Flying::new(Vec3::ZERO)),
                 last: 0.9,
                 arrived: false,
                 stuck: None,
@@ -1828,9 +1852,15 @@ mod tests {
     /// A shooter at the origin and a target `far` metres along x, in an area.
     fn shooter_and_target(far: f32) -> (World, u32, u32, u32) {
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let shooter = w.add(crate::ObjectType::Creature, "s", "", area, Vec3::ZERO);
-        let target = w.add(crate::ObjectType::Creature, "t", "", area, Vec3::new(far, 0.0, 0.0));
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let shooter = w.add(crate::world::ObjectType::Creature, "s", "", area, Vec3::ZERO);
+        let target = w.add(
+            crate::world::ObjectType::Creature,
+            "t",
+            "",
+            area,
+            Vec3::new(far, 0.0, 0.0),
+        );
         (w, area, shooter, target)
     }
 
@@ -1860,10 +1890,16 @@ mod tests {
     #[test]
     fn arrive_0x007e90b0_an_arrow_an_object_stopped_ends_on_that_object() {
         let (mut w, area, shooter, target) = shooter_and_target(30.0);
-        let in_the_way = w.add(crate::ObjectType::Placeable, "p", "", area, Vec3::new(12.0, 0.0, 0.0));
+        let in_the_way = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "",
+            area,
+            Vec3::new(12.0, 0.0, 0.0),
+        );
         let mut away = loosed(target, 1, PLANNED, None);
         let mut host = Told {
-            stopper: Some((12.0, crate::Struck::Object(in_the_way))),
+            stopper: Some((12.0, crate::game::combat::attack::Struck::Object(in_the_way))),
             ..Default::default()
         };
         flown_out(&mut w, None, &mut host, &mut away, shooter);
@@ -1882,14 +1918,14 @@ mod tests {
         let (mut w, _, shooter, target) = shooter_and_target(30.0);
         let mut away = loosed(target, 1, PLANNED, None);
         let mut host = Told {
-            stopper: Some((12.0, crate::Struck::Wall { surface: None })),
+            stopper: Some((12.0, crate::game::combat::attack::Struck::Wall { surface: None })),
             ..Default::default()
         };
         flown_out(&mut w, None, &mut host, &mut away, shooter);
         assert_eq!(host.ended, [None], "a wall");
         let mut away = loosed(
             target,
-            crate::RESULT_MISS,
+            crate::game::combat::attack::RESULT_MISS,
             f32::INFINITY,
             Some(Vec3::new(5.0, 0.0, 0.0)),
         );
@@ -1925,7 +1961,7 @@ mod tests {
         let (mut w, _, shooter, target) = shooter_and_target(5.0);
         let mut away = loosed(target, 1, 1.0, None);
         if let Some(arrow) = away[0].shot.arrow.as_mut() {
-            arrow.flown = crate::combat::attack::LONGEST_FLIGHT + 1.0;
+            arrow.flown = crate::game::combat::attack::LONGEST_FLIGHT + 1.0;
         }
         let mut host = Told::default();
         let mut f = Functions::new(&mut w);
@@ -1949,7 +1985,7 @@ mod tests {
         let (mut w, _, shooter, target) = shooter_and_target(50.0);
         let mut away = loosed(target, 1, PLANNED, None);
         if let Some(arrow) = away[0].shot.arrow.as_mut() {
-            arrow.flown = crate::combat::attack::LONGEST_FLIGHT;
+            arrow.flown = crate::game::combat::attack::LONGEST_FLIGHT;
         }
         let mut host = Told::default();
         for now in [1.0, 1.05] {

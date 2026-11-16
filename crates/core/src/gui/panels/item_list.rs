@@ -3,8 +3,8 @@
 //! location's sort (item_order.rs). Read in DAOLib dev/GUI.md (gui-34/35) and checked in the exe's decompilation.
 
 use super::item_order::sorted;
-use crate::crafting::BASE_ITEM_RECIPE;
-use crate::views::{ContainerView, ItemView};
+use crate::game::crafting::BASE_ITEM_RECIPE;
+use crate::gui::views::{ContainerView, ItemView};
 use crate::world::World;
 
 /// The item lists' filters, keyed as the view's map is (the constructor 0x007FAEB0): the `SetItemListFilter` value of a tab.
@@ -299,8 +299,14 @@ mod tests {
     fn a_new_folded_item_marks_the_entrys_item_new_in_the_world() {
         let mut world = World::default();
         let add = |w: &mut World, new: bool| {
-            let id = w.add(crate::ObjectType::Item, "gem", "gem", crate::OBJECT_INVALID, Vec3::ZERO);
-            let mut data = crate::ItemData::of(&crate::ItemTemplate::default());
+            let id = w.add(
+                crate::world::ObjectType::Item,
+                "gem",
+                "gem",
+                crate::scripting::value::OBJECT_INVALID,
+                Vec3::ZERO,
+            );
+            let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
             data.newly_acquired = new;
             w.get_mut(id).unwrap().item = Some(data);
             id

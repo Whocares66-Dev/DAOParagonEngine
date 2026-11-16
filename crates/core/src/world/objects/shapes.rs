@@ -1,7 +1,7 @@
 //! Objects in a shape (a sphere, a cone, a rectangle) as the engine measures them, facing along a direction, and the
 //! cluster of enemies an ability's area would take.
 
-use crate::commands::Location;
+use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -81,7 +81,7 @@ pub(crate) fn apply_facing(
     }
     match o.kind {
         ObjectType::Creature => {
-            let Some(Vec3 { x, y, z: _ }) = crate::movement::desired_facing_along(d) else {
+            let Some(Vec3 { x, y, z: _ }) = crate::ai::movement::desired_facing_along(d) else {
                 return;
             };
             o.set_facing(facing_along(x, y));
@@ -222,7 +222,7 @@ impl Functions<'_> {
                     && !(exclude_dead && self.world.is_dead(id))
                     && in_shape(
                         o.position,
-                        crate::combat::attack::space_of_target(self, id),
+                        crate::game::combat::attack::space_of_target(self, id),
                         shape,
                         l,
                         a,
@@ -263,7 +263,7 @@ impl Functions<'_> {
         let (area, at) = (me.area, me.position);
         let range = match me.creature.perception_range {
             r if r > 0.0 => r,
-            _ => crate::combat::perception::DEFAULT_RANGE,
+            _ => crate::game::combat::perception::DEFAULT_RANGE,
         };
         let radius = ability_radius(self.data, ability);
         // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
@@ -273,16 +273,16 @@ impl Functions<'_> {
         let query = self
             .data
             .and_then(|d| d.rooms_seen(self.world, creator))
-            .unwrap_or(crate::RoomMask::ALL);
+            .unwrap_or(crate::world::rooms::RoomMask::ALL);
         let found: Vec<(u32, Vec3, bool, bool)> =
-            crate::combat::perception::creatures_near(self.world, area, query, at, range)
+            crate::game::combat::perception::creatures_near(self.world, area, query, at, range)
                 .into_iter()
                 .filter_map(|id| self.world.get(id).map(|o| (id, o)))
                 .filter(|&(_, o)| {
                     o.state.get("stealth").copied().unwrap_or(0) == 0 || at.distance(o.position) <= STEALTH_RADIUS
                 })
                 .map(|(id, o)| {
-                    let hostile = crate::combat::hostile_to(self.world, creator, id);
+                    let hostile = crate::game::combat::hostile_to(self.world, creator, id);
                     (id, o.position, hostile, self.world.creature_dead(id))
                 })
                 .collect();

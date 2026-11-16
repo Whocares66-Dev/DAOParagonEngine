@@ -15,7 +15,7 @@ pub mod transition;
 pub mod walkgrid;
 pub mod walksmooth;
 
-use crate::ai_slice::SECONDS_PER_MS;
+use crate::ai::ai_slice::SECONDS_PER_MS;
 use crate::animation::clip_set::WeightTween;
 use crate::scripting::functions::Functions;
 use crate::world::ObjectType;
@@ -120,7 +120,7 @@ pub fn step_position(
 pub fn controller_ms(seconds: f32) -> i32 {
     // 0x006BB890 at 0x006BB8B3: FMUL double [0x00AEBC00] (1000.0) on the float loaded, the product not rounded to a float,
     // then `_ftol2_sse` (0x008E34F0). A float's product by 1000 is exact in a double.
-    (f64::from(seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32
+    (f64::from(seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32
 }
 
 /// `MovementController::StepLength` (0x00A63100): the speed (+0xE0) times the frame's whole milliseconds (`FIMUL`) times
@@ -315,12 +315,12 @@ impl AppearanceMovement {
 /// - A row loaded over another whose tree column is not found keeps the earlier row's name, cut by four characters again:
 ///   here a column not found is an empty name, the first load's.
 pub fn load_appearance(
-    data: &dyn crate::Data,
+    data: &dyn crate::world::game::Data,
     appearance: i32,
     gender: i32,
     has_resource: &dyn Fn(&str) -> bool,
 ) -> AppearanceMovement {
-    let table = crate::tables::TABLE_APPEARANCE;
+    let table = crate::TABLE_APPEARANCE;
     let tree = |column: u32| data.m2da_string_hashed(table, column as i32, appearance);
     let movement = tree(MOVEMENT_TREE_COLUMN);
     let combat = movement.as_ref().and_then(|_| tree(COMBAT_MOVE_TREE_COLUMN));
@@ -630,7 +630,7 @@ pub struct MoveWeights {
 /// The movement tree's four weights as the tree holds them: each its entry's `WeightTween`, which the controller sets
 /// (`SetNodeWeight(name, weight, `[`WEIGHT_RATE`]`, 0)` of `UpdateMotionWeights` 0x00A6B7A0 and `SetRunLeanWeights`
 /// 0x00A69BD0: `ModelAnimationTree::SetWeight` 0x00813740, `SetLinear` 0x00815130) and the tree steps once a frame by its
-/// owner's frame delta (`UpdateWeights` 0x00814340, [`crate::scene_object::frame_delta`]), whether or not the controller ran.
+/// owner's frame delta (`UpdateWeights` 0x00814340, [`crate::rendering::scene_object::frame_delta`]), whether or not the controller ran.
 /// A weight the controller does not set in a frame (`runf` on a move not forward, the lean in combat) goes on to the target
 /// it was last given.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -750,7 +750,7 @@ pub struct MoveFlags {
     pub strafe_right: bool,
     /// Bit 0x40: moving without the strafe, the input's height moved more than [`HEIGHT_CHANGE`] since the last input.
     pub height_changed: bool,
-    /// +0x4C: the strafe's forward or backward leaf weight (`s`, [`crate::strafe::strafe`]); 1 unless the strafe set it.
+    /// +0x4C: the strafe's forward or backward leaf weight (`s`, [`crate::ai::strafe::strafe`]); 1 unless the strafe set it.
     pub strafe_weight: f32,
 }
 
@@ -782,9 +782,9 @@ impl MoveFlags {
         self.forward || self.backward || self.strafe_left || self.strafe_right
     }
 
-    /// The strafe's reading as `UpdateStrafeWeights` (0x00A6B9B0, [`crate::strafe::weights`]) takes it.
-    pub fn strafe(&self) -> crate::strafe::Strafe {
-        crate::strafe::Strafe {
+    /// The strafe's reading as `UpdateStrafeWeights` (0x00A6B9B0, [`crate::ai::strafe::weights`]) takes it.
+    pub fn strafe(&self) -> crate::ai::strafe::Strafe {
+        crate::ai::strafe::Strafe {
             forward: self.forward,
             backward: self.backward,
             s: self.strafe_weight,
@@ -801,7 +801,7 @@ impl MoveFlags {
 /// - Without the strafe: bit 1 where the move direction's dot with the desired facing is above 0, else bit 2; and bit 0x40
 ///   where the height moved (0x00A6A22A..0x00A6A294).
 /// - With it: the angle between the move direction and the facing (`Vector3::AngleBetween` 0x004D4C90) and the z of their
-///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
+///   cross product (`Vector3::Cross` 0x00451AF0) read by [`crate::ai::strafe::strafe`] (0x00A6A14C..0x00A6A21C).
 pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
     let mut flags = MoveFlags {
         forward: false,
@@ -827,7 +827,7 @@ pub fn compute_move_flags(input: &MoveInput) -> MoveFlags {
     if input.strafing {
         let angle = input.move_direction.angle_between(input.facing);
         let Vec3 { x: _, y: _, z: side_z } = input.move_direction.cross(input.facing);
-        let st = crate::strafe::strafe(angle, side_z);
+        let st = crate::ai::strafe::strafe(angle, side_z);
         flags.forward = st.forward;
         flags.backward = st.backward;
         flags.strafe_weight = st.s;
@@ -1042,11 +1042,11 @@ pub const INTERACTION_COUNT: &str = "interaction_count";
 /// `MovementController::OnAnimEvent` (0x00A631F0), reached from `CCCreature::ForwardAnimationEventToMovementController`
 /// (0x006A05B0): whether a clip event of the creature reaches its anim controller (`MovementAnimController::OnAnimEvent`
 /// 0x00A6BFA0, the JMP at 0x00A631FA). Only while the byte +0x74 is set (`CMP byte ptr [ECX+0x74]` / `JZ` at 0x00A631F2): the one
-/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::party::controller_drawn`]), as the walk's
+/// `CCCreature::SetVisible` (0x006AA890) stores at 0x006AA8E2 ([`crate::game::party::controller_drawn`]), as the walk's
 /// `SetDesiredFacing` reads it. A creature not drawn, or gone, drops the event: a hidden one from the hide itself, its fade
 /// still running. `XOR AL, AL` (0x00A631F0) only makes the zero the byte is compared with: the function returns nothing.
 pub fn on_anim_event(world: &crate::world::World, creature: u32) -> bool {
-    crate::party::controller_drawn(world, creature)
+    crate::game::party::controller_drawn(world, creature)
 }
 
 /// The state key of the physics controller's interaction flag as last applied (`CCCreature::ApplyControllerInteraction` 0x0069EB60):
@@ -1153,7 +1153,7 @@ impl crate::scripting::functions::Functions<'_> {
 /// clip's) and from the `Fly` sub-action: `SetControllerInteractionCount(this, 0)` (0x0069EBB0: the count to 0, the controller
 /// EXCLUDEd from every other's sweep, [`INTERACTION_COUNT`]) and the manual placement flag set (0x006A0E07, [`MANUAL_PLACEMENT`]).
 /// Before them the animation base's (+0x154) byte +0xEA is set to 1 (0x006A0DFB): the root motion's no-clip byte
-/// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::combat::CreatureData::lunging`]). Nothing for an object
+/// (+0x6A), which `IsRootMotionLunging` (0x006A3CB0) reads ([`crate::game::combat::CreatureData::lunging`]). Nothing for an object
 /// that is no creature.
 pub fn disable_controller_collision(world: &mut crate::world::World, creature: u32) {
     let Some(o) = world
@@ -1226,7 +1226,7 @@ pub const OBSTACLE_REACH: f32 = 6.0;
 /// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
 /// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
 /// (`ApplyControllerInteraction` 0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. The `+0x1AC` byte is the
-/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::party::Scene::shown`]),
+/// visible byte `CCObject::SetVisible` (vfunction 80, 0x0069A950) writes at 0x0069A985 ([`crate::game::party::Scene::shown`]),
 /// which `SetActive` 0x00698CD0 sets through it, not the active flag; and nothing reads health here: a dead creature is
 /// EXCLUDEd by the count's drop to 0 (`DisableControllerCollision` 0x006A0DF0, from the animation event 0x23 in
 /// `OnAnimationEvent` 0x006C0BF0, [`disable_controller_collision`]), which its death clip reaches. The count's other changes (sub-actions 37 and
@@ -1243,7 +1243,7 @@ pub fn obstacles(
     object: u32,
     positions: &HashMap<u32, Vec3>,
     toward: Vec2,
-) -> Vec<(Vec3, crate::Controller)> {
+) -> Vec<(Vec3, crate::world::placement::Controller)> {
     let Some(area) = f.world.get(object).map(|o| o.area) else {
         return Vec::new();
     };
@@ -1281,7 +1281,7 @@ pub struct LeafPhase(f32);
 impl LeafPhase {
     /// Event 26's text (`ForScript_StringToInt`: no number is 0).
     pub fn set_from_text(&mut self, text: &str) {
-        let frames = crate::cutscene::string_to_int(text);
+        let frames = crate::conversation::cutscene::string_to_int(text);
         self.0 = (frames as f64 / 30.0) as f32;
     }
 
@@ -1361,7 +1361,7 @@ pub fn get_transition_clip_id(
 /// (the call fails). It is 0 when the controller has no anim controller (+0x74 0), its speed (+0xE0) is not above 0 (a
 /// stopping controller's is 0 at once, state 3), there is no clip (no id and not stopping, or none held), or the clip has no
 /// gob track. The caller picks the clip and the playhead; the controller's approach tests (ApproachGoalMoved 0x007A50F0,
-/// FollowPath 0x00A64350 through [`crate::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
+/// FollowPath 0x00A64350 through [`crate::ai::movement`]'s stop band) take this in place of 0. The speed test is `0 < speed`
 /// (0x00A636CE `FCOMP`, `TEST AH,5; JP` past on equal, under or unordered), so a NaN speed is 0 too.
 pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Option<Vec3>)>) -> f32 {
     if !has_anim || speed.is_nan() || speed <= 0.0 {
@@ -1390,7 +1390,7 @@ mod tests {
         asked: std::cell::RefCell<Vec<u32>>,
     }
 
-    impl crate::Data for AppearanceRow {
+    impl crate::world::game::Data for AppearanceRow {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1401,13 +1401,13 @@ mod tests {
             None
         }
         fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            (table == crate::tables::TABLE_APPEARANCE && row == ROW)
+            (table == crate::TABLE_APPEARANCE && row == ROW)
                 .then(|| self.floats.iter().find(|c| c.0 == column_hash as u32).map(|c| c.1))
                 .flatten()
         }
         fn m2da_string_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<String> {
             self.asked.borrow_mut().push(column_hash as u32);
-            (table == crate::tables::TABLE_APPEARANCE && row == ROW)
+            (table == crate::TABLE_APPEARANCE && row == ROW)
                 .then(|| {
                     self.strings
                         .iter()
@@ -1605,15 +1605,15 @@ mod tests {
         let mut w = crate::world::World::default();
         let hero = w.hero();
         let here = w.get(hero).unwrap().area;
-        let c = w.add(crate::ObjectType::Creature, "c", "", here, Vec3::ZERO);
+        let c = w.add(crate::world::ObjectType::Creature, "c", "", here, Vec3::ZERO);
         (w, c)
     }
 
     /// Hides a creature and lets its fade run out (`CCCreature::SetVisible(0)` 0x006AA890 storing 0 at +0xAA4, 0x006AA8E2).
     fn hide(w: &mut crate::world::World, c: u32) {
-        crate::party::set_visible(w, c, false, 0.0, 0.0);
-        crate::party::tick_scene(w, 1.0, 1.0);
-        crate::party::tick_scene(w, 1.0, 1.0);
+        crate::game::party::set_visible(w, c, false, 0.0, 0.0);
+        crate::game::party::tick_scene(w, 1.0, 1.0);
+        crate::game::party::tick_scene(w, 1.0, 1.0);
     }
 
     /// `MovementController::OnAnimEvent` (0x00A631F0): a creature drawn (+0x74 set) has its clip events reach its anim
@@ -1621,8 +1621,8 @@ mod tests {
     #[test]
     fn on_anim_event_0x00a631f0_forwards_for_a_creature_drawn() {
         let (mut w, c) = world_with_creature();
-        crate::party::set_visible(&mut w, c, true, 0.0, 0.0);
-        assert!(crate::party::controller_drawn(&w, c));
+        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        assert!(crate::game::party::controller_drawn(&w, c));
         assert!(on_anim_event(&w, c));
     }
 
@@ -1631,7 +1631,7 @@ mod tests {
     fn on_anim_event_0x00a631f0_drops_the_event_of_a_creature_not_drawn() {
         let (mut w, c) = world_with_creature();
         hide(&mut w, c);
-        assert!(!crate::party::controller_drawn(&w, c), "hidden");
+        assert!(!crate::game::party::controller_drawn(&w, c), "hidden");
         assert!(!on_anim_event(&w, c));
         w.destroy(c);
         assert!(!on_anim_event(&w, c), "gone");
@@ -1644,7 +1644,7 @@ mod tests {
         let (mut w, c) = world_with_creature();
         hide(&mut w, c);
         assert!(!on_anim_event(&w, c));
-        crate::party::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(on_anim_event(&w, c));
     }
 
@@ -2026,16 +2026,16 @@ mod tests {
         let target = Vec3::new(1.0, 5.0, 0.0);
         let here = Vec2::new(0.0, 0.0);
         let stepped = step_position(here, Vec2::new(1.0, 0.0), 1.0, |from| {
-            Some(crate::strafe::direction_to_target(from.extend(0.0), target))
+            Some(crate::ai::strafe::direction_to_target(from.extend(0.0), target))
         });
         let controller = movement_controller::MovementController::<()> {
             motion: Motion::Moving,
             desired_facing: Vec3::new(1.0, 0.0, 0.0),
             ..Default::default()
         };
-        let aim = crate::strafe::direction_to_target(stepped.position.extend(0.0), target);
+        let aim = crate::ai::strafe::direction_to_target(stepped.position.extend(0.0), target);
         assert_eq!(aim, Vec3::new(0.0, 1.0, 0.0));
-        assert_ne!(aim, crate::strafe::direction_to_target(here.extend(0.0), target));
+        assert_ne!(aim, crate::ai::strafe::direction_to_target(here.extend(0.0), target));
         assert_eq!(controller.turn_target(Some(aim)), Some(Vec3::new(0.0, 1.0, 0.0)));
     }
 
@@ -2869,7 +2869,7 @@ mod tests {
     /// The weight the exe stores for a strafe `angle` on its ramps: the difference from the right angle over it, taken in
     /// double and rounded to a float once (0x00A6A19B..0x00A6A1D0).
     fn ramp(angle: f32) -> f32 {
-        use crate::strafe::STRAFE_RIGHT_ANGLE;
+        use crate::ai::strafe::STRAFE_RIGHT_ANGLE;
         ((STRAFE_RIGHT_ANGLE - f64::from(angle)).abs() / STRAFE_RIGHT_ANGLE) as f32
     }
 
@@ -2877,7 +2877,7 @@ mod tests {
     /// alone of the two; the weight 1 under 1 degree, (90 - angle) / 90 from 1 degree (itself on the ramp).
     #[test]
     fn a_strafe_under_89_degrees_is_forward_with_the_forward_ramp() {
-        use crate::strafe::{STRAFE_FORWARD_UNDER, strafe};
+        use crate::ai::strafe::{STRAFE_FORWARD_UNDER, strafe};
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
         assert!(ahead.forward && !ahead.backward);
         assert_eq!(ahead.strafe_weight, 1.0);
@@ -2899,7 +2899,7 @@ mod tests {
     /// nor bit 2, the weight 0.
     #[test]
     fn a_strafe_from_89_to_91_degrees_or_nan_is_neither_way_with_no_weight() {
-        use crate::strafe::{STRAFE_BACKWARD_OVER, STRAFE_FORWARD_UNDER, strafe};
+        use crate::ai::strafe::{STRAFE_BACKWARD_OVER, STRAFE_FORWARD_UNDER, strafe};
         let side = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, true));
         assert!(!side.forward && !side.backward);
         assert_eq!(side.strafe_weight, 0.0);
@@ -2913,7 +2913,7 @@ mod tests {
     /// (itself on the ramp), 1 above.
     #[test]
     fn a_strafe_over_91_degrees_is_backward_with_the_backward_ramp() {
-        use crate::strafe::{STRAFE_BACK_FULL, strafe};
+        use crate::ai::strafe::{STRAFE_BACK_FULL, strafe};
         let back = compute_move_flags(&move_input(Vec3::new(0.0, -1.0, 0.0), UP, UP, 1.0, true));
         assert!(back.backward && !back.forward);
         assert_eq!(back.strafe_weight, 1.0);
@@ -2932,7 +2932,7 @@ mod tests {
     /// bit 0x20 (a z of 0 or a NaN too); at the ends, past them, or for a NaN angle, none.
     #[test]
     fn the_strafe_side_is_the_cross_products_sign_inside_the_ends() {
-        use crate::strafe::{STRAFE_BACK_FULL, strafe};
+        use crate::ai::strafe::{STRAFE_BACK_FULL, strafe};
         let right = compute_move_flags(&move_input(Vec3::new(1.0, 1.0, 0.0), UP, UP, 1.0, true));
         assert!(right.strafe_right && !right.strafe_left);
         let left = compute_move_flags(&move_input(Vec3::new(-1.0, 1.0, 0.0), UP, UP, 1.0, true));
@@ -2993,7 +2993,7 @@ mod tests {
     /// sidestep to the right all on `walkfr`, a backward slant to the left shared by `walkb` and `walkbl`.
     #[test]
     fn the_strafe_leaves_take_the_flags_and_the_weight() {
-        use crate::strafe::weights;
+        use crate::ai::strafe::weights;
         let ahead = compute_move_flags(&move_input(UP, UP, UP, 1.0, true));
         assert_eq!(weights(ahead.strafe()), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         let side = compute_move_flags(&move_input(Vec3::new(1.0, 0.0, 0.0), UP, UP, 1.0, true));
@@ -3394,15 +3394,15 @@ mod tests {
 #[cfg(test)]
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
 mod controller_tests {
-    use crate::math::Vec2;
-    use crate::math::Vec3;
-    use crate::movement::{
+    use crate::ai::movement::{
         CONTROLLER_ON_EVENT, INTERACTION_COUNT, MANUAL_PLACEMENT, apply_controller_interaction, controller_included,
         disable_controller_collision, enable_controller_collision, obstacles, plain_placed,
         refresh_controller_interaction, set_controller_interaction_count,
     };
+    use crate::math::Vec2;
+    use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{Functions, ObjectType};
+    use crate::{scripting::functions::Functions, world::ObjectType};
     use std::collections::HashMap;
 
     /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
@@ -3411,7 +3411,7 @@ mod controller_tests {
     fn obstacles_are_the_scenes_creatures() {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
-        let met = |w: &mut crate::World| {
+        let met = |w: &mut crate::world::World| {
             let f = Functions::new(w);
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
                 .iter()
@@ -3424,8 +3424,10 @@ mod controller_tests {
         // A placeable beside it is no creature of the scene.
         /// Fixture: where the placeable stands, within the walker's reach.
         const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
-        w.add(crate::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
-        crate::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        w.add(crate::world::ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
+        crate::game::combat::perception::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
         let after = met(&mut w);
         assert!(after.contains(&Vec3::new(1.0, 0.0, 0.0)));
         assert!(!after.contains(&PLACEABLE_AT));
@@ -3438,8 +3440,10 @@ mod controller_tests {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let blocking = |w: &mut crate::World| {
-            crate::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        let blocking = |w: &mut crate::world::World| {
+            crate::game::combat::perception::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
+                crate::world::rooms::RoomMask::ALL
+            });
             let f = Functions::new(w);
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0)).len()
         };
@@ -3587,7 +3591,7 @@ mod controller_tests {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let meets_other = |w: &mut crate::World| {
+        let meets_other = |w: &mut crate::world::World| {
             let f = Functions::new(w);
             let at = f.world.get(other).unwrap().position;
             obstacles(&f, walker, &HashMap::new(), Vec2::new(1.0, 0.0))
@@ -3600,22 +3604,22 @@ mod controller_tests {
         set_controller_interaction_count(&mut w, other, NEGATIVE);
         assert!(meets_other(&mut w));
         // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
-        crate::set_visible(&mut w, other, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, other, false, 0.0, 0.0);
         assert!(!meets_other(&mut w));
-        crate::set_visible(&mut w, other, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, other, true, 0.0, 0.0);
         assert!(meets_other(&mut w));
     }
 
     /// A shown creature (with its controller flag as applied, as each test below reads it).
-    fn shown_creature() -> (crate::World, u32) {
+    fn shown_creature() -> (crate::world::World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.get(c).unwrap().scene.shown());
         (w, c)
     }
 
-    fn included(w: &crate::World, c: u32) -> bool {
-        crate::movement::controller_included(w.get(c).unwrap())
+    fn included(w: &crate::world::World, c: u32) -> bool {
+        crate::ai::movement::controller_included(w.get(c).unwrap())
     }
 
     /// 0x0069EB70/0x0069EB84: a non-zero argument and the visible byte set call slot +0x2c with 0, INCLUDE.
@@ -3643,7 +3647,7 @@ mod controller_tests {
     #[test]
     fn apply_controller_interaction_0x0069eb60_excludes_a_hidden_creature_whatever_the_byte() {
         let (mut w, c) = shown_creature();
-        crate::party::set_visibility_target(&mut w, c, false);
+        crate::game::party::set_visibility_target(&mut w, c, false);
         apply_controller_interaction(&mut w, c, 1);
         assert!(!included(&w, c));
     }
@@ -3689,7 +3693,7 @@ mod controller_tests {
     #[test]
     fn set_controller_interaction_count_0x0069ebb0_stores_but_excludes_a_hidden_creature() {
         let (mut w, c) = shown_creature();
-        crate::party::set_visibility_target(&mut w, c, false);
+        crate::game::party::set_visibility_target(&mut w, c, false);
         set_controller_interaction_count(&mut w, c, 1);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 1);
         assert!(!included(&w, c));
@@ -3700,7 +3704,7 @@ mod controller_tests {
     fn apply_controller_interaction_0x0069eb60_flag_stays_until_the_next_call() {
         let (mut w, c) = shown_creature();
         apply_controller_interaction(&mut w, c, 1);
-        crate::party::set_visibility_target(&mut w, c, false);
+        crate::game::party::set_visibility_target(&mut w, c, false);
         assert!(included(&w, c));
         apply_controller_interaction(&mut w, c, 1);
         assert!(!included(&w, c));
@@ -3749,7 +3753,7 @@ mod controller_tests {
         let (mut w, c) = shown_creature();
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 3);
         apply_controller_interaction(&mut w, c, 1);
-        crate::party::set_visibility_target(&mut w, c, false);
+        crate::game::party::set_visibility_target(&mut w, c, false);
         refresh_controller_interaction(&mut w, c);
         assert!(!included(&w, c));
     }
@@ -3772,13 +3776,13 @@ mod controller_tests {
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, 1);
-        crate::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(!included(&w, c));
-        crate::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(included(&w, c));
         w.get_mut(c).unwrap().state.insert(INTERACTION_COUNT, -1);
-        crate::set_visible(&mut w, c, false, 0.0, 0.0);
-        crate::set_visible(&mut w, c, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, c, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(!included(&w, c));
     }
 
@@ -3787,7 +3791,7 @@ mod controller_tests {
     /// applies nothing.
     #[test]
     fn adjust_controller_interaction_count_0x006a0e30_applies_only_when_the_count_crosses_zero() {
-        use crate::combat::deathblow::adjust_controller_interaction_count;
+        use crate::game::combat::deathblow::adjust_controller_interaction_count;
         let (mut w, c) = shown_creature();
         adjust_controller_interaction_count(&mut w, c, false);
         assert_eq!(w.get(c).unwrap().state[INTERACTION_COUNT], 0);
@@ -3810,7 +3814,7 @@ mod controller_tests {
     /// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.
     struct Decay;
 
-    impl crate::Data for Decay {
+    impl crate::world::game::Data for Decay {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -3839,13 +3843,13 @@ mod controller_tests {
         }
         w.get_mut(kept).unwrap().appearance = 2;
         let d = Decay;
-        assert!(crate::movement::plain_placed(&mut w, Some(&d), corpse));
+        assert!(crate::ai::movement::plain_placed(&mut w, Some(&d), corpse));
         assert!(
-            !crate::movement::plain_placed(&mut w, Some(&d), kept),
+            !crate::ai::movement::plain_placed(&mut w, Some(&d), kept),
             "decay 2: the capsule stays"
         );
-        assert!(!crate::movement::plain_placed(&mut w, Some(&d), alive));
+        assert!(!crate::ai::movement::plain_placed(&mut w, Some(&d), alive));
         disable_controller_collision(&mut w, kept);
-        assert!(crate::movement::plain_placed(&mut w, Some(&d), kept), "+0x420 set");
+        assert!(crate::ai::movement::plain_placed(&mut w, Some(&d), kept), "+0x420 set");
     }
 }

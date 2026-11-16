@@ -5,9 +5,9 @@
 
 pub mod use_ability;
 
-use crate::World;
+use crate::game::swing::IMPACT_AT;
 use crate::math::Vec3;
-use crate::swing::IMPACT_AT;
+use crate::world::World;
 
 /// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
 /// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md).
@@ -107,7 +107,7 @@ pub fn cast_impacts(own: Option<&[f32]>, flight: bool, events: [Option<f32>; 3],
 }
 
 /// An aimed ability's shot (abi_base `Flags` & 1, a bow talent), its steps as a ranged attack's (`swing::plan_shot`): Aim for its
-/// step's seconds ([`crate::swing::aim_step`], `QueueAimFireIfSeen` 0x007A4DD0), the aim's loop for SetAimLoopDuration's seconds (`wait`) where the
+/// step's seconds ([`crate::game::swing::aim_step`], `QueueAimFireIfSeen` 0x007A4DD0), the aim's loop for SetAimLoopDuration's seconds (`wait`) where the
 /// talent's scripts set one, Fire, its impact at Fire's ProjectileFire event (`fire_launch`, else half of it), then Withdraw.
 /// Each of the aim's loop, Fire and Withdraw begins at a time, none where the creature has no clip.
 #[derive(Debug, PartialEq)]
@@ -121,7 +121,7 @@ pub struct AimedPlan {
     pub until: f32,
 }
 
-/// The plan of an aimed ability begun at `now`: the Aim step's seconds (`aim_length`, [`crate::swing::aim_step`]), the wait, and Fire's and Withdraw's lengths (none: no
+/// The plan of an aimed ability begun at `now`: the Aim step's seconds (`aim_length`, [`crate::game::swing::aim_step`]), the wait, and Fire's and Withdraw's lengths (none: no
 /// clip; a Withdraw counts only with a Fire), whether the creature has the aim's loop clip.
 pub fn plan_aimed(
     now: f32,
@@ -183,7 +183,7 @@ pub fn get_target_hook_node(world: &World, target: u32, hook: &mut u32) -> Optio
 /// already writes the nodes as world places. The fourth float the exe copies with the target's position (the MOVAPS at
 /// 0x007E71AA) has no part in a `Vec3`: every caller reads x, y and z.
 pub fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) -> Vec3 {
-    if target == crate::OBJECT_INVALID {
+    if target == crate::scripting::value::OBJECT_INVALID {
         return point;
     }
     if let Some(node) = get_target_hook_node(world, target, hook) {
@@ -203,7 +203,7 @@ pub fn conjure_loop_from(now: f32, seconds: f32, start: Option<f32>, looped: boo
 
 /// The sub-action types whose step keeps the creature's progress bar (`CSSubActionHandler`'s list at +0x50, filled by `Initialize`
 /// 0x007AB8D0 with the one value 7): the conjure.
-const PROGRESS_KINDS: [u32; 1] = [crate::commands::SUBACTION_CONJURE];
+const PROGRESS_KINDS: [u32; 1] = [crate::game::commands::SUBACTION_CONJURE];
 
 /// A creature's sub-action progress (`SubActionProgress`, a `ClampedUnitFloat`: the kind of sub-action it shows, its value in
 /// [0, 1] and the byte at +0x14 that says a different one holds it; `CCCreature::GetOrCreateSubActionProgress` 0x006AB440).
@@ -329,7 +329,7 @@ pub fn wants_action_bar(progress: &SubActionProgress) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ObjectType;
+    use crate::world::ObjectType;
 
     /// AnimationStepLength (0x006957A0) over the arcane horror's casts, its nodes' lengths from its files: Cast Direct
     /// (246, 1300 ms) runs on into Cast Direct end (290, 767 ms), Cast Area (247, 2267 ms) into Cast Area end (291), which it
@@ -469,17 +469,17 @@ mod tests {
     #[test]
     fn a_conjures_bar_follows_its_step_and_a_partway_bar_is_not_taken() {
         let mut bar = SubActionProgress::default();
-        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
-        bar.end(crate::commands::SUBACTION_CONJURE, 500, 1000, 0);
+        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
+        bar.end(crate::game::commands::SUBACTION_CONJURE, 500, 1000, 0);
         assert_eq!(bar.value, 0.5);
-        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
         assert!(
-            bar.held && bar.kind == crate::commands::SUBACTION_CONJURE,
+            bar.held && bar.kind == crate::game::commands::SUBACTION_CONJURE,
             "an animation does not take a partway bar"
         );
-        bar.end(crate::commands::SUBACTION_CONJURE, 1000, 1000, 1);
+        bar.end(crate::game::commands::SUBACTION_CONJURE, 1000, 1000, 1);
         assert_eq!(bar.value, 1.0);
-        bar.end(crate::commands::SUBACTION_CONJURE, 0, 1000, -1);
+        bar.end(crate::game::commands::SUBACTION_CONJURE, 0, 1000, -1);
         assert_eq!(bar.value, 0.0);
     }
 
@@ -492,12 +492,12 @@ mod tests {
         assert!(!wants_action_bar(&bar));
         assert_eq!(sent.update(&bar), Some((0.0, false)), "the first update always sends");
         assert_eq!(sent.update(&bar), None);
-        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
-        bar.end(crate::commands::SUBACTION_CONJURE, 250, 1000, 0);
+        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
+        bar.end(crate::game::commands::SUBACTION_CONJURE, 250, 1000, 0);
         assert!(wants_action_bar(&bar));
         assert_eq!(sent.update(&bar), Some((0.25, false)));
         assert_eq!(sent.update(&bar), None);
-        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
         assert_eq!(
             sent.update(&bar),
             Some((0.25, true)),
@@ -512,16 +512,16 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, c, crate::commands::SUBACTION_CONJURE, 400, 1000, 0);
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_PENDING, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 400, 1000, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_PENDING, 0);
         assert!(
             w.get(c).unwrap().progress.held,
             "the pending step finds the old bar partway"
         );
         sub_action_pending_done(&mut w, c);
         assert_eq!(w.get(c).unwrap().progress, SubActionProgress::default());
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
         assert!(!w.get(c).unwrap().progress.held);
     }
 
@@ -532,8 +532,8 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(1.0, 0.0, 0.0));
-        sub_action_begin(&mut w, a, crate::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, a, crate::commands::SUBACTION_CONJURE, 500, 1000, 0);
+        sub_action_begin(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, a, crate::game::commands::SUBACTION_CONJURE, 500, 1000, 0);
         assert_eq!(w.get(a).unwrap().progress.value, 0.5);
         assert_eq!(w.get(b).unwrap().progress, SubActionProgress::default());
     }
@@ -556,9 +556,9 @@ mod tests {
         );
         assert!(!wants_action_bar(&progress));
         // A record of kind 0 is "none": any sub-action takes it, even one that keeps no bar.
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
         let taken = w.get(c).unwrap().progress;
-        assert_eq!(taken.kind, crate::commands::SUBACTION_ANIMATION);
+        assert_eq!(taken.kind, crate::game::commands::SUBACTION_ANIMATION);
         assert!(!taken.held);
     }
 
@@ -569,15 +569,15 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_CONJURE, 0);
-        sub_action_end(&mut w, c, crate::commands::SUBACTION_CONJURE, 300, 1000, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 0);
+        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_CONJURE, 300, 1000, 0);
         let left = w.get(c).unwrap().progress;
-        assert_eq!(left.kind, crate::commands::SUBACTION_CONJURE);
+        assert_eq!(left.kind, crate::game::commands::SUBACTION_CONJURE);
         assert!((left.value - 0.3).abs() < 1e-6);
         // A step that has spent time leaves it alone; the next sub-action finds the same partway bar and holds it.
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 5);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 5);
         assert_eq!(w.get(c).unwrap().progress, left);
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
         let held = w.get(c).unwrap().progress;
         assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
     }
@@ -585,7 +585,7 @@ mod tests {
     /// A conjure going on stores its own progress, time spent over its length (`SubAction::GetProgress` 0x00742160).
     #[test]
     fn a_timed_sub_actions_progress_is_time_spent_over_its_length() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         let mut bar = SubActionProgress::default();
         bar.end(conjure, 500, 1000, 0);
         assert_eq!(bar.value, 0.5);
@@ -599,7 +599,7 @@ mod tests {
     /// value leaves the held byte as it was (`ClampedUnitFloat::SetValue`).
     #[test]
     fn an_untimed_sub_actions_progress_is_one() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         for length in [0, -1, -1000] {
             let mut bar = SubActionProgress {
                 kind: conjure,
@@ -616,7 +616,7 @@ mod tests {
     /// being neither 0 nor 1, clears the held byte first (`GetProgress` 0x00742160 into `StoreProgress` 0x007A3130).
     #[test]
     fn progress_past_the_length_is_unclamped_until_stored() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         let mut bar = SubActionProgress {
             kind: conjure,
             value: 0.5,
@@ -643,18 +643,21 @@ mod tests {
         let records = [
             SubActionProgress::default(),
             SubActionProgress {
-                kind: crate::commands::SUBACTION_CONJURE,
+                kind: crate::game::commands::SUBACTION_CONJURE,
                 value: 0.4,
                 held: false,
             },
             SubActionProgress {
-                kind: crate::commands::SUBACTION_ANIMATION,
+                kind: crate::game::commands::SUBACTION_ANIMATION,
                 value: 1.0,
                 held: true,
             },
         ];
         for record in records {
-            for kind in [crate::commands::SUBACTION_CONJURE, crate::commands::SUBACTION_ANIMATION] {
+            for kind in [
+                crate::game::commands::SUBACTION_CONJURE,
+                crate::game::commands::SUBACTION_ANIMATION,
+            ] {
                 for spent in [1, 5, -3] {
                     let mut bar = record;
                     bar.begin(kind, spent);
@@ -672,8 +675,8 @@ mod tests {
             value: 0.5,
             held: false,
         };
-        bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
-        assert_eq!(bar.kind, crate::commands::SUBACTION_ANIMATION);
+        bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
+        assert_eq!(bar.kind, crate::game::commands::SUBACTION_ANIMATION);
         assert_eq!(bar.value, 0.0);
         assert!(!bar.held);
     }
@@ -683,12 +686,12 @@ mod tests {
     fn execute_gives_an_empty_or_full_record_to_any_kind() {
         for value in [0.0, 1.0] {
             let mut bar = SubActionProgress {
-                kind: crate::commands::SUBACTION_CONJURE,
+                kind: crate::game::commands::SUBACTION_CONJURE,
                 value,
                 held: false,
             };
-            bar.begin(crate::commands::SUBACTION_ANIMATION, 0);
-            assert_eq!(bar.kind, crate::commands::SUBACTION_ANIMATION, "value {value}");
+            bar.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
+            assert_eq!(bar.kind, crate::game::commands::SUBACTION_ANIMATION, "value {value}");
             assert_eq!(bar.value, 0.0, "value {value}");
             assert!(!bar.held, "value {value}");
         }
@@ -699,32 +702,35 @@ mod tests {
     #[test]
     fn execute_lets_the_conjure_take_a_partway_record() {
         let mut bar = SubActionProgress {
-            kind: crate::commands::SUBACTION_ANIMATION,
+            kind: crate::game::commands::SUBACTION_ANIMATION,
             value: 0.6,
             held: false,
         };
-        bar.begin(crate::commands::SUBACTION_CONJURE, 0);
-        assert_eq!(bar.kind, crate::commands::SUBACTION_CONJURE);
+        bar.begin(crate::game::commands::SUBACTION_CONJURE, 0);
+        assert_eq!(bar.kind, crate::game::commands::SUBACTION_CONJURE);
         assert_eq!(bar.value, 0.0);
         // Its own partway bar too: a second conjure starts it again from empty.
         let mut own = SubActionProgress {
-            kind: crate::commands::SUBACTION_CONJURE,
+            kind: crate::game::commands::SUBACTION_CONJURE,
             value: 0.3,
             held: false,
         };
-        own.begin(crate::commands::SUBACTION_CONJURE, 0);
-        assert_eq!((own.kind, own.value), (crate::commands::SUBACTION_CONJURE, 0.0));
+        own.begin(crate::game::commands::SUBACTION_CONJURE, 0);
+        assert_eq!((own.kind, own.value), (crate::game::commands::SUBACTION_CONJURE, 0.0));
     }
 
     /// A kind that keeps no bar, finding a partway record, only sets the held byte (0x007A7390): kind and value stand. That
     /// is so even when the record is its own kind's, as the test is the list, not the kind it holds.
     #[test]
     fn execute_holds_a_partway_record_for_a_kind_that_keeps_no_bar() {
-        for holder in [crate::commands::SUBACTION_CONJURE, crate::commands::SUBACTION_ANIMATION] {
+        for holder in [
+            crate::game::commands::SUBACTION_CONJURE,
+            crate::game::commands::SUBACTION_ANIMATION,
+        ] {
             for kind in [
-                crate::commands::SUBACTION_ANIMATION,
-                crate::commands::SUBACTION_CAST,
-                crate::commands::SUBACTION_PENDING,
+                crate::game::commands::SUBACTION_ANIMATION,
+                crate::game::commands::SUBACTION_CAST,
+                crate::game::commands::SUBACTION_PENDING,
             ] {
                 let mut bar = SubActionProgress {
                     kind: holder,
@@ -750,24 +756,24 @@ mod tests {
     #[test]
     fn execute_taking_a_record_keeps_its_held_byte() {
         let mut empty = SubActionProgress {
-            kind: crate::commands::SUBACTION_CONJURE,
+            kind: crate::game::commands::SUBACTION_CONJURE,
             value: 0.0,
             held: true,
         };
-        empty.begin(crate::commands::SUBACTION_ANIMATION, 0);
+        empty.begin(crate::game::commands::SUBACTION_ANIMATION, 0);
         assert_eq!(
             (empty.kind, empty.value, empty.held),
-            (crate::commands::SUBACTION_ANIMATION, 0.0, true)
+            (crate::game::commands::SUBACTION_ANIMATION, 0.0, true)
         );
         let mut partway = SubActionProgress {
-            kind: crate::commands::SUBACTION_ANIMATION,
+            kind: crate::game::commands::SUBACTION_ANIMATION,
             value: 0.5,
             held: true,
         };
-        partway.begin(crate::commands::SUBACTION_CONJURE, 0);
+        partway.begin(crate::game::commands::SUBACTION_CONJURE, 0);
         assert_eq!(
             (partway.kind, partway.value, partway.held),
-            (crate::commands::SUBACTION_CONJURE, 0.0, true)
+            (crate::game::commands::SUBACTION_CONJURE, 0.0, true)
         );
     }
 
@@ -775,7 +781,7 @@ mod tests {
     /// empty for any other answer.
     #[test]
     fn execute_stores_a_conjures_answer_after_its_step() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         for (result, want) in [(0, 0.4), (1, 1.0), (-1, 0.0), (2, 0.0), (-7, 0.0)] {
             let mut bar = SubActionProgress::default();
             bar.begin(conjure, 0);
@@ -789,13 +795,13 @@ mod tests {
     #[test]
     fn execute_stores_nothing_for_a_kind_that_keeps_no_bar() {
         for kind in [
-            crate::commands::SUBACTION_ANIMATION,
-            crate::commands::SUBACTION_CAST,
-            crate::commands::SUBACTION_PENDING,
+            crate::game::commands::SUBACTION_ANIMATION,
+            crate::game::commands::SUBACTION_CAST,
+            crate::game::commands::SUBACTION_PENDING,
         ] {
             for result in [0, 1, -1] {
                 let record = SubActionProgress {
-                    kind: crate::commands::SUBACTION_CONJURE,
+                    kind: crate::game::commands::SUBACTION_CONJURE,
                     value: 0.25,
                     held: true,
                 };
@@ -810,7 +816,7 @@ mod tests {
     /// value past the length clamps to full but still clears it, and done or failed leaves it.
     #[test]
     fn execute_store_clears_the_held_byte_only_for_a_value_strictly_between() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         let held = SubActionProgress {
             kind: conjure,
             value: 0.5,
@@ -836,11 +842,11 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         sub_action_begin(&mut w, c, conjure, 0);
         sub_action_end(&mut w, c, conjure, 700, 1000, 0);
-        sub_action_begin(&mut w, c, crate::commands::SUBACTION_ANIMATION, 0);
-        sub_action_end(&mut w, c, crate::commands::SUBACTION_ANIMATION, 100, 1000, 0);
+        sub_action_begin(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 0);
+        sub_action_end(&mut w, c, crate::game::commands::SUBACTION_ANIMATION, 100, 1000, 0);
         assert!(w.get(c).unwrap().progress.held);
         sub_action_begin(&mut w, c, conjure, 0);
         assert_eq!(
@@ -872,7 +878,10 @@ mod tests {
         let (w, _) = target_with_nodes(vec![(1, Vec3::new(4.0, 5.0, 1.2))]);
         let point = Vec3::new(7.0, 8.0, 0.5);
         let mut hook = 3;
-        assert_eq!(get_destination(&w, crate::OBJECT_INVALID, &mut hook, point), point);
+        assert_eq!(
+            get_destination(&w, crate::scripting::value::OBJECT_INVALID, &mut hook, point),
+            point
+        );
         assert_eq!(hook, 3);
     }
 
@@ -955,27 +964,27 @@ mod tests {
         let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
         let area = w.get(t).unwrap().area;
         let p = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().projectile = Some(crate::Projectile {
+        w.get_mut(p).unwrap().projectile = Some(crate::game::effects::projectiles::Projectile {
             kind: 1,
             point: Vec3::ZERO,
             target: t,
             crust: 0,
             hook: 0,
             wide_angle: false,
-            event_target: crate::OBJECT_INVALID,
-            owner: crate::OBJECT_INVALID,
+            event_target: crate::scripting::value::OBJECT_INVALID,
+            owner: crate::scripting::value::OBJECT_INVALID,
             base_item: 0,
             launched: true,
             impact: None,
             flight: None,
-            flying: crate::Flying::new(Vec3::ZERO),
+            flying: crate::game::combat::attack::Flying::new(Vec3::ZERO),
             hits: Vec::new(),
             last: 0.0,
             landed: false,
             marked_for_removal: false,
         });
         w.now = 1.0;
-        crate::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
         let o = w.get(p).unwrap();
         assert_eq!(o.projectile.as_ref().unwrap().hook, FALLBACK_TARGET_HOOK);
         assert_eq!(
@@ -989,7 +998,7 @@ mod tests {
     /// full value leaves the held byte as it was.
     #[test]
     fn a_done_step_stores_a_full_bar() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         for (spent, length) in [(100, 1000), (0, 1000), (5000, 1000), (0, 0)] {
             let mut bar = SubActionProgress {
                 kind: conjure,
@@ -1006,7 +1015,7 @@ mod tests {
     /// the held byte as it was.
     #[test]
     fn a_failed_step_stores_an_empty_bar() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
         for result in [-1, 2, 3, i32::MIN] {
             let mut bar = SubActionProgress {
                 kind: conjure,
@@ -1023,8 +1032,8 @@ mod tests {
     /// step that stores is a conjure's and the bar is another's.
     #[test]
     fn storing_progress_keeps_the_bars_kind() {
-        let conjure = crate::commands::SUBACTION_CONJURE;
-        let other = crate::commands::SUBACTION_ANIMATION;
+        let conjure = crate::game::commands::SUBACTION_CONJURE;
+        let other = crate::game::commands::SUBACTION_ANIMATION;
         for result in [0, 1, -1] {
             let mut bar = SubActionProgress {
                 kind: other,

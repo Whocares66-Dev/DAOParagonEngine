@@ -37,7 +37,7 @@ pub fn target_pull_direction(delta: Vec3, velocity: Vec3) -> Vec3 {
 // Contract of the pull toward a target, through core's public API.
 mod particle_pull_tests {
     use crate::math::Vec3;
-    use crate::particle_pull::{ON_TARGET_SQUARED, target_pull_direction};
+    use crate::rendering::particle_pull::{ON_TARGET_SQUARED, target_pull_direction};
 
     /// 0x0057C209: past the squared distance 1e-12 the pull is the line to the target made unit, whatever the velocity.
     #[test]

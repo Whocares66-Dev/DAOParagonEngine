@@ -1387,7 +1387,7 @@ mod tests {
     /// offset the other side was owed (0x006850A0-0x006850CA), so more than `count` come back.
     #[test]
     fn get_nearest_objects_to_location_0x00684dd0_walks_one_minus_one_minus_two_and_inserts_the_stopper() {
-        use crate::area_index::{Spatial, nearest_objects};
+        use crate::world::area_index::{Spatial, nearest_objects};
         let sorted: Vec<u32> = (0..10).collect();
         let info = |id: u32| {
             Some(Spatial {
@@ -1740,8 +1740,8 @@ mod tests {
 /// public API alone (#438).
 #[cfg(test)]
 mod area_load_tests {
-    use crate::area_index::CreatureSelection;
-    use crate::area_rules::names;
+    use crate::world::area::names;
+    use crate::world::area_index::CreatureSelection;
 
     /// `CCArea::ReadCreatureList` (0x00683820): the area's minimum importance comes from the graphics detail
     /// (ClientOptions +0x4F0, `VideoOptions.GraphicsDetailLevel`, default 3), not the difficulty. A save made at 1, the
@@ -1889,14 +1889,14 @@ mod area_load_tests {
     fn read_creature_list_0x00683820_skips_a_saved_creature_the_world_holds() {
         let mut world = crate::world::World::default();
         let member = world.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "alistair",
             "gen00fl_alistair",
             0,
             crate::math::Vec3::new(0.0, 0.0, 0.0),
         );
-        assert!(!crate::area_index::saved_creature_is_made(&world, member));
-        assert!(crate::area_index::saved_creature_is_made(&world, member + 1000));
+        assert!(!crate::world::area_index::saved_creature_is_made(&world, member));
+        assert!(crate::world::area_index::saved_creature_is_made(&world, member + 1000));
     }
 
     /// `CCArea::ReadCreatureList` (0x00683820): the area's list holds the save's kept creatures first, in the save's order (the

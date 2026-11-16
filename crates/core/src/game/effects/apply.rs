@@ -74,7 +74,7 @@ pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
 /// the manager finds no visual of that handle (0x0079ECB4) and nothing is laid. A holder with no list (slot +8, 0x0079F7D8)
 /// answers none.
 pub fn select_top_effect_visual(
-    data: &dyn crate::Data,
+    data: &dyn crate::world::game::Data,
     world: &World,
     holder: u32,
     effect: Option<&EffectData>,
@@ -89,7 +89,7 @@ pub fn select_top_effect_visual(
     if let Some(e) = effect.filter(|_| !applying) {
         filter = filter.exclude(Test::Id(e.id));
     }
-    let priority = |e: &EffectData| crate::emitter::get_row_priority(data, row(e) as u32);
+    let priority = |e: &EffectData| crate::rendering::emitter::get_row_priority(data, row(e) as u32);
     let mut best = effect.filter(|_| applying).map_or(0, priority);
     let mut top = None;
     for e in effects.iter().filter(|e| filter.matches_all(e)) {
@@ -193,7 +193,7 @@ fn equipped_items(world: &World, creature: u32) -> Vec<u32> {
 
 /// Part of `CCCreature::SetEquippedItemsEffectsActive` (0x006A00D0): the ask of the host: each equipped item's effects holder gets slot
 /// 0x14 with 0 (`ApplyAllEffects`) when `active`, else slot 0x18 (`RemoveAllEffects`). Its callers: `CCCreature::SetVisible`
-/// (CALL at 0x006AA8D6, [`crate::party`]'s `creature_visible_changed`), `CCCreature::SetLocation` (0x006B6DEC) and
+/// (CALL at 0x006AA8D6, [`crate::game::party`]'s `creature_visible_changed`), `CCCreature::SetLocation` (0x006B6DEC) and
 /// `CCCreature::RemoveFromArea` (0x006B6F44).
 pub(crate) fn request_equipped_items_effects_active(world: &mut World, creature: u32, active: bool) {
     let what = if active {
@@ -298,7 +298,7 @@ pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
     let hidden = !world.interface.loot_shimmer
         || matches!(
             world.interface.game_mode,
-            crate::GameMode::Cutscene | crate::GameMode::Dialog
+            crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog
         );
     let ids: Vec<i32> = world.get(holder).map_or_else(Vec::new, |o| {
         o.effects
@@ -391,7 +391,7 @@ pub(crate) fn apply_all_effects(f: &mut Functions<'_>, holder: u32, events: bool
         super::manager::Callback::Apply,
         events,
     );
-    crate::creature_update::mark_effects_dirty(f.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
+    crate::game::creature_update::mark_effects_dirty(f.world, holder); // the holder's slot 0x34 (CALL EAX at 0x007A16C5)
 }
 
 /// The effects asked of a holder as a whole since the host last drained them ([`World::effects_requests`]), in the order asked:
@@ -549,10 +549,12 @@ impl Functions<'_> {
     /// (0x0074E940), `CCCreature::ShouldShowInteractiveEffect` (0x006BA840), `CCObject`'s own `ReturnFalse` (0x005C5E80).
     fn should_show_interactive_effect(&self, object: u32) -> bool {
         match self.world.get(object).map(|o| o.kind) {
-            Some(ObjectType::Placeable) => {
-                crate::placeable_should_show_interactive_effect(self.world, self.data, object)
+            Some(ObjectType::Placeable) => crate::world::objects::placeables::placeable_should_show_interactive_effect(
+                self.world, self.data, object,
+            ),
+            Some(ObjectType::Creature) => {
+                crate::world::creature::creature_should_show_interactive_effect(self.world, object)
             }
-            Some(ObjectType::Creature) => crate::creature_should_show_interactive_effect(self.world, object),
             _ => false,
         }
     }
@@ -567,7 +569,7 @@ impl Functions<'_> {
         if self.should_show_interactive_effect(object) {
             self.add_interactive_effect(object); // CALL 0x0069B900 at 0x0069BA8D
         } else {
-            crate::combat::remove_innate_type_2_effects(self, object); // CALL 0x0069B830 at 0x0069BA96
+            crate::game::combat::remove_innate_type_2_effects(self, object); // CALL 0x0069B830 at 0x0069BA96
         }
     }
 
@@ -618,7 +620,7 @@ impl Functions<'_> {
     /// invalid ones left out: includeInvalid 0); with `r` still 0 the effect is applied ([`Self::apply_effect`],
     /// `EffectsManager::ApplyEffect` 0x007A0E30); a 1 marks it invalid (`SetInvalidWord(1)`); and then, whatever the result,
     /// it is put in the holder's list (`EffectList::AddEffect` 0x00A64900). So a refused or instant effect is listed too,
-    /// invalid or not, until the holder's next age drops it ([`crate::effects::expire_effects`], `AgeEffect` 0x007A0B10).
+    /// invalid or not, until the holder's next age drops it ([`crate::game::effects::expire_effects`], `AgeEffect` 0x007A0B10).
     /// The type-6 test comes before the death's rewrite of the duration type below: it is the duration the caller gave.
     pub(super) fn hold_effect(&mut self, target: u32, mut e: EffectData) {
         if self.world.get(target).is_none() {
@@ -640,7 +642,7 @@ impl Functions<'_> {
         let Some(o) = self.world.get_mut(target) else { return };
         e.top_skipped = e.invalid; // `EffectList::AddEffect` (0x00A64900): no top for an invalid effect (0x00A6492B)
         o.effects.push(e);
-        crate::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
+        crate::game::creature_update::mark_effects_dirty(self.world, target); // the holder's slot 0x34 (0x0069EB30)
         // What follows the add for an effect the apply kept: the host's visual and pose (the upkeep sum is the apply's own).
         if kept {
             self.world.effect_poses.push((target, id, true));
@@ -723,7 +725,7 @@ impl Functions<'_> {
         // A refused sync effect is marked invalid (0x007A0F21..0x007A10FA) and raises no APPLY_EFFECT (the raise is gated on
         // +0x48 at 0x007A1104); a script that marks it invalid in its APPLY_EFFECT leaves it so. Either way the apply goes on
         // to the lengthening below (the refused sync effect past the upkeep sum, JNZ 0x007A11DC at 0x007A1103) and answers 3 at
-        // the invalid test (0x007A1260). The death's handler runs no sync rule (`crate::sync::refusal` passes the native types).
+        // the invalid test (0x007A1260). The death's handler runs no sync rule (`crate::game::sync::refusal` passes the native types).
         if scripted && self.sync_refused(target, e) {
             e.invalid = true;
         } else if scripted {
@@ -934,7 +936,7 @@ impl Functions<'_> {
         if pictured {
             stop_picture(self.world, holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
         }
-        crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
+        crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
         self.world.effect_poses.push((holder, id, false));
         self.upkeep_sum(holder, e.kind, None);
         remove_effect_tail(self.world, holder, &e);
@@ -983,12 +985,12 @@ impl Functions<'_> {
         self.for_each_matching_effect(holder, &filter, super::manager::Callback::Apply, events);
     }
 
-    /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
+    /// The apply's sync rules (`crate::game::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
     /// a refused sync effect is made invalid, not kept and raises nothing, and its creator's effects of its ability by it
     /// are removed (0x007A0C90; a victim's GRABBED refused ends the grabber's GRABBING, and with it the grab).
     fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
         let Some(data) = self.data else { return false };
-        let Some((why, outranked)) = crate::sync::refusal(self.world, data, holder, e) else {
+        let Some((why, outranked)) = crate::game::sync::refusal(self.world, data, holder, e) else {
             return false;
         };
         self.log.push(format!(
@@ -1002,7 +1004,7 @@ impl Functions<'_> {
         let ends = if outranked {
             creator
         } else {
-            crate::sync::partner(holder, e)
+            crate::game::sync::partner(holder, e)
         };
         self.remove_effects_where(ends, |x| x.ability == ability && x.creator == creator);
         true
@@ -1167,11 +1169,11 @@ pub(crate) fn remove_effect_by_id(f: &mut Functions<'_>, holder: u32, id: i32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::World;
-    use crate::effects::{DURATION_DEATH, DURATION_PERMANENT, TYPE_DEATH};
+    use crate::game::effects::{DURATION_DEATH, DURATION_PERMANENT, TYPE_DEATH};
     use crate::math::Vec3;
     use crate::scripting::functions::Functions;
     use crate::test_support::{creature, world};
+    use crate::world::World;
 
     /// Fixture: a scripted effect type (above the native 0 to 11), with no handler and no row.
     const SCRIPTED: i32 = 10000;
@@ -1185,7 +1187,7 @@ mod tests {
 
     impl crate::world::game::Data for EffectRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::effects::TABLE_EFFECTS {
+            if table != crate::game::effects::TABLE_EFFECTS {
                 return None;
             }
             match column {
@@ -1235,7 +1237,7 @@ mod tests {
     /// one, and keeps the constructor's 0s; 12, the first above the natives, reads its own.
     #[test]
     fn read_effect_row_0x00a650c0_reads_no_row_for_a_native_type() {
-        let last_native = crate::effects::LAST_NATIVE;
+        let last_native = crate::game::effects::LAST_NATIVE;
         for kind in [-1, 1, last_native] {
             assert_eq!(read_row(kind), (0, 0, 0), "type {kind}");
         }
@@ -1349,7 +1351,7 @@ mod tests {
     #[test]
     fn remove_effect_by_id_0x007a1740_ends_an_effect_of_the_id() {
         let (mut w, a, _) = two();
-        let id = add(&mut w, a, SCRIPTED, crate::effects::DURATION_TEMPORARY);
+        let id = add(&mut w, a, SCRIPTED, crate::game::effects::DURATION_TEMPORARY);
         remove_by_id(&mut w, a, id);
         assert!(listed(&w, a).is_empty());
     }

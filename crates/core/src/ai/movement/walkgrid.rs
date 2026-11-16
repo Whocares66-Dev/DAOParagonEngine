@@ -19,24 +19,24 @@
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
 //! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
-//! The committed points are smoothed as the engine does ([`crate::movement::walksmooth`]). Each A* call has its stopwatch
+//! The committed points are smoothed as the engine does ([`crate::ai::movement::walksmooth`]). Each A* call has its stopwatch
 //! (DAOLib's dev/PATHFINDING.md section 11; [`Mover::budget`]).
 //! Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
 //! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
-use crate::SafeProbe;
 use crate::math::angle::RADIANS_PER_DEGREE;
 use crate::math::{Quat, Vec2, Vec3};
 use crate::random::Randoms;
+use crate::world::placement::SafeProbe;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 mod stamps;
-use crate::movement::path_search::{
+use crate::ai::movement::path_search::{
     EngineHeap, HeapItem, HeapState, corner_is_obtuse, get_cell_size, pushed_g2, relaxed_g2,
 };
-pub use crate::movement::path_search::{Mover, UseRing};
+pub use crate::ai::movement::path_search::{Mover, UseRing};
 pub use stamps::CreatureStamp;
 
 /// What NearestFree adds to the distance before it counts a row's points (the double at 0x00B1B7D8, 0x0073E90A), so a
@@ -92,7 +92,7 @@ const NO_PARENT_ENTRANCE: u8 = 0xFF;
 /// The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the super A*,
 /// the first level) and the test is taken on the call where it equals 10, after the setup and before any other step
 /// (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520 answers
-/// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::movement::walksmooth`]).
+/// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::ai::movement::walksmooth`]).
 const REPLAN_CALL: usize = 10;
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
@@ -340,7 +340,7 @@ pub struct Route {
     /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
     /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
     /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
-    /// ([`crate::move_update::path_blocker`]), the object the scripts are then told to use.
+    /// ([`crate::ai::move_update::path_blocker`]), the object the scripts are then told to use.
     pub barred: Option<Vec2>,
 }
 
@@ -613,12 +613,12 @@ impl WalkGrid {
     }
 
     /// The cell a point is in as `Grid::RowOfPoint` (0x00A49410) and `ColumnOfPoint` (0x00A49440) give it
-    /// ([`crate::grid_cell::cell_index`], the grid's padding): a point below the grid's base reads its first
+    /// ([`crate::ai::grid_cell::cell_index`], the grid's padding): a point below the grid's base reads its first
     /// row or column.
     pub fn point_cell(&self, p: Vec2) -> (i32, i32) {
         // The grid's own padding, subtracted at 0x00A49446 (the 0.5 the index adds is the double at 0x00AE70F8).
         let padding = self.padding;
-        let to_cell = |v: f32, base: f32| crate::grid_cell::cell_index(v, base, padding, self.cell);
+        let to_cell = |v: f32, base: f32| crate::ai::grid_cell::cell_index(v, base, padding, self.cell);
         (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x))
     }
 
@@ -741,7 +741,7 @@ impl WalkGrid {
             return true;
         }
         // `Geometry::PointInTriangle` (0x004EB070) of the cell's middle and a, b, c (0x00A47346-0x00A47353).
-        let inside = |p: Vec2| crate::point_in_triangle(p, a, b, c);
+        let inside = |p: Vec2| crate::game::combat::melee_ring::point_in_triangle(p, a, b, c);
         let (row_lo, column_lo) = self.point_cell(min);
         let (row_hi, column_hi) = self.point_cell(max);
         for row in row_lo..=row_hi {
@@ -1410,7 +1410,7 @@ impl WalkGrid {
 
     /// A trap sprung (`RaiseTrapTriggeredEvent` 0x0074F900, whose first act is `UnstampTrapPatch`, CALL 0x0074F925): the
     /// count taken off the placeable's current patch and place, the detected flag left as it is
-    /// ([`crate::traps::raise_trap_triggered_event`]).
+    /// ([`crate::game::traps::raise_trap_triggered_event`]).
     pub fn spring_trap(&mut self, patch: Option<&WalkPatch>, at: Vec2, facing: Vec2) {
         self.unstamp_trap_patch(patch, at, facing);
     }
@@ -2514,7 +2514,7 @@ impl WalkGrid {
             // The mover's own radius when the caller has no probe (no other creature's controller in the ray): IsLocationSafe's
             // s is the controller's +4 (0x0073DEA1), the stamp radius (0x00A62730).
             // The ends are settled where no search is under way (0x0073EB91); FanSearch is called at 0x0073ECF5.
-            let own = crate::SafeProbe {
+            let own = crate::world::placement::SafeProbe {
                 half: m.stamp_radius(), // the controller's +4 (0x0073DEA1: [[+0x10]+4])
                 ..Default::default()
             };
@@ -2643,7 +2643,7 @@ impl WalkGrid {
         None
     }
 
-    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::movement::walksmooth`], 0x00A4C790) or, off,
+    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::ai::movement::walksmooth`], 0x00A4C790) or, off,
     /// the search's cells as they are (the survey's raw measure in doors.rs).
     pub fn find_route_with(
         &self,
@@ -2743,7 +2743,7 @@ struct Driver {
     /// The cells walked, the start first.
     cells: Vec<(i32, i32)>,
     /// The output points and the smoothing's window.
-    smoother: crate::movement::walksmooth::Smoother,
+    smoother: crate::ai::movement::walksmooth::Smoother,
     /// Whether the last leg has been made, and whether it reached the goal.
     done: Option<bool>,
     /// P+0x28: the cell the next leg starts from; P+0x2C: the index of the node it was last aimed at; P+0x48: the failed
@@ -2764,7 +2764,7 @@ impl Driver {
             supers: Vec::new(),
             nodes: Vec::new(),
             cells: vec![start],
-            smoother: crate::movement::walksmooth::Smoother::new(m, smooth),
+            smoother: crate::ai::movement::walksmooth::Smoother::new(m, smooth),
             done: None,
             at: start,
             index: 0,
@@ -2788,7 +2788,7 @@ impl Driver {
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
     ///   call of a done path with no pass to make.
     /// - A call after the setup is a leg only where the smoothing does not take it for a pass
-    ///   ([`crate::movement::walksmooth::Smoother::step`]).
+    ///   ([`crate::ai::movement::walksmooth::Smoother::step`]).
     /// - A leg runs from where the last ended to the next route node's entrance cell, skipping a node on a cell of
     ///   kind 8 or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
     /// - A leg that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
@@ -2809,7 +2809,7 @@ impl Driver {
     ///
     /// `follower` is the walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0), which the call
     /// first takes into the smoothing's W.44 (`max`, 0x00A4E1B0's head); none for a search no walker follows, whose done
-    /// path ends by [`crate::movement::walksmooth::Smoother::is_settled_unfollowed`].
+    /// path ends by [`crate::ai::movement::walksmooth::Smoother::is_settled_unfollowed`].
     fn step(&mut self, grid: &WalkGrid, m: Mover, follower: Option<usize>, far: bool) -> Slice {
         self.calls += 1;
         if let Some(next) = follower {
@@ -5213,7 +5213,7 @@ pub(crate) mod tests {
     #[test]
     fn a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base() {
         let g = make(vec![9u8; 100], 10);
-        let probe = crate::SafeProbe {
+        let probe = crate::world::placement::SafeProbe {
             half: 0.5,
             ..Default::default()
         };
@@ -5254,7 +5254,7 @@ pub(crate) mod tests {
         fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32) -> bool {
             true
         }
-        fn location_ray_clear(&self, probe: &crate::SafeProbe, at: Vec3) -> bool {
+        fn location_ray_clear(&self, probe: &crate::world::placement::SafeProbe, at: Vec3) -> bool {
             self.cast.borrow_mut().push((at, probe.half));
             self.clear
         }
@@ -5278,7 +5278,7 @@ pub(crate) mod tests {
     #[test]
     fn is_location_safe_0x0073de70_casts_nothing_where_is_free_fails() {
         let (g, wall) = walled_once();
-        let probe = crate::SafeProbe {
+        let probe = crate::world::placement::SafeProbe {
             half: SAFE_HALF,
             ..Default::default()
         };
@@ -5298,7 +5298,7 @@ pub(crate) mod tests {
     #[test]
     fn is_location_safe_0x0073de70_a_blocked_ray_answers_0() {
         let (g, _) = walled_once();
-        let probe = crate::SafeProbe {
+        let probe = crate::world::placement::SafeProbe {
             half: SAFE_HALF,
             ..Default::default()
         };
@@ -5313,7 +5313,7 @@ pub(crate) mod tests {
     #[test]
     fn is_location_safe_0x0073de70_tests_is_free_at_half_the_radius() {
         let (g, wall) = walled_once();
-        let probe = crate::SafeProbe {
+        let probe = crate::world::placement::SafeProbe {
             half: SAFE_HALF,
             ..Default::default()
         };
@@ -5328,7 +5328,7 @@ pub(crate) mod tests {
     #[test]
     fn is_location_safe_0x0073de70_without_creature_check_answers_1_on_a_clear_ray() {
         let (g, _) = walled_once();
-        let probe = crate::SafeProbe {
+        let probe = crate::world::placement::SafeProbe {
             half: SAFE_HALF,
             ..Default::default()
         };
@@ -5343,9 +5343,9 @@ pub(crate) mod tests {
     fn is_location_safe_0x0073de70_with_creature_check_tests_the_discs() {
         let (g, _) = walled_once();
         let at = Vec2::new(1.0, 1.0);
-        let probe = |centre: Vec2| crate::SafeProbe {
+        let probe = |centre: Vec2| crate::world::placement::SafeProbe {
             half: 0.5,
-            discs: vec![crate::Disc {
+            discs: vec![crate::world::placement::Disc {
                 id: 1,
                 centre,
                 radius: 0.1,
@@ -6503,7 +6503,7 @@ pub(crate) mod tests {
         let found = ring_spot(&g, Some(&one_cell_patch()), user, plain_ring(), &|_| true, &clear);
         assert!(near(found, line), "{found:?}");
         let crowded = SafeProbe {
-            discs: vec![crate::Disc {
+            discs: vec![crate::world::placement::Disc {
                 id: 1,
                 centre: line,
                 radius: 0.3,
@@ -6803,12 +6803,12 @@ pub(crate) mod tests {
         }
         let original = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
         let mut path = original.clone();
-        let cut = crate::approach::look_ahead_approach(
+        let cut = crate::game::approach::look_ahead_approach(
             &mut path,
             1,
             Vec3::ZERO,
             Vec3::new(3.0, 0.0, 0.0),
-            crate::approach::LOOK_AHEAD_BUDGET,
+            crate::game::approach::LOOK_AHEAD_BUDGET,
             |p, q| WalkGrid::can_walk_straight(None, p, q, NARROW, true, true),
             || 0.0,
         );
@@ -9996,7 +9996,7 @@ pub(crate) mod tests {
             self.cast.set(self.cast.get() + 1);
             self.clear
         }
-        fn location_ray_clear(&self, _: &crate::SafeProbe, _: Vec3) -> bool {
+        fn location_ray_clear(&self, _: &crate::world::placement::SafeProbe, _: Vec3) -> bool {
             true
         }
     }
@@ -10053,7 +10053,7 @@ pub(crate) mod tests {
             self.0.borrow_mut().push(clearance);
             true
         }
-        fn location_ray_clear(&self, _: &crate::SafeProbe, _: Vec3) -> bool {
+        fn location_ray_clear(&self, _: &crate::world::placement::SafeProbe, _: Vec3) -> bool {
             true
         }
     }

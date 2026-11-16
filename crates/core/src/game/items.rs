@@ -293,7 +293,7 @@ impl Default for PropertyVfx {
     fn default() -> Self {
         Self {
             effects: Vec::new(),
-            current: crate::effects::NO_PROPERTY_VFX,
+            current: crate::game::effects::NO_PROPERTY_VFX,
             power: 0,
         }
     }
@@ -402,7 +402,7 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     let was_packed = owner.inventory.contains(&id);
     owner.inventory.retain(|i| *i != id);
     if was_packed && item.owner == world.party() {
-        crate::party::item_abilities::remove_item_ability_from_members(world, id, item.ability, tag);
+        crate::game::party::item_abilities::remove_item_ability_from_members(world, id, item.ability, tag);
     }
     let Some(owner) = world.get_mut(item.owner) else {
         return;
@@ -687,7 +687,7 @@ pub fn unequip_item(f: &mut Functions<'_>, creature: u32, item: u32) -> bool {
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
 pub fn move_lone_off_hands(f: &mut Functions<'_>) {
-    for member in crate::party::members_in_order(f.world) {
+    for member in crate::game::party::members_in_order(f.world) {
         let set = active_set(f.world, member);
         let (main, off) = (
             in_slot(f.world, member, SLOT_MAIN, set),
@@ -749,14 +749,14 @@ pub fn drop_item_gui(f: &mut Functions<'_>, creature: u32, item: u32) -> GuiItem
 // 0x00693290), the quickbar's usable marks (`CCCreatureStats::UpdateQuickbarUsable` 0x0071D4A0) and the projectiles a
 // changed appearance lets go (`CCCreature::SetAppearance` 0x006C1400).
 mod items_tests {
-    use crate::Value::{Int as I, Object as O, String as S};
     use crate::math::Vec2;
     use crate::math::Vec3;
+    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
     use crate::test_support::{call, creature, events, world};
     use std::collections::HashMap;
     use std::sync::Arc;
 
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
         GET_EVENT_TARGET, GET_EVENT_TYPE, GET_ITEMS_IN_INVENTORY, REMOVE_ITEM_PROPERTY, REMOVE_ITEMS_BY_TAG,
         SET_APPEARANCE_TYPE, SET_ITEM_ABILITY_ID, SET_ITEM_INDESTRUCTIBLE, SET_ITEM_IRREMOVABLE,
@@ -766,8 +766,15 @@ mod items_tests {
 
     use super::{EQUIP_EVENT_FLAG, EVENT_EQUIP, EVENT_INVENTORY_REMOVED};
     use crate::{
-        Data, Functions, ItemData, ItemTemplate, Machine, OBJECT_INVALID, ObjectType, Op, QuickSlot, Script, Scripts,
-        Value, World,
+        game::items::{ItemData, ItemTemplate},
+        gui::quickbar::QuickSlot,
+        scripting::{
+            events::Scripts,
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World, game::Data},
     };
 
     /// An item held by `holder` (its location's owner), its own area left at `stale`.
@@ -1053,9 +1060,9 @@ mod items_tests {
         /// The hero, the controlled creature, in a training mode whose step waits for `kind` (and the one event `event`).
         fn training(&mut self, kind: i32, event: Option<u64>) -> u32 {
             let hero = self.w.hero();
-            crate::set_selection(&mut self.w, hero, false);
+            crate::game::party::set_selection(&mut self.w, hero, false);
             self.w.interface.training_mode = 2;
-            self.w.interface.tutorials.waiting = Some(crate::tutorials::Waiting { step: 1, kind, event });
+            self.w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting { step: 1, kind, event });
             hero
         }
 
@@ -1335,14 +1342,14 @@ mod items_tests {
     fn equip_0x006bc7f0_steps_the_quickbar_done_or_not() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::set_selection(&mut r.w, hero, false);
-        let mut bar = crate::Quickbar::default();
+        crate::game::party::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         // Enough slots that no step in the test reaches the bar's end and wraps the cursor.
         for n in 0..8 {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
         let sword = r.item(SWORD);
         let before = cursor(&r);
@@ -1731,14 +1738,14 @@ mod items_tests {
     fn unequip_0x006b7690_steps_the_quickbar_done_or_not() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::set_selection(&mut r.w, hero, false);
-        let mut bar = crate::Quickbar::default();
+        crate::game::party::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         // Enough slots that no step in the test reaches the bar's end and wraps the cursor.
         for n in 0..8 {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.equip(hero, sword, 0, -1)));
@@ -1857,8 +1864,8 @@ mod items_tests {
             },
         ];
         r.scripts = std::mem::take(&mut r.scripts).with("on_equip", ops);
-        r.with(|f| crate::switch_weapon_set(f, c, 1));
-        r.with(|f| crate::switch_weapon_set(f, c, 0));
+        r.with(|f| crate::game::items::switch_weapon_set(f, c, 1));
+        r.with(|f| crate::game::items::switch_weapon_set(f, c, 0));
         assert!(
             r.w.get(made).is_some(),
             "made arrows survive an unequip inside the switch"
@@ -2135,8 +2142,8 @@ mod items_tests {
     fn update_quickbar_usable_0x0071d4a0_publishes_once_a_cycle() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::set_selection(&mut r.w, hero, false);
-        let mut bar = crate::Quickbar::default();
+        crate::game::party::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..3 {
             let mut slot = QuickSlot::ability(POTION_ABILITY);
             slot.tag = format!("potion{n}");
@@ -2145,7 +2152,7 @@ mod items_tests {
         }
         r.w.interface.quickbars.insert(hero, bar);
         // The bar is rebuilt each frame by the creature's update (`RefreshIsInParty` 0x006BD4D0): its item instances exist.
-        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let errors = |w: &World| -> Vec<i32> {
             let bar = &w.interface.quickbars[&hero];
             (0..3)
@@ -2153,22 +2160,22 @@ mod items_tests {
                 .collect()
         };
         for _ in 0..2 {
-            r.with(|f| crate::update_quickbar_usable(f, hero));
+            r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
             assert_eq!(errors(&r.w), [-1, -1, -1], "nothing shown before the cycle ends");
         }
-        r.with(|f| crate::update_quickbar_usable(f, hero));
-        assert_eq!(errors(&r.w), [crate::REASON_NO_ITEM; 3]);
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
+        assert_eq!(errors(&r.w), [crate::game::combat::ability::REASON_NO_ITEM; 3]);
 
         // Another creature's bar, neither controlled nor selected, is left as it is.
         let other = creature(&mut r.w, r.area, 0, Vec3::ZERO);
-        let mut bar = crate::Quickbar::default();
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         bar.slots.insert((0, 0), QuickSlot::ability(POTION_ABILITY));
         r.w.interface.quickbars.insert(other, bar);
-        r.with(|f| crate::rebuild_movie_quick_slots(f, other));
-        r.with(|f| crate::update_quickbar_usable(f, other));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, other));
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(r.w.interface.quickbars[&other].error(POTION_ABILITY, ""), -1);
         r.w.interface.selected_char = Some(hero);
-        r.with(|f| crate::update_quickbar_usable(f, other));
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(
             r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
             -1,
@@ -2176,15 +2183,15 @@ mod items_tests {
         );
         // Selected, its one-slot bar is a cycle of one.
         r.w.interface.selected_char = Some(other);
-        r.with(|f| crate::update_quickbar_usable(f, other));
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, other));
         assert_eq!(
             r.w.interface.quickbars[&other].error(POTION_ABILITY, ""),
-            crate::REASON_NO_ITEM
+            crate::game::combat::ability::REASON_NO_ITEM
         );
         // No bars: nothing to refresh, nothing made.
         let bare = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         r.w.interface.selected_char = Some(bare);
-        r.with(|f| crate::update_quickbar_usable(f, bare));
+        r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, bare));
         assert!(!r.w.interface.quickbars.contains_key(&bare));
     }
 
@@ -2198,8 +2205,8 @@ mod items_tests {
     fn rebuild_movie_quick_slots_0x0062e680_makes_an_item_instance_only_for_a_slot_with_a_resref_while_dirty() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::set_selection(&mut r.w, hero, false);
-        let mut bar = crate::Quickbar::default();
+        crate::game::party::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..2 {
             let mut slot = QuickSlot::ability(POTION_ABILITY);
             slot.tag = format!("potion{n}");
@@ -2208,9 +2215,9 @@ mod items_tests {
         bar.slots.get_mut(&(0, 1)).unwrap().template = "potion1_resref".into();
         r.w.interface.quickbars.insert(hero, bar);
         let cycle = |r: &mut Rig| {
-            r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
+            r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
             for _ in 0..2 {
-                r.with(|f| crate::update_quickbar_usable(f, hero));
+                r.with(|f| crate::gui::quickbar::update_quickbar_usable(f, hero));
             }
             let bar = &r.w.interface.quickbars[&hero];
             [
@@ -2220,7 +2227,7 @@ mod items_tests {
         };
         assert_eq!(
             cycle(&mut r),
-            [-1, crate::REASON_NO_ITEM],
+            [-1, crate::game::combat::ability::REASON_NO_ITEM],
             "only the slot with a resref has an instance to show its reason"
         );
         // The first slot is given its resref, but the bar is not dirty: nothing is rebuilt.
@@ -2236,7 +2243,7 @@ mod items_tests {
         // SetQuickslotBar (328) marks it dirty, and the rebuild makes the instance.
         r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(1)]);
         r.call(hero, SET_QUICKSLOT_BAR, &[O(hero), I(0)]);
-        assert_eq!(cycle(&mut r)[0], crate::REASON_NO_ITEM);
+        assert_eq!(cycle(&mut r)[0], crate::game::combat::ability::REASON_NO_ITEM);
     }
 
     /// `CCCreature::SetAppearance` (0x006C1400) on a changed appearance removes the projectiles stuck in the creature
@@ -2267,20 +2274,20 @@ mod items_tests {
         assert!(r.equip(c, staff, 0));
         let bolt = r.slot(c, 2).unwrap();
         // EquipR (event 3) of the draw.
-        crate::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
+        crate::world::creature::equip_animation_event(r.w.get_mut(c).unwrap(), 3);
         assert!(r.unequip(c, bolt), "the made bolt destroyed, slot 2 emptied");
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), None, "nothing is made with RANGEDAMMO empty (0x006A678E)");
         let real = r.item(STAFF_BOLT);
         assert!(r.equip(c, real, 2));
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert!(
             r.slot(c, 2).is_some_and(|b| r.made(b)),
             "a bolt made again once the real one is spent"
         );
         let o = r.w.get(c).unwrap();
-        assert!(crate::hand_drawn(o, true), "the main hand stays drawn");
-        assert!(crate::weapons_drawn(o));
+        assert!(crate::world::creature::hand_drawn(o, true), "the main hand stays drawn");
+        assert!(crate::world::creature::weapons_drawn(o));
     }
 
     /// `CCItem::CanStack` (0x00755CB0) through `ItemLocation::Add` (0x00762240): items alike merge into one stack in the
@@ -2319,7 +2326,7 @@ mod items_tests {
         );
         assert_eq!(stack(&r.w, first), 10);
         // The item moved to the pack it is in: nothing happens, no doubling.
-        r.with(|f| crate::acquire_item(f, c, first));
+        r.with(|f| crate::game::items::loot::acquire_item(f, c, first));
         assert_eq!(stack(&r.w, first), 10);
         assert_eq!(r.w.backpack(c), [first]);
     }
@@ -2375,9 +2382,9 @@ mod items_tests {
     /// switch (EnableWeaponSets != 0, +0x644) and the slots (+0xCB0); no table leaves the constructor's values.
     #[test]
     fn load_equipment_layout_0x006a3eb0_reads_layout_and_weapon_sets() {
-        let l = crate::equipment_layout(&LayoutRow, "anyone");
+        let l = crate::game::items::can_use::equipment_layout(&LayoutRow, "anyone");
         assert_eq!((l.layout, l.can_switch_weapon_sets, l.available_slots), (5, false, 7));
-        let none = crate::equipment_layout(&NoTables, "anyone");
+        let none = crate::game::items::can_use::equipment_layout(&NoTables, "anyone");
         assert_eq!(
             (none.layout, none.can_switch_weapon_sets, none.available_slots),
             (0, true, -1)
@@ -2573,7 +2580,7 @@ mod items_tests {
     /// nonzero value reads 1.
     #[test]
     fn set_item_indestructible_0x00752c30_stores_the_flag_is_item_indestructible_reads() {
-        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
@@ -2632,7 +2639,7 @@ mod items_tests {
     /// a negative value is nonzero to the SETNZ at 0x0066555D, so it sets the flag.
     #[test]
     fn set_item_indestructible_0x00665510_pops_both_pushes_nothing_and_takes_a_negative_as_set() {
-        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
@@ -2662,7 +2669,7 @@ mod items_tests {
     /// +0x640 attribute (0x0066BE21), so of two items only the one made indestructible reads 1.
     #[test]
     fn is_item_indestructible_0x0066bde0_pushes_one_int_the_items_own_flag() {
-        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let [a, b] = [SWORD; 2].map(|base| r.item(base));
@@ -2674,7 +2681,7 @@ mod items_tests {
     /// 0x0066BE14: an object that is no item (GetItemById 0x005D5870 null) reads the 0 ESI starts at (0x0066BDED).
     #[test]
     fn is_item_indestructible_0x0066bde0_answers_0_for_an_object_that_is_no_item() {
-        use crate::script_commands::IS_ITEM_INDESTRUCTIBLE;
+        use crate::scripting::commands::IS_ITEM_INDESTRUCTIBLE;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         assert_eq!(r.call(c, IS_ITEM_INDESTRUCTIBLE, &[O(c)]), [I(0)]);
@@ -2857,7 +2864,7 @@ mod items_tests {
     /// negative one included.
     #[test]
     fn set_item_ability_id_0x00752d80_stores_the_value_as_given() {
-        use crate::script_commands::GET_ITEM_ABILITY_ID;
+        use crate::scripting::commands::GET_ITEM_ABILITY_ID;
         let mut r = Rig::new();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
@@ -3022,9 +3029,9 @@ mod items_tests {
             r.w.get_mut(item).unwrap().item.as_mut().unwrap().material = material;
             item
         });
-        r.with(|f| crate::acquire_item(f, c, a));
-        r.with(|f| crate::acquire_item(f, c, b));
-        r.with(|f| crate::acquire_item(f, c, new));
+        r.with(|f| crate::game::items::loot::acquire_item(f, c, a));
+        r.with(|f| crate::game::items::loot::acquire_item(f, c, b));
+        r.with(|f| crate::game::items::loot::acquire_item(f, c, new));
         assert_eq!(r.w.backpack(c), [a, new, b], "beside the alike item, not at the end");
     }
 
@@ -3270,7 +3277,7 @@ mod items_tests {
         let made = r.slot(c, 2).unwrap();
         assert!(r.unequip(c, made));
         assert_eq!(r.slot(c, 2), None);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(
             r.slot(c, 2),
             None,
@@ -3287,7 +3294,7 @@ mod items_tests {
         assert!(r.equip(c, bow, 0));
         let made = r.slot(c, 2).unwrap();
         let before = stack_left(&r, made);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), Some(made));
         assert_eq!(stack_left(&r, made), before);
     }
@@ -3300,7 +3307,7 @@ mod items_tests {
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let bolts = r.item(BOLTS);
         assert!(r.equip(c, bolts, 2));
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), Some(bolts));
         assert_eq!(stack_left(&r, bolts), Some(1));
     }
@@ -3314,10 +3321,10 @@ mod items_tests {
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let arrows = arrows_worn(&mut r, c, 5);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), Some(arrows));
         assert_eq!(stack_left(&r, arrows), Some(4));
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(stack_left(&r, arrows), Some(3), "one per shot");
     }
 
@@ -3329,7 +3336,7 @@ mod items_tests {
         let hero = r.w.hero();
         let arrows = arrows_worn(&mut r, hero, 5);
         events(&mut r.w);
-        r.with(|f| crate::shot_fired(f, hero));
+        r.with(|f| crate::game::items::shot_fired(f, hero));
         let removed: Vec<u32> = events(&mut r.w)
             .into_iter()
             .filter(|e| e.1 == EVENT_INVENTORY_REMOVED)
@@ -3348,8 +3355,8 @@ mod items_tests {
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let arrows = arrows_worn(&mut r, c, 1);
         r.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.infinite = true;
-        r.with(|f| crate::shot_fired(f, c));
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert_eq!(r.slot(c, 2), Some(arrows));
         assert_eq!(stack_left(&r, arrows), Some(1));
     }
@@ -3361,7 +3368,7 @@ mod items_tests {
         let mut r = shooting_rig();
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let arrows = arrows_worn(&mut r, c, 1);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert!(r.w.get(arrows).is_none());
         assert_eq!(r.slot(c, 2), None, "0x006A6838: no launcher, nothing made");
     }
@@ -3375,7 +3382,7 @@ mod items_tests {
         let bow = r.item(BOW);
         assert!(r.equip(c, bow, 0));
         let arrows = arrows_worn(&mut r, c, 1);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert!(r.w.get(arrows).is_none());
         let made = r.slot(c, 2).expect("ammunition made in the emptied slot");
         assert!(r.made(made));
@@ -3392,7 +3399,7 @@ mod items_tests {
         let sword = r.item(SWORD);
         r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = c;
         r.w.get_mut(c).unwrap().equipped.insert(0, sword);
-        r.with(|f| crate::shot_fired(f, c));
+        r.with(|f| crate::game::items::shot_fired(f, c));
         assert!(r.w.get(arrows).is_none());
         assert_eq!(r.slot(c, 2), None, "0x006A6869: Ammo 0, nothing made");
         assert_eq!(r.slot(c, 0), Some(sword));
@@ -3408,9 +3415,9 @@ mod items_tests {
         let sword = r.item(SWORD);
         r.w.get_mut(sword).unwrap().item.as_mut().unwrap().owner = chest;
         r.w.get_mut(chest).unwrap().inventory.push(sword);
-        let loot = r.with(|f| crate::acquire_item(f, hero, sword));
+        let loot = r.with(|f| crate::game::items::loot::acquire_item(f, hero, sword));
         assert_eq!(loot.sound_row, Some(0x12));
-        let none = r.with(|f| crate::acquire_item(f, hero, 99_999));
+        let none = r.with(|f| crate::game::items::loot::acquire_item(f, hero, 99_999));
         assert_eq!(none.sound_row, None);
     }
 
@@ -3422,7 +3429,7 @@ mod items_tests {
         let hero = r.w.hero();
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.add_item(sword, hero)));
-        assert!(!r.with(|f| crate::drop_item_gui(f, hero, 99_999)).done);
+        assert!(!r.with(|f| crate::game::items::drop_item_gui(f, hero, 99_999)).done);
         assert!(r.w.get(sword).is_some());
         assert!(r.w.backpack(hero).contains(&sword));
     }
@@ -3435,7 +3442,7 @@ mod items_tests {
         let hero = r.w.hero();
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.add_item(sword, hero)));
-        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, hero, sword)).done);
         assert!(r.w.get(sword).is_none());
         assert!(!r.w.backpack(hero).contains(&sword));
     }
@@ -3447,7 +3454,7 @@ mod items_tests {
         let c = creature(&mut r.w, r.area, 0, Vec3::ZERO);
         let sword = r.item(SWORD);
         assert!(r.equip(c, sword, 0));
-        assert!(r.with(|f| crate::drop_item_gui(f, c, sword)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, c, sword)).done);
         assert_eq!(r.slot(c, 0), None);
         assert!(r.w.get(sword).is_none());
     }
@@ -3459,7 +3466,7 @@ mod items_tests {
         let mut r = Rig::new();
         let hero = r.w.hero();
         let sword = r.item(SWORD);
-        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, hero, sword)).done);
         assert!(r.w.get(sword).is_none());
     }
 
@@ -3480,7 +3487,7 @@ mod items_tests {
         };
         r.with(|f| f.take_item(plain));
         assert!(removed(&mut r) >= 1, "fixture: a plain removal queues its event");
-        assert!(r.with(|f| crate::drop_item_gui(f, hero, dropped)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, hero, dropped)).done);
         assert_eq!(removed(&mut r), 0);
     }
 
@@ -3493,7 +3500,7 @@ mod items_tests {
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.add_item(sword, hero)));
         r.w.inventory_flags = super::NO_NEW_MARK;
-        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, hero, sword)).done);
         assert_eq!(r.w.inventory_flags, super::NO_NEW_MARK);
         assert_eq!(r.w.inventory_flags & super::DELIVER_NOW, 0);
     }
@@ -3504,19 +3511,19 @@ mod items_tests {
     fn drop_item_0x006a72e0_steps_the_quickbar() {
         let mut r = Rig::new();
         let hero = r.w.hero();
-        crate::set_selection(&mut r.w, hero, false);
-        let mut bar = crate::Quickbar::default();
+        crate::game::party::set_selection(&mut r.w, hero, false);
+        let mut bar = crate::gui::quickbar::Quickbar::default();
         for n in 0..3 {
             bar.slots.insert((0, n), QuickSlot::ability(POTION_ABILITY));
         }
         r.w.interface.quickbars.insert(hero, bar);
-        r.with(|f| crate::rebuild_movie_quick_slots(f, hero));
+        r.with(|f| crate::gui::quickbar::rebuild_movie_quick_slots(f, hero));
         let cursor = |r: &Rig| r.w.interface.quickbar_cursor.get(&hero).copied().unwrap_or(0);
-        assert!(!r.with(|f| crate::drop_item_gui(f, hero, 99_999)).done);
+        assert!(!r.with(|f| crate::game::items::drop_item_gui(f, hero, 99_999)).done);
         assert_eq!(cursor(&r), 0, "no item, no step");
         let sword = r.item(SWORD);
         assert!(r.with(|f| f.add_item(sword, hero)));
-        assert!(r.with(|f| crate::drop_item_gui(f, hero, sword)).done);
+        assert!(r.with(|f| crate::game::items::drop_item_gui(f, hero, sword)).done);
         assert_eq!(cursor(&r), 1);
     }
 
@@ -3584,9 +3591,18 @@ mod items_tests {
     /// (`OR 0xC00` at 0x00797432): a fractional slot or set is truncated, not rounded.
     #[test]
     fn position_to_location_0x00797420_truncates_toward_zero() {
-        assert_eq!(crate::position_to_location(Vec2::new(2.0, 1.0)), (2, 1));
-        assert_eq!(crate::position_to_location(Vec2::new(2.7, 0.5)), (2, 0));
-        assert_eq!(crate::position_to_location(Vec2::new(-0.9, 1.99)), (0, 1));
+        assert_eq!(
+            crate::game::items::saved::position_to_location(Vec2::new(2.0, 1.0)),
+            (2, 1)
+        );
+        assert_eq!(
+            crate::game::items::saved::position_to_location(Vec2::new(2.7, 0.5)),
+            (2, 0)
+        );
+        assert_eq!(
+            crate::game::items::saved::position_to_location(Vec2::new(-0.9, 1.99)),
+            (0, 1)
+        );
     }
 
     /// `GetItemsInInventory` (0x00672410) lists a creature's `Inventory` by `Inventory::CreateIterator` (0x00740530), which

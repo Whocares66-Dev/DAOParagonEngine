@@ -10,7 +10,7 @@
 //! The option screen changes `EnableShadows` or the level and applies them together at OK, so when both change the level's
 //! store is the later one.
 
-use crate::panels::options::Options;
+use crate::gui::panels::options::Options;
 
 /// The most of `VideoOptions.GraphicsDetailLevel`, as the start-up's reader clamps it (0x0040E4F0; the least is 0).
 pub const DETAIL_MOST: i32 = 3;

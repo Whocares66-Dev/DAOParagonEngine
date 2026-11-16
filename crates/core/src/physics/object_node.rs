@@ -136,11 +136,11 @@ pub enum ObjectField {
     MinBBox,
     /// The greatest corner of the object's box, its +0x150 (0x0055DC46).
     MaxBBox,
-    /// The object's turn, its +0x120 (0x0055DC14): [`crate::scene_object::ObjectPlacement::orientation`].
+    /// The object's turn, its +0x120 (0x0055DC14): [`crate::rendering::scene_object::ObjectPlacement::orientation`].
     Rotation,
-    /// The object's place, its +0x100 (0x0055DC21): [`crate::scene_object::ObjectPlacement::place`].
+    /// The object's place, its +0x100 (0x0055DC21): [`crate::rendering::scene_object::ObjectPlacement::place`].
     Translation,
-    /// The object's uniform scale, its +0x5C (0x0055DC2E): [`crate::scene_object::ObjectPlacement::scale`].
+    /// The object's uniform scale, its +0x5C (0x0055DC2E): [`crate::rendering::scene_object::ObjectPlacement::scale`].
     Scale,
 }
 
@@ -184,7 +184,7 @@ impl ExportValue {
 /// it (0x00548FC4) and a box key the corners `UpdateBoundsBoxAndExports` 0x005476A0 copies to the node it holds at +0x250: neither is
 /// driven, Paragon holding no keyed scale or box for an effect's object.
 pub fn get_export_value(parameter: u32) -> Option<ExportValue> {
-    use crate::emitter::tag;
+    use crate::rendering::emitter::tag;
     Some(match parameter {
         tag::ROTATION => ExportValue::Node(NodeField::Rotation),
         tag::TRANSLATION => ExportValue::Node(NodeField::Translation),
@@ -201,7 +201,7 @@ pub fn get_export_value(parameter: u32) -> Option<ExportValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emitter::tag;
+    use crate::rendering::emitter::tag;
 
     /// ObjectNode::GetExportValue 0x0055DBE0: tag 0 is the node's own rotation (LEA of +0xE0 at 0x0055DBFC), the owner
     /// byte left 0 (0x0055DBE7).
@@ -391,7 +391,7 @@ mod tests {
     /// next node, and the one the object copies after the loop (0x0054531A), is the clamped one.
     #[test]
     fn set_tint_color_0x0055a970_the_callers_buffer_is_clamped() {
-        let mut object = crate::scene_object::ObjectTint {
+        let mut object = crate::rendering::scene_object::ObjectTint {
             rgb: [0.0; 3],
             alpha: 1.0,
         };
@@ -415,7 +415,7 @@ mod tests {
     /// the clamped colour with the alpha as given, not the colour the object was handed.
     #[test]
     fn set_tint_color_0x0055a970_the_material_is_given_the_clamped_tint() {
-        let mut object = crate::scene_object::ObjectTint {
+        let mut object = crate::rendering::scene_object::ObjectTint {
             rgb: [0.0; 3],
             alpha: 0.6,
         };
@@ -428,15 +428,15 @@ mod tests {
     /// below 1, reach the material as the entry gave them.
     #[test]
     fn set_tint_color_0x0055a970_the_pickers_tint_is_set_as_given() {
-        let mut held = crate::scene_object::ObjectTint {
+        let mut held = crate::rendering::scene_object::ObjectTint {
             rgb: [0.3; 3],
             alpha: 0.0,
         };
-        let mut applied = crate::refresh_tint(&mut held, crate::party::UNAVAILABLE);
+        let mut applied = crate::game::party::selection::refresh_tint(&mut held, crate::game::party::UNAVAILABLE);
         let given = applied;
         set_tint_color(&mut applied);
         assert_eq!(applied, given);
-        assert_eq!(applied[3], crate::PICKER_UNAVAILABLE_TINT);
+        assert_eq!(applied[3], crate::game::party::selection::PICKER_UNAVAILABLE_TINT);
     }
 
     fn params() -> Vec<(String, [f32; 4])> {

@@ -15,12 +15,12 @@
 
 use super::portrait::fit_distance;
 use super::tree::{Screen, Tree};
-use crate::ai_slice::SECONDS_PER_MS;
-use crate::camera_rig::Rig;
+use crate::ai::ai_slice::SECONDS_PER_MS;
+use crate::camera::camera_rig::Rig;
+use crate::gui::panels::saves::create_character_folder;
 use crate::math::angle::degrees_to_radians;
 use crate::math::{Quat, Vec3};
-use crate::panels::saves::create_character_folder;
-use crate::screenshot::{ImageFormat, Request};
+use crate::rendering::screenshot::{ImageFormat, Request};
 use std::path::Path;
 
 /// The camera's vertical view in character creation, degrees (`s_fovChargen` 0x00C0FD7C, taken in game mode 0xB).
@@ -96,7 +96,7 @@ const FRONT_END_GAME: u8 = 2;
 ///   0x00619060) are the app's frame too.
 /// - The queue of paperdoll commands (+0x2DC, the front one run each frame by its slot +4 and removed once its byte +4
 ///   is clear, 0x007B4E4B on) is not kept: the app builds the figure again from the hero's look whenever it changes
-///   ([`crate::chargen::command_apply_morph_execute`]), which comes to the queue's end state.
+///   ([`crate::game_modes::chargen::command_apply_morph_execute`]), which comes to the queue's end state.
 pub fn update_runs(tree: &Tree) -> bool {
     match tree.front_end {
         FRONT_END_CREATION => true,
@@ -583,14 +583,14 @@ impl Paperdoll {
 pub const PORTRAIT_FILE_SUFFIX: &str = "_portrait";
 
 /// The hero's pictures `GUIPaperdoll::UpdateCharacterPortrait` (0x007B2AF0) has its renderers write, each queued on its
-/// renderer and written at once from that renderer's own surface ([`crate::screenshot::Save::Surface`]).
+/// renderer and written at once from that renderer's own surface ([`crate::rendering::screenshot::Save::Surface`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CharacterPortrait {
     /// The paper creature's portrait, by its portrait renderer: `<players><folder>\<folder>_portrait.png`.
     pub portrait: Option<Request>,
     /// The paper creature's whole figure, by the renderer of the paperdoll's own screenshot paperdoll:
     /// `<players><folder>\<folder>.jpg`, the picture `SaveGame::Read` copies from a save
-    /// ([`crate::panels::saves::save_game_read`]).
+    /// ([`crate::gui::panels::saves::save_game_read`]).
     pub screenshot: Option<Request>,
 }
 

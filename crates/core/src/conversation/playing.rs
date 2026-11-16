@@ -6,8 +6,8 @@
 
 use super::participants::{Participants, Released, admit, erase, release_effects};
 use super::{Check, Line, Scripts};
+use crate::game_modes::staging::{CancelFade, LineTimer, Lockout};
 use crate::math::Vec3;
-use crate::staging::{CancelFade, LineTimer, Lockout};
 use crate::world::World;
 use std::collections::HashSet;
 
@@ -116,8 +116,8 @@ impl Playing {
             passed: 0,
             slideshow,
             ambient: false,
-            player: crate::OBJECT_INVALID,
-            other: crate::OBJECT_INVALID,
+            player: crate::scripting::value::OBJECT_INVALID,
+            other: crate::scripting::value::OBJECT_INVALID,
             begun: false,
             begin_due: false,
             participants: Participants::default(),
@@ -184,7 +184,7 @@ impl Playing {
         start: Option<u32>,
         barks: &mut dyn ClearBarks,
     ) -> bool {
-        self.player = crate::leader(run.world);
+        self.player = crate::game::party::leader(run.world);
         admit(run.world, &mut self.participants, self.owner);
         admit(run.world, &mut self.participants, self.player);
         match start {
@@ -284,7 +284,7 @@ impl Playing {
                 if listed {
                     erase(run.world, &[self.player]);
                 }
-                self.player = crate::OBJECT_INVALID;
+                self.player = crate::scripting::value::OBJECT_INVALID;
                 self.ambient = true;
             }
             self.line = npc;
@@ -508,7 +508,7 @@ impl Playing {
             self.offer_shown(run, lines);
         }
         let first_empty = self.first_reply_empty(lines, run.text_empty);
-        if !shows_continue && crate::staging::lone_reply(self.replies.len(), first_empty) {
+        if !shows_continue && crate::game_modes::staging::lone_reply(self.replies.len(), first_empty) {
             self.continue_now = true;
         }
     }
@@ -598,12 +598,12 @@ impl Playing {
         continue_text: bool,
         offered: &[Option<bool>],
         index: usize,
-    ) -> Option<crate::views::Invoke> {
+    ) -> Option<crate::gui::views::Invoke> {
         self.select_reply(continue_text, offered, index)
-            .then(|| crate::views::Invoke {
+            .then(|| crate::gui::views::Invoke {
                 argument: Some(index.to_string()),
-                ..crate::views::Invoke::new(
-                    crate::views::CONVERSATION_MOVIE,
+                ..crate::gui::views::Invoke::new(
+                    crate::gui::views::CONVERSATION_MOVIE,
                     RESPONSE_SELECTION_OBJECT,
                     RESPONSE_SELECTION_METHOD,
                 )
@@ -829,7 +829,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// The speakers whose barks a line cleared.
@@ -907,7 +907,7 @@ mod tests {
         assert!(!slides.cut_holds_replies(shown));
         slides.timer.show(None);
         assert!((slides.timer.seconds() - 1.7).abs() < 1e-6, "the lead off what it held");
-        let mut talk = playing_of(owner, crate::OBJECT_INVALID);
+        let mut talk = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         talk.timer.show(Some(2.3));
         assert!(show_first(&mut world, owner, &mut talk, &lines));
         assert!(talk.stages_line());
@@ -945,7 +945,7 @@ mod tests {
             cutscene: true,
             ..Default::default()
         };
-        let talk = playing_of(9, crate::OBJECT_INVALID);
+        let talk = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         assert!(talk.sets_look_ats(&plain));
         assert!(!talk.sets_look_ats(&cut));
         let slides = Playing::new(9, "", "", 0, HashSet::new(), true);
@@ -954,12 +954,12 @@ mod tests {
     }
 
     /// `GameModeDialog::ShowLine` 0x0068E250, a line's cut (0x0068E5BE-0x0068E5FF, then the tail 0x0068EBFC): the timer is the cut's
-    /// run time, or [`crate::staging::NO_VOICE_SECONDS`] where the cut plays until its voice and the line is NoVOIngame, less
-    /// [`crate::staging::LINE_LEAD`], none below 0.
+    /// run time, or [`crate::game_modes::staging::NO_VOICE_SECONDS`] where the cut plays until its voice and the line is NoVOIngame, less
+    /// [`crate::game_modes::staging::LINE_LEAD`], none below 0.
     #[test]
     fn game_mode_dialog_show_line_0x0068e250_times_a_line_cut_by_its_run_time() {
-        use crate::staging::{LINE_LEAD, NO_VOICE_SECONDS, cut_line_length};
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        use crate::game_modes::staging::{LINE_LEAD, NO_VOICE_SECONDS, cut_line_length};
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         playing.cut_line_shown(cut_line_length(4.3, false, false));
         assert!((playing.timer.seconds() - (4.3 - LINE_LEAD)).abs() < 1e-6);
         playing.cut_line_shown(cut_line_length(4.3, true, true));
@@ -996,10 +996,10 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        let mut ambient = playing_of(owner, crate::OBJECT_INVALID);
+        let mut ambient = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         ambient.ambient = true;
         assert!(close_begun(&mut world, owner, &mut ambient).is_empty());
-        let mut dialogue = playing_of(owner, crate::OBJECT_INVALID);
+        let mut dialogue = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(
             close_begun(&mut world, owner, &mut dialogue),
             [(owner, crate::world::HolderEffects::Resume)]
@@ -1013,7 +1013,7 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         assert!(!playing.begun);
         let mut scripts = Ran::default();
         let mut run = Run {
@@ -1049,7 +1049,7 @@ mod tests {
             ));
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// A world with an owner creature in an area, and two more creatures: the owner, `a` and `b`.
@@ -1085,7 +1085,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_is_ending_through_its_end_action_and_release() {
         let (mut world, owner, a, _) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.bind_participant(a);
         assert!(!world.conversation_ending);
         let log = close_logged(&mut world, owner, &mut playing, "end");
@@ -1103,7 +1103,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_runs_the_end_action_once_before_the_release() {
         let (mut world, owner, a, b) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.bind_participant(a);
         playing.participants.bind_participant(b);
         let log = close_logged(&mut world, owner, &mut playing, "end");
@@ -1116,7 +1116,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_releases_only_the_bound_participants() {
         let (mut world, owner, a, b) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.add_participant(owner);
         playing.participants.bind_participant(a);
         playing.participants.bind_participant(b);
@@ -1138,7 +1138,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_puts_back_every_participants_look_at_after_the_release() {
         let (mut world, owner, a, b) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.add_participant(a);
         playing.participants.bind_participant(b);
         let log = close_logged(&mut world, owner, &mut playing, "");
@@ -1157,7 +1157,7 @@ mod tests {
         let chest = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let gone = 9999;
         assert!(world.get(gone).is_none());
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.add_participant(chest);
         playing.participants.add_participant(gone);
         playing.participants.add_participant(a);
@@ -1172,7 +1172,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_holds_none_of_its_participants_after() {
         let (mut world, owner, a, b) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         admit(&mut world, &mut playing.participants, a);
         admit(&mut world, &mut playing.participants, b);
         playing.participants.bind_participant(b);
@@ -1189,7 +1189,7 @@ mod tests {
     fn conversation_dtor_0x007f0f50_leaves_dialogue_mode_after_the_look_ats() {
         for begun in [true, false] {
             let (mut world, owner, a, _) = three_creatures();
-            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+            let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
             playing.begun = begun;
             playing.participants.add_participant(owner);
             playing.participants.add_participant(a);
@@ -1206,7 +1206,7 @@ mod tests {
     #[test]
     fn conversation_dtor_0x007f0f50_puts_back_the_look_ats_of_a_conversation_stopped() {
         let (mut world, owner, a, b) = three_creatures();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.participants.add_participant(a);
         playing.participants.bind_participant(b);
         playing.finish(&mut world, &mut Seen::default());
@@ -1397,7 +1397,7 @@ mod tests {
             "no reply child: the -1 continue"
         );
         assert!(playing.first_reply_empty(&lines, &text_empty));
-        assert!(crate::staging::lone_reply(playing.replies.len(), true));
+        assert!(crate::game_modes::staging::lone_reply(playing.replies.len(), true));
         // A line whose only reply has no text offers that reply, the empty "continue" the file wrote.
         assert!(playing.show_line(&mut run, &lines, 1, &mut cleared));
         playing.timer.show(Some(0.0));
@@ -1465,7 +1465,7 @@ mod tests {
         assert!(!fade.resets_face());
         assert!(!playing.timer.offered());
         assert_eq!(playing.queued, None);
-        playing.lockout.tick(crate::staging::SKIP_LOCKOUT);
+        playing.lockout.tick(crate::game_modes::staging::SKIP_LOCKOUT);
         assert_eq!(playing.lockout.left(), 0.0);
         assert_eq!(
             skip(&mut playing, &mut fade, None, &[]),
@@ -1629,7 +1629,7 @@ mod tests {
     /// with no line shown: the mode is left at the take, and the owner and the player the start line admitted are let go.
     #[test]
     fn game_mode_dialog_enter_finishes_the_mode_when_the_start_line_does_not_play() {
-        use crate::GameMode;
+        use crate::gui::GameMode;
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
@@ -1872,7 +1872,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// PlayLine (0x007F1EF0) gives a line shown no replies (`ShowResponses` of an empty vector, CALL at 0x007F21D5): they are
@@ -2001,7 +2001,7 @@ mod tests {
             "ignored while the lockout runs"
         );
         assert_eq!(playing.queued, None);
-        playing.lockout.tick(crate::staging::SKIP_LOCKOUT);
+        playing.lockout.tick(crate::game_modes::staging::SKIP_LOCKOUT);
         assert!(playing.accepts_reply(false), "run out at 0");
         playing.queued = Some(0);
         assert!(playing.select_reply(false, &worded, 1));
@@ -2244,14 +2244,14 @@ mod tests {
         playing.lockout.start();
         assert_eq!(playing.handle_select_response_message(false, &worded, 1), None);
         assert_eq!(playing.queued, None);
-        playing.lockout.tick(crate::staging::SKIP_LOCKOUT / 2.0);
+        playing.lockout.tick(crate::game_modes::staging::SKIP_LOCKOUT / 2.0);
         assert_eq!(
             playing.handle_select_response_message(false, &worded, 1),
             None,
             "still above 0"
         );
         assert_eq!(playing.queued, None);
-        playing.lockout.tick(crate::staging::SKIP_LOCKOUT / 2.0);
+        playing.lockout.tick(crate::game_modes::staging::SKIP_LOCKOUT / 2.0);
         assert_eq!(playing.lockout.left(), 0.0);
         assert!(
             playing.handle_select_response_message(false, &worded, 1).is_some(),
@@ -2343,7 +2343,7 @@ mod tests {
         let call = playing
             .handle_select_response_message(false, &worded, 2)
             .expect("the movie is told");
-        assert_eq!(call.movie, crate::views::CONVERSATION_MOVIE);
+        assert_eq!(call.movie, crate::gui::views::CONVERSATION_MOVIE);
         assert_eq!(call.object, RESPONSE_SELECTION_OBJECT);
         assert_eq!(call.method, RESPONSE_SELECTION_METHOD);
         assert_eq!(call.argument.as_deref(), Some("2"));
@@ -2596,7 +2596,7 @@ mod tests {
         let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
         let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
         world.party_state.leader = leader;
-        assert_eq!(crate::leader(&world), leader);
+        assert_eq!(crate::game::party::leader(&world), leader);
         let mut playing = playing_of(owner, player);
         for id in [owner, player, leader] {
             playing.participants.bind_participant(id);
@@ -2668,7 +2668,7 @@ mod tests {
         let lines = vec![Some(acting_line(false))];
         for start in [None, Some(0)] {
             let (mut world, owner, leader) = owner_and_leader();
-            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+            let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
             play_start(&mut world, owner, &mut playing, &lines, start);
             assert_eq!(playing.player, leader);
         }
@@ -2679,14 +2679,14 @@ mod tests {
     #[test]
     fn play_start_line_0x007f2370_adds_the_owner_then_the_player() {
         let (mut world, owner, leader) = owner_and_leader();
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         play_start(&mut world, owner, &mut playing, &[], None);
         assert_eq!(playing.participants.ids(), [owner, leader]);
         assert!(world.frozen.contains(&owner) && world.frozen.contains(&leader));
 
         let (mut world, owner, _) = owner_and_leader();
         world.party_state.leader = owner;
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         play_start(&mut world, owner, &mut playing, &[], None);
         assert_eq!(playing.participants.ids(), [owner]);
     }
@@ -2697,7 +2697,7 @@ mod tests {
     fn play_start_line_0x007f2370_answers_false_with_no_start_line() {
         let (mut world, owner, leader) = owner_and_leader();
         let lines = vec![Some(acting_line(false))];
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, None);
         assert!(!answer);
         assert!(ran.is_empty(), "no action run");
@@ -2712,7 +2712,7 @@ mod tests {
     fn play_start_line_0x007f2370_plays_the_start_line_and_answers_its_answer() {
         let (mut world, owner, leader) = owner_and_leader();
         let lines = vec![Some(acting_line(false))];
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, Some(0));
         assert!(answer);
         assert_eq!(ran, ["act"]);
@@ -2729,11 +2729,11 @@ mod tests {
     fn play_start_line_0x007f2370_an_ambient_start_line_takes_the_player_back_off() {
         let (mut world, owner, leader) = owner_and_leader();
         let lines = vec![Some(acting_line(true))];
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         let (answer, ran) = play_start(&mut world, owner, &mut playing, &lines, Some(0));
         assert!(answer);
         assert!(playing.ambient);
-        assert_eq!(playing.player, crate::OBJECT_INVALID);
+        assert_eq!(playing.player, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(playing.participants.ids(), [owner]);
         assert!(!world.frozen.contains(&leader));
         assert!(ran.is_empty(), "the action is the manager's");
@@ -2779,7 +2779,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// A creature tagged "owner" in the area of `o`, at its place: a conversation's owner, which its lines' tags are resolved
@@ -2841,7 +2841,7 @@ mod tests {
             ..said(false, 5)
         };
         let owner = owner_by(&mut world, o);
-        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
         playing.ambient = true;
         let (answer, _, cleared, ran) = play(&mut world, &mut playing, &[Some(line)], 0);
         assert!(!answer);
@@ -2854,7 +2854,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_an_ambient_line_releases_every_participant() {
         let (mut world, o, guard) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         playing.participants.bind_participant(guard);
         playing.participants.bind_participant(o);
         play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
@@ -2874,7 +2874,7 @@ mod tests {
         let (answer, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
         assert!(answer);
         assert!(playing.ambient);
-        assert_eq!(playing.player, crate::OBJECT_INVALID);
+        assert_eq!(playing.player, crate::scripting::value::OBJECT_INVALID);
         assert!(!playing.participants.ids().contains(&player) && !world.frozen.contains(&player));
         let (again, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
         assert!(again && playing.ambient);
@@ -2887,7 +2887,7 @@ mod tests {
         for text in [5, 0] {
             let (mut world, o, _) = guard_world();
             let owner = owner_by(&mut world, o);
-            let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+            let mut playing = playing_of(owner, crate::scripting::value::OBJECT_INVALID);
             let (_, _, cleared, _) = play(&mut world, &mut playing, &[Some(said(false, text))], 0);
             assert_eq!(cleared, [o], "text {text}");
         }
@@ -2898,7 +2898,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_a_dialogue_line_passed_over_is_counted_not_shown() {
         let (mut world, _, _) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         let (answer, passed, ..) = play(&mut world, &mut playing, &[Some(said(false, 0))], 3);
         assert!(answer);
         assert_eq!(passed, 4);
@@ -2911,7 +2911,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_a_dialogue_line_shown_begins_the_mode_and_resets_the_count() {
         let (mut world, _, _) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         let (answer, passed, ..) = play(&mut world, &mut playing, &[Some(said(false, 5))], 3);
         assert!(answer);
         assert_eq!(passed, 0);
@@ -2925,7 +2925,7 @@ mod tests {
     fn play_line_0x007f1ef0_its_tail_marks_sets_the_line_and_acts() {
         for text in [5, 0] {
             let (mut world, _, _) = guard_world();
-            let mut playing = playing_of(9, crate::OBJECT_INVALID);
+            let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
             playing.line = 7;
             let (answer, _, _, ran) = play(&mut world, &mut playing, &[Some(said(false, text))], 0);
             assert!(answer, "text {text}");
@@ -2939,7 +2939,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_a_failed_action_fails_the_line_after_its_marks() {
         let (mut world, _, _) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         let mut cleared = Cleared::default();
         let lines = [Some(said(false, 5))];
         let mut missing = Missing;
@@ -2954,7 +2954,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_offers_no_reply_at_a_show_and_hands_a_line_passed_over_to_offer_replies() {
         let (mut world, _, _) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         playing.replies = vec![4];
         let (answer, ..) = play(&mut world, &mut playing, &[Some(said(false, 5))], 0);
         assert!(answer && playing.replies.is_empty());
@@ -2965,7 +2965,7 @@ mod tests {
             }),
             reply(7),
         ];
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         playing.begun = true;
         let mut scripts = Ran::default();
         let mut run = run_on(&mut world, &mut scripts, 0);
@@ -2979,7 +2979,7 @@ mod tests {
     #[test]
     fn play_line_0x007f1ef0_an_ambient_conversations_line_offers_no_replies() {
         let (mut world, _, _) = guard_world();
-        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut playing = playing_of(9, crate::scripting::value::OBJECT_INVALID);
         playing.replies = vec![4];
         let (answer, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
         assert!(answer);
@@ -2991,7 +2991,7 @@ mod tests {
     #[test]
     fn conversation_0x007f1850_a_new_conversation_has_no_other_party() {
         let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
-        assert_eq!(playing.other, crate::OBJECT_INVALID);
+        assert_eq!(playing.other, crate::scripting::value::OBJECT_INVALID);
     }
 
     /// `Conversation::Conversation` (0x007F1850): the player participant (+0x30) is none (-1 at 0x007F18A3) until the start
@@ -2999,7 +2999,7 @@ mod tests {
     #[test]
     fn conversation_0x007f1850_a_new_conversation_has_no_player() {
         let playing = Playing::new(9, "owner", "c", 0, HashSet::new(), false);
-        assert_eq!(playing.player, crate::OBJECT_INVALID);
+        assert_eq!(playing.player, crate::scripting::value::OBJECT_INVALID);
     }
 
     /// `Conversation::Conversation` (0x007F1850): dialogue mode is not begun (+0x34 = 0 at 0x007F18A6).

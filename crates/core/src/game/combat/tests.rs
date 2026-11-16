@@ -187,8 +187,8 @@ fn has_active_modal_ability_a_mode_switched_on_passes() {
 /// reason (0x4BE85).
 #[test]
 fn has_active_modal_ability_a_mode_not_on_fails_with_the_mode_reason() {
-    assert_eq!(mode_condition(&[]), (false, Some(crate::REASON_MODE)));
-    assert_eq!(mode_condition(&[7, 9]), (false, Some(crate::REASON_MODE)));
+    assert_eq!(mode_condition(&[]), (false, Some(crate::game::combat::REASON_MODE)));
+    assert_eq!(mode_condition(&[7, 9]), (false, Some(crate::game::combat::REASON_MODE)));
 }
 
 /// The search walks every element (0x008663E4..0x008663E9): the mode found last of several, or among others, counts.
@@ -204,7 +204,7 @@ fn has_active_modal_ability_finds_the_mode_anywhere_in_the_list() {
 fn has_active_modal_ability_compares_the_whole_id() {
     assert_eq!(
         mode_condition(&[MODE_OF_102 | 0x100, MODE_OF_102 | 0x1_0000, MODE_OF_102 - 256]),
-        (false, Some(crate::REASON_MODE))
+        (false, Some(crate::game::combat::REASON_MODE))
     );
 }
 
@@ -214,11 +214,11 @@ fn has_active_modal_ability_compares_the_whole_id() {
 fn remove_innate_type_2_effects_leaves_an_invalid_one() {
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-    let innate = |id: i32, kind: i32, invalid: bool| crate::effects::EffectData {
+    let innate = |id: i32, kind: i32, invalid: bool| crate::game::effects::EffectData {
         id,
         kind,
         invalid,
-        duration_type: crate::effects::DURATION_INNATE,
+        duration_type: crate::game::effects::DURATION_INNATE,
         ..Default::default()
     };
     w.get_mut(c).unwrap().effects = vec![
@@ -235,7 +235,7 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
 /// effects go, those of every other duration type stay, in their order.
 #[test]
 fn remove_death_effects_takes_only_the_death_duration() {
-    use crate::effects::{DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData};
+    use crate::game::effects::{DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
     let lasting = |id: i32, duration_type: i32| EffectData {
@@ -982,8 +982,8 @@ fn is_moving_reads_the_movers_state_not_the_command() {
         "following, fleeing or turning in place"
     );
     w.moving.clear();
-    w.get_mut(c).unwrap().current = Some(crate::CommandData {
-        kind: crate::commands::MOVE_TO_LOCATION,
+    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+        kind: crate::game::commands::MOVE_TO_LOCATION,
         ..Default::default()
     });
     assert_eq!(
@@ -1355,7 +1355,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     // HasDeathEffect: a valid death effect held, not death by health alone.
     w.set_dead_for_test(c, true);
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(0)]), [I(0)]);
-    let death = crate::effects::EffectData {
+    let death = crate::game::effects::EffectData {
         duration_type: 6,
         ..Default::default()
     };
@@ -1365,8 +1365,8 @@ fn appearance_gender_race_gore_and_death_effect() {
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(p), I(0)]), [I(0)]);
     // A first int above 0 also needs the top effect's flag 3 (`HasTopDeathEffect(requireFlag3)` 0x0079F4A0, 0x00668B89).
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
-    let mut marks = vec![0; crate::effects::death::DEATH_RAISED_MARK + 1];
-    marks[crate::effects::death::DEATH_RAISED_MARK] = 1;
+    let mut marks = vec![0; crate::game::effects::death::DEATH_RAISED_MARK + 1];
+    marks[crate::game::effects::death::DEATH_RAISED_MARK] = 1;
     w.get_mut(c).unwrap().effects[0].marks = marks;
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(1)]);
     w.get_mut(c).unwrap().effects[0].invalid = true;
@@ -1383,7 +1383,7 @@ fn appearance_gender_race_gore_and_death_effect() {
         crate::scripting::commands::SET_CREATURE_PROPERTY,
         &[
             O(c),
-            I(crate::combat::HEALTH),
+            I(crate::game::combat::HEALTH),
             F(HEALED),
             I(crate::world::properties::CURRENT),
         ],
@@ -1675,7 +1675,7 @@ fn set_health_0x006ab5b0_raises_no_health_change_so_zero_is_no_death() {
     super::set_health(&mut w, &rows, c, 0);
     assert_eq!(w.health_of(c), 0);
     assert!(w.get(c).unwrap().effects.is_empty(), "no death effect");
-    let death = crate::effects::EffectData {
+    let death = crate::game::effects::EffectData {
         duration_type: 6,
         ..Default::default()
     };
@@ -2347,7 +2347,7 @@ fn find_or_create_matches_the_tag_without_case() {
     let s = |t: &str| Value::String(Arc::from(t));
     w.party_state.item_abilities.insert(
         c,
-        vec![crate::party::item_abilities::ItemInstance {
+        vec![crate::game::party::item_abilities::ItemInstance {
             ability: 10,
             tag: "Ring".into(),
             item: 1,
@@ -2435,7 +2435,7 @@ fn find_0x0071c250_matches_the_tag_without_case() {
     let s = |t: &str| Value::String(Arc::from(t));
     w.party_state.item_abilities.insert(
         c,
-        vec![crate::party::item_abilities::ItemInstance {
+        vec![crate::game::party::item_abilities::ItemInstance {
             ability: 10,
             tag: "Ring".into(),
             item: 1,
@@ -2460,7 +2460,7 @@ fn find_0x0071c250_another_tag_is_another_entry() {
     call(&mut w, c, ADD_ABILITY, &[O(c), I(10), I(0)]);
     w.party_state.item_abilities.insert(
         c,
-        vec![crate::party::item_abilities::ItemInstance {
+        vec![crate::game::party::item_abilities::ItemInstance {
             ability: 10,
             tag: "ring".into(),
             item: 1,
@@ -2545,7 +2545,7 @@ fn set_cooldown_0x0071d630_sets_nothing_without_an_entry() {
     let c = creature(&mut w);
     w.party_state.item_abilities.insert(
         c,
-        vec![crate::ItemInstance {
+        vec![crate::game::party::item_abilities::ItemInstance {
             ability: 20,
             tag: "ring".into(),
             item: 5,
@@ -2603,7 +2603,7 @@ fn set_cooldown_0x0071d630_finds_an_item_instance_by_its_tag_without_case() {
     let c = creature(&mut w);
     w.party_state.item_abilities.insert(
         c,
-        vec![crate::ItemInstance {
+        vec![crate::game::party::item_abilities::ItemInstance {
             ability: 20,
             tag: "ring".into(),
             item: 5,
@@ -2720,7 +2720,7 @@ fn of_group(w: &mut World, c: u32, group: i32, at: f32) -> u32 {
 fn the_party_perceives_no_hostile_when_no_member_lists_one() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
@@ -2735,7 +2735,7 @@ fn the_party_perceives_no_hostile_when_no_member_lists_one() {
 fn any_active_member_perceiving_a_hostile_holds_the_party() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     w.get_mut(c).unwrap().creature.perceived.push(foe);
@@ -2754,7 +2754,7 @@ fn any_active_member_perceiving_a_hostile_holds_the_party() {
 fn only_the_active_party_s_perception_counts() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::party::set_follower_state(&mut w, c, crate::party::AVAILABLE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::AVAILABLE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     let outsider = of_group(&mut w, c, 0, 2.0);
@@ -2762,7 +2762,7 @@ fn only_the_active_party_s_perception_counts() {
     w.get_mut(outsider).unwrap().creature.perceived.push(foe);
     assert_eq!(call(&mut w, hero, IS_PERCEIVING_HOSTILES, &[O(outsider)]), [I(1)]);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
 }
 
@@ -2842,8 +2842,8 @@ fn each_number_answered_once() {
     let modules: [fn(u16) -> Option<u8>; 4] = [
         crate::world::game::arity,
         crate::world::creature::arity,
-        crate::combat::functions::arity,
-        crate::party::arity,
+        crate::game::combat::functions::arity,
+        crate::game::party::arity,
     ];
     for command in 0..=1000u16 {
         let n = modules.iter().filter(|a| a(command).is_some()).count();
@@ -3360,7 +3360,7 @@ fn tactics_of_no_object_is_none() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::AVAILABLE);
     w.destroy(c);
     assert_eq!(tactics_of(&w, c), None);
     assert_eq!(tactics_of(&w, OBJECT_INVALID), None);
@@ -3376,8 +3376,8 @@ fn tactics_of_a_non_creature_is_none() {
     w.get_mut(i)
         .unwrap()
         .state
-        .insert("follower_state", crate::party::AVAILABLE);
-    assert!(crate::party::in_pool(&w, i));
+        .insert("follower_state", crate::game::party::AVAILABLE);
+    assert!(crate::game::party::in_pool(&w, i));
     assert_eq!(tactics_of(&w, i), None);
 }
 
@@ -3391,7 +3391,7 @@ fn tactics_of_a_pool_creature_is_its_own() {
         w.get_mut(o)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::AVAILABLE);
+            .insert("follower_state", crate::game::party::AVAILABLE);
     }
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(2), I(0)]);
     call(&mut w, c, SET_TACTIC_ENTRY, &[O(c), I(2), I(1), I(3), I(5), I(4), I(6)]);
@@ -3408,7 +3408,7 @@ fn tactics_of_a_pool_creature_is_its_own() {
 fn tactics_of_a_creature_outside_the_pool_is_none() {
     let mut w = World::default();
     let c = creature(&mut w);
-    assert!(!crate::party::in_pool(&w, c));
+    assert!(!crate::game::party::in_pool(&w, c));
     assert_eq!(tactics_of(&w, c), None);
 }
 
@@ -3642,7 +3642,7 @@ struct TacticRowsUseAbilityOnEnemies;
 
 impl crate::world::game::Data for TacticRowsUseAbilityOnEnemies {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
-        if (table, column, row) == (141, "ValidForTarget", crate::combat::tactics::TACTIC_USE_ABILITY) {
+        if (table, column, row) == (141, "ValidForTarget", crate::game::combat::tactics::TACTIC_USE_ABILITY) {
             return Some(4);
         }
         crate::world::game::Data::m2da_int(&TacticRows, table, column, row, file)
@@ -3660,7 +3660,7 @@ impl crate::world::game::Data for TacticRowsUseAbilityOnEnemies {
 /// it is taken whatever the param.
 #[test]
 fn party_tactics_is_command_valid_takes_a_listed_ability_param_where_use_ability_is_not_offered() {
-    let use_ability = crate::combat::tactics::TACTIC_USE_ABILITY;
+    let use_ability = crate::game::combat::tactics::TACTIC_USE_ABILITY;
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
@@ -3922,7 +3922,7 @@ fn set_tactic_entry_refused_leaves_the_rows_as_they_were() {
 fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.get(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    world.get_mut(id).unwrap().item = Some(crate::items::ItemData {
+    world.get_mut(id).unwrap().item = Some(crate::game::items::ItemData {
         base_item: 1,
         variation: 0,
         material: 0,
@@ -4249,7 +4249,7 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     );
     assert_eq!(b.state.get("plot"), Some(&1));
     assert_eq!(b.state.get("interactive"), Some(&1));
-    assert_eq!(b.state.get(crate::IS_BODY_BAG), Some(&1));
+    assert_eq!(b.state.get(crate::world::objects::placeables::IS_BODY_BAG), Some(&1));
     assert_eq!(b.state.get("body_bag_of"), Some(&(c as i32)));
     assert_eq!(b.strings.get("name").map(String::as_str), Some("Genlock"));
 }
@@ -4398,7 +4398,7 @@ fn has_lootable_items_0x006a90d0_a_pool_members_purse_and_backpack_are_the_party
     let mut w = World::default();
     let hero = w.hero();
     let party = w.party();
-    assert!(crate::party::in_pool(&w, hero));
+    assert!(crate::game::party::in_pool(&w, hero));
     assert!(w.get(hero).unwrap().inventory.is_empty());
     assert!(!super::body_bag::has_loot(&w, w.get(hero).unwrap()));
     let shared = item(&mut w, party, true);
@@ -6020,8 +6020,8 @@ fn a_creature_holding_weapons_gets_the_default_strength_modifier_for_either_hand
     let off = item(&mut w, c, false);
     let o = w.get_mut(c).unwrap();
     o.inventory.retain(|&x| x != main && x != off);
-    o.equipped.insert(crate::items::SLOT_MAIN, main);
-    o.equipped.insert(crate::items::SLOT_OFFHAND, off);
+    o.equipped.insert(crate::game::items::SLOT_MAIN, main);
+    o.equipped.insert(crate::game::items::SLOT_OFFHAND, off);
     for hand in [0, 1, 2] {
         assert_eq!(
             call(&mut w, c, GET_WEAPON_STRENGTH_MODIFIER, &[O(c), I(hand)]),
@@ -6205,7 +6205,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     // gives back in its int 1.
     call(&mut w, c, SET_ABILITY_RESULT, &[O(c), I(3), I(1)]);
     assert_eq!(w.get(c).unwrap().creature.cast, CastRecord::RESET);
-    w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         ints: vec![10500],
         ..Default::default()
     });
@@ -6222,7 +6222,7 @@ fn rank_strength_permanent_death_and_the_cast_record() {
             ..CastRecord::RESET
         }
     );
-    crate::combat::ability::cast_impact(&mut Functions::new(&mut w), c);
+    crate::game::combat::ability::cast_impact(&mut Functions::new(&mut w), c);
     let (_, q) = w.next_due_to().unwrap();
     assert_eq!(q.event.ints, [10500, 3]);
 }
@@ -6261,7 +6261,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::AVAILABLE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6274,7 +6274,7 @@ fn get_can_die_permanently_a_pool_member_cannot() {
     w.get_mut(c)
         .unwrap()
         .state
-        .insert("follower_state", crate::party::ACTIVE);
+        .insert("follower_state", crate::game::party::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
 
@@ -6292,7 +6292,7 @@ fn get_can_die_permanently_the_hero_cannot() {
 /// Every pool state answers 0; a follower taken out of the pool (state 0) answers 1 again.
 #[test]
 fn get_can_die_permanently_every_pool_state_cannot_and_out_of_it_can() {
-    use crate::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
+    use crate::game::party::{ACTIVE, AVAILABLE, LOCKED_ACTIVE, SUSPENDED, UNAVAILABLE};
     let mut w = World::default();
     let c = creature(&mut w);
     for state in [ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE] {
@@ -6338,14 +6338,14 @@ fn get_can_die_permanently_changes_nothing() {
     w.get_mut(a)
         .unwrap()
         .state
-        .insert("follower_state", crate::party::AVAILABLE);
+        .insert("follower_state", crate::game::party::AVAILABLE);
     w.get_mut(c).unwrap().state.insert("no_perm_death", 1);
     let states = |w: &World| [c, a].map(|o| w.get(o).unwrap().state.clone());
-    let before = (states(&w), crate::party::pool(&w));
+    let before = (states(&w), crate::game::party::pool(&w));
     for o in [c, a, w.hero()] {
         can_die_permanently(&mut w, c, o);
     }
-    assert_eq!((states(&w), crate::party::pool(&w)), before);
+    assert_eq!((states(&w), crate::game::party::pool(&w)), before);
 }
 
 /// A save's tactics put back: refused for a creature with no tactics object (outside the pool), else the scripts read
@@ -6514,7 +6514,7 @@ fn get_conditioned_abilities_0x006743a0_needs_no_party_data() {
 fn aoe_holder(w: &mut World, c: u32, kind: ObjectType, ability: i32) -> u32 {
     let area = w.get(c).unwrap().area;
     let id = w.add(kind, "a", "a", area, Vec3::ZERO);
-    w.get_mut(id).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+    w.get_mut(id).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
         ability,
         ..Default::default()
     });
@@ -6716,7 +6716,7 @@ fn set_combat_state_0x006ae0a0_queues_a_humanoids_draw_inside_the_call() {
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     let o = w.get(c).unwrap();
     let queued: Vec<(i32, i32, bool)> = o.commands.iter().map(|q| (q.kind, q.ints[0], q.silent)).collect();
-    assert_eq!(queued, [(crate::commands::SHEATHING, 1, true)]);
+    assert_eq!(queued, [(crate::game::commands::SHEATHING, 1, true)]);
     assert!(o.current.is_none());
 }
 
@@ -6741,7 +6741,7 @@ fn set_combat_state_0x006ae0a0_the_scripts_hard_clear_after_it_frees_the_draw() 
         &[O(c), wait, I(0), I(0)],
     );
     let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
-    assert_eq!(kinds, [crate::commands::WAIT]);
+    assert_eq!(kinds, [crate::game::commands::WAIT]);
 }
 
 /// `EnterCombat` (0x006ABA40) queues nothing for a humanoid with a command at the head of its list (`GetCurrentCommandType`
@@ -6756,10 +6756,10 @@ fn set_combat_state_0x006ae0a0_queues_no_draw_with_a_command_or_drawn_weapons() 
     call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
     call(&mut w, c, SET_COMBAT_STATE, &[O(c), I(1)]);
     let kinds: Vec<i32> = w.get(c).unwrap().commands.iter().map(|q| q.kind).collect();
-    assert_eq!(kinds, [crate::commands::WAIT]);
+    assert_eq!(kinds, [crate::game::commands::WAIT]);
     let d = creature(&mut w);
     w.get_mut(d).unwrap().state.insert("humanoid", 1);
-    crate::set_weapons_drawn(w.get_mut(d).unwrap(), true, crate::DrawnHand::Both);
+    crate::world::creature::set_weapons_drawn(w.get_mut(d).unwrap(), true, crate::world::creature::DrawnHand::Both);
     call(&mut w, d, SET_COMBAT_STATE, &[O(d), I(1)]);
     assert!(w.get(d).unwrap().commands.is_empty());
 }
@@ -6780,7 +6780,11 @@ fn set_combat_state_0x006ae0a0_puts_a_non_humanoids_enter_in_front_inside_the_ca
         .collect();
     assert_eq!(
         queued,
-        [(crate::commands::PLAY_ANIMATION, crate::carry_out::ENTER, true)]
+        [(
+            crate::game::commands::PLAY_ANIMATION,
+            crate::game::carry_out::ENTER,
+            true
+        )]
     );
 }
 
@@ -6790,7 +6794,7 @@ fn set_combat_state_0x006ae0a0_puts_a_non_humanoids_enter_in_front_inside_the_ca
 /// an item's ability (type 4) and an ability with no row.
 #[test]
 fn tactics_slots_and_abilities_tell_the_party_when_asked() {
-    use crate::AlertRequest::{TacticsSlots, UberAbility};
+    use crate::gui::AlertRequest::{TacticsSlots, UberAbility};
     let mut w = World::default();
     let c = creature(&mut w);
     w.get_mut(c).unwrap().state.insert("follower_state", 2);
@@ -6800,7 +6804,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(3), I(1)]);
     call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(8), I(1)]);
     assert_eq!(
-        crate::take_alert_requests(&mut w),
+        crate::game::party::take_alert_requests(&mut w),
         [
             TacticsSlots { creature: c, gained: 2 },
             TacticsSlots { creature: c, gained: 5 }
@@ -6810,7 +6814,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     let hero = w.hero();
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(100), I(0)]);
     assert!(
-        crate::take_alert_requests(&mut w).is_empty(),
+        crate::game::party::take_alert_requests(&mut w).is_empty(),
         "no banner without the flag"
     );
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(101), I(1)]);
@@ -6818,7 +6822,7 @@ fn tactics_slots_and_abilities_tell_the_party_when_asked() {
     call_abi(&mut w, ADD_ABILITY, &[O(hero), I(103), I(1)]);
     let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
     call_abi(&mut w, ADD_ABILITY, &[O(stranger), I(110), I(1)]);
-    let banners = crate::take_alert_requests(&mut w);
+    let banners = crate::game::party::take_alert_requests(&mut w);
     assert!(
         matches!(banners[..], [UberAbility { creature, ability: 101, kind: 2, name: 777, .. }] if creature == hero),
         "{banners:?}"
@@ -6854,8 +6858,8 @@ fn a_missing_creature_is_hostile_to_no_group() {
     let mut w = World::default();
     let c = creature(&mut w);
     w.set_hostile(0, 1, true);
-    assert!(!crate::combat::hostile_to_group(&w, 1, c + 1000));
-    assert!(!crate::combat::hostile_to_group(&w, 0, c + 1000));
+    assert!(!crate::game::combat::hostile_to_group(&w, 1, c + 1000));
+    assert!(!crate::game::combat::hostile_to_group(&w, 0, c + 1000));
 }
 
 /// 0x0064B9FE: a creature is never hostile to its own group (+0x3C0), and that return comes before the override test at
@@ -6864,14 +6868,14 @@ fn a_missing_creature_is_hostile_to_no_group() {
 fn a_creature_is_never_hostile_to_its_own_group_even_overridden() {
     let mut w = World::default();
     let c = creature_of_group_5(&mut w);
-    assert!(!crate::combat::hostile_to_group(&w, 5, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 5, c));
     call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
     assert!(
-        !crate::combat::hostile_to_group(&w, 5, c),
+        !crate::game::combat::hostile_to_group(&w, 5, c),
         "the own-group return precedes the override"
     );
     assert!(
-        crate::combat::hostile_to_group(&w, 6, c),
+        crate::game::combat::hostile_to_group(&w, 6, c),
         "the override answers any other group"
     );
 }
@@ -6885,16 +6889,16 @@ fn a_creature_takes_the_matrix_for_a_group_above_or_below_its_own() {
     w.set_hostile(3, 5, true);
     w.set_hostile(5, 9, true);
     assert!(
-        crate::combat::hostile_to_group(&w, 3, c),
+        crate::game::combat::hostile_to_group(&w, 3, c),
         "a lower group: row 5 lists 3"
     );
     assert!(
-        crate::combat::hostile_to_group(&w, 9, c),
+        crate::game::combat::hostile_to_group(&w, 9, c),
         "a higher group: row 9 lists 5"
     );
     w.set_hostile(9, 5, false);
-    assert!(!crate::combat::hostile_to_group(&w, 9, c));
-    assert!(crate::combat::hostile_to_group(&w, 3, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 9, c));
+    assert!(crate::game::combat::hostile_to_group(&w, 3, c));
 }
 
 /// With no row for the higher group (FindHostilityRow null, 0x0064BA19) the answer stays the starting 0 (0x0064B9FC): a pair
@@ -6904,12 +6908,12 @@ fn a_creature_takes_the_matrix_for_a_group_above_or_below_its_own() {
 fn a_pair_the_matrix_lacks_is_not_hostile() {
     let mut w = World::default();
     let c = creature_of_group_5(&mut w);
-    assert!(!crate::combat::hostile_to_group(&w, 7, c));
-    assert!(!crate::combat::hostile_to_group(&w, 2, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 7, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 2, c));
     w.restore_hostility(&[(5, vec![7]), (7, vec![2])]);
-    assert!(!crate::combat::hostile_to_group(&w, 7, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 7, c));
     w.restore_hostility(&[(7, vec![5])]);
-    assert!(crate::combat::hostile_to_group(&w, 7, c));
+    assert!(crate::game::combat::hostile_to_group(&w, 7, c));
 }
 
 /// A reaction override (+0x3B8 set, 0x0064BA2B) replaces the matrix's answer with its value (+0x3BC, 0x0064BA34) both ways:
@@ -6920,13 +6924,19 @@ fn a_reaction_override_replaces_the_matrix_either_way() {
     let c = creature_of_group_5(&mut w);
     w.set_hostile(3, 5, true);
     call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(0)]);
-    assert!(!crate::combat::hostile_to_group(&w, 3, c), "0 beats a hostile matrix");
+    assert!(
+        !crate::game::combat::hostile_to_group(&w, 3, c),
+        "0 beats a hostile matrix"
+    );
     call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(1)]);
-    assert!(crate::combat::hostile_to_group(&w, 4, c), "1 beats a peaceful matrix");
-    assert!(crate::combat::hostile_to_group(&w, 3, c));
+    assert!(
+        crate::game::combat::hostile_to_group(&w, 4, c),
+        "1 beats a peaceful matrix"
+    );
+    assert!(crate::game::combat::hostile_to_group(&w, 3, c));
     call(&mut w, c, crate::scripting::commands::RESET_REACTION, &[O(c)]);
-    assert!(!crate::combat::hostile_to_group(&w, 4, c), "the matrix again");
-    assert!(crate::combat::hostile_to_group(&w, 3, c));
+    assert!(!crate::game::combat::hostile_to_group(&w, 4, c), "the matrix again");
+    assert!(crate::game::combat::hostile_to_group(&w, 3, c));
 }
 
 /// The override's whole dword is returned (0x0064BA34) and the one caller (0x006B8470) tests it `== 1`: any other value is
@@ -6938,8 +6948,8 @@ fn only_an_override_of_one_is_hostile() {
     w.set_hostile(3, 5, true);
     for v in [2, -1, 256] {
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(v)]);
-        assert!(!crate::combat::hostile_to_group(&w, 3, c), "override {v}");
-        assert!(!crate::combat::hostile_to_group(&w, 4, c), "override {v}");
+        assert!(!crate::game::combat::hostile_to_group(&w, 3, c), "override {v}");
+        assert!(!crate::game::combat::hostile_to_group(&w, 4, c), "override {v}");
     }
 }
 
@@ -6956,14 +6966,14 @@ fn is_creature_hostile_needs_two_creatures() {
     let mut w = World::default();
     let a = creature_in_group(&mut w, 0);
     let b = creature_in_group(&mut w, 1);
-    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
     let area = w.get(a).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.get_mut(p).unwrap().state.insert("group", 1);
-    assert!(!crate::combat::hostile_to(&w, a, p));
-    assert!(!crate::combat::hostile_to(&w, p, a));
-    assert!(!crate::combat::hostile_to(&w, a, b + 1000));
-    assert!(!crate::combat::hostile_to(&w, b + 1000, a));
+    assert!(!crate::game::combat::hostile_to(&w, a, p));
+    assert!(!crate::game::combat::hostile_to(&w, p, a));
+    assert!(!crate::game::combat::hostile_to(&w, a, b + 1000));
+    assert!(!crate::game::combat::hostile_to(&w, b + 1000, a));
 }
 
 /// 0x0064B938-0x0064B952: of different groups, an override of 1 on either side makes friendly groups hostile, both ways.
@@ -6972,13 +6982,13 @@ fn is_creature_hostile_an_override_of_one_across_groups_is_hostile() {
     let mut w = World::default();
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 4);
-    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(b), I(1)]);
-    assert!(crate::combat::hostile_to(&w, a, b));
-    assert!(crate::combat::hostile_to(&w, b, a));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, b, a));
     // Both overridden, one 0 and one 1: still hostile, either one's 1 is enough.
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
-    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
 }
 
 /// 0x0064B95C: of different groups, an override of 0 and none on the other side is not hostile, hostile groups or not; once
@@ -6989,12 +6999,12 @@ fn is_creature_hostile_an_override_of_zero_beats_hostile_groups() {
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 4);
     w.set_hostile(3, 4, true);
-    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
-    assert!(!crate::combat::hostile_to(&w, a, b));
-    assert!(!crate::combat::hostile_to(&w, b, a));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, b, a));
     call(&mut w, a, crate::scripting::commands::RESET_REACTION, &[O(a)]);
-    assert!(crate::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
 }
 
 /// 0x0064B948: within one group the override is not asked (the jump to the matrix, 0x0064B966), and the matrix never
@@ -7006,9 +7016,9 @@ fn is_creature_hostile_never_within_one_group_even_overridden() {
     let b = creature_in_group(&mut w, 3);
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(1)]);
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(b), I(1)]);
-    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
     w.set_hostile(3, 3, true);
-    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
 }
 
 /// 0x0064B966-0x0064B97E: with no override the groups' hostility answers, the same whichever creature is given first, as
@@ -7018,13 +7028,13 @@ fn is_creature_hostile_without_override_takes_the_groups_hostility_either_order(
     let mut w = World::default();
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 9);
-    assert!(!crate::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
     w.set_hostile(9, 3, true);
-    assert!(crate::combat::hostile_to(&w, a, b));
-    assert!(crate::combat::hostile_to(&w, b, a));
+    assert!(crate::game::combat::hostile_to(&w, a, b));
+    assert!(crate::game::combat::hostile_to(&w, b, a));
     w.set_hostile(3, 9, false);
-    assert!(!crate::combat::hostile_to(&w, a, b));
-    assert!(!crate::combat::hostile_to(&w, b, a));
+    assert!(!crate::game::combat::hostile_to(&w, a, b));
+    assert!(!crate::game::combat::hostile_to(&w, b, a));
 }
 
 /// 0x0064B94C, 0x0064B954: only an override value of exactly 1 is hostile; any other is not, even between friendly groups
@@ -7037,7 +7047,7 @@ fn is_creature_hostile_only_an_override_of_one_counts() {
     w.set_hostile(3, 4, true);
     for v in [2, -1, 256] {
         call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(v)]);
-        assert!(!crate::combat::hostile_to(&w, a, b), "override {v}");
+        assert!(!crate::game::combat::hostile_to(&w, a, b), "override {v}");
     }
 }
 
@@ -7169,12 +7179,17 @@ fn has_ability_pre_requisites_0x00715e10_wraps_a_negative_creature() {
 
 /// A use-ability command under way, as CommandUseAbility files it: int 0 the ability, object 0 the target, object 1 the
 /// item, the location the point (the exe's vector 0).
-fn set_ability_result_use(ability: i32, target: u32, item: Option<u32>, point: Vec3) -> crate::commands::CommandData {
-    crate::commands::CommandData {
-        kind: crate::commands::USE_ABILITY,
+fn set_ability_result_use(
+    ability: i32,
+    target: u32,
+    item: Option<u32>,
+    point: Vec3,
+) -> crate::game::commands::CommandData {
+    crate::game::commands::CommandData {
+        kind: crate::game::commands::USE_ABILITY,
         ints: vec![ability],
         objects: std::iter::once(target).chain(item).collect(),
-        location: Some(crate::commands::Location {
+        location: Some(crate::game::commands::Location {
             area: OBJECT_INVALID,
             position: point,
             facing: 0.0,
@@ -7302,7 +7317,7 @@ fn set_ability_result_0x0065e050_a_queued_command_is_not_under_way() {
 /// (0x00696B50's `force`); nothing is asked for a missing object.
 #[test]
 fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
-    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -7316,7 +7331,7 @@ fn play_overlay_animation_0x00659300_asks_the_host_with_the_force_flag() {
 /// `GetObjectById` (0x005D5BE0) finds any object, not a creature alone: a placeable is asked too.
 #[test]
 fn play_overlay_animation_0x00659300_asks_any_object_found() {
-    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, world};
     let (mut w, area) = world();
@@ -7330,7 +7345,7 @@ fn play_overlay_animation_0x00659300_asks_any_object_found() {
 /// The force int is a flag (`CMP [ESP+8],0 / SETNZ`, 0x0065938C-0x0065939C): 0 unforced, any other value forced.
 #[test]
 fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
-    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -7346,7 +7361,7 @@ fn play_overlay_animation_0x00659300_force_is_any_nonzero_int() {
 /// The object, the row, then the force int popped (0x00659315, 0x0065933C, 0x00659358); nothing pushed (0x006593AB).
 #[test]
 fn play_overlay_animation_0x00659300_pops_three_in_order_and_pushes_nothing() {
-    use crate::script_commands::PLAY_ADDITIVE_ANIMATION;
+    use crate::scripting::commands::PLAY_ADDITIVE_ANIMATION;
     use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
     let (mut w, area) = world();
@@ -7965,7 +7980,7 @@ fn death_effects(w: &World, o: u32) -> usize {
         .unwrap()
         .effects
         .iter()
-        .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+        .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
         .count()
 }
 
@@ -8607,9 +8622,9 @@ fn lay_dead(w: &mut World, c: u32) {
 
 /// A SimulateDeath effect held by `c`.
 fn simulating_death(w: &mut World, c: u32) {
-    w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
         id: 900,
-        kind: crate::effects::death::TYPE_SIMULATE_DEATH,
+        kind: crate::game::effects::death::TYPE_SIMULATE_DEATH,
         ..Default::default()
     });
 }
@@ -8654,9 +8669,9 @@ fn on_health_changed_0x006bc4b0_applies_a_death_effect_with_the_flag_unless_immo
     assert!(w.creature_dead(c));
     assert_eq!(death_effects(&w, c), 0, "no flag");
     let (mut w, c) = health_handler_world();
-    w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
-        kind: crate::commands::DEATHBLOW,
-        ..crate::commands::CommandData::default()
+    w.get_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
+        kind: crate::game::commands::DEATHBLOW,
+        ..crate::game::commands::CommandData::default()
     });
     write_health(&mut w, c, 0.0, true);
     assert!(w.creature_dead(c));
@@ -8678,8 +8693,9 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
     let o = w.get_mut(m).unwrap();
-    o.state.insert("follower_state", crate::party::ACTIVE);
-    o.abilities.extend([crate::combat::perception::SURVIVAL_ABILITY + 3]);
+    o.state.insert("follower_state", crate::game::party::ACTIVE);
+    o.abilities
+        .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 3]);
     o.properties.insert((HEALTH, crate::world::properties::BASE), 50.0);
     o.properties.insert((HEALTH, crate::world::properties::CURRENT), 50.0);
     w.party_state.joined.push(m);
@@ -8709,7 +8725,7 @@ fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_p
     w.get_mut(m)
         .unwrap()
         .abilities
-        .extend([crate::combat::perception::SURVIVAL_ABILITY + 4]);
+        .extend([crate::game::combat::perception::SURVIVAL_ABILITY + 4]);
     write_health(&mut w, c, 0.0, false);
     assert_eq!(w.survival.rank, 3, "death");
     write_health(&mut w, c, 20.0, false);
@@ -8734,7 +8750,7 @@ fn on_health_changed_0x006bc4b0_runs_the_death_hook_unless_a_simulate_death_is_h
 /// a static current one (the death's ExecuteEffect) stays.
 #[test]
 fn on_health_changed_0x006bc4b0_clears_the_queued_commands_at_a_revive() {
-    use crate::commands::{CommandData, EXECUTE_EFFECT};
+    use crate::game::commands::{CommandData, EXECUTE_EFFECT};
     let (mut w, c) = health_handler_world();
     lay_dead(&mut w, c);
     let o = w.get_mut(c).unwrap();
@@ -8782,7 +8798,7 @@ fn on_health_changed_0x006bc4b0_resets_the_dead_time_at_a_revive() {
 /// it stands in, which its death took it out of, holds it again, its ENTER queued in the call.
 #[test]
 fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
-    use crate::combat::aoe::{ENTER, refresh_trigger_membership};
+    use crate::game::combat::aoe::{ENTER, refresh_trigger_membership};
     use crate::math::Vec2;
     let (mut w, c) = health_handler_world();
     let area = w.get(c).unwrap().area;
@@ -8817,7 +8833,7 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
 /// 0x006BC610, `ForScript_SetLocalInt` 0x00703DB0 at 0x006BC631); any other value is left. A death does not touch it.
 #[test]
 fn on_health_changed_0x006bc4b0_clears_spawn_dead_1_at_a_revive() {
-    use crate::effects::death::SPAWN_DEAD;
+    use crate::game::effects::death::SPAWN_DEAD;
     for (value, after) in [(1, 0), (2, 2), (-1, -1), (0, 0)] {
         let (mut w, c) = health_handler_world();
         w.get_mut(c).unwrap().locals.set_int(SPAWN_DEAD, value);
@@ -8840,7 +8856,7 @@ fn on_health_changed_0x006bc4b0_clears_spawn_dead_1_at_a_revive() {
 /// effect of another type and a type-2 effect of another duration stay.
 #[test]
 fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() {
-    use crate::effects::{DURATION_INNATE, DURATION_TEMPORARY, EffectData};
+    use crate::game::effects::{DURATION_INNATE, DURATION_TEMPORARY, EffectData};
     let (mut w, c) = health_handler_world();
     lay_dead(&mut w, c);
     let effect = |id, kind, duration_type| EffectData {
@@ -9005,7 +9021,7 @@ fn get_restriction_group_0x0071a210_is_asked_only_for_the_group_bit() {
 /// time at 0x006BC5A9 and the CREATURE_SPAWN_DEAD write at 0x006BC631), so those steps run with one held.
 #[test]
 fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
-    use crate::effects::death::SPAWN_DEAD;
+    use crate::game::effects::death::SPAWN_DEAD;
     let (mut w, c) = health_handler_world();
     simulating_death(&mut w, c);
     write_health(&mut w, c, 0.0, false);
@@ -9018,7 +9034,7 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     let o = w.get_mut(c).unwrap();
     o.creature.decay.dead_ms = 5000.0;
     o.locals.set_int(SPAWN_DEAD, 1);
-    o.commands.push_back(crate::commands::CommandData::default());
+    o.commands.push_back(crate::game::commands::CommandData::default());
     write_health(&mut w, c, 20.0, false);
     let o = w.get(c).unwrap();
     assert!(o.commands.is_empty(), "the revive's command clear");
@@ -9070,7 +9086,7 @@ impl crate::world::game::Data for CondRows {
 /// A creature holding `main` and `off` (bitm_base rows of [`CondRows`], `None` an empty hand) in its active set, of
 /// appearance 5 (the group 0b10), class `class` (property 27), with [`COND_MODE`] switched on.
 fn cond_creature(main: Option<i32>, off: Option<i32>, class: i32) -> (World, u32) {
-    use crate::items::{ItemData, ItemTemplate, SLOT_MAIN, SLOT_OFFHAND};
+    use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN, SLOT_OFFHAND};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
     for (slot, base) in [(SLOT_MAIN, main), (SLOT_OFFHAND, off)] {
@@ -9456,9 +9472,9 @@ fn creature_stats_0x0071e940_start_without_mana() {
     use crate::world::properties::BASE;
     let (mut w, c) = new_stats_creature();
     let class = |w: &World| crate::world::properties::property(w, c, 27, BASE) as i32;
-    assert!(!crate::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+    assert!(!crate::game::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
     call(&mut w, c, SET_CREATURE_PROPERTY, &[O(c), I(27), F(2.0), I(BASE)]);
-    assert!(crate::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
+    assert!(crate::game::combat::ability::uses_mana(Some(&ManaClasses), class(&w)));
 }
 
 /// Every asked test passing answers TRUE (0x0071C34E, 0x0071C609), nothing written.
@@ -9615,9 +9631,9 @@ fn get_remaining_cooldown_0x0066a280_answers_0_for_a_non_creature() {
 }
 
 /// `ScriptBackend::ForScript_IsObjectHostile` (0x0064BB40): both ids resolved by `GetCreatureById` (0x005D58C0, a
-/// creature only), then `IsCreatureHostile` (0x0064B900), as [`crate::combat::hostile_to`] answers it.
+/// creature only), then `IsCreatureHostile` (0x0064B900), as [`crate::game::combat::hostile_to`] answers it.
 mod for_script_is_object_hostile_tests {
-    use crate::combat::hostile_to;
+    use crate::game::combat::hostile_to;
     use crate::math::Vec3;
     use crate::scripting::commands::{RESET_REACTION, SET_REACTION_OVERRIDE};
     use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -9722,7 +9738,7 @@ mod for_script_is_object_hostile_tests {
 
 /// A creature with a sword in hand in set 0 and another stored in set 1: (world, creature, first, second).
 fn two_sets() -> (World, u32, u32, u32) {
-    use crate::items::{ItemData, ItemTemplate, SLOT_MAIN};
+    use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN};
     let mut w = World::default();
     let c = creature(&mut w);
     let sword = |w: &mut World| {
@@ -9752,7 +9768,7 @@ fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
     let o = w.get(c).unwrap();
     (
         o.state.get(crate::world::WEAPON_SET).copied().unwrap_or(0),
-        o.equipped.get(&crate::items::SLOT_MAIN).copied(),
+        o.equipped.get(&crate::game::items::SLOT_MAIN).copied(),
     )
 }
 
@@ -9776,7 +9792,7 @@ fn switch_weapon_set_0x0065ccc0_switches_a_creature_to_the_set_asked() {
     call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(1)]);
     assert_eq!(active_and_hand(&w, c), (1, Some(second)));
     assert_eq!(
-        w.get(c).unwrap().weapon_sets.get(&(0, crate::items::SLOT_MAIN)),
+        w.get(c).unwrap().weapon_sets.get(&(0, crate::game::items::SLOT_MAIN)),
         Some(&first)
     );
     call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(0)]);
@@ -9801,7 +9817,7 @@ fn switch_weapon_set_0x0065ccc0_a_set_out_of_range_changes_nothing() {
         call(&mut w, c, SWITCH_WEAPON_SET, &[O(c), I(set)]);
         assert_eq!(active_and_hand(&w, c), (0, Some(first)), "set {set}");
         assert_eq!(
-            w.get(c).unwrap().weapon_sets.get(&(1, crate::items::SLOT_MAIN)),
+            w.get(c).unwrap().weapon_sets.get(&(1, crate::game::items::SLOT_MAIN)),
             Some(&second),
             "set {set}"
         );
@@ -10335,7 +10351,7 @@ fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.get(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
-    crate::set_is_body_bag(w, bag, 1);
+    crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
     bag
 }
 
@@ -10376,7 +10392,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_needs_the_body_bag_flag() 
     let mut w = World::default();
     let c = creature(&mut w);
     let bag = add_body_bag_of(&mut w, c);
-    crate::set_is_body_bag(&mut w, bag, 0);
+    crate::world::objects::placeables::set_is_body_bag(&mut w, bag, 0);
     call(
         &mut w,
         c,

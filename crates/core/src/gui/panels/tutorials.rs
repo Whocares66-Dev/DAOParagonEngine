@@ -1,5 +1,5 @@
 //! The tutorial control as the movie reads it (`Tutorials.*`): the entries with their strings resolved, a path below them and the
-//! list's size. Moved from the app's ui/tutorials.rs (#392); the control itself is [`crate::tutorials`].
+//! list's size. Moved from the app's ui/tutorials.rs (#392); the control itself is [`crate::gui::tutorials`].
 
 /// A tutorial as the movie reads it: its strings resolved.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -14,7 +14,7 @@ pub struct Entry {
 pub struct View {
     pub enabled: bool,
     pub entries: Vec<Entry>,
-    /// `Tutorials.TrainingStep`, the control's +0x8C ([`crate::tutorials::TutorialControl::training_step`]).
+    /// `Tutorials.TrainingStep`, the control's +0x8C ([`crate::gui::tutorials::TutorialControl::training_step`]).
     pub training_step: i32,
 }
 

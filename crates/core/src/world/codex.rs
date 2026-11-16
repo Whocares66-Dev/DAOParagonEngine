@@ -314,7 +314,7 @@ impl Functions<'_> {
             .codex
             .update_entry(resref, flag, text, updated, notify, uber)?;
         // `AddCodexAlert` does nothing in game mode 9 (the loading mode, 0x00629D00); the banner has no such test.
-        let loading = self.world.interface.game_mode == crate::GameMode::Loading;
+        let loading = self.world.interface.game_mode == crate::gui::GameMode::Loading;
         if update.alert == Some(CodexAlert::Banner) || (update.alert.is_some() && !loading) {
             self.world.journal.codex.pending.push(update.clone());
         }
@@ -646,15 +646,15 @@ mod tests {
     }
 
     /// A world whose journal's codex is [`codex`]'s, with one entry `cod_a` (name 10) in group 1.
-    fn world_with_entry() -> crate::World {
-        let mut w = crate::World::default();
+    fn world_with_entry() -> crate::world::World {
+        let mut w = crate::world::World::default();
         w.journal.codex = codex();
         w.journal.codex.add_codex_entry(1, "cod_a", 10);
         w
     }
 
     /// The codex-updated events queued, as (to, event).
-    fn codex_events(w: &crate::World) -> Vec<(u32, EventData)> {
+    fn codex_events(w: &crate::world::World) -> Vec<(u32, EventData)> {
         w.pending_events()
             .into_iter()
             .filter(|(_, q)| q.event.kind == CODEX_UPDATED_EVENT)
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn update_codex_entry_0x006f42d0_loading_drops_the_plain_alert_but_not_the_banner() {
         let mut w = world_with_entry();
-        w.interface.game_mode = crate::GameMode::Loading;
+        w.interface.game_mode = crate::gui::GameMode::Loading;
         let mut f = Functions::new(&mut w);
         f.update_codex_entry("cod_a", 0, 5, true, true, false);
         assert!(f.world.journal.codex.pending.is_empty());
@@ -813,7 +813,7 @@ mod tests {
         assert!(f.world.journal.codex.pending.is_empty());
         assert_eq!(codex_events(&w).len(), 2);
         let mut w = world_with_entry();
-        w.interface.game_mode = crate::GameMode::Loading;
+        w.interface.game_mode = crate::gui::GameMode::Loading;
         let u = Functions::new(&mut w)
             .update_codex_entry("cod_a", 0, 5, true, true, true)
             .unwrap();

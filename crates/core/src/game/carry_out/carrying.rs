@@ -4,14 +4,17 @@
 //! carries the command out over it.
 
 use super::search::{Growing, Searching};
-use crate::approach::{Approach, Band};
-use crate::in_way::Blocked;
-use crate::interact::Interacting;
+use crate::ai::in_way::Blocked;
+use crate::ai::movement::movement_controller::MovementController;
+use crate::ai::multi_move::Points;
+use crate::game::approach::{Approach, Band};
+use crate::game::commands::interact::Interacting;
+use crate::game::swing::AttackState;
+use crate::game::{
+    combat::melee_ring::Stall,
+    commands::{CommandData, MOVE_TO_POINTS, Subaction, animation::PlayingAnimation},
+};
 use crate::math::{Vec2, Vec3};
-use crate::movement::movement_controller::MovementController;
-use crate::multi_move::Points;
-use crate::swing::AttackState;
-use crate::{CommandData, MOVE_TO_POINTS, PlayingAnimation, Stall, Subaction};
 
 /// A walk to a placeable's use spot under way (ApproachMelee 0x007AA560, sub-action 4): the placeable, the spot (its floor the
 /// grid cell's height, for slot 33's arrival 0x0074D0A0), and whether a use follows the arrival (sub-action 21,
@@ -23,7 +26,7 @@ pub struct Using {
     pub uses: bool,
     /// The user's personal space, the spot's asks' (float 3).
     pub personal_space: f32,
-    /// What is left until the spot is asked again (int 3, [`crate::approach::use_spot_due`]).
+    /// What is left until the spot is asked again (int 3, [`crate::game::approach::use_spot_due`]).
     pub renew_ms: i32,
     /// The target's place when the spot last became the goal (vector 3).
     pub seen: Vec2,
@@ -70,7 +73,7 @@ pub struct Carrying {
     pub kept: Option<Subaction>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     pub moving: bool,
-    /// Its attack command under way (the app's carrier, [`crate::swing::AttackHost`]).
+    /// Its attack command under way (the app's carrier, [`crate::game::swing::AttackHost`]).
     pub attack: Option<AttackState>,
     /// The placeable whose use spot it walks to (ApproachMelee, sub-action 4), and what follows the walk's end.
     pub using: Option<Using>,
@@ -110,7 +113,7 @@ pub struct Carrying {
     /// A move to a location's turn to its orientation (sub-action 42) begun: the command ends after it.
     pub turned: bool,
     /// Its movement controller's blocked state, a creature in its way (`[creature+0xA40]`'s +0 and +4, 0x007A3A20): ticked
-    /// each frame (0x006BB890, [`Carrying::movement_tick`]), read by its walks' move update ([`crate::in_way`]).
+    /// each frame (0x006BB890, [`Carrying::movement_tick`]), read by its walks' move update ([`crate::ai::in_way`]).
     pub blocked: Blocked,
     /// Where a walk dropped by a wait for a creature in its way was going (0x006A2A20 zeroes the path, the sub-action keeps
     /// its goal): its search afresh goes there.
@@ -140,7 +143,7 @@ impl Carrying {
     /// A move or a timed command the scripts cleared (ClearAllCommands) stops where it is, its command gone or an ability begun
     /// in its place: what it was doing let go, the walker's turn too. A move the clear ended drops its walk with no stop clip
     /// (`drops_walk`: `Commands::MoveToLocationEnd` 0x00746D60 and the other move ends, status not success, `CCCreature::DropWalk`;
-    /// `TurnEnd` 0x00746E10 sets state 0: [`crate::World::walk_drops`] says which ends), else it is stopped. Whether an
+    /// `TurnEnd` 0x00746E10 sets state 0: [`crate::world::World::walk_drops`] says which ends), else it is stopped. Whether an
     /// animation was under way; none where it was doing nothing of these.
     pub fn stop_cleared<N>(&mut self, walker: &mut MovementController<N>, drops_walk: bool) -> Option<bool> {
         if !(self.moving || self.until.is_some() || self.start_at.is_some() || self.searching.is_some()) {
@@ -195,8 +198,11 @@ impl Carrying {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::carry_out::{Resume, resume_of};
-    use crate::{Location, PLAY_ANIMATION, World};
+    use crate::game::carry_out::{Resume, resume_of};
+    use crate::{
+        game::commands::{Location, PLAY_ANIMATION},
+        world::World,
+    };
 
     /// The save's layout feeds `live_subactions` (SubAction::Write 0x00743C70): an animation under way is kept with the
     /// animation now playing and its phase, and `resume_of` reads it back.
@@ -233,7 +239,7 @@ mod tests {
     fn a_wait_with_time_left_drops_the_walk_0x006a2a20() {
         let goal = Vec3::new(2.0, 0.0, 0.0);
         let walking = || MovementController::<()> {
-            motion: crate::movement::Motion::Moving,
+            motion: crate::ai::movement::Motion::Moving,
             speed: 1.5,
             path: vec![Vec3::ZERO, Vec3::X, goal],
             next: 1,
@@ -246,7 +252,7 @@ mod tests {
         };
         let mut walker = walking();
         assert!(carrying.movement_tick(&mut walker, 16));
-        assert_eq!(walker.motion, crate::movement::Motion::Idle);
+        assert_eq!(walker.motion, crate::ai::movement::Motion::Idle);
         assert!(walker.path.is_empty());
         assert_eq!(walker.speed, 0.0);
         assert!(!walker.stop_pending, "no stop clip");
@@ -260,13 +266,13 @@ mod tests {
         };
         let mut walker = walking();
         assert!(!run_out.movement_tick(&mut walker, 16));
-        assert_eq!(walker.motion, crate::movement::Motion::Moving);
+        assert_eq!(walker.motion, crate::ai::movement::Motion::Moving);
         assert_eq!(walker.path.len(), 3);
     }
 
     fn points_command(first: i32, looped: bool) -> CommandData {
         let mut flags = vec![false; 16];
-        flags[crate::multi_move::LOOP_FLAG] = looped;
+        flags[crate::ai::multi_move::LOOP_FLAG] = looped;
         CommandData {
             kind: MOVE_TO_POINTS,
             ints: vec![0, first, 0, 0, 3, first, first],
@@ -289,7 +295,7 @@ mod tests {
     fn a_save_keeps_a_walk_through_places_at_its_place() {
         let mut script = World::default();
         let walker = script.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "walker",
             "walker",
             script.module(),

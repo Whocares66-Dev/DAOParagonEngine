@@ -22,15 +22,15 @@ pub struct UpgradeView {
 ///
 /// Left:
 /// - the pool's id that is no creature (`GetCreatureById` null, 0x0073033B) and the creature with no `Equipment`
-///   (0x0073034E): [`crate::party::pool`] gives live creatures only, and every creature has its `weapon_sets`;
+///   (0x0073034E): [`crate::game::party::pool`] gives live creatures only, and every creature has its `weapon_sets`;
 /// - the two lists' change notices (the +0x24 calls at 0x00730414 and 0x00730425) and `GUIScene::OnShow` (0x00A55820):
 ///   the tree is made again each frame and read live, and the screen's show is the tree's own (`up(Screen::ItemUpgrade)`).
-pub fn gui_item_upgrade_on_show(world: &crate::World) -> Vec<(u32, u32)> {
+pub fn gui_item_upgrade_on_show(world: &crate::world::World) -> Vec<(u32, u32)> {
     if world.get(world.party()).is_none() {
         return Vec::new();
     }
     let mut lists = Vec::new();
-    for owner in crate::party::pool(world) {
+    for owner in crate::game::party::pool(world) {
         let Some(o) = world.get(owner) else { continue };
         lists.extend(o.weapon_sets.values().map(|&item| (item, owner))); // CALL 0x00798190, then the loop at 0x00730380
     }
@@ -246,10 +246,10 @@ mod tests {
         assert_eq!(tree.count("Party.Backpack"), 1);
     }
 
+    use crate::game::party::{ACTIVE, AVAILABLE, set_follower_state};
     use crate::math::Vec3;
-    use crate::party::{ACTIVE, AVAILABLE, set_follower_state};
     use crate::world::{ObjectType, WEAPON_SET};
-    use crate::{SLOT_MAIN, World};
+    use crate::{game::items::SLOT_MAIN, world::World};
 
     /// A creature of the pool, its follower state given.
     fn follower(w: &mut World, tag: &str, state: i32) -> u32 {
@@ -261,7 +261,13 @@ mod tests {
 
     /// An item stored in a creature's weapon set `set` at `slot`.
     fn stored(w: &mut World, owner: u32, set: i32, slot: i32) -> u32 {
-        let item = w.add(ObjectType::Item, "sword", "sword", crate::OBJECT_INVALID, Vec3::ZERO);
+        let item = w.add(
+            ObjectType::Item,
+            "sword",
+            "sword",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         w.get_mut(owner).unwrap().weapon_sets.insert((set, slot), item);
         item
     }
@@ -298,7 +304,7 @@ mod tests {
         let from_b = stored(&mut w, b, 1, SLOT_MAIN);
         let from_hero = stored(&mut w, hero, 1, SLOT_MAIN);
         let from_a = stored(&mut w, a, 1, SLOT_MAIN);
-        assert_eq!(crate::party::pool(&w), [hero, a, b]);
+        assert_eq!(crate::game::party::pool(&w), [hero, a, b]);
         assert_eq!(
             gui_item_upgrade_on_show(&w),
             [(from_hero, hero), (from_a, a), (from_b, b)]
@@ -337,7 +343,13 @@ mod tests {
     fn gui_item_upgrade_on_show_0x00730280_lists_no_equipped_item() {
         let mut w = World::default();
         let a = follower(&mut w, "alistair", ACTIVE);
-        let held = w.add(ObjectType::Item, "sword", "sword", crate::OBJECT_INVALID, Vec3::ZERO);
+        let held = w.add(
+            ObjectType::Item,
+            "sword",
+            "sword",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         w.get_mut(a).unwrap().equipped.insert(SLOT_MAIN, held);
         let spare = stored(&mut w, a, 1, SLOT_MAIN);
         assert_eq!(gui_item_upgrade_on_show(&w), [(spare, a)]);

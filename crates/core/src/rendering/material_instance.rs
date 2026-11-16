@@ -176,13 +176,13 @@ pub const OBJECT_WATER: u32 = 0x4_0000;
 pub const OBJECT_VISTA: u32 = 0x800;
 /// The object flag a character-category mesh gives its object (the `PUSH 0x100` at 0x0055A281; scene_object's
 /// `FLAG_0X100`).
-pub const OBJECT_CHARACTER: u32 = crate::scene_object::FLAG_0X100;
+pub const OBJECT_CHARACTER: u32 = crate::rendering::scene_object::FLAG_0X100;
 /// The object flag a prop-class mesh gives its object (the `PUSH 0x10000` at 0x0055A2D5): what makes its level meshes
 /// lit as props (light_choice's `OWNER_PROP`).
-pub const OBJECT_PROP: u32 = crate::light_choice::OWNER_PROP;
+pub const OBJECT_PROP: u32 = crate::rendering::light_choice::OWNER_PROP;
 /// The mesh node's own flag (its renderable's +0x24, the object's +0x1A4) a character-category mesh sets (the
 /// `OR EAX, 0x4000` at 0x0055A296): lit as a moving object (light_choice's `LIT_AS_MOVING`).
-pub const NODE_CHARACTER: u32 = crate::light_choice::LIT_AS_MOVING;
+pub const NODE_CHARACTER: u32 = crate::rendering::light_choice::LIT_AS_MOVING;
 /// The mesh node's flag a material with a "PSSM" semantic clears (the `AND EAX, 0xfffdffff` at 0x0055A329).
 pub const NODE_NO_PSSM: u32 = 0x2_0000;
 /// The semantic `CreateMaterialInstance` looks the instance's material up for (the wide string at 0x00AF7000).
@@ -984,8 +984,12 @@ mod tests {
         );
         assert_eq!((OBJECT_CHARACTER, NODE_CHARACTER), (0x100, 0x4000));
         assert_eq!(
-            crate::light_choice::choose_lights_of(crate::light_choice::RENDERABLE_MESH, flags.node, flags.object),
-            Some(crate::light_choice::LightsChoice::Moving)
+            crate::rendering::light_choice::choose_lights_of(
+                crate::rendering::light_choice::RENDERABLE_MESH,
+                flags.node,
+                flags.object
+            ),
+            Some(crate::rendering::light_choice::LightsChoice::Moving)
         );
     }
 
@@ -1002,8 +1006,12 @@ mod tests {
         );
         assert_eq!(OBJECT_PROP, 0x1_0000);
         assert_eq!(
-            crate::light_choice::choose_lights_of(crate::light_choice::RENDERABLE_MESH, flags.node, flags.object),
-            Some(crate::light_choice::LightsChoice::Level { prop: true })
+            crate::rendering::light_choice::choose_lights_of(
+                crate::rendering::light_choice::RENDERABLE_MESH,
+                flags.node,
+                flags.object
+            ),
+            Some(crate::rendering::light_choice::LightsChoice::Level { prop: true })
         );
     }
 

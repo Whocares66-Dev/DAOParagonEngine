@@ -4,11 +4,11 @@
 //! layout and the first reading; the addresses below are GOG's). Each rule cites its address; the eight #322
 //! left were read on 2026-10-30 (DAOParagonEngine #169).
 
-use crate::effects::EffectData;
+use crate::ai::movement::walkgrid::WalkGrid;
+use crate::game::effects::EffectData;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::movement::walkgrid::WalkGrid;
 use crate::scripting::events::{EventData, Queued};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -22,7 +22,7 @@ pub(crate) const ENTER: i32 = 8;
 pub(crate) const EXIT: i32 = 9;
 pub(crate) const HEARTBEAT: i32 = 74;
 
-/// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` (the timed one is `crate::effects::DURATION_TEMPORARY`).
+/// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT` (the timed one is `crate::game::effects::DURATION_TEMPORARY`).
 const PERMANENT: i32 = 3;
 
 /// An area of effect's own values, by the exe's offsets (aoe.md "Layout"; its save 0x007E4C70 writes them).
@@ -138,7 +138,7 @@ impl AoeData {
 
     /// The rectangle's corners laid where it is added to its area (slot 62, 0x007E60D0 through 0x007E4730, read): each
     /// the centre plus the rotation (the one taking +y to the orientation vector, 0x004EDF80; the orientation
-    /// (-sin a, cos a, 0) is [`crate::party::follow::forward`]) of the local vector (length / 2, width / 2, 0), then
+    /// (-sin a, cos a, 0) is [`crate::game::party::follow::forward`]) of the local vector (length / 2, width / 2, 0), then
     /// (length / 2, -width / 2, 0), (-length / 2, -width / 2, 0) and (-length / 2, width / 2, 0). So the length lies
     /// across the facing, to its right (the local x, (cos a, sin a)), and the width along it (the local y). Only a
     /// rectangle with its corners (+0x4C8) is laid.
@@ -146,7 +146,7 @@ impl AoeData {
         if self.shape != b'R' {
             return;
         }
-        let Vec2 { x: fx, y: fy } = crate::party::follow::forward(facing);
+        let Vec2 { x: fx, y: fy } = crate::game::party::follow::forward(facing);
         let (l, w) = (self.length * 0.5, self.width * 0.5);
         let corner = |x: f32, y: f32| Vec2::new(centre.x + fy * x + fx * y, centre.y - fx * x + fy * y);
         self.corners = [corner(l, w), corner(l, -w), corner(-l, -w), corner(-l, w)];
@@ -219,7 +219,7 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 /// listed in the area of effect; none for an id that is not one. In the list's own order, the order the creatures joined
 /// the area (`AddToObjectLists` 0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent: the call at 0x0068243f; the type switch
 /// of 0x00682450 reaches it at 0x00682480;
-/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`crate::Object::area_joined`].
+/// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`crate::world::Object::area_joined`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {
         return Vec::new();
@@ -297,7 +297,7 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 /// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
 /// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
 /// trigger's in x and y by its outline
-/// (0x00799130, an even-odd crossing count: [`crate::use_rules::contains_point`]). No active test on either. In id order: the vector's own is
+/// (0x00799130, an even-odd crossing count: [`crate::world::interact::contains_point`]). No active test on either. In id order: the vector's own is
 /// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
 /// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
 /// for a creature with no area, not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
@@ -345,7 +345,7 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
                                 && trigger_outline(world, id)
                                     // The call through slot 0x180 of the trigger's vftable.
                                     .is_some_and(|outline| {
-                                        crate::use_rules::contains_point(Vec2::new(at.x, at.y), outline)
+                                        crate::world::interact::contains_point(Vec2::new(at.x, at.y), outline)
                                     }) // 0x0073F07B
                         }
                     }
@@ -744,7 +744,7 @@ impl Functions<'_> {
                 o.destroy_pending = false;
             }
             if self.world.get(owner).is_some() {
-                crate::effects::apply::remove_effect_by_id(self, owner, effect); // CALL 0x007E4A91
+                crate::game::effects::apply::remove_effect_by_id(self, owner, effect); // CALL 0x007E4A91
                 return;
             }
             // Neither an area nor an object (JZ at 0x007E4AAA): on to CCObject::EventHandler (0x007E4AD8).
@@ -839,7 +839,7 @@ const SCAN_MARGIN: f32 = 0.5;
 /// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
 /// (0x007E5E46). Nothing for one in no area (`GetArea` slot 0xA0 null, 0x007E5977). It walks the area's list by x
 /// (+0x690, [`crate::world::creature::area_by_x`]) from the first index whose x is not below the least x of the centres
-/// less the radius and 0.5 (`FindObjectIndexByX` 0x0067CD00, [`crate::area_index::find_index_by_x`]; where it finds none,
+/// less the radius and 0.5 (`FindObjectIndexByX` 0x0067CD00, [`crate::world::area_index::find_index_by_x`]; where it finds none,
 /// every object below, the index stays the 0 it was set to at 0x007E59C7 and the whole list is walked), and stops after an
 /// object, not inside, whose x is more than the radius past the greatest (0x007E5CB3). An object not there, not active
 /// (slot 0x6C, 0x00699FA0) or dead is stepped past without that stop. Only an active creature (type byte 6) not dead
@@ -861,7 +861,7 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
     let (low, high) = from.map_or((centre.x, centre.x), |f| (f.x.min(centre.x), f.x.max(centre.x)));
     let list = crate::world::creature::area_by_x(world, area);
     let x_of = |id: u32| world.get(id).map(|o| o.position.x);
-    let start = crate::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
+    let start = crate::world::area_index::find_index_by_x(&list, low - radius - SCAN_MARGIN, x_of).unwrap_or(0);
     for &id in &list[start..] {
         let Some(o) = world.get(id).filter(|o| o.kind.is_object()) else {
             continue;
@@ -977,7 +977,7 @@ pub fn update_area_of_effect(functions: &mut Functions<'_>, aoe: u32, frame_ms: 
     let Some(a) = o.aoe.as_mut() else { return false };
     // 0x007E4BFE `CMP byte [ESI+0x4BC], 0x2`; 0x007E4C16 `CMP EAX, ECX; JA` (time left above the update's: counted down);
     // else slot 0x198 (`DestroyObject(0)`) and `RET`.
-    if a.duration_type == crate::effects::DURATION_TEMPORARY {
+    if a.duration_type == crate::game::effects::DURATION_TEMPORARY {
         if a.duration_ms <= elapsed_ms {
             crate::world::destroy::queue(functions.world, aoe, now);
             return false;
@@ -1013,7 +1013,7 @@ impl Functions<'_> {
             self.world.get(id).is_some_and(|h| {
                 h.effects
                     .iter()
-                    .any(|e| e.kind == crate::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
+                    .any(|e| e.kind == crate::game::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
             })
         });
         if let Some(holder) = holder {
@@ -1133,7 +1133,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::{
         DESTROY_OBJECT, EFFECT_AREA_OF_EFFECT, ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT,
         GET_AOE_FLAGS, GET_CREATURES_IN_AOE, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
@@ -1774,7 +1774,7 @@ mod tests {
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
         functions.data = Some(&Persistent);
-        crate::effects::expire_effects(&mut functions);
+        crate::game::effects::expire_effects(&mut functions);
         functions.log
     }
 
@@ -1838,13 +1838,13 @@ mod tests {
     fn aoe_effect(row: i32) -> EffectData {
         EffectData {
             id: 41,
-            kind: crate::effects::TYPE_AOE,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            kind: crate::game::effects::TYPE_AOE,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             creator: OBJECT_INVALID,
             ability: 7,
             ints: vec![row],
             strings: vec!["plate".into()],
-            engine: crate::effects::EngineArguments {
+            engine: crate::game::effects::EngineArguments {
                 ints: vec![0, 0, 5],
                 ..Default::default()
             },
@@ -2104,7 +2104,7 @@ mod tests {
             length: 9.0,
             creator: 33,
             duration_ms: 1200,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             linked: true,
             ability: 11,
             flags: 5,
@@ -2124,7 +2124,7 @@ mod tests {
                 a.duration_ms,
                 a.duration_type
             ),
-            (4, 0, 7.0, 8.0, 9.0, 33, 1200, crate::effects::DURATION_TEMPORARY)
+            (4, 0, 7.0, 8.0, 9.0, 33, 1200, crate::game::effects::DURATION_TEMPORARY)
         );
         assert_eq!((a.linked, a.ability, a.flags, a.stationary), (true, 11, 5, true));
     }
@@ -2396,7 +2396,7 @@ mod tests {
         let mut w = World::default();
         let (_, c, aoe) = unattached(&mut w);
         w.get_mut(c).unwrap().effects.push(EffectData {
-            kind: crate::effects::TYPE_AOE,
+            kind: crate::game::effects::TYPE_AOE,
             objects: vec![aoe],
             ..Default::default()
         });
@@ -2664,7 +2664,7 @@ mod tests {
         apply_on(&mut w, plate, plate, 1, 2, 30.0);
         let aoe = the_aoe(&w).unwrap();
         let id = w.get(plate).unwrap().effects[0].id;
-        crate::effects::apply::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
+        crate::game::effects::apply::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
         assert!(w.get(plate).unwrap().effects.is_empty());
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
         frame(&mut w, 16);
@@ -3288,7 +3288,7 @@ mod tests {
         }
         w.set_dead_for_test(dead, true);
         w.get_mut(asleep).unwrap().active = false;
-        let l = Functions::new(&mut w).keep_location(crate::commands::Location {
+        let l = Functions::new(&mut w).keep_location(crate::game::commands::Location {
             area,
             position: Vec3::ZERO,
             facing: 0.0,
@@ -3616,11 +3616,14 @@ mod tests {
             a.owner = OBJECT_INVALID;
             a.linked = true;
         }
-        w.get_mut(owner).unwrap().effects.push(crate::effects::EffectData {
-            kind: crate::effects::TYPE_AOE,
-            objects: vec![aoe],
-            ..Default::default()
-        });
+        w.get_mut(owner)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                kind: crate::game::effects::TYPE_AOE,
+                objects: vec![aoe],
+                ..Default::default()
+            });
         w.get_mut(owner).unwrap().area = area;
         frame(&mut w, 16);
         let o = w.get(aoe).unwrap();
@@ -3954,7 +3957,7 @@ mod tests {
     fn cc_area_of_effect_object_0x007e5f10_is_permanent_with_no_time() {
         let a = AoeData::default();
         assert_eq!((a.duration_ms, a.duration_type), (0, PERMANENT));
-        assert_ne!(a.duration_type, crate::effects::DURATION_TEMPORARY);
+        assert_ne!(a.duration_type, crate::game::effects::DURATION_TEMPORARY);
     }
 
     /// 0x007E60A5, 0x007E609F and 0x007E60AF: effect -1, ability 0, flags 0.
@@ -4128,7 +4131,7 @@ mod tests {
     /// The middle of cell (10, 10) of [`open_grid`].
     const CELL_10: Vec3 = Vec3::new(5.25, 5.25, 0.0);
 
-    /// 0x007E62D7-0x007E63B5: the cells within radius + [`crate::movement::walkgrid::AOE_MARK_PAD`], truncated, and one
+    /// 0x007E62D7-0x007E63B5: the cells within radius + [`crate::ai::movement::walkgrid::AOE_MARK_PAD`], truncated, and one
     /// more of the centre's cell, each whose position the area of effect holds, get one on their counter. With cells of
     /// 0.1 m the reach, not the radius, bounds them: radius 1 reaches 3 cells, and all 7 by 7 lie within 1 m.
     #[test]
@@ -4138,7 +4141,7 @@ mod tests {
         g.cell = 0.1;
         let aoe = at_location(&mut w, area, Vec3::new(1.25, 1.25, 0.0), 1.0);
         sync_walk_grid(&w, &mut g, area);
-        let reach = (1.0 + crate::movement::walkgrid::AOE_MARK_PAD) as i32 + 1;
+        let reach = (1.0 + crate::ai::movement::walkgrid::AOE_MARK_PAD) as i32 + 1;
         let mut want = Vec::new();
         for c in 10 - reach..=10 + reach {
             for r in 10 - reach..=10 + reach {
@@ -4419,7 +4422,7 @@ mod tests {
         let (mut w, _, _, _, aoe) = pending_placing();
         {
             let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
-            a.duration_type = crate::effects::DURATION_TEMPORARY;
+            a.duration_type = crate::game::effects::DURATION_TEMPORARY;
             a.duration_ms = 100;
         }
         assert!(update(&mut w, aoe, 30.0).0);
@@ -4436,7 +4439,7 @@ mod tests {
             w.now = 5.0;
             {
                 let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
-                a.duration_type = crate::effects::DURATION_TEMPORARY;
+                a.duration_type = crate::game::effects::DURATION_TEMPORARY;
                 a.duration_ms = left;
             }
             assert!(!update(&mut w, aoe, 30.0).0, "{left} ms left: returns");
@@ -4449,7 +4452,11 @@ mod tests {
     /// nor destroyed, whatever its time left.
     #[test]
     fn update_0x007e4af0_leaves_the_time_of_one_not_temporary() {
-        for kind in [crate::effects::DURATION_INSTANT, crate::effects::DURATION_INNATE, 0] {
+        for kind in [
+            crate::game::effects::DURATION_INSTANT,
+            crate::game::effects::DURATION_INNATE,
+            0,
+        ] {
             let (mut w, _, _, _, aoe) = pending_placing();
             {
                 let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
@@ -4471,7 +4478,7 @@ mod tests {
             let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
             a.heartbeat_pending = true;
             a.creator = owner;
-            a.duration_type = crate::effects::DURATION_TEMPORARY;
+            a.duration_type = crate::game::effects::DURATION_TEMPORARY;
             a.duration_ms = 0;
         }
         let (on, log) = update(&mut w, aoe, 16.0);
@@ -4547,9 +4554,9 @@ mod tests {
 mod trigger_membership_tests {
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::script_commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
+    use crate::scripting::commands::{IS_IN_TRIGGER, SET_CREATURE_PROPERTY, SET_OBJECT_ACTIVE, SET_POSITION};
     use crate::test_support::{call, call_counted, creature, events, set_health, world};
-    use crate::{ObjectType, Value};
+    use crate::{scripting::value::Value, world::ObjectType};
 
     /// script.ldf's `EVENT_TYPE_ENTER` and `EVENT_TYPE_EXIT`.
     const ENTER: i32 = 8;
@@ -4574,11 +4581,11 @@ mod trigger_membership_tests {
         )];
         let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
         w.get_mut(c).unwrap().active = false;
-        let inside = |w: &mut crate::World| {
+        let inside = |w: &mut crate::world::World| {
             call(w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]) == [Value::Int(1)]
         };
         assert!(!inside(&mut w));
-        let set_active = |w: &mut crate::World, on: i32| {
+        let set_active = |w: &mut crate::world::World, on: i32| {
             call(
                 w,
                 c,
@@ -4588,7 +4595,7 @@ mod trigger_membership_tests {
         };
         set_active(&mut w, 1);
         assert!(inside(&mut w), "in the trigger before the next frame");
-        let kinds = |w: &mut crate::World| -> Vec<i32> {
+        let kinds = |w: &mut crate::world::World| -> Vec<i32> {
             events(w).into_iter().filter(|e| e.0 == trigger).map(|e| e.1).collect()
         };
         assert_eq!(kinds(&mut w), [ENTER]);
@@ -4601,7 +4608,7 @@ mod trigger_membership_tests {
     const CURRENT: i32 = 3;
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set not yet refreshed.
-    fn plate(at: Vec3) -> (crate::World, u32, u32) {
+    fn plate(at: Vec3) -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let trigger = w.add(ObjectType::Trigger, "t", "t", area, Vec3::ZERO);
         w.get_mut(trigger).unwrap().script = "plate".into();
@@ -4620,7 +4627,7 @@ mod trigger_membership_tests {
     }
 
     /// `SetPosition(c, (x, 0, 0), 0)`: the vector is three cells (popped z first) and one argument.
-    fn set_position(w: &mut crate::World, c: u32, x: f32) {
+    fn set_position(w: &mut crate::world::World, c: u32, x: f32) {
         let cells = [
             Value::Object(c),
             Value::Float(0.0),
@@ -4631,11 +4638,11 @@ mod trigger_membership_tests {
         call_counted(w, c, SET_POSITION, &cells, 3);
     }
 
-    fn is_in(w: &mut crate::World, c: u32, trigger: u32) -> bool {
+    fn is_in(w: &mut crate::world::World, c: u32, trigger: u32) -> bool {
         call(w, c, IS_IN_TRIGGER, &[Value::Object(c), Value::Object(trigger)]) == [Value::Int(1)]
     }
 
-    fn kinds(w: &mut crate::World, trigger: u32) -> Vec<i32> {
+    fn kinds(w: &mut crate::world::World, trigger: u32) -> Vec<i32> {
         events(w).into_iter().filter(|e| e.0 == trigger).map(|e| e.1).collect()
     }
 
@@ -4687,7 +4694,7 @@ mod trigger_membership_tests {
         );
         assert!(is_in(&mut w, c, trigger));
         assert_eq!(kinds(&mut w, trigger), [ENTER]);
-        let health = |w: &mut crate::World, value: f32| {
+        let health = |w: &mut crate::world::World, value: f32| {
             call(
                 w,
                 c,
@@ -4721,7 +4728,7 @@ mod trigger_membership_tests {
     #[test]
     fn refresh_trigger_membership_does_nothing_without_an_area_0x006b2fa6() {
         let (mut w, trigger, c) = plate(Vec3::new(0.5, 0.0, 0.0));
-        w.get_mut(c).unwrap().area = crate::OBJECT_INVALID;
+        w.get_mut(c).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         set_position(&mut w, c, 0.4);
         assert!(kinds(&mut w, trigger).is_empty());
         assert!(!is_in(&mut w, c, trigger));
@@ -4735,7 +4742,7 @@ mod trigger_membership_tests {
     /// A walk grid that finds the one safe place [`SAFE`].
     struct SafePlace;
 
-    impl crate::Data for SafePlace {
+    impl crate::world::game::Data for SafePlace {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -4745,7 +4752,13 @@ mod trigger_membership_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+        fn snap_location(
+            &self,
+            _: Vec3,
+            _: f32,
+            _: Option<Vec2>,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
             Some(Some(SAFE))
         }
     }
@@ -4757,7 +4770,7 @@ mod trigger_membership_tests {
     fn deathblow_end_0x00747403_refreshes_the_triggers_as_set_position_does() {
         let (mut w, trigger, c) = plate(OUTSIDE);
         w.deathblow_ends.push(c);
-        let mut f = crate::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.data = Some(&SafePlace);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);
@@ -4775,7 +4788,7 @@ mod trigger_membership_tests {
         let (mut w, trigger, c) = plate(SAFE);
         w.get_mut(c).unwrap().creature.regions.clear();
         w.deathblow_ends.push(c);
-        let mut f = crate::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.data = Some(&SafePlace);
         f.deathblow_safe_places();
         assert_eq!(w.get(c).unwrap().position, SAFE);

@@ -517,7 +517,7 @@ fn regeneration(o: &Object, property: i32, row: &Row) -> (i32, i32) {
 /// current is 0 whatever the property's minimum, which is what its death effect's apply did (issue #20).
 pub fn restore_dead(world: &mut World, o: u32) {
     let Some(x) = world.get_mut(o) else { return };
-    x.properties.insert((crate::combat::HEALTH, CURRENT), 0.0);
+    x.properties.insert((crate::game::combat::HEALTH, CURRENT), 0.0);
 }
 
 /// A property of a value type, as `GetCreatureProperty` answers it: TOTAL base + modifier (not
@@ -653,7 +653,7 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
     let stored = o.properties.get(&(property, CURRENT)).copied();
     let current = stored.unwrap_or_else(|| default(&r));
     let total = get(rows, o, property, TOTAL);
-    let minimum = if property == crate::combat::HEALTH
+    let minimum = if property == crate::game::combat::HEALTH
         && o.state
             .get(crate::world::creature::HEALTH_MINIMUM)
             .is_some_and(|&m| m != 0)
@@ -726,7 +726,7 @@ pub fn health_of(world: &World, object: u32) -> i32 {
     match o.kind {
         ObjectType::Creature => {
             let rows = world.property_rows.clone().unwrap_or_default();
-            get(&rows, o, crate::combat::HEALTH, CURRENT) as i32
+            get(&rows, o, crate::game::combat::HEALTH, CURRENT) as i32
         }
         ObjectType::Placeable => o.state.get("health").copied().unwrap_or(0),
         ObjectType::Waypoint => 1,
@@ -753,7 +753,7 @@ impl World {
     pub(crate) fn set_dead_for_test(&mut self, object: u32, dead: bool) {
         if let Some(o) = self.get_mut(object) {
             o.properties
-                .insert((crate::combat::HEALTH, CURRENT), if dead { 0.0 } else { 5.0 });
+                .insert((crate::game::combat::HEALTH, CURRENT), if dead { 0.0 } else { 5.0 });
         }
     }
 
@@ -811,7 +811,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     }
     // A change tells the party's alerts (SetLevelUp with the flag for a member of the active party, else with 0), then
     // stores the flag.
-    let marked = flag && crate::party::in_party(world, creature);
+    let marked = flag && crate::game::party::in_party(world, creature);
     world.interface.level_up_notices.push((creature, marked));
     if flag {
         world.interface.can_level_up.insert(creature);
@@ -1173,7 +1173,7 @@ impl Functions<'_> {
         if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
             return NO_CONDITION;
         }
-        match crate::items::hand_types(self.world, self.data, creature) {
+        match crate::game::items::hand_types(self.world, self.data, creature) {
             (5 | 6, _, _) => 16,
             (2, 0, true) => 4,
             (2, 0, false) => 1,
@@ -1199,7 +1199,7 @@ impl Functions<'_> {
     /// with its animation tree. The vector's shared default element (0x0071B9CA) is never read:
     /// the walk's bound is the vector's own size.
     pub(crate) fn weapons_changed(&mut self, creature: u32) {
-        use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
+        use crate::game::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
             return;
         }
@@ -1301,8 +1301,8 @@ pub fn save_to_struct(world: &World, o: &Object) -> Object {
 /// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).
 const NO_CONDITION: i32 = 0xFF;
 
-use crate::combat::HEALTH;
-use crate::tables::TABLE_ABILITIES;
+use crate::TABLE_ABILITIES;
+use crate::game::combat::HEALTH;
 
 /// passive_abilities' number among the m2da tables.
 const TABLE_PASSIVES: i32 = 117;
@@ -1372,14 +1372,14 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     o.creature.regenerate_ms += own_ms;
     // The currents of health and mana or stamina before the steps, 0 for one the creature lacks (0x0071B12F, 0x0071B167),
     // for the two notifications after them.
-    let old_health = get(&rows, o, crate::combat::HEALTH, CURRENT);
-    let old_mana = get(&rows, o, crate::combat::MANA_STAMINA, CURRENT);
+    let old_health = get(&rows, o, crate::game::combat::HEALTH, CURRENT);
+    let old_mana = get(&rows, o, crate::game::combat::MANA_STAMINA, CURRENT);
     while o.creature.regenerate_ms > every {
         o.creature.regenerate_ms -= every;
         // Each step asks the health (property 7) first: a creature at 0 or below counts its time and gains nothing. Only a
         // current strictly above 0 steps (`FLDZ; FCOMP; TEST AH, 0x5; JP` at 0x0071B1D2-0x0071B1DD): a NaN compares
         // unordered, sets C0 and C2 both, and is skipped as 0 is.
-        if get(&rows, o, crate::combat::HEALTH, CURRENT).partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
+        if get(&rows, o, crate::game::combat::HEALTH, CURRENT).partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             continue;
         }
         for (p, r) in rows.iter().filter(|(_, r)| r.kind == Kind::Depletable) {
@@ -1389,7 +1389,7 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
             // flag (+0x74, CMP at 0x0079CADA) is set: Health's, by SetPlot on a creature (creature.rs). It skips too for a
             // regeneration id not above 0 (`TEST; JLE` at 0x0079CAEC and 0x0079CB10), so a negative one adds nothing and
             // leaves the current unclamped, as 0 does.
-            let held = *p == crate::combat::HEALTH
+            let held = *p == crate::game::combat::HEALTH
                 && o.state
                     .get(crate::world::creature::HEALTH_NO_REGEN)
                     .is_some_and(|&v| v != 0);
@@ -1407,8 +1407,8 @@ pub fn regenerate_one(f: &mut Functions<'_>, id: u32, seconds: f32) {
     // byte the step sets (stats+0x1B0) only tells `RefreshCreatureAttributes` (0x0071E300) to copy the
     // properties into the interface's attribute mirror; Paragon's readers read the properties themselves, so it has no
     // mirror to refresh.
-    f.notify_property_changed(id, crate::combat::HEALTH, old_health, true);
-    f.notify_property_changed(id, crate::combat::MANA_STAMINA, old_mana, true);
+    f.notify_property_changed(id, crate::game::combat::HEALTH, old_health, true);
+    f.notify_property_changed(id, crate::game::combat::MANA_STAMINA, old_mana, true);
 }
 
 /// The cooldowns' tick and every creature's regeneration in the pass's order so far, then the rest by id: what a test of
@@ -1426,7 +1426,7 @@ pub(crate) fn regenerate(f: &mut Functions<'_>, seconds: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::MANA_STAMINA;
+    use crate::game::combat::MANA_STAMINA;
     use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::scripting::commands::{
@@ -1764,7 +1764,7 @@ mod tests {
         let c = creature(w);
         let mut f = Functions::new(w);
         f.set_property(c, 6, BASE, 10.0);
-        f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
+        f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
         c
     }
 
@@ -1774,7 +1774,7 @@ mod tests {
     fn add_current_0x0079c4a0_holds_a_sum_past_the_total_at_the_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, 25.0);
         assert_eq!(property_current(&w, c, health), 50.0);
@@ -1786,7 +1786,7 @@ mod tests {
     fn add_current_0x0079c4a0_holds_a_sum_below_the_minimum_at_the_minimum() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, -30.0);
         assert_eq!(property_current(&w, c, health), 0.0);
@@ -1798,7 +1798,7 @@ mod tests {
     fn add_current_0x0079c4a0_adds_to_the_stored_current_not_the_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         restore_property(&mut w, c, health, 50.0, 0.0, Some(80.0));
         assert_eq!(property_current(&w, c, health), 80.0, "fixture: stored as read");
         Functions::new(&mut w).update_property(c, health, CURRENT, -10.0);
@@ -1911,10 +1911,10 @@ mod tests {
     fn set_current_0x0066c960_sets_an_own_depletables_current() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 20.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 20.0);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 50.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 50.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 20.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 20.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 50.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 50.0);
     }
 
     /// `CreatureProperties::SetCurrent` (0x0066C960) into `CreaturePropertyDepletable::SetCurrent` (0x0079C8D0): `Math::Clamp`
@@ -1923,14 +1923,14 @@ mod tests {
     fn set_current_0x0066c960_clamps_within_the_minimum_and_the_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 80.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 50.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 80.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 50.0);
         crate::world::creature::set_immortal(&mut w, c, 1);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, -5.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 1.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 1.0);
         crate::world::creature::set_immortal(&mut w, c, 0);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, -5.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 0.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, -5.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 0.0);
     }
 
     /// `CreatureProperties::SetCurrent` (0x0066C960): an id from 1000 to 1999 sets the creature's own heroic property (+0x10,
@@ -2656,7 +2656,7 @@ mod tests {
     /// the minimum +0x78 of 1, and a mortal's stays 0.
     #[test]
     fn set_base_0x0079c860_clamps_a_current_nothing_stored() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         set(&rows, o, health, BASE, 50.0);
@@ -2683,7 +2683,7 @@ mod tests {
         let o = w.get_mut(c).unwrap();
         set(&rows, o, TOTAL_PROPERTY, BASE, -5.0);
         assert_eq!(get(&rows, o, TOTAL_PROPERTY, CURRENT), -5.0);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
@@ -2750,7 +2750,7 @@ mod tests {
     /// mortal's stays 0.
     #[test]
     fn set_modifier_0x0079c890_clamps_a_current_nothing_stored() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         set(&rows, o, health, MODIFIER, 40.0);
@@ -2843,7 +2843,7 @@ mod tests {
     /// mortal's stays 0.
     #[test]
     fn add_modifier_0x0079c8b0_clamps_a_current_nothing_stored() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         update(&rows, o, health, MODIFIER, 40.0);
@@ -2911,7 +2911,7 @@ mod tests {
     /// +0x78 1, so a value of 0 or less is stored as 1; a mortal's 0 stays 0.
     #[test]
     fn set_current_0x0079c8d0_holds_an_immortals_health_at_one() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         set(&rows, o, health, BASE, 50.0);
@@ -2928,7 +2928,7 @@ mod tests {
     /// 0 takes 0, not 1, and a total of -4 (row Min -10) takes -4, not 0.
     #[test]
     fn set_current_0x0079c8d0_takes_a_total_below_the_minimum() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         let (rows, mut w, c) = depletable_world(health, 0.0, 100.0);
         let o = w.get_mut(c).unwrap();
         o.state.insert(crate::world::creature::HEALTH_MINIMUM, 1);
@@ -2956,7 +2956,7 @@ mod tests {
     /// plus modifier 5 plus `Formula_Health`'s share of CON 14, (14 - 10) * 5 = 20, so 45; past the row's Max of 40, 40.
     #[test]
     fn set_current_0x0079c8d0_caps_at_the_total_with_modifier_and_share() {
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         for (max, current) in [(1000.0, 45.0), (40.0, 40.0)] {
             let mut rows = rows();
             rows.insert(
@@ -3042,7 +3042,7 @@ mod tests {
     fn set_modifier_0x0071a620_of_a_depletable_keeps_the_current_within_the_new_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).set_property(c, health, MODIFIER, 30.0);
         Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
         assert_eq!(property_current(&w, c, health), 80.0);
@@ -3138,7 +3138,7 @@ mod tests {
     fn add_current_0x0071a710_adds_to_an_own_depletables_current() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).set_property(c, health, CURRENT, 20.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, 15.0);
         assert_eq!(property_current(&w, c, health), 35.0);
@@ -3152,7 +3152,7 @@ mod tests {
     fn add_current_0x0071a710_clamps_the_sum_within_the_minimum_and_the_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).set_property(c, health, CURRENT, 40.0);
         Functions::new(&mut w).update_property(c, health, CURRENT, 30.0);
         assert_eq!(property_current(&w, c, health), 50.0);
@@ -3247,7 +3247,7 @@ mod tests {
     fn add_modifier_0x0071a800_of_a_depletable_keeps_the_current_within_the_new_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        let health = crate::combat::HEALTH;
+        let health = crate::game::combat::HEALTH;
         Functions::new(&mut w).update_property(c, health, MODIFIER, 30.0);
         Functions::new(&mut w).set_property(c, health, CURRENT, 80.0);
         assert_eq!(property_current(&w, c, health), 80.0);
@@ -3311,11 +3311,11 @@ mod tests {
     fn set_current_0x0066c960_leaves_the_base_modifier_and_total() {
         let (mut w, _, _) = set_current_world();
         let c = health_fifty(&mut w);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, MODIFIER, 5.0);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, CURRENT, 10.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 50.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
-        assert_eq!(property_total(&w, c, crate::combat::HEALTH), 55.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, MODIFIER, 5.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, CURRENT, 10.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 50.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
+        assert_eq!(property_total(&w, c, crate::game::combat::HEALTH), 55.0);
     }
 
     /// `CreatureProperties::SetBase` (0x0066C870) on a depletable: `CreaturePropertyDepletable::SetBase` (0x0079C860) sets the
@@ -3327,13 +3327,13 @@ mod tests {
         let mut f = Functions::new(&mut w);
         // CON 10: no engine share in health's total.
         f.set_property(c, 6, BASE, 10.0);
-        f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
-        f.set_property(c, crate::combat::HEALTH, CURRENT, 40.0);
-        f.set_property(c, crate::combat::HEALTH, BASE, 30.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 30.0);
-        Functions::new(&mut w).set_property(c, crate::combat::HEALTH, BASE, 60.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 30.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 60.0);
+        f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
+        f.set_property(c, crate::game::combat::HEALTH, CURRENT, 40.0);
+        f.set_property(c, crate::game::combat::HEALTH, BASE, 30.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 30.0);
+        Functions::new(&mut w).set_property(c, crate::game::combat::HEALTH, BASE, 60.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 30.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 60.0);
     }
 
     /// `CreatureProperties::GetProperty` (0x00642E20): an index inside the array yields its slot (LEA EAX,[EAX+EDI*4] at
@@ -3577,10 +3577,10 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         w.property_rows = Some(Arc::new(rows()));
-        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, 25.0, Some(60.0));
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 25.0);
-        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, -300.0, Some(60.0));
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), -300.0);
+        restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, 25.0, Some(60.0));
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 25.0);
+        restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, -300.0, Some(60.0));
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), -300.0);
     }
 
     /// `CreatureProperties::GetModifier` (0x00643890): an attribute's or a depletable's modifier (+0x54) that nothing has set
@@ -3593,7 +3593,7 @@ mod tests {
         let r = rows();
         /// Fixture: rows()'s attribute with no engine link.
         const ATTRIBUTE: i32 = 3;
-        for id in [ATTRIBUTE, crate::combat::HEALTH] {
+        for id in [ATTRIBUTE, crate::game::combat::HEALTH] {
             assert_eq!(property(&w, c, id, MODIFIER), 0.0);
             set(&r, w.get_mut(c).unwrap(), id, BASE, 40.0);
             assert_eq!(property(&w, c, id, MODIFIER), 0.0);
@@ -3727,9 +3727,9 @@ mod tests {
         let mut w = World::default();
         let c = creature(&mut w);
         w.property_rows = Some(Arc::new(rows()));
-        restore_property(&mut w, c, crate::combat::HEALTH, 100.0, 0.0, Some(500.0));
-        assert!(property_total(&w, c, crate::combat::HEALTH) < 500.0);
-        assert_eq!(property_current(&w, c, crate::combat::HEALTH), 500.0);
+        restore_property(&mut w, c, crate::game::combat::HEALTH, 100.0, 0.0, Some(500.0));
+        assert!(property_total(&w, c, crate::game::combat::HEALTH) < 500.0);
+        assert_eq!(property_current(&w, c, crate::game::combat::HEALTH), 500.0);
     }
 
     /// `CreatureProperties::GetCurrent` (0x006437A0): an attribute or a simple property answers `CreatureProperty::GetCurrent`
@@ -4015,7 +4015,7 @@ mod tests {
     /// health at 1 or more until made mortal again (DAOLib dev/script_commands/objects.md).
     #[test]
     fn plot_holds_regeneration_and_immortal_keeps_one_health() {
-        use crate::combat::tests::call;
+        use crate::game::combat::tests::call;
         use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         let mut w = World {
             property_rows: Some(Arc::new(rows())),
@@ -4109,20 +4109,20 @@ mod tests {
             set(&rows, o, 7, BASE, 50.0);
             set(&rows, o, 7, CURRENT, 10.0);
             set(&rows, o, 14, BASE, 4.0);
-            o.effects.push(crate::effects::EffectData {
+            o.effects.push(crate::game::effects::EffectData {
                 ends: Some(5.0),
                 ..Default::default()
             });
             o.creature.cooldowns.insert(
                 (1, String::new()),
-                crate::combat::Cooldown {
+                crate::game::combat::Cooldown {
                     end: 20.0,
                     duration: 20.0,
                 },
             );
         }
         let frame = |w: &mut World| {
-            crate::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(w, 1000.0, false, &mut |_, _| {});
             super::regenerate(&mut Functions::new(w), 1.0);
         };
         // The first update only sets the timer.
@@ -4166,7 +4166,7 @@ mod tests {
             set(&rows, o, 7, BASE, 50.0);
             set(&rows, o, 7, CURRENT, 10.0);
             set(&rows, o, 14, BASE, 4.0);
-            o.effects.push(crate::effects::EffectData {
+            o.effects.push(crate::game::effects::EffectData {
                 ends: Some(5.0),
                 ..Default::default()
             });
@@ -4255,13 +4255,13 @@ mod tests {
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             (table == 111 && column == "BlendTree" && row == 5).then(|| "tree_a".to_owned())
         }
-        fn item_template(&self, resref: &str) -> Option<crate::items::ItemTemplate> {
+        fn item_template(&self, resref: &str) -> Option<crate::game::items::ItemTemplate> {
             let base_item = match resref {
                 "sword" => 2,
                 "shield" => 6,
                 _ => return None,
             };
-            Some(crate::items::ItemTemplate {
+            Some(crate::game::items::ItemTemplate {
                 base_item,
                 stack: 1,
                 ability: -1,
@@ -4378,7 +4378,7 @@ mod tests {
         use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let mut w = World::default();
         let c = creature(&mut w);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // Dual-Weapon Finesse's passive (5200, Conditional 8: attack +5) with nothing in hand:
         // none.
         run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
@@ -4431,7 +4431,7 @@ mod tests {
         use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let mut w = World::default();
         let c = creature(&mut w);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
         let make = |w: &mut World| {
             let made = run(
@@ -4458,7 +4458,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(loot).unwrap().item = Some(crate::ItemData::of(&crate::ItemTemplate {
+        w.get_mut(loot).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item: 2,
             stack: 1,
             ..Default::default()
@@ -4498,11 +4498,11 @@ mod tests {
     /// nothing is applied twice (#303: the hero dual-wielding with Dual-Weapon Finesse, attack and defense +5 short).
     #[test]
     fn a_restored_creature_takes_its_conditional_passives_from_its_restored_weapons() {
-        use crate::items::saved::{Holding, SavedItem, restore_item};
+        use crate::game::items::saved::{Holding, SavedItem, restore_item};
         use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // Restored as the save has it: Finesse (7000, conditional) and GOLEM_PROPERTIES (90103: armour +10, defense
         // −10, physical resistance +50, unconditional, so already inside the saved modifiers); attack's modifier 6
         // from elsewhere.
@@ -4542,7 +4542,7 @@ mod tests {
         use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         run(&mut w, ADD_ABILITY, vec![O(c), I(90103), I(0)]);
         assert_eq!(modifier(&w, 11), 10.0);
         run(&mut w, ADD_ABILITY, vec![O(c), I(7000), I(0)]);
@@ -4588,7 +4588,7 @@ mod tests {
         use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let c = creature(&mut w);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         // An item's ability is given by the equipment, not by AddAbility (the command refuses AbilityType 4, 0x00669AB0).
         run(&mut w, ADD_ABILITY, vec![O(c), I(90104), I(0)]);
         assert!(!w.get(c).unwrap().abilities.contains(&90104));
@@ -4660,7 +4660,7 @@ mod tests {
             (RESET_MIN_ABOVE_ZERO, row(Kind::Attribute, 5.0, 100.0)),
             (RESET_MIN_BELOW_ZERO, row(Kind::Attribute, -10.0, 100.0)),
             (RESET_MAX_BELOW_MIN, row(Kind::Attribute, 20.0, 10.0)),
-            (crate::combat::HEALTH, row(Kind::Depletable, 1.0, 9999.0)),
+            (crate::game::combat::HEALTH, row(Kind::Depletable, 1.0, 9999.0)),
             (RESET_DEPLETABLE, row(Kind::Depletable, 50.0, 9999.0)),
             (RESET_HEROIC, row(Kind::Attribute, 0.0, 100.0)),
         ])
@@ -4699,10 +4699,10 @@ mod tests {
     #[test]
     fn reset_to_defaults_0x00795c10_sets_a_depletables_current_to_its_default() {
         let (w, c) = reset_creature(|w, c| {
-            restore_property(w, c, crate::combat::HEALTH, 200.0, 0.0, Some(150.0));
+            restore_property(w, c, crate::game::combat::HEALTH, 200.0, 0.0, Some(150.0));
             restore_property(w, c, RESET_DEPLETABLE, 200.0, 0.0, Some(10.0));
         });
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
         assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
         assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
     }
@@ -4726,13 +4726,13 @@ mod tests {
     fn reset_to_defaults_0x00795c10_keeps_the_modifiers() {
         let (w, c) = reset_creature(|w, c| {
             restore_property(w, c, RESET_MIN_ABOVE_ZERO, 70.0, 8.0, None);
-            restore_property(w, c, crate::combat::HEALTH, 200.0, 40.0, Some(150.0));
+            restore_property(w, c, crate::game::combat::HEALTH, 200.0, 40.0, Some(150.0));
         });
         assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, MODIFIER), 8.0);
         assert_eq!(property_total(&w, c, RESET_MIN_ABOVE_ZERO), 13.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 40.0);
-        assert_eq!(property_total(&w, c, crate::combat::HEALTH), 41.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 40.0);
+        assert_eq!(property_total(&w, c, crate::game::combat::HEALTH), 41.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
     }
 
     /// ClearCreatureProperties resets the stats' own set (+0x190, 0x0066BE50 into 0x00795C10) alone: a heroic property
@@ -4763,8 +4763,8 @@ mod tests {
         assert_eq!(property(&w, c, RESET_MIN_ABOVE_ZERO, BASE), 5.0);
         assert_eq!(property(&w, c, RESET_MIN_BELOW_ZERO, BASE), 0.0);
         assert_eq!(property(&w, c, RESET_MAX_BELOW_MIN, BASE), 10.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 1.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 1.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 1.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 1.0);
         assert_eq!(property(&w, c, RESET_DEPLETABLE, BASE), 50.0);
         assert_eq!(property(&w, c, RESET_DEPLETABLE, CURRENT), 50.0);
     }
@@ -4781,7 +4781,7 @@ mod tests {
         for (p, total) in [
             (RESET_MIN_ABOVE_ZERO, 5.0),
             (RESET_MIN_BELOW_ZERO, 0.0),
-            (crate::combat::HEALTH, 1.0),
+            (crate::game::combat::HEALTH, 1.0),
             (RESET_DEPLETABLE, 50.0),
         ] {
             assert_eq!(property(&w, c, p, MODIFIER), 0.0);
@@ -4812,7 +4812,7 @@ mod tests {
         f.update_property(c, 10, MODIFIER, 4.0);
         f.sync_passives(c);
         f.sync_passives(c);
-        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        let modifier = |w: &World, p| crate::game::combat::property(w.get(c).unwrap(), p, MODIFIER);
         assert_eq!(modifier(&w, 11), 23.0);
         assert_eq!(modifier(&w, 10), -6.0);
         assert_eq!(modifier(&w, 33), 50.0);
@@ -5002,12 +5002,18 @@ mod tests {
     /// Puts a longsword (bitm_base 2) in `c`'s main hand and, with `dual`, another in its off hand: condition 1 or 8.
     fn hold_swords(w: &mut World, c: u32, dual: bool) {
         let main = hand_item(w, 2);
-        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, main);
+        w.get_mut(c)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_MAIN, main);
         if dual {
             let off = hand_item(w, 2);
-            w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_OFFHAND, off);
+            w.get_mut(c)
+                .unwrap()
+                .equipped
+                .insert(crate::game::items::SLOT_OFFHAND, off);
         } else {
-            w.get_mut(c).unwrap().equipped.remove(&crate::items::SLOT_OFFHAND);
+            w.get_mut(c).unwrap().equipped.remove(&crate::game::items::SLOT_OFFHAND);
         }
     }
 
@@ -5214,7 +5220,7 @@ mod tests {
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
         set(&rows(), o, 6, BASE, 10.0);
-        set(&rows(), o, crate::combat::HEALTH, BASE, 50.0);
+        set(&rows(), o, crate::game::combat::HEALTH, BASE, 50.0);
         (w, c)
     }
 
@@ -5224,7 +5230,13 @@ mod tests {
     fn for_script_is_dead_0x00695300_of_a_creature_truncates_its_health() {
         let (mut w, c) = is_dead_world();
         for current in [0.0, 0.4, 0.99] {
-            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            set(
+                &rows(),
+                w.get_mut(c).unwrap(),
+                crate::game::combat::HEALTH,
+                CURRENT,
+                current,
+            );
             assert!(w.is_dead(c), "current {current}");
         }
     }
@@ -5235,7 +5247,13 @@ mod tests {
     fn for_script_is_dead_0x00695300_of_a_creature_at_one_health_is_alive() {
         let (mut w, c) = is_dead_world();
         for current in [1.0, 1.5, 50.0] {
-            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            set(
+                &rows(),
+                w.get_mut(c).unwrap(),
+                crate::game::combat::HEALTH,
+                CURRENT,
+                current,
+            );
             assert!(!w.is_dead(c), "current {current}");
         }
     }
@@ -5302,8 +5320,8 @@ mod tests {
         let (mut w, c) = is_dead_world();
         let o = w.get_mut(c).unwrap();
         set(&rows(), o, 6, BASE, 14.0);
-        set(&rows(), o, crate::combat::HEALTH, BASE, 20.0);
-        set(&rows(), o, crate::combat::HEALTH, MODIFIER, 3.0);
+        set(&rows(), o, crate::game::combat::HEALTH, BASE, 20.0);
+        set(&rows(), o, crate::game::combat::HEALTH, MODIFIER, 3.0);
         assert_eq!(max_health(&mut w, c), [Value::Int(20 + 3 + 4 * 5)]);
     }
 
@@ -5311,9 +5329,9 @@ mod tests {
     #[test]
     fn get_max_health_0x006ab530_truncates_the_total() {
         let (mut w, c) = is_dead_world();
-        set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, 40.9);
+        set(&rows(), w.get_mut(c).unwrap(), crate::game::combat::HEALTH, BASE, 40.9);
         assert_eq!(max_health(&mut w, c), [Value::Int(40)]);
-        set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, 41.5);
+        set(&rows(), w.get_mut(c).unwrap(), crate::game::combat::HEALTH, BASE, 41.5);
         assert_eq!(max_health(&mut w, c), [Value::Int(41)]);
     }
 
@@ -5322,7 +5340,7 @@ mod tests {
     #[test]
     fn get_max_health_0x006ab530_of_a_set_without_health_is_zero() {
         let mut r = rows();
-        r.remove(&crate::combat::HEALTH);
+        r.remove(&crate::game::combat::HEALTH);
         let mut w = World {
             property_rows: Some(Arc::new(r)),
             ..Default::default()
@@ -5331,7 +5349,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::combat::HEALTH, BASE), 50.0);
+            .insert((crate::game::combat::HEALTH, BASE), 50.0);
         assert_eq!(max_health(&mut w, c), [Value::Int(0)]);
     }
 
@@ -5342,7 +5360,13 @@ mod tests {
         let mut w = World::default();
         for (base, expected) in [(100.0, 80), (10.0, 1)] {
             let c = creature(&mut w);
-            set(&Rows::new(), w.get_mut(c).unwrap(), crate::combat::HEALTH, BASE, base);
+            set(
+                &Rows::new(),
+                w.get_mut(c).unwrap(),
+                crate::game::combat::HEALTH,
+                BASE,
+                base,
+            );
             w.get_mut(c).unwrap().abilities.add_ability(150001);
             let mut f = Functions::new(&mut w);
             f.data = Some(&Passives);
@@ -5357,7 +5381,13 @@ mod tests {
     fn get_health_0x006ab4b0_is_healths_current_truncated() {
         let (mut w, c) = is_dead_world();
         for (current, expected) in [(25.9, 25), (25.0, 25), (0.4, 0), (49.5, 49)] {
-            set(&rows(), w.get_mut(c).unwrap(), crate::combat::HEALTH, CURRENT, current);
+            set(
+                &rows(),
+                w.get_mut(c).unwrap(),
+                crate::game::combat::HEALTH,
+                CURRENT,
+                current,
+            );
             assert_eq!(w.health_of(c), expected, "current {current}");
         }
     }
@@ -5380,15 +5410,15 @@ mod tests {
     #[test]
     fn get_health_0x006ab4b0_of_a_set_without_health_is_zero() {
         let mut r = rows();
-        r.remove(&crate::combat::HEALTH);
+        r.remove(&crate::game::combat::HEALTH);
         let mut w = World {
             property_rows: Some(Arc::new(r)),
             ..Default::default()
         };
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
-        o.properties.insert((crate::combat::HEALTH, BASE), 50.0);
-        o.properties.insert((crate::combat::HEALTH, CURRENT), 30.0);
+        o.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
+        o.properties.insert((crate::game::combat::HEALTH, CURRENT), 30.0);
         assert_eq!(w.health_of(c), 0);
     }
 
@@ -5401,7 +5431,7 @@ mod tests {
             w.get_mut(c)
                 .unwrap()
                 .properties
-                .insert((crate::combat::HEALTH, CURRENT), current);
+                .insert((crate::game::combat::HEALTH, CURRENT), current);
             assert_eq!(w.health_of(c), expected, "current {current}");
         }
     }
@@ -5463,7 +5493,7 @@ mod tests {
         ids.sort_unstable();
         assert_eq!(ids, [1, 2, 3, 4, 5, 6, 7, 9, 10, 14, 15, 28]);
         assert_eq!(property_kind(&w, 1), PROPERTY_TYPE_ATTRIBUTE);
-        assert_eq!(property_kind(&w, crate::combat::HEALTH), PROPERTY_TYPE_DEPLETABLE);
+        assert_eq!(property_kind(&w, crate::game::combat::HEALTH), PROPERTY_TYPE_DEPLETABLE);
         assert_eq!(property_kind(&w, 15), PROPERTY_TYPE_SIMPLE);
         // The clone keeps its row's limits: a base set past Max totals Max.
         let mut f = Functions::new(&mut w);
@@ -5496,7 +5526,7 @@ mod tests {
         assert_eq!(property(&w, c, 22, TOTAL), 4.0);
         // Health: Min 1, so its base, total and current are 1.
         for kind in [BASE, TOTAL, CURRENT] {
-            assert_eq!(property(&w, c, crate::combat::HEALTH, kind), 1.0, "{kind}");
+            assert_eq!(property(&w, c, crate::game::combat::HEALTH, kind), 1.0, "{kind}");
         }
     }
 
@@ -5666,7 +5696,7 @@ mod tests {
     /// Fixture: Health as a save element of a base, a modifier and a current.
     fn health_element(base: f32, modifier: f32, current: f32) -> SavedProperty {
         SavedProperty {
-            index: crate::combat::HEALTH,
+            index: crate::game::combat::HEALTH,
             base,
             modifier,
             current: Some(current),
@@ -5680,9 +5710,9 @@ mod tests {
     fn read_from_save_0x0079d230_reads_the_base_and_modifier_through_the_attribute_read() {
         let (mut w, _, c) = load_world();
         load(&mut w, c, &[health_element(40.0, 5.0, 20.0)], &[], &[]);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 40.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, TOTAL), 45.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 40.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, TOTAL), 45.0);
     }
 
     /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the current +0x5C is field 0x3FAE as read (FSTP at
@@ -5691,9 +5721,9 @@ mod tests {
     fn read_from_save_0x0079d230_stores_the_current_unclamped() {
         let (mut w, _, c) = load_world();
         load(&mut w, c, &[health_element(40.0, 5.0, 10_000.0)], &[], &[]);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 10_000.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 10_000.0);
         load(&mut w, c, &[health_element(40.0, 5.0, -50.0)], &[], &[]);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), -50.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), -50.0);
     }
 
     /// `CreaturePropertyDepletable::ReadFromSave` (0x0079D230): the out-of-combat regeneration property (+0x64, kind 0) is
@@ -5703,7 +5733,7 @@ mod tests {
     fn read_from_save_0x0079d230_reads_both_regeneration_properties_in_place_of_the_rows() {
         let (mut w, _, c) = load_world();
         assert_eq!(
-            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
             Some((14, 28)),
             "fixture: the row's"
         );
@@ -5714,7 +5744,7 @@ mod tests {
         };
         load(&mut w, c, &[health], &[], &[]);
         assert_eq!(
-            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
             Some((3, 5))
         );
     }
@@ -5741,17 +5771,17 @@ mod tests {
     fn load_0x00795e30_restores_an_own_element_within_the_vector() {
         let (mut w, _, c) = load_world();
         let health = SavedProperty {
-            index: crate::combat::HEALTH,
+            index: crate::game::combat::HEALTH,
             base: 40.0,
             modifier: 5.0,
             current: Some(10_000.0),
             ..Default::default()
         };
         load(&mut w, c, &[health], &[], &[]);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, BASE), 40.0);
-        assert_eq!(property(&w, c, crate::combat::HEALTH, MODIFIER), 5.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, BASE), 40.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, MODIFIER), 5.0);
         // Above the total and the row's Max: stored as read.
-        assert_eq!(property(&w, c, crate::combat::HEALTH, CURRENT), 10_000.0);
+        assert_eq!(property(&w, c, crate::game::combat::HEALTH, CURRENT), 10_000.0);
     }
 
     /// `CreatureProperties::Load` (0x00795E30): an own element's ReadFromSave (0x00795F23, the depletable's 0x0079D230)
@@ -5760,19 +5790,19 @@ mod tests {
     fn load_0x00795e30_restores_an_own_depletables_regeneration_as_read() {
         let (mut w, _, c) = load_world();
         assert_eq!(
-            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
             Some((14, 28)),
             "fixture: the row's"
         );
         let health = SavedProperty {
-            index: crate::combat::HEALTH,
+            index: crate::game::combat::HEALTH,
             regen: Some(-3),
             combat_regen: Some(500),
             ..Default::default()
         };
         load(&mut w, c, &[health], &[], &[]);
         assert_eq!(
-            regeneration_of(&w, w.get(c).unwrap(), crate::combat::HEALTH),
+            regeneration_of(&w, w.get(c).unwrap(), crate::game::combat::HEALTH),
             Some((-3, 500))
         );
     }
@@ -6236,7 +6266,7 @@ mod tests {
     }
 
     /// Fixture: rows()'s depletable (Min 1, NonCombatEffect 14, CombatEffect 28).
-    const WRITE_DEPLETABLE: i32 = crate::combat::HEALTH;
+    const WRITE_DEPLETABLE: i32 = crate::game::combat::HEALTH;
 
     /// `CreaturePropertyDepletable::WriteToSave` (0x0079CA80): the base and modifier first, by the attribute's write (CALL
     /// 0x0079CA00 at 0x0079CA89).
@@ -6359,7 +6389,7 @@ mod tests {
         let key = (1, String::new());
         w.get_mut(c).unwrap().creature.cooldowns.insert(
             key.clone(),
-            crate::combat::Cooldown {
+            crate::game::combat::Cooldown {
                 end: 20.0,
                 duration: 20.0,
             },
@@ -6393,7 +6423,7 @@ mod tests {
     }
 
     /// `c`'s cooldown under (ability, tag), if one is kept.
-    fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::combat::Cooldown> {
+    fn cooling(w: &World, c: u32, ability: i32, tag: &str) -> Option<crate::game::combat::Cooldown> {
         w.get(c)
             .unwrap()
             .creature
@@ -6416,7 +6446,7 @@ mod tests {
     fn cooling_creature(w: &mut World, secs: f32) -> u32 {
         let c = creature(w);
         w.get_mut(c).unwrap().abilities.add_ability(10);
-        crate::combat::set_cooldown(w, c, 10, "", secs);
+        crate::game::combat::set_cooldown(w, c, 10, "", secs);
         c
     }
 
@@ -6472,11 +6502,10 @@ mod tests {
         for duration in [0.0, -1.0, f32::NAN] {
             let mut w = World::default();
             let c = creature(&mut w);
-            w.get_mut(c)
-                .unwrap()
-                .creature
-                .cooldowns
-                .insert((10, String::new()), crate::combat::Cooldown { end: 3.0, duration });
+            w.get_mut(c).unwrap().creature.cooldowns.insert(
+                (10, String::new()),
+                crate::game::combat::Cooldown { end: 3.0, duration },
+            );
             tick_frame(&mut w, c, 1.0);
             assert_eq!(left(&w, c, 10, ""), 2.0);
             assert_eq!(fraction_left(&w, c, 10, ""), 0.0, "duration {duration}");
@@ -6510,7 +6539,7 @@ mod tests {
         let c = cooling_creature(&mut w, 4.0);
         w.get_mut(c).unwrap().creature.cooldowns.insert(
             (20, "ring".into()),
-            crate::combat::Cooldown {
+            crate::game::combat::Cooldown {
                 end: 6.0,
                 duration: 6.0,
             },
@@ -6530,7 +6559,7 @@ mod tests {
         let mut w = World::default();
         let c = cooling_creature(&mut w, 2.0);
         w.get_mut(c).unwrap().abilities.add_ability(11);
-        crate::combat::set_cooldown(&mut w, c, 11, "", 5.0);
+        crate::game::combat::set_cooldown(&mut w, c, 11, "", 5.0);
         tick_frame(&mut w, c, 3.0);
         assert_eq!(left(&w, c, 10, ""), 0.0);
         assert_eq!(left(&w, c, 11, ""), 2.0);
@@ -6559,7 +6588,7 @@ mod tests {
         let c = cooling_creature(&mut w, 4.0);
         let d = creature(&mut w);
         w.get_mut(d).unwrap().abilities.add_ability(10);
-        crate::combat::set_cooldown(&mut w, d, 10, "", 4.0);
+        crate::game::combat::set_cooldown(&mut w, d, 10, "", 4.0);
         w.now += 1.0;
         w.slice.set_client_pass([(c, Some(1.0)), (d, None)]);
         super::tick_cooldowns(&mut w, 1.0);
@@ -7038,7 +7067,7 @@ mod tests {
     /// out of combat by the attributes 14 and 15.
     struct Properties;
 
-    impl crate::Data for Properties {
+    impl crate::world::game::Data for Properties {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (98, "NonCombatEffect", 7) => Some(14),
@@ -7143,7 +7172,10 @@ mod tests {
             .into_iter()
             .map(|id| (id, attribute))
             .collect();
-        rows.insert(crate::combat::HEALTH, depletable(HEALTH_REGEN, HEALTH_REGEN_COMBAT));
+        rows.insert(
+            crate::game::combat::HEALTH,
+            depletable(HEALTH_REGEN, HEALTH_REGEN_COMBAT),
+        );
         rows.insert(MANA_STAMINA, depletable(MANA_REGEN, MANA_REGEN_COMBAT));
         rows
     }
@@ -7157,7 +7189,7 @@ mod tests {
         };
         let c = creature(&mut w);
         let o = w.get_mut(c).unwrap();
-        for (p, current) in [(crate::combat::HEALTH, health), (MANA_STAMINA, mana)] {
+        for (p, current) in [(crate::game::combat::HEALTH, health), (MANA_STAMINA, mana)] {
             set(rows, o, p, BASE, 100.0);
             set(rows, o, p, CURRENT, current);
         }
@@ -7173,7 +7205,7 @@ mod tests {
     }
 
     fn health(w: &World, c: u32) -> f32 {
-        property_current(w, c, crate::combat::HEALTH)
+        property_current(w, c, crate::game::combat::HEALTH)
     }
 
     fn mana(w: &World, c: u32) -> f32 {
@@ -7189,7 +7221,7 @@ mod tests {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+            .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
             .count()
     }
 
@@ -7278,7 +7310,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::combat::HEALTH, CURRENT), f32::NAN);
+            .insert((crate::game::combat::HEALTH, CURRENT), f32::NAN);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!(mana(&w, c), 50.0, "a NaN health compares unordered and skips the step");
         assert_eq!(accumulated(&w, c), 500.0);
@@ -7288,7 +7320,7 @@ mod tests {
     #[test]
     fn update_regeneration_0x0071b0e0_without_health_regenerates_nothing() {
         let mut rows = update_regeneration_rows();
-        rows.remove(&crate::combat::HEALTH);
+        rows.remove(&crate::game::combat::HEALTH);
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[(MANA_REGEN, 1.0)]);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!(mana(&w, c), 50.0);
@@ -7416,8 +7448,8 @@ mod tests {
             w.get_mut(c)
                 .unwrap()
                 .properties
-                .insert((crate::combat::HEALTH, CURRENT), 150.0);
-            restore_regeneration(&mut w, c, crate::combat::HEALTH, Some(regen), None);
+                .insert((crate::game::combat::HEALTH, CURRENT), 150.0);
+            restore_regeneration(&mut w, c, crate::game::combat::HEALTH, Some(regen), None);
             update_regeneration(&mut w, c, 3.5);
             health(&w, c)
         };
@@ -7438,8 +7470,8 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .properties
-            .insert((crate::combat::HEALTH, CURRENT), 150.0);
-        restore_regeneration(&mut w, c, crate::combat::HEALTH, Some(no_property), None);
+            .insert((crate::game::combat::HEALTH, CURRENT), 150.0);
+        restore_regeneration(&mut w, c, crate::game::combat::HEALTH, Some(no_property), None);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!(health(&w, c), 100.0);
     }
@@ -7568,7 +7600,7 @@ mod tests {
     #[test]
     fn update_regeneration_0x0071b0e0_counts_a_missing_health_as_zero() {
         let mut rows = update_regeneration_rows();
-        rows.remove(&crate::combat::HEALTH);
+        rows.remove(&crate::game::combat::HEALTH);
         let (mut w, c) = update_regeneration_creature(&rows, 10.0, 50.0, &[]);
         update_regeneration(&mut w, c, 3.5);
         assert_eq!(death_effects(&w, c), 0);
@@ -7589,19 +7621,19 @@ mod tests {
         w.get_mut(c).unwrap().properties.insert((MANA_STAMINA, BASE), MANA);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Properties);
-        crate::load_property_rows(&mut f);
+        crate::world::properties::load_property_rows(&mut f);
         let o = w.get(c).unwrap();
         assert!(
             !o.properties.contains_key(&(MANA_STAMINA, CURRENT)),
             "nothing set the current"
         );
         assert_eq!(
-            crate::saved_current(&w, o, MANA_STAMINA),
-            Some(crate::property_current(&w, c, MANA_STAMINA))
+            crate::world::properties::saved_current(&w, o, MANA_STAMINA),
+            Some(crate::world::properties::property_current(&w, c, MANA_STAMINA))
         );
         /// Fixture: an attribute of the table (Type ATTRIBUTE).
         const ATTRIBUTE: i32 = 15;
-        assert_eq!(crate::saved_current(&w, o, ATTRIBUTE), None);
+        assert_eq!(crate::world::properties::saved_current(&w, o, ATTRIBUTE), None);
     }
 
     /// bitm_base for the weapon condition: base item 1 a bow (Type 6), 2 a staff (5), 3 a one-handed sword (2,
@@ -7610,7 +7642,7 @@ mod tests {
 
     impl crate::world::game::Data for Hands {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::items::BITM_BASE {
+            if table != crate::game::items::BITM_BASE {
                 return None;
             }
             match (column, row) {
@@ -7637,7 +7669,7 @@ mod tests {
     /// An item of base item `base`.
     fn hand_item(w: &mut World, base: i32) -> u32 {
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(i).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+        w.get_mut(i).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item: base,
             stack: 1,
             ..Default::default()
@@ -7649,7 +7681,10 @@ mod tests {
     fn condition_of(main: i32, off: i32) -> i32 {
         let mut w = World::default();
         let c = creature(&mut w);
-        for (slot, base) in [(crate::items::SLOT_MAIN, main), (crate::items::SLOT_OFFHAND, off)] {
+        for (slot, base) in [
+            (crate::game::items::SLOT_MAIN, main),
+            (crate::game::items::SLOT_OFFHAND, off),
+        ] {
             if base != 0 {
                 let i = hand_item(&mut w, base);
                 w.get_mut(c).unwrap().equipped.insert(slot, i);
@@ -7715,8 +7750,8 @@ mod tests {
         let sword = hand_item(&mut w, 3);
         let bow = hand_item(&mut w, 1);
         let o = w.get_mut(c).unwrap();
-        o.equipped.insert(crate::items::SLOT_MAIN, sword);
-        o.weapon_sets.insert((1, crate::items::SLOT_MAIN), bow);
+        o.equipped.insert(crate::game::items::SLOT_MAIN, sword);
+        o.weapon_sets.insert((1, crate::game::items::SLOT_MAIN), bow);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Hands);
         assert_eq!(f.weapon_condition(c), 1);
@@ -7776,8 +7811,8 @@ mod tests {
         use crate::gui::levelup::ATTRIBUTE_POINTS;
         let mut w = World::default();
         let member = with_points(&mut w, [1.0, 0.0, 0.0]);
-        crate::party::set_follower_state(&mut w, member, crate::party::ACTIVE);
-        assert!(crate::party::in_party(&w, member), "fixture: a member");
+        crate::game::party::set_follower_state(&mut w, member, crate::game::party::ACTIVE);
+        assert!(crate::game::party::in_party(&w, member), "fixture: a member");
         let outsider = with_points(&mut w, [1.0, 0.0, 0.0]);
         w.interface.level_up_notices.clear();
         update_can_level_up(&mut w, member);
@@ -7820,7 +7855,10 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         let bow = hand_item(&mut w, 1);
-        w.get_mut(p).unwrap().equipped.insert(crate::items::SLOT_MAIN, bow);
+        w.get_mut(p)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_MAIN, bow);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Hands);
         assert_eq!(f.weapon_condition(p), NO_CONDITION);
@@ -7835,9 +7873,16 @@ mod tests {
 // The passive abilities' properties: `CCCreatureStats::ApplyPassive` (0x0071B600).
 mod passives_tests {
     use crate::math::Vec3;
-    use crate::script_commands::ADD_ABILITY;
+    use crate::scripting::commands::ADD_ABILITY;
     use crate::test_support::{creature, world};
-    use crate::{Data, Functions, Machine, Op, Script, Value};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::game::Data,
+    };
     use std::sync::Arc;
 
     /// Passive 30 of the shipped table (Prop1 11, Prop2 0, Prop3 45), given by an ability that has it as its Passive_ID.
@@ -7889,7 +7934,7 @@ mod passives_tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&Passive);
         machine.run(&script, &mut f).unwrap();
-        let modifier = |p| crate::property(&w, c, p, 4);
+        let modifier = |p| crate::world::properties::property(&w, c, p, 4);
         assert_eq!(modifier(11), 10.0);
         assert_eq!(modifier(45), 0.0);
     }

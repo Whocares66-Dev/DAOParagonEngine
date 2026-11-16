@@ -12,15 +12,15 @@ pub const FIRE_CRUST_APPEARANCE: i32 = 0x1C;
 pub const FIRE_CRUST_ROW: i64 = 10;
 
 /// The object flag bits 0x007B8950 sets on the model of each effect it copied onto the figure: the `PUSH 0x3020` at
-/// 0x007B8BCD to the model's slot +0x9C (`Object::SetFlagBits` 0x00549640), [`crate::scene_object::PAUSE_ANIMATE`]
+/// 0x007B8BCD to the model's slot +0x9C (`Object::SetFlagBits` 0x00549640), [`crate::rendering::scene_object::PAUSE_ANIMATE`]
 /// (the copy animates on the real clock, so it plays on while the game is paused under the paperdoll),
-/// [`crate::scene_object::VISIBLE`] and 0x1000, whatever the effect's row says.
+/// [`crate::rendering::scene_object::VISIBLE`] and 0x1000, whatever the effect's row says.
 pub const PAPER_COPY_FLAGS: u32 = 0x3020;
 
 /// The flag word of an effect's model once 0x007B8950 has copied it onto the figure: `flags` (its own, as its row left
 /// it) with [`PAPER_COPY_FLAGS`] set (0x007B8BD2).
 pub fn paper_copy_flags(flags: u32) -> u32 {
-    let mut word = crate::scene_object::ObjectFlags(flags);
+    let mut word = crate::rendering::scene_object::ObjectFlags(flags);
     word.set_flag_bits(PAPER_COPY_FLAGS);
     word.get_flags()
 }
@@ -40,12 +40,12 @@ pub enum PaperEmitter {
 
 /// One emitter of a copy on the figure, by its emit type (the emitter's +0x414, the `CMP dword ptr [ESI + 0x414], 0x1` at
 /// 0x007B8C7A; the word `ComputeSpawnCount` 0x0053EC80 reads at 0x0053EC9D): a burst emitter
-/// ([`crate::scene_object::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
+/// ([`crate::rendering::scene_object::BURST_EMIT_TYPE`], one that spawns only when an event arms it) is hidden, any other is
 /// presimulated [`PAPER_PRESIMULATE`] seconds (0x007B8C7A-0x007B8CCF). The emit type alone decides:
 /// the compare at 0x007B8C7A is the loop's only test of the emitter, so one born on the owner's shapes is treated as any
 /// other of its type.
 pub fn paper_emitter(emit_type: u32) -> PaperEmitter {
-    if emit_type == crate::scene_object::BURST_EMIT_TYPE {
+    if emit_type == crate::rendering::scene_object::BURST_EMIT_TYPE {
         PaperEmitter::Hidden
     } else {
         PaperEmitter::Presimulated(PAPER_PRESIMULATE)
@@ -71,7 +71,7 @@ pub fn paperdoll_effect_rows(held: &[i64], shown: impl Fn(i64) -> bool, appearan
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene_object::{BURST_EMIT_TYPE, PAUSE_ANIMATE, SHOWN, VISIBLE};
+    use crate::rendering::scene_object::{BURST_EMIT_TYPE, PAUSE_ANIMATE, SHOWN, VISIBLE};
 
     /// 0x007B89D5-0x007B89EA: a hero with no effects gives the figure none, not even the crust for its appearance.
     #[test]
@@ -150,7 +150,7 @@ mod tests {
     /// clock once flagged, so it plays on while the game's clock stands still; unflagged it would take the game's.
     #[test]
     fn a_flagged_copy_is_stepped_by_the_real_clock() {
-        use crate::scene_object::{ANIMATION_SPEED, frame_delta};
+        use crate::rendering::scene_object::{ANIMATION_SPEED, frame_delta};
         assert_eq!(frame_delta(0, 0.0, 0.25, ANIMATION_SPEED), 0.0);
         assert_eq!(frame_delta(paper_copy_flags(0), 0.0, 0.25, ANIMATION_SPEED), 0.25);
     }
@@ -179,7 +179,7 @@ mod tests {
     fn the_hidden_emitters_are_the_ones_a_burst_event_arms() {
         let types = [0u32, 1, 2, 1];
         let armed: Vec<usize> =
-            crate::scene_object::trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "").collect();
+            crate::rendering::scene_object::trigger_emitter_burst(types.iter().map(|&t| (t, "spark")), "").collect();
         let hidden: Vec<usize> = (0..types.len())
             .filter(|&at| paper_emitter(types[at]) == PaperEmitter::Hidden)
             .collect();

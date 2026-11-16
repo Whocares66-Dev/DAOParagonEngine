@@ -80,7 +80,7 @@ pub const LOW_DETAIL_SUN_APART: f32 = 0.001;
 /// component differs by more than [`LOW_DETAIL_SUN_APART`], else (0, 1, 0). `lamps` are the static list's lamps as
 /// (position, colour), a lamp's colour being `ObjectNodeLight::Color` (0x0053CD90), in the order the list has at
 /// 0x0046477A: the one `LightList::ChooseFor` (0x00463E40) sorted it into for this mesh at 0x004646A8
-/// ([`crate::light_group::light_before_order`]), so the second lamp is the mesh's second by `LightBefore`, the one
+/// ([`crate::rendering::light_group::light_before_order`]), so the second lamp is the mesh's second by `LightBefore`, the one
 /// after the lamp the group holds at this detail, whether or not it scores. `None` when the sun is not overridden. The
 /// pair is what `LightState::SetSun` (0x0046BB80) is given, each with a w of 1 (0x004648AA, Color's own).
 ///
@@ -820,15 +820,15 @@ mod tests {
 
     /// The lamps of `list`, each at its id along x with its id as its red, in the order ChooseFor (0x00463E40) leaves the
     /// static list for the mesh.
-    fn as_chosen(list: &[crate::light_group::Candidate]) -> Vec<(Vec3, [f32; 3])> {
-        crate::light_group::light_before_order(list)
+    fn as_chosen(list: &[crate::rendering::light_group::Candidate]) -> Vec<(Vec3, [f32; 3])> {
+        crate::rendering::light_group::light_before_order(list)
             .iter()
             .map(|c| (Vec3::new(c.id as f32, 0.0, 0.0), [c.id as f32, 0.0, 0.0]))
             .collect()
     }
 
-    fn candidate(id: usize, version: u8, score: f32) -> crate::light_group::Candidate {
-        crate::light_group::Candidate {
+    fn candidate(id: usize, version: u8, score: f32) -> crate::rendering::light_group::Candidate {
+        crate::rendering::light_group::Candidate {
             id,
             version,
             score,

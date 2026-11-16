@@ -1,5 +1,5 @@
 //! The crafting screen as the movie reads it (`GUICrafting.*`): the recipes and their ingredients, a path below them and the lists'
-//! sizes. Moved from the app's ui/crafting.rs (#392); the recipes' rules are [`crate::crafting`].
+//! sizes. Moved from the app's ui/crafting.rs (#392); the recipes' rules are [`crate::game::crafting`].
 
 /// One ingredient of a recipe, as the movie reads it (`GUICrafting.Recipes.<i>.Ingredients.<k>.*`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

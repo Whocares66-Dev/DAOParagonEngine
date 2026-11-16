@@ -474,8 +474,8 @@ impl FacePose {
     /// rest pose where `face` is none (its rest argument), with the snapshot times `w` added where `w` is above 0 (a NaN or
     /// 0 or less adds nothing, 0x0084F706 and 0x00850414).
     /// - `shown` is its animatable's answer (slot +0x10 of the object's face interface, the call at 0x0084F56D:
-    ///   `Object::MarkDirtyIfShown` 0x00542980, the object's flag word having [`crate::scene_object::SHOWN`] and not
-    ///   [`crate::scene_object::SUPPRESSED`]). Of an object not shown the material and the bones are left as they are and
+    ///   `Object::MarkDirtyIfShown` 0x00542980, the object's flag word having [`crate::rendering::scene_object::SHOWN`] and not
+    ///   [`crate::rendering::scene_object::SUPPRESSED`]). Of an object not shown the material and the bones are left as they are and
     ///   nothing becomes the snapshot (the jump at 0x0084F571 passes both), but the tail below still runs: a face that
     ///   finishes on a hidden figure begins its fade from the snapshot it had.
     /// - The emotion weights (0x0084F5DC to 0x0084F96A): the face's, or 0 at rest; plus `w` times the snapshot's; what

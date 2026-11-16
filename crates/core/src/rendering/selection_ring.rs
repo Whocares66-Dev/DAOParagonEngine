@@ -261,11 +261,11 @@ mod tests {
     /// and the world files the creature for the host to place its ring again; a move within its area is its position alone.
     #[test]
     fn creature_set_location_files_the_creature_for_its_ring() {
-        use crate::Value;
-        use crate::script_commands::{GET_LOCATION, SET_LOCATION};
+        use crate::scripting::commands::{GET_LOCATION, SET_LOCATION};
+        use crate::scripting::value::Value;
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
-        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let c = creature(&mut w, elsewhere, 0, Vec3::new(1.0, 0.0, 0.0));

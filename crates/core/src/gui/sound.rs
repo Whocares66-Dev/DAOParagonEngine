@@ -94,7 +94,7 @@ pub fn play_gui_sound(row: i32, column: &str, cell: impl Fn(i32, &str) -> Option
     if row < 0 {
         return None;
     }
-    let column = crate::ec_string::trim(column, &crate::ec_string::SPACE_AND_TAB)?.to_ascii_lowercase();
+    let column = crate::trim(column, &crate::SPACE_AND_TAB)?.to_ascii_lowercase();
     let found = |row: i32| cell(row, &column).filter(|path| !path.is_empty());
     found(row).or_else(|| found(PLAY_GUI_SOUND_FALLBACK_ROW))
 }
@@ -150,7 +150,7 @@ impl crate::world::Object {
     }
 }
 
-impl crate::World {
+impl crate::world::World {
     /// The sound object `id` of `area`, while it is one: an area's own sound list's objects are the area's
     /// (`CCArea::ReadSoundList` 0x0067DA40, `area_rules::add_sound`), and a world made again by a load holds other objects
     /// under the ids, which are left alone.

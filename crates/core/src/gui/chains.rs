@@ -49,7 +49,7 @@ struct Row {
 /// (0x0062E13A, 0x0062E152, 0x0062E16A), and stops at the first row where one of the reads answers false (`XOR BL, BL` at
 /// 0x0062E1B4, tested at 0x0062E120), the rows after it in no list. A row read is listed when its ID is above 0
 /// (0x0062E178), its UseType is not 0 (0x0062E17F) and it has a GUI record (`GuiAbilityRecords::Find` 0x0062C730 at
-/// 0x0062E182, [`crate::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list, any other
+/// 0x0062E182, [`crate::game::combat::gui_ability_record_exists`]); the record's AbilityType (+0x68) picks the list, any other
 /// than 1, 2 or 3 none (0x0062E19A..0x0062E1A7), and the row goes to its back (0x0062E1CC). Each list is then given to
 /// `AddNodeRecursive` (0x0062DB40) from its tree's root with depth 1 (0x0062E1DC..0x0062E20A): the depths are
 /// `combat.rs`'s `ability_depth`, the walk of the tree [`ability_chains`].
@@ -68,7 +68,7 @@ pub(crate) fn build(d: &dyn crate::world::game::Data) -> [Vec<i32>; 3] {
         let (Some(_), Some(use_type)) = (cell("GUIType"), cell("UseType")) else {
             break;
         };
-        if id <= 0 || use_type == 0 || !crate::combat::gui_ability_record_exists(d, id) {
+        if id <= 0 || use_type == 0 || !crate::game::combat::gui_ability_record_exists(d, id) {
             continue;
         }
         if let Some(kind) = cell("AbilityType").filter(|k| (1..=3).contains(k)) {
@@ -261,7 +261,7 @@ pub fn ability_chains(f: &mut Functions<'_>, creature: u32, kind: i32, mode: i32
         let r = &rows[at];
         // The record's UseType (+0x78, `GetAbilityAttributes` 0x00714570), which `Find` holds to 1 to 4; Build listed only
         // rows with a record.
-        let use_type = crate::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0);
+        let use_type = crate::game::combat::gui_ability_record_use_type(d, r.id).unwrap_or(0);
         let icon = d.m2da_string(ABI_BASE, "Icon", r.id, "").unwrap_or_default();
         out.push(ChainEntry {
             id: r.id,
@@ -364,7 +364,7 @@ mod tests {
                 100_100..=100_103 => id - 100_099 == rank,
                 _ => true,
             };
-            crate::combat::ability_open(d, 100.0, has, |_| 0.0, ability)
+            crate::game::combat::ability_open(d, 100.0, has, |_| 0.0, ability)
         })
     }
 
@@ -894,7 +894,11 @@ mod tests {
 #[cfg(test)]
 mod ability_chains_tests {
     use crate::test_support::world;
-    use crate::{Data, Functions, ability_chains, handle_message_find_ability_chains_message};
+    use crate::{
+        gui::chains::{ability_chains, handle_message_find_ability_chains_message},
+        scripting::functions::Functions,
+        world::game::Data,
+    };
 
     /// abi_base rows 10 to 13, talents the creature can learn: 11 and 13 hang from 10, 12 from 11.
     struct Tree;

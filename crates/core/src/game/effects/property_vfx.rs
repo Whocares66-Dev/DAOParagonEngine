@@ -64,7 +64,7 @@ impl Functions<'_> {
     /// effect's id.
     fn add_property_vfx_effect(&mut self, holder: u32, outer: u32, row: i32, property: i32) -> i32 {
         // 0x007594F0 `SetCreatorFromObjectId` (0x0079F410; the call at 0x0075954F): an area of effect stands for its own creator (never an item).
-        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, crate::effects::creator_of(self.world, outer));
+        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, crate::game::effects::creator_of(self.world, outer));
         e.duration_type = DURATION_EQUIPPED;
         e.ints = vec![row];
         e.ability = property;
@@ -97,7 +97,7 @@ impl Functions<'_> {
             .world
             .get(wearer)
             .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0);
-        if stealthed && crate::creature_update::party_byte(self.world, wearer) {
+        if stealthed && crate::game::creature_update::party_byte(self.world, wearer) {
             return;
         }
         let Some(o) = self.item(outer) else {
@@ -109,7 +109,7 @@ impl Functions<'_> {
         let (base, shown_power) = (o.base_item, o.property_vfx.power);
         let suppressed = self
             .data
-            .and_then(|d| d.m2da_int(crate::items::BITM_BASE, COLUMN_SUPPRESS, base, ""))
+            .and_then(|d| d.m2da_int(crate::game::items::BITM_BASE, COLUMN_SUPPRESS, base, ""))
             .unwrap_or(0)
             != 0;
         if power < shown_power || suppressed {
@@ -258,7 +258,7 @@ mod tests {
         let creature = w.hero();
         let area = w.get(creature).unwrap().area;
         let id = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.base_item = base;
         data.owner = creature;
         data.props.properties = props.iter().map(|p| p.0).collect();
@@ -312,7 +312,7 @@ mod tests {
         let (hero, item) = worn(&mut w, 2, &[(13, 1), (10, 3)]);
         w.get_mut(hero).unwrap().state.insert("stealth", 1);
         // Its party byte (+0xC95), as its update makes it.
-        crate::creature_update::refresh_party_byte(&mut w, hero);
+        crate::game::creature_update::refresh_party_byte(&mut w, hero);
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
         assert!(f.apply_last_on_hit_property_vfx(item, item));
@@ -545,7 +545,7 @@ mod tests {
         let (_, outer) = worn(&mut w, 2, &[]);
         let area = w.get(outer).unwrap().area;
         let rune = w.add(ObjectType::Item, "r", "r", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.props.properties = vec![12, 10];
         data.props.powers = vec![1, 3];
         w.get_mut(rune).unwrap().item = Some(data);
@@ -735,7 +735,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let id = w.add(ObjectType::Item, "r", "r", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.props.properties = props.iter().map(|p| p.0).collect();
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.runes = runes.to_vec();

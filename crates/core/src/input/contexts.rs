@@ -3,7 +3,7 @@
 
 use super::modes::{InputModes, Slot};
 use super::tables::Group;
-use crate::GameMode;
+use crate::gui::GameMode;
 
 /// A movie's fscommand on the input's groups (DAOLib dev/GUI.md's fscommand table), each with the group's name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,8 +196,8 @@ pub struct CursorContext {
 /// Whether a creature under the cursor makes the party's group (`CursorOverPartyMember`, or `CursorOverPortrait` over the
 /// interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a living one
 /// in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage` (0x0070C0B0).
-pub fn is_cursor_party_member(w: &crate::World, id: u32) -> bool {
-    id == crate::controlled(w) || (!w.creature_dead(id) && crate::party::in_party(w, id))
+pub fn is_cursor_party_member(w: &crate::world::World, id: u32) -> bool {
+    id == crate::game::party::controlled(w) || (!w.creature_dead(id) && crate::game::party::in_party(w, id))
 }
 
 /// `GameModeExplore::UpdateInputContext` (0x00710120), the combat mode's too: the cursor's group, the first that holds of
@@ -217,7 +217,7 @@ pub fn is_cursor_party_member(w: &crate::World, id: u32) -> bool {
 ///
 /// An aim clears the byte (0x00710228), and every choice but the first two clears it unless the ground is walkable
 /// (0x007108D2-0x007108E4). The byte is never set here.
-pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> CursorContext {
+pub fn explore_update_input_context(w: &crate::world::World, c: &ExploreCursor) -> CursorContext {
     if c.look || c.dragging {
         let group = if c.look {
             Group::CursorLookMode
@@ -245,8 +245,8 @@ pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> Curs
         match object {
             None if c.walkable_ground => Group::CursorOverStaticGeometry,
             None => Group::CursorOverNull,
-            Some((id, o)) if o.kind == crate::ObjectType::Creature => {
-                let controlled = crate::controlled(w);
+            Some((id, o)) if o.kind == crate::world::ObjectType::Creature => {
+                let controlled = crate::game::party::controlled(w);
                 let party_group = if c.over_gui {
                     Group::CursorOverPortrait
                 } else {
@@ -256,13 +256,13 @@ pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> Curs
                     party_group
                 } else if w.creature_dead(id) {
                     Group::CursorOverUsableObject
-                } else if crate::hostile_to(w, controlled, id) {
+                } else if crate::game::combat::hostile_to(w, controlled, id) {
                     Group::CursorOverHostileNPC
                 } else {
                     Group::CursorOverFriendlyNPC
                 }
             }
-            Some((_, o)) if o.kind == crate::ObjectType::Placeable => {
+            Some((_, o)) if o.kind == crate::world::ObjectType::Placeable => {
                 if o.state.get("interactive").copied().unwrap_or(1) != 0 {
                     Group::CursorOverUsableObject
                 } else {
@@ -288,7 +288,7 @@ mod tests {
     /// A world with a living controlled hero, a living party member, a living friend, a living foe (another group with a
     /// hostile reaction), a dead stranger and a placeable.
     struct Cast {
-        w: crate::World,
+        w: crate::world::World,
         hero: u32,
         member: u32,
         friend: u32,
@@ -298,16 +298,16 @@ mod tests {
     }
 
     fn cast() -> Cast {
-        use crate::ObjectType::{Creature, Placeable};
-        let mut w = crate::World::default();
+        use crate::world::ObjectType::{Creature, Placeable};
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
-        crate::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
-        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         let member = w.add(Creature, "member", "member", area, at);
-        crate::party::set_follower_state(&mut w, member, 1);
+        crate::game::party::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
         let foe = w.add(Creature, "foe", "foe", area, at);
         let foe_state = &mut w.get_mut(foe).unwrap().state;
@@ -337,7 +337,7 @@ mod tests {
         }
     }
 
-    fn group(w: &crate::World, c: ExploreCursor) -> Group {
+    fn group(w: &crate::world::World, c: ExploreCursor) -> Group {
         explore_update_input_context(w, &c).group
     }
 
@@ -587,9 +587,14 @@ mod tests {
         let mut c = cast();
         let area = c.w.module();
         let item =
-            c.w.add(crate::ObjectType::Item, "i", "i", area, crate::math::Vec3::ZERO);
-        let trigger =
-            c.w.add(crate::ObjectType::Trigger, "t", "t", area, crate::math::Vec3::ZERO);
+            c.w.add(crate::world::ObjectType::Item, "i", "i", area, crate::math::Vec3::ZERO);
+        let trigger = c.w.add(
+            crate::world::ObjectType::Trigger,
+            "t",
+            "t",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         for id in [item, trigger] {
             let scene = ExploreCursor {
                 walkable_ground: true,

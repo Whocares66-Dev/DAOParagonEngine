@@ -15,13 +15,17 @@ pub use carrying::{Carrying, Follow, Using};
 pub use search::{Growing, Searching, Then};
 pub use step::{CommandHost, Outcome, StepCx, step_commands};
 
-use crate::commands::saved::DataArrays;
+use crate::game::commands::saved::DataArrays;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::{
-    ATTACK, CommandData, EventData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
-    PlayingAnimation, Queued, SHEATHING, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS,
-    SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, Subaction, USE_ABILITY, WAIT, World,
+    game::commands::{
+        ATTACK, CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
+        SHEATHING, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_SWING, SUBACTION_WAIT,
+        SUCCESSFUL, Subaction, USE_ABILITY, WAIT, animation::PlayingAnimation,
+    },
+    scripting::events::{EventData, Queued},
+    world::World,
 };
 
 /// anim_combat 100 `enter`, a non-humanoid's start of combat (`CCCreature::EnterCombat` 0x006ABB9C: `SetInteger(0, 100)`).
@@ -78,7 +82,7 @@ pub struct CombatSeen {
     pub has_current: bool,
     /// The mover's state (+0xB20) is not 0.
     pub moving: bool,
-    /// The combat record's byte +0xA ([`crate::TEMPLATE_DRAWN`]), which ends a humanoid's leave at once (0x006ABC3B).
+    /// The combat record's byte +0xA ([`crate::world::creature::TEMPLATE_DRAWN`]), which ends a humanoid's leave at once (0x006ABC3B).
     pub kept: bool,
 }
 
@@ -139,16 +143,16 @@ pub struct Entered {
 /// `WR_ClearAllCommands(OBJECT_SELF, TRUE)`, which frees it, then `AI_DetermineCombatRound`): it was queued behind the AI's
 /// first command, the AI asked again at that command's end found it queued and chose nothing, and the draw, sending no
 /// COMMAND_COMPLETE, ended without asking the AI again: hostiles that never acted (#521).
-pub fn enter_combat_commands(f: &mut crate::Functions<'_>, object: u32) -> Entered {
+pub fn enter_combat_commands(f: &mut crate::scripting::functions::Functions<'_>, object: u32) -> Entered {
     let humanoid = if f.data.is_some() {
-        crate::combat::attack::combat_humanoid(f, object)
+        crate::game::combat::attack::combat_humanoid(f, object)
     } else {
         f.world
             .get(object)
             .is_some_and(|o| o.state.get("humanoid").copied().unwrap_or(0) != 0)
     };
-    let had_current = crate::commands::current_command_type(f.world, object) != 0;
-    let weapons_drawn = f.world.get(object).is_some_and(crate::weapons_drawn);
+    let had_current = crate::game::commands::current_command_type(f.world, object) != 0;
+    let weapons_drawn = f.world.get(object).is_some_and(crate::world::creature::weapons_drawn);
     let seen = CombatSeen {
         humanoid,
         weapons_drawn,
@@ -163,7 +167,7 @@ pub fn enter_combat_commands(f: &mut crate::Functions<'_>, object: u32) -> Enter
             f.world.add_command(object, command); // CALL 0x006ABB0F
         }
         Draw::Animation(_) => {
-            crate::commands::queue::queue_new_command(f, object, enter_command(), -1, true); // CALL 0x006ABBC9
+            crate::game::commands::queue::queue_new_command(f, object, enter_command(), -1, true); // CALL 0x006ABBC9
         }
         Draw::None | Draw::Overlay(_) => {}
     }
@@ -235,7 +239,7 @@ pub fn exit_command() -> CommandData {
 /// The exe's data holds nothing else: its nLoops (int 2, as `COMMANDPLAYANIMATION` 0x0066FC20 sets it) and bBlendIn (int 7,
 /// 2 for FALSE) stay 0 and flag 4 (play next) clear, so no loops, blending in, no play next. The int 3 set to 1 is one
 /// `Commands::PlayAnimationStart` (0x00744870) neither copies to the play's sub-action (ints 0, 2, 4, 5, 7) nor reads, so it
-/// has no slot here. As [`crate::commands::animation::PlayingAnimation::new`] reads them: `[row, nLoops 0, play next 0,
+/// has no slot here. As [`crate::game::commands::animation::PlayingAnimation::new`] reads them: `[row, nLoops 0, play next 0,
 /// blend in 1]`.
 fn play_row_command(row: i32) -> CommandData {
     CommandData {
@@ -345,7 +349,7 @@ pub fn talk_approach(radius: f32, personal_space: f32, target: Vec3, facing: Vec
 /// (`started` is the sub-action's flag 0, set here).
 pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool, i32> {
     if world.get(target).is_none() || world.is_dead(target) {
-        return Err(crate::FAILED);
+        return Err(crate::game::combat::attack::FAILED);
     }
     Ok(!std::mem::replace(started, true))
 }
@@ -365,9 +369,9 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// (-1, `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. The data's flag 0, set by the first step
 /// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
 /// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
-pub fn speak_to(f: &mut crate::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
+pub fn speak_to(f: &mut crate::scripting::functions::Functions<'_>, target: u32, speaker: u32, command: &CommandData) {
     if f.world.get(target).is_none() || f.world.is_dead(target) {
-        f.world.complete(speaker, crate::FAILED);
+        f.world.complete(speaker, crate::game::combat::attack::FAILED);
         return;
     }
     let mut e = EventData::new(EVENT_TYPE_DIALOGUE);
@@ -510,14 +514,17 @@ pub const FLY_NOT_A_CREATURE: i32 = -1;
 pub fn fly_at(
     world: &World,
     creature: u32,
-    place: &crate::Location,
+    place: &crate::game::commands::Location,
     skip_walk_test: bool,
     personal_space: f32,
     walks: &dyn Fn(Vec3, Vec3) -> bool,
     has_clip: &dyn Fn(i32) -> bool,
     clip_events: &dyn Fn(i32) -> Option<FlyClip>,
 ) -> Fly {
-    let Some(o) = world.get(creature).filter(|o| o.kind == crate::ObjectType::Creature) else {
+    let Some(o) = world
+        .get(creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
+    else {
         return Fly::Failed(FLY_NOT_A_CREATURE); // 0x007A3075
     };
     let point = place.position;
@@ -561,7 +568,7 @@ pub fn remove_temporary_trees(
     flag: bool,
 ) -> Result<TreeChange, i32> {
     if !creature {
-        return Err(crate::FAILED);
+        return Err(crate::game::combat::attack::FAILED);
     }
     Ok(if remove {
         TreeChange::RemoveTemporary
@@ -593,7 +600,7 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
         return Err(USE_INVALID_DATA);
     }
     if !sees {
-        return Err(crate::FAILED);
+        return Err(crate::game::combat::attack::FAILED);
     }
     Ok(placeable)
 }
@@ -604,7 +611,7 @@ pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bo
 /// / JNZ 0x007a79c8`), else -1 with no event and nothing written; then it is kept as the placeable's +0x68C (`007a7a45 MOV word
 /// ptr [ESI+0x68c],BX`, `GetPlaceableAction`'s, the state "placeable_action"); a creature using a placeable whose TrapFlag is 1
 /// (`007a7a4c CMP byte ptr [EDI+0x14],0x6 / JNZ` and `CMP dword ptr [ESI+0x628],0x1 / JNZ 0x007a7af8`) springs the trap and is
-/// done (1) with no USE ([`crate::traps::trap_on_use`]); else, where the placeable has EVENT_TYPE_USE (14) enabled
+/// done (1) with no USE ([`crate::game::traps::trap_on_use`]); else, where the placeable has EVENT_TYPE_USE (14) enabled
 /// (`007a7af8 PUSH 0xe / CALL 0x00698490 / CMP EAX,0x1 / JNZ 0x007a7bca`), USE is queued to it through
 /// `AIMaster::AddEventDeltaTime(0, 0, user, target, 10)` (`007a7bc5 CALL 0x0064ace0`), its user the creator, int 0 1 where the user
 /// is on its front side (`007a7b3b CALL 0x008d8b60 (Dot3 of +0x130 and the normalised user - placeable) / FCOMP float ptr
@@ -622,12 +629,13 @@ pub fn use_object(
     let offered = |n| crate::world::objects::placeables::placeable_action(world, data, target, n) as i16;
     let asked = action as i16;
     if asked != offered(0) && asked != offered(1) {
-        return crate::FAILED;
+        return crate::game::combat::attack::FAILED;
     }
     if let Some(p) = world.get_mut(target) {
-        p.state.insert(crate::PLACEABLE_ACTION, i32::from(asked));
+        p.state
+            .insert(crate::world::objects::PLACEABLE_ACTION, i32::from(asked));
     }
-    if crate::traps::trap_on_use(world, target, user) {
+    if crate::game::traps::trap_on_use(world, target, user) {
         return SUCCESSFUL;
     }
     if crate::scripting::events::gated(world, target, USE) {
@@ -660,7 +668,7 @@ pub fn no_target_status(kind: i32) -> i32 {
     if kind == MOVE_TO_OBJECT {
         SUCCESSFUL
     } else {
-        crate::FAILED
+        crate::game::combat::attack::FAILED
     }
 }
 
@@ -668,7 +676,7 @@ pub fn no_target_status(kind: i32) -> i32 {
 /// flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action 15, `MoveToObjectStart`
 /// 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update 0x007A9130 from its first run (0x007AA200).
 pub fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
-    !flees && !crate::within_band(here, there, range, least)
+    !flees && !crate::game::combat::melee_ring::within_band(here, there, range, least)
 }
 
 /// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float at
@@ -696,12 +704,16 @@ pub fn jump_reachable(command: &CommandData) -> bool {
 
 /// A group move's member sets off after its delay (paragon-core's MOVE_DELAY): when it is due, none where it goes at once. #34.
 pub fn move_start_at(command: &CommandData, now: f32) -> Option<f32> {
-    let delay = command.ints.get(crate::MOVE_DELAY).copied().unwrap_or(0);
+    let delay = command
+        .ints
+        .get(crate::game::party::follow::MOVE_DELAY)
+        .copied()
+        .unwrap_or(0);
     (command.kind == MOVE_TO_LOCATION && delay > 0).then(|| now + delay as f32 / 1000.0)
 }
 
 /// A turn to a facing: the way it turns to, CommandTurn's vector 0 (0x0066E9D0 builds (-sin a, -cos a) of the script facing,
-/// [`crate::commands::command_turn`]), as `TurnToward` (0x007A51F0) takes it; the zero vector where the command has none.
+/// [`crate::game::commands::command_turn`]), as `TurnToward` (0x007A51F0) takes it; the zero vector where the command has none.
 pub fn turn_to(command: &CommandData) -> Vec3 {
     command.vectors.first().copied().unwrap_or_default()
 }
@@ -732,7 +744,7 @@ pub fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0],
-        location: Some(crate::Location {
+        location: Some(crate::game::commands::Location {
             area,
             position: Vec3::new(x, y, 0.0),
             facing: 0.0,
@@ -845,7 +857,7 @@ const PLAY_COPIED_INTS: [usize; 5] = [0, 2, 4, 5, 7];
 /// array empty) given the command data's ints 0, 2, 4, 5 and 7, its float 3 and its flag 4, each read as 0 past its array
 /// (`GetInteger` 0x00A5A220, `GetFloat` 0x00A5A250, `GetFlag` 0x00A5A280) and each set growing its array to reach it
 /// (`SetInteger` 0x00A5B710, `SetFloat` 0x00A5B7D0, `SetFlag` 0x00A5B890): so 8 ints, 4 floats and 5 flags, nothing else of
-/// the command's. Its int 1 and string 0 are the tree's sub-action 5 ([`crate::performing::animation_tree_order`]), its flag 7
+/// the command's. Its int 1 and string 0 are the tree's sub-action 5 ([`crate::game::performing::animation_tree_order`]), its flag 7
 /// the sub-action's byte +4. `record` is the command's data in the save's layout ([`CommandData::to_saved`]); the answer is
 /// the sub-action's ints, floats and flags. Left: a queued block's float 3 of 1.0 (`QueuePlayAnimation` 0x0073D150 at
 /// 0x0073D1C1) is copied as 0, no command here keeping the speed, which at 1.0 changes nothing of the play (0x007A4390).
@@ -867,7 +879,7 @@ pub fn play_animation_start(record: &DataArrays) -> (Vec<i32>, Vec<f32>, Vec<i32
 /// back by `resume_of`: the wait (36), whose Length is the whole wait and TimeIndex what has gone (0x007A20C0), and the
 /// animation (37) with its flag 0 set once its set-up is done, the animation now playing in int 0 and the phase in int 3
 /// (0x007A4390), the rest of its data what `PlayAnimationStart` copied of the command's ([`play_animation_start`]). Any other
-/// command is none here: the host gives an ExecuteEffect's and a move through points' ([`crate::multi_move::MultiMove::saved`])
+/// command is none here: the host gives an ExecuteEffect's and a move through points' ([`crate::ai::multi_move::MultiMove::saved`])
 /// from their own state, and a save of any other begins it again. The animation's Length and TimeIndex are the step's own: the exe adds the
 /// next step's length to the TimeIndex at each phase change (`PlayAnimation` 0x007A4390 sets +0x14 = +0xC + length), so it
 /// accumulates them over the phases, and only what is left, Length - TimeIndex, is read (`SubAction::RemainingMs` 0x007A1AE0), the same.
@@ -919,9 +931,10 @@ pub fn live_subactions(
                 // A new one's CoreSubaction is the start's: `Commands::PlayAnimationStart` (0x00744870) passes GetFlag(7) == 0
                 // (`SETZ` at 0x0074497B) to `AddSubAction` (0x0073D4D0, which stores it at +4): set for a script's command
                 // (0x0066FC20 sets no flag 7), clear for the idle twitch's (0x006AB6E0 sets it).
-                flag: kept.map_or(!command.flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG), |k| {
-                    k.flag
-                }),
+                flag: kept.map_or(
+                    !command.flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG),
+                    |k| k.flag,
+                ),
                 interruptable: kept.map_or(0, |k| k.interruptable),
                 last_ms: kept.map_or(0, |k| k.last_ms),
                 delay_ms: kept.map_or(0, |k| k.delay_ms),
@@ -948,8 +961,10 @@ pub fn resumed_clip_plays(phase: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::commands::{
+        SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_PENDING,
+    };
     use crate::world::ObjectType;
-    use crate::{SUBACTION_APPROACH_MELEE, SUBACTION_APPROACH_OBJECT, SUBACTION_APPROACH_POINT, SUBACTION_PENDING};
 
     /// The four types `SubAction::Write` (0x00743C70) compares at 0x00743D1E..0x00743D31: 0xE, 0xF, 4 and 0x34.
     const CLEARED_TYPES: [u32; 4] = [
@@ -997,7 +1012,7 @@ mod tests {
         for kind in [
             SUBACTION_WAIT,
             SUBACTION_ANIMATION,
-            crate::SUBACTION_EXECUTE_EFFECT,
+            crate::game::commands::SUBACTION_EXECUTE_EFFECT,
             SUBACTION_PENDING,
             0,
         ] {
@@ -1060,15 +1075,27 @@ mod tests {
     #[test]
     fn a_use_needs_an_action_the_state_offers() {
         let (mut w, door, user) = door_and_user();
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 1), crate::FAILED);
+        assert_eq!(
+            use_object(&mut w, Some(&Door), door, user, 1),
+            crate::game::combat::attack::FAILED
+        );
         assert_eq!(uses(&mut w), 0);
-        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), None);
+        assert_eq!(
+            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
+            None
+        );
         assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&5));
+        assert_eq!(
+            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
+            Some(&5)
+        );
         // A plot door can't be destroyed: its Destroy reads as no action (0x0074C744).
         w.get_mut(door).unwrap().state.insert("plot", 1);
-        assert_eq!(use_object(&mut w, Some(&Door), door, user, 4), crate::FAILED);
+        assert_eq!(
+            use_object(&mut w, Some(&Door), door, user, 4),
+            crate::game::combat::attack::FAILED
+        );
     }
 
     /// `CSSubActionHandler::UseObject` (0x007A78F0): the command's action is compared and kept as a short (`MOVZX EBX,AX` at
@@ -1079,7 +1106,10 @@ mod tests {
         let (mut w, door, user) = door_and_user();
         assert_eq!(use_object(&mut w, Some(&Door), door, user, 0x1_0005), SUCCESSFUL);
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&5));
+        assert_eq!(
+            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
+            Some(&5)
+        );
     }
 
     /// The use's head: a target gone or dead fails with -3, unless it is a placeable with something inside (a corpse's bag); out
@@ -1088,7 +1118,10 @@ mod tests {
     fn a_use_fails_on_a_gone_dead_or_unseen_target() {
         let (mut w, door, user) = door_and_user();
         assert_eq!(use_check(&w, door, user, true), Ok(true));
-        assert_eq!(use_check(&w, door, user, false), Err(crate::FAILED));
+        assert_eq!(
+            use_check(&w, door, user, false),
+            Err(crate::game::combat::attack::FAILED)
+        );
         assert_eq!(use_check(&w, 9999, user, true), Err(USE_INVALID_DATA));
         assert_eq!(use_check(&w, user, user, true), Ok(false));
         w.get_mut(door).unwrap().state.insert("health", 0);
@@ -1145,12 +1178,18 @@ mod tests {
     #[test]
     fn use_object_0x007a78f0_a_target_out_of_sight_fails() {
         let (w, door, user) = door_and_user();
-        assert_eq!(use_check(&w, door, user, false), Err(crate::FAILED));
+        assert_eq!(
+            use_check(&w, door, user, false),
+            Err(crate::game::combat::attack::FAILED)
+        );
         let (mut w, _, user) = door_and_user();
         let area = w.module();
         let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         w.set_dead_for_test(other, false);
-        assert_eq!(use_check(&w, other, user, false), Err(crate::FAILED));
+        assert_eq!(
+            use_check(&w, other, user, false),
+            Err(crate::game::combat::attack::FAILED)
+        );
     }
 
     /// `CSSubActionHandler::UseObject` (0x007A78F0): a live target in sight that is not a placeable (type byte +0x14 not 0xA,
@@ -1170,7 +1209,7 @@ mod tests {
     /// way, the use done (1). A user that is no creature (0x007A7A4C) uses the placeable as any.
     #[test]
     fn use_object_0x007a78f0_a_creature_springs_the_trap_and_sends_no_use() {
-        use crate::traps::{TRAP_FLAG, TRAP_TRIGGERED};
+        use crate::game::traps::{TRAP_FLAG, TRAP_TRIGGERED};
         let (mut w, door, user) = door_and_user();
         w.get_mut(door).unwrap().state.insert(TRAP_FLAG, 1);
         assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
@@ -1205,7 +1244,7 @@ mod tests {
         assert_eq!(use_object(&mut w, Some(&Door), door, user, 5), SUCCESSFUL);
         assert!(queued(&mut w, USE).is_empty());
         assert_eq!(
-            w.get(door).unwrap().state.get(crate::PLACEABLE_ACTION),
+            w.get(door).unwrap().state.get(crate::world::objects::PLACEABLE_ACTION),
             Some(&5),
             "the action still kept"
         );
@@ -1265,7 +1304,7 @@ mod tests {
     /// A conversation with `target`, its dialog "d".
     fn talk_to(target: u32) -> CommandData {
         CommandData {
-            kind: crate::START_CONVERSATION,
+            kind: crate::game::commands::START_CONVERSATION,
             objects: vec![target],
             strings: vec!["d".to_string()],
             ..CommandData::default()
@@ -1317,7 +1356,10 @@ mod tests {
         assert!(c.talk_due.is_none() && c.talking.is_none() && c.follow.is_none() && c.searching.is_none());
         assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
         w.advance_step();
-        assert_eq!(ends(&mut w, p), [(crate::START_CONVERSATION, SUCCESSFUL)]);
+        assert_eq!(
+            ends(&mut w, p),
+            [(crate::game::commands::START_CONVERSATION, SUCCESSFUL)]
+        );
     }
 
     /// 0x00745368..0x007453E7: a target of no interaction radius is followed (sub-action 15) within max(3.0, PerSpace + 1.0)
@@ -1328,7 +1370,7 @@ mod tests {
         assert_eq!(
             talk_approach(
                 0.0,
-                crate::APPEARANCE_RADIUS,
+                crate::game::combat::attack::APPEARANCE_RADIUS,
                 Vec3::ZERO,
                 Vec3::Y,
                 Vec3::new(9.0, 0.0, 0.0)
@@ -1430,7 +1472,8 @@ mod tests {
             "nothing is said"
         );
         assert!(due.iter().any(|(_, e)| {
-            e.kind == crate::COMMAND_COMPLETE && e.ints.get(..2) == Some(&[crate::START_CONVERSATION, FAILED][..])
+            e.kind == crate::game::commands::COMMAND_COMPLETE
+                && e.ints.get(..2) == Some(&[crate::game::commands::START_CONVERSATION, FAILED][..])
         }));
     }
 
@@ -1460,7 +1503,10 @@ mod tests {
         assert_eq!((*to, e.target, e.creator), (t, t, c));
         assert!(w.finished(c));
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::START_CONVERSATION, SUCCESSFUL)]);
+        assert_eq!(
+            ends(&mut w, c),
+            [(crate::game::commands::START_CONVERSATION, SUCCESSFUL)]
+        );
     }
 
     /// `CSSubActionHandler::Talk` (0x007A3700): the event is built on a copy of the command's data (`CScriptEvent` 0x0069BB30
@@ -1521,7 +1567,7 @@ mod tests {
         assert!(near(spot(Vec3::ZERO), Vec3::new(1.5, 0.0, 0.0)));
 
         // Through the start: the speaker's PerSpace 0.6 and a radius of 1.0 put the spot 1.6 out.
-        let out = 1.0 + crate::APPEARANCE_RADIUS;
+        let out = 1.0 + crate::game::combat::attack::APPEARANCE_RADIUS;
         for (orientation, expected) in [
             (Vec3::new(0.0, -3.0, 0.0), Vec2::new(0.0, 3.0 - out)),
             (Vec3::new(0.0, -3.0, 4.0), Vec2::new(0.0, 3.0 - 0.6 * out)),
@@ -1555,7 +1601,10 @@ mod tests {
             "the talk waits for the walk and the turn"
         );
         let range = host.carrying.searching.as_ref().map(|s| s.range);
-        assert!(range.is_none_or(|r| r == (crate::APPEARANCE_RADIUS, 0.0)), "{range:?}");
+        assert!(
+            range.is_none_or(|r| r == (crate::game::combat::attack::APPEARANCE_RADIUS, 0.0)),
+            "{range:?}"
+        );
     }
 
     /// 0x00745516 (`test ah, 5; jp 0x007455ae`): a speaker no farther from the target than the spot, the same distance
@@ -1585,7 +1634,7 @@ mod tests {
     /// 0x0074534A `SetFlag(1, 1)` on the data both approach walks take (sub-actions 15 and 14): a conversation's walk runs.
     #[test]
     fn start_conversation_start_0x007452a0_sets_the_run_flag_of_its_walks() {
-        assert!(crate::performing::run_flag(&talk_to(1)));
+        assert!(crate::game::performing::run_flag(&talk_to(1)));
     }
 
     /// 0x00745606 `MOV EAX, 1`: the start answers 1 on each of its paths, the command going on as its sub-actions say.
@@ -1692,9 +1741,9 @@ mod tests {
     #[test]
     fn a_delayed_sub_action_waits_out_its_delay() {
         let moving = |delay: i32| {
-            let mut c = of(crate::MOVE_TO_LOCATION);
-            c.ints = vec![0; crate::MOVE_DELAY + 1];
-            c.ints[crate::MOVE_DELAY] = delay;
+            let mut c = of(crate::game::commands::MOVE_TO_LOCATION);
+            c.ints = vec![0; crate::game::party::follow::MOVE_DELAY + 1];
+            c.ints[crate::game::party::follow::MOVE_DELAY] = delay;
             c
         };
         let at = move_start_at(&moving(300), 10.0).expect("a delayed move");
@@ -1816,7 +1865,7 @@ mod tests {
             ..CommandData::default()
         };
         let mut twitch = script.clone();
-        twitch.set_flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG, true);
+        twitch.set_flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG, true);
         let core = |c: &CommandData| {
             let playing = PlayingAnimation::resumed(c, 5, 0);
             live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
@@ -1841,7 +1890,7 @@ mod tests {
     fn tree_play(name: &str, kind: i32) -> CommandData {
         CommandData {
             kind: PLAY_ANIMATION,
-            ints: crate::commands::animation::command_ints(5, kind),
+            ints: crate::game::commands::animation::command_ints(5, kind),
             strings: vec![name.into()],
             ..CommandData::default()
         }
@@ -1855,7 +1904,7 @@ mod tests {
         use crate::world::properties::TreeOrder;
         for (kind, first) in [(APPLY, true), (APPLY_FIRST, true), (REMOVE, false)] {
             assert_eq!(
-                crate::performing::animation_tree_order(&tree_play("t", kind)),
+                crate::game::performing::animation_tree_order(&tree_play("t", kind)),
                 Some((TreeOrder::Apply { kind, name: "t".into() }, first)),
                 "kind {kind}"
             );
@@ -1868,12 +1917,12 @@ mod tests {
     fn play_animation_start_0x00744870_adds_no_tree_for_an_empty_name_or_another_kind() {
         use crate::animation::trees::{APPLY_FIRST, REMOVE};
         assert_eq!(
-            crate::performing::animation_tree_order(&tree_play("", APPLY_FIRST)),
+            crate::game::performing::animation_tree_order(&tree_play("", APPLY_FIRST)),
             None
         );
         for kind in [-1, REMOVE + 1, 7] {
             assert_eq!(
-                crate::performing::animation_tree_order(&tree_play("t", kind)),
+                crate::game::performing::animation_tree_order(&tree_play("t", kind)),
                 None,
                 "kind {kind}"
             );
@@ -1911,7 +1960,7 @@ mod tests {
     /// block's blend of 1 reach the play's sub-action; a script's play has 0 at 4 and 5, and 0 or 2 (no blend-in) at 7.
     #[test]
     fn play_animation_start_0x00744870_copies_the_twitchs_lead_and_a_blocks_blend() {
-        use crate::commands::animation::{BLOCK_BLEND_FOLLOW_ON, block_ints};
+        use crate::game::commands::animation::{BLOCK_BLEND_FOLLOW_ON, block_ints};
         let data = |c: &CommandData| {
             let playing = PlayingAnimation::resumed(c, c.ints[0], 0);
             let s = live_subactions(c, None, Some((&playing, (0.0, 1.0))), None, 0.5, &|c: &CommandData| {
@@ -1921,7 +1970,7 @@ mod tests {
             .remove(0);
             (s.ints, s.flags)
         };
-        let twitch = crate::idle_twitch::queued_commands(false, 640).remove(0);
+        let twitch = crate::animation::idle_twitch::queued_commands(false, 640).remove(0);
         let (ints, flags) = data(&twitch);
         assert_eq!(ints, [640, 0, -1, 0, 0, 400, 0, 0]);
         assert_eq!(flags, [true, false, false, false, true]);
@@ -2112,7 +2161,7 @@ mod tests {
             (MOVE_TO_LOCATION, 14),
             (MOVE_TO_OBJECT, 4),
             (MOVE_TO_OBJECT, 15),
-            (crate::TURN, 42),
+            (crate::game::commands::TURN, 42),
         ] {
             assert_eq!(resume_of(&of(command), &[sub(sub_kind, 700, 0)]), Resume::Begin);
         }
@@ -2137,12 +2186,12 @@ mod tests {
     }
 
     /// A place at `position` with the bearing `facing` (degrees).
-    fn place(position: Vec3, facing: f32) -> crate::Location {
-        crate::Location {
+    fn place(position: Vec3, facing: f32) -> crate::game::commands::Location {
+        crate::game::commands::Location {
             position,
             facing,
             orientation: None,
-            ..crate::Location::default()
+            ..crate::game::commands::Location::default()
         }
     }
 
@@ -2150,7 +2199,7 @@ mod tests {
     fn fly_with(
         w: &World,
         c: u32,
-        to: &crate::Location,
+        to: &crate::game::commands::Location,
         skip_walk_test: bool,
         personal_space: f32,
         walks: bool,
@@ -2278,13 +2327,14 @@ mod tests {
     fn can_walk_straight_0x00a46710_a_flight_with_no_grid_fails() {
         let (w, c) = flyer(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
         let to = place(Vec3::new(1.0, 12.0, 0.0), 0.0);
-        let mover = crate::movement::walkgrid::Mover {
+        let mover = crate::ai::movement::walkgrid::Mover {
             size: 0.5,
             class: 0,
             budget: None,
         };
-        let walks =
-            |a: Vec3, b: Vec3| crate::movement::walkgrid::WalkGrid::can_walk_straight(None, a, b, mover, true, true);
+        let walks = |a: Vec3, b: Vec3| {
+            crate::ai::movement::walkgrid::WalkGrid::can_walk_straight(None, a, b, mover, true, true)
+        };
         assert_eq!(
             fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &|_| None),
             Fly::Failed(-4)
@@ -2299,13 +2349,13 @@ mod tests {
     /// clear line and fails with -4 over a wall.
     #[test]
     fn can_walk_straight_0x00a46710_a_flight_is_tested_on_its_creatures_areas_grid() {
-        use crate::movement::walkgrid::{Mover, WalkGrid};
+        use crate::ai::movement::walkgrid::{Mover, WalkGrid};
         let mut grid = WalkGrid::test_grid(vec![0u8; 100], 10);
         let (from, goal) = (grid.centre(4, 1), grid.centre(4, 8));
         let (mut w, c) = flyer(from, Vec3::new(0.0, 1.0, 0.0));
         let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
         assert_ne!(w.get(c).unwrap().area, elsewhere);
-        let to = crate::Location {
+        let to = crate::game::commands::Location {
             area: elsewhere,
             ..place(goal, 0.0)
         };
@@ -2647,10 +2697,17 @@ mod tests {
     // `CCObject::StepCommands` (0x0073D320): the head's end of a finished command (`end_finished_command`, run by
     // `World::advance_step`), then the next command begun or the one under way run ([`step_commands`]), a failure ended at once.
 
-    use crate::movement::movement_controller::MovementController;
-    use crate::movement::walkgrid::{Mover, WalkGrid};
+    use crate::ai::movement::movement_controller::MovementController;
+    use crate::ai::movement::walkgrid::{Mover, WalkGrid};
     use crate::test_support::{creature, events, set_health, world};
-    use crate::{COMMAND_COMPLETE, FAILED, Functions, SUCCESSFUL, SWITCH_WEAPON_SETS, WAIT, World};
+    use crate::{
+        game::{
+            combat::attack::FAILED,
+            commands::{COMMAND_COMPLETE, SUCCESSFUL, SWITCH_WEAPON_SETS, WAIT},
+        },
+        scripting::functions::Functions,
+        world::World,
+    };
 
     /// A body that has no clips, poses or level: the step's rule alone.
     #[derive(Default)]
@@ -2706,12 +2763,12 @@ mod tests {
         fn use_spot(
             &self,
             _: &WalkGrid,
-            _: &crate::Object,
+            _: &crate::world::Object,
             _: Vec3,
             radius: f32,
             _: f32,
             _: bool,
-            _: &crate::SafeProbe,
+            _: &crate::world::placement::SafeProbe,
         ) -> Option<Vec2> {
             self.asked_radius.set(Some(radius));
             self.spot
@@ -2722,13 +2779,13 @@ mod tests {
             at: Vec3,
             reach: f32,
             reachable: bool,
-            probe: &crate::SafeProbe,
+            probe: &crate::world::placement::SafeProbe,
         ) -> Option<Vec3> {
             let discs = probe.discs.iter().map(|d| d.id).collect();
             *self.jump_asked.borrow_mut() = Some((at, reach, reachable, discs));
             self.landing
         }
-        fn sees(&self, _: Option<crate::SightRay>, _: u32) -> bool {
+        fn sees(&self, _: Option<crate::game::combat::attack::SightRay>, _: u32) -> bool {
             true
         }
         fn views(&self, _: &World, _: u32, _: u32) -> bool {
@@ -2754,7 +2811,7 @@ mod tests {
             // The draw's clip runs a second, as the app's carrier's `until` holds it.
             self.carrying.until = Some(now + 1.0);
         }
-        fn fly_played(&mut self, _: i32, _: f32, _: crate::sync::Placement) {}
+        fn fly_played(&mut self, _: i32, _: f32, _: crate::game::sync::Placement) {}
         fn controller_off_at(&mut self, _: f32) {}
         fn end_commands(&mut self, _: &mut World, _: u32) {}
         fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
@@ -2764,7 +2821,14 @@ mod tests {
         fn debug(&mut self, _: &str) {}
     }
 
-    fn nowhere(_: &WalkGrid, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe, _: Mover) -> Option<Vec3> {
+    fn nowhere(
+        _: &WalkGrid,
+        _: Vec3,
+        _: f32,
+        _: Option<Vec2>,
+        _: &crate::world::placement::SafeProbe,
+        _: Mover,
+    ) -> Option<Vec3> {
         None
     }
 
@@ -2773,7 +2837,7 @@ mod tests {
         let mut f = Functions::new(w);
         let mut cx = StepCx {
             f: &mut f,
-            ctx: crate::move_update::PathContext {
+            ctx: crate::ai::move_update::PathContext {
                 data: None,
                 scene: None,
                 focus: None,
@@ -2881,7 +2945,7 @@ mod tests {
         assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(w.get(c).unwrap().previous.as_ref().map(|q| q.kind), Some(SHEATHING));
-        assert_eq!(ends(&mut w, c), [(SHEATHING, crate::CLEARED)]);
+        assert_eq!(ends(&mut w, c), [(SHEATHING, crate::game::commands::CLEARED)]);
         step(&mut w, &mut host, c, 1.0);
         assert!(host.sheathed.is_empty(), "the cleared wait draws nothing");
     }
@@ -2931,7 +2995,7 @@ mod tests {
                 ..CommandData::default()
             };
             assert_eq!(
-                crate::performing::sheathing_drawn(&handed, was),
+                crate::game::performing::sheathing_drawn(&handed, was),
                 drawn,
                 "int 0 {int0}, was {was}"
             );
@@ -3105,7 +3169,7 @@ mod tests {
         w.add_command(
             c,
             CommandData {
-                kind: crate::TURN,
+                kind: crate::game::commands::TURN,
                 vectors,
                 ..CommandData::default()
             },
@@ -3122,7 +3186,10 @@ mod tests {
         let mut host = Bare::default();
         assert_eq!(step(&mut w, &mut host, c, 0.0), Outcome::Done);
         assert_eq!(host.controller.turning, Some(Vec3::X));
-        assert_eq!(w.get(c).unwrap().current.as_ref().map(|q| q.kind), Some(crate::TURN));
+        assert_eq!(
+            w.get(c).unwrap().current.as_ref().map(|q| q.kind),
+            Some(crate::game::commands::TURN)
+        );
         assert!(!w.finished(c));
         assert!(ends(&mut w, c).is_empty());
     }
@@ -3149,15 +3216,18 @@ mod tests {
         assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
         step(&mut w, &mut host, c, 0.05);
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::TURN, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::TURN, SUCCESSFUL)]);
 
         let (mut w, c) = turning_to(vec![Vec3::X]);
-        w.get_mut(c).unwrap().effects.push(crate::EffectData {
-            flags: crate::combat::attack::FLAG_TURN_DISABLED,
-            ..crate::EffectData::default()
+        w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+            flags: crate::game::combat::attack::FLAG_TURN_DISABLED,
+            ..crate::game::effects::EffectData::default()
         });
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(ends(&mut w, c), [(crate::TURN, crate::TURN_DISABLED)]);
+        assert_eq!(
+            ends(&mut w, c),
+            [(crate::game::commands::TURN, crate::game::combat::attack::TURN_DISABLED)]
+        );
     }
 
     // `Commands::JumpToObjectStart` (0x007426D0): sub-action 32 (`PUSH 0x20` at 0x0074272D, JumpToObject 0x007A3C80) added
@@ -3175,7 +3245,7 @@ mod tests {
         w.add_command(
             c,
             CommandData {
-                kind: crate::JUMP_TO_OBJECT,
+                kind: crate::game::commands::JUMP_TO_OBJECT,
                 objects: objects.clone(),
                 ..CommandData::default()
             },
@@ -3195,7 +3265,7 @@ mod tests {
         assert_eq!(w.get(c).unwrap().position, there);
         assert!(host.carrying.searching.is_none(), "a jump does not walk");
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::JUMP_TO_OBJECT, SUCCESSFUL)]);
     }
 
     /// 0x00742713..0x0074271D: the sub-action's data is a copy of the command's, so the jump goes to the command's object 0,
@@ -3216,7 +3286,7 @@ mod tests {
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::JUMP_TO_OBJECT, SUCCESSFUL)]);
     }
 
     // `Commands::JumpToLocationStart` (0x00742770): sub-action 33 (`PUSH 0x21` at 0x007427CD, JumpToLocation 0x007A4100)
@@ -3232,7 +3302,7 @@ mod tests {
             c,
             CommandData {
                 kind: JUMP_TO_LOCATION,
-                location: Some(crate::Location {
+                location: Some(crate::game::commands::Location {
                     area: area.unwrap_or(own),
                     position,
                     facing: 0.0,
@@ -3281,7 +3351,11 @@ mod tests {
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
 
-        let (mut w, c) = jumping_to_location(Vec3::new(1.0, 1.0, 0.0), Vec3::X, Some(crate::OBJECT_INVALID));
+        let (mut w, c) = jumping_to_location(
+            Vec3::new(1.0, 1.0, 0.0),
+            Vec3::X,
+            Some(crate::scripting::value::OBJECT_INVALID),
+        );
         step(&mut w, &mut Bare::default(), c, 0.0);
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
@@ -3293,7 +3367,7 @@ mod tests {
 
     /// A live creature with a script, a sword worn in set 0 and another stored in set 1, and a weapon switch to `set` queued.
     fn armed_switch(set: i32) -> (World, u32, u32, u32) {
-        use crate::items::{ItemData, ItemTemplate, SLOT_MAIN};
+        use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         set_health(&mut w, c, 10.0);
@@ -3340,7 +3414,7 @@ mod tests {
         let mut f = Functions::new(w);
         let mut cx = StepCx {
             f: &mut f,
-            ctx: crate::move_update::PathContext {
+            ctx: crate::ai::move_update::PathContext {
                 data: None,
                 scene: None,
                 focus: None,
@@ -3366,7 +3440,7 @@ mod tests {
     }
 
     fn main_hand(w: &World, c: u32) -> Option<u32> {
-        w.get(c).unwrap().equipped.get(&crate::items::SLOT_MAIN).copied()
+        w.get(c).unwrap().equipped.get(&crate::game::items::SLOT_MAIN).copied()
     }
 
     /// 0x007A1EEB..0x007A1EF8: a creature's sub-action switches to the set of the command's int 0 and answers 1, so the
@@ -3378,7 +3452,7 @@ mod tests {
         assert_eq!(active(&w, c), 1);
         assert_eq!(main_hand(&w, c), Some(second));
         assert_eq!(
-            w.get(c).unwrap().weapon_sets.get(&(0, crate::items::SLOT_MAIN)),
+            w.get(c).unwrap().weapon_sets.get(&(0, crate::game::items::SLOT_MAIN)),
             Some(&first)
         );
         assert!(w.finished(c));
@@ -3418,7 +3492,7 @@ mod tests {
             assert_eq!(active(&w, c), 0, "set {set}");
             assert_eq!(main_hand(&w, c), Some(first), "set {set}");
             assert_eq!(
-                w.get(c).unwrap().weapon_sets.get(&(1, crate::items::SLOT_MAIN)),
+                w.get(c).unwrap().weapon_sets.get(&(1, crate::game::items::SLOT_MAIN)),
                 Some(&second)
             );
             assert!(
@@ -3453,7 +3527,11 @@ mod tests {
     /// `armed_switch` with the creature's weapons drawn (both hands) or sheathed.
     fn armed_switch_drawn(set: i32, drawn: bool) -> (World, u32, u32, u32) {
         let (mut w, c, first, second) = armed_switch(set);
-        crate::set_weapons_drawn(w.get_mut(c).unwrap(), drawn, crate::DrawnHand::Both);
+        crate::world::creature::set_weapons_drawn(
+            w.get_mut(c).unwrap(),
+            drawn,
+            crate::world::creature::DrawnHand::Both,
+        );
         (w, c, first, second)
     }
 
@@ -3491,7 +3569,7 @@ mod tests {
         assert_eq!(active(&w, c), 1);
         assert_eq!(main_hand(&w, c), Some(second));
         assert!(host.sheathed.is_empty(), "no draw");
-        assert!(!crate::weapons_drawn(w.get(c).unwrap()));
+        assert!(!crate::world::creature::weapons_drawn(w.get(c).unwrap()));
         assert!(w.finished(c));
         w.advance_step();
         assert_eq!(ends(&mut w, c), [(SWITCH_WEAPON_SETS, SUCCESSFUL)]);
@@ -3530,11 +3608,11 @@ mod tests {
         let draw = &host.drew[0].0;
         assert_eq!(draw.ints, [1]);
         assert!(draw.flags.is_empty() && draw.strings.is_empty() && draw.floats.is_empty());
-        assert!(!crate::performing::stance_skipped(
+        assert!(!crate::game::performing::stance_skipped(
             draw.flags.first().copied().unwrap_or(false),
             1
         ));
-        assert!(crate::performing::sheathing_drawn(draw, false), "a draw");
+        assert!(crate::game::performing::sheathing_drawn(draw, false), "a draw");
     }
 
     /// `Commands::SwitchWeaponSetsStart` (0x00743570): WeaponsDrawn is read at the start, so a switch to an out-of-range set
@@ -3553,7 +3631,7 @@ mod tests {
 
     /// An open walk grid of half-metre cells about the origin, its floor at height 0: 10 m by 10 m.
     fn open_ground() -> WalkGrid {
-        WalkGrid::new(crate::movement::walkgrid::Grid {
+        WalkGrid::new(crate::ai::movement::walkgrid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,
@@ -3570,7 +3648,7 @@ mod tests {
         let mut f = Functions::new(w);
         let mut cx = StepCx {
             f: &mut f,
-            ctx: crate::move_update::PathContext {
+            ctx: crate::ai::move_update::PathContext {
                 data: None,
                 scene: None,
                 focus: None,
@@ -3594,7 +3672,7 @@ mod tests {
         w.add_command(
             c,
             CommandData {
-                kind: crate::USE_OBJECT,
+                kind: crate::game::commands::USE_OBJECT,
                 ints: vec![0],
                 objects: vec![target],
                 ..CommandData::default()
@@ -3645,7 +3723,10 @@ mod tests {
         w.get_mut(p).unwrap().state.insert("health", 1);
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut grid);
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+        assert_eq!(
+            ends(&mut w, c),
+            [(crate::game::commands::USE_OBJECT, crate::game::swing::NO_SPACE)]
+        );
     }
 
     /// `CCObject::MeleeRingSpot` (0x0069A0E0) is the base slot: a waypoint (health 1) answers its own position. An item, a
@@ -3691,7 +3772,10 @@ mod tests {
             );
             assert_eq!(
                 ended(&mut w, c),
-                [(crate::USE_OBJECT, crate::TARGET_DESTROYED)],
+                [(
+                    crate::game::commands::USE_OBJECT,
+                    crate::game::combat::attack::TARGET_DESTROYED
+                )],
                 "{kind:?}"
             );
         }
@@ -3707,7 +3791,13 @@ mod tests {
             ..Bare::default()
         };
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TARGET_DESTROYED)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(
+                crate::game::commands::USE_OBJECT,
+                crate::game::combat::attack::TARGET_DESTROYED
+            )]
+        );
     }
 
     /// A use of a live placeable at (3, 0) whose spot this host answers at (2, 0), stepped until its walk is under way: the
@@ -3740,7 +3830,7 @@ mod tests {
         let (_, _, _, host, _, _) = use_walking();
         let u = host.carrying.using.expect("the walk");
         assert_eq!(u.seen, Vec2::new(3.0, 0.0));
-        assert!(u.renew_ms <= crate::approach::USE_SPOT_RENEW_MS && u.renew_ms > 0);
+        assert!(u.renew_ms <= crate::game::approach::USE_SPOT_RENEW_MS && u.renew_ms > 0);
         assert_eq!(u.spot.xy(), Vec2::new(2.0, 0.0));
     }
 
@@ -3748,13 +3838,19 @@ mod tests {
     #[test]
     fn approach_melee_0x007aa560_a_later_run_with_movement_disabled_fails_minus_8() {
         let (mut w, c, _, mut host, mut grid, now) = use_walking();
-        w.get_mut(c).unwrap().effects.push(crate::EffectData {
-            flags: crate::combat::attack::FLAG_MOVEMENT_DISABLED,
-            ..crate::EffectData::default()
+        w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+            flags: crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            ..crate::game::effects::EffectData::default()
         });
         step_on(&mut w, &mut host, c, now, &mut grid);
         assert!(host.carrying.using.is_none());
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TURN_DISABLED)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(
+                crate::game::commands::USE_OBJECT,
+                crate::game::combat::attack::TURN_DISABLED
+            )]
+        );
     }
 
     /// A later run tests the target again (0x007AA5D3): a placeable dead since the walk began fails it -7.
@@ -3763,7 +3859,13 @@ mod tests {
         let (mut w, c, p, mut host, mut grid, now) = use_walking();
         w.get_mut(p).unwrap().state.insert("health", 0);
         step_on(&mut w, &mut host, c, now, &mut grid);
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::TARGET_DESTROYED)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(
+                crate::game::commands::USE_OBJECT,
+                crate::game::combat::attack::TARGET_DESTROYED
+            )]
+        );
     }
 
     /// 0x007AA8DD..0x007AA92D, 0x007AA96E: once int 3 has run out the spot is asked again; none found fails -5.
@@ -3773,13 +3875,16 @@ mod tests {
         host.carrying.using.as_mut().unwrap().renew_ms = 0;
         host.spot = None;
         step_on(&mut w, &mut host, c, now, &mut grid);
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(crate::game::commands::USE_OBJECT, crate::game::swing::NO_SPACE)]
+        );
     }
 
     /// Data whose every placeable has a 20 m walk patch about it (for `CCCreature::PathBlocker` 0x006A7E10's cover test).
     struct Covering;
 
-    impl crate::Data for Covering {
+    impl crate::world::game::Data for Covering {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -3789,8 +3894,8 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
-            Some(crate::movement::walkgrid::WalkPatch {
+        fn walk_patch(&self, _: i32, _: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
+            Some(crate::ai::movement::walkgrid::WalkPatch {
                 columns: 20,
                 rows: 20,
                 cell: 1.0,
@@ -3827,7 +3932,7 @@ mod tests {
                 f.data = Some(&Covering);
                 let mut cx = StepCx {
                     f: &mut f,
-                    ctx: crate::move_update::PathContext {
+                    ctx: crate::ai::move_update::PathContext {
                         data: Some(&Covering),
                         scene: None,
                         focus: None,
@@ -3851,7 +3956,7 @@ mod tests {
                     ..
                 }) = host.carrying.searching
                 {
-                    assert_eq!(renew_ms, crate::approach::USE_SPOT_RENEW_MS);
+                    assert_eq!(renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
                     retries += 1;
                     host.spot = spot_on_retry;
                 }
@@ -3868,7 +3973,10 @@ mod tests {
 
         let (mut w, c, _, retries) = run(None);
         assert_eq!(retries, 1);
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(crate::game::commands::USE_OBJECT, crate::game::swing::NO_SPACE)]
+        );
     }
 
     /// 0x007AA976..0x007AA9A4: a spot asked again more than 0.1 m from the walk's own is the new goal, searched afresh with
@@ -3882,7 +3990,7 @@ mod tests {
         assert!(host.carrying.searching.is_none(), "no new search for 0.05 m");
         let u = host.carrying.using.expect("the walk goes on");
         assert_eq!(u.spot.xy(), Vec2::new(2.0, 0.0));
-        assert_eq!(u.renew_ms, crate::approach::USE_SPOT_RENEW_MS);
+        assert_eq!(u.renew_ms, crate::game::approach::USE_SPOT_RENEW_MS);
 
         let (mut w, c, _, mut host, mut grid, now) = use_walking();
         host.carrying.using.as_mut().unwrap().renew_ms = 0;
@@ -3915,7 +4023,10 @@ mod tests {
         let mut host = Bare::default();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(host.weapon_modes.is_empty());
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(crate::game::commands::USE_OBJECT, crate::game::swing::NO_SPACE)]
+        );
     }
 
     /// 0x007AA749..0x007AA74F: a first run whose walker slot 33 finds in reach (0.5 m from the placeable's centre) answers 1
@@ -3969,9 +4080,9 @@ mod tests {
     #[test]
     fn approach_melee_0x007aa560_the_first_run_does_not_test_movement_disabled() {
         let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-        w.get_mut(c).unwrap().effects.push(crate::EffectData {
-            flags: crate::combat::attack::FLAG_MOVEMENT_DISABLED,
-            ..crate::EffectData::default()
+        w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
+            flags: crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            ..crate::game::effects::EffectData::default()
         });
         let mut host = Bare {
             spot: Some(Vec2::new(2.0, 0.0)),
@@ -3987,7 +4098,7 @@ mod tests {
     /// 0x007AA8A9) is not asked: its run goes on to the ask and fails -5.
     #[test]
     fn approach_melee_0x007aa560_a_later_run_in_reach_answers_1_before_the_spot_is_asked_again() {
-        for (door, status) in [(false, SUCCESSFUL), (true, crate::swing::NO_SPACE)] {
+        for (door, status) in [(false, SUCCESSFUL), (true, crate::game::swing::NO_SPACE)] {
             let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
             let o = w.get_mut(p).unwrap();
             // Within 1.0 of the walker, which stands at the origin.
@@ -4023,7 +4134,10 @@ mod tests {
         w.get_mut(p).unwrap().position = Vec3::new(3.0, 2.0, 0.0);
         host.spot = None;
         step_on(&mut w, &mut host, c, now, &mut grid);
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, crate::swing::NO_SPACE)]);
+        assert_eq!(
+            ended(&mut w, c),
+            [(crate::game::commands::USE_OBJECT, crate::game::swing::NO_SPACE)]
+        );
     }
 
     /// 0x007AAA25..0x007AAA32: a later run whose countdown (float 5, a move to a placeable's) has run out fails -10, also on
@@ -4044,7 +4158,7 @@ mod tests {
             step_on(&mut w, &mut host, c, now, &mut grid);
             assert_eq!(
                 ended(&mut w, c),
-                [(MOVE_TO_OBJECT, crate::approach::TIMEOUT)],
+                [(MOVE_TO_OBJECT, crate::game::approach::TIMEOUT)],
                 "regoals {regoals}"
             );
         }
@@ -4065,7 +4179,7 @@ mod tests {
             step_on(&mut w, &mut host, c, now, &mut grid);
             now += 0.05;
         }
-        assert_eq!(ended(&mut w, c), [(crate::USE_OBJECT, INVALID_PATH)]);
+        assert_eq!(ended(&mut w, c), [(crate::game::commands::USE_OBJECT, INVALID_PATH)]);
     }
 
     // `Commands::UseObjectStart` (0x00745920): for a creature, sub-action 4 (the walk to the use spot) on fresh data, then
@@ -4087,7 +4201,7 @@ mod tests {
     /// A use of `target` with action 0 and float 5 `timeout`.
     fn use_of(target: u32, timeout: f32) -> CommandData {
         CommandData {
-            kind: crate::USE_OBJECT,
+            kind: crate::game::commands::USE_OBJECT,
             ints: vec![0],
             floats: vec![0.0, 0.0, 0.0, 0.0, 0.0, timeout],
             objects: vec![target],
@@ -4139,7 +4253,7 @@ mod tests {
     /// 0x007459C8 `SetFlag(1, 1)` on the walk's data: a use's walk runs.
     #[test]
     fn use_object_start_0x00745920_sets_the_run_flag_of_its_walk() {
-        assert!(crate::performing::run_flag(&use_of(1, 0.0)));
+        assert!(crate::game::performing::run_flag(&use_of(1, 0.0)));
     }
 
     /// 0x007459D3 `SetFlag(2, 1)` on the walk's data: the move update's walk part (`GetFlag(2)` at 0x007A93F6, `JNZ
@@ -4166,7 +4280,7 @@ mod tests {
             now += 0.05;
         }
         assert_eq!(
-            crate::strafe::within_approach_range(&Functions::new(&mut w), c, at, false, false),
+            crate::ai::strafe::within_approach_range(&Functions::new(&mut w), c, at, false, false),
             Some(foe),
             "the range would answer the target"
         );
@@ -4186,7 +4300,7 @@ mod tests {
             ..Bare::default()
         };
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-        let space = crate::per_space(&Functions::new(&mut w), c);
+        let space = crate::game::combat::attack::per_space(&Functions::new(&mut w), c);
         assert_eq!(host.asked_radius.get(), Some(space));
     }
 
@@ -4207,7 +4321,7 @@ mod tests {
         assert!(!counts_down(&mut host), "a use's walk has no countdown");
 
         let move_to = |t: u32| CommandData {
-            kind: crate::MOVE_TO_OBJECT,
+            kind: crate::game::commands::MOVE_TO_OBJECT,
             ..use_of(t, 1.0)
         };
         let (mut w, c, _) = use_fixture(ObjectType::Creature, at, move_to);
@@ -4375,7 +4489,7 @@ mod tests {
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(!w.finished(c), "the walk is under way");
         assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
-        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::CLEARED)]);
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::game::commands::CLEARED)]);
 
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -4388,7 +4502,7 @@ mod tests {
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(!w.finished(c), "the approach is under way");
         assert!(w.clear_current_command(c, false, false), "a soft clear ends it");
-        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::CLEARED)]);
+        assert_eq!(ends(&mut w, c), [(MOVE_TO_OBJECT, crate::game::commands::CLEARED)]);
     }
 
     /// 0x00745A30..0x00745A6C: sub-action 21 follows the walk on a copy of the command's data: a creature already within
@@ -4404,7 +4518,13 @@ mod tests {
             "no walk"
         );
         assert_eq!(uses(&mut w), 1);
-        assert_eq!(w.get(target).unwrap().state.get(crate::PLACEABLE_ACTION), Some(&0));
+        assert_eq!(
+            w.get(target)
+                .unwrap()
+                .state
+                .get(crate::world::objects::PLACEABLE_ACTION),
+            Some(&0)
+        );
         assert!(w.finished(c));
     }
 
@@ -4423,7 +4543,7 @@ mod tests {
         assert!(w.finished(p));
         assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
         w.advance_step();
-        assert_eq!(ends(&mut w, p), [(crate::USE_OBJECT, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, p), [(crate::game::commands::USE_OBJECT, SUCCESSFUL)]);
     }
 
     /// 0x00745A71 `MOV EAX, 1`: the start answers 1 for any user, a creature's walk or a placeable's use: the command goes
@@ -4449,19 +4569,19 @@ mod tests {
     // copy of the command's data) and 42 (the turn to vector 1), then +0x421 = 1 where flag 10 is set.
 
     /// A move to a location at the creature's own place (the origin), its location's orientation vector `way`, `delay` ms
-    /// before it sets off ([`crate::MOVE_DELAY`]) and `flags` set.
+    /// before it sets off ([`crate::game::party::follow::MOVE_DELAY`]) and `flags` set.
     fn move_here(way: Vec3, delay: i32, flags: &[usize]) -> CommandData {
         let mut command = CommandData {
-            kind: crate::MOVE_TO_LOCATION,
-            ints: vec![0; crate::MOVE_DELAY + 1],
-            location: Some(crate::Location {
+            kind: crate::game::commands::MOVE_TO_LOCATION,
+            ints: vec![0; crate::game::party::follow::MOVE_DELAY + 1],
+            location: Some(crate::game::commands::Location {
                 position: Vec3::ZERO,
                 orientation: Some(way),
-                ..crate::Location::default()
+                ..crate::game::commands::Location::default()
             }),
             ..CommandData::default()
         };
-        command.ints[crate::MOVE_DELAY] = delay;
+        command.ints[crate::game::party::follow::MOVE_DELAY] = delay;
         for &flag in flags {
             command.set_flag(flag, true);
         }
@@ -4483,26 +4603,26 @@ mod tests {
     #[test]
     fn move_to_location_start_0x00745630_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        w.add_command(p, move_here(Vec3::X, 0, &[crate::commands::FLAG_DEACTIVATE]));
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        w.add_command(p, move_here(Vec3::X, 0, &[crate::game::commands::FLAG_DEACTIVATE]));
         events(&mut w);
         assert!(w.start_next(p).is_none(), "nothing to carry out");
         assert!(w.finished(p));
         assert!(!w.get(p).unwrap().deactivating);
         assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
         w.advance_step();
-        assert_eq!(ends(&mut w, p), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, p), [(crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL)]);
     }
 
     /// A Fly command to `position` turned to `toward` (its vector 1), its flag 0 (skip the straight-walk test) as given.
     fn fly_to(position: Vec3, toward: Vec3, skip_walk_test: bool) -> CommandData {
         CommandData {
-            kind: crate::commands::FLY,
+            kind: crate::game::commands::FLY,
             flags: vec![skip_walk_test],
-            location: Some(crate::Location {
+            location: Some(crate::game::commands::Location {
                 position,
                 orientation: Some(toward),
-                ..crate::Location::default()
+                ..crate::game::commands::Location::default()
             }),
             ..CommandData::default()
         }
@@ -4520,15 +4640,20 @@ mod tests {
     #[test]
     fn fly_start_0x00742c30_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.add_command(p, fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true));
         events(&mut w);
         step(&mut w, &mut Bare::default(), p, 0.0);
         assert!(w.finished(p));
         assert_eq!(w.get(p).unwrap().position, Vec3::ZERO);
-        assert!(!w.get(p).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert!(
+            !w.get(p)
+                .unwrap()
+                .state
+                .contains_key(crate::ai::movement::MANUAL_PLACEMENT)
+        );
         w.advance_step();
-        assert_eq!(ends(&mut w, p), [(crate::commands::FLY, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, p), [(crate::game::commands::FLY, SUCCESSFUL)]);
     }
 
     /// `Commands::FlyStart` (0x00742C30): a creature's flight is sub-action 47 of the command's data (0x00742C86, 0x00742CA2)
@@ -4541,13 +4666,18 @@ mod tests {
         step(&mut w, &mut host, c, 2.0);
         assert!(!w.finished(c), "the flight plays");
         assert_eq!(host.carrying.until, Some(2.0));
-        assert!(w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert!(
+            w.get(c)
+                .unwrap()
+                .state
+                .contains_key(crate::ai::movement::MANUAL_PLACEMENT)
+        );
 
         let (mut w, c) = flier(fly_to(Vec3::ZERO, Vec3::Y, true));
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(w.finished(c));
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, SUCCESSFUL)]);
     }
 
     /// `Commands::FlyStart` (0x00742C30) copies the command's data whole (`CDataArrays_copy` 0x00A5B4A0 at 0x00742C86): its
@@ -4561,7 +4691,7 @@ mod tests {
         let (mut w, c) = flier(fly_to(to, Vec3::Y, false));
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert!(w.get(c).unwrap().current.is_none());
-        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, -4)]);
 
         let (mut w, c) = flier(fly_to(to, Vec3::Y, true));
         step(&mut w, &mut Bare::default(), c, 0.0);
@@ -4585,7 +4715,7 @@ mod tests {
         step(&mut w, &mut Bare::default(), c, 0.0);
         // A failure ends the command in its own step (`World::complete`, 0x0073D3C3): none is left current.
         assert!(w.get(c).unwrap().current.is_none());
-        assert_eq!(ends(&mut w, c), [(crate::commands::FLY, -4)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::FLY, -4)]);
     }
 
     /// Sub-action 36 first (`PUSH 0x24` at 0x007456B5, its int 0 the command's int 0): a move with a delay does not walk until
@@ -4600,7 +4730,10 @@ mod tests {
         assert!(host.carrying.searching.is_none(), "no search yet");
         step(&mut w, &mut host, c, 10.2);
         assert!(host.carrying.start_at.is_some(), "still waiting");
-        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert_eq!(
+            w.under_way(c).map(|q| q.kind),
+            Some(crate::game::commands::MOVE_TO_LOCATION)
+        );
         assert!(ends(&mut w, c).is_empty());
 
         // A place off the creature's own, which sub-action 14's first run would find arrived (0x007A9B53).
@@ -4619,9 +4752,9 @@ mod tests {
     fn move_to(at: Vec3, floats: &[f32]) -> CommandData {
         let mut command = move_here(Vec3::ZERO, 0, &[]);
         command.location = Some(
-            crate::Location {
+            crate::game::commands::Location {
                 position: at,
-                ..crate::Location::default()
+                ..crate::game::commands::Location::default()
             }
             .unoriented(),
         );
@@ -4637,13 +4770,13 @@ mod tests {
 
     impl crate::world::game::Data for Modes {
         fn m2da_int(&self, table: i32, column: &str, _: i32, _: &str) -> Option<i32> {
-            (table == crate::tables::TABLE_ABILITIES && column == "AutoCancel").then_some(1)
+            (table == crate::TABLE_ABILITIES && column == "AutoCancel").then_some(1)
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::tables::TABLE_ABILITIES && column == "BlendTree").then(|| format!("t{row}"))
+            (table == crate::TABLE_ABILITIES && column == "BlendTree").then(|| format!("t{row}"))
         }
         fn ground_height(&self, _: Vec3) -> Option<f32> {
             self.ground
@@ -4663,7 +4796,7 @@ mod tests {
         f.data = Some(data);
         let mut cx = StepCx {
             f: &mut f,
-            ctx: crate::move_update::PathContext {
+            ctx: crate::ai::move_update::PathContext {
                 data: Some(data),
                 scene: None,
                 focus: None,
@@ -4718,7 +4851,7 @@ mod tests {
             assert!(host.controller.path.is_empty(), "{at:?}");
             assert_eq!(
                 ends_by_next(&mut w, c),
-                [(crate::MOVE_TO_LOCATION, SUCCESSFUL)],
+                [(crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL)],
                 "{at:?}"
             );
         }
@@ -4767,7 +4900,10 @@ mod tests {
         let mut host = Bare::default();
         step(&mut w, &mut host, c, 0.0);
         assert!(host.carrying.searching.is_none() && !host.carrying.moving);
-        assert_eq!(ends_by_next(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(
+            ends_by_next(&mut w, c),
+            [(crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL)]
+        );
     }
 
     /// 0x007A9AAF..0x007A9AEC: float 2, the walk's band, is float 0 - float 1 (here 1.5); the goal is the place brought float
@@ -4818,7 +4954,10 @@ mod tests {
         for i in 1..10 {
             step_with(&mut w, &mut host, c, i as f32 * 0.05, Some(&mut grid), &data);
         }
-        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert_eq!(
+            w.under_way(c).map(|q| q.kind),
+            Some(crate::game::commands::MOVE_TO_LOCATION)
+        );
         assert!(cancelled(&mut w, c).is_empty());
         assert_eq!(host.weapon_modes.len(), 1, "the first run's alone");
     }
@@ -4854,7 +4993,7 @@ mod tests {
     fn move_to_location_0x007a99b0_the_first_run_after_the_starts_delay_is_the_same_first_run() {
         let delayed = |at: Vec3| {
             let mut command = move_to(at, &[]);
-            command.ints[crate::MOVE_DELAY] = 300;
+            command.ints[crate::game::party::follow::MOVE_DELAY] = 300;
             let (mut w, c) = mover(command);
             w.get_mut(c).unwrap().creature.modal = vec![5];
             (w, c)
@@ -4883,7 +5022,10 @@ mod tests {
         step_with(&mut w, &mut host, c, 10.4, None, &data);
         assert!(host.weapon_modes.is_empty() && cancelled(&mut w, c).is_empty());
         assert!(host.carrying.searching.is_none() && !host.carrying.moving);
-        assert_eq!(ends_by_next(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(
+            ends_by_next(&mut w, c),
+            [(crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL)]
+        );
     }
 
     /// The first run as a conversation's walk to its spot (`Commands::StartConversationStart` 0x007452A0 adds sub-action 14
@@ -4926,27 +5068,34 @@ mod tests {
         step(&mut w, &mut host, c, 0.0);
         assert!(host.carrying.searching.is_none());
         assert_eq!(host.controller.turning, Some(Vec3::X));
-        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert_eq!(
+            w.under_way(c).map(|q| q.kind),
+            Some(crate::game::commands::MOVE_TO_LOCATION)
+        );
     }
 
     /// Sub-action 14 is a copy of the command's data (`CDataArrays_copy` at 0x007456DE): its flag 1 is the command's, so the
     /// walk runs where the command's run flag is set and walks where it is not.
     #[test]
     fn move_to_location_start_0x00745630_walks_by_the_commands_run_flag() {
-        assert!(crate::performing::run_flag(&move_here(Vec3::X, 0, &[crate::FLAG_RUN])));
-        assert!(!crate::performing::run_flag(&move_here(Vec3::X, 0, &[])));
+        assert!(crate::game::performing::run_flag(&move_here(
+            Vec3::X,
+            0,
+            &[crate::game::commands::FLAG_RUN]
+        )));
+        assert!(!crate::game::performing::run_flag(&move_here(Vec3::X, 0, &[])));
     }
 
     /// A MoveToMultiLocations command (type 22, `CommandMoveToMultiLocations` 0x00673280) through two places on open ground.
     fn through_points() -> CommandData {
         CommandData {
-            kind: crate::MOVE_TO_POINTS,
+            kind: crate::game::commands::MOVE_TO_POINTS,
             ints: vec![0, 0, 0, 0, 2, 0, 0],
             locations: [2.0, 3.0]
                 .iter()
-                .map(|x| crate::Location {
+                .map(|x| crate::game::commands::Location {
                     position: Vec3::new(*x, 0.0, 0.0),
-                    ..crate::Location::default()
+                    ..crate::game::commands::Location::default()
                 })
                 .collect(),
             flags: vec![false; 16],
@@ -4966,7 +5115,7 @@ mod tests {
     #[test]
     fn move_to_points_start_0x007457c0_adds_nothing_for_an_object_not_a_creature() {
         let (mut w, area) = world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.add_command(p, through_points());
         events(&mut w);
         let host = points_started(&mut w, p);
@@ -4976,7 +5125,7 @@ mod tests {
         assert_eq!(w.get(p).unwrap().position, Vec3::ZERO);
         assert!(ends(&mut w, p).is_empty(), "not ended in its own step");
         w.advance_step();
-        assert_eq!(ends(&mut w, p), [(crate::MOVE_TO_POINTS, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, p), [(crate::game::commands::MOVE_TO_POINTS, SUCCESSFUL)]);
     }
 
     /// `Commands::MoveToPointsStart` (0x007457C0): a creature's walk is sub-action 52 (`PUSH 0x34` at 0x00745846) on a copy of
@@ -4987,13 +5136,13 @@ mod tests {
         let host = points_started(&mut w, c);
         let id = w.get(c).unwrap().current.as_ref().map(|q| (q.kind, q.id));
         let points = host.carrying.points.as_ref().expect("the walk under way");
-        assert_eq!(id, Some((crate::MOVE_TO_POINTS, points.command)));
+        assert_eq!(id, Some((crate::game::commands::MOVE_TO_POINTS, points.command)));
         assert_eq!(points.walk.places.len(), 2);
         assert!(host.carrying.moving);
         let saved = points
             .saved(w.get(c).unwrap().current.as_ref().unwrap())
             .expect("its sub-action");
-        assert_eq!(saved.kind, crate::commands::SUBACTION_MOVE_POINTS);
+        assert_eq!(saved.kind, crate::game::commands::SUBACTION_MOVE_POINTS);
     }
 
     /// `Commands::MoveToPointsStart` (0x007457C0) stores `GetMovementMode(creature, 22)` (0x00745250) as the sub-action's int 2
@@ -5038,7 +5187,7 @@ mod tests {
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(
             w.get(c).unwrap().previous.as_ref().map(|q| q.kind),
-            Some(crate::MOVE_TO_POINTS)
+            Some(crate::game::commands::MOVE_TO_POINTS)
         );
     }
 
@@ -5052,7 +5201,7 @@ mod tests {
         assert!(ends(&mut w, c).is_empty());
         assert_eq!(
             w.get(c).unwrap().current.as_ref().map(|q| q.kind),
-            Some(crate::MOVE_TO_POINTS)
+            Some(crate::game::commands::MOVE_TO_POINTS)
         );
     }
 
@@ -5067,27 +5216,30 @@ mod tests {
             let mut host = Bare::default();
             host.controller.orientation = Vec3::Y;
             host.carrying.moving = true;
-            host.carrying.band = Some(crate::approach::Band::ranged(Vec2::ZERO, 1.0, 0.0));
+            host.carrying.band = Some(crate::game::approach::Band::ranged(Vec2::ZERO, 1.0, 0.0));
             step(&mut w, &mut host, c, 10.0);
             (w, c, host)
         };
         let (w, c, host) = arrived(Vec3::X);
         assert_eq!(host.controller.turning, Some(Vec3::X), "turning to the orientation");
-        assert_eq!(w.under_way(c).map(|q| q.kind), Some(crate::MOVE_TO_LOCATION));
+        assert_eq!(
+            w.under_way(c).map(|q| q.kind),
+            Some(crate::game::commands::MOVE_TO_LOCATION)
+        );
         assert!(!w.finished(c), "not ended with the walk");
 
         let (mut w, c, host) = arrived(Vec3::ZERO);
         assert_eq!(host.controller.turning, None);
         assert!(w.finished(c), "the walk's end is the command's");
         w.advance_step();
-        assert_eq!(ends(&mut w, c), [(crate::MOVE_TO_LOCATION, SUCCESSFUL)]);
+        assert_eq!(ends(&mut w, c), [(crate::game::commands::MOVE_TO_LOCATION, SUCCESSFUL)]);
     }
 
     /// 0x0074576D..0x00745780: flag 10 (bDeactivateAtEnd) sets the creature's +0x421 as the move starts, so it answers
     /// inactive while it walks; without it the byte is not written, a pending deactivation kept as it was.
     #[test]
     fn move_to_location_start_0x00745630_flag_10_marks_the_deactivation_pending() {
-        let (mut w, c) = mover(move_here(Vec3::X, 0, &[crate::commands::FLAG_DEACTIVATE]));
+        let (mut w, c) = mover(move_here(Vec3::X, 0, &[crate::game::commands::FLAG_DEACTIVATE]));
         assert!(w.start_next(c).is_some());
         let o = w.get(c).unwrap();
         assert!(o.deactivating && !o.is_active());
@@ -5114,7 +5266,7 @@ mod tests {
         w.add_command(
             c,
             CommandData {
-                kind: crate::JUMP_TO_OBJECT,
+                kind: crate::game::commands::JUMP_TO_OBJECT,
                 objects: vec![target],
                 ..CommandData::default()
             },
@@ -5137,7 +5289,13 @@ mod tests {
         w.get_mut(c).unwrap().commands[0].objects = vec![c];
         let stream = w.random;
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, crate::INVALID_DATA)]);
+        assert_eq!(
+            jump_status(&mut w, c),
+            [(
+                crate::game::commands::JUMP_TO_OBJECT,
+                crate::game::commands::INVALID_DATA
+            )]
+        );
         assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
         assert_eq!(w.random, stream, "no RandomSymmetric draw");
     }
@@ -5150,7 +5308,10 @@ mod tests {
         let module = w.module();
         w.get_mut(t).unwrap().area = module;
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
+        assert_eq!(
+            jump_status(&mut w, c),
+            [(crate::game::commands::JUMP_TO_OBJECT, FAILED)]
+        );
         assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
     }
 
@@ -5163,7 +5324,10 @@ mod tests {
         host.controller.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
         let mut grid = open_ground();
         step_on(&mut w, &mut host, c, 0.0, &mut grid);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, FAILED)]);
+        assert_eq!(
+            jump_status(&mut w, c),
+            [(crate::game::commands::JUMP_TO_OBJECT, FAILED)]
+        );
         assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
         assert!(host.controller.path.is_empty(), "the path is cleared");
     }
@@ -5185,7 +5349,10 @@ mod tests {
         (r.creature, r.rate) = (Some(c), 3.0);
         assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner));
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, SUCCESSFUL)]);
+        assert_eq!(
+            jump_status(&mut w, c),
+            [(crate::game::commands::JUMP_TO_OBJECT, SUCCESSFUL)]
+        );
         let o = w.get(c).unwrap();
         assert_eq!((o.position, o.orientation), (at, turned));
         assert!(!w.sync_rate_runs(c), "its own rate");
@@ -5206,7 +5373,10 @@ mod tests {
         o.orientation = Vec3::new(0.0, -1.0, 0.0);
         let before = w.get(c).unwrap().orientation;
         step(&mut w, &mut Bare::default(), c, 0.0);
-        assert_eq!(jump_status(&mut w, c), [(crate::JUMP_TO_OBJECT, crate::CLEARED)]);
+        assert_eq!(
+            jump_status(&mut w, c),
+            [(crate::game::commands::JUMP_TO_OBJECT, crate::game::commands::CLEARED)]
+        );
         let o = w.get(c).unwrap();
         assert_eq!((o.area, o.position), (elsewhere, at));
         assert_eq!(o.orientation, before, "no orientation is set");
@@ -5241,7 +5411,11 @@ mod tests {
     /// fails, the creature where it stood, nothing played.
     #[test]
     fn jump_to_location_0x007a4100_a_location_in_no_area_fails_unplayed() {
-        let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, Some(crate::OBJECT_INVALID));
+        let (mut w, c) = jumping_to_location(
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::X,
+            Some(crate::scripting::value::OBJECT_INVALID),
+        );
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, FAILED)]);
         assert_eq!(w.get(c).unwrap().position, Vec3::ZERO);
@@ -5303,15 +5477,15 @@ mod tests {
         (h.area, h.position) = (area, on);
         let f = creature(&mut w, area, 0, Vec3::ZERO);
         set_health(&mut w, f, 10.0);
-        crate::party::restore_follower_state(&mut w, f, crate::party::ACTIVE);
+        crate::game::party::restore_follower_state(&mut w, f, crate::game::party::ACTIVE);
         w.get_mut(hero).unwrap().creature.perceived.push(f);
         w.get_mut(f).unwrap().creature.timers.party_byte = true;
-        assert_eq!(crate::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         w.add_command(
             f,
             CommandData {
                 kind: JUMP_TO_LOCATION,
-                location: Some(crate::Location {
+                location: Some(crate::game::commands::Location {
                     area,
                     position: on,
                     facing: 0.0,
@@ -5321,7 +5495,8 @@ mod tests {
             },
         );
         events(&mut w);
-        let slot = crate::place_in_party_formation(&Functions::new(&mut w), f, hero).expect("a slot");
+        let slot =
+            crate::game::party::follow::place_in_party_formation(&Functions::new(&mut w), f, hero).expect("a slot");
         assert_ne!(slot, on);
         step(&mut w, &mut Bare::default(), f, 0.0);
         assert_eq!(jump_status(&mut w, f), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
@@ -5415,7 +5590,7 @@ mod tests {
             c,
             CommandData {
                 kind: JUMP_TO_LOCATION,
-                location: Some(crate::Location {
+                location: Some(crate::game::commands::Location {
                     area: elsewhere,
                     position: at,
                     facing: 0.0,
@@ -5439,7 +5614,7 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == 1).then_some(0.5)
+            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == 1).then_some(0.5)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -5451,14 +5626,14 @@ mod tests {
     #[test]
     fn jump_to_location_0x007a4100_a_landing_ends_the_creatures_sync_effects() {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
-        let held = |id, ability| crate::effects::EffectData {
+        let held = |id, ability| crate::game::effects::EffectData {
             id,
-            kind: crate::sync::TYPE_GRABBED,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            kind: crate::game::sync::TYPE_GRABBED,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             ability,
             animation: 148,
             priority: 981,
-            ..crate::effects::EffectData::default()
+            ..crate::game::effects::EffectData::default()
         };
         w.get_mut(c).unwrap().effects = vec![held(1, 1), held(2, 2)];
         let rows = SyncRows;
@@ -5466,7 +5641,7 @@ mod tests {
         f.data = Some(&rows);
         let mut cx = StepCx {
             f: &mut f,
-            ctx: crate::move_update::PathContext {
+            ctx: crate::ai::move_update::PathContext {
                 data: None,
                 scene: None,
                 focus: None,
@@ -5493,12 +5668,12 @@ mod tests {
         w.get_mut(c).unwrap().active = true;
         let area = w.get(c).unwrap().area;
         let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(crate::combat::aoe::AoeData {
+        w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
             shape: b'S',
             radius: 3.0,
             heartbeat_pending: false,
             owner: c,
-            ..crate::combat::aoe::AoeData::default()
+            ..crate::game::combat::aoe::AoeData::default()
         });
         step(&mut w, &mut Bare::default(), c, 0.0);
         assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
@@ -5520,7 +5695,7 @@ mod tests {
             c,
             CommandData {
                 kind: JUMP_TO_LOCATION,
-                location: Some(crate::Location {
+                location: Some(crate::game::commands::Location {
                     area: elsewhere,
                     position: at,
                     facing: 0.0,
@@ -5580,13 +5755,13 @@ mod subaction_tests {
     fn a_talk_to_the_dead_fails_and_waits_one_step_otherwise() {
         // 0x007A3700.
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let c = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         let mut started = false;
         assert_eq!(talk_waits(&w, c, &mut started), Ok(true));
         assert_eq!(talk_waits(&w, c, &mut started), Ok(false));
         w.set_dead_for_test(c, true);
-        assert_eq!(talk_waits(&w, c, &mut false), Err(crate::FAILED));
+        assert_eq!(talk_waits(&w, c, &mut false), Err(crate::game::combat::attack::FAILED));
     }
 
     fn seen(humanoid: bool) -> CombatSeen {
@@ -5644,8 +5819,8 @@ mod subaction_tests {
     #[test]
     fn enter_command_queues_in_front() {
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.add_command(
             cr,
             CommandData {
@@ -5653,8 +5828,8 @@ mod subaction_tests {
                 ..CommandData::default()
             },
         );
-        assert!(crate::queue_new_command(
-            &mut crate::Functions::new(&mut w),
+        assert!(crate::game::commands::queue::queue_new_command(
+            &mut crate::scripting::functions::Functions::new(&mut w),
             cr,
             enter_command(),
             -1,
@@ -5712,8 +5887,8 @@ mod subaction_tests {
         assert!(!c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.add_command(
             cr,
             CommandData {
@@ -5721,8 +5896,8 @@ mod subaction_tests {
                 ..CommandData::default()
             },
         );
-        assert!(crate::queue_new_command(
-            &mut crate::Functions::new(&mut w),
+        assert!(crate::game::commands::queue::queue_new_command(
+            &mut crate::scripting::functions::Functions::new(&mut w),
             cr,
             c,
             0,
@@ -5852,8 +6027,8 @@ mod subaction_tests {
         assert!(c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.add_command(
             cr,
             CommandData {
@@ -5861,8 +6036,8 @@ mod subaction_tests {
                 ..CommandData::default()
             },
         );
-        assert!(crate::queue_new_command(
-            &mut crate::Functions::new(&mut w),
+        assert!(crate::game::commands::queue::queue_new_command(
+            &mut crate::scripting::functions::Functions::new(&mut w),
             cr,
             exit_command(),
             -1,
@@ -5935,8 +6110,8 @@ mod subaction_tests {
         assert!(!c.is_static);
         assert!(!c.player_issued);
         let mut w = World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let cr = w.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let cr = w.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.add_command(
             cr,
             CommandData {
@@ -5944,8 +6119,8 @@ mod subaction_tests {
                 ..CommandData::default()
             },
         );
-        assert!(crate::queue_new_command(
-            &mut crate::Functions::new(&mut w),
+        assert!(crate::game::commands::queue::queue_new_command(
+            &mut crate::scripting::functions::Functions::new(&mut w),
             cr,
             c,
             0,

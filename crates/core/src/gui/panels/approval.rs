@@ -2,7 +2,7 @@
 //! `Party.Alerts`, `Party.UberAlerts`). Moved from the app's ui/approval.rs (#392); what was taken from where is in that file's head
 //! (inventory.gfx's and notifications.gfx's ActionScript; `Notifications` party+0x330, 0x006298F0 and its neighbours).
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use std::collections::VecDeque;
 
 /// The alert type of a quest's update or completion, and of the new-quest banner (Alert.as's ALERT_QUEST).

@@ -74,7 +74,7 @@ pub fn deliver(world: &mut World) {
     for (id, ..) in due {
         let hero = world.is_hero(id);
         if world.get(id).is_some_and(|o| !hero && o.destroyable()) {
-            crate::items::remove_before_destroy(world, id);
+            crate::game::items::remove_before_destroy(world, id);
             _ = world.destroy(id);
         }
     }

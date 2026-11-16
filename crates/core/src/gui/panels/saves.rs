@@ -1,7 +1,7 @@
 //! The save and load screens' lists (issue #19, #20): a slot's file names, a save's name in the list, the original's folders' kinds and the
 //! lists' order. Moved from the app's ui/saves.rs (#392), which reads the folders and the talk table.
 
-use crate::views::SaveEntry;
+use crate::gui::views::SaveEntry;
 use std::path::{Path, PathBuf};
 
 /// The stem of an own save's file for a slot.
@@ -89,7 +89,7 @@ pub const SAVE_FILE_FALLBACK: &str = "savegame";
 /// The engine's folder name for a character: the name through `RemoveInvalidCharacters(false, false, false)`, `Hero`
 /// where nothing of it is left (`SaveGame::MakeNewHeroFolderName` 0x00645B15, the length's test at 0x00645B1A).
 pub fn hero_folder(name: &str) -> String {
-    let kept = crate::ec_string::remove_invalid_characters(name, false, false, false);
+    let kept = crate::remove_invalid_characters(name, false, false, false);
     if kept.is_empty() {
         HERO_FOLDER_FALLBACK.to_owned()
     } else {
@@ -100,7 +100,7 @@ pub fn hero_folder(name: &str) -> String {
 /// The stem of a save's file: the save's name through `RemoveInvalidCharacters(false, false, false)`, `savegame` where
 /// nothing of it is left (`SaveGame::Write` 0x00646377, the length's test at 0x0064637C).
 pub fn save_file_stem(name: &str) -> String {
-    let kept = crate::ec_string::remove_invalid_characters(name, false, false, false);
+    let kept = crate::remove_invalid_characters(name, false, false, false);
     if kept.is_empty() {
         SAVE_FILE_FALLBACK.to_owned()
     } else {
@@ -472,7 +472,7 @@ pub fn newest_first(entries: &mut [SaveEntry]) {
 /// `SaveLoadProxy::AddHero` (0x006CEA00): a hero, whose newest save is of time `at`, goes into the list before the first
 /// hero strictly older (0x006CEF58 to 0x006CEF6A, `InsertAt` 0x006CEF86), else at its end (0x006CEFA5, 0x006CEFCC):
 /// the list stays newest first, a hero as new as one listed going after it.
-pub fn add_hero(heroes: &mut Vec<(u64, crate::views::HeroEntry)>, at: u64, hero: crate::views::HeroEntry) {
+pub fn add_hero(heroes: &mut Vec<(u64, crate::gui::views::HeroEntry)>, at: u64, hero: crate::gui::views::HeroEntry) {
     let index = heroes
         .iter()
         .position(|(listed, _)| at > *listed)
@@ -486,10 +486,10 @@ pub fn hero_folders(names: &mut Vec<String>) {
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
 }
 
-/// [`crate::ec_string::trim`] with its callers' set here, a space and a tab (0x00ADEE0C). A text of only those makes
+/// [`crate::trim`] with its callers' set here, a space and a tab (0x00ADEE0C). A text of only those makes
 /// the exe's `substr` throw; it is taken as empty here, which matches no module's name.
 fn trim(s: &str) -> &str {
-    crate::ec_string::trim(s, &crate::ec_string::SPACE_AND_TAB).unwrap_or_default()
+    crate::trim(s, &crate::SPACE_AND_TAB).unwrap_or_default()
 }
 
 /// A list as `ECString::Split` (0x004C4C20) makes one: the pieces between separators, in order, an empty piece left
@@ -741,14 +741,14 @@ mod tests {
         assert_eq!(read.picture, Some((wrote.picture.1.clone(), wrote.picture.0.clone())));
     }
 
-    fn hero(folder: &str) -> crate::views::HeroEntry {
-        crate::views::HeroEntry {
+    fn hero(folder: &str) -> crate::gui::views::HeroEntry {
+        crate::gui::views::HeroEntry {
             folder: folder.into(),
             ..Default::default()
         }
     }
 
-    fn folders(heroes: &[(u64, crate::views::HeroEntry)]) -> Vec<&str> {
+    fn folders(heroes: &[(u64, crate::gui::views::HeroEntry)]) -> Vec<&str> {
         heroes.iter().map(|(_, h)| h.folder.as_str()).collect()
     }
 
@@ -1327,7 +1327,7 @@ mod tests {
         assert_eq!(names, ["Alistair", "bodahn", "morrigan", "Zevran"]);
         let mut heroes = Vec::new();
         for (name, at) in names.iter().zip([5, 5, 8, 1]) {
-            let hero = crate::views::HeroEntry {
+            let hero = crate::gui::views::HeroEntry {
                 folder: name.clone(),
                 ..Default::default()
             };
@@ -1561,7 +1561,7 @@ mod tests {
     /// (`AddSaveFileInfo` 0x006CF8FF).
     #[test]
     fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_the_rest() {
-        use crate::panels::saves::{ModeEffect, mode_effect, story_listed};
+        use crate::gui::panels::saves::{ModeEffect, mode_effect, story_listed};
         assert_eq!(mode_effect(1), ModeEffect::Refresh);
         assert_eq!(mode_effect(2), ModeEffect::Refresh);
         assert_eq!(mode_effect(0), ModeEffect::Clear);
@@ -1717,7 +1717,7 @@ mod tests {
     /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824).
     #[test]
     fn slot_prefix_0x00642c70_manual_is_slot() {
-        assert_eq!(slot_prefix(crate::screens::SAVE_KIND_MANUAL), "Slot_");
+        assert_eq!(slot_prefix(crate::game_modes::screens::SAVE_KIND_MANUAL), "Slot_");
     }
 
     /// 0x00642C70: an autosave's folders start `AutoSave_`.
@@ -1729,7 +1729,7 @@ mod tests {
     /// 0x00642C70: a quicksave's folders start `QuickSave_`.
     #[test]
     fn slot_prefix_0x00642c70_quicksave() {
-        assert_eq!(slot_prefix(crate::screens::SAVE_KIND_QUICK), "QuickSave_");
+        assert_eq!(slot_prefix(crate::game_modes::screens::SAVE_KIND_QUICK), "QuickSave_");
     }
 
     /// 0x00642C70: a post-campaign save's folders start `PostCampaign_`.

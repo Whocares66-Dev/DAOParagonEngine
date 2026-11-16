@@ -7,16 +7,16 @@
 
 use crate::animation::clip_set::Sampling;
 use crate::animation::trees::TreeSet;
-use crate::commands::animation::TABLE_ANIMATIONS;
-use crate::commands::{
+use crate::game::commands::animation::TABLE_ANIMATIONS;
+use crate::game::commands::{
     ATTACK, CommandData, FLAG_RUN, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, START_CONVERSATION, USE_ABILITY,
     USE_OBJECT,
 };
+use crate::game::swing::AIM;
+use crate::game::swing::AIM_LOOP;
+use crate::game::swing::FIRE;
+use crate::game::swing::WITHDRAW;
 use crate::math::Vec3;
-use crate::swing::AIM;
-use crate::swing::AIM_LOOP;
-use crate::swing::FIRE;
-use crate::swing::WITHDRAW;
 use crate::world::game::Data;
 use crate::world::{Object, World};
 use std::collections::{HashMap, HashSet};
@@ -491,7 +491,7 @@ pub enum AnimationDone {
     /// played; the root motion's end time and flags cleared ([`AnimationDone::clears_root_motion`]).
     Deactivated,
     /// The next animation (AnimBase +0x140, `GetNextAnimation` 0x00695700) played at speed 1 and the blend 3.0 (the float at
-    /// 0x00AE7130, [`Blend::TRANSITION`](crate::commands::animation::Blend::TRANSITION); `CCObject::Play` 0x0069B3D0, slot 0xB0,
+    /// 0x00AE7130, [`Blend::TRANSITION`](crate::game::commands::animation::Blend::TRANSITION); `CCObject::Play` 0x0069B3D0, slot 0xB0,
     /// 0x00696CEB), then the root motion's end time and flags cleared.
     PlayNext,
 }
@@ -512,9 +512,9 @@ impl AnimationDone {
 /// - an override or additive clip is the object's FadeOut (0x00696CA0), whatever it plays now;
 /// - a clip that is not the current animation is handled, nothing done (0x00696CB2);
 /// - else, a deactivation pending (+0x421), the object is deactivated (slot 0x140 with 0 at 0x00696CC7: a creature's
-///   `CCCreature::SetActive` 0x006B5D90, [`World::set_active`](crate::World)); with none the host plays the next animation
+///   `CCCreature::SetActive` 0x006B5D90, [`World::set_active`](crate::world::World)); with none the host plays the next animation
 ///   ([`AnimationDone::PlayNext`]); either way the root motion's end time and its three flags are then cleared (0x00696CF3 to
-///   0x00696D0B): the no-clip byte (+0xEA) here, [`CreatureData::lunging`](crate::combat::CreatureData), the rest the host's.
+///   0x00696D0B): the no-clip byte (+0xEA) here, [`CreatureData::lunging`](crate::game::combat::CreatureData), the rest the host's.
 ///
 /// The event is handled (`MOV AL, 1` at 0x00696D11) but for the FadeOut, whose answer is always 1 too
 /// ([`fade_out_finished_animation`]).
@@ -522,7 +522,7 @@ impl AnimationDone {
 /// Left: the second `GetAnimationState` (0x00696C8B) is the `||` compiled, as in `OnAnimEventBlendStart`: the clip's flags
 /// are read once (`sampling`).
 pub fn on_anim_event_animation_done(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     object: u32,
     row: i32,
     looping: bool,
@@ -665,9 +665,9 @@ impl SwingPick {
     }
 
     /// `CombatAnimTable::PickNonRepeating` 0x00A3AFE0: the animation of the row of `table` picked for the key (`result` and
-    /// `mask`, [`crate::swing::CombatAnimTable::animations_for`]), the index among the key's rows being [`SwingPick::pick`]'s.
+    /// `mask`, [`crate::game::swing::CombatAnimTable::animations_for`]), the index among the key's rows being [`SwingPick::pick`]'s.
     /// A key with one row answers it, and a key with no rows (no list, or an empty one: 0x00A3AFF5, 0x00A3B000, 0x00A3B011)
-    /// the table's row 0 ([`crate::swing::CombatAnimTable::no_rows_animation`], 0x00A3B0C6); neither draws `random` (the C
+    /// the table's row 0 ([`crate::game::swing::CombatAnimTable::no_rows_animation`], 0x00A3B0C6); neither draws `random` (the C
     /// runtime's `rand()` 0x008E6A8E) nor changes the pick kept. The swing then plays the answer as any row: its clip where the
     /// creature has one, else Attack v1 (`CCCreature::PlayAttackAnimationRow` 0x006A41A0).
     ///
@@ -675,7 +675,7 @@ impl SwingPick {
     /// index is taken modulo the count at 0x00A3B079, or is 0 with one row).
     pub fn pick_non_repeating(
         &mut self,
-        table: &crate::swing::CombatAnimTable,
+        table: &crate::game::swing::CombatAnimTable,
         result: i32,
         mask: u8,
         random: impl FnMut() -> u32,
@@ -728,15 +728,15 @@ pub fn evade_row(random: u32) -> i32 {
 
 /// The hand-record results that leave a swinging target free to evade (0x006AAF24 to 0x006AAF4E): 0, no result yet, and 3, a
 /// miss (`RESULT_MISS`).
-const EVADE_FREE_RESULTS: [i32; 2] = [0, crate::RESULT_MISS];
+const EVADE_FREE_RESULTS: [i32; 2] = [0, crate::game::combat::attack::RESULT_MISS];
 
 /// The add behaviour `QueuePlayAnimation` (0x0073D150) is given (`PUSH 0x2` at 0x006AAFE0): in front, the queue cleared hard
 /// first (`ClearAllCommands(1, 0)`).
 const EVADE_QUEUE_BEHAVIOUR: i32 = 2;
 
 /// The evade's block as `PlayMissEvadeReaction` (0x006AAE20) fills it: its +4, the command's data int 7, set to 1 (0x006AAFFC),
-/// the play's fade at 3.0 ([`crate::commands::animation::BLOCK_BLEND_FOLLOW_ON`]).
-const EVADE_BLOCK_BLEND: i32 = crate::commands::animation::BLOCK_BLEND_FOLLOW_ON;
+/// the play's fade at 3.0 ([`crate::game::commands::animation::BLOCK_BLEND_FOLLOW_ON`]).
+const EVADE_BLOCK_BLEND: i32 = crate::game::commands::animation::BLOCK_BLEND_FOLLOW_ON;
 
 /// The evade's block's +8, the command's data int 1, as `CommandParameterBlock`'s constructor leaves it (0x0069F68D): a tree
 /// kind of 1, which with the block's empty tree name changes no tree (`PlayAnimationStart` 0x00744870, 0x007449B5).
@@ -756,12 +756,12 @@ const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 ///
 /// Left out: the answer in AL (0 for a null event or record or a record's result of 0, else 1), which the one caller
 /// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss (0x006AAE7C), made where the reaction is raised
-/// (`crate::swing::carry_out`), with the hand the event names.
+/// (`crate::game::swing::carry_out`), with the hand the event names.
 pub fn play_miss_evade_reaction(
-    f: &mut crate::Functions<'_>,
+    f: &mut crate::scripting::functions::Functions<'_>,
     attacker: u32,
     target: u32,
-    target_attack: Option<&crate::swing::AttackState>,
+    target_attack: Option<&crate::game::swing::AttackState>,
     has_evade: bool,
     random: impl FnOnce() -> u32,
 ) -> Option<i32> {
@@ -778,24 +778,24 @@ pub fn play_miss_evade_reaction(
         a.target == attacker
             && a.swing.as_ref().is_some_and(|s| {
                 s.is_swing
-                    && !crate::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
+                    && !crate::game::combat::attack::has_ranged_weapon(f, target) // CALL 0x006A2AD0 at 0x006AAF07
                     && s.swing.hands.iter().all(|h| EVADE_FREE_RESULTS.contains(&h.result))
             })
     });
     if !evade_allowed(current, waiting_commands(f.world, attacker), swinging) {
         return None;
     }
-    let reach = crate::in_striking_reach(f, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    let reach = crate::game::combat::attack::in_striking_reach(f, attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
     if !reach || !evade_faces(at, from, orientation) {
         return None;
     }
     let row = evade_row(random()); // CALL 0x008E6A8E at 0x006AAFBF
-    crate::queue_new_command(
+    crate::game::commands::queue::queue_new_command(
         f,
         target,
         CommandData {
-            kind: crate::commands::PLAY_ANIMATION,
-            ints: crate::commands::animation::block_ints(row, EVADE_BLOCK_KIND, EVADE_BLOCK_BLEND),
+            kind: crate::game::commands::PLAY_ANIMATION,
+            ints: crate::game::commands::animation::block_ints(row, EVADE_BLOCK_KIND, EVADE_BLOCK_BLEND),
             ..CommandData::default()
         },
         EVADE_QUEUE_BEHAVIOUR,
@@ -885,7 +885,7 @@ pub fn size_factor(size: f32) -> f32 {
 }
 
 /// The LodManager's countdown (`LodManager::Update` 0x00619060: the float it takes dt off at each call, due when it falls
-/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::BAND_PERIOD`]).
+/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::game::party::BAND_PERIOD`]).
 /// Not due, the exe only classifies distances in its time slice. The timer is asked for at once by writing -1
 /// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
 /// `GameMode::Enter` 0x00694B99; each a float store of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due on the first call that takes time.
@@ -897,7 +897,7 @@ impl BandCountdown {
     pub fn update(&mut self, dt: f32) -> bool {
         self.0 -= dt;
         if self.0 < 0.0 {
-            self.0 = crate::BAND_PERIOD;
+            self.0 = crate::game::party::BAND_PERIOD;
             return true;
         }
         false
@@ -987,7 +987,9 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     let Some(o) = world.get(id) else {
         return UNMEASURED_BAND_DISTANCE;
     };
-    if o.area == crate::OBJECT_INVALID || o.area != crate::party::selection::controlled_area(world) {
+    if o.area == crate::scripting::value::OBJECT_INVALID
+        || o.area != crate::game::party::selection::controlled_area(world)
+    {
         return UNMEASURED_BAND_DISTANCE;
     }
     let Some(model) = model else {
@@ -996,7 +998,7 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     let mut d = eye.distance(model);
     if o.kind == crate::world::ObjectType::Creature {
         d *= size_factor(size);
-        if world.creature_dead(id) && !crate::party::is_active_party_member(world, id) {
+        if world.creature_dead(id) && !crate::game::party::is_active_party_member(world, id) {
             d = (f64::from(d) * DEAD_BAND_FACTOR) as f32;
         }
     }
@@ -1058,11 +1060,11 @@ pub struct LodManager {
 }
 
 /// `LodManager::UpdateOrigin` 0x006170B0: the point a due pass measures from, the controlled creature's area's layout
-/// point (`[area +0x658] + 0x550`, [`World::layout_origin`](crate::World::layout_origin)). None, and no rebuild, where there
+/// point (`[area +0x658] + 0x550`, [`World::layout_origin`](crate::world::World::layout_origin)). None, and no rebuild, where there
 /// is no controlled creature's area (`GetControlledCreatureArea` 0x005D6B30 null, the JZ at 0x006170C3) or it has no
 /// layout (+0x658 null, the JZ at 0x006170CD).
-pub fn update_origin(world: &crate::World) -> Option<Vec3> {
-    crate::party::get_controlled_creature_area(world)?;
+pub fn update_origin(world: &crate::world::World) -> Option<Vec3> {
+    crate::game::party::get_controlled_creature_area(world)?;
     world.layout_origin
 }
 
@@ -1105,12 +1107,12 @@ impl LodManager {
         for q in &mut self.queues {
             q.clear();
         }
-        let (_, mid) = crate::party::band_edges(cx.cutscene);
+        let (_, mid) = crate::game::party::band_edges(cx.cutscene);
         for c in list {
             if world.get(c.id).is_none() {
                 continue;
             }
-            if c.distance > mid + crate::party::BAND_HYSTERESIS {
+            if c.distance > mid + crate::game::party::BAND_HYSTERESIS {
                 self.put_in_band(world, c.id, c.distance, FAR_BAND, cx);
             } else if c.class == 0 && cx.explore {
                 self.put_in_band(world, c.id, c.distance, 0, cx);
@@ -1147,7 +1149,7 @@ impl LodManager {
                 }
                 let (id, distance) = self.queues[q][i];
                 if world.get(id).is_some() {
-                    let band = crate::party::band_of(distance, crate::party::band(world, id), cx.cutscene);
+                    let band = crate::game::party::band_of(distance, crate::game::party::band(world, id), cx.cutscene);
                     self.put_in_band(world, id, distance, band, cx);
                 }
                 done += 1;
@@ -1166,9 +1168,9 @@ impl LodManager {
     /// rest further out. (Before the test, a tally over the cap less the acquired objects' cost trims those
     /// (`LodBand::EvictOverBudget` 0x00618370), which is the model loader's and changes no tally.)
     ///
-    /// Then a creature has the band stored (slot 0x144, [`crate::party::set_band`]), and the object is shown or hidden by
+    /// Then a creature has the band stored (slot 0x144, [`crate::game::party::set_band`]), and the object is shown or hidden by
     /// the distance, unless it is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one
-    /// fades out of the scene and raises no animation event ([`crate::party::set_visible`]). `cx.dt` is the frame's real
+    /// fades out of the scene and raises no animation event ([`crate::game::party::set_visible`]). `cx.dt` is the frame's real
     /// seconds, `cx.game_dt` its game seconds.
     pub fn put_in_band(&mut self, world: &mut World, id: u32, distance: f32, band: i32, cx: PassContext) {
         let mut band = band;
@@ -1186,11 +1188,11 @@ impl LodManager {
             .get(id)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         {
-            crate::party::set_band(world, id, Some(band));
+            crate::game::party::set_band(world, id, Some(band));
         }
         if world.get(id).is_some_and(|o| o.active) && !world.object_in_dialog_or_cutscene(id) {
-            let shown = crate::party::shown_at(world, id, distance);
-            crate::party::set_visible(world, id, shown, cx.dt, cx.game_dt);
+            let shown = crate::game::party::shown_at(world, id, distance);
+            crate::game::party::set_visible(world, id, shown, cx.dt, cx.game_dt);
         }
     }
 
@@ -1248,7 +1250,7 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
     if play_animation {
         vec![first]
     } else {
-        crate::combat::ability::AbilityRow::read(data, first)
+        crate::game::combat::ability::AbilityRow::read(data, first)
             .map(|r| vec![r.conjure_anim, r.cast_anim])
             .unwrap_or_default()
     }
@@ -1311,18 +1313,18 @@ pub fn lent_tree_replay(playing: Option<i32>, from_lent_tree: bool, loops: impl 
 }
 
 /// The tree change a PlayAnimation command carries (`Commands::PlayAnimationStart` 0x00744870): where its data has a tree name (string
-/// 0 not empty) and the kind (int 1, [`crate::combat::modal::TREE_KIND_INT`] here) is 0,
+/// 0 not empty) and the kind (int 1, [`crate::game::combat::modal::TREE_KIND_INT`] here) is 0,
 /// 1 or 2, sub-action 5 (0x007A2110, `ApplyAnimationTree(kind, name)`) is added, at the front of the sub-actions for kind 0 and 1
 /// (the clip then plays with the tree on) and at the back for kind 2 (the tree comes off when the clip is done); any other kind
 /// adds none. The order, and whether it is carried out as the command starts (else when its animation is done).
 pub fn animation_tree_order(
-    command: &crate::commands::CommandData,
+    command: &crate::game::commands::CommandData,
 ) -> Option<(crate::world::properties::TreeOrder, bool)> {
-    if command.kind != crate::commands::PLAY_ANIMATION {
+    if command.kind != crate::game::commands::PLAY_ANIMATION {
         return None;
     }
     let name = command.strings.first().filter(|n| !n.is_empty())?;
-    let kind = *command.ints.get(crate::combat::modal::TREE_KIND_INT)?;
+    let kind = *command.ints.get(crate::game::combat::modal::TREE_KIND_INT)?;
     (crate::animation::trees::APPLY..=crate::animation::trees::REMOVE)
         .contains(&kind)
         .then(|| {
@@ -1395,7 +1397,7 @@ pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<S
 mod tests {
     use super::*;
     use crate::animation::clip_set::WeightTween;
-    use crate::carry_out::{OVERLAY_DRAW, OVERLAY_SHEATHE};
+    use crate::game::carry_out::{OVERLAY_DRAW, OVERLAY_SHEATHE};
 
     /// `CSSubActionHandler::SetWeaponState` (0x007A4F90): a mode of 0 returns at once (0x007A4FBD `JZ 0x007a50d9`), so
     /// nothing is asked of the weapons or the trees.
@@ -1576,10 +1578,10 @@ mod tests {
         w: &mut World,
         attacker: u32,
         target: u32,
-        attack: Option<&crate::swing::AttackState>,
+        attack: Option<&crate::game::swing::AttackState>,
         random: impl FnOnce() -> u32,
     ) -> Option<i32> {
-        let mut f = crate::Functions::new(w);
+        let mut f = crate::scripting::functions::Functions::new(w);
         f.data = Some(&EvadeTables);
         play_miss_evade_reaction(&mut f, attacker, target, attack, true, random)
     }
@@ -1590,10 +1592,10 @@ mod tests {
             crate::world::ObjectType::Item,
             "i",
             "i",
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+        w.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item,
             stack: 1,
             ..Default::default()
@@ -1603,12 +1605,15 @@ mod tests {
 
     /// A PlayAnimation's step over [`EvadeTables`] on a creature with no model (`IsAnimationLooping` the table's Type bit), no
     /// deactivation pending, every clip and step `seconds` long.
-    fn evade_step(playing: &mut crate::PlayingAnimation, seconds: f32) -> crate::AnimationStep {
+    fn evade_step(
+        playing: &mut crate::game::commands::animation::PlayingAnimation,
+        seconds: f32,
+    ) -> crate::game::commands::animation::AnimationStep {
         let length = move |_: i32| seconds;
         let loops = |a: i32| crate::animation::is_animation_looping(&EvadeTables, a, None);
         playing.step(
             &EvadeTables,
-            &crate::PlayRows {
+            &crate::game::commands::animation::PlayRows {
                 length: &length,
                 step_length: &length,
                 loops: &loops,
@@ -1638,22 +1643,28 @@ mod tests {
         at: u32,
         is_swing: bool,
         results: [i32; 2],
-    ) -> crate::swing::AttackState {
+    ) -> crate::game::swing::AttackState {
         let command = CommandData {
             kind: ATTACK,
             ..CommandData::default()
         };
         w.get_mut(target).unwrap().current = Some(command.clone());
-        let mut attack =
-            crate::swing::attack_start(&crate::Functions::new(w), target, at, &command, 0.0).expect("both creatures");
-        let hand = |result| crate::Hand {
+        let mut attack = crate::game::swing::attack_start(
+            &crate::scripting::functions::Functions::new(w),
+            target,
+            at,
+            &command,
+            0.0,
+        )
+        .expect("both creatures");
+        let hand = |result| crate::game::combat::attack::Hand {
             result,
-            ..crate::Hand::RESET
+            ..crate::game::combat::attack::Hand::RESET
         };
-        attack.swing = Some(crate::swing::SwingState {
-            swing: crate::Swing {
+        attack.swing = Some(crate::game::swing::SwingState {
+            swing: crate::game::combat::attack::Swing {
                 hands: [hand(results[0]), hand(results[1])],
-                ..crate::Swing::default()
+                ..crate::game::combat::attack::Swing::default()
             },
             is_swing,
             melee: true,
@@ -1672,7 +1683,7 @@ mod tests {
     #[test]
     fn play_miss_evade_reaction_needs_the_evade_clip() {
         let (mut w, attacker, target) = evade_pair();
-        let mut f = crate::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.data = Some(&EvadeTables);
         assert_eq!(
             play_miss_evade_reaction(&mut f, attacker, target, None, false, || ODD),
@@ -1764,12 +1775,18 @@ mod tests {
     fn play_miss_evade_reaction_swinging_hands_no_result_or_miss() {
         for (results, evade) in [
             ([0, 0], true),
-            ([crate::RESULT_MISS, 0], true),
-            ([0, crate::RESULT_MISS], true),
-            ([crate::RESULT_MISS, crate::RESULT_MISS], true),
+            ([crate::game::combat::attack::RESULT_MISS, 0], true),
+            ([0, crate::game::combat::attack::RESULT_MISS], true),
+            (
+                [
+                    crate::game::combat::attack::RESULT_MISS,
+                    crate::game::combat::attack::RESULT_MISS,
+                ],
+                true,
+            ),
             ([1, 0], false),
             ([0, 1], false),
-            ([crate::RESULT_MISS, 2], false),
+            ([crate::game::combat::attack::RESULT_MISS, 2], false),
         ] {
             let (mut w, attacker, target) = evade_pair();
             let attack = swinging_at(&mut w, target, attacker, true, results);
@@ -1848,7 +1865,7 @@ mod tests {
         assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
         let o = w.get(target).unwrap();
         let queued: Vec<(i32, bool, i32)> = o.commands.iter().map(|c| (c.kind, c.is_static, c.ints[0])).collect();
-        assert_eq!(queued, [(crate::commands::PLAY_ANIMATION, false, EVADE_V1)]);
+        assert_eq!(queued, [(crate::game::commands::PLAY_ANIMATION, false, EVADE_V1)]);
     }
 
     /// 0x006AAFF8 and `QueuePlayAnimation` 0x0073D1A1 to 0x0073D1CA: the command's data is the row, no loops (int 2 unset), no
@@ -1863,10 +1880,10 @@ mod tests {
         assert!(command.strings.is_empty());
         assert_eq!(animation_tree_order(&command), None);
         // A one-shot: the clip once, then the command ends in success.
-        let mut playing = crate::PlayingAnimation::new(&command);
+        let mut playing = crate::game::commands::animation::PlayingAnimation::new(&command);
         assert!(matches!(
             evade_step(&mut playing, 0.5),
-            crate::AnimationStep::Run {
+            crate::game::commands::animation::AnimationStep::Run {
                 play: Some(EVADE_V2),
                 seconds,
                 ..
@@ -1874,8 +1891,8 @@ mod tests {
         ));
         assert!(matches!(
             evade_step(&mut playing, 0.5),
-            crate::AnimationStep::End {
-                status: crate::SUCCESSFUL,
+            crate::game::commands::animation::AnimationStep::End {
+                status: crate::game::commands::SUCCESSFUL,
                 play: None,
                 ..
             }
@@ -1889,17 +1906,21 @@ mod tests {
         let (mut w, attacker, target) = evade_pair();
         assert_eq!(evades(&mut w, attacker, target, None, || ODD), Some(EVADE_V1));
         let command = w.get(target).unwrap().commands.iter().next().unwrap().clone();
-        let first_blend = |c: &CommandData| match evade_step(&mut crate::PlayingAnimation::new(c), 0.5) {
-            crate::AnimationStep::Run { blend, .. } => blend,
-            crate::AnimationStep::End { .. } => panic!("the clip plays"),
-        };
-        assert_eq!(first_blend(&command), crate::Blend::Rate(3.0));
+        let first_blend =
+            |c: &CommandData| match evade_step(&mut crate::game::commands::animation::PlayingAnimation::new(c), 0.5) {
+                crate::game::commands::animation::AnimationStep::Run { blend, .. } => blend,
+                crate::game::commands::animation::AnimationStep::End { .. } => panic!("the clip plays"),
+            };
+        assert_eq!(
+            first_blend(&command),
+            crate::game::commands::animation::Blend::Rate(3.0)
+        );
         let script = CommandData {
-            kind: crate::commands::PLAY_ANIMATION,
+            kind: crate::game::commands::PLAY_ANIMATION,
             ints: vec![EVADE_V1, 0, 0, 1],
             ..CommandData::default()
         };
-        assert_eq!(first_blend(&script), crate::Blend::Rate(2.5));
+        assert_eq!(first_blend(&script), crate::game::commands::animation::Blend::Rate(2.5));
     }
 
     /// 0x006AAE98: a target that is not a creature (`GetCreatureById`) does not evade.
@@ -2038,9 +2059,9 @@ mod tests {
     #[test]
     fn playing_row_is_active() {
         assert!(is_animation_active(
-            Some(crate::carry_out::ENTER),
+            Some(crate::game::carry_out::ENTER),
             None,
-            crate::carry_out::ENTER,
+            crate::game::carry_out::ENTER,
             1.0
         ));
     }
@@ -2048,7 +2069,7 @@ mod tests {
     /// The overlay's row is active once begun, not at its start instant: weight strictly above 0 (0x00694E32 to 0x00694E3D).
     #[test]
     fn overlay_row_is_active_after_its_start_only() {
-        let row = crate::carry_out::OVERLAY_SHEATHE;
+        let row = crate::game::carry_out::OVERLAY_SHEATHE;
         assert!(is_animation_active(None, Some((2.0, row, 0)), row, 2.5));
         assert!(!is_animation_active(None, Some((2.0, row, 0)), row, 2.0));
     }
@@ -2056,14 +2077,14 @@ mod tests {
     /// A row neither playing nor the overlay's has no weight.
     #[test]
     fn other_row_is_not_active() {
-        let drawing = Some((0.0, crate::carry_out::OVERLAY_DRAW, 0));
+        let drawing = Some((0.0, crate::game::carry_out::OVERLAY_DRAW, 0));
         assert!(!is_animation_active(
-            Some(crate::carry_out::ENTER),
+            Some(crate::game::carry_out::ENTER),
             drawing,
-            crate::carry_out::OVERLAY_SHEATHE,
+            crate::game::carry_out::OVERLAY_SHEATHE,
             1.0
         ));
-        assert!(!is_animation_active(None, None, crate::carry_out::ENTER, 1.0));
+        assert!(!is_animation_active(None, None, crate::game::carry_out::ENTER, 1.0));
     }
 
     /// Fixture: a frame of no time outside explore and cutscenes.
@@ -2097,9 +2118,9 @@ mod tests {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         for &c in &cs[..full] {
-            assert_eq!(crate::party::band(&w, c), Some(0));
+            assert_eq!(crate::game::party::band(&w, c), Some(0));
         }
-        assert_ne!(crate::party::band(&w, cs[full]), Some(0));
+        assert_ne!(crate::game::party::band(&w, cs[full]), Some(0));
     }
 
     /// `LodManager::PutInBand` (0x006184E0): an object a full band turns away is tried in the next (0x00618572-0x00618587);
@@ -2112,12 +2133,12 @@ mod tests {
         let mut m = LodManager::default();
         let one = cs[full + 1];
         m.put_in_band(&mut w, one, 5.0, 1, pass());
-        assert_eq!(crate::party::band(&w, one), Some(2), "band 1 takes nothing");
+        assert_eq!(crate::game::party::band(&w, one), Some(2), "band 1 takes nothing");
         for &c in &cs[..=full] {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         assert_eq!(
-            crate::party::band(&w, cs[full]),
+            crate::game::party::band(&w, cs[full]),
             Some(2),
             "past a full band 0 and band 1"
         );
@@ -2134,9 +2155,9 @@ mod tests {
             m.put_in_band(&mut w, c, 20.0, 2, pass());
         }
         for &c in &cs[..full] {
-            assert_eq!(crate::party::band(&w, c), Some(2));
+            assert_eq!(crate::game::party::band(&w, c), Some(2));
         }
-        assert_eq!(crate::party::band(&w, cs[full]), Some(3));
+        assert_eq!(crate::game::party::band(&w, cs[full]), Some(3));
     }
 
     /// `LodManager::PutInBand` (0x006184E0): band 3 takes every object whatever its tally (0x00618528, 0x00618547).
@@ -2149,7 +2170,7 @@ mod tests {
             m.put_in_band(&mut w, c, 40.0, 3, pass());
         }
         for &c in &cs {
-            assert_eq!(crate::party::band(&w, c), Some(3));
+            assert_eq!(crate::game::party::band(&w, c), Some(3));
         }
     }
 
@@ -2178,7 +2199,7 @@ mod tests {
         for _ in 0..2 {
             assert!(m.update(&mut w, 1.0, cx, |_| Some(list.clone()), 0, &mut clock));
             for &c in &cs {
-                assert_eq!(crate::party::band(&w, c), Some(0));
+                assert_eq!(crate::game::party::band(&w, c), Some(0));
             }
         }
     }
@@ -2195,9 +2216,9 @@ mod tests {
             m.put_in_band(&mut w, c, 5.0, 0, pass());
         }
         let last = cs[full];
-        assert_eq!(crate::party::band(&w, last), None);
+        assert_eq!(crate::game::party::band(&w, last), None);
         m.put_in_band(&mut w, last, 5.0, 0, pass());
-        assert_eq!(crate::party::band(&w, last), Some(2));
+        assert_eq!(crate::game::party::band(&w, last), Some(2));
     }
 
     /// `LodManager::PutInBand` (0x006184E0) shows or hides the object by its distance (slot 0x13C, 0x006186BA): a creature
@@ -2615,7 +2636,7 @@ mod tests {
             assert!(!run_flag(&command(kind, false)), "{kind}");
         }
         // The interaction's reposition sets none.
-        assert!(!run_flag(&command(crate::commands::INTERACT, false)));
+        assert!(!run_flag(&command(crate::game::commands::INTERACT, false)));
     }
 
     /// `MovementPath::IsLongPath` (0x00A62E00): 5 waypoints or more is long at once (0x00A62E34 `CMP ESI, 5; JL`), the ends,
@@ -2925,8 +2946,8 @@ mod tests {
 
     /// A swing table's rows: four for a main-hand hit (10 to 13), two for a main-hand miss (20, 21), one for an off-hand hit
     /// (30), none for an off-hand miss.
-    fn swing_rows() -> Vec<crate::swing::AnimRow> {
-        let row = |wield, result, animation| crate::swing::AnimRow {
+    fn swing_rows() -> Vec<crate::game::swing::AnimRow> {
+        let row = |wield, result, animation| crate::game::swing::AnimRow {
             wield,
             result,
             animation,
@@ -2947,10 +2968,10 @@ mod tests {
 
     impl crate::world::game::Data for SwingData {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::swing::SWING_TABLE {
+            if table != crate::game::swing::SWING_TABLE {
                 return None;
             }
-            if row == crate::swing::NO_LIST_ANSWER {
+            if row == crate::game::swing::NO_LIST_ANSWER {
                 return if column == "AttackerAnimation" { self.0 } else { None };
             }
             let r = swing_rows().get(usize::try_from(row - 1).ok()?).copied()?;
@@ -2968,10 +2989,10 @@ mod tests {
             None
         }
         fn m2da_rows(&self, table: i32, _: &str) -> Option<i32> {
-            (table == crate::swing::SWING_TABLE).then(|| swing_rows().len() as i32 + 1)
+            (table == crate::game::swing::SWING_TABLE).then(|| swing_rows().len() as i32 + 1)
         }
         fn m2da_row_id(&self, table: i32, index: i32, _: &str) -> Option<i32> {
-            (table == crate::swing::SWING_TABLE).then_some(index)
+            (table == crate::game::swing::SWING_TABLE).then_some(index)
         }
     }
 
@@ -2981,7 +3002,7 @@ mod tests {
     /// Attack v1.
     #[test]
     fn pick_non_repeating_0x00a3afe0_with_no_rows_answers_the_tables_row_0_and_keeps_the_last() {
-        let table = crate::swing::CombatAnimTable::load(&SwingData(Some(55)));
+        let table = crate::game::swing::CombatAnimTable::load(&SwingData(Some(55)));
         let mut p = SwingPick::default();
         assert_eq!(p.pick_non_repeating(&table, 1, 1, || 2), 12);
         assert_eq!(
@@ -2993,13 +3014,13 @@ mod tests {
         // The kept pick is still index 2 of the main-hand hits: the same key steps past it, (2 + 1 + 0 % 2) % 4.
         assert_eq!(p.pick_non_repeating(&table, 1, 1, || 0), 13);
 
-        let bare = crate::swing::CombatAnimTable::load(&SwingData(None));
+        let bare = crate::game::swing::CombatAnimTable::load(&SwingData(None));
         assert_eq!(
             SwingPick::default().pick_non_repeating(&bare, 3, 2, no_draw),
             0,
             "row 0 without an animation"
         );
-        let made = crate::swing::CombatAnimTable::new(swing_rows());
+        let made = crate::game::swing::CombatAnimTable::new(swing_rows());
         assert_eq!(SwingPick::default().pick_non_repeating(&made, 3, 2, no_draw), 0);
     }
 
@@ -3008,7 +3029,7 @@ mod tests {
     /// swing no off-hand row, and both hands (every creature that does not dual wield) the rows of either.
     #[test]
     fn pick_animation_0x00a3b0d0_answers_a_row_of_the_swings_result_and_hands() {
-        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let table = crate::game::swing::CombatAnimTable::new(swing_rows());
         let picks = |result: i32, mask: u8| -> Vec<i32> {
             (0..10)
                 .map(|draw| SwingPick::default().pick_non_repeating(&table, result, mask, || draw))
@@ -3029,12 +3050,12 @@ mod tests {
     /// the hands sit above the result, so hands 1 with result 2 is not hands 2 with result 1.
     #[test]
     fn pick_animation_0x00a3b0d0_keys_the_hands_above_the_result() {
-        let row = |wield, result, animation| crate::swing::AnimRow {
+        let row = |wield, result, animation| crate::game::swing::AnimRow {
             wield,
             result,
             animation,
         };
-        let table = crate::swing::CombatAnimTable::new(vec![row(1, 2, 40), row(2, 1, 50)]);
+        let table = crate::game::swing::CombatAnimTable::new(vec![row(1, 2, 40), row(2, 1, 50)]);
         assert_eq!(SwingPick::default().pick_non_repeating(&table, 2, 1, no_draw), 40);
         assert_eq!(SwingPick::default().pick_non_repeating(&table, 1, 2, no_draw), 50);
     }
@@ -3043,7 +3064,7 @@ mod tests {
     /// twice running never answers the row it answered last, whatever `rand()` draws.
     #[test]
     fn pick_animation_0x00a3b0d0_never_repeats_the_last_row_for_the_same_key() {
-        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let table = crate::game::swing::CombatAnimTable::new(swing_rows());
         for (result, mask) in [(1, 1), (3, 1)] {
             for first in 0..8 {
                 for second in 0..8 {
@@ -3060,7 +3081,7 @@ mod tests {
     /// attacker's swing leaves another's next pick a fresh one, which may be the row the first just played.
     #[test]
     fn pick_animation_0x00a3b0d0_keeps_the_last_pick_per_attacker() {
-        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let table = crate::game::swing::CombatAnimTable::new(swing_rows());
         let (mut one, mut other) = (SwingPick::default(), SwingPick::default());
         assert_eq!(one.pick_non_repeating(&table, 1, 1, || 2), 12);
         assert_eq!(
@@ -3079,7 +3100,7 @@ mod tests {
     /// at 0x00A3B047), so the pick kept for another key is still there.
     #[test]
     fn pick_non_repeating_0x00a3afe0_with_one_row_answers_it_and_keeps_the_last() {
-        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let table = crate::game::swing::CombatAnimTable::new(swing_rows());
         let mut p = SwingPick::default();
         assert_eq!(p.pick_non_repeating(&table, 1, 1, || 2), 12);
         assert_eq!(p.pick_non_repeating(&table, 1, 2, no_draw), 30);
@@ -3094,7 +3115,7 @@ mod tests {
     /// list's order (0x00A3B0A6..0x00A3B0A9), which is the table's for one key.
     #[test]
     fn pick_non_repeating_0x00a3afe0_answers_the_row_at_the_index_in_the_lists_order() {
-        let table = crate::swing::CombatAnimTable::new(swing_rows());
+        let table = crate::game::swing::CombatAnimTable::new(swing_rows());
         let rows: Vec<i32> = (0..4)
             .map(|draw| SwingPick::default().pick_non_repeating(&table, 1, 1, || draw))
             .collect();
@@ -3262,7 +3283,7 @@ mod tests {
         assert!(!timer.update(0.0), "0 - 0 is 0, not below");
         assert!(timer.update(0.001), "below 0");
         assert!(
-            !timer.update(crate::BAND_PERIOD),
+            !timer.update(crate::game::party::BAND_PERIOD),
             "the reload less itself is exactly 0: not due"
         );
         assert!(timer.update(0.001), "then any time more is due");
@@ -3276,11 +3297,11 @@ mod tests {
         let mut timer = BandCountdown::default();
         assert!(timer.update(10.0));
         assert!(
-            !timer.update(crate::BAND_PERIOD / 2.0),
+            !timer.update(crate::game::party::BAND_PERIOD / 2.0),
             "reloaded to the interval, not left at -10"
         );
         assert!(
-            !timer.update(crate::BAND_PERIOD / 2.0),
+            !timer.update(crate::game::party::BAND_PERIOD / 2.0),
             "the interval taken exactly: 0 is not due"
         );
         assert!(timer.update(0.001));
@@ -3295,7 +3316,7 @@ mod tests {
         let mut clock = ticking(0);
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
         assert!(m.update(&mut w, 0.01, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
-        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
     }
 
     /// The timer written -1.0 (`CCObject::SetActive` 0x00698DD5, `CCParty::Add` 0x00637786): the next update is due with no
@@ -3308,7 +3329,7 @@ mod tests {
         assert!(m.update(&mut w, 0.01, lod_cx(), |_| None, 0, &mut clock));
         m.ask();
         assert!(m.update(&mut w, 0.0, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
-        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
     }
 
@@ -3322,7 +3343,7 @@ mod tests {
         assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0]);
         for &id in &ids {
-            assert_eq!(crate::party::band(&w, id), Some(0));
+            assert_eq!(crate::game::party::band(&w, id), Some(0));
         }
     }
 
@@ -3343,8 +3364,8 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::party::band(&w, ids[0]), Some(0));
-        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[0]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
     }
 
     /// 0x006170C3: no controlled creature's area (no controlled creature, or its area id naming no area,
@@ -3366,7 +3387,7 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::party::band(&w, ids[0]), None, "nothing is rebuilt");
+        assert_eq!(crate::game::party::band(&w, ids[0]), None, "nothing is rebuilt");
 
         let (mut w, _) = lod_world(0);
         w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
@@ -3379,7 +3400,7 @@ mod tests {
     fn update_origin_0x006170b0_without_a_layout_is_none() {
         let (mut w, ids) = lod_world(1);
         w.layout_origin = None;
-        assert!(crate::party::get_controlled_creature_area(&w).is_some());
+        assert!(crate::game::party::get_controlled_creature_area(&w).is_some());
         assert_eq!(update_origin(&w), None);
         let mut m = LodManager::default();
         let mut clock = ticking(0);
@@ -3391,7 +3412,7 @@ mod tests {
             0,
             &mut clock
         ));
-        assert_eq!(crate::party::band(&w, ids[0]), None);
+        assert_eq!(crate::game::party::band(&w, ids[0]), None);
     }
 
     /// Due with no origin (`UpdateOrigin` 0x006170B0 false, JZ at 0x006190A0) nothing is rebuilt: the queues an earlier
@@ -3404,12 +3425,12 @@ mod tests {
         let mut slow = ticking(5);
         assert!(m.update(&mut w, 0.5, lod_cx(), |_| Some(near(&ids)), 1, &mut slow));
         assert_eq!(m.waiting(), [0, 0, 1]);
-        assert_eq!(crate::party::band(&w, ids[1]), None);
+        assert_eq!(crate::game::party::band(&w, ids[1]), None);
         m.ask();
         let mut clock = ticking(0);
         assert!(m.update(&mut w, 0.0, lod_cx(), |_| None, 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0], "the entry left is worked off, not dropped");
-        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
     }
 
     /// Not due, the candidates are not asked for, and `ClassifyDistancesTimed` still runs (0x006190B8) on what waits.
@@ -3423,7 +3444,7 @@ mod tests {
         let mut clock = ticking(0);
         assert!(!m.update(&mut w, 0.0, lod_cx(), |_| unreachable!("not due"), 0, &mut clock));
         assert_eq!(m.waiting(), [0, 0, 0]);
-        assert_eq!(crate::party::band(&w, ids[1]), Some(0));
+        assert_eq!(crate::game::party::band(&w, ids[1]), Some(0));
     }
 
     /// `ClassifyDistancesTimed` runs once in every call, due or not (0x006190AB, 0x006190B8): under a budget that lets one entry
@@ -3492,11 +3513,19 @@ mod tests {
         let module = w.module();
         let c = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        crate::set_weapons_drawn(o, true, crate::DrawnHand::Main);
-        o.state.insert(crate::WEAPON_RECORD, 1);
-        assert!(finished_animation_ends_stance(UNEQUIP_ROW, 0, crate::weapons_drawn(o)));
-        o.state.insert(crate::WEAPON_RECORD, 0);
-        assert!(!finished_animation_ends_stance(UNEQUIP_ROW, 0, crate::weapons_drawn(o)));
+        crate::world::creature::set_weapons_drawn(o, true, crate::world::creature::DrawnHand::Main);
+        o.state.insert(crate::world::creature::WEAPON_RECORD, 1);
+        assert!(finished_animation_ends_stance(
+            UNEQUIP_ROW,
+            0,
+            crate::world::creature::weapons_drawn(o)
+        ));
+        o.state.insert(crate::world::creature::WEAPON_RECORD, 0);
+        assert!(!finished_animation_ends_stance(
+            UNEQUIP_ROW,
+            0,
+            crate::world::creature::weapons_drawn(o)
+        ));
     }
 
     /// `SetCombatTrees` replays the animation playing only where the name of the tree its clip is found in changed, compared
@@ -3726,7 +3755,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         let done = on_anim_event_animation_done(&mut w, c, DONE_ROW, false, Sampling::Normal, DONE_ROW);
         assert_eq!(done, AnimationDone::Deactivated);
         let o = w.get(c).unwrap();
@@ -3795,10 +3824,10 @@ mod tests {
 // Contracts of the LodManager's pass timing, queues and origin, through core's public API (DAOLib dev/PARTY.md, "The origin is
 // ChunkManager +0x550"; the exe's address in each name).
 mod lod_tests {
+    use crate::game::party::{BAND_PERIOD, band};
+    use crate::game::performing::{BandCountdown, Candidate, ChunkOrigin, LodManager, PassContext};
     use crate::math::Vec3;
-    use crate::performing::{BandCountdown, Candidate, ChunkOrigin, LodManager, PassContext};
     use crate::test_support::{creature, world};
-    use crate::{BAND_PERIOD, band};
 
     fn cx(explore: bool) -> PassContext {
         PassContext {
@@ -4136,16 +4165,16 @@ mod lod_tests {
     /// controlled creature is in no area either: the two -1s are not taken as the same area.
     #[test]
     fn band_distance_0x006170f0_an_object_in_no_area_is_unmeasured() {
-        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        use crate::game::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::ZERO);
-        w.get_mut(c).unwrap().area = crate::OBJECT_INVALID;
+        w.get_mut(c).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
             UNMEASURED_BAND_DISTANCE
         );
         let hero = w.hero();
-        w.get_mut(hero).unwrap().area = crate::OBJECT_INVALID;
+        w.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 0.0, false),
             UNMEASURED_BAND_DISTANCE
@@ -4156,12 +4185,12 @@ mod lod_tests {
     /// measured, and the 1000 is returned with no factor: a dead small creature's is not x1.5 nor x1.2, a door's not halved.
     #[test]
     fn band_distance_0x006170f0_another_area_is_unmeasured_with_no_factor() {
-        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        use crate::game::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
         let (mut w, _) = world();
-        let elsewhere = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let elsewhere = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = creature(&mut w, elsewhere, 1, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 0.0);
-        let door = w.add(crate::ObjectType::Placeable, "d", "d", elsewhere, Vec3::ZERO);
+        let door = w.add(crate::world::ObjectType::Placeable, "d", "d", elsewhere, Vec3::ZERO);
         assert_eq!(
             band_distance(&w, c, EYE, Some(MODEL), 1.0, false),
             UNMEASURED_BAND_DISTANCE
@@ -4175,7 +4204,7 @@ mod lod_tests {
     /// 0x0061714D: an object with no model is not measured, and no factor is put on the 1000.
     #[test]
     fn band_distance_0x006170f0_no_model_is_unmeasured() {
-        use crate::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
+        use crate::game::performing::{UNMEASURED_BAND_DISTANCE, band_distance};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 0.0);
@@ -4185,10 +4214,16 @@ mod lod_tests {
     /// 0x00617164: the 3-D distance from the point to the model (z counts), not to the object's own position.
     #[test]
     fn band_distance_0x006170f0_is_the_3d_distance_to_the_model() {
-        use crate::performing::band_distance;
+        use crate::game::performing::band_distance;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::new(100.0, 0.0, 0.0));
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::new(100.0, 0.0, 0.0));
+        let p = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            Vec3::new(100.0, 0.0, 0.0),
+        );
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 0.0, false), 5.0);
         assert_eq!(
             band_distance(&w, p, EYE, Some(Vec3::new(0.0, 3.0, 4.0)), 0.0, false),
@@ -4200,7 +4235,7 @@ mod lod_tests {
     /// a size between, and a size of 1e-6 or less (0x006171B8), leave it.
     #[test]
     fn band_distance_0x006170f0_scales_a_creature_by_its_size() {
-        use crate::performing::band_distance;
+        use crate::game::performing::band_distance;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::ZERO);
         assert_eq!(band_distance(&w, c, EYE, Some(MODEL), 1.3, false), 7.5, "ratio 0.69");
@@ -4221,7 +4256,7 @@ mod lod_tests {
     /// float nearest 3.6, where the float product by the float 1.2 is one step above it.
     #[test]
     fn band_distance_0x006170f0_multiplies_the_dead_factor_as_a_double() {
-        use crate::performing::band_distance;
+        use crate::game::performing::band_distance;
         let (mut w, area) = world();
         let other = creature(&mut w, area, 1, Vec3::ZERO);
         crate::test_support::set_health(&mut w, other, 0.0);
@@ -4234,7 +4269,7 @@ mod lod_tests {
     /// position, LOD class and death are as they were.
     #[test]
     fn band_distance_0x006170f0_changes_nothing() {
-        use crate::performing::band_distance;
+        use crate::game::performing::band_distance;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 1, Vec3::new(9.0, 0.0, 0.0));
         crate::test_support::set_health(&mut w, c, 0.0);
@@ -4251,7 +4286,7 @@ mod lod_tests {
     /// x1.2, on top of its size's factor; a living one and a dead active party member are as they are.
     #[test]
     fn band_distance_0x006170f0_scales_the_dead_who_are_not_active_party_members() {
-        use crate::performing::{DEAD_BAND_FACTOR, band_distance};
+        use crate::game::performing::{DEAD_BAND_FACTOR, band_distance};
         let (mut w, area) = world();
         let hero = w.hero();
         let other = creature(&mut w, area, 1, Vec3::ZERO);
@@ -4276,9 +4311,9 @@ mod lod_tests {
     /// 0x00617240: a door (BaseType +0x638 1) has its distance halved; another placeable's is as it is.
     #[test]
     fn band_distance_0x006170f0_halves_a_doors() {
-        use crate::performing::band_distance;
+        use crate::game::performing::band_distance;
         let (mut w, area) = world();
-        let door = w.add(crate::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
+        let door = w.add(crate::world::ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
         assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, true), 2.5);
         assert_eq!(band_distance(&w, door, EYE, Some(MODEL), 0.0, false), 5.0);
     }

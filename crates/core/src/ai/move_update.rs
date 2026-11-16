@@ -4,15 +4,15 @@
 //! attack's or an ability's approach, [`walk`]). What it asks of the area beyond the grid (the physics scene's rays and
 //! heights, the safe-spot search's sphere, the camera's focus) is the host's, given as a [`PathContext`].
 
-use crate::Data;
-use crate::approach::{Approach, TIMEOUT, decides_run_or_walk, fighting, is_in_combat, quick_stall};
-use crate::in_way::Blocked;
+use crate::ai::in_way::Blocked;
+use crate::ai::movement::movement_controller::MovementController;
+use crate::ai::movement::search_block;
+use crate::ai::movement::walkgrid::{Answer, CreatureStamp, Mover, PathSearch, Scene, WalkGrid};
+use crate::game::approach::{Approach, TIMEOUT, decides_run_or_walk, fighting, is_in_combat, quick_stall};
+use crate::game::performing::runs;
 use crate::math::{Vec2, Vec3};
-use crate::movement::movement_controller::MovementController;
-use crate::movement::search_block;
-use crate::movement::walkgrid::{Answer, CreatureStamp, Mover, PathSearch, Scene, WalkGrid};
-use crate::performing::runs;
-use crate::{SafeProbe, World};
+use crate::world::game::Data;
+use crate::world::{World, placement::SafeProbe};
 
 /// The area's safe-spot search the goal's choice asks (`CCArea::GetSafeLocation` 0x0073E370 with reachable 0, or, with a
 /// direction, `CCArea::NearestFree` 0x0073E7F0 toward it): over the grid, about a point within a radius, for a probe and a
@@ -32,20 +32,22 @@ pub struct PathContext<'a> {
 }
 
 /// The ghost flag a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-fn is_ghost(o: &crate::Object) -> bool {
+fn is_ghost(o: &crate::world::Object) -> bool {
     o.state.get("ghost").is_some_and(|&g| g != 0)
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
-/// appearance, [`crate::per_space_of`]: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is wide
+/// appearance, [`crate::game::combat::attack::per_space_of`]: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is wide
 /// follows from it (`Mover::is_wide`, section 12), its class is the ghost flag (`creature+0xC90`: which of the creature
-/// stamps it minds), and its budget the search limit of its AI level ([`crate::approach::search_limit`]).
+/// stamps it minds), and its budget the search limit of its AI level ([`crate::game::approach::search_limit`]).
 pub fn mover_of(data: Option<&dyn Data>, world: &World, object: u32) -> Mover {
     let o = world.get(object);
     Mover {
-        size: crate::per_space_of(data, o.map_or(0, |o| o.appearance)),
+        size: crate::game::combat::attack::per_space_of(data, o.map_or(0, |o| o.appearance)),
         class: u8::from(o.is_some_and(is_ghost)),
-        budget: Some(crate::approach::search_limit(crate::ai_level(world, object))),
+        budget: Some(crate::game::approach::search_limit(crate::game::party::ai_level(
+            world, object,
+        ))),
     }
 }
 
@@ -57,7 +59,7 @@ pub struct PathCall {
     /// just ahead of.
     pub follower: usize,
     /// The creature's model level of detail as its controller keeps it (`MovementController::model_lod`), which with the
-    /// camera's focus gives the far-goal byte of each call ([`crate::approach::goal_far_from_camera_focus`],
+    /// camera's focus gives the far-goal byte of each call ([`crate::game::approach::goal_far_from_camera_focus`],
     /// `MovementPath::Step` 0x00A62640).
     pub level: Option<i32>,
     pub from: Vec2,
@@ -106,7 +108,12 @@ pub fn request_path(
         .get(object)
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.objects.first().copied())
-        .filter(|&t| t != object && world.get(t).is_some_and(|t| t.kind == crate::ObjectType::Creature));
+        .filter(|&t| {
+            t != object
+                && world
+                    .get(t)
+                    .is_some_and(|t| t.kind == crate::world::ObjectType::Creature)
+        });
     let lift = world.slice.time_part(object, "lift");
     let lifted: Vec<(u32, CreatureStamp)> = std::iter::once(object)
         .chain(target)
@@ -119,7 +126,7 @@ pub fn request_path(
     // The rays of RequestPath's end repairs (NearestFree, FanSearch: IsLocationSafe 0x0073DE70) count the other creatures'
     // controllers: the probe is made only for a call that repairs an end.
     let probe = grid.ends_need_rays(search, from, to, mover).then(|| {
-        let mut functions = crate::Functions::new(world);
+        let mut functions = crate::scripting::functions::Functions::new(world);
         functions.data = ctx.data;
         functions.safe_probe(object, false)
     });
@@ -129,7 +136,7 @@ pub fn request_path(
         to,
         mover,
         Some(follower),
-        &|goal| crate::approach::goal_far_from_camera_focus(level.unwrap_or(-1), goal.extend(0.0), ctx.focus),
+        &|goal| crate::game::approach::goal_far_from_camera_focus(level.unwrap_or(-1), goal.extend(0.0), ctx.focus),
         ctx.scene,
         probe.as_ref(),
         &mut world.random,
@@ -169,11 +176,11 @@ const PATH_BLOCKER_REACH_SQUARED: f64 = 25.0;
 /// (+0x4). `OBJECT_INVALID` where the creature has no area (0x006A7E2F) or no placeable is found.
 pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred: Vec3) -> u32 {
     let Some(area) = world.area(object) else {
-        return crate::OBJECT_INVALID;
+        return crate::scripting::value::OBJECT_INVALID;
     };
     crate::world::creature::area_by_x(world, area)
         .into_iter()
-        .filter_map(|id| world.get(id).filter(|o| o.kind == crate::ObjectType::Placeable))
+        .filter_map(|id| world.get(id).filter(|o| o.kind == crate::world::ObjectType::Placeable))
         .find(|p| {
             // SUBPS of the placeable's place from the position (0x006A7EAE), the products and sums on the x87 stack.
             let (dx, dy, dz) = (
@@ -186,7 +193,7 @@ pub fn path_blocker(world: &World, data: Option<&dyn Data>, object: u32, barred:
             f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
                 && crate::world::objects::placeables::covers(data, p, barred.xy())
         })
-        .map_or(crate::OBJECT_INVALID, |p| p.id)
+        .map_or(crate::scripting::value::OBJECT_INVALID, |p| p.id)
 }
 
 /// The radius `PlainApproachGoal` searches about its point at least: the double 0.5 at 0x00AE70F8 (loaded at 0x007A3285).
@@ -275,12 +282,12 @@ pub enum Walk {
 }
 
 /// One update of an approach not yet arrived (the move update 0x007A9130): the timeout (-10), the path found again when
-/// the goal has moved ([`crate::approach::Approach::goal_chosen`]), the walk is over or a search is under way, and the
-/// standing counter (-4). `flag` is the sub-action's flag 1 ([`crate::performing::run_flag`]'s account), deciding run or walk
+/// the goal has moved ([`crate::game::approach::Approach::goal_chosen`]), the walk is over or a search is under way, and the
+/// standing counter (-4). `flag` is the sub-action's flag 1 ([`crate::game::performing::run_flag`]'s account), deciding run or walk
 /// where the walk starts (#277; the update decides again where the path's next waypoint index is 0 or the controller is not
 /// moving, 0x007A935F: `MovementPath::NextWaypoint` 0x00A625E0 answers the follower's index +0x88, and
 /// `MovementController::IsMoving` 0x00A630E0 is, for a controller that is on, the state not idle or, drawn, the anim
-/// controller not yet faded: [`crate::movement::movement_controller::MovementController::is_moving`]).
+/// controller not yet faded: [`crate::ai::movement::movement_controller::MovementController::is_moving`]).
 pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag: bool) -> Walk {
     if approach.timed_out() {
         return Walk::Ended(TIMEOUT);
@@ -313,12 +320,12 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
         // the creature stamps, kinds 5 and 6, and the placeable counter not minded). The budget (0.003 s) is read against the
         // pathfinding world's timer, restarted at the call ([`WalkGrid::restarted_timer`]).
-        let cut = crate::approach::look_ahead_approach(
+        let cut = crate::game::approach::look_ahead_approach(
             &mut path,
             cx.walker.next,
             cx.here.extend(cx.z),
             goal.extend(z),
-            crate::approach::LOOK_AHEAD_BUDGET,
+            crate::game::approach::LOOK_AHEAD_BUDGET,
             |a, b| grid.direct_flagged(a, b, mover, true, true),
             grid.restarted_timer(),
         );
@@ -401,7 +408,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
             }
             Answer::Path { points: path, done } if growing => {
                 // The path as this call leaves it, the walker heading for the waypoint index it had
-                // (`crate::movement::grown_path_next`).
+                // (`crate::ai::movement::grown_path_next`).
                 if !done {
                     approach.search = Some((goal, calls));
                     approach.growing = true;
@@ -411,13 +418,13 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                     // is not moving (0x007A935F).
                     let moving = cx.walker.is_moving(
                         cx.world.movement_enabled(cx.object),
-                        crate::controller_drawn(cx.world, cx.object),
+                        crate::game::party::controller_drawn(cx.world, cx.object),
                     );
                     if decides_run_or_walk(false, moving) {
                         let (start, goal) = (path[0], goal.extend(0.0));
                         cx.walker.running = runs(flag, fighting(cx.world, cx.object), start, goal, &path);
                     }
-                    cx.walker.next = crate::movement::grown_path_next(cx.walker.next, path.len());
+                    cx.walker.next = crate::ai::movement::grown_path_next(cx.walker.next, path.len());
                     cx.walker.path = path;
                 }
             }
@@ -434,7 +441,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
                 // `RequestPath` 0x0073EA80), not the path's ends: a path still growing ends short of its goal.
                 let moving = cx.walker.is_moving(
                     cx.world.movement_enabled(cx.object),
-                    crate::controller_drawn(cx.world, cx.object),
+                    crate::game::party::controller_drawn(cx.world, cx.object),
                 );
                 if decides_run_or_walk(true, moving) {
                     let (start, requested) = (path[0], goal.extend(0.0));
@@ -462,9 +469,10 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
     // Game_CbtSpeed (GetSpeed 0x00A63120), and it faces its target and strafes. The attack's own approach is such a move.
     if cx.strafes {
         let end = cx.walker.path.last().copied().unwrap_or_else(|| goal.extend(0.0));
-        let mut f = crate::Functions::new(cx.world);
+        let mut f = crate::scripting::functions::Functions::new(cx.world);
         f.data = cx.ctx.data;
-        let target = crate::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
+        let target =
+            crate::ai::strafe::within_approach_range(&f, cx.object, end, false, cx.walker.move_target.is_some());
         cx.walker.take_move_target(target);
     }
     // The creature in the walker's way, after the step along the path (the move update's walk part, parameter bit 2,
@@ -474,9 +482,9 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
     if let Some(next) = cx.walker.path.get(cx.walker.next).copied() {
         let at = cx.here.extend(cx.z);
         let fight = is_in_combat(cx.world, cx.object);
-        let mut f = crate::Functions::new(cx.world);
+        let mut f = crate::scripting::functions::Functions::new(cx.world);
         f.data = cx.ctx.data;
-        let verdict = crate::in_way::step(
+        let verdict = crate::ai::in_way::step(
             &mut f,
             cx.object,
             at,
@@ -487,7 +495,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
             &|w, o| is_in_combat(w, o),
             cx.view,
         );
-        if verdict == crate::in_way::Verdict::Blocked {
+        if verdict == crate::ai::in_way::Verdict::Blocked {
             approach.blocked_seen = Some(*cx.blocked);
         }
     }
@@ -496,7 +504,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
         cx.here,
         cx.ms,
         quick_stall(cx.world, cx.object),
-        crate::ai_level(cx.world, cx.object),
+        crate::game::party::ai_level(cx.world, cx.object),
     ) {
         return Walk::Ended(-4);
     }
@@ -506,7 +514,7 @@ pub fn walk<N>(approach: &mut Approach, mut cx: MoveCx<'_, N>, goal: Vec2, flag:
 #[cfg(test)]
 mod search_tests {
     use super::*;
-    use crate::movement::walkgrid::tests::row_of_blocks;
+    use crate::ai::movement::walkgrid::tests::row_of_blocks;
 
     /// One RequestPath call over `grid` as the host makes it ([`request_path`]): the mover's stamp lifted in place about the
     /// search and put back, a walker that has not moved along its path.
@@ -779,7 +787,10 @@ mod search_tests {
             }
         }
         assert!(matches!(last, Answer::Barred(_)), "{last:?}");
-        assert_eq!(world.path_blockers.get(&object), Some(&crate::OBJECT_INVALID));
+        assert_eq!(
+            world.path_blockers.get(&object),
+            Some(&crate::scripting::value::OBJECT_INVALID)
+        );
     }
 
     /// Placeable patches for [`path_blocker`]'s tests: appearance [`SMALL`] a 2 by 2 patch of 1 m cells about the placeable
@@ -800,7 +811,7 @@ mod search_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+        fn walk_patch(&self, appearance: i32, state: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
             if state != 0 {
                 return None;
             }
@@ -811,7 +822,7 @@ mod search_tests {
                 _ => return None,
             };
             let half = (side - 1) as f32 * 0.5;
-            Some(crate::movement::walkgrid::WalkPatch {
+            Some(crate::ai::movement::walkgrid::WalkPatch {
                 columns: side,
                 rows: side,
                 cell: 1.0,
@@ -826,9 +837,9 @@ mod search_tests {
     fn area_with_creature() -> (World, u32, u32) {
         let mut world = World::default();
         let module = world.module();
-        let area = world.add(crate::ObjectType::Area, "area", "area", module, Vec3::ZERO);
+        let area = world.add(crate::world::ObjectType::Area, "area", "area", module, Vec3::ZERO);
         let creature = world.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "walker",
             "walker",
             area,
@@ -839,7 +850,7 @@ mod search_tests {
 
     /// A placeable of an appearance put in an area.
     fn placeable(world: &mut World, area: u32, appearance: i32, at: Vec3) -> u32 {
-        let id = world.add(crate::ObjectType::Placeable, "p", "p", area, at);
+        let id = world.add(crate::world::ObjectType::Placeable, "p", "p", area, at);
         world.get_mut(id).unwrap().appearance = appearance;
         id
     }
@@ -848,15 +859,15 @@ mod search_tests {
     #[test]
     fn path_blocker_0x006a7e10_answers_none_for_a_creature_with_no_area() {
         let mut world = World::default();
-        let creature = world.add(crate::ObjectType::Creature, "walker", "walker", 999, Vec3::ZERO);
+        let creature = world.add(crate::world::ObjectType::Creature, "walker", "walker", 999, Vec3::ZERO);
         placeable(&mut world, 999, BIG, Vec3::ZERO);
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
-            crate::OBJECT_INVALID
+            crate::scripting::value::OBJECT_INVALID
         );
         assert_eq!(
             path_blocker(&world, Some(&Patches), 12345, Vec3::ZERO),
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             "no creature"
         );
     }
@@ -887,7 +898,7 @@ mod search_tests {
         let far = placeable(&mut world, area, BIG, Vec3::new(5.01, 0.0, 0.0));
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
-            crate::OBJECT_INVALID
+            crate::scripting::value::OBJECT_INVALID
         );
         world.get_mut(far).unwrap().position = Vec3::new(3.0, 4.0, 0.0);
         assert_eq!(
@@ -904,7 +915,7 @@ mod search_tests {
         let above = placeable(&mut world, area, BIG, Vec3::new(0.0, 0.0, 6.0));
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
-            crate::OBJECT_INVALID
+            crate::scripting::value::OBJECT_INVALID
         );
         world.get_mut(above).unwrap().position = Vec3::new(0.0, 0.0, 4.0);
         assert_eq!(
@@ -930,21 +941,29 @@ mod search_tests {
         placeable(&mut world, area, SMALL, Vec3::new(4.0, 0.0, 0.0));
         // Its state has no patch.
         let shut = placeable(&mut world, area, BIG, Vec3::new(1.0, 0.0, 0.0));
-        world.get_mut(shut).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        world
+            .get_mut(shut)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 1);
         placeable(&mut world, area, EMPTY, Vec3::new(0.5, 0.0, 0.0));
         // An appearance the host has no patches for.
         placeable(&mut world, area, 77, Vec3::ZERO);
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
-            crate::OBJECT_INVALID
+            crate::scripting::value::OBJECT_INVALID
         );
         assert_eq!(
             path_blocker(&world, None, creature, Vec3::ZERO),
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             "no host data"
         );
         // A patch for the state, and it covers.
-        world.get_mut(shut).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        world
+            .get_mut(shut)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 0);
         assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), shut);
     }
 
@@ -966,13 +985,13 @@ mod search_tests {
     fn path_blocker_0x006a7e10_tests_only_the_placeables_of_the_creatures_area() {
         let (mut world, area, creature) = area_with_creature();
         let module = world.module();
-        let other = world.add(crate::ObjectType::Area, "other", "other", module, Vec3::ZERO);
+        let other = world.add(crate::world::ObjectType::Area, "other", "other", module, Vec3::ZERO);
         placeable(&mut world, other, BIG, Vec3::ZERO);
-        let bystander = world.add(crate::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let bystander = world.add(crate::world::ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         world.get_mut(bystander).unwrap().appearance = BIG;
         assert_eq!(
             path_blocker(&world, Some(&Patches), creature, Vec3::ZERO),
-            crate::OBJECT_INVALID
+            crate::scripting::value::OBJECT_INVALID
         );
         let here = placeable(&mut world, area, BIG, Vec3::new(0.5, 0.0, 0.0));
         assert_eq!(path_blocker(&world, Some(&Patches), creature, Vec3::ZERO), here);
@@ -1089,7 +1108,7 @@ mod search_tests {
         };
         assert_eq!(
             world.path_blockers.get(&object),
-            Some(&crate::OBJECT_INVALID),
+            Some(&crate::scripting::value::OBJECT_INVALID),
             "no placeable yet"
         );
         let barred = at.extend(g.ground(at));
@@ -1141,12 +1160,12 @@ mod search_tests {
         };
         let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
         // A command with no object: the creature on the line is no target, and its stamp refuses the straight walk.
-        world.get_mut(mover).unwrap().current = Some(crate::CommandData::default());
+        world.get_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
         let not_lifted = ask(&mut world, &mut g);
         assert!(!straight(&not_lifted), "{not_lifted:?}");
         assert_eq!(g.creature_stamp(target), Some(&stamp));
         // The walk's target: lifted, the straight walk passes; back in place after.
-        world.get_mut(mover).unwrap().current = Some(crate::CommandData {
+        world.get_mut(mover).unwrap().current = Some(crate::game::commands::CommandData {
             objects: vec![target],
             ..Default::default()
         });
@@ -1412,14 +1431,14 @@ mod search_tests {
     fn set_start_0x00a62990_the_stored_ends_make_a_growing_path_long() {
         let start = Vec3::ZERO;
         let path = [start, Vec3::new(1.0, 0.0, 0.0)];
-        assert!(crate::performing::runs(
+        assert!(crate::game::performing::runs(
             true,
             false,
             start,
             Vec3::new(10.0, 0.0, 0.0),
             &path
         ));
-        assert!(!crate::performing::runs(true, false, start, path[1], &path));
+        assert!(!crate::game::performing::runs(true, false, start, path[1], &path));
     }
 
     /// `MovementPath::SetGoal` (0x00A629C0, from RequestPath 0x0073EDC3): a straight walk's path ends on the to point the call
@@ -1477,14 +1496,14 @@ mod search_tests {
     fn set_goal_0x00a629c0_the_stored_goal_decides_a_short_paths_run() {
         let start = Vec3::ZERO;
         let path = [start, Vec3::new(1.0, 0.0, 0.0)];
-        assert!(!crate::performing::runs(
+        assert!(!crate::game::performing::runs(
             true,
             false,
             start,
             Vec3::new(2.0, 0.0, 0.0),
             &path
         ));
-        assert!(crate::performing::runs(
+        assert!(crate::game::performing::runs(
             true,
             false,
             start,
@@ -1501,7 +1520,7 @@ mod search_tests {
         let (mover, target) = (Vec2::new(5.0, 0.0), Vec2::ZERO);
         let ahead = Vec2::new(4.0, 0.0);
         let direct = |p: Vec2| p.distance(ahead) > 0.01;
-        let goal = crate::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &direct)
+        let goal = crate::game::party::flee::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &direct)
             .expect("a candidate the straight walk reaches");
         assert!(direct(goal));
         assert!(
@@ -1510,7 +1529,8 @@ mod search_tests {
         );
         assert!((goal.distance(target) - 4.0).abs() < 1e-4);
         // The same fan with every straight walk passing takes the first candidate, straight away from the target.
-        let first = crate::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &|_| true);
+        let first =
+            crate::game::party::flee::flee_goal(mover, target, 4.0, 0.5, &mut |n| n / 2, &|_, _| true, &|_| true);
         assert!(first.is_some_and(|p| p.distance(ahead) < 1e-4), "{first:?}");
     }
 
@@ -1746,7 +1766,7 @@ mod search_tests {
                 Walk::Going(_) => None,
             }
         });
-        assert_eq!(ended, Some(crate::PATH_ACTION_REQUIRED));
+        assert_eq!(ended, Some(crate::game::commands::PATH_ACTION_REQUIRED));
         assert!(world.path_blockers.contains_key(&1));
     }
 
@@ -1768,11 +1788,12 @@ mod search_tests {
     /// walk stops and answers 1, whatever the path; outside it goes on.
     #[test]
     fn move_update_within_the_band_arrives() {
-        let band = crate::approach::Band::ranged(Vec2::new(10.0, 0.0), 3.0, 1.0);
+        let band = crate::game::approach::Band::ranged(Vec2::new(10.0, 0.0), 3.0, 1.0);
         assert!(band.holds(Vec2::new(12.0, 0.0)), "2 m off a float 2 of 2");
         assert!(band.holds(Vec2::new(12.04, 0.0)), "within the 0.05");
         assert!(!band.holds(Vec2::new(12.1, 0.0)));
-        let (arrived, float2, gave_up) = crate::ranged_run(band.holds(Vec2::new(12.0, 0.0)), true, band.float2, 1.0);
+        let (arrived, float2, gave_up) =
+            crate::game::combat::attack::ranged_run(band.holds(Vec2::new(12.0, 0.0)), true, band.float2, 1.0);
         assert!(arrived && !gave_up);
         assert_eq!(float2, band.float2);
     }
@@ -1781,10 +1802,19 @@ mod search_tests {
     /// goes on while float 2 - 1 is above both personal spaces.
     #[test]
     fn move_update_no_sight_cuts_float_two_by_one() {
-        assert_eq!(crate::ranged_run(true, false, 5.0, 1.0), (false, 4.0, false));
-        assert_eq!(crate::ranged_run(true, false, 2.5, 1.0), (false, 1.5, false));
+        assert_eq!(
+            crate::game::combat::attack::ranged_run(true, false, 5.0, 1.0),
+            (false, 4.0, false)
+        );
+        assert_eq!(
+            crate::game::combat::attack::ranged_run(true, false, 2.5, 1.0),
+            (false, 1.5, false)
+        );
         // Outside the band the sight is not asked and float 2 stays.
-        assert_eq!(crate::ranged_run(false, false, 5.0, 1.0), (false, 5.0, false));
+        assert_eq!(
+            crate::game::combat::attack::ranged_run(false, false, 5.0, 1.0),
+            (false, 5.0, false)
+        );
     }
 
     /// `MoveUpdate` 0x007A971C-0x007A973E: float 2 - 1 at most both personal spaces (`PersonalSpaces` 0x00695320), or not
@@ -1792,21 +1822,27 @@ mod search_tests {
     #[test]
     fn move_update_no_sight_at_the_personal_spaces_gives_up() {
         assert_eq!(
-            crate::ranged_run(true, false, 2.0, 1.0),
+            crate::game::combat::attack::ranged_run(true, false, 2.0, 1.0),
             (false, 2.0, true),
             "the cut equal to the spaces"
         );
-        assert_eq!(crate::ranged_run(true, false, 1.5, 1.0), (false, 1.5, true));
-        let (arrived, _, gave_up) = crate::ranged_run(true, false, f32::NAN, 1.0);
+        assert_eq!(
+            crate::game::combat::attack::ranged_run(true, false, 1.5, 1.0),
+            (false, 1.5, true)
+        );
+        let (arrived, _, gave_up) = crate::game::combat::attack::ranged_run(true, false, f32::NAN, 1.0);
         assert!(!arrived && gave_up, "a NaN compare jumps to -6");
     }
 
     /// `MoveUpdate`: within the band with the sight seen, the walk arrives (1).
     #[test]
     fn move_update_within_the_band_with_a_sight_arrives() {
-        assert_eq!(crate::ranged_run(true, true, 5.0, 1.0), (true, 5.0, false));
         assert_eq!(
-            crate::ranged_run(true, true, 1.0, 1.0),
+            crate::game::combat::attack::ranged_run(true, true, 5.0, 1.0),
+            (true, 5.0, false)
+        );
+        assert_eq!(
+            crate::game::combat::attack::ranged_run(true, true, 1.0, 1.0),
             (true, 1.0, false),
             "no cut where seen"
         );
@@ -1814,7 +1850,7 @@ mod search_tests {
 
     /// A stall armed by its first update, then `n` standing updates of `ms` each: the update it fails on, if any.
     fn stands_until(ms: f32, quick: bool, ai_level: i32, n: usize) -> Option<usize> {
-        let mut stall = crate::Stall::default();
+        let mut stall = crate::game::combat::melee_ring::Stall::default();
         let here = Vec2::new(3.0, 3.0);
         assert!(!stall.stood(here, ms, quick, ai_level), "the first update is a step");
         (1..=n).find(|_| stall.stood(here, ms, quick, ai_level))
@@ -1824,7 +1860,7 @@ mod search_tests {
     /// arms the count and zeroes it.
     #[test]
     fn move_update_a_step_zeroes_the_standing_count() {
-        let mut stall = crate::Stall::default();
+        let mut stall = crate::game::combat::melee_ring::Stall::default();
         let mut here = Vec2::ZERO;
         assert!(!stall.stood(here, 100.0, true, 4));
         for _ in 0..9 {
@@ -1838,7 +1874,7 @@ mod search_tests {
         }
         assert!(stall.stood(here, 100.0, true, 4), "1100 ms is");
         // A 1 cm step (0.0001 squared) is standing.
-        let mut short = crate::Stall::default();
+        let mut short = crate::game::combat::melee_ring::Stall::default();
         let mut at = Vec2::ZERO;
         assert!(!short.stood(at, 100.0, true, 4));
         let failed = (0..20).find(|_| {
@@ -1919,7 +1955,7 @@ mod search_tests {
     /// 0x007A9240-0x007A92A7, the search then answering 4: a fresh search (flag 3) asks the controller's stop only of a walk
     /// not yet begun (`StopMovement(!flag 0)`, 0x007A9288), its path dropped; a begun walk keeps moving, to the waypoint it
     /// held and no farther (`HoldAtWaypoint` 0x007A926E, `FinishDirectPath` 0x007A944E). The blocked state settles as state 3
-    /// for [`crate::in_way::SETTLE_MS`] (0x007A92A1).
+    /// for [`crate::ai::in_way::SETTLE_MS`] (0x007A92A1).
     #[test]
     fn move_update_a_fresh_search_stops_only_a_walk_not_begun_and_settles() {
         for first_run_over in [false, true] {
@@ -1928,7 +1964,7 @@ mod search_tests {
             let held = Vec2::new(a.x, a.y + 0.5);
             let mut world = World::default();
             let mut walker = walking(a, held);
-            walker.motion = crate::movement::Motion::Moving;
+            walker.motion = crate::ai::movement::Motion::Moving;
             let mut blocked = Blocked::Clear;
             let mut approach = Approach {
                 begun: first_run_over,
@@ -1940,12 +1976,12 @@ mod search_tests {
             if first_run_over {
                 assert_eq!(walker.path, vec![held.extend(0.0), held.extend(0.0)]);
                 assert_eq!(walker.next, 1);
-                assert_eq!(walker.motion, crate::movement::Motion::Moving);
+                assert_eq!(walker.motion, crate::ai::movement::Motion::Moving);
             } else {
                 assert!(walker.path.is_empty(), "the path dropped");
-                assert_eq!(walker.motion, crate::movement::Motion::Stopping);
+                assert_eq!(walker.motion, crate::ai::movement::Motion::Stopping);
             }
-            assert_eq!(blocked, Blocked::Settling(crate::in_way::SETTLE_MS));
+            assert_eq!(blocked, Blocked::Settling(crate::ai::in_way::SETTLE_MS));
         }
     }
 

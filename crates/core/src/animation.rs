@@ -37,15 +37,15 @@ pub struct StepRows<'a> {
 /// length of the node the creature's own trees have for the row (0x00A5F7BF), `own_seconds` truncated to whole milliseconds
 /// (`AnimClip::GetLengthMs` 0x00A38ED0: the float times the double 1000.0 at 0x00AEBC00, a product exact before the
 /// truncation, so no length a float step under a millisecond rounds up to it); else, where the row has an AnimName
-/// (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB), [`crate::cast::MISSING_NODE_MS`], as
+/// (`GdaTables::GetAnimName` 0x005CB720's found flag, 0x00A5F7FB), [`crate::game::cast::MISSING_NODE_MS`], as
 /// `GetNodeLengthByName` (0x00A5EE50) answers it where no tree has the clip; else 0.
 pub fn get_node_length_by_id(row: i32, own_seconds: Option<f32>, has_anim_name: bool) -> i32 {
     if row == 0 {
         return 0;
     }
     match own_seconds {
-        Some(seconds) => (f64::from(seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32,
-        None if has_anim_name => crate::cast::MISSING_NODE_MS,
+        Some(seconds) => (f64::from(seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32,
+        None if has_anim_name => crate::game::cast::MISSING_NODE_MS,
         None => 0,
     }
 }
@@ -92,7 +92,7 @@ pub fn animation_length(animated: bool, row: i32, own_seconds: Option<f32>, has_
 /// `AnimBase::SetAnimationTime` 0x00A5F100, times 1000.0 at 0x00A5F21A and truncated by 0x008E34F0); 0 for a clip not
 /// playing (no row, no name, no tree for it: 0x00A5F9B5, 0x00A5F234).
 pub fn animation_time_ms(seconds: Option<f32>) -> i32 {
-    seconds.map_or(0, |s| (s * crate::ai_slice::MS_PER_SECOND) as i32)
+    seconds.map_or(0, |s| (s * crate::ai::ai_slice::MS_PER_SECOND) as i32)
 }
 
 /// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780): the time in whole milliseconds (the seconds x 1000.0, 0x00AEBC00,
@@ -355,10 +355,10 @@ mod tests {
     #[test]
     fn cc_object_is_animation_looping_0x00695390_asks_is_animation_looping_0x00a5e940() {
         let loops = |model: ClipNodeLoops, row: i32| {
-            let mut world = crate::World::default();
-            let c = world.add(crate::ObjectType::Creature, "c", "", 0, crate::math::Vec3::ZERO);
+            let mut world = crate::world::World::default();
+            let c = world.add(crate::world::ObjectType::Creature, "c", "", 0, crate::math::Vec3::ZERO);
             let d = rows(model);
-            let mut f = crate::Functions::new(&mut world);
+            let mut f = crate::scripting::functions::Functions::new(&mut world);
             f.data = Some(&d);
             f.animation_loops(c, row)
         };
@@ -384,7 +384,7 @@ mod tests {
     /// AnimName is `MISSING_NODE_MS` (0x00A5F7FB not taken); no node and no AnimName is 0.
     #[test]
     fn get_node_length_by_id_0x00a5f7a0() {
-        use crate::cast::MISSING_NODE_MS;
+        use crate::game::cast::MISSING_NODE_MS;
         assert_eq!(get_node_length_by_id(NO_ROW, Some(CLIP_SECONDS), true), 0);
         assert_eq!(get_node_length_by_id(ROW, Some(CLIP_SECONDS), true), CLIP_MS);
         assert_eq!(get_node_length_by_id(ROW, None, true), MISSING_NODE_MS);
@@ -414,7 +414,7 @@ mod tests {
     /// where the row has an AnimName (`GetNodeLengthByName` 0x00A5EE50, past 0x00A5F7FB), else 0.
     #[test]
     fn animation_length_0x00694e50_a_missing_node_is_missing_node_ms_where_named() {
-        use crate::cast::MISSING_NODE_MS;
+        use crate::game::cast::MISSING_NODE_MS;
         assert_eq!(animation_length(true, ROW, None, true), MISSING_NODE_MS);
         assert_eq!(animation_length(true, ROW, None, false), 0);
     }
@@ -432,16 +432,28 @@ mod tests {
     /// missing from the trees counts −1000 ms; a clip of its own counts its length.
     #[test]
     fn animation_length_0x00694e50_measures_the_conjures_clips() {
-        use crate::cast::MISSING_NODE_MS;
-        let seconds = |ms: i32| crate::movement::ms_seconds(ms);
+        use crate::game::cast::MISSING_NODE_MS;
+        let seconds = |ms: i32| crate::ai::movement::ms_seconds(ms);
         let none = seconds(animation_length(false, ROW, None, true));
-        assert_eq!(crate::conjure_seconds(none, Some(none), 2, -1.0), 0.0);
-        assert_eq!(crate::conjure_seconds(none, Some(none), 2, 0.5), 0.5);
+        assert_eq!(
+            crate::game::combat::ability::conjure_seconds(none, Some(none), 2, -1.0),
+            0.0
+        );
+        assert_eq!(
+            crate::game::combat::ability::conjure_seconds(none, Some(none), 2, 0.5),
+            0.5
+        );
         let missing = seconds(animation_length(true, ROW, None, true));
         assert_eq!(missing, MISSING_NODE_MS as f32 / 1000.0);
-        assert_eq!(crate::conjure_seconds(missing, Some(missing), 2, -1.0), -3.0);
+        assert_eq!(
+            crate::game::combat::ability::conjure_seconds(missing, Some(missing), 2, -1.0),
+            -3.0
+        );
         let own = seconds(animation_length(true, ROW, Some(1.5), true));
-        assert_eq!(crate::conjure_seconds(own, Some(own), 2, -1.0), 4.5);
+        assert_eq!(
+            crate::game::combat::ability::conjure_seconds(own, Some(own), 2, -1.0),
+            4.5
+        );
     }
 
     /// The rows of the step-length tests: 10 runs on into 11 and then the loop 12; 20 is the deathblow attack row, 21 the
@@ -751,7 +763,7 @@ mod tests {
         assert_eq!(*asked.borrow(), ["a", "b"]);
         let seconds = trees::model_animation_tree_get_clip_length(answer);
         assert_eq!(seconds, trees::NO_CLIP_LENGTH);
-        assert_eq!((f64::from(seconds) * 1000.0) as i32, crate::cast::MISSING_NODE_MS);
+        assert_eq!((f64::from(seconds) * 1000.0) as i32, crate::game::cast::MISSING_NODE_MS);
         // ReleaseClipAttachments' JLE at 0x00A6043F: -1000 ms stops nothing.
         assert!(crate::audio::release_clip_attachments(&mut kept_sounds(), "walk", seconds).is_empty());
     }
@@ -783,8 +795,11 @@ mod tests {
     /// `GetNodeLengthByName`'s -1000 ms for a clip no tree has; no AnimName never asks it, 0.
     #[test]
     fn get_node_length_by_name_0x00a5ee50_through_get_node_length_by_id() {
-        assert_eq!(get_node_length_by_id(ROW, None, true), crate::cast::MISSING_NODE_MS);
-        assert_eq!(crate::cast::MISSING_NODE_MS, -1000);
+        assert_eq!(
+            get_node_length_by_id(ROW, None, true),
+            crate::game::cast::MISSING_NODE_MS
+        );
+        assert_eq!(crate::game::cast::MISSING_NODE_MS, -1000);
         assert_eq!(get_node_length_by_id(ROW, None, false), 0);
     }
 
@@ -817,7 +832,10 @@ mod tests {
     /// 0x00A5F7FB not taken, 0x00A5F800: no own node and an AnimName is `GetNodeLengthByName`'s `MISSING_NODE_MS`.
     #[test]
     fn get_node_length_by_id_0x00a5f7a0_no_node_with_an_anim_name_is_missing_node_ms() {
-        assert_eq!(get_node_length_by_id(ROW, None, true), crate::cast::MISSING_NODE_MS);
+        assert_eq!(
+            get_node_length_by_id(ROW, None, true),
+            crate::game::cast::MISSING_NODE_MS
+        );
     }
 
     /// 0x00A5F7FB taken: no own node and no AnimName is 0.
@@ -832,7 +850,10 @@ mod tests {
         assert_eq!(animation_length(false, ROW, Some(CLIP_SECONDS), true), 0);
         assert_eq!(animation_length(false, ROW, None, true), 0);
         assert_eq!(animation_length(true, ROW, Some(CLIP_SECONDS), true), CLIP_MS);
-        assert_eq!(animation_length(true, ROW, None, true), crate::cast::MISSING_NODE_MS);
+        assert_eq!(
+            animation_length(true, ROW, None, true),
+            crate::game::cast::MISSING_NODE_MS
+        );
         assert_eq!(animation_length(true, NO_ROW, Some(CLIP_SECONDS), true), 0);
     }
 
@@ -864,7 +885,10 @@ mod animation_tests {
     };
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{Data, EffectData, ObjectType, World};
+    use crate::{
+        game::effects::EffectData,
+        world::{ObjectType, World, game::Data},
+    };
 
     /// anim_base's columns the play reads, by row: Type, Replacement, TransitionTo.
     struct Rows(Vec<(i32, i32, i32, i32)>);
@@ -920,7 +944,7 @@ mod animation_tests {
     fn animation_step_length_adds_the_deathblow_rows_of_the_event_branch() {
         let (mut w, area) = world();
         let (victim, _) = victim_and_killer(&mut w, area, 3, 2);
-        let rows = crate::killer_rows(&w, victim);
+        let rows = crate::game::effects::death::killer_rows(&w, victim);
         // 0x0069584F, 0x00695888: the victim's own record 3 (dual) gives 0x152, its killer's 2 (two-handed) 0x16D.
         assert_eq!(rows, Some((0x152, 0x16D)));
         let event_1f = |r: i32, id: i32| (r == 10 && id == 0x1f).then_some(400);
@@ -968,19 +992,25 @@ mod animation_tests {
     fn animation_step_length_killer_rows_follow_the_death_effect() {
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 0, 1);
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0x16C)));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim),
+            Some((0x150, 0x16C))
+        );
         w.get_mut(killer).unwrap().state.insert("weapon_record", -1);
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // 0x006BF931: no invalid-word filter, so an invalid death effect's creator still gives the row.
         w.get_mut(killer).unwrap().state.insert("weapon_record", 1);
         for e in &mut w.get_mut(victim).unwrap().effects {
             e.invalid = true;
         }
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0x16C)));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim),
+            Some((0x150, 0x16C))
+        );
         w.get_mut(victim).unwrap().effects.clear();
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::ZERO);
-        assert_eq!(crate::killer_rows(&w, door), None);
+        assert_eq!(crate::game::effects::death::killer_rows(&w, door), None);
         // GetEventTimeMs 0x00A38780: the first event of the id, in whole milliseconds.
         assert_eq!(event_time_ms([(5, 0.1), (31, 1.2349), (31, 2.0)], 31), Some(1234));
         assert_eq!(event_time_ms([(5, 0.1)], 31), None);
@@ -1013,13 +1043,22 @@ mod animation_tests {
         assert_eq!(get_deathblow_attack_animation_id(4), 0);
         let (mut w, area) = world();
         let (victim, killer) = victim_and_killer(&mut w, area, 2, 3);
-        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.0), Some(0x151));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
+            Some(0x151)
+        );
         w.get_mut(victim)
             .unwrap()
             .state
             .remove(crate::world::creature::WEAPON_RECORD);
-        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.0), Some(0));
-        assert_eq!(crate::killer_rows(&w, killer).map(|r| r.0), Some(0x152));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.0),
+            Some(0)
+        );
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, killer).map(|r| r.0),
+            Some(0x152)
+        );
     }
 
     /// 0x006BF98C to 0x006BF99A and 0x006BF9BA: a killer with one weapon, with a shield (id 1) or without (id 0), gives the death row 0x16C.
@@ -1029,7 +1068,10 @@ mod animation_tests {
         assert_eq!(get_killer_death_animation(1), 0x16C);
         let (mut w, area) = world();
         let (victim, _) = victim_and_killer(&mut w, area, -1, 0);
-        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.1), Some(0x16C));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.1),
+            Some(0x16C)
+        );
     }
 
     /// 0x006BF99C to 0x006BF9A4: a killer with the two-handed record (id 2) gives 0x16D.
@@ -1056,7 +1098,7 @@ mod animation_tests {
             .unwrap()
             .state
             .remove(crate::world::creature::WEAPON_RECORD);
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
     }
 
     /// 0x006BF900 to 0x006BF965: the killer is the creator of the first death effect (type 7) the creature holds. An effect of
@@ -1086,8 +1128,14 @@ mod animation_tests {
             ..EffectData::default()
         });
         // The killer's record 3, not the victim's 0 (0x16C) nor the other creature's 2 (0x16D).
-        assert_eq!(crate::killer_rows(&w, victim).map(|r| r.1), Some(0x16E));
-        assert_eq!(crate::killer_rows(&w, killer).map(|r| r.0), Some(0x152));
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, victim).map(|r| r.1),
+            Some(0x16E)
+        );
+        assert_eq!(
+            crate::game::effects::death::killer_rows(&w, killer).map(|r| r.0),
+            Some(0x152)
+        );
     }
 
     /// 0x006BF94D, 0x006BF958: no death effect gives 0; 0x006BF976: a first death effect whose creator is no creature
@@ -1110,14 +1158,14 @@ mod animation_tests {
                 ..EffectData::default()
             },
         );
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
         // Only effects of other types: none is a death effect.
         w.get_mut(victim).unwrap().effects = vec![EffectData {
             kind: 8,
             creator: killer,
             ..EffectData::default()
         }];
-        assert_eq!(crate::killer_rows(&w, victim), Some((0x150, 0)));
+        assert_eq!(crate::game::effects::death::killer_rows(&w, victim), Some((0x150, 0)));
     }
 
     /// A play call on `object`: the creature has every row below 100, plays on a base, and its step is a second.
@@ -1296,12 +1344,19 @@ mod animation_tests {
     /// (`SyncAlign::SetRate` 0x007C1690), `ApplyRootMotion` (0x006A3150) walks the root by it (`AdjustRootMotion` 0x007C1B70, `StepToGoal`
     /// 0x007C1880), and the deathblow's end (`Commands::DeathblowEnd` 0x00747360) reverses it.
     mod paired_animation {
+        use crate::ai::movement::MANUAL_PLACEMENT;
         use crate::animation::sync_align::{ATTACKER_ATTACH_EVENT, HOOK_ID, SyncRequest, VICTIM_ATTACH_EVENT};
         use crate::math::Quat;
         use crate::math::Vec3;
-        use crate::movement::MANUAL_PLACEMENT;
         use crate::test_support::{creature, world};
-        use crate::{CommandData, DEATHBLOW, Data, Functions, World, ranged_spaces};
+        use crate::{
+            game::{
+                combat::attack::ranged_spaces,
+                commands::{CommandData, DEATHBLOW},
+            },
+            scripting::functions::Functions,
+            world::{World, game::Data},
+        };
 
         /// Fixture: how close two floats of a test must be to be the same.
         const TOLERANCE: f32 = 1e-5;
@@ -1352,15 +1407,16 @@ mod animation_tests {
             let (mut w, attacker, victim) = deathblow_pair();
             let mut f = Functions::new(&mut w);
             f.data = Some(&NoTables);
-            let stand_off = ranged_spaces(&f, attacker, victim) + crate::sync::DEATHBLOW_STAND_OFF;
-            let placed = crate::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
+            let stand_off = ranged_spaces(&f, attacker, victim) + crate::game::sync::DEATHBLOW_STAND_OFF;
+            let placed =
+                crate::game::combat::deathblow::deathblow_bind(&mut f, attacker, victim, 0, Some(1), Some(1)).unwrap();
             let at = placed.position.unwrap();
             assert!(
                 near(at.x, VICTIM_AT.x - stand_off) && near(at.y, 0.0),
                 "{at:?} for a stand-off of {stand_off}"
             );
             assert!(near(placed.facing.unwrap(), Vec3::X.to_angle()), "faces the victim");
-            assert_eq!(placed.percentage, crate::sync::DEATHBLOW_SLIDE_SHARE);
+            assert_eq!(placed.percentage, crate::game::sync::DEATHBLOW_SLIDE_SHARE);
             // Bound to the victim, its controller off (+0x420).
             assert_eq!(w.sync_align(attacker).unwrap().bound, Some(victim));
             assert_eq!(w.get(attacker).unwrap().state[MANUAL_PLACEMENT], 1);
@@ -1412,7 +1468,7 @@ mod animation_tests {
                 &RATE.to_string(),
             );
             assert!(w.sync_rate_runs(attacker));
-            crate::animation::sync_align::on_command_started(&mut w, attacker, crate::PLAY_ANIMATION);
+            crate::animation::sync_align::on_command_started(&mut w, attacker, crate::game::commands::PLAY_ANIMATION);
             assert!(!w.sync_rate_runs(attacker));
         }
 
@@ -1420,9 +1476,16 @@ mod animation_tests {
         #[test]
         fn a_living_attacker_with_its_manual_placement_set_is_placed_plainly() {
             let (mut w, attacker, victim) = deathblow_pair();
-            assert!(!crate::movement::plain_placed(&mut w, Some(&NoTables), attacker));
-            crate::deathblow_bind(&mut Functions::new(&mut w), attacker, victim, 0, Some(1), Some(1));
-            assert!(crate::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+            assert!(!crate::ai::movement::plain_placed(&mut w, Some(&NoTables), attacker));
+            crate::game::combat::deathblow::deathblow_bind(
+                &mut Functions::new(&mut w),
+                attacker,
+                victim,
+                0,
+                Some(1),
+                Some(1),
+            );
+            assert!(crate::ai::movement::plain_placed(&mut w, Some(&NoTables), attacker));
         }
     }
 
@@ -1503,13 +1566,24 @@ mod animation_tests {
     /// the holder's slot 0x70, `CCCreature::SEffectsHolder_OnSyncEffectApplied` 0x006B9170) and its give-back at the 32's end
     /// (`Commands::ExecuteEffectEnd` 0x00747250).
     mod sync_effect_start {
+        use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
         use crate::math::Vec3;
-        use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT};
-        use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+        use crate::scripting::commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
         use crate::test_support::{creature, world};
         use crate::{
-            CommandData, Data, EXECUTE_EFFECT, EffectData, Engine, EngineArguments, EngineData, Functions, Machine, Op,
-            SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED, Script, Value, World,
+            game::{
+                commands::{CommandData, EXECUTE_EFFECT},
+                effects::{
+                    EffectData, EngineArguments,
+                    animation::{SYNC_FLAG_STARTED, SYNC_FLAG_TREE_ADDED, SYNC_FLAG_UNCOLLIDED},
+                },
+            },
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+                value::{Engine, Value},
+            },
+            world::{EngineData, World, game::Data},
         };
         use std::sync::Arc;
 
@@ -1537,7 +1611,7 @@ mod animation_tests {
                 None
             }
             fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == ABILITY)
+                (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == ABILITY)
                     .then_some(SHARE)
             }
             fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
@@ -1560,11 +1634,11 @@ mod animation_tests {
                 ..Default::default()
             }));
             let effect = E(Engine {
-                kind: crate::ENGINE_EFFECT,
+                kind: crate::game::effects::EFFECT,
                 id,
             });
             let args = [
-                Int(crate::DURATION_TEMPORARY),
+                Int(crate::game::effects::DURATION_TEMPORARY),
                 effect,
                 Object(victim),
                 Float(SECONDS),

@@ -4,7 +4,7 @@
 //! A script sees and asks for the mode as an int (GetGameMode 529, SetGameMode 530, `EVENT_TYPE_GAMEMODE_CHANGE`'s ints);
 //! those edges convert with `as i32` and [`GameMode::try_from`]. Everything else holds the variant.
 
-use crate::camera_rig::Rig;
+use crate::camera::camera_rig::Rig;
 use crate::math::{Quat, Vec3};
 /// A game mode, `#[repr(i32)]` with script.ldf's numbers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -568,8 +568,8 @@ mod tests {
     }
 
     /// A rig standing at (1, 2, 3) (fourth lane 7) with `orientation`.
-    fn rig_at(orientation: crate::math::Quat) -> crate::camera_rig::Rig {
-        let mut rig = crate::camera_rig::Rig::default();
+    fn rig_at(orientation: crate::math::Quat) -> crate::camera::camera_rig::Rig {
+        let mut rig = crate::camera::camera_rig::Rig::default();
         rig.place = [1.0, 2.0, 3.0, 7.0];
         rig.orientation = orientation;
         rig
@@ -1230,7 +1230,7 @@ mod tests {
     fn should_update_lod_0x006c58e0_reads_only_its_byte_and_writes_nothing() {
         for gate in [false, true] {
             for interruptible in [false, true] {
-                let mut world = crate::World::default();
+                let mut world = crate::world::World::default();
                 world.begin_loading(7);
                 if gate {
                     world.set_loading_lod();
@@ -1273,7 +1273,7 @@ mod tests {
 #[cfg(test)]
 // The contracts of the GUI host's frame that the core holds, through core's public API.
 mod gui_host_tests {
-    use crate::GameMode;
+    use crate::gui::GameMode;
 
     /// CClientExoApp::UpdateGUI 0x005D5460: the branch at 0x005D5492 (the mode controller's current mode, +0x78, is 9: GM_LOADING)
     /// skips the floaty layer's pass; every other mode runs it. (0x005D548C, no mode controller, is a core that always has one.)
@@ -1304,10 +1304,14 @@ mod gui_host_tests {
 //
 // The game mode controller's contracts: what a request does when it is made, and what a mode's enter or leave does.
 mod game_modes_tests {
+    use crate::game_modes::screens::saving_enabled;
+    use crate::gui::mode_effects::leave_resets_camera;
     use crate::math::Vec3;
-    use crate::mode_effects::leave_resets_camera;
-    use crate::screens::saving_enabled;
-    use crate::{EffectData, GameMode, ObjectType, World};
+    use crate::{
+        game::effects::EffectData,
+        gui::GameMode,
+        world::{ObjectType, World},
+    };
 
     /// `switch_mode_clears_the_stack_for_the_pregame_mode`: 0x00641EA7, the mode 8 test, then `ClearRequests`: the
     /// requests behind the one taken are dropped at the switch.
@@ -1387,7 +1391,7 @@ mod game_modes_tests {
             kind: 2,
             invalid,
             // Its visual made (the row in engine int 2, `ApplyVisualEffect` 0x007A00A0): only a made one is stopped (0x007A0162).
-            engine: crate::effects::EngineArguments {
+            engine: crate::game::effects::EngineArguments {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
@@ -1421,7 +1425,7 @@ mod game_modes_tests {
         w.set_money(prop, 5);
         w.get_mut(prop).unwrap().effects.push(EffectData {
             kind: 2,
-            engine: crate::effects::EngineArguments {
+            engine: crate::game::effects::EngineArguments {
                 ints: vec![0, 0, 77],
                 ..Default::default()
             },
@@ -1438,7 +1442,7 @@ mod game_modes_tests {
     /// vertical one by its plane part.
     #[test]
     fn direction_to_target_faces_plus_x_only_below_a_squared_millionth_in_three_axes() {
-        use crate::strafe::direction_to_target;
+        use crate::ai::strafe::direction_to_target;
         assert_eq!(direction_to_target(Vec3::ZERO, Vec3::ZERO), Vec3::X);
         assert_eq!(direction_to_target(Vec3::ZERO, Vec3::new(0.0005, 0.0, 0.0005)), Vec3::X);
         assert_eq!(
@@ -1457,7 +1461,7 @@ mod game_modes_tests {
     /// (0x0064CE49), then `_`, the language and `.cre`.
     #[test]
     fn make_credits_file_name_lowercases_and_closes_up_the_name() {
-        use crate::mode_effects::credits_file_name;
+        use crate::gui::mode_effects::credits_file_name;
         assert_eq!(credits_file_name("Dao", "en-us"), "dao_en-us.cre");
         assert_eq!(
             credits_file_name("Awakening Credits", "de-de"),
@@ -1550,7 +1554,7 @@ mod game_modes_tests {
     /// add-in without one adds none, and its name is lowercased with its spaces removed for the file.
     #[test]
     fn handle_message_refresh_credit_entries_message_0x0064d7a0_lists_base_then_add_ins_with_credits() {
-        use crate::mode_effects::handle_message_refresh_credit_entries_message;
+        use crate::gui::mode_effects::handle_message_refresh_credit_entries_message;
         let add_ins = [
             ("PRC_CP1_Cailan", "Cailan"),
             ("Without Credits", "None"),
@@ -1579,7 +1583,7 @@ mod game_modes_tests {
     /// n != 0 (0x0064D0A2), and n at or past the entries' size, or negative (unsigned `JAE` at 0x0064D09F), does nothing.
     #[test]
     fn handle_message_show_credits_message_takes_entry_n_or_nothing() {
-        use crate::mode_effects::{CreditEntry, handle_message_show_credits_message};
+        use crate::gui::mode_effects::{CreditEntry, handle_message_show_credits_message};
         let entry = |file: &str| CreditEntry {
             title: String::new(),
             file_name: file.into(),

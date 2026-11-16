@@ -1,10 +1,10 @@
 //! The party picker's screen (#147): what it shows (`PartyPicker.*`) and when the mode controller takes its request. Moved from the
-//! app's ui/party.rs (#392); the open and close rules are [`crate::screens`].
+//! app's ui/party.rs (#392); the open and close rules are [`crate::game_modes::screens`].
 
-use crate::camera_rig::Rig;
+use crate::camera::camera_rig::Rig;
 use crate::gui::tree::{Screen, Tree};
 use crate::math::{Quat, Vec3};
-use crate::{GameMode, World};
+use crate::{gui::GameMode, world::World};
 
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
 #[derive(Clone, Debug, Default)]
@@ -28,7 +28,7 @@ pub struct PickerView {
 pub const PICKER_PAN_SECONDS: f32 = 1.0;
 
 /// The ease kind of a pan of the stage's camera: the `PUSH 0x3` at 0x007659B9, `SetPosition`'s curve 3
-/// ([`crate::camera_rig::eased`]: fast first, stopping at the end).
+/// ([`crate::camera::camera_rig::eased`]: fast first, stopping at the end).
 pub const PICKER_PAN_EASE: u32 = 3;
 
 /// `GameModePartyPicker::HandleMessage_PanCameraLeftMessage` (0x00765990): the rig's final place (+0x70) less its
@@ -206,7 +206,7 @@ pub const STAGE_DEFAULT_STATURE: i32 = 1;
 /// A stage entry as `GameModePartyPicker::BuildEntries` (0x0076C170) makes it (`PartyPickerEntry::PartyPickerEntry`
 /// 0x00765390): the pool creature (+0x0), whether it is the party's leader (the hero byte +0x10), its sort key (+0xC), its
 /// stature (+0x28), the blend tree its clone is given (`ApplyAnimationTree` at 0x0076C3FB) and its effect row (+0x2C, 0 for
-/// none). Its state (+0x8, the follower state as built) is [`crate::screens::picker_state`]'s, its slot (+0x24) its place in
+/// none). Its state (+0x8, the follower state as built) is [`crate::game_modes::screens::picker_state`]'s, its slot (+0x24) its place in
 /// the chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerStageEntry {
@@ -270,14 +270,14 @@ pub struct BuiltEntries {
 /// `GameModePartyPicker::BuildEntries` (0x0076C170): nothing where no table has the module's picker table's name (`table`,
 /// the world's `party_picker_table`, `CCModule::GetPartyPicker` 0x0062EE20, `GdaStore::FindTableByName` 0x004E0590, the `JZ`
 /// at 0x0076C235). Else an entry for each creature of the party's pool in its order but a summoned one
-/// ([`crate::screens::picker_pool`], the `IsSummonedCreature` byte +0x610 at 0x0076C2A9), the leader's marked the hero's
-/// (`GetPartyLeader` +0x1E8 compared at 0x0076C2DC). Its key starts at [`crate::STAGE_NO_ROW_KEY`], its stature at
+/// ([`crate::game_modes::screens::picker_pool`], the `IsSummonedCreature` byte +0x610 at 0x0076C2A9), the leader's marked the hero's
+/// (`GetPartyLeader` +0x1E8 compared at 0x0076C2DC). Its key starts at [`crate::game::party::selection::STAGE_NO_ROW_KEY`], its stature at
 /// [`STAGE_DEFAULT_STATURE`], its blend tree empty and its effect row 0; the table's rows are walked by index (`find`'s tags,
 /// each row's Tag string as slot +0x40 writes it, none where it writes nothing) and the first whose Tag is the creature's
 /// (+0xB8) as a wide string, so in its case (`std::operator==` 0x004C0DE0), gives the four (the ints by slot +0x48, the
 /// blend tree by slot +0x40, `find`'s `int` and `text` of row index and column hash). Each row's Tag is read into a string
 /// made empty for it (0x0076C326), so a row whose read writes nothing is compared as the empty string; a read that writes
-/// nothing leaves its field as it was. The slots and the locks are then [`crate::screens::picker_start`]'s (0x0076C479 to
+/// nothing leaves its field as it was. The slots and the locks are then [`crate::game_modes::screens::picker_start`]'s (0x0076C479 to
 /// 0x0076C5DE).
 ///
 /// Left: the clone each entry is given (`CreateStageClone` 0x007662A0 at 0x0076C3E9, [`create_stage_clone`]) and its blend
@@ -293,15 +293,15 @@ where
     S: Fn(usize, u32) -> Option<String>,
 {
     let (tags, int, text) = find(table)?;
-    let leader = crate::party::leader(world);
-    let entries = crate::screens::picker_pool(world)
+    let leader = crate::game::party::leader(world);
+    let entries = crate::game_modes::screens::picker_pool(world)
         .into_iter()
         .map(|creature| {
             let tag = world.get(creature).map_or("", |c| c.tag.as_str());
             let mut entry = PickerStageEntry {
                 creature,
                 hero: creature == leader,
-                key: crate::STAGE_NO_ROW_KEY,
+                key: crate::game::party::selection::STAGE_NO_ROW_KEY,
                 stature: STAGE_DEFAULT_STATURE,
                 blend_tree: String::new(),
                 vfx: 0,
@@ -323,7 +323,7 @@ where
             entry
         })
         .collect();
-    let (chosen, locked) = crate::screens::picker_start(world);
+    let (chosen, locked) = crate::game_modes::screens::picker_start(world);
     Some(BuiltEntries {
         entries,
         chosen,
@@ -432,7 +432,7 @@ pub fn stage_clone_look_slots(look_target: Option<Vec3>) -> [Option<Vec3>; 4] {
 /// - `held` is the source's visual effects' rows where the source has a model, none where it has not (the tests at
 ///   0x007664B7 and 0x007664BB skip `CopyEquipmentToPaperCreature` 0x007B8950 unless both the source and the clone have
 ///   one; the clone's is made by the load above). The clone is given those `shown` marks for the paperdoll
-///   ([`crate::paperdoll_effect_rows`]; `appearance` is the clone's appearance type, the source's, 0x0076633E).
+///   ([`crate::game::effects::paperdoll::paperdoll_effect_rows`]; `appearance` is the clone's appearance type, the source's, 0x0076633E).
 ///
 /// The clone's look-at is enabled (`LookAt::Enable` 0x006CAB00 at 0x0076645C) and aimed at the mode's look target
 /// ([`stage_clone_look_slots`]); the entry's update runs it (`PartyPickerEntry::Update` 0x00765880, `UpdateLookAt`).
@@ -461,12 +461,14 @@ pub fn create_stage_clone<T>(
             .into_iter()
             .filter(|item| slot_of_inventory_slot(inventory_slot(item)) != STAGE_CLONE_BARE_SLOT)
             .collect(),
-        effects: held.map_or_else(Vec::new, |held| crate::paperdoll_effect_rows(held, shown, appearance)),
+        effects: held.map_or_else(Vec::new, |held| {
+            crate::game::effects::paperdoll::paperdoll_effect_rows(held, shown, appearance)
+        }),
     }
 }
 
 /// A stage entry as `SortAndPlaceEntries` (0x0076AE90) reads it: its creature (+0x0), its sort key (the `partypicker` row's
-/// ID, [`crate::STAGE_NO_ROW_KEY`] for none), the creature's tag (+0xB8; empty where the id is no creature) and its stature
+/// ID, [`crate::game::party::selection::STAGE_NO_ROW_KEY`] for none), the creature's tag (+0xB8; empty where the id is no creature) and its stature
 /// (+0x28: 0 short, 2 tall, anything else medium).
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageEntry {
@@ -481,7 +483,7 @@ pub struct StageEntry {
 const STATURE_SHORT: i64 = 0;
 const STATURE_TALL: i64 = 2;
 
-/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key ([`crate::order_stage_entries`], the sort
+/// `GameModePartyPicker::SortAndPlaceEntries` (0x0076AE90): the entries sorted by key ([`crate::game::party::selection::order_stage_entries`], the sort
 /// at 0x0076AEF2), then each in that order given its place and orientation vector (`CCObject::SetPosition` 0x00695540 and
 /// `SetOrientation` 0x00694CE0), answered in the entries' new order. A mark of the named list whose tag less its first five
 /// characters (`Right(len - 5)` 0x004C31A0, the `char_`) is the creature's tag in any case (0x0076B05C) is the entry's, and
@@ -491,7 +493,7 @@ pub fn sort_and_place_entries(entries: &mut [StageEntry], marks: &StageMarks) ->
     // `order_stage_entries` keeps entries of one key in their order, as the exe's sort does for a pool's few.
     // Sorted by place in the list, keyed: the order the entries' places take.
     let mut keyed: Vec<(u32, i32)> = entries.iter().enumerate().map(|(i, e)| (i as u32, e.key)).collect();
-    crate::order_stage_entries(&mut keyed);
+    crate::game::party::selection::order_stage_entries(&mut keyed);
     let sorted: Vec<StageEntry> = keyed.iter().map(|&(i, _)| entries[i as usize].clone()).collect();
     entries.clone_from_slice(&sorted);
     let (mut short, mut med, mut tall) = (0, 0, 0);
@@ -563,7 +565,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
             if let Ok(slot) = args.trim().parse::<usize>()
-                && !crate::screens::handle_message_unselect_party_member_message(
+                && !crate::game_modes::screens::handle_message_unselect_party_member_message(
                     world,
                     &mut picker.chosen,
                     &picker.locked,
@@ -572,14 +574,14 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
                 )
             {
                 // Nothing deselected: the Click (0x00767100).
-                t.gui_sounds.push(crate::screens::PICKER_CLICK);
+                t.gui_sounds.push(crate::game_modes::screens::PICKER_CLICK);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
             // A Click for each slot that deselected nothing (0x00767284).
-            let clicks = crate::screens::picker_clear(world, &mut picker.chosen, &picker.locked, status);
+            let clicks = crate::game_modes::screens::picker_clear(world, &mut picker.chosen, &picker.locked, status);
             t.gui_sounds
-                .extend(std::iter::repeat_n(crate::screens::PICKER_CLICK, clicks));
+                .extend(std::iter::repeat_n(crate::game_modes::screens::PICKER_CLICK, clicks));
         }
         "PanCameraLeft" | "PanCameraLeftMessage" => return handle_message_pan_camera_left_message(&mut picker.rig),
         "PanCameraRight" | "PanCameraRightMessage" => return handle_message_pan_camera_right_message(&mut picker.rig),
@@ -587,7 +589,7 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             // The message comes as text with no pointer (the remote's or a script's), over no interface; the entry under
             // the cursor is the one the update last picked (+0x9C).
             if let Some(o) = picker.over.as_ref().map(|o| o.0)
-                && crate::screens::handle_message_select_party_member_under_cursor_message(
+                && crate::game_modes::screens::handle_message_select_party_member_under_cursor_message(
                     world,
                     &mut picker.chosen,
                     &t.picker_phase,
@@ -606,8 +608,8 @@ pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<Str
             }
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the exit.
             let picker = t.picker.as_ref().unwrap();
-            let offered = crate::screens::picker_offered(world, &picker.order);
-            crate::screens::picker_submit(world, &offered, &picker.chosen);
+            let offered = crate::game_modes::screens::picker_offered(world, &picker.order);
+            crate::game_modes::screens::picker_submit(world, &offered, &picker.chosen);
             handle_message_exit_party_picker_message(t);
         }
         // Escape raises no event at all (DAOLib PARTY.md:403).
@@ -667,7 +669,7 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
 /// `stage` is none until the stage's set is made (its layout read): nothing is made current before.
 ///
 /// The rest of 0x00707040: the stage's byte +0x45C (the store at 0x0070707C, and `SetSceneActive`'s own at 0x0067C3DB) is
-/// [`crate::World::stage_area`], which the host sets while the stage is switched to.
+/// [`crate::world::World::stage_area`], which the host sets while the stage is switched to.
 ///
 /// Left, both of the stage's rooms, which the host does not keep (its stage is a set drawn beside the area played, with no
 /// room darkness and no room of its own in the area's rules):
@@ -678,7 +680,7 @@ pub fn kept_pause_lifted(world: &mut World) -> bool {
 ///   and the list in force is the one given here. No area's rooms' own lists are read yet (0x0067F5C0 has no port).
 /// - The loop over the stage's rooms (+0x658, 0x00707090 to 0x007070D9): each `CRoom::SetSeen` (0x005D2210, slot +0x58)
 ///   in view and not at once, so each room's darkness fades from the level it had (1 from the constructor, 0x005D36DF) to
-///   none over [`crate::room_rules::FADE_SECONDS`]. The set is drawn at no darkness, where that fade ends; the fade is not run.
+///   none over [`crate::world::rooms::FADE_SECONDS`]. The set is drawn at no darkness, where that fade ends; the fade is not run.
 pub fn make_stage_current<T: Clone>(up: bool, stage: Option<&T>, previous: &mut Option<T>, current: &mut T) {
     match (up, previous.take(), stage) {
         (true, None, Some(stage)) => *previous = Some(std::mem::replace(current, stage.clone())),
@@ -850,7 +852,7 @@ mod tests {
     /// would have given, and the clone is dressed all the same.
     #[test]
     fn create_stage_clone_gives_no_effects_of_a_source_with_no_model() {
-        let clone = clone_of(&KIT, None, crate::FIRE_CRUST_APPEARANCE);
+        let clone = clone_of(&KIT, None, crate::game::effects::paperdoll::FIRE_CRUST_APPEARANCE);
         assert!(clone.effects.is_empty());
         assert_eq!(clone.wears, vec![0, 1, 4, 6, 7, 8]);
     }
@@ -859,10 +861,15 @@ mod tests {
     /// source's row 10 unmarked, another appearance does not; what the clone wears has no say.
     #[test]
     fn create_stage_clone_chooses_the_effects_by_the_appearance() {
-        let held = [crate::FIRE_CRUST_ROW, SHOWN_ROW];
+        let held = [crate::game::effects::paperdoll::FIRE_CRUST_ROW, SHOWN_ROW];
         assert_eq!(
-            clone_of(&KIT, Some(&held), crate::FIRE_CRUST_APPEARANCE).effects,
-            vec![crate::FIRE_CRUST_ROW, SHOWN_ROW]
+            clone_of(
+                &KIT,
+                Some(&held),
+                crate::game::effects::paperdoll::FIRE_CRUST_APPEARANCE
+            )
+            .effects,
+            vec![crate::game::effects::paperdoll::FIRE_CRUST_ROW, SHOWN_ROW]
         );
         assert_eq!(clone_of(&KIT, Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
         assert_eq!(clone_of(&[], Some(&held), PLAIN_APPEARANCE).effects, vec![SHOWN_ROW]);
@@ -872,7 +879,7 @@ mod tests {
     /// creature's name (0x0076C9C4) and the description (0x0076CAC3), string 0x4F7B7's text, the level and the class.
     #[test]
     fn update_0x0076c720_an_entry_under_the_cursor_gives_its_name_and_description() {
-        let description = crate::mode_effects::PartyPickerPhase::mouse_over_description("Level", 9, "Rogue");
+        let description = crate::gui::mode_effects::PartyPickerPhase::mouse_over_description("Level", 9, "Rogue");
         let view = PickerView {
             over: Some((40, "Leliana".to_owned(), description)),
             ..PickerView::default()
@@ -975,7 +982,7 @@ mod tests {
     /// close waits a full `PICKER_COVER_WAIT` from the exit.
     #[test]
     fn the_exit_begins_the_cover_wait_again() {
-        use crate::mode_effects::{PICKER_COVER_WAIT, PickerStep};
+        use crate::gui::mode_effects::{PICKER_COVER_WAIT, PickerStep};
         let mut t = Tree::default();
         handle_message_exit_party_picker_message(&mut t);
         assert_eq!(t.picker_phase.update(PICKER_COVER_WAIT * 0.75, false), PickerStep::Wait);
@@ -1064,7 +1071,7 @@ mod tests {
     /// cover's FadeComplete has come, Open.
     #[test]
     fn game_mode_party_picker_enter_0x0076cf40_puts_the_cover_up_and_waits_on_it() {
-        use crate::mode_effects::{PartyPickerPhase, PickerStep};
+        use crate::gui::mode_effects::{PartyPickerPhase, PickerStep};
         let mut t = Tree::default();
         gui_fade_to_black_loading_on_show(&mut t);
         t.picker_phase = PartyPickerPhase::entered();
@@ -1162,7 +1169,7 @@ mod tests {
         };
         assert!(submit(&mut t, &mut world));
         let events: Vec<i32> = world.take_due_for_test().iter().map(|(_, e)| e.kind).collect();
-        assert!(events.contains(&crate::screens::PARTYPICKER_CLOSED));
+        assert!(events.contains(&crate::game_modes::screens::PARTYPICKER_CLOSED));
         assert!(t.up(Screen::FadeToBlackLoading));
         assert!(t.picker_phase.closing);
         assert_eq!(t.picker_phase.waited, 0.0);
@@ -1197,7 +1204,7 @@ mod tests {
             area,
             Vec3::ZERO,
         );
-        crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut world, follower, crate::game::party::ACTIVE);
         world.interface.party_picker = status;
         let t = Tree {
             picker: Some(PickerView {
@@ -1222,7 +1229,7 @@ mod tests {
     /// 0x007671D0 then 0x00767214: a deselect plays no Click, and the message is handled.
     #[test]
     fn unselect_party_member_0x00767100_deselect_plays_no_click() {
-        let (mut world, mut t, _) = unselect_scene(crate::screens::PP_GUI_STATUS_USE);
+        let (mut world, mut t, _) = unselect_scene(crate::game_modes::screens::PP_GUI_STATUS_USE);
         assert!(unselect(&mut t, &mut world, 1));
         assert!(t.gui_sounds.is_empty());
         assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero()]);
@@ -1234,12 +1241,12 @@ mod tests {
     fn unselect_party_member_0x00767100_clicks_where_nothing_is_deselected_and_is_handled() {
         for (status, slot) in [
             (1, 1),
-            (crate::screens::PP_GUI_STATUS_USE, 2),
-            (crate::screens::PP_GUI_STATUS_USE, 0),
+            (crate::game_modes::screens::PP_GUI_STATUS_USE, 2),
+            (crate::game_modes::screens::PP_GUI_STATUS_USE, 0),
         ] {
             let (mut world, mut t, follower) = unselect_scene(status);
             assert!(unselect(&mut t, &mut world, slot));
-            assert_eq!(t.gui_sounds, [crate::screens::PICKER_CLICK]);
+            assert_eq!(t.gui_sounds, [crate::game_modes::screens::PICKER_CLICK]);
             assert_eq!(t.picker.as_ref().unwrap().chosen, [world.hero(), follower]);
         }
     }
@@ -1248,7 +1255,7 @@ mod tests {
     /// while the status is not USE all four, while it is USE the three slots but the follower's.
     #[test]
     fn clear_party_picker_0x00767230_is_handled_and_clicks_per_slot_left_alone() {
-        for (status, clicks, left) in [(1, 4, 2), (crate::screens::PP_GUI_STATUS_USE, 3, 1)] {
+        for (status, clicks, left) in [(1, 4, 2), (crate::game_modes::screens::PP_GUI_STATUS_USE, 3, 1)] {
             let (mut world, mut t, _) = unselect_scene(status);
             assert!(message(
                 "GameModeController.ClearPartyPickerMessage",
@@ -1256,7 +1263,7 @@ mod tests {
                 &mut world,
                 &mut Vec::new()
             ));
-            assert_eq!(t.gui_sounds, vec![crate::screens::PICKER_CLICK; clicks]);
+            assert_eq!(t.gui_sounds, vec![crate::game_modes::screens::PICKER_CLICK; clicks]);
             assert_eq!(t.picker.as_ref().unwrap().chosen.len(), left);
         }
     }
@@ -1282,7 +1289,7 @@ mod tests {
         ));
     }
 
-    use crate::camera_rig::{Data, POSITION_BLEND, POSITION_KEY};
+    use crate::camera::camera_rig::{Data, POSITION_BLEND, POSITION_KEY};
     use crate::math::Quat;
 
     /// A rig standing at `place`, turned `orientation`, with a field of view of 30, nothing blending.
@@ -1549,7 +1556,10 @@ mod tests {
         rig.set_fov(45.0, 2.0, 1);
         set_stage_camera(&mut rig, (Vec3::ZERO, Vec3::Y), None);
         assert_eq!(rig.fov, STAGE_FIELD_OF_VIEW);
-        assert!(!rig.has_behaviour(crate::camera_rig::SCALAR_BLEND, crate::camera_rig::FOV_KEY));
+        assert!(!rig.has_behaviour(
+            crate::camera::camera_rig::SCALAR_BLEND,
+            crate::camera::camera_rig::FOV_KEY
+        ));
     }
 
     /// 0x0076745A to 0x00767515: the eye is d F + P + side (F.y, -F.x, 0) + (0, 0, height), placed at once (no position
@@ -1607,7 +1617,7 @@ mod tests {
             let [x, y, z, _] = rig.place;
             let look = (p + Vec3::new(0.0, 0.0, STAGE_LOOK_HEIGHT) - Vec3::new(x, y, z)).normalized();
             assert!(close(forward(&rig), look), "{facing:?}: {:?} {look:?}", forward(&rig));
-            assert!(!rig.has_behaviour(crate::camera_rig::ROTATION_BLEND, POSITION_KEY));
+            assert!(!rig.has_behaviour(crate::camera::camera_rig::ROTATION_BLEND, POSITION_KEY));
         }
     }
 
@@ -1890,7 +1900,7 @@ mod tests {
             ..Default::default()
         };
         let mut entries = vec![
-            stage_entry(10, crate::STAGE_NO_ROW_KEY, "x", 1),
+            stage_entry(10, crate::game::party::selection::STAGE_NO_ROW_KEY, "x", 1),
             stage_entry(11, 5, "y", 1),
             stage_entry(12, 0, "z", 1),
         ];
@@ -2034,7 +2044,7 @@ mod tests {
             mark("char_med_02", 2.0),
         ]);
         let mut entries = vec![
-            stage_entry(1, crate::STAGE_NO_ROW_KEY, "leliana", 1),
+            stage_entry(1, crate::game::party::selection::STAGE_NO_ROW_KEY, "leliana", 1),
             stage_entry(2, 0, "player", 1),
             stage_entry(3, 3, "sten", 1),
         ];
@@ -2090,10 +2100,13 @@ mod tests {
         let mut frame: Frame = (vec!["da_bloom"], Some("cc_camp"));
         let mut previous = None;
         make_stage_current(true, Some(&stage), &mut previous, &mut frame);
-        assert_eq!(crate::frame_effects::set_current_frame_effects_curve(frame.1), None);
+        assert_eq!(
+            crate::rendering::frame_effects::set_current_frame_effects_curve(frame.1),
+            None
+        );
         make_stage_current(false, Some(&stage), &mut previous, &mut frame);
         assert_eq!(
-            crate::frame_effects::set_current_frame_effects_curve(frame.1),
+            crate::rendering::frame_effects::set_current_frame_effects_curve(frame.1),
             Some("cc_camp")
         );
     }
@@ -2186,7 +2199,7 @@ mod tests {
     fn member(world: &mut World, tag: &str, state: i32) -> u32 {
         let area = world.module();
         let o = world.add(crate::world::ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-        crate::party::set_follower_state(world, o, state);
+        crate::game::party::set_follower_state(world, o, state);
         o
     }
 
@@ -2198,7 +2211,7 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_builds_nothing_without_the_named_table() {
         let mut w = World::default();
-        member(&mut w, "alistair", crate::party::LOCKED_ACTIVE);
+        member(&mut w, "alistair", crate::game::party::LOCKED_ACTIVE);
         let rows: StageRows = vec![(Some("alistair"), [Some(1), Some(2), Some(3)], Some("pp_alistair"))];
         assert_eq!(
             built_from(&w, &w.interface.party_picker_table.clone(), &[("other", &rows)]),
@@ -2210,7 +2223,7 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_reads_the_table_the_module_names() {
         let mut w = World::default();
-        let alistair = member(&mut w, "alistair", crate::party::ACTIVE);
+        let alistair = member(&mut w, "alistair", crate::game::party::ACTIVE);
         let stock: StageRows = vec![(Some("alistair"), [Some(9), None, None], None)];
         let other: StageRows = vec![(Some("alistair"), [Some(5), None, None], None)];
         let tables = [
@@ -2230,12 +2243,12 @@ mod tests {
     fn build_entries_0x0076c170_makes_an_entry_for_each_pool_creature_in_order() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
-        let b = member(&mut w, "leliana", crate::party::AVAILABLE);
-        let c = member(&mut w, "jowan", crate::party::UNAVAILABLE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
+        let b = member(&mut w, "leliana", crate::game::party::AVAILABLE);
+        let c = member(&mut w, "jowan", crate::game::party::UNAVAILABLE);
         let rows: StageRows = vec![(Some("leliana"), [Some(1), None, None], None)];
         let creatures: Vec<u32> = built(&w, &rows).entries.iter().map(|e| e.creature).collect();
-        assert_eq!(creatures, crate::party::pool(&w));
+        assert_eq!(creatures, crate::game::party::pool(&w));
         assert_eq!(creatures, [hero, a, b, c]);
     }
 
@@ -2244,11 +2257,11 @@ mod tests {
     fn build_entries_0x0076c170_skips_a_summoned_creature() {
         let mut w = World::default();
         let hero = w.hero();
-        let summoned = member(&mut w, "summon", crate::party::LOCKED_ACTIVE);
+        let summoned = member(&mut w, "summon", crate::game::party::LOCKED_ACTIVE);
         w.get_mut(summoned)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
         let b = built(&w, &Vec::new());
         assert_eq!(b.entries.iter().map(|e| e.creature).collect::<Vec<_>>(), [hero]);
         assert!(!b.chosen.contains(&summoned));
@@ -2260,9 +2273,9 @@ mod tests {
     fn build_entries_0x0076c170_marks_the_leaders_entry_the_heros() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
         assert!(entry_of(&built(&w, &Vec::new()), hero).hero);
-        crate::party::for_script_set_party_leader(&mut w, a);
+        crate::game::party::for_script_set_party_leader(&mut w, a);
         let b = built(&w, &Vec::new());
         assert!(entry_of(&b, a).hero);
         assert!(!entry_of(&b, hero).hero);
@@ -2273,10 +2286,10 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_an_entry_with_no_row_keeps_the_defaults() {
         let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
         let rows: StageRows = vec![(Some("player"), [Some(0), Some(2), Some(3042)], Some("pp_player"))];
         let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(e.key, crate::STAGE_NO_ROW_KEY);
+        assert_eq!(e.key, crate::game::party::selection::STAGE_NO_ROW_KEY);
         assert_eq!(e.stature, STAGE_DEFAULT_STATURE);
         assert_eq!(e.blend_tree, "");
         assert_eq!(e.vfx, 0);
@@ -2287,7 +2300,7 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_the_first_matching_row_gives_all_four() {
         let mut w = World::default();
-        let a = member(&mut w, "morrigan", crate::party::ACTIVE);
+        let a = member(&mut w, "morrigan", crate::game::party::ACTIVE);
         let rows: StageRows = vec![
             (Some("alistair"), [Some(1), Some(0), Some(0)], Some("pp_alistair")),
             (Some("morrigan"), [Some(4), Some(2), Some(3042)], Some("pp_morrigan")),
@@ -2304,10 +2317,10 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_matches_the_tag_in_its_case() {
         let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
         let rows: StageRows = vec![(Some("Alistair"), [Some(3), Some(2), Some(5)], Some("pp_alistair"))];
         let e = entry_of(&built(&w, &rows), a);
-        assert_eq!(e.key, crate::STAGE_NO_ROW_KEY);
+        assert_eq!(e.key, crate::game::party::selection::STAGE_NO_ROW_KEY);
         assert_eq!(e.blend_tree, "");
     }
 
@@ -2316,8 +2329,8 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_a_row_with_no_tag_is_the_empty_string() {
         let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
-        let untagged = member(&mut w, "", crate::party::AVAILABLE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
+        let untagged = member(&mut w, "", crate::game::party::AVAILABLE);
         let rows: StageRows = vec![
             (Some("alistair"), [Some(1), None, None], None),
             (None, [Some(6), None, None], None),
@@ -2332,7 +2345,7 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_a_failed_read_keeps_the_fields_default() {
         let mut w = World::default();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
         let rows: StageRows = vec![(Some("alistair"), [Some(4), None, None], None)];
         let e = entry_of(&built(&w, &rows), a);
         assert_eq!(
@@ -2345,11 +2358,11 @@ mod tests {
     #[test]
     fn build_entries_0x0076c170_leaves_picker_starts_slots_and_locks() {
         let mut w = World::default();
-        member(&mut w, "alistair", crate::party::LOCKED_ACTIVE);
-        member(&mut w, "morrigan", crate::party::ACTIVE);
-        member(&mut w, "leliana", crate::party::AVAILABLE);
+        member(&mut w, "alistair", crate::game::party::LOCKED_ACTIVE);
+        member(&mut w, "morrigan", crate::game::party::ACTIVE);
+        member(&mut w, "leliana", crate::game::party::AVAILABLE);
         let b = built(&w, &Vec::new());
-        assert_eq!((b.chosen, b.locked), crate::screens::picker_start(&w));
+        assert_eq!((b.chosen, b.locked), crate::game_modes::screens::picker_start(&w));
     }
 
     /// The entries feed the stage's sort and placement (`SortAndPlaceEntries` 0x0076AE90): the row's ID is the key the
@@ -2358,8 +2371,8 @@ mod tests {
     fn build_entries_0x0076c170_keys_and_statures_order_and_place_the_stage() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = member(&mut w, "alistair", crate::party::ACTIVE);
-        let m = member(&mut w, "morrigan", crate::party::AVAILABLE);
+        let a = member(&mut w, "alistair", crate::game::party::ACTIVE);
+        let m = member(&mut w, "morrigan", crate::game::party::AVAILABLE);
         let rows: StageRows = vec![
             (Some("alistair"), [Some(2), Some(2), None], None),
             (Some("morrigan"), [Some(1), Some(0), None], None),

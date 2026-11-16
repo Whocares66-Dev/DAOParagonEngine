@@ -13,10 +13,10 @@
 //! (0x007A964C), the flat distance at most float 2 + 0.05, and then `StopMovement(true)` (0x006A9430) and the answer 1,
 //! whatever the path or the speed (0x007A9770). Vector 1 is the goal SetApproachGoal 0x007A6CA0 chose, not the target; float 2
 //! is set once, to `most - least` (floats 0 and 1 after ClampRangeFloats 0x007A2270) at the first run of 14 and 15, to 0
-//! at that of 4. A walk that ends outside the band stands, and the standing counter fails it with -4 ([`crate::Stall`]).
+//! at that of 4. A walk that ends outside the band stands, and the standing counter fails it with -4 ([`crate::game::combat::melee_ring::Stall`]).
 //! The sub-actions do not cut the path: they walk toward the goal and the band stops them.
 
-use crate::CommandData;
+use crate::game::commands::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::world::{ObjectType, World};
@@ -37,12 +37,12 @@ const REPATH_EPSILON: f32 = 1e-6;
 /// (`0x007A9130`, `0x007A9812`-`0x007A9830`). The byte (`CCCreature::UpdateByte0xCFC` `0x006A42E0`, read whole) is
 /// cleared; then, the creature's model object (0x006958D0) being non-null (else it stays clear), it is set when that object's
 /// flag word has bit 0x20, or the `CAppearance` (`+0x7B0`) has apr_base row 14 (Wisp), or the selection ring's effect has that
-/// bit ([`crate::creature_throttle::flagged`]). The byte also lets the creature skip the update throttle (`0x006A5200`,
-/// [`crate::creature_throttle`]). The throttle takes the byte as the host makes it (the model drawn this frame, creature/update_gate.rs)
-/// ([`crate::ai_slice::SliceState::set_flagged`]).
+/// bit ([`crate::game::creature_throttle::flagged`]). The byte also lets the creature skip the update throttle (`0x006A5200`,
+/// [`crate::game::creature_throttle`]). The throttle takes the byte as the host makes it (the model drawn this frame, creature/update_gate.rs)
+/// ([`crate::ai::ai_slice::SliceState::set_flagged`]).
 ///
 /// This is the combat state's test alone: `CMP dword ptr [EAX],0` at 0x007A9397, the run speed's test (`MoveUpdate`'s `SetMoving`
-/// argument, [`crate::performing::runs`]); the standing limit adds the byte ([`quick_stall`]), and the steering tests of
+/// argument, [`crate::game::performing::runs`]); the standing limit adds the byte ([`quick_stall`]), and the steering tests of
 /// `GetMovementMode` and the creatures in the way are `IsInCombat` ([`is_in_combat`], the state equal to 1).
 pub fn fighting(world: &World, object: u32) -> bool {
     world
@@ -53,7 +53,7 @@ pub fn fighting(world: &World, object: u32) -> bool {
 
 /// The approach's standing limit's `quick` (`MoveUpdate` 0x007A9812-0x007A9830): the combat state non-zero ([`fighting`]) and
 /// the creature's byte +0xCFC set (`CMP byte ptr [EDI+0xCFC],0` at 0x007A9822), which the host's gate makes
-/// ([`crate::ai_slice::SliceState::is_flagged`]).
+/// ([`crate::ai::ai_slice::SliceState::is_flagged`]).
 pub fn quick_stall(world: &World, object: u32) -> bool {
     fighting(world, object) && world.slice.is_flagged(object)
 }
@@ -90,7 +90,7 @@ pub fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> 
         return false;
     }
     let tolerance = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
-    !crate::within_band(sent, now, tolerance, 0.0)
+    !crate::game::combat::melee_ring::within_band(sent, now, tolerance, 0.0)
 }
 
 /// An approach's timeout (`COMMAND_FAILED_TIMEOUT`, -10), only where the command carries one in its float 5 (DAOLib
@@ -121,7 +121,7 @@ impl Band {
 
     /// Whether `here` is in it (WithinBand 0x007A3090 with least 0): the walk's one end.
     pub fn holds(&self, here: Vec2) -> bool {
-        crate::within_band(here, self.goal, self.float2, 0.0)
+        crate::game::combat::melee_ring::within_band(here, self.goal, self.float2, 0.0)
     }
 }
 
@@ -142,8 +142,8 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 }
 
 /// `CSSubActionHandler::SetApproachGoal` (0x007A6CA0)'s branch: whether the goal is `ChooseAwayGoal`'s (0x007A5450,
-/// [`crate::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
-/// [`crate::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
+/// [`crate::game::party::flee::flee_goal`]) at `away` (float 4) from the target rather than `PlainApproachGoal`'s (0x007A31C0,
+/// [`crate::ai::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
 /// `TEST AH, 0x44; JP` at 0x007A6D12). A goal found, either way, is vector 1 and sets flag 3 (0x007A6D77, 0x007A6D82); an
 /// away goal not found writes neither and answers 0 (0x007A6D6C).
 pub fn asks_away_goal(away: f32) -> bool {
@@ -267,9 +267,9 @@ pub struct Approach {
     /// The search under way has given the walker its path, which its later calls make longer.
     pub growing: bool,
     /// How long the walker has stood (the approach's counter).
-    pub stall: crate::Stall,
+    pub stall: crate::game::combat::melee_ring::Stall,
     /// The creature-in-the-way reaction's last answer, for the trace.
-    pub blocked_seen: Option<crate::in_way::Blocked>,
+    pub blocked_seen: Option<crate::ai::in_way::Blocked>,
 }
 
 impl Approach {
@@ -351,7 +351,7 @@ impl Approach {
             }
             None => {
                 let (most, least) = clamp_range(most, least);
-                if sight && crate::within_band(here, target, most, least) {
+                if sight && crate::game::combat::melee_ring::within_band(here, target, most, least) {
                     return true;
                 }
                 self.seen = target;
@@ -359,7 +359,8 @@ impl Approach {
                 Band::ranged(regoal(), most, least)
             }
         };
-        let (arrived, float2, gave_up) = crate::ranged_run(band.holds(here), sight, band.float2, spaces);
+        let (arrived, float2, gave_up) =
+            crate::game::combat::attack::ranged_run(band.holds(here), sight, band.float2, spaces);
         band.float2 = float2;
         self.band = Some(band);
         arrived || gave_up
@@ -385,7 +386,7 @@ pub const LOOK_AHEAD_BUDGET: f32 = 0.003;
 /// waypoint (`Path::SetWaypointAndTruncate` 0x00A483A0: set it, or add it past the end, and drop the rest). Answers whether the
 /// path was rewritten. A path whose last waypoint is blocked, or with none left to walk to, is left as it is. The exe also leaves a
 /// path whose search is under way (B+0x18 = 2) alone; nothing sets that state in the exe's movement code (see
-/// [`crate::multi_move`]), so it is not asked here.
+/// [`crate::ai::multi_move`]), so it is not asked here.
 pub fn look_ahead_approach(
     path: &mut Vec<Vec3>,
     next: usize,
@@ -443,7 +444,7 @@ pub const FAR_FROM_FOCUS: f32 = 29.0;
 
 /// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is 0, as on
 /// a path given afresh (`fresh_path`), or the controller is not `moving` (`MovementController::IsMoving` 0x00A630E0,
-/// [`crate::movement::movement_controller::MovementController::is_moving`]).
+/// [`crate::ai::movement::movement_controller::MovementController::is_moving`]).
 pub fn decides_run_or_walk(fresh_path: bool, moving: bool) -> bool {
     fresh_path || !moving
 }
@@ -468,7 +469,7 @@ pub fn search_limit(level: i32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movement::Motion;
+    use crate::ai::movement::Motion;
 
     /// `SetMoving` is asked again (0x007A935F) for a path given afresh whatever the controller does, and for a path that
     /// grows only when the controller is not moving: its state is 0 (Idle), not walking, running, stopping or turning.
@@ -493,7 +494,7 @@ mod tests {
     /// faded (+0x70 set by `SetState` 0x00A69C90), is moving, so a growing path keeps its run or walk; not drawn, it decides.
     #[test]
     fn a_grown_path_keeps_run_or_walk_while_the_anim_controller_has_not_faded() {
-        let mut walker = crate::movement::movement_controller::MovementController::<()>::default();
+        let mut walker = crate::ai::movement::movement_controller::MovementController::<()>::default();
         walker.set_state(Motion::Moving);
         walker.set_state(Motion::Idle);
         assert!(!decides_run_or_walk(false, walker.is_moving(true, true)));
@@ -791,7 +792,7 @@ mod tests {
         assert!((Band::ranged(Vec2::ZERO, 5.0, 2.0).float2 - 3.0).abs() < 1e-6);
         assert_eq!(Band::ranged(Vec2::ZERO, 1.0, 3.0).float2, 0.0);
         // A band of most 0 holds within the double slack (0x00AF70B0); 0.05 as a float is a hair above it, so out
-        // (WithinBand 0x007A3090, [`crate::within_band`]).
+        // (WithinBand 0x007A3090, [`crate::game::combat::melee_ring::within_band`]).
         assert!(Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.04, 0.0)));
         assert!(!Band::ranged(Vec2::ZERO, 0.0, 0.0).holds(Vec2::new(0.05, 0.0)));
     }
@@ -899,7 +900,7 @@ mod tests {
             let most = if d > REPATH_NEAR { REPATH_FAR_TOLERANCE } else { 0.0 };
             assert_eq!(
                 goal_moved(Some(sent), here, now, 0.0),
-                !crate::within_band(sent, now, most, 0.0)
+                !crate::game::combat::melee_ring::within_band(sent, now, most, 0.0)
             );
         }
     }
@@ -1139,7 +1140,7 @@ mod tests {
     #[test]
     fn set_approach_goal_writes_nothing_when_no_away_goal_is_found() {
         assert!(asks_away_goal(3.0));
-        let goal = crate::flee_goal(
+        let goal = crate::game::party::flee::flee_goal(
             Vec2::new(1.0, 0.0),
             Vec2::new(0.0, 0.0),
             3.0,
@@ -1581,11 +1582,11 @@ mod tests {
 /// The walker here is moved by the test along a straight line, as the movement controller would along its path.
 #[cfg(test)]
 mod approach_tests {
-    use crate::Stall;
-    use crate::approach::{Approach, Ranged};
+    use crate::ai::movement::{advance_along_path, grown_path_next};
+    use crate::game::approach::{Approach, Ranged};
+    use crate::game::combat::melee_ring::Stall;
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::movement::{advance_along_path, grown_path_next};
 
     /// `MoveUpdate` 0x007A9130 with a search under way (flag 4, RequestPath 0x0073EA80 answering 2 or 3 each update): the path grows
     /// in place and the walker goes on along it at its speed, keeping the waypoint index it had (`NextWaypoint` 0x00A625E0; only
@@ -1720,7 +1721,7 @@ mod approach_tests {
     /// (0x00A69BB9, 0x00A69BC0); the pause is none (0x00A69BC8); the global or the strafing byte switch it off (0x00A69BA8, 0x00A69BAD).
     #[test]
     fn get_transition_clip_id_names_the_playing_stop_clip_for_the_travel_queries() {
-        use crate::movement::{ANIM_MODE_STOP, get_transition_clip_id};
+        use crate::ai::movement::{ANIM_MODE_STOP, get_transition_clip_id};
         // Entering: the named id only.
         assert_eq!(get_transition_clip_id(true, false, true, ANIM_MODE_STOP, 7, 4), 4);
         // The travel queries while a stop plays: the playing clip, not the (cleared) named one.
@@ -1740,7 +1741,7 @@ mod approach_tests {
     /// 0x007A9818-0x007A9829: that and the byte +0xCFC; `IsInCombat` 0x006A2580, `GetMovementMode` 0x00745250: the dword equal to 1).
     #[test]
     fn the_combat_state_is_tested_as_each_exe_function_tests_it() {
-        use crate::approach::{fighting, is_in_combat, quick_stall};
+        use crate::game::approach::{fighting, is_in_combat, quick_stall};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
@@ -1765,7 +1766,7 @@ mod approach_tests {
     /// `IsInCombat` (0x006A2580, CMP [[+0xC60]],1 / SETZ): a creature whose combat state is 1 is in combat.
     #[test]
     fn is_in_combat_holds_for_a_combat_state_of_one() {
-        use crate::approach::is_in_combat;
+        use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("combat_state", 1);
@@ -1775,7 +1776,7 @@ mod approach_tests {
     /// `IsInCombat` (0x006A2580): equality with 1, not a non-zero test; no state at all reads as 0.
     #[test]
     fn is_in_combat_is_the_state_equal_to_one_not_merely_set() {
-        use crate::approach::is_in_combat;
+        use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         w.get_mut(c).unwrap().state.remove("combat_state");
@@ -1789,7 +1790,7 @@ mod approach_tests {
     /// `IsInCombat` (0x006A2580) only reads: the combat state is as it was after asking.
     #[test]
     fn is_in_combat_leaves_the_combat_state_alone() {
-        use crate::approach::is_in_combat;
+        use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         for state in [0, 1, 2] {
@@ -1804,8 +1805,8 @@ mod approach_tests {
     /// ends by the band alone; for any other placeable the walker within 1.0 of its centre, or no farther than the spot, has arrived.
     #[test]
     fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
-        use crate::ObjectType;
-        use crate::approach::{reach_asked, use_arrived};
+        use crate::game::approach::{reach_asked, use_arrived};
+        use crate::world::ObjectType;
         let (mut w, area) = crate::test_support::world();
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 0.0, 0.0));
         /// Fixture: a place on the chest's x axis inside the 1.0 reach.
@@ -1835,13 +1836,13 @@ mod approach_tests {
     /// by the band alone.
     #[test]
     fn approach_melee_0x007aa560_a_later_run_asks_slot_33_of_a_placeable_only() {
-        use crate::ObjectType;
+        use crate::world::ObjectType;
         let (mut w, area) = crate::test_support::world();
         let near = Vec3::new(0.5, 0.0, 0.0);
         let waypoint = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        assert!(!crate::approach::use_arrived(&w, waypoint, near, Vec3::ZERO));
+        assert!(!crate::game::approach::use_arrived(&w, waypoint, near, Vec3::ZERO));
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        assert!(crate::approach::use_arrived(&w, chest, near, Vec3::ZERO));
+        assert!(crate::game::approach::use_arrived(&w, chest, near, Vec3::ZERO));
     }
 
     /// `CCArea::ObjectsNearCreature` (0x0073F0E0): the creatures come in the area's k-d tree's walk order (`SpatialQueryNode`
@@ -1857,12 +1858,14 @@ mod approach_tests {
         for c in [west, me, east] {
             w.get_mut(c).unwrap().active = true;
         }
-        let see = |_: &crate::World, _: u32, _: u32| true;
-        crate::rebuild_creature_trees(&mut w, &see, &|_, _| crate::RoomMask::ALL);
-        let f = crate::Functions::new(&mut w);
+        let see = |_: &crate::world::World, _: u32, _: u32| true;
+        crate::game::combat::perception::rebuild_creature_trees(&mut w, &see, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
+        let f = crate::scripting::functions::Functions::new(&mut w);
         // The root splits x at -0.9 (the left tail), the query centre is past it: the right side first, whose y split puts the
         // centre's own leaf, then the east one; the west leaf last. By id it would be west, east.
-        let order: Vec<u32> = crate::in_way::near(&f, me, &see).iter().map(|n| n.id).collect();
+        let order: Vec<u32> = crate::ai::in_way::near(&f, me, &see).iter().map(|n| n.id).collect();
         assert_eq!(order, vec![east, west]);
     }
 }

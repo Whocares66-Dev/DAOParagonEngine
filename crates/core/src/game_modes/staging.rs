@@ -15,7 +15,7 @@
 //! 0xB0 called as (1, 1.0, -1.0, 1) (`BeginConversation` 0x006913E0: 0x0069177E `fld [0x00ae2e00]`, 0x00691797 `fld1`,
 //! 0x0069179C `push 1`, 0x00691786 `mov edx, [eax+0xb0]`, 0x0069179E `call edx`), [`EntryStep::PlayPause`].
 
-use crate::combat::perception::distance_2d;
+use crate::game::combat::perception::distance_2d;
 use crate::math::Vec3;
 /// A line's timer is its voice's (or cut's) length less this (`s_replyLeadSeconds`, 0x00C01810), none below 0
 /// (`ShowLine` 0x0068E250's common tail).
@@ -915,7 +915,7 @@ mod tests {
             Some(Vec3::new(15.0, -9.0, 2.5)),
         );
         let offset = (look + from) - at;
-        let mut rig = crate::camera_rig::Rig::default();
+        let mut rig = crate::camera::camera_rig::Rig::default();
         rig.set_position([from.x, from.y, from.z, 0.0], 0.0, 0);
         rig.start_look_at(7, [offset.x, offset.y, offset.z, 0.0], None);
         rig.update(0.016, &|id| (id == 7).then_some([at.x, at.y, at.z, 0.0]));
@@ -941,19 +941,19 @@ mod tests {
     /// `GetCameraPartner` 0x0068D28D: a controlled creature that is not the owner is the partner, not the hero.
     #[test]
     fn the_partner_is_the_controlled_creature_when_it_does_not_own_the_conversation() {
-        assert_eq!(partner_is(5, 9, 1, crate::OBJECT_INVALID), 5);
+        assert_eq!(partner_is(5, 9, 1, crate::scripting::value::OBJECT_INVALID), 5);
     }
 
     /// `GetCameraPartner` 0x0068D287, 0x0068D293: the controlled creature owning the conversation gives way to the hero.
     #[test]
     fn the_partner_is_the_hero_when_the_controlled_creature_owns_the_conversation() {
-        assert_eq!(partner_is(9, 9, 1, crate::OBJECT_INVALID), 1);
+        assert_eq!(partner_is(9, 9, 1, crate::scripting::value::OBJECT_INVALID), 1);
     }
 
     /// `GetCameraPartner` 0x0068D27D: no controlled creature, the hero, with an owner or with none.
     #[test]
     fn the_partner_is_the_hero_with_no_controlled_creature() {
-        let invalid = crate::OBJECT_INVALID;
+        let invalid = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(partner_is(invalid, 9, 1, invalid), 1);
         assert_eq!(partner_is(invalid, invalid, 1, invalid), 1);
     }
@@ -962,14 +962,14 @@ mod tests {
     /// does not stop another controlled creature being the partner.
     #[test]
     fn a_controlled_creature_is_the_partner_when_the_hero_owns_the_conversation() {
-        assert_eq!(partner_is(5, 1, 1, crate::OBJECT_INVALID), 5);
+        assert_eq!(partner_is(5, 1, 1, crate::scripting::value::OBJECT_INVALID), 5);
     }
 
     /// `GetHeroCreature` 0x0068CFA0: with no hero creature made yet (the party's hero id invalid), the hero fallback is no
     /// creature (`GetCreatureById` 0x005D58C0 null), whether none is controlled or the controlled one owns the conversation.
     #[test]
     fn with_no_hero_the_hero_fallback_is_no_creature() {
-        let invalid = crate::OBJECT_INVALID;
+        let invalid = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(partner_is(invalid, 9, invalid, invalid), invalid);
         assert_eq!(partner_is(9, 9, invalid, invalid), invalid);
     }

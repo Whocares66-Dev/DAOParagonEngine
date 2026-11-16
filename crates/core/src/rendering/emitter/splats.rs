@@ -204,13 +204,13 @@ pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Co
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::emitter::test_frames::*;
-    #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::test_frames::*;
 
     /// Ground whose height under a point is the function's.
     struct Floor(fn(Vec3) -> Option<f32>);

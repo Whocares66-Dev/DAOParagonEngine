@@ -1,7 +1,7 @@
 //! An object made from its template (`CreateObject`, and the remote's spawn).
 
 use super::shapes::kind_of;
-use crate::commands::Location;
+use crate::game::commands::Location;
 use crate::gui::GameMode;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -28,7 +28,7 @@ impl Functions<'_> {
         // there is no fallback to the location's area.
         let Some(area) = self
             .world
-            .object(crate::party::controlled(self.world))
+            .object(crate::game::party::controlled(self.world))
             .map(|c| c.area)
             .filter(|&a| self.world.get(a).is_some())
         else {
@@ -111,7 +111,7 @@ impl Functions<'_> {
                 // and combat and shows it at once in any other mode (`party::set_visible`).
                 let made_active = active && matches!(k, ObjectType::Creature | ObjectType::Placeable);
                 if made_active {
-                    o.scene = crate::party::Scene::gone();
+                    o.scene = crate::game::party::Scene::gone();
                 }
                 if let Some(t) = read {
                     o.script = t.script;
@@ -131,7 +131,7 @@ impl Functions<'_> {
                 // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the
                 // creature's IsHostile (`OnGroupChanged` 0x006B8250).
                 if k == ObjectType::Creature {
-                    crate::combat::perception::cache_hostility(self.world, id);
+                    crate::game::combat::perception::cache_hostility(self.world, id);
                 }
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
@@ -142,7 +142,7 @@ impl Functions<'_> {
                 // yet (+0x254 is the constructor's none until SetLocation, so `StampPlaceablePatch` 0x00A46E60 finds no
                 // grid): nothing to do here (`WalkGrid::restore_state`).
                 if k == ObjectType::Creature {
-                    crate::party::restore_state(self.world, id);
+                    crate::game::party::restore_state(self.world, id);
                 }
                 // AddToArea (SetLocation 0x006B6BC0) makes the physics controller (CreatePhysicsController 0x006B1ED0),
                 // which outside the loading mode calls SnapToGround(1) (0x006B1790): the overlap test skipped, the
@@ -158,7 +158,7 @@ impl Functions<'_> {
                 // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 self.world.add_to_area(id);
                 if made_active {
-                    crate::party::active_changed(self.world, id, true);
+                    crate::game::party::active_changed(self.world, id, true);
                 }
                 id
             }
@@ -196,7 +196,7 @@ impl Functions<'_> {
             o.position = l.position;
             o.orientation = l.vector();
         }
-        // An activation makes the controller and its snap ([`crate::World::set_active`]).
+        // An activation makes the controller and its snap ([`crate::world::World::set_active`]).
         self.set_active(id, active);
         if !script.is_empty()
             && let Some(o) = self.world.get_mut(id)
@@ -227,7 +227,7 @@ impl Functions<'_> {
         if self.world.get(id).is_none_or(|o| o.creature.pool.is_none()) || self.world.get_pool_available(id) {
             return;
         }
-        for property in [crate::combat::HEALTH, 8] {
+        for property in [crate::game::combat::HEALTH, 8] {
             let total = self
                 .property(id, property, crate::world::properties::TOTAL)
                 .unwrap_or(0.0);

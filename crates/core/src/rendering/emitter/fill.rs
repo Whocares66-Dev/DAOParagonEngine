@@ -365,13 +365,13 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::emitter::test_frames::*;
-    #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::test_frames::*;
 
     /// A ribbon's fill let through: its emitter's opacity 1, its object seen, no time passed.
     const SHOWN: LinkedFill = LinkedFill {
@@ -796,7 +796,7 @@ mod tests {
             spin: 0.0,
             angle,
             frame: 0.0,
-            axes: crate::particle_orientation::Axes {
+            axes: crate::rendering::particle_orientation::Axes {
                 a: axes.0,
                 b: axes.1,
                 normal: axes.0.cross(axes.1),
@@ -814,7 +814,7 @@ mod tests {
 
     /// The A and B InitOrientation (0x0057C520) gives the newborn `p` by the emitter's facing.
     fn axes_of(emitter: &Emitter, p: &Particle, eye: &Eye) -> (Vec3, Vec3) {
-        let eye = crate::particle_orientation::Eye {
+        let eye = crate::rendering::particle_orientation::Eye {
             at: eye.at,
             forward: eye.forward,
             up: eye.up,
@@ -822,7 +822,7 @@ mod tests {
         };
         let node = [p.axes.a, p.axes.b, p.axes.normal];
         let mut axes = p.axes;
-        crate::particle_orientation::sprite_particle_init_orientation(
+        crate::rendering::particle_orientation::sprite_particle_init_orientation(
             emitter.orientation_behavior,
             &eye,
             p.position,
@@ -972,8 +972,8 @@ mod tests {
     }
 
     /// A box from its least corner to its greatest.
-    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::emitter::EmitterBox {
-        crate::emitter::EmitterBox {
+    fn box_of(min: [f32; 3], max: [f32; 3]) -> crate::rendering::emitter::EmitterBox {
+        crate::rendering::emitter::EmitterBox {
             min: Vec3::from_array(min),
             max: Vec3::from_array(max),
         }
@@ -1453,7 +1453,7 @@ mod tests {
         let mut sim = holding(&ribbon, &[Vec3::ZERO]);
         fill_bounds(&mut sim, &ribbon, 1.0, false, 1);
         assert!(!sim.bounds.boxed);
-        assert_eq!(sim.bounds, crate::emitter::EmitterBounds::default());
+        assert_eq!(sim.bounds, crate::rendering::emitter::EmitterBounds::default());
     }
 
     /// A ribbon (linked) whose age map holds the half-sizes 1 and `sy` and the colour `colour` all its life, its live

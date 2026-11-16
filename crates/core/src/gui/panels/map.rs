@@ -2,8 +2,8 @@
 //! the creatures the maps list (`CCParty::UpdateHostileIndicators` 0x00633E10). Moved from the app's ui/map.rs (#392).
 
 use crate::gui::tree::{Screen, Tree};
-use crate::views::{Invoke, PinView};
-use crate::{GameMode, World};
+use crate::gui::views::{Invoke, PinView};
+use crate::{gui::GameMode, world::World};
 use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
@@ -145,14 +145,17 @@ pub fn area_load_minimap(
 /// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
 /// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
-    let Some(o) = world.get(waypoint).filter(|o| o.kind == crate::ObjectType::Waypoint) else {
+    let Some(o) = world
+        .get(waypoint)
+        .filter(|o| o.kind == crate::world::ObjectType::Waypoint)
+    else {
         return false;
     };
     let flag = |key: &str| o.state.get(key).copied().unwrap_or(0) != 0;
     flag("has_map_note")
         && flag("map_note_enabled")
-        && o.area != crate::OBJECT_INVALID
-        && o.area == crate::controlled_area(world)
+        && o.area != crate::scripting::value::OBJECT_INVALID
+        && o.area == crate::game::party::selection::controlled_area(world)
 }
 
 /// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
@@ -186,12 +189,12 @@ pub fn destination_tip(
 /// whose area is -1 passes, 0x006F2038), and none at all, the lists left empty, where there is no player (`CClientExoApp` +0xD0
 /// null, 0x006F219E; the same word `GetParty` 0x005D57C0 reads the party from, whose +0x210 is the `PlotManager`, null at 0x006F21A6
 /// only without a party: the player has its party from the start, so the player is the whole gate here).
-pub fn plot_pin_area(world: &crate::World) -> Option<u32> {
+pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     // The hero is the player's creature: no such creature is no player.
     world
         .get(world.hero())
-        .filter(|h| h.kind == crate::ObjectType::Creature)?;
-    Some(crate::controlled_area(world))
+        .filter(|h| h.kind == crate::world::ObjectType::Creature)?;
+    Some(crate::game::party::selection::controlled_area(world))
 }
 
 /// `Journal::RebuildPlotDestinations` (0x006F20E0): the plot destination pins, each an object id with its tag's tooltip and
@@ -483,7 +486,7 @@ pub struct WorldMapView {
     pub other: Option<i32>,
     pub resource: String,
     pub pins: Vec<PinView>,
-    /// The player pin's area (`PlayerLocation.AreaTag`, [`crate::WorldMap::player_area`]): the player's marker, and the
+    /// The player pin's area (`PlayerLocation.AreaTag`, [`crate::gui::worldmap::WorldMap::player_area`]): the player's marker, and the
     /// travel's source the movie sends.
     pub player_area: String,
     /// `GUITravelStatus`: the travel's state (0 none, 1 to a random encounter, 2 to the destination), which the movie observes
@@ -503,7 +506,7 @@ pub struct WorldMapView {
 /// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does, and the
 /// exe's own call hands the GUI a list of the controlled id alone). A creature no member perceives is not listed, hostile or
 /// not: a sleeper out of sight shows no dot.
-pub fn map_creatures(w: &crate::World, members: &[u32], controlled: u32) -> Vec<u32> {
+pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) -> Vec<u32> {
     let mut list: Vec<u32> = Vec::new();
     for &m in members {
         let Some(p) = w.get(m) else { continue };
@@ -514,7 +517,7 @@ pub fn map_creatures(w: &crate::World, members: &[u32], controlled: u32) -> Vec<
             let ally = w
                 .get(c)
                 .is_some_and(|c| c.state.get("show_as_ally_on_map").is_some_and(|v| *v != 0));
-            if (crate::hostile_to(w, m, c) || ally) && !list.contains(&c) {
+            if (crate::game::combat::hostile_to(w, m, c) || ally) && !list.contains(&c) {
                 list.push(c);
             }
         }
@@ -586,11 +589,11 @@ pub fn update_shared_map_creatures(
         flags: vec![0],
         serial: 0,
     };
-    let members = crate::party_members(w);
-    let controlled = crate::controlled(w);
+    let members = crate::game::party::members(w);
+    let controlled = crate::game::party::controlled(w);
     for id in map_creatures(w, &members, controlled) {
         let Some(o) = w.get(id) else { continue };
-        if o.kind != crate::ObjectType::Creature || Some(o.area) != area {
+        if o.kind != crate::world::ObjectType::Creature || Some(o.area) != area {
             continue;
         }
         let at = update_map_icon_position(
@@ -602,7 +605,7 @@ pub fn update_shared_map_creatures(
         let (x, y) = map.world_to_map_position(at.0, at.1);
         // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
         // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
-        let flags = crate::get_minimap_flags(w, id, controlled);
+        let flags = crate::world::creature::get_minimap_flags(w, id, controlled);
         // A scale the minimap has not told (0) makes every distance 0: inside.
         let ((cx, cy, heading), inside) = clamp_to_map_radius((x, y), (px, py), scale, radius);
         b.ids.push(id as i32);
@@ -799,8 +802,8 @@ mod minimap_scale_tests {
 mod area_transition_tests {
     use super::*;
     use crate::gui::worldmap::BEGIN_TRAVEL;
+    use crate::gui::worldmap::{MapDef, PinDef};
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::{MapDef, PinDef};
 
     fn pin(tag: &str, area: &str) -> PinDef {
         PinDef {
@@ -1037,7 +1040,7 @@ mod creature_list_tests {
     use super::*;
     use crate::math::Vec3;
     use crate::scripting::commands::SHOW_AS_ALLY_ON_MAP;
-    use crate::{ObjectType, World};
+    use crate::world::{ObjectType, World};
 
     /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
     /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
@@ -1068,7 +1071,7 @@ mod creature_list_tests {
         w.get_mut(foe).unwrap().state.insert("group", 1);
         w.get_mut(hero).unwrap().creature.perceived = vec![foe, friend];
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
-        crate::combat::tests::call(
+        crate::game::combat::tests::call(
             &mut w,
             hero,
             SHOW_AS_ALLY_ON_MAP,
@@ -1261,9 +1264,9 @@ mod tests {
     use super::destination_tip;
     use super::plot_pin_area;
     use super::{MAP_ICON_PAUSED_SPEED, MAP_ICON_SNAP_DISTANCE, update_map_icon_position};
-    use crate::World;
     use crate::scripting::value::OBJECT_INVALID;
-    use crate::{PlotData, root_plot_of};
+    use crate::world::World;
+    use crate::world::plots::{PlotData, root_plot_of};
     use std::sync::Arc;
 
     /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
@@ -1458,8 +1461,8 @@ mod tests {
     }
 
     use super::rebuild_plot_destinations;
-    use crate::ObjectType;
     use crate::math::Vec3;
+    use crate::world::ObjectType;
 
     /// A world whose hero (the controlled creature) stands in an area, and the journal's active plot "quest".
     fn plot_world() -> (World, u32) {
@@ -1521,7 +1524,7 @@ mod tests {
     fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
         let (mut w, _) = plot_world();
         w.party_state.selection.clear();
-        assert_eq!(crate::controlled_area(&w), OBJECT_INVALID);
+        assert_eq!(crate::game::party::selection::controlled_area(&w), OBJECT_INVALID);
         let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
         assert!(!update_map_note_list(&w, wp));
     }
@@ -1534,7 +1537,7 @@ mod tests {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
         w.party_state.selection = vec![companion];
-        assert_eq!(crate::controlled_area(&w), elsewhere);
+        assert_eq!(crate::game::party::selection::controlled_area(&w), elsewhere);
         let there = waypoint(&mut w, elsewhere, 1, 1);
         let here = waypoint(&mut w, area, 1, 1);
         assert!(update_map_note_list(&w, there));
@@ -1886,8 +1889,8 @@ mod tests {
     fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
         let (w, hero, foe) = batch_world();
         let (foe_flags, hero_flags) = (
-            crate::get_minimap_flags(&w, foe, hero),
-            crate::get_minimap_flags(&w, hero, hero),
+            crate::world::creature::get_minimap_flags(&w, foe, hero),
+            crate::world::creature::get_minimap_flags(&w, hero, hero),
         );
         let mini = build(&w, true, 0.0, &mut HashMap::new());
         assert_eq!(mini.ids[1..], [foe as i32, hero as i32]);
@@ -1929,7 +1932,10 @@ mod tests {
         assert_eq!(b.ids, [0, foe as i32, hero as i32]);
         assert_eq!(&b.positions[3..6], &[300.0, 200.0, 0.0]);
         assert_eq!(shown[&foe], Some((250.0, 200.0)));
-        assert_eq!(b.flags[1], crate::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE);
+        assert_eq!(
+            b.flags[1],
+            crate::world::creature::get_minimap_flags(&w, foe, hero) + MINIMAP_INSIDE
+        );
     }
 
     /// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells (`UpdateMapNoteVisibility`
@@ -1971,7 +1977,7 @@ mod gui_host_tests {
     #[test]
     fn update_map_icon_position_0x006a9480_unpaused_speed_is_half_the_distance_plus_five() {
         let mut shown = Some((0.0, 0.0));
-        let (x, _) = crate::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.1, false);
+        let (x, _) = crate::gui::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.1, false);
         // t = speed * dt / d = 6 * 0.1 / 2.
         assert!((x - 0.6).abs() < 1e-4);
     }
@@ -1990,10 +1996,10 @@ mod travel_tests {
     /// `WorldMap.AreaLoadedNotify` was sent.
     fn poll(motion: Option<(bool, bool)>) -> (bool, bool) {
         let mut world = World::default();
-        let mut e = crate::EventData::new(POSTLOADEXIT);
+        let mut e = crate::scripting::events::EventData::new(POSTLOADEXIT);
         e.target = world.module();
         let at = world.now;
-        world.queue(crate::Queued {
+        world.queue(crate::scripting::events::Queued {
             at,
             event: e,
             script: None,

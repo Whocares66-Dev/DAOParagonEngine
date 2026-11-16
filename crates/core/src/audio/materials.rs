@@ -5,11 +5,11 @@
 
 use super::clamp_armour;
 use crate::animation::character::{NO_BASE_ITEM, slot_of_inventory_slot};
-use crate::combat::attack::{RESULT_MISS, RESULT_NO_TARGET};
-use crate::ec_string::{SPACE_AND_TAB, trim};
-use crate::items::{SLOT_MAIN, SLOT_OFFHAND};
+use crate::game::combat::attack::{RESULT_MISS, RESULT_NO_TARGET};
+use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::world::game::Data;
 use crate::world::{Object, ObjectType, World};
+use crate::{SPACE_AND_TAB, trim};
 
 /// The table number [`Data`]'s reads take for a table named by its file (`GetM2DA*`'s -1).
 const BY_FILE: i32 = -1;
@@ -347,7 +347,7 @@ pub fn hit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::attack::RESULT_BLOCKED;
+    use crate::game::combat::attack::RESULT_BLOCKED;
     use crate::math::Vec3;
     use std::collections::HashMap;
 
@@ -1160,8 +1160,8 @@ mod tests {
         let victim = creature_in(&mut world, None, CHAIN_MATERIAL, 0xFF);
         let mut attacker = creature(Some(SWORD), 0, 0xFF);
         let m = set_sound_materials(&t, &attacker);
-        for target in [crate::Hand::RESET.target, victim + 100] {
-            attacker.creature.attack.hands[0] = crate::Hand {
+        for target in [crate::game::combat::attack::Hand::RESET.target, victim + 100] {
+            attacker.creature.attack.hands[0] = crate::game::combat::attack::Hand {
                 result: 1,
                 target,
                 effect: -1,
@@ -1208,7 +1208,7 @@ mod tests {
             assert_eq!(struck(victim, silent, EVENT_IMPACT, ""), None);
         }
         assert_eq!(
-            struck(crate::OBJECT_INVALID, HIT, EVENT_IMPACT, ""),
+            struck(crate::scripting::value::OBJECT_INVALID, HIT, EVENT_IMPACT, ""),
             Some(None),
             "an impact on no object has no event"
         );

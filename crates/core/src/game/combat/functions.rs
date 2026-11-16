@@ -270,7 +270,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
                 let yes = creature
-                    && crate::party::members_in_order(self.world)
+                    && crate::game::party::members_in_order(self.world)
                         .into_iter()
                         .any(|p| self.perceives_hostiles(p));
                 m.push(Value::Int(yes.into()));
@@ -295,7 +295,7 @@ impl Functions<'_> {
                 let creature = |id: u32| self.world.get(id).filter(|o| o.kind == ObjectType::Creature);
                 let seen = match (creature(a), creature(b)) {
                     (Some(x), Some(y)) => {
-                        let d = crate::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
+                        let d = crate::game::combat::perception::distance_2d(x.position, y.position); // CALL 0x0067A000 at 0x006A2C88
                         a != b
                             && !x.creature.perceived.contains(&b)
                             // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
@@ -314,7 +314,7 @@ impl Functions<'_> {
                     _ => false,
                 };
                 if seen {
-                    crate::combat::perception::trigger_perception(self.world, a, b);
+                    crate::game::combat::perception::trigger_perception(self.world, a, b);
                 }
                 m.push(Value::Int(seen.into()));
             }
@@ -367,11 +367,17 @@ impl Functions<'_> {
                 // The filter runs for exactly 1 (`0x0067143E CMP [ESP+0x20],1 / JNZ`), not any nonzero flag.
                 let hostile_only = m.pop_int()? == HOSTILE_ONLY_FLAG; // StackPopInteger called at 0x0067138F
                 let ring = m.pop_int()?; // StackPopInteger called at 0x006713AE
-                let found =
-                    crate::combat::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
-                        .into_iter()
-                        .map(Value::Object)
-                        .collect();
+                let found = crate::game::combat::melee_ring::creatures_in_ring(
+                    self.world,
+                    owner,
+                    start,
+                    end,
+                    hostile_only,
+                    ring,
+                )
+                .into_iter()
+                .map(Value::Object)
+                .collect();
                 m.push(Value::Array(OBJECTS, found));
             }
 
@@ -566,7 +572,7 @@ impl Functions<'_> {
                         self.world
                             .interface
                             .alert_requests
-                            .push(crate::AlertRequest::TacticsSlots { creature: o, gained });
+                            .push(crate::gui::AlertRequest::TacticsSlots { creature: o, gained });
                     }
                 }
             }
@@ -742,7 +748,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let set = m.pop_int()?;
                 if self.is_creature(o) {
-                    crate::items::switch_weapon_set(self, o, set);
+                    crate::game::items::switch_weapon_set(self, o, set);
                 }
             }
             SET_APPEARANCE_TYPE => {
@@ -809,7 +815,7 @@ impl Functions<'_> {
                 }
                 // `SetAppearance` (CALL 0x006C1400 at 0x00674E1B, unforced): a changed row has the modal check, the
                 // stuck projectiles' removal and the visuals stopped, then the model built again with the change.
-                crate::items::equipment::set_appearance(self, o, target != before); // CALL at 0x00674E1B
+                crate::game::items::equipment::set_appearance(self, o, target != before); // CALL at 0x00674E1B
             }
             // IsMoving 0x00666550: handler (DAOLib dev/script_commands)
             IS_MOVING => {
@@ -833,7 +839,7 @@ impl Functions<'_> {
                 // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
                 let o = m.pop_object()?;
                 let can = self.is_creature(o)
-                    && !crate::party::in_pool(self.world, o)
+                    && !crate::game::party::in_pool(self.world, o)
                     && self
                         .world
                         .get(o)
@@ -916,12 +922,16 @@ impl Functions<'_> {
                     .world
                     .get(o)
                     .filter(|b| b.kind == ObjectType::Placeable)
-                    .filter(|b| b.state.get(crate::IS_BODY_BAG).is_some_and(|&v| v != 0))
+                    .filter(|b| {
+                        b.state
+                            .get(crate::world::objects::placeables::IS_BODY_BAG)
+                            .is_some_and(|&v| v != 0)
+                    })
                     .and_then(|b| b.state.get("body_bag_of"))
                     .map(|&c| c as u32)
                     .filter(|&c| self.is_creature(c));
                 if let Some(creature) = creature {
-                    crate::combat::decay::set_decay_delay(self.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
+                    crate::game::combat::decay::set_decay_delay(self.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153
                 }
             }
             _ => unreachable!("arity() lists only these"),

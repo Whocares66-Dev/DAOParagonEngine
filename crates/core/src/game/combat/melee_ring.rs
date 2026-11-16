@@ -63,9 +63,9 @@ use crate::math::{Quat, Vec2, Vec3};
 use crate::world::objects::shapes::touches_edge;
 use std::collections::HashMap;
 
-use crate::combat::attack::{MELEE_REACH, per_space};
-use crate::combat::hostile_to;
-use crate::commands::{ATTACK, USE_ABILITY};
+use crate::game::combat::attack::{MELEE_REACH, per_space};
+use crate::game::combat::hostile_to;
+use crate::game::commands::{ATTACK, USE_ABILITY};
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -95,7 +95,7 @@ pub fn on_place(here: Vec2, place: Vec2) -> bool {
     within_band(here, place, 0.0, 0.0)
 }
 
-use crate::tables::TABLE_APPEARANCE;
+use crate::TABLE_APPEARANCE;
 /// `meleering1` to `meleering9` are tables 125 to 133 (the dword table at `0x00B230FC`).
 const TABLE_MELEERING: i32 = 124;
 const MOST_RINGS: i32 = 9;
@@ -118,7 +118,7 @@ const RING_EXTRA: f32 = MELEE_REACH + RADIUS_PAD;
 const MOST_OFFSET: f32 = 0.5;
 /// The share of the clamped `MeleeRingOffset` ring 0 keeps as its offset (+0x24): the double at `0x00B0F500`, multiplied at
 /// 0x006AC39E by `CreateMeleeRings` (the same double `SetupMovementPath` scales the personal space by,
-/// [`crate::movement::path_search::RADIUS_FACTOR`]).
+/// [`crate::ai::movement::path_search::RADIUS_FACTOR`]).
 pub(crate) const OFFSET_SHARE: f32 = 0.6;
 /// Places each side of a claimed run that are marked as its margin: `MarkMargin` (0x007CB920) takes the larger of two statics,
 /// both 1 (0x00C111D0, 0x00C111CC), and its loops run to it inclusive, so two places outward from each end.
@@ -506,7 +506,7 @@ pub struct RingAnchor {
 /// now. The exe's callers: the client update (`RefreshIsInParty` 0x006BD4D0, CALL 0x006BD5F4, after the throttle), the
 /// owner's `RefreshMeleeRing` for a creature whose visible byte (+0x1AC) is clear (CALL 0x006AC54C) and `CreateMeleeRings`
 /// (CALL 0x006AC4F9, at the model's build).
-pub fn update_melee_ring_centre(world: &mut crate::World, creature: u32) {
+pub fn update_melee_ring_centre(world: &mut crate::world::World, creature: u32) {
     if let Some(o) = world.get_mut(creature) {
         o.creature.ring_anchor = Some(RingAnchor {
             position: o.position,
@@ -559,7 +559,7 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
 /// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
 /// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
 /// where none is usable. One source with the rings the approach claims. A placeable's slot 29 is its own
-/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::combat::attack::placeable_strike_point`]); every other object
+/// (`CCPlaceable::GetStrikePoint` 0x0074D580, [`crate::game::combat::attack::placeable_strike_point`]); every other object
 /// keeps the base `CCObject::GetStrikePoint` (0x0069A090): its position (+0x120..+0x128), whatever `from` is.
 pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
     let Some(t) = f.world.get(target) else {
@@ -569,7 +569,7 @@ pub fn striking_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
         crate::world::ObjectType::Creature => {
             nearest_usable_ring(f, target, from).map_or(t.position, |(centre, _)| centre)
         }
-        crate::world::ObjectType::Placeable => crate::combat::attack::placeable_strike_point(t),
+        crate::world::ObjectType::Placeable => crate::game::combat::attack::placeable_strike_point(t),
         _ => t.position,
     }
 }
@@ -1155,7 +1155,10 @@ pub fn refresh_melee_ring(f: &mut Functions<'_>, owner: u32, walls: &RingWalls<'
         .into_iter()
         .take_while(|&who| who != owner)
         .filter_map(|who| {
-            let o = f.world.get(who).filter(|o| o.kind == crate::ObjectType::Creature)?;
+            let o = f
+                .world
+                .get(who)
+                .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
             Some((who, o.position, ring_data(f, who).space))
         })
         .collect();
@@ -1194,7 +1197,7 @@ pub(crate) fn clear_body(world: &mut World, owner: u32, who: u32) {
 /// Whether a place of a ring fits on the walk grid, and the height there: its circle of `space` free (the circle test
 /// 0x00A46FC0 from `MeleeRing::StandPoint` 0x007CBA90), the height the cell's. None where the area has no walk grid: the
 /// circle test answers 0 for an area with none (0x00A46FE0).
-pub fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
+pub fn ring_fits(grid: Option<&crate::ai::movement::walkgrid::WalkGrid>, at: Vec2, space: f32) -> Option<f32> {
     let g = grid?;
     g.is_free_with(at, space, true, false).then(|| g.cell_height(at))
 }
@@ -1204,9 +1207,9 @@ pub fn ring_fits(grid: Option<&crate::movement::walkgrid::WalkGrid>, at: Vec2, s
 /// after it (0x006A8F7D, `PlaceObstacle` 0x006A3BC0), so the attacker's own body does not make the places about it unfit;
 /// as it is where the level has no grid.
 pub fn with_own_stamp_lifted<T>(
-    grid: Option<&mut crate::movement::walkgrid::WalkGrid>,
+    grid: Option<&mut crate::ai::movement::walkgrid::WalkGrid>,
     attacker: u32,
-    claim: impl FnOnce(Option<&crate::movement::walkgrid::WalkGrid>) -> T,
+    claim: impl FnOnce(Option<&crate::ai::movement::walkgrid::WalkGrid>) -> T,
 ) -> T {
     match grid {
         Some(g) => g.with_lifted(attacker, |lifted| claim(Some(lifted))),
@@ -1219,7 +1222,7 @@ pub fn with_own_stamp_lifted<T>(
 /// the spot query): the attacker's personal space as the command's start set it. None where the ring has no room.
 pub fn melee_place(
     f: &mut Functions<'_>,
-    grid: Option<&mut crate::movement::walkgrid::WalkGrid>,
+    grid: Option<&mut crate::ai::movement::walkgrid::WalkGrid>,
     attacker: u32,
     target: u32,
     space: f32,
@@ -1309,7 +1312,7 @@ pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: Vec2
     };
     let (a, t) = (a.position, t.position);
     let centres = a.distance(t);
-    centres <= crate::combat::attack::reach(f, attacker, target) && within_band(a.xy(), place, MELEE_REACH, 0.0)
+    centres <= crate::game::combat::attack::reach(f, attacker, target) && within_band(a.xy(), place, MELEE_REACH, 0.0)
 }
 
 /// Lets go of the places whose holders are gone, dead, or no longer attacking (or using an ability
@@ -2009,7 +2012,7 @@ mod tests {
         assert!(place_covered_by_circle(centre, 20.0, 0, centre + out, 0.0));
         assert!(!place_covered_by_circle(centre, 10.0, 0, centre + out, 0.0));
     }
-    use crate::commands::CommandData;
+    use crate::game::commands::CommandData;
     use crate::world::ObjectType;
 
     /// `WrapAngle` (0x007CAD20) over `Angle::Wrap(v, 0, 360)`: an angle inside the closed range, both ends included, is
@@ -2499,7 +2502,7 @@ mod tests {
     /// (its path's +0x40 clear) has none placed.
     #[test]
     fn melee_ring_spot_0x006a8ee0_lifts_the_attackers_own_stamp_for_the_claim_and_places_it_again() {
-        use crate::movement::walkgrid::{CreatureStamp, WalkGrid};
+        use crate::ai::movement::walkgrid::{CreatureStamp, WalkGrid};
         let mut world = World::default();
         let centre = Vec2::new(10.0, 10.0);
         let target = of_row(&mut world, PLAIN_ROW, centre.extend(0.0));
@@ -3276,7 +3279,7 @@ mod tests {
         let near = creature(&mut world, Vec3::new(1.85, 0.0, 0.0));
         let far = creature(&mut world, Vec3::new(1.95, 0.0, 0.0));
         let f = crate::world::game::human_spaces(&mut world);
-        let reach = 0.35 + 0.35 + crate::combat::attack::MELEE_REACH;
+        let reach = 0.35 + 0.35 + crate::game::combat::attack::MELEE_REACH;
         assert!(1.85 < reach && reach < 1.95);
         assert!(in_melee_reach(&f, near, target, Vec2::new(1.85, 0.0)));
         assert!(!in_melee_reach(&f, far, target, Vec2::new(1.95, 0.0)));
@@ -3308,11 +3311,7 @@ mod tests {
                 None
             }
             fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-                (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 9 {
-                    0.75
-                } else {
-                    0.35
-                })
+                (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 9 { 0.75 } else { 0.35 })
             }
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
                 None
@@ -4933,7 +4932,7 @@ mod tests {
     /// and 0 (0x007CB154, 0x007CB152), so a creature's stamp (kind 6) blocks, and one 1.5 m off blocks a wide circle only.
     #[test]
     fn point_fits_the_circle_is_the_radius_given_with_stamps_blocking() {
-        use crate::movement::walkgrid::{CreatureStamp, WalkGrid};
+        use crate::ai::movement::walkgrid::{CreatureStamp, WalkGrid};
         let at = Vec2::new(10.0, 10.0);
         let stamped = |position: Vec2| {
             let mut grid = WalkGrid::test_grid(vec![OPEN_CELL; (LIFT_SIDE * LIFT_SIDE) as usize], LIFT_SIDE);
@@ -5661,7 +5660,7 @@ mod tests {
         refresh_open(&mut world, target);
         let centre = |w: &mut World| nearest_usable_ring(&Functions::new(w), target, Vec3::ZERO).unwrap().0;
         assert!(near(centre(&mut world), Vec3::ZERO), "shown: the centre stays");
-        world.get_mut(target).unwrap().scene = crate::party::Scene::gone();
+        world.get_mut(target).unwrap().scene = crate::game::party::Scene::gone();
         refresh_open(&mut world, target);
         assert!(
             near(centre(&mut world), Vec3::new(10.0, 0.0, 0.0)),
@@ -7231,9 +7230,13 @@ mod tests {
 
     /// `ScriptCommand::GETCREATURESINMELEERING` (0x006712F0) run by `caller` with `args`, as a script's ACTION runs it:
     /// the run's error, or what it leaves on the stack.
-    fn run_in_melee_ring(w: &mut World, caller: u32, args: &[Value]) -> Result<Vec<Value>, crate::Error> {
+    fn run_in_melee_ring(
+        w: &mut World,
+        caller: u32,
+        args: &[Value],
+    ) -> Result<Vec<Value>, crate::scripting::machine::Error> {
         use crate::scripting::commands::GET_CREATURES_IN_MELEE_RING;
-        use crate::{Machine, Op, Script};
+        use crate::scripting::machine::{Machine, Op, Script};
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: GET_CREATURES_IN_MELEE_RING,
@@ -7440,7 +7443,7 @@ mod tests {
         let owner = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let got = run_in_melee_ring(&mut w, owner, &[O(owner), F(0.0), F(FULL_TURN), I(0)]).unwrap();
         assert!(
-            matches!(got.as_slice(), [Value::Array(tag, items)] if *tag == crate::combat::OBJECTS && items.is_empty()),
+            matches!(got.as_slice(), [Value::Array(tag, items)] if *tag == crate::game::combat::OBJECTS && items.is_empty()),
             "{got:?}"
         );
     }
@@ -7455,7 +7458,12 @@ mod melee_ring_tests {
     use crate::test_support::{creature, world};
 
     use crate::{
-        Functions, RingWalls, World, melee_ring_spot, place_covered_by_circle, refresh_melee_rings, width_in_places,
+        game::combat::melee_ring::{
+            RingWalls, melee_ring_spot, place_covered_by_circle, refresh_melee_ring as refresh_melee_rings,
+            width_in_places,
+        },
+        scripting::functions::Functions,
+        world::World,
     };
 
     /// The ring is refreshed through the whole ring clear (0x006AC659 taken), then the slope pass over its places (0x006AC7C1
@@ -7578,9 +7586,9 @@ mod melee_ring_tests {
             "the dead body still holds the east: {spot:?}"
         );
         let see = |_: &World, _: u32, _: u32| true;
-        let rooms = |_: &World, _: u32| crate::RoomMask::ALL;
-        let frame = crate::begin_perception(&mut w, &see, &rooms).unwrap();
-        crate::perceive_one(&mut w, &frame, target, None, &see, &rooms, &see);
+        let rooms = |_: &World, _: u32| crate::world::rooms::RoomMask::ALL;
+        let frame = crate::game::combat::perception::begin_perception(&mut w, &see, &rooms).unwrap();
+        crate::game::combat::perception::perceive_one(&mut w, &frame, target, None, &see, &rooms, &see);
         assert!(!w.get(target).unwrap().creature.perceived.contains(&body));
         refresh(&mut w, target, &RingWalls::open());
         let spot = melee_ring_spot(&mut Functions::new(&mut w), second, target, true, &fits).unwrap();
@@ -7657,7 +7665,7 @@ mod melee_ring_tests {
     /// apr_base with `MeleeRingUpdateAlways` 1 on [`ALWAYS_ROW`] and nothing else.
     struct Always;
 
-    impl crate::Data for Always {
+    impl crate::world::game::Data for Always {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }

@@ -228,7 +228,7 @@ pub struct Interface {
     /// The current mode (`SetGameMode`'s), [`GameMode::Explore`] at first.
     pub game_mode: GameMode,
     /// The creature `UpdateSelectedTargetMarker` (0x00712700) last marked as the party's common attack target, its static
-    /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::party::selection::update_selected_target_marker`]).
+    /// `s_markedTargetId` (0x00C06798); none for -1 ([`crate::game::party::selection::update_selected_target_marker`]).
     pub marked_target: Option<u32>,
     /// The object the explore mode last highlighted (`GameModeExplore` +0x6F0, -1 for none), which
     /// [`crate::input::pick::update_highlighted_object`] (0x0070D6E0) moves to the cursor object; an object since gone stays
@@ -246,7 +246,7 @@ pub struct Interface {
     /// `SetTrainingMode`'s mode, 0 for off.
     pub training_mode: i32,
     /// The save proxy's saving flag (`SaveLoadProxy` +0x58): what the last mode entered that says so set (`screens::mode_saving`,
-    /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::screens::saving_enabled`] answers from it.
+    /// `GameMode::Enter` 0x00694AE0). True at first, in the explore mode. [`crate::game_modes::screens::saving_enabled`] answers from it.
     pub saving_flag: bool,
     /// How many modes have been entered (`GameMode::Enter` 0x00694AE0, once for each enter the switch makes, the same mode
     /// forced again included). Each enter seeds the mode's idle cursor (its +0x74 idle time and +0x78, +0x7C pointer at
@@ -269,10 +269,10 @@ pub struct Interface {
     /// EVENT_TYPE_GUI_OPENED once for, and `gui_closed` lets go.
     pub gui_shown: HashSet<i32>,
     /// The game's time scale (a deathblow's slow motion; core's `time_scale`, `CClientExoApp` +0x2BC).
-    pub time_scale: crate::time_scale::TimeScale,
+    pub time_scale: crate::app::time_scale::TimeScale,
     /// The animation manager's pause byte (`AnimationManager` +0x94): the clocks' changes handed on, and character creation's
-    /// unpause (`crate::time_scale::AnimationPause`).
-    pub animation_pause: crate::time_scale::AnimationPause,
+    /// unpause (`crate::app::time_scale::AnimationPause`).
+    pub animation_pause: crate::app::time_scale::AnimationPause,
     /// The explore camera's follow list (`CameraControllerBase` +0x30, `SetObjectFollowed` 0x007EED00: an id pushed on, every
     /// entry of it taken off): the deathblows' at a placement (combat/deathblow.rs), and the holder of an effect whose row has
     /// CameraFollow, put on by its apply (0x007A0ED7) and taken off by its removal (0x007A0947, effects/apply.rs).
@@ -415,7 +415,7 @@ pub struct Interface {
     /// only above 0. Until the host sets it, 3, the game's highest ([I]: CClientOptions' own default is not read).
     pub graphics_detail_level: i32,
     /// How far from the camera a creature is shown (`g_creatureShowDistance`, 0x00BFD440), which `SetGraphicsDetailLevel`
-    /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::party::creature_show_distance`]);
+    /// (0x00458EB0, the store at 0x00459042) writes for the level it applies ([`crate::game::party::creature_show_distance`]);
     /// the host sets it from the level applied. Until then, the highest level's.
     pub creature_show_distance: f32,
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
@@ -454,7 +454,7 @@ pub struct Interface {
     /// The new-quest banners `SetPlotFlag` raised, in order, until the host's interface takes them.
     pub quest_banners: std::collections::VecDeque<QuestBanner>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
-    pub tutorials: crate::tutorials::TutorialControl,
+    pub tutorials: crate::gui::tutorials::TutorialControl,
     /// The screen's colour fade and the explore mode's fade-out of it (mode_effects.rs).
     pub color_fade: mode_effects::ColorFade,
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
@@ -475,7 +475,7 @@ pub struct Interface {
     /// interruptible, so the controller's take waits for it ([`Self::takes_request_now`]).
     pub picker_finished: bool,
     /// Character creation's data (`GameModeCharGen`): its level-up byte (+0x84) is StartCharGen's (0x0066B377); its finished byte
-    /// (+0x86) is cleared by the mode's enter (0x00719540, [`crate::World::switch_game_mode`]) and set by the full screen's finish
+    /// (+0x86) is cleared by the mode's enter (0x00719540, [`crate::world::World::switch_game_mode`]) and set by the full screen's finish
     /// ([`Self::finish_chargen`]); `IsFinished` (0x00719250, slot 11) and `IsInterruptible` (0x00719260, slot 12) answer by it
     /// ([`mode_effects::CharGenMode::is_interruptible`]).
     pub chargen: crate::gui::mode_effects::CharGenMode,
@@ -505,21 +505,21 @@ pub struct Interface {
     /// Whether the kind that chose the load's screen had `SetLoadKind` (0x006C63F0) call `UseWorldMapAsScreen` (0x006C6060): the
     /// kinds 4, 5 and 7 do, the kinds 2, 3 and 8 set their own screen instead. The area load steps' kind (6) leaves it as it was,
     /// its case touching no screen, so a transition's world map stays the screen through its load events. Set by
-    /// [`crate::World::set_load_kind`]; the host's load screen tests the world map's scene and travel against it.
+    /// [`crate::world::World::set_load_kind`]; the host's load screen tests the world map's scene and travel against it.
     pub loading_world_map_asked: bool,
     /// The loading mode's LOD gate (`GameModeLoading` +0x14B, `ShouldUpdateLod` 0x006C58E0, DAOLib dev/LOAD_EVENTS.md): clear on
     /// the mode's enter (0x006C5953), set by `Worker` (0x006C65C6), by `UpdateLightLoading` after `PlaceParty` (0x006C8650) and by
     /// `AreaLoadSteps` while the area's chunks are waited for (0x006C9199). While clear, the mode's frame tail runs no
-    /// `LodManager::Update`, so no object gets a LOD band. See [`crate::World::set_loading_lod`].
+    /// `LodManager::Update`, so no object gets a LOD band. See [`crate::world::World::set_loading_lod`].
     pub loading_lod: bool,
     /// The loading mode's small answers (`IsFinished` 0x006C51E0, `IsInterruptible` 0x006C58C0), which the controller's take reads
-    /// ([`crate::World::mode_request_waits`]): the load is under way from [`crate::World::begin_loading`] until the host's forced
+    /// ([`crate::world::World::mode_request_waits`]): the load is under way from [`crate::world::World::begin_loading`] until the host's forced
     /// base request ends it.
     pub loading: crate::gui::mode_effects::LoadingFlags,
     /// The loading state's error code (the dword at +0 of the state `GameModeLoading` +0x130 points to): 0 for none, the
     /// failure's code once `GameModeLoading::FailLoad` (0x006C5A60) has stored it (0x006C5B3D,
-    /// [`crate::World::fail_load`]); `GameModeLoadingState::Begin` (0x006C50B0) clears it with the state's other fields
-    /// ([`crate::World::begin_loading`]).
+    /// [`crate::world::World::fail_load`]); `GameModeLoadingState::Begin` (0x006C50B0) clears it with the state's other fields
+    /// ([`crate::world::World::begin_loading`]).
     pub loading_error: i32,
     /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
     /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
@@ -532,10 +532,10 @@ pub struct Interface {
     /// The module's name `ReturnToStartMenu` (0x005DD310) looks for its own credits under with bShowCredits
     /// (`GetModule` at 0x005DD442, `ForScript_GetName` at 0x005DD452), taken before the pregame mode's enter unloads the
     /// module: none without credits or without a module. The host's enter names the credits file by it
-    /// ([`crate::mode_effects::return_to_start_menu_credits_name`]).
+    /// ([`crate::gui::mode_effects::return_to_start_menu_credits_name`]).
     pub pregame_credits_module: Option<String>,
     /// The message box the pregame data (+8) has the pregame mode show as it is entered (`GameModePregame::Enter`
-    /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::World::fail_load`]), none otherwise.
+    /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::world::World::fail_load`]), none otherwise.
     pub pregame_popup: Option<Popup>,
     /// The save the app last loaded by slot (`CClientExoApp` +0x234 the character, +0x250 the slot, +0x254 the kind), none
     /// loaded as zero and an empty character ([`load_slot`]).
@@ -640,7 +640,7 @@ impl Interface {
     /// `GameModeController::SetGameMode` (0x006414A0) files a request and switches nothing: -1 goes to the base slot's store
     /// and waits for nothing (0x0064165A, DAOLib dev/script_commands/game_modes.md), a base mode replaces what the base slot
     /// held (its force with it) and turns saving off at once when the mode does (0x006416B6: combat, dead), any other mode goes
-    /// on the stack, first in first out. [`crate::World`]'s per-frame take (`GameModeController::Update` 0x00641F90 ->
+    /// on the stack, first in first out. [`crate::world::World`]'s per-frame take (`GameModeController::Update` 0x00641F90 ->
     /// `SwitchMode` 0x00641D30) takes it when [`GameMode::take_request`] lets it.
     pub fn set_game_mode(&mut self, mode: GameMode, force: bool) {
         if mode == GameMode::Invalid {
@@ -653,7 +653,7 @@ impl Interface {
             self.base_mode = mode;
             self.base_force = force;
             self.base_pending = true;
-            if crate::screens::mode_saving(mode) == Some(false) {
+            if crate::game_modes::screens::mode_saving(mode) == Some(false) {
                 self.saving_flag = false;
             }
             return;
@@ -695,7 +695,7 @@ impl Interface {
     /// 0x0060B235: `character_folder`), the mode is finished (`MOV byte ptr [ECX + 0x86], 1` at 0x00719290, the JMP at 0x0060B241),
     /// so the controller's next update takes the stack first, else the standing base slot (`TakeRequest` 0x00640C60), as at the
     /// party picker's end. The paperdoll's portrait made again before it (`GameModeCharGen::RefreshPaperdoll` 0x00719490) is the
-    /// host's. The GUI mode's branch (0x0060B246, `GameModeGUI::SetFinished` 0x00717BA0) is [`crate::World::leave_gui_mode`]'s.
+    /// host's. The GUI mode's branch (0x0060B246, `GameModeGUI::SetFinished` 0x00717BA0) is [`crate::world::World::leave_gui_mode`]'s.
     /// A no-op in any other mode, or where the folder was not made. Answers whether the mode was finished.
     pub fn finish_chargen(&mut self, character_folder: bool) -> bool {
         if self.game_mode != GameMode::CharGen || !character_folder {
@@ -800,8 +800,8 @@ impl Default for Interface {
             max_level: 25,
             party_picker: 0,
             gui_shown: HashSet::new(),
-            time_scale: crate::time_scale::TimeScale::default(),
-            animation_pause: crate::time_scale::AnimationPause::default(),
+            time_scale: crate::app::time_scale::TimeScale::default(),
+            animation_pause: crate::app::time_scale::AnimationPause::default(),
             camera_followed: Vec::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
@@ -853,7 +853,9 @@ impl Default for Interface {
             show_gore: true,
             loot_shimmer: true,
             graphics_detail_level: 3,
-            creature_show_distance: crate::party::creature_show_distance(crate::shadow_maps::DETAIL_MOST),
+            creature_show_distance: crate::game::party::creature_show_distance(
+                crate::rendering::shadow_maps::DETAIL_MOST,
+            ),
             start_chargen: None,
             chargen_import_enabled: false,
             popups: Vec::new(),

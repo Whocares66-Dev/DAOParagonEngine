@@ -885,7 +885,7 @@ mod tests {
     /// the start-up's shadow maps are at level 0 and off though the file asks for shadows; a capable device keeps the file's.
     #[test]
     fn a_low_end_device_starts_at_detail_0_with_no_shadows_0x004591d6() {
-        use crate::shadow_maps::{ShadowMaps, graphics_detail_of};
+        use crate::rendering::shadow_maps::{ShadowMaps, graphics_detail_of};
         let mut o = low_end_file();
         o.set_low_end_hardware_mode(true);
         assert_eq!(graphics_detail_of(&o), 0);

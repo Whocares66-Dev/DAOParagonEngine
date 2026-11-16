@@ -5,7 +5,14 @@
 use crate::math::Vec3;
 use std::sync::Arc;
 
-use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
+use crate::{
+    scripting::{
+        functions::Functions,
+        machine::{Machine, Op, Script},
+        value::Value,
+    },
+    world::{ObjectType, World},
+};
 
 /// A world, its area, and the hero in it, inactive (it perceives and is perceived by none, and takes no turn of its own).
 pub(crate) fn world() -> (World, u32) {
@@ -26,7 +33,10 @@ pub(crate) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
 
 /// A creature's current health (property 7, value kind 3, `PROPERTY_VALUE_CURRENT`).
 pub(crate) fn set_health(w: &mut World, c: u32, health: f32) {
-    w.get_mut(c).unwrap().properties.insert((crate::HEALTH, 3), health);
+    w.get_mut(c)
+        .unwrap()
+        .properties
+        .insert((crate::game::combat::HEALTH, 3), health);
 }
 
 /// A script command run by `caller` with `args`, as a script's ACTION runs it; what it leaves on the stack.

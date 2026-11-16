@@ -4,7 +4,7 @@
 //! read in the exe by lib-agent-2 (DAOLib's `dev/COMBAT.md`, "Perception"); each rule cites its instruction, and a value only
 //! the running game holds is registered in dev/inferences.csv with the Eluvian tool that shows it.
 
-use crate::combat::hostile_to;
+use crate::game::combat::hostile_to;
 use crate::math::Vec3;
 use crate::scripting::events::{EventData, Queued};
 use crate::world::rooms::RoomMask;
@@ -93,7 +93,7 @@ impl KdTree {
     /// gives the same two sets except where members tie on the split coordinate. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
     /// `std::sort` with a strict `<` on the coordinate alone ([`crate::msvc_sort::sort`]): up to 32 members an insertion sort,
     /// so ties keep the order of the area's member vector (+0x680, appended by `CCArea::AddToMobileObjectList` 0x00682420 as an
-    /// object joins), which `items` comes in ([`Object::area_joined`](crate::Object::area_joined)); over 32 the introsort's
+    /// object joins), which `items` comes in ([`Object::area_joined`](crate::world::Object::area_joined)); over 32 the introsort's
     /// own order of ties (0x00686D3D).
     /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
     /// `room` is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep.
@@ -208,7 +208,7 @@ impl KdTree {
 pub struct CreatureTrees(std::collections::HashMap<u32, KdTree>);
 
 /// Each area's creatures as the frame's rebuild found them, in id order: the creatures of the area's physics scene, whose
-/// controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep ([`crate::movement::obstacles`]), so a
+/// controllers `Controller::move` (0x10005FC0, nxcharacter.dll) walks for a mover's sweep ([`crate::ai::movement::obstacles`]), so a
 /// mover's obstacles are its area's and no scan of the world. Whether each has a controller and blocks is asked live there.
 #[derive(Debug, Default)]
 pub struct SceneCreatures(std::collections::HashMap<u32, Vec<u32>>);
@@ -239,12 +239,12 @@ pub type RoomsSeen<'a> = &'a dyn Fn(&World, u32) -> RoomMask;
 /// 0x00686C31; World_Update's own caller is 0x005D6B30): every other area keeps the tree it was last built with. The members are the creatures in a room (`view` of
 /// itself, +0x41C): items and projectiles in the area's member vector are no creature (`GetCreatureById`), and the dead and
 /// inactive are built in, as they shape its splits; each leaf keeps whether it is alive and active as of now. They are taken
-/// in the member vector's order, the order they joined the area ([`crate::Object::area_joined`]), which the sorts' ties keep.
+/// in the member vector's order, the order they joined the area ([`crate::world::Object::area_joined`]), which the sorts' ties keep.
 /// [`perceive_with`] does it at its head, and the host does it itself where it does not perceive (a conversation).
 /// `rooms` gives each member's room's mask as it stands now, which the branches keep until the next rebuild.
 pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32) -> bool, rooms: RoomsSeen<'_>) {
     // Every creature of every area, room or none, in id order: the area's scene's creatures, whose controllers a walker's
-    // move meets (crate::movement::obstacles); the same pass as the tree's, once a frame.
+    // move meets (crate::ai::movement::obstacles); the same pass as the tree's, once a frame.
     let mut scenes: std::collections::HashMap<u32, Vec<u32>> = std::collections::HashMap::new();
     for id in world.ids() {
         if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature) {
@@ -252,7 +252,7 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
         }
     }
     world.scene_creatures = SceneCreatures(scenes);
-    let Some(area) = world.get(crate::party::controlled(world)).map(|o| o.area) else {
+    let Some(area) = world.get(crate::game::party::controlled(world)).map(|o| o.area) else {
         return; // no controlled creature's area: no rebuild (0x00686C31)
     };
     let mut joined: Vec<(u64, u32)> = world
@@ -404,7 +404,7 @@ pub fn survival(world: &World) -> Survival {
 /// at hand nothing is tracked.
 pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::world::game::Data>) {
     let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
-    for m in crate::party::members(world) {
+    for m in crate::game::party::members(world) {
         if world.creature_dead(m) {
             continue;
         }
@@ -488,7 +488,7 @@ const ATTRIBUTE_LEVEL: i32 = 15;
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
-    let level = if crate::party::in_party(world, o) {
+    let level = if crate::game::party::in_party(world, o) {
         crate::world::properties::property(world, o, ATTRIBUTE_LEVEL, crate::world::properties::TOTAL) as i32
     } else {
         0
@@ -509,7 +509,7 @@ fn arm(world: &mut World, data: Option<&dyn crate::world::game::Data>, perceiver
     if !force && *c > 0.0 {
         return;
     }
-    if crate::party::in_party(world, perceiver) != crate::party::in_party(world, other)
+    if crate::game::party::in_party(world, perceiver) != crate::game::party::in_party(world, other)
         && let Some(o) = world.get_mut(perceiver)
     {
         let ms = crate::global_float(data, STEALTH_CHECK_INTERVAL_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
@@ -553,8 +553,8 @@ fn send_perception_appear(world: &mut World, perceiver: u32, other: u32, a3: boo
             .and_then(|x| x.state.get("combatant").copied())
             .unwrap_or(0)
     };
-    let suppressed =
-        !crate::party::is_active_party_member(world, other) && (combatant(perceiver) == 1 || combatant(other) == 1);
+    let suppressed = !crate::game::party::is_active_party_member(world, other)
+        && (combatant(perceiver) == 1 || combatant(other) == 1);
     if suppressed || crate::scripting::events::gated(world, perceiver, APPEAR) {
         return;
     }
@@ -595,7 +595,7 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
 /// `ECDynArray`'s default element (0x0064B7BD) is never the one read.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     let area = world
-        .get(crate::party::controlled(world))
+        .get(crate::game::party::controlled(world))
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
@@ -634,8 +634,8 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     for p in queued {
         put_pending(world, creature, p);
     }
-    if of == crate::party::PARTY_GROUP {
-        let hostile = crate::combat::hostile_to_group(world, of, creature);
+    if of == crate::game::party::PARTY_GROUP {
+        let hostile = crate::game::combat::hostile_to_group(world, of, creature);
         if let Some(o) = world.get_mut(creature) {
             o.state.insert(IS_HOSTILE, i32::from(hostile));
         }
@@ -650,7 +650,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
 /// 0x006B8450), `CCParty::Add` and the creature's load (`ReadFields` 0x006C0833, `RestoreState` 0x006A8B06): a host that
 /// gives a creature its group by a load calls this.
 pub fn cache_hostility(world: &mut World, creature: u32) {
-    let hostile = world.hostile(crate::party::PARTY_GROUP, group(world, creature));
+    let hostile = world.hostile(crate::game::party::PARTY_GROUP, group(world, creature));
     if let Some(o) = world.get_mut(creature) {
         o.state.insert(IS_HOSTILE, i32::from(hostile));
     }
@@ -730,7 +730,7 @@ fn add_perceived(world: &mut World, perceiver: u32, other: u32, skip_insert: boo
     }
     send_perception_appear(world, perceiver, other, false, false);
     // 0x006B328F: nothing for a missing `other`.
-    if crate::party::is_active_party_member(world, perceiver)
+    if crate::game::party::is_active_party_member(world, perceiver)
         && let Some(o) = world.get_mut(other)
     {
         o.creature.seen_by_party = true;
@@ -882,12 +882,7 @@ impl crate::world::game::Data for TestGlobals {
         None
     }
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        ((table, column_hash, row)
-            == (
-                crate::tables::TABLE_GLOBAL,
-                GLOBAL_VALUE_COLUMN,
-                STEALTH_CHECK_INTERVAL_ROW,
-            ))
+        ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, STEALTH_CHECK_INTERVAL_ROW))
             .then_some(TEST_STEALTH_INTERVAL_MS)
     }
 }
@@ -929,7 +924,7 @@ fn update(
     let range = own_range(world, perceiver);
     let perceived = me.creature.perceived.clone();
     // The party's leader perceives out to the Survival range (+0x1E8 is the leader, not the controlled creature).
-    let leader = perceiver == crate::party::leader(world) && party.range > 0.0;
+    let leader = perceiver == crate::game::party::leader(world) && party.range > 0.0;
     let query_range = if leader { party.range } else { range };
     // The stealth countdown (+0xC38) counts down by the update's `ObjectTimer` milliseconds (`UpdatePerception` 0x006B89B0
     // takes `[+0x2B8]+8` off it), all the time since the perceiver's last update; +0xC3C is that it has run out.
@@ -1003,7 +998,7 @@ fn update(
         let exists = world.get(o).is_some();
         let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
         let suppressed = exists
-            && !crate::party::is_active_party_member(world, o)
+            && !crate::game::party::is_active_party_member(world, o)
             && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
         if !suppressed && !crate::scripting::events::gated(world, perceiver, DISAPPEAR) {
             let hostile = exists && hostile_to(world, perceiver, o);
@@ -1015,13 +1010,13 @@ fn update(
             arm(world, data, perceiver, o, true);
         }
         // The controlled creature's loss of it takes the mark away (0x006B8C1D, 0x006B8C2D).
-        if crate::party::controlled(world) == perceiver
+        if crate::game::party::controlled(world) == perceiver
             && let Some(x) = world.get_mut(o)
         {
             x.creature.seen_by_party = false;
         }
         // Its body off the perceiver's melee rings (`MeleeRings::ClearBody` 0x007CBC50, after the DISAPPEAR).
-        crate::combat::melee_ring::clear_body(world, perceiver, o);
+        crate::game::combat::melee_ring::clear_body(world, perceiver, o);
         if let Some(p) = world.get_mut(perceiver) {
             p.creature.perceived.retain(|&x| x != o);
         }
@@ -1104,17 +1099,17 @@ fn update(
 
 #[cfg(test)]
 mod tests {
+    use crate::game::combat::perception::{APPEAR, DISAPPEAR, Survival};
     use crate::gui::GameMode;
     use crate::scripting::commands::{
         ADD_ABILITY, GET_CURRENT_EVENT, GET_EVENT_OBJECT, GET_EVENT_TYPE, GET_GROUP_HOSTILITY, INT_TO_STRING,
         IS_PARTY_PERCEIVING_HOSTILES, IS_PERCEIVING, PRINT_STRING, SET_GROUP_HOSTILITY, SET_GROUP_ID,
         SET_REACTION_OVERRIDE, TRIGGER_PERCEPTION,
     };
-    use crate::{APPEAR, DISAPPEAR, Survival};
     use std::sync::Arc;
 
     use super::*;
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value::{Int as I, Object as O};
 
@@ -1399,12 +1394,15 @@ mod tests {
         call(&mut w, b, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
         events(&mut w);
         // A's WAIT finished at an earlier step; its handler: SetGroupId(A, 2) (470).
-        w.get_mut(a).unwrap().commands.push_back(crate::CommandData {
-            kind: crate::WAIT,
-            ..Default::default()
-        });
+        w.get_mut(a)
+            .unwrap()
+            .commands
+            .push_back(crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
+                ..Default::default()
+            });
         w.start_next(a);
-        w.complete(a, crate::SUCCESSFUL);
+        w.complete(a, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let ops = vec![
             Op::Const(I(2)),
@@ -1459,19 +1457,22 @@ mod tests {
     #[test]
     fn a_creature_is_hostile_to_a_group_by_its_override_or_the_matrix() {
         let (mut w, _, me, other) = setup(2, Vec3::new(5.0, 0.0, 0.0));
-        assert!(!crate::combat::hostile_to_group(&w, 2, other), "never its own group");
-        assert!(!crate::combat::hostile_to_group(&w, 0, other));
+        assert!(
+            !crate::game::combat::hostile_to_group(&w, 2, other),
+            "never its own group"
+        );
+        assert!(!crate::game::combat::hostile_to_group(&w, 0, other));
         w.set_hostile(0, 2, true);
-        assert!(crate::combat::hostile_to_group(&w, 0, other));
+        assert!(crate::game::combat::hostile_to_group(&w, 0, other));
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
         assert!(
-            !crate::combat::hostile_to_group(&w, 0, other),
+            !crate::game::combat::hostile_to_group(&w, 0, other),
             "an override of 0 beats the matrix"
         );
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
         w.set_hostile(0, 2, false);
         assert!(
-            crate::combat::hostile_to_group(&w, 0, other),
+            crate::game::combat::hostile_to_group(&w, 0, other),
             "an override of 1 beats the matrix"
         );
         // The refresh of a change rewrites the cache, the override counted.
@@ -1544,7 +1545,7 @@ mod tests {
         let (mut w, _, _, other, _) = perceiving(0);
         set_group(&mut w, other, 1);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1));
-        set_group(&mut w, other, crate::party::PARTY_GROUP);
+        set_group(&mut w, other, crate::game::party::PARTY_GROUP);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&0));
     }
 
@@ -1636,7 +1637,7 @@ mod tests {
         w.get_mut(me).unwrap().state.insert("reaction_override", 1);
         set_group(&mut w, other, 5);
         assert!(
-            crate::combat::hostile_to(&w, me, other),
+            crate::game::combat::hostile_to(&w, me, other),
             "fixture: the override makes them hostile"
         );
         assert!(pending(&w, other).is_empty());
@@ -1721,7 +1722,7 @@ mod tests {
             w.get_mut(id).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         }
         group_hostility_changed(&mut w, 0, 2);
-        group_hostility_changed(&mut w, crate::party::PARTY_GROUP, 2);
+        group_hostility_changed(&mut w, crate::game::party::PARTY_GROUP, 2);
         for id in [me, other, third] {
             assert!(pending(&w, id).is_empty());
             assert_eq!(w.get(id).unwrap().state.get(IS_HOSTILE), None);
@@ -1798,11 +1799,11 @@ mod tests {
             Some(&7),
             "not the party's group"
         );
-        w.set_hostile(crate::party::PARTY_GROUP, 2, true);
-        queue_perceived_of_group(&mut w, other, crate::party::PARTY_GROUP);
+        w.set_hostile(crate::game::party::PARTY_GROUP, 2, true);
+        queue_perceived_of_group(&mut w, other, crate::game::party::PARTY_GROUP);
         assert_eq!(w.get(other).unwrap().state.get(IS_HOSTILE), Some(&1), "the matrix");
         call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
-        queue_perceived_of_group(&mut w, other, crate::party::PARTY_GROUP);
+        queue_perceived_of_group(&mut w, other, crate::game::party::PARTY_GROUP);
         assert_eq!(
             w.get(other).unwrap().state.get(IS_HOSTILE),
             Some(&0),
@@ -3354,7 +3355,7 @@ mod tests {
         w.get_mut(member)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         w.get_mut(hero).unwrap().creature.stealth_countdown_ms = ms;
         (w, hero, outsider, member)
     }
@@ -3510,7 +3511,7 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         let m = w.add(ObjectType::Creature, "m", "m", area, Vec3::ZERO);
         let o = w.get_mut(m).unwrap();
-        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::ACTIVE);
         o.properties
             .insert((ATTRIBUTE_LEVEL, crate::world::properties::BASE), level);
         o.abilities.extend(abilities.iter().copied());
@@ -3580,7 +3581,7 @@ mod tests {
         let m = member(&mut w, 10.0, &[SURVIVAL_ABILITY + 3]);
         refresh_survival(&mut w, Some(&Tables));
         assert_eq!(survival(&w).rank, 3);
-        crate::party::set_follower_state(&mut w, m, crate::party::AVAILABLE);
+        crate::game::party::set_follower_state(&mut w, m, crate::game::party::AVAILABLE);
         assert_eq!(survival(&w).rank, 1);
     }
 
@@ -3811,7 +3812,7 @@ mod tests {
             w.get_mut(member)
                 .unwrap()
                 .state
-                .insert("follower_state", crate::party::ACTIVE);
+                .insert("follower_state", crate::game::party::ACTIVE);
             hero_has(&mut w, 10.0, &[100_051]);
             assert_eq!(survival(&w).detect, 8);
             perceive(&mut w, BLIND);
@@ -3890,7 +3891,7 @@ mod tests {
         let set_health = |w: &mut World, health: f32| {
             let mut f = crate::scripting::functions::Functions::new(w);
             f.data = Some(&Tables);
-            f.set_property(hero, crate::combat::HEALTH, crate::combat::CURRENT, health);
+            f.set_property(hero, crate::game::combat::HEALTH, crate::game::combat::CURRENT, health);
         };
         set_health(&mut w, 0.0);
         assert_eq!(survival(&w).rank, 0);
@@ -3943,7 +3944,7 @@ mod tests {
         w.get_mut(me)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         w.party_state.selection = vec![me];
         perceive(&mut w, SEE);
         assert!(w.get(foe).unwrap().creature.seen_by_party);
@@ -4212,8 +4213,8 @@ mod tests {
     }
 
     /// Every room seen from every room: no branch of the creature tree is passed by.
-    fn rooms(_: &World, _: u32) -> crate::RoomMask {
-        crate::RoomMask::ALL
+    fn rooms(_: &World, _: u32) -> crate::world::rooms::RoomMask {
+        crate::world::rooms::RoomMask::ALL
     }
 
     /// One frame's perception, every creature at its turn by id.
@@ -4782,7 +4783,7 @@ mod tests {
             if controlled {
                 w.party_state.selection = vec![me];
             }
-            assert_eq!(crate::party::controlled(&w) == me, controlled, "fixture");
+            assert_eq!(crate::game::party::controlled(&w) == me, controlled, "fixture");
             scan(&mut w, me, SEE);
             assert!(!perceives(&w, me, foe));
             assert_eq!(
@@ -4857,7 +4858,7 @@ mod tests {
         let gone = 0x7777;
         w.get_mut(seer).unwrap().creature.perceived = vec![gone, seen];
         let list = |w: &mut World, filter| match &crate::test_support::call(w, hero, 169, &[O(seer), I(filter)])[..] {
-            [crate::Value::Array(_, ids)] => ids.clone(),
+            [crate::scripting::value::Value::Array(_, ids)] => ids.clone(),
             other => panic!("{other:?}"),
         };
         assert_eq!(list(&mut w, 0), [O(seen), O(gone)]);
@@ -4870,7 +4871,10 @@ mod tests {
 // Contracts of the explore mode's marking of the aimed area, through core's public API (the exe's address in each name).
 mod mark_aimed_area_tests {
     use crate::math::Vec3;
-    use crate::{ObjectType, RoomMask, World, creatures_near, rebuild_creature_trees};
+    use crate::{
+        game::combat::perception::{creatures_near, rebuild_creature_trees},
+        world::{ObjectType, World, rooms::RoomMask},
+    };
 
     /// GameModeExplore::MarkAimedArea 0x00710B90 (0x00710E09): the creatures of the second pass come only from the area's room query
     /// about the aim's centre, a sphere of radius + 5 in three dimensions, inclusive: a creature beyond it, or one in no room, is

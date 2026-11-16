@@ -159,7 +159,7 @@ impl Select {
             .events()
             .into_iter()
             .map(|ints| {
-                let mut e = crate::EventData::new(self.kind.event());
+                let mut e = crate::scripting::events::EventData::new(self.kind.event());
                 e.creator = module;
                 e.target = module;
                 e.objects = vec![self.creature];
@@ -181,7 +181,7 @@ impl Select {
 #[derive(Clone, Debug, PartialEq)]
 pub enum SelectStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80).
-    DeliverNow(crate::EventData),
+    DeliverNow(crate::scripting::events::EventData),
     /// The paper creature made again from the hero, with this kind (`RebuildPaperCreature` 0x007356F0).
     RebuildPaperCreature(i32),
     /// The paperdoll's first head preset loaded, so the sliders go back to its values (`LoadHeadPreset` 0x0080AC50).
@@ -232,8 +232,8 @@ impl AssignAttribute {
     /// (`[event+0x20] = 0x32`, 0x007FCE0C) from the module to the module, object 0 the message's creature (0x007FCE07), int 0
     /// the attribute (0x007FCE1B) and int 1 the points (0x007FCE28), delivered at once (`AIMaster::DeliverNow(module, module,
     /// 10, event)` 0x007FCE3D). The message is always handled (`MOV AL,1` 0x007FCE42).
-    pub fn handle_message(&self, module: u32) -> crate::EventData {
-        let mut e = crate::EventData::new(crate::CHARGEN_ASSIGN_ATTRIBUTES);
+    pub fn handle_message(&self, module: u32) -> crate::scripting::events::EventData {
+        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
         e.creator = module;
         e.target = module;
         e.objects = vec![self.creature];
@@ -271,10 +271,10 @@ impl AssignAbility {
     /// the specialization flag (0x007FCF13), delivered at once (`AIMaster::DeliverNow(module, module, 10, event)`
     /// 0x007FCF28); the message is handled (`MOV AL,1` 0x007FCF2D). The app's own null test (0x007FCE8A) is left: the
     /// world is handed in, always there.
-    pub fn handle_message(&self, world: &crate::World) -> Option<crate::EventData> {
+    pub fn handle_message(&self, world: &crate::world::World) -> Option<crate::scripting::events::EventData> {
         let module = world.module();
         world.get(module)?;
-        let mut e = crate::EventData::new(crate::CHARGEN_ASSIGN_ABILITIES);
+        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
         e.creator = module;
         e.target = module;
         e.objects = vec![self.creature];
@@ -316,14 +316,14 @@ impl CharGenEnd {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CharGenEndStep {
     /// The loading mode asked for, forced, with an area transition's loading data (`SetGameMode(9, 1, data)` at 0x007FCB35,
-    /// the data `GameModeLoadingData_transition(7, ...)` 0x006C5640 at 0x007FCB1D): [`GameMode::Loading`](crate::GameMode)
+    /// the data `GameModeLoadingData_transition(7, ...)` 0x006C5640 at 0x007FCB1D): [`GameMode::Loading`](crate::gui::GameMode)
     /// and [`LoadKind::AreaTransition`](crate::interface::mode_effects::LoadKind).
     SetGameModeLoading,
     /// The online telemetry ([`CHAR_GEN_END_TELEMETRY_GROUP`], [`CHAR_GEN_END_TELEMETRY_KIND`],
     /// [`CHAR_GEN_END_TELEMETRY_VALUE`]; `ForScript_SendOnlineTelemetry` 0x0047D4D0 at 0x007FCB8E).
     SendOnlineTelemetry,
     /// The CHARGEN_END event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x007FCC16).
-    DeliverNow(crate::EventData),
+    DeliverNow(crate::scripting::events::EventData),
     /// The story so far recorded (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, at 0x007FCCA5 or 0x007FCCBE).
     RecordStorySoFarLevelUp,
     /// The creation screen's paperdoll's portrait made again (`GUIPaperdoll::UpdateCharacterPortrait` 0x007B2AF0 at 0x007FCD02).
@@ -338,14 +338,14 @@ pub enum CharGenEndStep {
 
 /// `GUI::GUICharGenBase::HandleMessage_AutoLevelUpMessage` (0x007FCF60): a creature's auto level-up, which
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760) sends each member it finds. CHARGEN_AUTOLEVEL
-/// ([`crate::CHARGEN_AUTOLEVEL`], 0x007FCFDE) from the module to the module (the module's object, `GetModule` 0x005D4FC0 at
+/// ([`crate::gui::levelup::CHARGEN_AUTOLEVEL`], 0x007FCFDE) from the module to the module (the module's object, `GetModule` 0x005D4FC0 at
 /// 0x007FCF89, its id from +4 at 0x007FCF91), object 0 the message's creature (its +4, `SetObject(0, ..)` 0x007FCFB4), no ints
 /// and no strings, is delivered at once (`DeliverNow(module, module, 10, event)`, 0x0064AD80 at 0x007FCFF3); the handler
 /// answers handled (1).
 ///
 /// Left to Rust's values: the event's allocation (0x50 bytes, `operator new` 0x00413660 at 0x007FCF9A) and its null test.
-pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate::EventData {
-    let mut e = crate::EventData::new(crate::CHARGEN_AUTOLEVEL);
+pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate::scripting::events::EventData {
+    let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_AUTOLEVEL);
     e.creator = module;
     e.target = module;
     e.objects = vec![creature];
@@ -357,7 +357,7 @@ pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate
 /// Else, in order:
 /// - creation's end asks for the loading mode (0x007FCADE to 0x007FCB35); a level-up's, for the hero (the party's,
 ///   `CCParty::GetHero` 0x0062F390) ended at exit point 1 (0x007FCB4E, 0x007FCB53), sends the online telemetry;
-/// - CHARGEN_END ([`crate::CHARGEN_END`], `[event+0x20] = 0x3B` at 0x007FCBE5) from the module to the module (event +0x24,
+/// - CHARGEN_END ([`crate::gui::levelup::CHARGEN_END`], `[event+0x20] = 0x3B` at 0x007FCBE5) from the module to the module (event +0x24,
 ///   0x007FCBD1), object 0 the message's creature, int 0 its mode (0x007FCBF4) and int 1 its exit point (0x007FCC01), is
 ///   delivered at once (`DeliverNow(module, module, 10, event)`);
 /// - where the app has its save-game object (`save_game`, app +0x14C, 0x007FCC29) and the party's hero is a creature
@@ -368,7 +368,7 @@ pub fn handle_message_auto_level_up_message(module: u32, creature: u32) -> crate
 /// - creation's end drains the events due (0x007FCD12);
 /// - the `CharGenCreature` token is cleared (0x007FCD2B on).
 pub fn handle_message_char_gen_end_message(
-    world: &crate::World,
+    world: &crate::world::World,
     message: &CharGenEnd,
     save_game: bool,
     paperdoll: bool,
@@ -384,7 +384,7 @@ pub fn handle_message_char_gen_end_message(
         } else if heros_end {
             steps.push(CharGenEndStep::SendOnlineTelemetry);
         }
-        let mut e = crate::EventData::new(crate::CHARGEN_END);
+        let mut e = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_END);
         e.creator = module;
         e.target = module;
         e.objects = vec![message.creature];
@@ -430,7 +430,7 @@ pub struct SelectAppearanceAndSoundSet {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppearanceAndSoundSetStep {
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736EC0).
-    DeliverNow(crate::EventData),
+    DeliverNow(crate::scripting::events::EventData),
     /// The screen's paperdoll writes the paper creature's portrait record to the save
     /// (`GUIPaperdoll::SavePortraitSettingsToPlayerChar` 0x007FECF0 at 0x00736ECF, [`PortraitRecord::save_portrait_settings_to_player_char`]).
     SavePortraitSettingsToPlayerChar,
@@ -457,7 +457,7 @@ pub enum CharGenStartStep {
     /// 0x007366AE), where the screen has one (+0x110).
     RefreshSourceCreature,
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00736742).
-    DeliverNow(crate::EventData),
+    DeliverNow(crate::scripting::events::EventData),
 }
 
 /// `GUI::GUICharGen::HandleMessage_CharGenStartMessage` (0x00736680): creation's start. Where the screen has its paperdoll
@@ -465,7 +465,7 @@ pub enum CharGenStartStep {
 /// from the module to it, or from and to OBJECT_INVALID where there is none (`OR EDI,0xFFFFFFFF` at 0x007366B9),
 /// object 0 the message's creature (+4, 0x00736708) and int 0 its mode (+8, 0x00736724), is delivered at once.
 pub fn handle_message_char_gen_start_message(
-    world: &crate::World,
+    world: &crate::world::World,
     creature: u32,
     mode: i32,
     paperdoll: bool,
@@ -491,7 +491,11 @@ pub fn handle_message_char_gen_start_message(
 /// its mode (+8, 0x00733D93), delivered at once (0x00733DB1); handled (`MOV AL,1` at 0x00733DB6). The module is taken with
 /// no test (`GetModule` 0x005D4FC0 at 0x00733D3A, its +4 read at once), so the screen has no paperdoll step and no
 /// OBJECT_INVALID case.
-pub fn level_up_handle_message_char_gen_start_message(module: u32, creature: u32, mode: i32) -> crate::EventData {
+pub fn level_up_handle_message_char_gen_start_message(
+    module: u32,
+    creature: u32,
+    mode: i32,
+) -> crate::scripting::events::EventData {
     module_event(module, CHARGEN_START, creature, mode)
 }
 
@@ -503,13 +507,13 @@ pub fn level_up_handle_message_char_gen_select_levelup_class_message(
     module: u32,
     creature: u32,
     class: i32,
-) -> crate::EventData {
+) -> crate::scripting::events::EventData {
     module_event(module, CHARGEN_SPECIALIZATION, creature, class)
 }
 
 /// An event of `kind` from `module` to it, object 0 `creature` and int 0 `int`: the shape these handlers share.
-fn module_event(module: u32, kind: i32, creature: u32, int: i32) -> crate::EventData {
-    let mut e = crate::EventData::new(kind);
+fn module_event(module: u32, kind: i32, creature: u32, int: i32) -> crate::scripting::events::EventData {
+    let mut e = crate::scripting::events::EventData::new(kind);
     e.creator = module;
     e.target = module;
     e.objects = vec![creature];
@@ -527,9 +531,9 @@ pub enum SelectNameStep {
     /// name became [`UNNAMED_HERO`].
     WriteTempCharName(String),
     /// The event, run at once on the module (`AIMaster::DeliverNow` 0x0064AD80 at 0x00737005).
-    DeliverNow(crate::EventData),
+    DeliverNow(crate::scripting::events::EventData),
     /// The party's hero set to the creature of that id (`GetCreatureById` 0x005D58C0 at 0x00737016, `CCParty::SetHero`
-    /// 0x00630240 at 0x00737025, core's [`crate::set_party_hero`]): its first name, and the dog's by its background.
+    /// 0x00630240 at 0x00737025, core's [`crate::game::party::names::set_hero`]): its first name, and the dog's by its background.
     SetHero(u32),
 }
 
@@ -542,7 +546,7 @@ pub enum SelectNameStep {
 /// creature (0x00736FD7) and string 0 the name (0x00736FEF), is delivered at once, and the creature made the party's hero.
 /// The message is always handled (`MOV AL,1` at 0x0073702A).
 pub fn handle_message_char_gen_select_name_message(
-    world: &crate::World,
+    world: &crate::world::World,
     creature: u32,
     temp_name: &str,
 ) -> Vec<SelectNameStep> {
@@ -556,7 +560,7 @@ pub fn handle_message_char_gen_select_name_message(
     } else {
         temp_name.to_owned()
     };
-    let mut e = crate::EventData::new(CHARGEN_NAME);
+    let mut e = crate::scripting::events::EventData::new(CHARGEN_NAME);
     e.creator = module;
     e.target = module;
     e.objects = vec![creature];
@@ -574,14 +578,14 @@ pub fn handle_message_char_gen_select_name_message(
 /// paperdoll (+0x110, 0x00736ECB), the portrait is saved and the head committed. The message is always handled (`MOV
 /// AL,1` at 0x00736EDF).
 pub fn handle_message_char_gen_select_appearance_and_sound_set(
-    world: &crate::World,
+    world: &crate::world::World,
     message: &SelectAppearanceAndSoundSet,
     paperdoll: bool,
 ) -> Vec<AppearanceAndSoundSetStep> {
     let module = Some(world.module())
         .filter(|m| world.get(*m).is_some())
         .unwrap_or(crate::scripting::value::OBJECT_INVALID);
-    let mut e = crate::EventData::new(CHARGEN_VOICE);
+    let mut e = crate::scripting::events::EventData::new(CHARGEN_VOICE);
     e.creator = module;
     e.target = module;
     e.objects = vec![message.creature];
@@ -657,13 +661,13 @@ impl Chargen {
         steps.extend(
             self.attributes
                 .iter()
-                .map(|(a, p)| (crate::CHARGEN_ASSIGN_ATTRIBUTES, vec![*a, *p], vec![])),
+                .map(|(a, p)| (crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES, vec![*a, *p], vec![])),
         );
         // int 1 is 0 for a skill, talent or spell (sys_chargen spends properties 35 / 36), 1 only for a specialization.
         steps.extend(
             self.abilities
                 .iter()
-                .map(|a| (crate::CHARGEN_ASSIGN_ABILITIES, vec![*a, 0], vec![])),
+                .map(|a| (crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES, vec![*a, 0], vec![])),
         );
         let name = if self.name.is_empty() {
             UNNAMED_HERO.to_owned()
@@ -810,9 +814,12 @@ impl PortraitRecord {
 ///
 /// Left: the test of the hero's record (0x007FF4BA). `CCCreature::InitMembers` (0x006B4070) makes every creature its
 /// record (`PortraitProperties::PortraitProperties` 0x006A9F10), so the game cannot reach a hero with none.
-pub fn set_portrait_background(world: &mut crate::World, value: f32) -> bool {
+pub fn set_portrait_background(world: &mut crate::world::World, value: f32) -> bool {
     let hero = world.hero();
-    match world.get_mut(hero).filter(|h| h.kind == crate::ObjectType::Creature) {
+    match world
+        .get_mut(hero)
+        .filter(|h| h.kind == crate::world::ObjectType::Creature)
+    {
         Some(h) => {
             h.creature.portrait_background = Some(value);
             true
@@ -1212,7 +1219,7 @@ pub const COMMIT_EMPTIED_APPEARANCE: u16 = 0;
 /// has its slot +0x98 called with no argument (0x0080328F): a call on the model the host holds, of which the script
 /// world has nothing.
 pub fn commit_head_morph(
-    f: &mut crate::Functions<'_>,
+    f: &mut crate::scripting::functions::Functions<'_>,
     paper_creature: bool,
     paper_head: impl FnOnce() -> Option<Vec<u8>>,
     saved: Option<&mut Vec<u8>>,
@@ -1238,7 +1245,7 @@ pub fn commit_head_morph(
     };
     // The row is a word in the appearance (+0x58), compared as one (`CMP CX,DX` after 0x006C1469).
     let changed = row as u16 != COMMIT_EMPTIED_APPEARANCE;
-    crate::items::equipment::set_appearance(f, hero, changed); // CALL 0x006C1400 at 0x008032AB
+    crate::game::items::equipment::set_appearance(f, hero, changed); // CALL 0x006C1400 at 0x008032AB
     true
 }
 
@@ -1343,7 +1350,7 @@ pub enum SaveInfoStep {
 /// With it, in order:
 /// - the Saving scene is shown;
 /// - the hero's folder is named and made (`SaveGame::CreateCharacterFolder` 0x00645FC0 at 0x0073723E,
-///   [`crate::panels::saves::create_character_folder`] with `folder`, `players`, `new_folder_name` and
+///   [`crate::gui::panels::saves::create_character_folder`] with `folder`, `players`, `new_folder_name` and
 ///   `create_directory`), and only where it was made (`JZ` at 0x00737245) the paperdoll writes the hero's pictures;
 /// - the file's path is made, made folder or not: the PLAYERS alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0), the
 ///   save's folder (+0x18, 0x00737305), `\` (0x00ADEBDC), the name of the party's hero (`CCParty::GetHero` 0x0062F390,
@@ -1360,7 +1367,7 @@ pub enum SaveInfoStep {
 /// and the message comes from a creation screen inside a game, so the game cannot reach it (as for
 /// [`crate::interface::paperdoll::update_character_portrait`]).
 pub fn handle_message_char_gen_save_info_message(
-    world: &crate::World,
+    world: &crate::world::World,
     chargen_mode: bool,
     folder: &mut Option<String>,
     players: &std::path::Path,
@@ -1371,7 +1378,7 @@ pub fn handle_message_char_gen_save_info_message(
         return Vec::new();
     }
     let mut steps = vec![SaveInfoStep::ShowScene(SAVE_INFO_SCENE)];
-    if crate::panels::saves::create_character_folder(folder, players, new_folder_name, create_directory) {
+    if crate::gui::panels::saves::create_character_folder(folder, players, new_folder_name, create_directory) {
         steps.push(SaveInfoStep::RefreshPaperdoll);
     }
     let hero_name = world
@@ -1389,23 +1396,26 @@ pub fn handle_message_char_gen_save_info_message(
 /// hero deleted where there is one (its deleting destructor, slot 0, at 0x0069E14B; none skips it, 0x0069E141), the pool and
 /// the party deleted (`DestroyParty` 0x0069DDA0) and a new party made (`CreateParty(-1)` 0x0069D200), then the hero made
 /// afresh as a new game makes it (`LoadFromSavegame(NULL)` 0x0069DBB0 with no game loading: `CreateHero(-1, no record,
-/// NULL)` 0x0069D910, [`crate::party::selection::create_hero`]: `load_template` lays [`crate::party::selection::DEFAULT_PLAYER`]
+/// NULL)` 0x0069D910, [`crate::game::party::selection::create_hero`]: `load_template` lays [`crate::game::party::selection::DEFAULT_PLAYER`]
 /// over the new creature and answers whether it could, the hero deleted where it could not; then
-/// [`crate::party::selection::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
+/// [`crate::game::party::selection::load_from_savegame`]: `RaiseEntryEvents` 0x0069DA70 where the party's hero is there, none
 /// where the template's load left none). Answers the new hero's id, which is no object once a failed load has deleted it.
-pub fn reset_for_char_gen(world: &mut crate::World, load_template: impl FnOnce(&mut crate::World, u32) -> bool) -> u32 {
+pub fn reset_for_char_gen(
+    world: &mut crate::world::World,
+    load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
+) -> u32 {
     world.reset_play_time();
     let old = world.hero();
     if world.get(old).is_some() {
         world.destroy(old);
     }
-    crate::party::destroy_party(world);
+    crate::game::party::destroy_party(world);
     world.create_party();
-    crate::party::selection::create_hero(world, load_template);
+    crate::game::party::selection::create_hero(world, load_template);
     let hero = world.hero();
     // The rest of `LoadFromSavegame(NULL)` (0x0069E161): the party's hero must be there for its entry events; the answer
     // is dropped (the exe's call returns nothing, 0x0069E166).
-    crate::party::selection::load_from_savegame(world);
+    crate::game::party::selection::load_from_savegame(world);
     hero
 }
 
@@ -1436,8 +1446,8 @@ pub enum ResetCreatureStep {
 ///   where the default player's template cannot be loaded (`CreateHero` 0x0069D910), and every install has it. The steps
 ///   so carry the world's hero as it stands after the reset.
 pub fn handle_message_char_gen_reset_creature_message(
-    world: &mut crate::World,
-    load_template: impl FnOnce(&mut crate::World, u32) -> bool,
+    world: &mut crate::world::World,
+    load_template: impl FnOnce(&mut crate::world::World, u32) -> bool,
 ) -> Vec<ResetCreatureStep> {
     let mut steps = vec![ResetCreatureStep::ClearCharGenCreature];
     reset_for_char_gen(world, load_template);
@@ -1486,9 +1496,9 @@ pub struct UpdateHeroAppearance {
 /// The token's name looked up for the clear (slot +0x18 at 0x007385A1) and its change noticed after the publication
 /// (slot +0x14 at 0x00738684) are the token manager's bookkeeping: the host keeps the token as one value.
 pub fn handle_message_update_hero_appearance_message(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     refresh_word: i32,
-    import: impl FnOnce(&mut crate::World, bool) -> bool,
+    import: impl FnOnce(&mut crate::world::World, bool) -> bool,
 ) -> UpdateHeroAppearance {
     let mut steps = vec![UpdateHeroAppearanceStep::ClearCharGenCreature];
     if !import(world, refresh_word == 1) {
@@ -1543,9 +1553,9 @@ pub struct ImportHero {
 /// The token's name looked up for the clear (slot +0x18 at 0x00738712) is the token manager's bookkeeping: the host keeps
 /// the token as one value.
 pub fn handle_message_import_hero_message(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     paperdoll: bool,
-    import: impl FnOnce(&mut crate::World) -> bool,
+    import: impl FnOnce(&mut crate::world::World) -> bool,
 ) -> ImportHero {
     let mut steps = vec![ImportHeroStep::ClearCharGenCreature];
     if !import(world) {
@@ -1565,7 +1575,7 @@ pub fn handle_message_import_hero_message(
 /// an empty one too, through `ForScript_SetSoundSet(name, 0)` (0x006BD0E0 at 0x0060BA02), not as its default, and the
 /// message is handled (0x0060BA07).
 pub fn handle_message_set_sound_set(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     chargen_screen: bool,
     paper_creature: Option<u32>,
     name: &str,
@@ -1573,7 +1583,7 @@ pub fn handle_message_set_sound_set(
     let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
-    crate::set_sound_set(world, creature, name, false);
+    crate::world::creature::set_sound_set(world, creature, name, false);
     true
 }
 
@@ -1586,7 +1596,7 @@ pub const TEST_SOUND_SET_PROBABILITY: f32 = 1.0;
 /// (`ECX` at 0x0060BA66) by `ForScript_PlaySoundSet` (0x006B5740) at [`TEST_SOUND_SET_PROBABILITY`], forced (the 1 at
 /// 0x0060BA58), and the message is handled (0x0060BA6D).
 pub fn handle_message_test_sound_set(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     chargen_screen: bool,
     paper_creature: Option<u32>,
     entry: i32,
@@ -1594,7 +1604,7 @@ pub fn handle_message_test_sound_set(
     let Some(creature) = paper_creature.filter(|_| chargen_screen) else {
         return false;
     };
-    world.interface.sounds.push(crate::SoundRequest::SoundSet {
+    world.interface.sounds.push(crate::gui::sound::SoundRequest::SoundSet {
         creature,
         entry,
         probability: TEST_SOUND_SET_PROBABILITY,
@@ -1629,7 +1639,7 @@ pub const HEAD_CAMERA_MODE: i32 = 1;
 /// The chargen screenshot rendered again where the command is the paperdoll's latest (its +8 against the paperdoll's
 /// +0x2F4, 0x007C1512; `UpdateCharGenScreenshot` 0x007C0190 at 0x007C1517) is the app's too: it keeps no queue of
 /// commands, so each figure made again is the latest, and its picture is taken again once the figure is drawn
-/// ([`crate::gui_paperdoll::Paperdoll::update_char_gen_screenshot`], ui/paperdoll.rs).
+/// ([`crate::gui::paperdoll::Paperdoll::update_char_gen_screenshot`], ui/paperdoll.rs).
 pub fn command_apply_morph_execute(camera_mode: i32) -> bool {
     camera_mode == HEAD_CAMERA_MODE
 }
@@ -1660,8 +1670,8 @@ pub struct SavedHero {
 /// - The save must have the hero's record and the party's (0x0069DF57, 0x0069DF70), else nothing is done.
 /// - The hero is deleted where there is one (0x0069DF90), the pool and the party deleted and a new party made
 ///   (`DestroyParty` 0x0069DDA0, `CreateParty(-1)` 0x0069D200), and the hero made from the record (`CreateHero(-1, record,
-///   NULL)` 0x0069D910, [`crate::party::selection::create_hero`]: `load_hero` lays the template, the record's
-///   ([`crate::party::selection::hero_template`]), and the saved creature over the new one and answers whether that worked;
+///   NULL)` 0x0069D910, [`crate::game::party::selection::create_hero`]: `load_hero` lays the template, the record's
+///   ([`crate::game::party::selection::hero_template`]), and the saved creature over the new one and answers whether that worked;
 ///   `CreateHero` deletes a hero that failed, and 0x0069DFCA tests what it answered).
 /// - A party left with no member (`CCParty` 0x0062F9D0 at 0x0069DFC1: the record's follower state did not make the hero
 ///   one) gets the hero as one: its script player_core (0x0069DFCE, creature +0x26C) and `SetFollowerState(hero, ACTIVE)`
@@ -1673,11 +1683,11 @@ pub struct SavedHero {
 ///   `AddEventDeltaTime(0, 0, ..)` (0x0069E0F3: due now, waiting while the world is held); the looks alone do neither
 ///   (0x0069E073). The hero the party names must be the one made (0x0069E068), else false.
 pub fn create_hero_from_chargen(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     saved: SavedHero,
     appearance_only: bool,
-    load_hero: impl FnOnce(&mut crate::World, u32) -> bool,
-    load_party: impl FnOnce(&mut crate::World),
+    load_hero: impl FnOnce(&mut crate::world::World, u32) -> bool,
+    load_party: impl FnOnce(&mut crate::world::World),
 ) -> bool {
     if !saved.has_hero || !saved.has_party {
         return false;
@@ -1686,13 +1696,13 @@ pub fn create_hero_from_chargen(
     if world.get(old).is_some() {
         world.destroy(old);
     }
-    crate::party::destroy_party(world);
+    crate::game::party::destroy_party(world);
     world.create_party();
-    let made = crate::party::selection::create_hero(world, load_hero).is_some();
+    let made = crate::game::party::selection::create_hero(world, load_hero).is_some();
     let hero = world.hero();
-    let joined = |w: &crate::World| {
+    let joined = |w: &crate::world::World| {
         let set = w.get(hero).is_some_and(|h| h.state.contains_key("follower_state"));
-        crate::party_members(w)
+        crate::game::party::members(w)
             .into_iter()
             .any(|m| w.get(m).is_some() && (m != hero || set))
     };
@@ -1701,7 +1711,7 @@ pub fn create_hero_from_chargen(
             if let Some(h) = world.get_mut(hero) {
                 h.script = "player_core".into();
             }
-            crate::party::set_follower_state(world, hero, crate::party::ACTIVE);
+            crate::game::party::set_follower_state(world, hero, crate::game::party::ACTIVE);
         }
         if !joined(world) {
             return false;
@@ -1718,7 +1728,7 @@ pub fn create_hero_from_chargen(
     if appearance_only {
         return true;
     }
-    crate::party::selection::raise_entry_events(world, hero);
+    crate::game::party::selection::raise_entry_events(world, hero);
     // No module: no IMPORT_HERO (0x0069E090).
     let module = world.module();
     if world.get(module).is_none() {
@@ -1777,7 +1787,7 @@ mod tests {
     /// message's creature with its mode; without a paperdoll only the event.
     #[test]
     fn creations_start_refreshes_the_paperdoll_then_raises_chargen_start() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let module = w.module();
         let steps = handle_message_char_gen_start_message(&w, 42, 0, true);
         let e = module_event(module, CHARGEN_START, 42, 0);
@@ -1798,7 +1808,7 @@ mod tests {
     /// 0x007366B9: with no module creation's start is raised on OBJECT_INVALID.
     #[test]
     fn creations_start_with_no_module_is_on_object_invalid() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         let steps = handle_message_char_gen_start_message(&w, 42, 0, false);
@@ -1832,10 +1842,10 @@ mod tests {
     /// is made the party's hero after (0x00737025); the screen's name is left as it is.
     #[test]
     fn a_selected_name_is_raised_for_the_messages_creature_then_it_is_made_the_hero() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let module = w.module();
         let steps = handle_message_char_gen_select_name_message(&w, 42, "Ana");
-        let mut e = crate::EventData::new(CHARGEN_NAME);
+        let mut e = crate::scripting::events::EventData::new(CHARGEN_NAME);
         e.creator = module;
         e.target = module;
         e.objects = vec![42];
@@ -1847,7 +1857,7 @@ mod tests {
     /// 0x00736F64: an empty name becomes "Hero" (0x00B1B250), written back to the screen first, then raised.
     #[test]
     fn an_empty_name_is_hero_and_written_back_to_the_screen() {
-        let steps = handle_message_char_gen_select_name_message(&crate::World::default(), 42, "");
+        let steps = handle_message_char_gen_select_name_message(&crate::world::World::default(), 42, "");
         assert_eq!(steps[0], SelectNameStep::WriteTempCharName("Hero".into()));
         let SelectNameStep::DeliverNow(e) = &steps[1] else {
             panic!("{steps:?}")
@@ -1858,7 +1868,7 @@ mod tests {
     /// 0x00736F2F: with no module the event goes from and to OBJECT_INVALID.
     #[test]
     fn with_no_module_the_name_event_is_on_object_invalid() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         let steps = handle_message_char_gen_select_name_message(&w, 42, "Ana");
@@ -1880,7 +1890,7 @@ mod tests {
     fn an_auto_level_up_is_the_chargen_autolevel_event_on_the_module_for_the_creature() {
         let e = handle_message_auto_level_up_message(7, 42);
         assert_eq!(e.kind, 56);
-        assert_eq!(e.kind, crate::CHARGEN_AUTOLEVEL);
+        assert_eq!(e.kind, crate::gui::levelup::CHARGEN_AUTOLEVEL);
         assert_eq!((e.creator, e.target), (7, 7));
         assert_eq!(e.objects, [42]);
         assert!(e.ints.is_empty() && e.strings.is_empty() && e.floats.is_empty());
@@ -1928,8 +1938,8 @@ mod tests {
     }
 
     /// A world with a hero at an appearance row, filed as a party member, whose sound set is not its default.
-    fn world_with_hero(row: i32) -> (crate::World, u32) {
-        let mut world = crate::World::default();
+    fn world_with_hero(row: i32) -> (crate::world::World, u32) {
+        let mut world = crate::world::World::default();
         let hero = world.create_hero();
         let h = world.get_mut(hero).unwrap();
         h.appearance = row;
@@ -1998,7 +2008,7 @@ mod tests {
 
     /// Whether the hero was given its appearance again (LOD class 1, 0x006C1551) and whether as a changed one (its stuck
     /// projectiles removed, 0x006C15AA; its default sound set taken up again, 0x006BE021).
-    fn reset_and_changed(world: &crate::World, hero: u32) -> (bool, bool) {
+    fn reset_and_changed(world: &crate::world::World, hero: u32) -> (bool, bool) {
         let h = world.get(hero).unwrap();
         let reset = h.lod_class == crate::world::LOD_CLASS_LEFT;
         let unstuck = world.unstuck.contains(&hero);
@@ -2014,7 +2024,7 @@ mod tests {
         let mut saved = vec![9, 9];
         let mut asked = false;
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             false,
             || {
                 asked = true;
@@ -2036,7 +2046,7 @@ mod tests {
         let mut made: Option<Vec<u8>> = None;
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || {
                 // The queued command makes the head; only then is it read.
@@ -2056,7 +2066,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = vec![9, 9];
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || None,
             Some(&mut saved),
@@ -2075,7 +2085,7 @@ mod tests {
             let (mut world, _) = world_with_hero(5);
             let mut saved = before;
             let committed = commit_head_morph(
-                &mut crate::Functions::new(&mut world),
+                &mut crate::scripting::functions::Functions::new(&mut world),
                 true,
                 || Some(vec![1, 2, 3]),
                 Some(&mut saved),
@@ -2092,7 +2102,7 @@ mod tests {
     fn commit_head_morph_sets_the_appearance_again_without_a_save_field() {
         let (mut world, hero) = world_with_hero(5);
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || Some(vec![1, 2, 3]),
             None,
@@ -2108,7 +2118,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || Some(vec![1, 2, 3]),
             Some(&mut saved),
@@ -2127,7 +2137,7 @@ mod tests {
         let (mut world, hero) = world_with_hero(5);
         let mut saved = Vec::new();
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || Some(vec![1]),
             Some(&mut saved),
@@ -2144,7 +2154,7 @@ mod tests {
     fn commit_head_morph_sets_an_unchanged_appearance_on_a_hero_at_row_0() {
         let (mut world, hero) = world_with_hero(i32::from(COMMIT_EMPTIED_APPEARANCE));
         let committed = commit_head_morph(
-            &mut crate::Functions::new(&mut world),
+            &mut crate::scripting::functions::Functions::new(&mut world),
             true,
             || Some(vec![1]),
             None,
@@ -2191,10 +2201,10 @@ mod tests {
             kinds,
             [
                 CHARGEN_VOICE,
-                crate::CHARGEN_ASSIGN_ATTRIBUTES,
-                crate::CHARGEN_ASSIGN_ATTRIBUTES,
-                crate::CHARGEN_ASSIGN_ABILITIES,
-                crate::CHARGEN_ASSIGN_ABILITIES,
+                crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES,
+                crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES,
+                crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES,
+                crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES,
                 CHARGEN_NAME
             ]
         );
@@ -2724,7 +2734,7 @@ mod tests {
     #[test]
     fn set_portrait_background_0x007ff4d5_writes_the_heros_record_as_given() {
         for value in [1.0, 4.0, 20.0, 2.5] {
-            let mut world = crate::World::default();
+            let mut world = crate::world::World::default();
             let hero = world.create_hero();
             assert_eq!(world.get(hero).unwrap().creature.portrait_background, None);
             assert!(set_portrait_background(&mut world, value));
@@ -2736,9 +2746,9 @@ mod tests {
     /// creature's record is written, and the call completes.
     #[test]
     fn set_portrait_background_0x007ff4a8_without_a_hero_writes_no_creature() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let other = world.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "other",
             "other",
             crate::scripting::value::OBJECT_INVALID,
@@ -2756,10 +2766,10 @@ mod tests {
     /// `GetCreatureById` 0x007FF4A1); another creature keeps the backdrop it had.
     #[test]
     fn set_portrait_background_0x007ff495_writes_the_hero_alone() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.create_hero();
         let other = world.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "other",
             "other",
             crate::scripting::value::OBJECT_INVALID,
@@ -2774,7 +2784,7 @@ mod tests {
     /// again or another, and the last one given is the one held.
     #[test]
     fn set_portrait_background_0x007ff4d5_writes_at_every_call() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.create_hero();
         assert!(set_portrait_background(&mut world, 3.0));
         assert!(set_portrait_background(&mut world, 3.0));
@@ -2799,7 +2809,7 @@ mod tests {
     }
 
     /// A world whose party's hero is a creature of that name.
-    fn world_with_named_hero(name: &str) -> crate::World {
+    fn world_with_named_hero(name: &str) -> crate::world::World {
         let (mut world, hero) = world_with_hero(1);
         world.get_mut(hero).unwrap().strings.insert("name", name.into());
         world
@@ -2808,7 +2818,7 @@ mod tests {
     /// `CharGenSaveInfo` (0x007371C0) run on `world` for a game whose hero folder is `folder`, the folder's making
     /// answering `made`: the steps, the folder after, and the directories asked for.
     fn save_info(
-        world: &crate::World,
+        world: &crate::world::World,
         chargen_mode: bool,
         folder: Option<&str>,
         made: bool,
@@ -3217,7 +3227,7 @@ mod tests {
     #[test]
     fn the_gender_event_is_delivered_on_the_module() {
         let steps = Select::parse(SelectKind::Gender, &["130", "1", "2", "0"]).handle_message(9, true);
-        let mut want = crate::EventData::new(CHARGEN_GENDER);
+        let mut want = crate::scripting::events::EventData::new(CHARGEN_GENDER);
         want.creator = 9;
         want.target = 9;
         want.objects = vec![130];
@@ -3229,7 +3239,7 @@ mod tests {
     #[test]
     fn an_attribute_assignment_raises_assign_attributes() {
         let e = AssignAttribute::parse(&["130", "1", "3"]).handle_message(9);
-        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        assert_eq!(e.kind, crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
     }
 
     /// 0x007FCD90: the event is from the module to the module (`DeliverNow(module, module, 10, …)`, 0x007FCE3D).
@@ -3269,7 +3279,7 @@ mod tests {
         let e = AssignAttribute::parse(&["130", "4", "2"]).handle_message(9);
         assert_eq!(e.objects.len(), 1);
         assert!(e.strings.is_empty());
-        let mut want = crate::EventData::new(crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        let mut want = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
         want.creator = 9;
         want.target = 9;
         want.objects = vec![130];
@@ -3282,7 +3292,7 @@ mod tests {
     #[test]
     fn every_attribute_assignment_raises_its_event() {
         let e = AssignAttribute::parse(&[]).handle_message(9);
-        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ATTRIBUTES);
+        assert_eq!(e.kind, crate::gui::levelup::CHARGEN_ASSIGN_ATTRIBUTES);
         assert_eq!(e.objects, vec![0]);
         assert_eq!(e.ints, vec![0, 0]);
         let partial = AssignAttribute::parse(&["130", "x"]).handle_message(9);
@@ -3293,14 +3303,14 @@ mod tests {
     /// (`XOR AL,AL` 0x007FCF44).
     #[test]
     fn an_ability_assignment_without_a_module_raises_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         let assign = AssignAbility::parse(&["130", "5", "0"]);
         assert_eq!(assign.handle_message(&w), None);
     }
 
-    fn voice_event(steps: &[AppearanceAndSoundSetStep]) -> &crate::EventData {
+    fn voice_event(steps: &[AppearanceAndSoundSetStep]) -> &crate::scripting::events::EventData {
         match steps.first() {
             Some(AppearanceAndSoundSetStep::DeliverNow(e)) => e,
             other => panic!("the first step is not the event: {other:?}"),
@@ -3311,7 +3321,7 @@ mod tests {
     /// paperdoll or not, and only one.
     #[test]
     fn the_voice_choice_delivers_one_select_soundset_first() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
         for paperdoll in [false, true] {
             let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, paperdoll);
@@ -3328,7 +3338,7 @@ mod tests {
     /// 0x00736E10: the event goes from the module to the module (`PUSH EDI` twice at 0x00736EBE, EDI the module).
     #[test]
     fn the_voice_choice_goes_from_the_module_to_the_module() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
         let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, true);
         let e = voice_event(&steps);
@@ -3339,7 +3349,7 @@ mod tests {
     /// (`OR EDI,0xFFFFFFFF` at 0x00736E3D).
     #[test]
     fn the_voice_choice_without_a_module_goes_to_object_invalid() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
@@ -3359,7 +3369,7 @@ mod tests {
     /// an id above i32's range or a negative one is passed on as its bits.
     #[test]
     fn the_voice_choice_is_for_the_messages_creature() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = |tokens: &[&str]| {
             let m = SelectAppearanceAndSoundSet::parse(tokens);
             voice_event(&handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false)).clone()
@@ -3376,7 +3386,7 @@ mod tests {
     /// no ints: the +8 dword is never read.
     #[test]
     fn the_voice_choice_carries_the_set_and_no_ints() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         for second in ["0", "7"] {
             let m = SelectAppearanceAndSoundSet::parse(&["130", second, "pc_m_b"]);
             let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, false);
@@ -3390,7 +3400,7 @@ mod tests {
     /// then the head's commit (0x00736EDA); with none the event is the only step.
     #[test]
     fn the_voice_choice_saves_the_portrait_then_commits_the_head_with_a_paperdoll() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let m = SelectAppearanceAndSoundSet::parse(&["130", "0", "pc_f_a"]);
         let steps = handle_message_char_gen_select_appearance_and_sound_set(&w, &m, true);
         assert_eq!(steps.len(), 3);
@@ -3410,7 +3420,7 @@ mod tests {
     /// has its event delivered.
     #[test]
     fn the_voice_choice_is_always_handled() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         let m = SelectAppearanceAndSoundSet::parse(&[]);
@@ -3423,15 +3433,15 @@ mod tests {
     /// 0x007FCE60: with a module the event is ASSIGN_ABILITIES (`[event+0x20] = 0x33`, 0x007FCEF7).
     #[test]
     fn an_ability_assignment_raises_assign_abilities() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(&w).unwrap();
-        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ABILITIES);
+        assert_eq!(e.kind, crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
     }
 
     /// 0x007FCE60: the event is from the module to the module (`DeliverNow(module, module, 10, …)`, 0x007FCF28).
     #[test]
     fn an_ability_assignment_goes_from_the_module_to_the_module() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(&w).unwrap();
         assert_eq!((e.creator, e.target), (w.module(), w.module()));
     }
@@ -3440,7 +3450,7 @@ mod tests {
     /// an id above i32's range or a negative one is passed on as its bits.
     #[test]
     fn an_ability_assignment_is_for_the_messages_creature() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&["130", "5", "0"]).handle_message(&w).unwrap();
         assert_eq!(e.objects, vec![130]);
         let big = AssignAbility::parse(&["4294967295", "5", "0"])
@@ -3455,7 +3465,7 @@ mod tests {
     /// a negative ability (taken back) and a zero one are passed on unchecked.
     #[test]
     fn an_ability_assignment_carries_the_ability_then_the_flag() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&["130", "5", "1"]).handle_message(&w).unwrap();
         assert_eq!(e.ints, vec![5, 1]);
         let back = AssignAbility::parse(&["130", "-5", "0"]).handle_message(&w).unwrap();
@@ -3467,10 +3477,10 @@ mod tests {
     /// 0x007FCE60: the event carries one object (0x007FCEF2) and no strings: nothing else is set on it.
     #[test]
     fn an_ability_assignment_carries_one_object_and_no_strings() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&["130", "5", "1"]).handle_message(&w).unwrap();
         assert!(e.strings.is_empty());
-        let mut want = crate::EventData::new(crate::CHARGEN_ASSIGN_ABILITIES);
+        let mut want = crate::scripting::events::EventData::new(crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
         want.creator = w.module();
         want.target = w.module();
         want.objects = vec![130];
@@ -3482,9 +3492,9 @@ mod tests {
     /// missing its numbers raises its event, the missing ones 0.
     #[test]
     fn every_ability_assignment_with_a_module_raises_its_event() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         let e = AssignAbility::parse(&[]).handle_message(&w).unwrap();
-        assert_eq!(e.kind, crate::CHARGEN_ASSIGN_ABILITIES);
+        assert_eq!(e.kind, crate::gui::levelup::CHARGEN_ASSIGN_ABILITIES);
         assert_eq!(e.objects, vec![0]);
         assert_eq!(e.ints, vec![0, 0]);
         let partial = AssignAbility::parse(&["130", "x"]).handle_message(&w).unwrap();
@@ -3526,7 +3536,7 @@ mod tests {
     }
 
     /// The events a select message's steps deliver, in order.
-    fn delivered(steps: &[SelectStep]) -> Vec<&crate::EventData> {
+    fn delivered(steps: &[SelectStep]) -> Vec<&crate::scripting::events::EventData> {
         steps
             .iter()
             .filter_map(|s| match s {
@@ -4284,18 +4294,18 @@ mod tests {
     /// the one the world calls the hero, and its ENTER is queued to the module (`RaiseEntryEvents`).
     #[test]
     fn a_reset_for_creation_leaves_only_a_fresh_hero() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.tick(30.0);
         let old = w.hero();
         let follower = w.add(
-            crate::ObjectType::Creature,
+            crate::world::ObjectType::Creature,
             "alistair",
             "gen00fl_alistair",
             1,
             Vec3::ZERO,
         );
-        crate::restore_follower_state(&mut w, follower, 1);
-        let aoe = w.add(crate::ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
+        crate::game::party::restore_follower_state(&mut w, follower, 1);
+        let aoe = w.add(crate::world::ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
         w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
@@ -4321,7 +4331,7 @@ mod tests {
             (1.0, false),
             "a new party's map settings (0x0069D200)"
         );
-        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(crate::game::party::members(&w), [hero]);
         assert_eq!(w.play_time() as i32, 0, "ResetPlayTime");
         assert!(w.has_queued(8), "ENTER to the module");
     }
@@ -4329,35 +4339,35 @@ mod tests {
     /// With no hero to delete (0x0069E141 taken) the reset still makes the party and the hero afresh.
     #[test]
     fn a_reset_with_no_hero_still_makes_one() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.hero();
         w.destroy(old);
         let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(hero).is_some_and(|_| w.is_hero(hero)));
     }
 
-    fn default_set(w: &crate::World, creature: u32) -> Option<String> {
+    fn default_set(w: &crate::world::World, creature: u32) -> Option<String> {
         w.get(creature)
-            .and_then(|x| x.strings.get(crate::DEFAULT_SOUND_SET).cloned())
+            .and_then(|x| x.strings.get(crate::world::creature::DEFAULT_SOUND_SET).cloned())
     }
 
     /// Off the creation screen (the GUICharGen cast fails, 0x0060B9E2) the message is unhandled and no set changes.
     #[test]
     fn set_sound_set_off_the_creation_screen_is_unhandled() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         assert!(!handle_message_set_sound_set(&mut w, false, Some(hero), "voice"));
-        assert_eq!(crate::sound_set(&w, hero), "");
+        assert_eq!(crate::world::creature::sound_set(&w, hero), "");
         assert!(w.sound_set_loads.is_empty());
     }
 
     /// With no paper creature (0x0060B9F4) the message is unhandled.
     #[test]
     fn set_sound_set_with_no_paper_creature_is_unhandled() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         assert!(!handle_message_set_sound_set(&mut w, true, None, "voice"));
-        assert_eq!(crate::sound_set(&w, hero), "");
+        assert_eq!(crate::world::creature::sound_set(&w, hero), "");
         assert!(w.sound_set_loads.is_empty());
     }
 
@@ -4365,12 +4375,12 @@ mod tests {
     /// set's project is loaded.
     #[test]
     fn set_sound_set_gives_the_paper_creature_the_set_not_as_default() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
-        crate::set_sound_set(&mut w, hero, "old", true);
+        crate::world::creature::set_sound_set(&mut w, hero, "old", true);
         w.sound_set_loads.clear();
         assert!(handle_message_set_sound_set(&mut w, true, Some(hero), "voice"));
-        assert_eq!(crate::sound_set(&w, hero), "voice");
+        assert_eq!(crate::world::creature::sound_set(&w, hero), "voice");
         assert_eq!(default_set(&w, hero).as_deref(), Some("old"));
         assert_eq!(w.sound_set_loads, [(hero, "voice".to_owned())]);
     }
@@ -4378,24 +4388,24 @@ mod tests {
     /// The message's string goes through as given, an empty one too: it replaces the set, and loads nothing (0x006BD173).
     #[test]
     fn set_sound_set_passes_an_empty_name() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
-        crate::set_sound_set(&mut w, hero, "voice", false);
+        crate::world::creature::set_sound_set(&mut w, hero, "voice", false);
         w.sound_set_loads.clear();
         assert!(handle_message_set_sound_set(&mut w, true, Some(hero), ""));
-        assert_eq!(crate::sound_set(&w, hero), "");
+        assert_eq!(crate::world::creature::sound_set(&w, hero), "");
         assert!(w.sound_set_loads.is_empty());
     }
 
     /// The message is handled (0x0060BA07) even when the name is the creature's set already, which SetSoundSet skips.
     #[test]
     fn set_sound_set_of_the_same_set_is_still_handled() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
-        crate::set_sound_set(&mut w, hero, "voice", false);
+        crate::world::creature::set_sound_set(&mut w, hero, "voice", false);
         w.sound_set_loads.clear();
         assert!(handle_message_set_sound_set(&mut w, true, Some(hero), "voice"));
-        assert_eq!(crate::sound_set(&w, hero), "voice");
+        assert_eq!(crate::world::creature::sound_set(&w, hero), "voice");
         assert!(w.sound_set_loads.is_empty(), "an equal name loads nothing again");
     }
 
@@ -4403,7 +4413,7 @@ mod tests {
     /// the message is unhandled and nothing plays.
     #[test]
     fn test_sound_set_0x0060ba20_needs_the_creation_screen_and_its_paper_creature() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         assert!(!handle_message_test_sound_set(&mut w, false, Some(hero), 3));
         assert!(!handle_message_test_sound_set(&mut w, true, None, 3));
@@ -4414,12 +4424,12 @@ mod tests {
     /// handled.
     #[test]
     fn test_sound_set_0x0060ba20_plays_the_entry_on_the_paper_creature_forced() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         assert!(handle_message_test_sound_set(&mut w, true, Some(hero), 7));
         assert_eq!(
             w.interface.sounds,
-            [crate::SoundRequest::SoundSet {
+            [crate::gui::sound::SoundRequest::SoundSet {
                 creature: hero,
                 entry: 7,
                 probability: 1.0,
@@ -4439,7 +4449,7 @@ mod tests {
     /// with its party's save loaded, and tells the module: ENTER and IMPORT_HERO (0x0069E0F3) from the new hero.
     #[test]
     fn a_whole_import_replaces_the_hero_and_tells_the_module() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.hero();
         let mut party_loaded = false;
         let made = create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| party_loaded = true);
@@ -4453,7 +4463,7 @@ mod tests {
     /// The looks alone (0x0069E073 taken) replace the hero but load no party and tell the module nothing.
     #[test]
     fn the_looks_alone_load_no_party_and_raise_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let mut party_loaded = false;
         assert!(create_hero_from_chargen(
             &mut w,
@@ -4470,12 +4480,12 @@ mod tests {
     /// (+0x58, 0x0069D25F), the replaced one gone.
     #[test]
     fn create_party_0x0069d200_makes_a_new_party_the_players() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.party();
         reset_for_char_gen(&mut w, |_, _| true);
         let party = w.party();
         assert_ne!(party, old);
-        assert!(w.get(party).is_some_and(|p| p.kind == crate::ObjectType::Party));
+        assert!(w.get(party).is_some_and(|p| p.kind == crate::world::ObjectType::Party));
         assert!(w.get(old).is_none());
     }
 
@@ -4483,7 +4493,7 @@ mod tests {
     /// no recipes.
     #[test]
     fn create_party_0x0069d200_starts_the_party_empty() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 40);
         w.recipes.push(9);
@@ -4496,7 +4506,7 @@ mod tests {
     /// none of the replaced party's flags, and flags restored after it stay.
     #[test]
     fn create_party_0x0069d200_makes_a_fresh_plot_manager() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.restore_plot("old_plot", [3, 0, 0, 0]);
         reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.plots_stored().is_empty());
@@ -4507,7 +4517,7 @@ mod tests {
     /// `CCPlayer::CreateParty` (0x0069D200): MapZoom 1.0 (FLD1 at 0x0069D26F) and LegendVisible false (push 0 at 0x0069D289).
     #[test]
     fn create_party_0x0069d200_resets_the_map_zoom_and_legend() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.map_zoom = 0.25;
         w.legend_visible = true;
         reset_for_char_gen(&mut w, |_, _| true);
@@ -4519,7 +4529,7 @@ mod tests {
     /// gone is still answered.
     #[test]
     fn get_hero_0x0062f390_answers_the_held_id_even_with_no_object() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         assert!(w.get(hero).is_some());
         w.destroy(hero);
@@ -4529,9 +4539,9 @@ mod tests {
     /// `CCParty::GetHero` (0x0062F390) after `CreateHeroFromChargen` (0x0069DF10) put a new hero in: the new one, not the old.
     #[test]
     fn get_hero_0x0062f390_answers_the_hero_last_put_in() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.hero();
-        let mut made = crate::OBJECT_INVALID;
+        let mut made = crate::scripting::value::OBJECT_INVALID;
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
@@ -4556,7 +4566,7 @@ mod tests {
     /// nothing: the old hero and party stay, no hero is made.
     #[test]
     fn create_hero_from_chargen_0x0069df57_without_the_hero_record_changes_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (old, party) = (w.hero(), w.party());
         let mut asked = false;
         let no_hero = SavedHero {
@@ -4582,7 +4592,7 @@ mod tests {
     /// `CreateHeroFromChargen` (0x0069DF10): a save without the party's record (0x0069DF70) answers false and changes nothing.
     #[test]
     fn create_hero_from_chargen_0x0069df70_without_the_party_record_changes_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (old, party) = (w.hero(), w.party());
         let no_party = SavedHero {
             has_hero: true,
@@ -4597,9 +4607,9 @@ mod tests {
     /// 0x0069DDA0, `CreateParty` 0x0069D200) and a new hero made (0x0069DFB8), which is the party's hero.
     #[test]
     fn create_hero_from_chargen_0x0069df9a_replaces_hero_and_party() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (old, party) = (w.hero(), w.party());
-        let mut made = crate::OBJECT_INVALID;
+        let mut made = crate::scripting::value::OBJECT_INVALID;
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
@@ -4622,7 +4632,7 @@ mod tests {
     /// no events.
     #[test]
     fn create_hero_from_chargen_0x0069e060_a_failed_hero_fails_the_import() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let mut party_loaded = false;
         assert!(!create_hero_from_chargen(
             &mut w,
@@ -4639,40 +4649,40 @@ mod tests {
     /// player_core (0x0069DFEB) and ACTIVE (0x0069E015), joining the party.
     #[test]
     fn create_hero_from_chargen_0x0069e015_a_hero_left_out_joins_as_player_core() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
             true,
             |w, h| {
-                crate::restore_follower_state(w, h, STATE_AVAILABLE);
+                crate::game::party::restore_follower_state(w, h, STATE_AVAILABLE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },
             |_| {}
         ));
         let hero = w.hero();
-        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(crate::game::party::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "player_core");
     }
 
     /// `CreateHeroFromChargen` (0x0069DF10): a hero the record makes a member (0x0069DFC8 taken) keeps its own script.
     #[test]
     fn create_hero_from_chargen_0x0069dfc8_a_member_keeps_its_script() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
             true,
             |w, h| {
-                crate::restore_follower_state(w, h, STATE_ACTIVE);
+                crate::game::party::restore_follower_state(w, h, STATE_ACTIVE);
                 w.get_mut(h).unwrap().script = "other".into();
                 true
             },
             |_| {}
         ));
         let hero = w.hero();
-        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(crate::game::party::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "other");
     }
 
@@ -4681,7 +4691,7 @@ mod tests {
     #[test]
     fn create_hero_from_chargen_0x0069e02e_only_a_whole_import_loads_the_party() {
         for (appearance_only, loads) in [(false, true), (true, false)] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             let mut party_loaded = false;
             assert!(create_hero_from_chargen(
                 &mut w,
@@ -4698,7 +4708,7 @@ mod tests {
     /// (`RaiseEntryEvents` 0x0069E07C) and queues IMPORT_HERO to the module from the hero (0x0069E0C4, 0x0069E0D6).
     #[test]
     fn create_hero_from_chargen_0x0069e0f3_queues_enter_and_import_hero_to_the_module() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         assert!(create_hero_from_chargen(&mut w, saved(), false, |_, _| true, |_| {}));
         let (hero, module) = (w.hero(), w.module());
@@ -4717,7 +4727,7 @@ mod tests {
     /// behind an event already due, and waiting while the world is held.
     #[test]
     fn create_hero_from_chargen_0x0069e0f3_import_hero_waits_while_held() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         let module = w.module();
         let at = w.now;
@@ -4746,7 +4756,7 @@ mod tests {
     /// still answers true.
     #[test]
     fn create_hero_from_chargen_0x0069e090_without_a_module_queues_no_import_hero() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.destroy(module);
         w.truncate_queue(0);
@@ -4757,7 +4767,7 @@ mod tests {
     /// `CreateHeroFromChargen` (0x0069DF10): the looks alone (0x0069E073) raise nothing and answer true.
     #[test]
     fn create_hero_from_chargen_0x0069e073_the_looks_alone_raise_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         assert!(create_hero_from_chargen(&mut w, saved(), true, |_, _| true, |_| {}));
         assert!(!w.has_queued(IMPORT_HERO) && !w.has_queued(ENTER_EVENT));
@@ -4767,7 +4777,7 @@ mod tests {
     /// one gone by then fails the import, with no events.
     #[test]
     fn create_hero_from_chargen_0x0069e066_the_partys_hero_must_be_the_one_made() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         assert!(!create_hero_from_chargen(
             &mut w,
@@ -4785,7 +4795,7 @@ mod tests {
     /// `ResetForCharGen` (0x0069E120): `ResetPlayTime` (0x0069E124) puts the play time back to 0, whatever was played.
     #[test]
     fn reset_for_char_gen_0x0069e124_resets_the_play_time() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.tick(30.0);
         assert!(w.play_time() as i32 > 0);
         reset_for_char_gen(&mut w, |_, _| true);
@@ -4795,7 +4805,7 @@ mod tests {
     /// `ResetForCharGen` (0x0069E120): the party's hero is deleted (0x0069E14B) and a new one made in its place.
     #[test]
     fn reset_for_char_gen_0x0069e14b_deletes_the_old_hero() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.hero();
         let hero = reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(old).is_none());
@@ -4805,7 +4815,7 @@ mod tests {
     /// `ResetForCharGen` (0x0069E120): with no hero creature (0x0069E141 taken) the party and the hero are still made afresh.
     #[test]
     fn reset_for_char_gen_0x0069e141_without_a_hero_still_makes_party_and_hero() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (old, party) = (w.hero(), w.party());
         w.destroy(old);
         let hero = reset_for_char_gen(&mut w, |_, _| true);
@@ -4817,9 +4827,15 @@ mod tests {
     /// `ResetForCharGen` (0x0069E120): `DestroyParty` (0x0069E14F) deletes the pool's followers and the party object.
     #[test]
     fn reset_for_char_gen_0x0069e14f_deletes_followers_and_party() {
-        let mut w = crate::World::default();
-        let follower = w.add(crate::ObjectType::Creature, "follower", "follower", 1, Vec3::ZERO);
-        crate::restore_follower_state(&mut w, follower, STATE_ACTIVE);
+        let mut w = crate::world::World::default();
+        let follower = w.add(
+            crate::world::ObjectType::Creature,
+            "follower",
+            "follower",
+            1,
+            Vec3::ZERO,
+        );
+        crate::game::party::restore_follower_state(&mut w, follower, STATE_ACTIVE);
         let party = w.party();
         reset_for_char_gen(&mut w, |_, _| true);
         assert!(w.get(follower).is_none());
@@ -4830,7 +4846,7 @@ mod tests {
     /// no legend.
     #[test]
     fn reset_for_char_gen_0x0069e158_makes_a_new_party() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let party = w.party();
         w.get_mut(party).unwrap().state.insert("money", 250);
         w.restore_plot("plot", [1, 0, 0, 0]);
@@ -4839,7 +4855,7 @@ mod tests {
         let hero = reset_for_char_gen(&mut w, |_, _| true);
         let new = w.party();
         assert_ne!(new, party);
-        assert!(w.get(new).is_some_and(|p| p.kind == crate::ObjectType::Party));
+        assert!(w.get(new).is_some_and(|p| p.kind == crate::world::ObjectType::Party));
         assert_eq!(w.money(hero), 0);
         assert!(w.plots_stored().is_empty());
         assert_eq!((w.map_zoom, w.legend_visible), (1.0, false));
@@ -4849,7 +4865,7 @@ mod tests {
     /// over it: the party's hero, its only member, CharType 1.
     #[test]
     fn reset_for_char_gen_0x0069e161_makes_a_fresh_hero_with_its_template() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let mut laid_on = None;
         let hero = reset_for_char_gen(&mut w, |_, h| {
             laid_on = Some(h);
@@ -4857,7 +4873,7 @@ mod tests {
         });
         assert_eq!(laid_on, Some(hero));
         assert_eq!(w.hero(), hero);
-        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(crate::game::party::members(&w), [hero]);
         assert!(w.is_hero(hero));
     }
 
@@ -4865,7 +4881,7 @@ mod tests {
     /// `RaiseEntryEvents`).
     #[test]
     fn reset_for_char_gen_0x0069e161_raises_the_heros_enter() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         let hero = reset_for_char_gen(&mut w, |_, _| true);
         let module = w.module();
@@ -4880,7 +4896,7 @@ mod tests {
     /// `LoadFromSavegame` fails (0x0069DD41) and no ENTER is raised.
     #[test]
     fn reset_for_char_gen_0x0069dd41_no_hero_left_raises_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.truncate_queue(0);
         let hero = reset_for_char_gen(&mut w, |_, _| false);
         assert!(w.get(hero).is_none());
@@ -4891,7 +4907,7 @@ mod tests {
     /// inventory: the import refuses such a save before the party's load is reached.
     #[test]
     fn load_from_save_0x0062f320_without_the_party_block_loads_nothing() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let no_party = SavedHero {
             has_hero: true,
             has_party: false,
@@ -4911,7 +4927,7 @@ mod tests {
     /// the save's stored flags (`PlotManager::Load` 0x0075E300); none of the replaced party's plots stay.
     #[test]
     fn load_from_save_0x0062f320_loads_the_plot_manager_into_the_new_party() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.restore_plot("old_plot", [1, 0, 0, 0]);
         assert!(create_hero_from_chargen(
             &mut w,
@@ -4927,10 +4943,10 @@ mod tests {
     /// plot manager's struct was there, and the replaced party's recipes are gone.
     #[test]
     fn load_from_save_0x0062f320_loads_the_inventory_without_a_plot_manager() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old_party = w.party();
         w.recipes.push(7);
-        let mut loaded_into = crate::OBJECT_INVALID;
+        let mut loaded_into = crate::scripting::value::OBJECT_INVALID;
         assert!(create_hero_from_chargen(
             &mut w,
             saved(),
@@ -4951,7 +4967,7 @@ mod tests {
     /// cannot be laid over fails the import (0x0069E060).
     #[test]
     fn an_import_without_its_records_or_its_hero_fails() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let old = w.hero();
         let no_party = SavedHero {
             has_hero: true,
@@ -4967,13 +4983,13 @@ mod tests {
     /// (0x0069E015) with player_core its script (0x0069DFCE).
     #[test]
     fn a_hero_the_record_leaves_out_of_the_party_joins_it() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let made = create_hero_from_chargen(
             &mut w,
             saved(),
             true,
             |w, hero| {
-                crate::restore_follower_state(w, hero, crate::party::AVAILABLE);
+                crate::game::party::restore_follower_state(w, hero, crate::game::party::AVAILABLE);
                 w.get_mut(hero).unwrap().script = "other".into();
                 true
             },
@@ -4981,7 +4997,7 @@ mod tests {
         );
         assert!(made);
         let hero = w.hero();
-        assert_eq!(crate::party_members(&w), [hero]);
+        assert_eq!(crate::game::party::members(&w), [hero]);
         assert_eq!(w.get(hero).unwrap().script, "player_core");
     }
 
@@ -5308,11 +5324,14 @@ mod tests {
 /// through their handlers' steps and answers, and what they call at the handler's call.
 #[cfg(test)]
 mod chargen_tests {
-    use crate::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
+    use crate::game_modes::chargen::{IMPORT_HERO, SavedHero, create_hero_from_chargen, reset_for_char_gen};
+    use crate::gui::views::{HeroEntry, SaveView};
     use crate::math::Vec3;
-    use crate::script_commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
-    use crate::views::{HeroEntry, SaveView};
-    use crate::{ObjectType, World, party_members, restore_follower_state};
+    use crate::scripting::commands::{GET_BACKGROUND_DEFAULTS_INDEX, START_CHAR_GEN};
+    use crate::{
+        game::party::{members as party_members, restore_follower_state},
+        world::{ObjectType, World},
+    };
 
     /// `FOLLOWER_STATE_AVAILABLE` (script.ldf): in the pool, not in the active party.
     const AVAILABLE: i32 = 2;
@@ -5374,7 +5393,7 @@ mod chargen_tests {
     fn char_gen_reset_creature_0x007384be_the_screens_creature_is_the_new_hero() {
         let mut w = World::default();
         let old = w.hero();
-        crate::chargen::handle_message_char_gen_reset_creature_message(&mut w, |_, _| true);
+        crate::game_modes::chargen::handle_message_char_gen_reset_creature_message(&mut w, |_, _| true);
         let hero = w.hero();
         assert_ne!(hero, old);
         assert!(w.get(hero).is_some_and(|h| h.kind == ObjectType::Creature));
@@ -5385,7 +5404,7 @@ mod chargen_tests {
     /// paperdoll's refresh (0x007384C4) and the token's publication (0x00738510).
     #[test]
     fn char_gen_reset_creature_0x00738466_clears_the_token_first() {
-        use crate::chargen::{ResetCreatureStep, handle_message_char_gen_reset_creature_message};
+        use crate::game_modes::chargen::{ResetCreatureStep, handle_message_char_gen_reset_creature_message};
         let mut w = World::default();
         let steps = handle_message_char_gen_reset_creature_message(&mut w, |_, _| true);
         assert_eq!(steps.first(), Some(&ResetCreatureStep::ClearCharGenCreature));
@@ -5403,7 +5422,7 @@ mod chargen_tests {
         w.tick(30.0);
         let (old, party) = (w.hero(), w.party());
         let mut laid_on = Vec::new();
-        crate::chargen::handle_message_char_gen_reset_creature_message(&mut w, |_, h| {
+        crate::game_modes::chargen::handle_message_char_gen_reset_creature_message(&mut w, |_, h| {
             laid_on.push(h);
             true
         });
@@ -5419,7 +5438,7 @@ mod chargen_tests {
     /// (0x00738510), the old hero and party deleted and the play time back to 0.
     #[test]
     fn char_gen_reset_creature_0x00738510_publishes_the_new_hero() {
-        use crate::chargen::{ResetCreatureStep, handle_message_char_gen_reset_creature_message};
+        use crate::game_modes::chargen::{ResetCreatureStep, handle_message_char_gen_reset_creature_message};
         let mut w = World::default();
         w.tick(30.0);
         let (old, party) = (w.hero(), w.party());
@@ -5448,7 +5467,7 @@ mod chargen_tests {
     /// token's publication (0x00738670).
     #[test]
     fn update_hero_appearance_0x007385a6_clears_the_token_before_the_import() {
-        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        use crate::game_modes::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
         let mut w = World::default();
         let update = handle_message_update_hero_appearance_message(&mut w, 0, |_, _| true);
         assert_eq!(
@@ -5467,7 +5486,7 @@ mod chargen_tests {
     /// (`CMP [EAX+0xC],1; SETZ` at 0x007385C0); 0, 2 and -1 list nothing again.
     #[test]
     fn update_hero_appearance_0x007385c0_refreshes_the_saves_only_for_one() {
-        use crate::chargen::handle_message_update_hero_appearance_message;
+        use crate::game_modes::chargen::handle_message_update_hero_appearance_message;
         for (word, refresh) in [(1, true), (0, false), (2, false), (-1, false)] {
             let mut w = World::default();
             let mut asked = None;
@@ -5483,7 +5502,7 @@ mod chargen_tests {
     /// with the token left cleared and no refresh or publication.
     #[test]
     fn update_hero_appearance_0x007385e5_a_failed_import_is_unhandled() {
-        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        use crate::game_modes::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
         let mut w = World::default();
         let update = handle_message_update_hero_appearance_message(&mut w, 1, |_, _| false);
         assert!(!update.handled);
@@ -5494,7 +5513,7 @@ mod chargen_tests {
     /// import left it (`CCParty::GetHero` at 0x0073860B, `Refresh(hero, 0, 1)` at 0x00738624), not the hero there before.
     #[test]
     fn update_hero_appearance_0x00738624_refreshes_the_paperdoll_with_the_imported_hero() {
-        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        use crate::game_modes::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
         let mut w = World::default();
         let old = w.hero();
         let mut imported = None;
@@ -5512,7 +5531,7 @@ mod chargen_tests {
     /// paperdoll was just given (ESI, read once at 0x00738613), after that refresh (0x00738624): clear, refresh, publish.
     #[test]
     fn update_hero_appearance_0x00738670_publishes_the_imported_hero_after_the_refresh() {
-        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        use crate::game_modes::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
         let mut w = World::default();
         let update = handle_message_update_hero_appearance_message(&mut w, 0, |w, _| {
             reset_for_char_gen(w, |_, _| true);
@@ -5533,7 +5552,7 @@ mod chargen_tests {
     /// whatever its third word was.
     #[test]
     fn update_hero_appearance_0x00738697_a_done_import_is_handled() {
-        use crate::chargen::handle_message_update_hero_appearance_message;
+        use crate::game_modes::chargen::handle_message_update_hero_appearance_message;
         for word in [0, 1, 2] {
             let mut w = World::default();
             assert!(
@@ -5549,7 +5568,7 @@ mod chargen_tests {
     /// whose save lacks the party's record (0x0069DF70) leaves the old hero and the message unhandled.
     #[test]
     fn update_hero_appearance_0x007385de_carries_the_hero_create_hero_from_chargen_made() {
-        use crate::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
+        use crate::game_modes::chargen::{UpdateHeroAppearanceStep, handle_message_update_hero_appearance_message};
         let mut w = World::default();
         let old = w.hero();
         let update = handle_message_update_hero_appearance_message(&mut w, 0, |w, _| {
@@ -5587,7 +5606,7 @@ mod chargen_tests {
     /// (0x007387B0).
     #[test]
     fn import_hero_0x00738717_clears_the_token_before_the_import() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let hero = w.hero();
         let mut cleared_first = false;
@@ -5610,7 +5629,7 @@ mod chargen_tests {
     /// token left cleared and no refresh or registration.
     #[test]
     fn import_hero_0x0073874b_a_failed_import_is_unhandled() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let import = handle_message_import_hero_message(&mut w, true, |_| false);
         assert!(!import.handled);
@@ -5623,7 +5642,7 @@ mod chargen_tests {
     /// save lacks the party's record (0x0069DF70) leaves the old hero and the message unhandled.
     #[test]
     fn import_hero_0x00738744_carries_the_hero_create_hero_from_chargen_made() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let old = w.hero();
         let mut party_loaded = false;
@@ -5662,7 +5681,7 @@ mod chargen_tests {
     /// at 0x00738763, `Refresh(hero, 0, 1)` at 0x00738785), not the hero there before.
     #[test]
     fn import_hero_0x00738785_refreshes_the_paperdoll_with_the_imported_hero() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let old = w.hero();
         let mut imported = None;
@@ -5679,7 +5698,7 @@ mod chargen_tests {
     /// yet the token is registered and the message handled.
     #[test]
     fn import_hero_0x0073877e_without_a_paperdoll_skips_only_the_refresh() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let hero = w.hero();
         let import = handle_message_import_hero_message(&mut w, false, |_| true);
@@ -5697,7 +5716,7 @@ mod chargen_tests {
     /// at 0x007387B0), not the hero there before, and after the paperdoll's refresh (0x00738785): clear, refresh, register.
     #[test]
     fn import_hero_0x007387b0_registers_the_imported_hero_after_the_refresh() {
-        use crate::chargen::{ImportHeroStep, handle_message_import_hero_message};
+        use crate::game_modes::chargen::{ImportHeroStep, handle_message_import_hero_message};
         let mut w = World::default();
         let old = w.hero();
         let mut imported = None;
@@ -5720,7 +5739,7 @@ mod chargen_tests {
     /// `ImportHero` (0x007386B0): a done import with its hero answers the message handled (`MOV AL,1` at 0x0073883D).
     #[test]
     fn import_hero_0x0073883d_a_done_import_is_handled() {
-        use crate::chargen::handle_message_import_hero_message;
+        use crate::game_modes::chargen::handle_message_import_hero_message;
         let mut w = World::default();
         assert!(handle_message_import_hero_message(&mut w, true, |_| true).handled);
     }
@@ -5731,8 +5750,8 @@ mod chargen_tests {
     #[test]
     fn char_gen_reset_creature_0x007384c4_reloads_the_first_preset() {
         let heads = ["A".to_owned(), "B".to_owned(), "C".to_owned()];
-        assert_eq!(crate::chargen::preset_name(&heads, 2.0), "C");
-        assert_eq!(crate::chargen::preset_name(&heads, 0.0), "A");
+        assert_eq!(crate::game_modes::chargen::preset_name(&heads, 2.0), "C");
+        assert_eq!(crate::game_modes::chargen::preset_name(&heads, 0.0), "A");
     }
 
     /// `ResetForCharGen` with no hero to delete (0x0069E141 taken) still makes the party and the hero afresh.
@@ -5843,8 +5862,8 @@ mod chargen_tests {
     /// `StartCharGen` (0x0066B0E0, command 746): no creature of that id, nothing is asked for (`0066b1bd`).
     #[test]
     fn start_char_gen_0x0066b0e0_does_nothing_for_no_creature() {
-        use crate::OBJECT_INVALID;
-        use crate::Value::{Int as I, Object as O};
+        use crate::scripting::value::OBJECT_INVALID;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
         let (mut w, _) = world();
         let hero = w.hero();
@@ -5857,7 +5876,7 @@ mod chargen_tests {
     /// `GetBackgroundDefaultsIndex` (0x0066C500, command 637): a creature without stats (no properties) gives -1 (`0066c548`).
     #[test]
     fn background_defaults_index_0x0066c500_is_minus_one_without_stats() {
-        use crate::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
         let (mut w, area) = world();
         let hero = w.hero();
@@ -5870,7 +5889,7 @@ mod chargen_tests {
     /// * 100 + background (property 37's base), pushed as the one int (0x0066C55A).
     #[test]
     fn background_defaults_index_0x0066c500_pushes_race_class_and_background() {
-        use crate::Value::{Int as I, Object as O};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
         use crate::world::properties::BASE;
         let (mut w, area) = world();
@@ -5889,8 +5908,8 @@ mod chargen_tests {
     /// even with properties or no object at all, pushes -1 (`JZ` at 0x0066C539, ESI -1 from 0x0066C50C).
     #[test]
     fn background_defaults_index_0x0066c500_is_minus_one_for_no_creature() {
-        use crate::OBJECT_INVALID;
-        use crate::Value::{Int as I, Object as O};
+        use crate::scripting::value::OBJECT_INVALID;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
         use crate::world::properties::BASE;
         let (mut w, area) = world();
@@ -5908,7 +5927,7 @@ mod chargen_tests {
         );
     }
 
-    use crate::chargen::{
+    use crate::game_modes::chargen::{
         CHAR_GEN_END_HERO_EXIT, CHAR_GEN_END_TELEMETRY_GROUP, CHAR_GEN_END_TELEMETRY_KIND,
         CHAR_GEN_END_TELEMETRY_VALUE, CharGenEnd, CharGenEndStep as End, handle_message_char_gen_end_message as end,
     };
@@ -5925,8 +5944,8 @@ mod chargen_tests {
         CharGenEnd { creature, mode, exit }
     }
 
-    fn end_event(steps: &[End]) -> &crate::EventData {
-        let events: Vec<&crate::EventData> = steps
+    fn end_event(steps: &[End]) -> &crate::scripting::events::EventData {
+        let events: Vec<&crate::scripting::events::EventData> = steps
             .iter()
             .filter_map(|s| match s {
                 End::DeliverNow(e) => Some(e),
@@ -6025,13 +6044,13 @@ mod chargen_tests {
     /// mode and int 1 its exit point, as they are.
     #[test]
     fn char_gen_end_delivers_one_chargen_end_with_the_message() {
-        assert_eq!(crate::CHARGEN_END, 0x3B);
+        assert_eq!(crate::gui::levelup::CHARGEN_END, 0x3B);
         let w = end_world();
         let module = w.module();
         for m in [msg(130, 0, 2), msg(77, 1, 1), msg(5, 3, -4)] {
             let steps = end(&w, &m, true, true);
             let e = end_event(&steps);
-            assert_eq!(e.kind, crate::CHARGEN_END);
+            assert_eq!(e.kind, crate::gui::levelup::CHARGEN_END);
             assert_eq!((e.creator, e.target), (module, module));
             assert_eq!(e.objects, [m.creature]);
             assert_eq!(e.ints, [m.mode, m.exit]);

@@ -73,7 +73,7 @@ impl Tactic {
 /// 0x007532E0: the screen's to show). Any other row: `CommandItem` -1 and the strings emptied. The name and the icon
 /// (+0xD8, +0x100) are the screen's, from the item or the resref. False for a creature with no tactics object.
 pub fn refresh_tactic_items(world: &mut World, o: u32) -> bool {
-    if !crate::party::in_pool(world, o) {
+    if !crate::game::party::in_pool(world, o) {
         return false;
     }
     let Some(mut rows) = world.get(o).map(|c| c.creature.tactics.clone()) else {
@@ -140,7 +140,7 @@ const CUSTOM_SLOTS: usize = 3;
 /// id, its +0xC00 attribute, null for no creature or none made). `GetCreatureById` (0x005D58C0) answers only an object
 /// whose kind is creature (the type byte +0x14 compared at 0x005D58EF), so any other object has none.
 pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
-    if !crate::party::in_pool(world, o) {
+    if !crate::game::party::in_pool(world, o) {
         return None;
     }
     let c = &world.get(o).filter(|c| c.kind == ObjectType::Creature)?.creature;
@@ -167,7 +167,7 @@ pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
 /// struct without its list (0x41B8, 0x007AF43E) keeps its rows unresized; here those read as zeros and an empty list.
 /// The game's own save writes every one of these fields.
 pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
-    if !crate::party::in_pool(world, o) {
+    if !crate::game::party::in_pool(world, o) {
         return false;
     }
     let Some(obj) = world.get_mut(o) else { return false };
@@ -241,7 +241,7 @@ impl Functions<'_> {
     /// follower map, the pool's (DAOLib dev/PARTY.md: "non-followers have no object: every getter
     /// answers its default, and GetNumTactics answers 0"; a monster runs its package table).
     pub(super) fn has_tactics(&self, o: u32) -> bool {
-        self.is_creature(o) && crate::party::in_pool(self.world, o)
+        self.is_creature(o) && crate::game::party::in_pool(self.world, o)
     }
 
     /// The tactics data of a creature with a tactics object, to change.
@@ -388,7 +388,7 @@ mod tests {
     use super::{
         LOAD_TACTICS_PRESET, TACTIC_USE_ITEM, TACTICS_AT_FIRST, Tactic, TacticsData, restore_tactics, tactics_of,
     };
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::math::Vec3;
     use crate::scripting::commands::{
         ADD_TACTIC_PRESET_ID, GET_CURRENT_EVENT, GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT,
@@ -397,8 +397,12 @@ mod tests {
         SET_LOCAL_OBJECT, SET_NUM_TACTICS, SET_REACTION_OVERRIDE, SET_TACTIC_PRESET_ID,
     };
     use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::scripting::{
+        events::Scripts,
+        functions::Functions,
+        machine::{Machine, Op, Script},
+    };
     use crate::world::{ObjectType, World};
-    use crate::{Functions, Machine, Op, Script, Scripts};
     use Value::{Int as I, Object as O};
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -503,7 +507,7 @@ mod tests {
     fn follower(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        crate::party::restore_follower_state(w, c, 2);
+        crate::game::party::restore_follower_state(w, c, 2);
         c
     }
 
@@ -872,7 +876,7 @@ mod tests {
         let mut w = World::default();
         let c = follower(&mut w);
         assert!(tactics_of(&w, c).unwrap().enabled);
-        assert!(crate::party_ai(&w, c));
+        assert!(crate::game::party::party_ai(&w, c));
     }
 
     /// 0x007B162E: SetNumTactics(TACTICS_AT_FIRST) gives the list that many rows, each a new row (0x007AD310).
@@ -938,9 +942,9 @@ mod tests {
                 custom: vec![vec![row(5)]; 3],
             }
         ));
-        crate::party::set_follower_state(&mut w, c, 0);
+        crate::game::party::set_follower_state(&mut w, c, 0);
         assert_eq!(tactics_of(&w, c), None);
-        crate::party::restore_follower_state(&mut w, c, 2);
+        crate::game::party::restore_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 
@@ -964,9 +968,9 @@ mod tests {
         let c = follower(&mut w);
         assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = false)));
         assert!(!tactics_of(&w, c).unwrap().enabled);
-        assert!(!crate::party_ai(&w, c));
+        assert!(!crate::game::party::party_ai(&w, c));
         assert!(restore_tactics(&mut w, c, saved(|t| t.enabled = true)));
-        assert!(crate::party_ai(&w, c));
+        assert!(crate::game::party::party_ai(&w, c));
     }
 
     /// Dirty (0x41C0), PresetType (0x41C1) and PresetIndex (0x41C2) take the saved values (0x007AFC99, 0x007AFCCC, 0x007AFCFF).
@@ -1056,7 +1060,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert!(!restore_tactics(&mut w, c, saved(|_| {})));
         assert_eq!(tactics_of(&w, c), None);
-        crate::party::restore_follower_state(&mut w, c, 2);
+        crate::game::party::restore_follower_state(&mut w, c, 2);
         assert_eq!(tactics_of(&w, c), Some(new_object()));
     }
 
@@ -1109,7 +1113,7 @@ mod tests {
         call(&mut w, c, SET_NUM_TACTICS, &[O(c), I(5), I(1)]);
         assert_eq!(
             w.interface.alert_requests,
-            vec![crate::AlertRequest::TacticsSlots { creature: c, gained: 3 }]
+            vec![crate::gui::AlertRequest::TacticsSlots { creature: c, gained: 3 }]
         );
     }
 
@@ -1150,7 +1154,7 @@ mod tests {
         assert_eq!(t.entries, vec![row(5), Tactic::default(), Tactic::default()]);
         assert_eq!(
             w.interface.alert_requests,
-            vec![crate::AlertRequest::TacticsSlots { creature: c, gained: 2 }]
+            vec![crate::gui::AlertRequest::TacticsSlots { creature: c, gained: 2 }]
         );
     }
 

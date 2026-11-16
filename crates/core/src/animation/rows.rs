@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use crate::commands::animation::TABLE_ANIMATIONS;
+use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::world::game::Data;
 
 /// The `State` a row has while a creature lies dying, asleep or otherwise down (the tilt's test, 0x006A7598): rows 2, 3, 250,
@@ -34,7 +34,7 @@ pub const ANIM_NAME_TRIM: [char; 2] = [' ', '\t'];
 /// `GdaTables::GetAnimNameOrEmpty` (0x005CB810, over `GetAnimName` 0x005CB720): the row's `AnimName` (column 0x7A398AF9) as
 /// `LoadAnimNames` (0x005CB4F0) keeps it, trimmed of [`ANIM_NAME_TRIM`] at both ends; empty where the row has none. The name
 /// a `SetCurrentAnimation` (0x00A5FCC0) keeps for the clip, and what a PlayAnimation tests to take a row as valid. The trim
-/// is [`crate::ec_string::trim`]; a name of only spaces and tabs, where the exe's `substr` throws, is taken as empty.
+/// is [`crate::trim`]; a name of only spaces and tabs, where the exe's `substr` throws, is taken as empty.
 pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
     get_anim_name(data, row).unwrap_or_default()
 }
@@ -51,7 +51,7 @@ pub fn name_or_empty(data: &dyn Data, row: i32) -> String {
 /// time, and the install always has the table.
 pub fn get_anim_name(data: &dyn Data, row: i32) -> Option<String> {
     let name = data.m2da_string(TABLE_ANIMATIONS, "AnimName", row, "")?;
-    crate::ec_string::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
+    crate::trim(&name, &ANIM_NAME_TRIM).map(str::to_owned)
 }
 
 /// `GdaTables::LoadAnimNames` (0x005CB4F0), the name side: each row's `AnimName` trimmed of [`ANIM_NAME_TRIM`] at both
@@ -504,10 +504,10 @@ mod tests {
     #[test]
     fn get_animation_id_0x00694c40_done_of_a_shared_name_row_does_nothing() {
         use crate::animation::clip_set::Sampling;
-        use crate::performing::{AnimationDone, on_anim_event_animation_done};
+        use crate::game::performing::{AnimationDone, on_anim_event_animation_done};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
-        let done = |w: &mut crate::World, played: i32| {
+        let done = |w: &mut crate::world::World, played: i32| {
             on_anim_event_animation_done(w, c, event_id(played), false, Sampling::Normal, played)
         };
         assert_eq!(done(&mut w, 20), AnimationDone::Handled);

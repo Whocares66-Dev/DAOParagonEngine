@@ -7,7 +7,7 @@
 //!
 //! The exe keeps the selection twice (+0x184 the ids, +0x194 the creatures) and keeps them in step with
 //! `RebuildSelectionIds` (0x00634260), `RebuildSelectedCreatures` (0x00635B40), `FillSelectedCreatures` (0x00635A90) and
-//! `VectorUniqueDifference` (0x006353D0); here the selection is one list of ids ([`crate::party::selection`] drops
+//! `VectorUniqueDifference` (0x006353D0); here the selection is one list of ids ([`crate::game::party::selection`] drops
 //! the ones that no longer exist), so those four have nothing left to do.
 
 use super::{is_creature, members_in_order, selectable};
@@ -227,7 +227,7 @@ pub fn select_all_controllable(world: &mut World) {
 pub fn selection_filtered(world: &World, data: Option<&dyn Data>, mask: i32) -> Vec<u32> {
     super::selection(world)
         .into_iter()
-        .filter(|&o| crate::effects::effects_flags(world, data, o) & mask == 0)
+        .filter(|&o| crate::game::effects::effects_flags(world, data, o) & mask == 0)
         .collect()
 }
 
@@ -372,7 +372,7 @@ pub const PICKER_TINT_COLOUR: [f32; 3] = [0.0; 3];
 /// models, then `AnimBase::SetColorAlpha` 0x00A5D780 to the body). So every mesh node of the body and the weapons
 /// (`ApplyTintColor` 0x005452C0) holds `rgb` and `amount`. `held` is a model's tint before; the four floats applied after are
 /// returned.
-pub fn set_tint(held: &mut crate::scene_object::ObjectTint, rgb: [f32; 3], amount: f32) -> [f32; 4] {
+pub fn set_tint(held: &mut crate::rendering::scene_object::ObjectTint, rgb: [f32; 3], amount: f32) -> [f32; 4] {
     held.anim_base_set_tint_color(rgb);
     held.set_tint_alpha(amount)
 }
@@ -383,7 +383,7 @@ pub const PICKER_UNAVAILABLE_TINT: f32 = 0.85;
 /// `PartyPickerEntry::RefreshTint` (0x00765830): an entry in state 3 (UNAVAILABLE) is tinted [`PICKER_UNAVAILABLE_TINT`],
 /// any other (state 1 by its own test, 0x00765839) 0, both with [`PICKER_TINT_COLOUR`], through [`set_tint`]
 /// (`PartyPickerEntry::SetTint` 0x00765470). `held` is a model's tint before; the four floats applied after are returned.
-pub fn refresh_tint(held: &mut crate::scene_object::ObjectTint, state: i32) -> [f32; 4] {
+pub fn refresh_tint(held: &mut crate::rendering::scene_object::ObjectTint, state: i32) -> [f32; 4] {
     let amount = if state == super::UNAVAILABLE {
         PICKER_UNAVAILABLE_TINT
     } else {
@@ -662,7 +662,7 @@ pub fn crust_step(
 /// `GameModePartyPicker::SetOpeningPoses` (0x00766AB0), for one entry: the anim_base row its clone opens in. A chosen (1) or
 /// locked (7) entry rests in the `TransitionTo` of its row's AddAnimation (+0x14, 0x00766B72), any other in that of its
 /// RemoveAnimation (+0x18, 0x00766B4B), each read once (`GdaTables::GetAnimTransitionTo` 0x005CA6B0,
-/// [`crate::performing::row_transition`]); a row with no `TransitionTo` (0) opens in the pause (0x00766BCC). The clone plays
+/// [`crate::game::performing::row_transition`]); a row with no `TransitionTo` (0) opens in the pause (0x00766BCC). The clone plays
 /// the row at once (slot 0xB0 at 0x00766BF5: speed 1.0, blend -1.0 from 0x00AE2E00), which is the caller's. The tint
 /// (`RefreshTint`, [`refresh_tint`]) and a chosen or locked entry's effect, placed and ended at once ([`crust_step`]'s
 /// `opening`), are its other work.
@@ -678,8 +678,8 @@ pub fn set_opening_poses(data: &dyn Data, state: i32, add_animation: i32, remove
     } else {
         remove_animation
     };
-    match crate::performing::row_transition(data, from) {
-        0 => crate::performing::PAUSE_ROW,
+    match crate::game::performing::row_transition(data, from) {
+        0 => crate::game::performing::PAUSE_ROW,
         row => row,
     }
 }
@@ -690,7 +690,7 @@ mod tests {
     use crate::math::Vec3;
     use crate::world::ObjectType;
 
-    use crate::scene_object::ObjectTint;
+    use crate::rendering::scene_object::ObjectTint;
 
     /// `PartyPickerEntry::SetTint` (0x00765470): the model's colour (slot +0x24, 0x00765493) and then its alpha (slot +0x28,
     /// 0x007654A4): the body's meshes hold (r, g, b, amount).
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn refresh_tint_0x00765830_an_unavailable_entry_takes_the_unavailable_amount() {
         let mut body = untinted();
-        let applied = refresh_tint(&mut body, crate::party::UNAVAILABLE);
+        let applied = refresh_tint(&mut body, crate::game::party::UNAVAILABLE);
         assert_eq!(applied[3], PICKER_UNAVAILABLE_TINT);
         assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
     }
@@ -810,7 +810,7 @@ mod tests {
     #[test]
     fn refresh_tint_0x00765830_a_chosen_entry_takes_no_amount() {
         let mut body = untinted();
-        assert_eq!(refresh_tint(&mut body, crate::party::ACTIVE)[3], 0.0);
+        assert_eq!(refresh_tint(&mut body, crate::game::party::ACTIVE)[3], 0.0);
         assert_eq!(body.alpha, 0.0);
     }
 
@@ -819,9 +819,9 @@ mod tests {
     fn refresh_tint_0x00765830_every_other_state_takes_no_amount() {
         for state in [
             0,
-            crate::party::AVAILABLE,
-            crate::party::SUSPENDED,
-            crate::party::LOCKED_ACTIVE,
+            crate::game::party::AVAILABLE,
+            crate::game::party::SUSPENDED,
+            crate::game::party::LOCKED_ACTIVE,
         ] {
             let mut body = untinted();
             assert_eq!(refresh_tint(&mut body, state)[3], 0.0, "state {state}");
@@ -835,15 +835,15 @@ mod tests {
     fn refresh_tint_0x00765830_always_gives_the_picker_colour_through_set_tint() {
         for state in [
             0,
-            crate::party::ACTIVE,
-            crate::party::AVAILABLE,
-            crate::party::UNAVAILABLE,
-            crate::party::SUSPENDED,
-            crate::party::LOCKED_ACTIVE,
+            crate::game::party::ACTIVE,
+            crate::game::party::AVAILABLE,
+            crate::game::party::UNAVAILABLE,
+            crate::game::party::SUSPENDED,
+            crate::game::party::LOCKED_ACTIVE,
         ] {
             let mut body = untinted();
             let applied = refresh_tint(&mut body, state);
-            let amount = if state == crate::party::UNAVAILABLE {
+            let amount = if state == crate::game::party::UNAVAILABLE {
                 PICKER_UNAVAILABLE_TINT
             } else {
                 0.0
@@ -866,11 +866,14 @@ mod tests {
     fn refresh_tint_0x00765830_a_later_refresh_clears_the_unavailable_amount() {
         let mut body = untinted();
         let mut weapon = untinted();
-        refresh_tint(&mut body, crate::party::UNAVAILABLE);
-        refresh_tint(&mut weapon, crate::party::UNAVAILABLE);
+        refresh_tint(&mut body, crate::game::party::UNAVAILABLE);
+        refresh_tint(&mut weapon, crate::game::party::UNAVAILABLE);
         assert_eq!(body.alpha, PICKER_UNAVAILABLE_TINT);
-        assert_eq!(refresh_tint(&mut body, crate::party::AVAILABLE), [0.0, 0.0, 0.0, 0.0]);
-        refresh_tint(&mut weapon, crate::party::AVAILABLE);
+        assert_eq!(
+            refresh_tint(&mut body, crate::game::party::AVAILABLE),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+        refresh_tint(&mut weapon, crate::game::party::AVAILABLE);
         assert_eq!(body.alpha, 0.0);
         assert_eq!(weapon, body);
     }
@@ -979,9 +982,9 @@ mod tests {
         attack(&mut w, a, y);
         update_selected_target_marker(&mut w, None);
         assert!(!marked(&w, x), "fixture: they differ");
-        w.get_mut(a).unwrap().effects.push(crate::EffectData {
+        w.get_mut(a).unwrap().effects.push(crate::game::effects::EffectData {
             flags: MARKER_FILTER,
-            ..crate::EffectData::default()
+            ..crate::game::effects::EffectData::default()
         });
         update_selected_target_marker(&mut w, None);
         assert!(marked(&w, x));
@@ -1608,7 +1611,13 @@ mod tests {
         let (mut w, hero, _, _) = party_of_three();
         let area = w.get(hero).unwrap().area;
         assert_eq!(current_area(&w), Some(area));
-        let stage = w.add(crate::ObjectType::Area, "char_stage", "char_stage", 0, Vec3::ZERO);
+        let stage = w.add(
+            crate::world::ObjectType::Area,
+            "char_stage",
+            "char_stage",
+            0,
+            Vec3::ZERO,
+        );
         w.stage_area = Some(stage);
         assert_eq!(current_area(&w), Some(stage));
         w.stage_area = None;
@@ -1870,19 +1879,24 @@ mod tests {
     fn create_hero_0x0069d910_failed_hero_leaves_its_callers_none() {
         let mut w = World::default();
         w.truncate_queue(0);
-        let hero = crate::chargen::reset_for_char_gen(&mut w, |_, _| false);
+        let hero = crate::game_modes::chargen::reset_for_char_gen(&mut w, |_, _| false);
         assert!(w.get(hero).is_none());
         assert!(waiting(&w).iter().all(|e| e.1 != ENTER), "no ENTER");
 
         let mut w = World::default();
         w.truncate_queue(0);
-        let saved = crate::chargen::SavedHero {
+        let saved = crate::game_modes::chargen::SavedHero {
             has_hero: true,
             has_party: true,
         };
         let mut party_loaded = false;
-        let made =
-            crate::chargen::create_hero_from_chargen(&mut w, saved, false, |_, _| false, |_| party_loaded = true);
+        let made = crate::game_modes::chargen::create_hero_from_chargen(
+            &mut w,
+            saved,
+            false,
+            |_, _| false,
+            |_| party_loaded = true,
+        );
         assert!(!made);
         assert!(
             !party_loaded,
@@ -1890,13 +1904,13 @@ mod tests {
         );
         assert!(w.get(w.hero()).is_none());
         assert!(
-            crate::party_members(&w).iter().all(|&m| w.get(m).is_none()),
+            crate::game::party::members(&w).iter().all(|&m| w.get(m).is_none()),
             "no member made"
         );
         assert!(
             waiting(&w)
                 .iter()
-                .all(|e| e.1 != ENTER && e.1 != crate::chargen::IMPORT_HERO),
+                .all(|e| e.1 != ENTER && e.1 != crate::game_modes::chargen::IMPORT_HERO),
             "no ENTER and no IMPORT_HERO"
         );
     }
@@ -2298,13 +2312,13 @@ mod tests {
     #[test]
     fn select_adjacent_character_0x0060ee60_steps_over_a_hole_while_a_bar_slot_has_no_summon() {
         let stops = |_: u32| WALK_STOPS_ON_FOLLOWER_STATE;
-        let some = crate::PartyBar {
+        let some = crate::game::party::PartyBar {
             summons: vec![7],
             ..Default::default()
         }
         .summon_slots();
         assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &some, stops), Some(3));
-        let full = crate::PartyBar {
+        let full = crate::game::party::PartyBar {
             summons: vec![7, 8, 9, 10],
             ..Default::default()
         }
@@ -2328,7 +2342,7 @@ mod tests {
         w.get_mut(a)
             .unwrap()
             .state
-            .insert(crate::creature_update::SUMMONED_CREATURE_ID, b as i32);
+            .insert(crate::game::creature_update::SUMMONED_CREATURE_ID, b as i32);
         assert_eq!(select_adjacent_character(&w, false, a, true), Some(hero));
         assert_eq!(
             select_adjacent_character(&w, false, hero, false),
@@ -2394,7 +2408,7 @@ mod tests {
         let event = gui_character_record_on_show(&w, Some(a));
         assert_eq!(event.kind, CHAR_RECORD_OPENED);
         assert_eq!(event.kind, 0x5F);
-        assert_ne!(w.module(), crate::OBJECT_INVALID);
+        assert_ne!(w.module(), crate::scripting::value::OBJECT_INVALID);
         assert_eq!(event.creator, w.module(), "created by the module");
         assert_eq!(event.target, w.module(), "delivered to the module");
     }
@@ -2543,7 +2557,7 @@ mod tests {
 
     impl Data for Transitions {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            use crate::commands::animation::TABLE_ANIMATIONS;
+            use crate::game::commands::animation::TABLE_ANIMATIONS;
             match (table, column, row) {
                 (TABLE_ANIMATIONS, "TransitionTo", 10) => Some(11),
                 (TABLE_ANIMATIONS, "TransitionTo", 11) => Some(12),
@@ -2566,7 +2580,7 @@ mod tests {
     /// TransitionTo (0x00766B72).
     #[test]
     fn set_opening_poses_a_chosen_or_locked_entry_rests_after_its_add_animation() {
-        for state in [crate::party::ACTIVE, crate::party::LOCKED_ACTIVE] {
+        for state in [crate::game::party::ACTIVE, crate::game::party::LOCKED_ACTIVE] {
             assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 11);
             assert_eq!(set_opening_poses(&Transitions, state, 10, 0), 11);
         }
@@ -2577,9 +2591,9 @@ mod tests {
     fn set_opening_poses_any_other_entry_rests_after_its_remove_animation() {
         for state in [
             0,
-            crate::party::AVAILABLE,
-            crate::party::UNAVAILABLE,
-            crate::party::SUSPENDED,
+            crate::game::party::AVAILABLE,
+            crate::game::party::UNAVAILABLE,
+            crate::game::party::SUSPENDED,
         ] {
             assert_eq!(set_opening_poses(&Transitions, state, 10, 20), 21);
             assert_eq!(set_opening_poses(&Transitions, state, 0, 20), 21);
@@ -2590,8 +2604,8 @@ mod tests {
     /// in the pause, picked or not.
     #[test]
     fn set_opening_poses_a_row_without_a_transition_opens_in_the_pause() {
-        use crate::party::{ACTIVE, AVAILABLE};
-        use crate::performing::PAUSE_ROW;
+        use crate::game::party::{ACTIVE, AVAILABLE};
+        use crate::game::performing::PAUSE_ROW;
         for none in [40, 30, 999, 0] {
             assert_eq!(set_opening_poses(&Transitions, ACTIVE, none, 20), PAUSE_ROW);
             assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 10, none), PAUSE_ROW);
@@ -2602,12 +2616,12 @@ mod tests {
     /// not followed further, and only the Animations table's TransitionTo column answers.
     #[test]
     fn set_opening_poses_reads_one_transition_of_the_animations_table() {
-        use crate::party::{ACTIVE, AVAILABLE};
+        use crate::game::party::{ACTIVE, AVAILABLE};
         assert_eq!(set_opening_poses(&Transitions, ACTIVE, 10, 0), 11);
         assert_eq!(set_opening_poses(&Transitions, AVAILABLE, 0, 10), 11);
         assert_eq!(
             set_opening_poses(&Transitions, ACTIVE, 50, 0),
-            crate::performing::PAUSE_ROW
+            crate::game::performing::PAUSE_ROW
         );
     }
 
@@ -2625,11 +2639,11 @@ mod tests {
     fn set_opening_poses_refreshes_every_entrys_tint() {
         let mut unavailable = untinted();
         assert_eq!(
-            refresh_tint(&mut unavailable, crate::party::UNAVAILABLE)[3],
+            refresh_tint(&mut unavailable, crate::game::party::UNAVAILABLE)[3],
             PICKER_UNAVAILABLE_TINT
         );
         let mut chosen = untinted();
-        assert_eq!(refresh_tint(&mut chosen, crate::party::ACTIVE)[3], 0.0);
+        assert_eq!(refresh_tint(&mut chosen, crate::game::party::ACTIVE)[3], 0.0);
     }
 
     /// An effect placed by a pick on the frame of the event 8 is the one `EndEffect` (0x00765400) starts: the place's
@@ -2698,10 +2712,10 @@ mod tests {
     /// 0 leaves the flag clear, so `PartyPickerEntry::Update` does not end the effect; any other sets it.
     #[test]
     fn an_event_string_of_zero_does_not_set_the_flag() {
-        assert_eq!(crate::wcstol("0"), 0);
-        assert_eq!(crate::wcstol(""), 0);
-        assert_ne!(crate::wcstol("1"), 0);
-        assert_ne!(crate::wcstol("0x10"), 0);
+        assert_eq!(crate::scripting::strings::wcstol("0"), 0);
+        assert_eq!(crate::scripting::strings::wcstol(""), 0);
+        assert_ne!(crate::scripting::strings::wcstol("1"), 0);
+        assert_ne!(crate::scripting::strings::wcstol("0x10"), 0);
     }
 
     /// A living creature and a foe in one area, the creature's attack target set to the foe.

@@ -4,7 +4,7 @@ use super::inventory::InventoryList;
 use super::{
     BITM_BASE, NO_ALERT, NO_CAN_ADD, NO_WRAPPER_CHECK, OPTION_BACKPACK, OPTION_EQUIPPED, SLOT_INVALID, active_set,
 };
-use crate::party::selection::StoredItem;
+use crate::game::party::selection::StoredItem;
 use crate::scripting::commands::{
     ADD_ITEM_PROPERTY, ADD_ITEM_SUB_ITEM, ADD_ITEM_VISUAL_EFFECT, CAN_USE_ITEM, COUNT_ITEMS_BY_TAG,
     CREATE_ITEM_ON_OBJECT, EQUIP_ITEM, GET_BASE_ITEM_TYPE, GET_ITEM_ABILITY_ID, GET_ITEM_ATTACK_RATING,
@@ -214,7 +214,7 @@ impl Functions<'_> {
                             o.creature.slot_looks.set_slot_heraldry(slot, heraldry as u8); // 0x0065D871
                         }
                         // `SetAppearance` with the holder's own appearance: `BuildModel` (0x006BDC70) unchanged.
-                        crate::items::equipment::build_model(self, holder, false);
+                        crate::game::items::equipment::build_model(self, holder, false);
                     }
                 } else {
                     // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
@@ -240,7 +240,7 @@ impl Functions<'_> {
                     }
                 }
             }
-            c if crate::store::is_store_command(c) => return self.store_function(m, command),
+            c if crate::game::store::is_store_command(c) => return self.store_function(m, command),
             GET_MAX_INVENTORY_SIZE => {
                 // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size (the Inventory +0xBF0's Backpack +0x8,
                 // its +0x28), the party's for a pool member, for a creature; -1 for anything else. OBJECT_INVALID is the
@@ -248,7 +248,7 @@ impl Functions<'_> {
                 // controlled the -1 it answers is no creature, and the command -1.
                 let o = m.pop_object()?;
                 let o = if o == OBJECT_INVALID {
-                    crate::party::controlled(self.world)
+                    crate::game::party::controlled(self.world)
                 } else {
                     o
                 };
@@ -265,7 +265,7 @@ impl Functions<'_> {
                 let size = m.pop_int()?;
                 let o = m.pop_object()?;
                 let o = if o == OBJECT_INVALID {
-                    crate::party::controlled(self.world)
+                    crate::game::party::controlled(self.world)
                 } else {
                     o
                 };
@@ -726,7 +726,7 @@ impl Functions<'_> {
                     .map(|o| {
                         o.effects
                             .iter()
-                            .filter(|e| e.kind == crate::effects::TYPE_VISUAL_EFFECT)
+                            .filter(|e| e.kind == crate::game::effects::TYPE_VISUAL_EFFECT)
                             .map(|e| Value::Int(e.id))
                             .collect()
                     })
@@ -753,7 +753,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     if SETTERS.contains(&command) {
         return Some(2);
     }
-    if let Some(args) = crate::store::store_command_arity(command) {
+    if let Some(args) = crate::game::store::store_command_arity(command) {
         return Some(args);
     }
     Some(match command {
@@ -789,11 +789,14 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use crate::Value::{Int as I, Object as O, String as S};
     use crate::math::Vec3;
-    use crate::script_commands::COUNT_ITEMS_BY_TAG;
+    use crate::scripting::commands::COUNT_ITEMS_BY_TAG;
+    use crate::scripting::value::Value::{Int as I, Object as O, String as S};
     use crate::test_support::{call, creature, world};
-    use crate::{ItemData, ItemTemplate, ObjectType};
+    use crate::{
+        game::items::{ItemData, ItemTemplate},
+        world::ObjectType,
+    };
 
     /// 0x006A2EB7: the tag is matched exactly, by `std::operator==`.
     #[test]
@@ -814,9 +817,9 @@ mod tests {
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
     }
 
-    use crate::items::loot::COPPER;
-    use crate::script_commands::GET_ITEMS_IN_INVENTORY;
-    use crate::{Value, World};
+    use crate::game::items::loot::COPPER;
+    use crate::scripting::commands::GET_ITEMS_IN_INVENTORY;
+    use crate::{scripting::value::Value, world::World};
 
     /// An item of `base` tagged `tag` in `holder`'s pack, its plot flag `plot`.
     fn carried(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {

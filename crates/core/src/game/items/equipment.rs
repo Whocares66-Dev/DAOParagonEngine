@@ -7,7 +7,7 @@ use super::{
     TABLE_AREA_DATA, TS_MATERIAL, WEAPON_SLOTS, active_set, hands_of, in_slot, resolve_set, stat_of, stats_of,
 };
 use crate::animation::character::{MODEL_KIND_S, get_model_kind};
-use crate::combat::attack::RANGED_CAP;
+use crate::game::combat::attack::RANGED_CAP;
 use crate::math::Vec3;
 use crate::scripting::commands::{GET_WEAPON_ATTACK_RATING, GET_WEAPON_BASE_DAMAGE};
 
@@ -52,7 +52,7 @@ const TRAINING_EQUIP: i32 = 0x42F;
 /// - Then `BuildModel` (0x006BDC70 at 0x006C16B8) with the change.
 ///
 /// Left, the host's: the scene control (`SetSceneControlled(1)` 0x00698E50 at 0x006C149C, which
-/// [`crate::party::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
+/// [`crate::game::party::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
 /// (0x006C14AB to 0x006C154A, the band pass's), the model's load callback (0x006C1565), the selection ring put back to row 0
 /// (`SetSelectionVfx(0, 0)` 0x006A5F90 in 0x006A9460, render/vfx/rings.rs), the held items' models reloaded (0x006A0710) and
 /// the weapon trees of a creature that is no combat humanoid (`AddWeaponAnimationTrees(2)` 0x006B8E70 at 0x006C15DE, in
@@ -71,7 +71,7 @@ pub(crate) fn set_appearance(f: &mut Functions<'_>, creature: u32, changed: bool
     if changed {
         f.check_modal_abilities(creature, false, 0, true); // CALL 0x0071DEE0 at 0x006C1591
         f.remove_projectiles_stuck_in(creature); // CALL 0x00679A00 at 0x006C15AA
-        crate::effects::stop_all_effect_visuals(f.world, creature); // slot 0x8C at 0x006C15B9
+        crate::game::effects::stop_all_effect_visuals(f.world, creature); // slot 0x8C at 0x006C15B9
     }
     build_model(f, creature, changed); // CALL 0x006BDC70 at 0x006C16B8
 }
@@ -107,7 +107,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
             && crate::animation::trees::AppearanceTrees::of(data, o.appearance).is_combat_humanoid()
     });
     if humanoid {
-        crate::effects::reapply_hand_item_effects(f, creature);
+        crate::game::effects::reapply_hand_item_effects(f, creature);
     }
     let Some(original) = f
         .world
@@ -118,7 +118,7 @@ pub(crate) fn build_model(f: &mut Functions<'_>, creature: u32, changed: bool) {
         return;
     };
     crate::world::creature::rebuild_sound_set(f.world, f.data, creature, original); // 0x006BE00E to 0x006BE08F
-    crate::effects::build_model_effects(f, creature);
+    crate::game::effects::build_model_effects(f, creature);
     f.recompute_weapon_style(creature); // CALL 0x006B8D40 at 0x006BE1F8
 }
 
@@ -128,7 +128,7 @@ impl Functions<'_> {
     /// bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so an item
     /// with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
     pub(crate) fn has_ranged_weapon(&self, creature: u32) -> bool {
-        if !crate::combat::attack::combat_humanoid(self, creature) {
+        if !crate::game::combat::attack::combat_humanoid(self, creature) {
             return false;
         }
         let Some(main) = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature)) else {
@@ -199,7 +199,7 @@ impl Functions<'_> {
 
     /// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
     /// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
-    pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::combat::ability::AbilityRow) -> i32 {
+    pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::game::combat::ability::AbilityRow) -> i32 {
         if ability.flags & 1 != 0 {
             self.weapon_projectile(caster).unwrap_or(0)
         } else {
@@ -441,7 +441,7 @@ impl Functions<'_> {
         };
         if (o.creature.items_scaled && level == 0)
             || o.state.get("combatant").copied().unwrap_or(0) != 0
-            || crate::party::in_party(self.world, creature)
+            || crate::game::party::in_party(self.world, creature)
         {
             return;
         }
@@ -731,7 +731,7 @@ impl Functions<'_> {
         }
         if self.heavy_one_handed(item)
             && slot == SLOT_OFFHAND
-            && crate::party::in_pool(self.world, creature)
+            && crate::game::party::in_pool(self.world, creature)
             && !self.has_heavy_off_hand_talent(creature)
         {
             return EQUIP_UNUSABLE;
@@ -742,17 +742,12 @@ impl Functions<'_> {
     /// `CCCreatureStats::HasAbility(3036, 1)` as `CanEquipItemInSlot` asks it (0x006AF733): the type given (1, pushed at
     /// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the talents'
     /// vector is searched (0x007199D0). The ability is in that vector where the creature has it and abi_base's
-    /// `AbilityType` puts it there ([`list_of`](crate::combat::abilities::list_of)).
+    /// `AbilityType` puts it there ([`list_of`](crate::game::combat::abilities::list_of)).
     fn has_heavy_off_hand_talent(&self, creature: u32) -> bool {
-        use crate::combat::abilities::{TALENT, list_of};
-        let kind = self.data.and_then(|d| {
-            d.m2da_int(
-                crate::tables::TABLE_ABILITIES,
-                "AbilityType",
-                HEAVY_OFF_HAND_ABILITY,
-                "",
-            )
-        });
+        use crate::game::combat::abilities::{TALENT, list_of};
+        let kind = self
+            .data
+            .and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, "AbilityType", HEAVY_OFF_HAND_ABILITY, ""));
         list_of(kind) == Some(TALENT)
             && self
                 .world
@@ -847,7 +842,7 @@ impl Functions<'_> {
     /// The changed appearance's projectiles (`CCCreature::SetAppearance` 0x006C1400, when the row or the gender differs or
     /// the call forces it, 0x006C1575): after the stats' modal check, every projectile stuck in the creature is removed
     /// (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00 at 0x006C15AA), so a shapechanged creature's arrows
-    /// vanish at once. The host removes them ([`crate::World::unstuck`]).
+    /// vanish at once. The host removes them ([`crate::world::World::unstuck`]).
     pub(crate) fn remove_projectiles_stuck_in(&mut self, creature: u32) {
         if !self.world.unstuck.contains(&creature) {
             self.world.unstuck.push(creature);
@@ -863,7 +858,7 @@ impl Functions<'_> {
     /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set
     /// (`placeable_action`).
     fn keeps_style_on_unequip(&self, creature: u32) -> bool {
-        crate::items::loot::lootable_body_bag(self.world, self.data, creature).is_some()
+        crate::game::items::loot::lootable_body_bag(self.world, self.data, creature).is_some()
     }
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
@@ -921,7 +916,7 @@ impl Functions<'_> {
                     // After the move and the new item's EQUIP (0x006BCB26).
                     f.unequip(creature, ammo);
                 }
-                if crate::party::in_party(f.world, creature) {
+                if crate::game::party::in_party(f.world, creature) {
                     f.send_training_event(TRAINING_EQUIP, Some(u64::from(slot as u8)));
                 }
             }
@@ -1068,7 +1063,7 @@ impl Functions<'_> {
                         }
                     }
                 }
-                if crate::party::in_party(f.world, creature) {
+                if crate::game::party::in_party(f.world, creature) {
                     f.send_training_event(TRAINING_UNEQUIP, Some(u64::from(slot as u8)));
                 }
             }

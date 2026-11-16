@@ -1,16 +1,16 @@
 //! A command's walk and its path search, as the move update runs them for the walking sub-actions (`CSSubActionHandler::MoveUpdate`
 //! 0x007A9130 with MoveToLocation 0x007A99B0, ApproachRanged 0x007AA200 and ApproachMelee 0x007AA560): the search spread over
 //! the creature's updates, and what the sub-action makes of its answer. The mover, the call and the goal's choice are
-//! [`crate::move_update`]'s.
+//! [`crate::ai::move_update`]'s.
 
 use super::carrying::Using;
 use super::step::{CommandHost, StepCx, begin_talk, stand, use_placeable};
-use crate::SUCCESSFUL;
-use crate::approach::{Approach, Band, TIMEOUT, fighting};
+use crate::ai::move_update::{PathCall, mover_of, plain_goal};
+use crate::ai::movement::walkgrid::Answer;
+use crate::game::approach::{Approach, Band, TIMEOUT, fighting};
+use crate::game::commands::SUCCESSFUL;
+use crate::game::performing::{run_flag, runs};
 use crate::math::{Vec2, Vec3};
-use crate::move_update::{PathCall, mover_of, plain_goal};
-use crate::movement::walkgrid::Answer;
-use crate::performing::{run_flag, runs};
 
 /// How far (m, on the ground) the command's place must be from the one its search was asked for to be a new goal: a move to a
 /// location retargeted while its search runs (the follow's write of vectors 0 and 1 and flag 3) searches afresh.
@@ -31,7 +31,7 @@ pub enum Then {
     /// A walk to a placeable's use spot (ApproachMelee 0x007AA560, sub-action 4): a use's, then sub-action 21's use (`uses`,
     /// CommandUseObject), or a move to the placeable's, which ends with the walk (`MoveToObjectStart` 0x00746F00 adds sub-action 4
     /// alone). `retried` once the spot was asked again (a later run's: for a barred path whose blocker is the target, or
-    /// [`crate::approach::use_spot_due`]); `timer` the approach's countdown while the search runs, armed where the command's
+    /// [`crate::game::approach::use_spot_due`]); `timer` the approach's countdown while the search runs, armed where the command's
     /// float 5 is above 0 (0x007AA6A8); `renew_ms` and `seen` the walk's int 3 and vector 3 ([`super::carrying::Using`]).
     Use {
         target: u32,
@@ -49,7 +49,7 @@ pub enum Then {
     /// while the search runs (the walk's once it begins, [`super::Carrying::approach_timer`]).
     Object { timer: Option<Approach> },
     /// An interaction's reposition (sub-action 14 to the spot, 15 to the partner, each with range 0.1): the command goes on
-    /// to the turn and the animation once the walk is done ([`crate::interact::Interacting`]), not ending with it.
+    /// to the turn and the animation once the walk is done ([`crate::game::commands::interact::Interacting`]), not ending with it.
     Interact,
     /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
     /// same sub-action walks on along the new path, its standing count kept.
@@ -90,7 +90,7 @@ pub struct Searching {
     /// start and goal while 0x0073D6E0 says a search is under way).
     pub goal: Vec3,
     /// Floats 0 and 1 of the move (the most and the least): the walk's goal and band come of them
-    /// ([`crate::move_update::plain_goal`], [`Band::ranged`]); a move to a place's own, clamped by its first run
+    /// ([`crate::ai::move_update::plain_goal`], [`Band::ranged`]); a move to a place's own, clamped by its first run
     /// (`ClampRangeFloats` 0x007A2270), and (0, 0) for its retarget.
     pub range: (f32, f32),
     /// The sub-action's runs that have asked (the first is the fresh search's); the search's own state is the movement
@@ -462,12 +462,15 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
         // The blocker is a placeable (`CCCreature::PathBlocker` 0x006A7E10 answers no other object), so the spot asked
         // again is the placeable's own: the base slot (`CCObject::MeleeRingSpot` 0x0069A0E0) is never asked here.
         // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-        let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
+        let eye = cx.f.world.get(object).map_or(
+            crate::game::combat::attack::DEFAULT_HEAD,
+            crate::game::combat::attack::head_height,
+        );
         // The user's IsLocationSafe probe for the spot's GetSafeLocation calls (creature check 0).
         let probe = cx.f.safe_probe(object, false);
         let Some(spot) = host.use_spot(g, t, here, personal_space, eye, true, &probe) else {
             let_go(host);
-            cx.f.world.complete(object, crate::swing::NO_SPACE);
+            cx.f.world.complete(object, crate::game::swing::NO_SPACE);
             return;
         };
         host.parts().0.searching = Some(Searching {
@@ -481,7 +484,7 @@ fn failed<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: u6
                 retried: true,
                 uses,
                 timer,
-                renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+                renew_ms: crate::game::approach::USE_SPOT_RENEW_MS,
                 seen,
             },
         });
@@ -529,7 +532,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         Answer::Path { points, done } => {
             let (c, w) = host.parts();
             if points.len() > 1 {
-                w.next = crate::movement::grown_path_next(w.next, points.len());
+                w.next = crate::ai::movement::grown_path_next(w.next, points.len());
                 w.path = points;
             }
             if !done {
@@ -554,7 +557,7 @@ pub(super) fn grow_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     }
 }
 
-/// One RequestPath call ([`crate::move_update::request_path`], `CCObject::RequestPath` 0x0073EA80) for the creature, from where
+/// One RequestPath call ([`crate::ai::move_update::request_path`], `CCObject::RequestPath` 0x0073EA80) for the creature, from where
 /// it stands to `goal`, its search the movement controller's; no path where the area has no walk grid.
 fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal: Vec3) -> Answer {
     let object = cx.object;
@@ -570,7 +573,7 @@ fn request_path<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, goal:
         from: here.xy(),
         to: goal.xy(),
     };
-    let answer = crate::move_update::request_path(cx.f.world, &cx.ctx, grid, &mut w.search, call);
+    let answer = crate::ai::move_update::request_path(cx.f.world, &cx.ctx, grid, &mut w.search, call);
     if let Answer::Barred(barred) = &answer {
         let blocker = cx.f.world.path_blockers.get(&object).copied();
         host.debug(&format!(
@@ -600,7 +603,7 @@ mod tests {
             retried,
             uses: true,
             timer: None,
-            renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+            renew_ms: crate::game::approach::USE_SPOT_RENEW_MS,
             seen: Vec2::ZERO,
         };
         assert!(moving(false).asks_stop());
@@ -623,7 +626,7 @@ mod tests {
             retried: false,
             uses: false,
             timer,
-            renew_ms: crate::approach::USE_SPOT_RENEW_MS,
+            renew_ms: crate::game::approach::USE_SPOT_RENEW_MS,
             seen: Vec2::ZERO,
         };
         assert!(walk.timer_mut().is_some());

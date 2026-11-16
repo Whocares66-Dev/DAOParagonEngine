@@ -5,9 +5,9 @@ use super::plot_actions::PlotActions;
 use super::shapes::{CONE_WIDEST, foot_on_segment, in_cone_2d, in_shape, touches_edge};
 use super::shapes::{SHAPE_CONE, SHAPE_SPHERE, STEALTH_RADIUS};
 use super::*;
-use crate::combat::perception::rebuild_creature_trees;
-use crate::commands::Location;
-use crate::effects::EFFECT;
+use crate::game::combat::perception::rebuild_creature_trees;
+use crate::game::commands::Location;
+use crate::game::effects::EFFECT;
 use crate::gui::GameMode;
 use crate::math::Vec2;
 use crate::math::Vec3;
@@ -181,7 +181,7 @@ fn activating_with_an_animation_queues_a_static_wait() {
     assert_eq!(world.appear_clips, [(wisp, 1), (demon, 648)]);
     let wait = |world: &World, o: u32| world.get(o).unwrap().commands.front().cloned();
     let w = wait(&world, wisp).unwrap();
-    assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
+    assert_eq!((w.kind, w.is_static), (crate::game::commands::WAIT, true));
     assert!((w.floats[0] - 2.64).abs() < 1e-4);
     // 4166 ms (4.1667 s truncated) less 833 (a fifth, truncated): 3.333 s.
     assert!((wait(&world, demon).unwrap().floats[0] - 3.333).abs() < 1e-6);
@@ -223,11 +223,15 @@ fn set_object_active(world: &mut World, o: u32, active: bool, animation: i32, vf
 /// An effect on `o` whose animation priority (998, a paralysis's) is above 0: the top effect animation
 /// (`GetTopEffectAnimationPriority` 0x0079F270).
 fn outranked(world: &mut World, o: u32) {
-    world.get_mut(o).unwrap().effects.push(crate::effects::EffectData {
-        kind: 2,
-        priority: 998,
-        ..crate::effects::EffectData::default()
-    });
+    world
+        .get_mut(o)
+        .unwrap()
+        .effects
+        .push(crate::game::effects::EffectData {
+            kind: 2,
+            priority: 998,
+            ..crate::game::effects::EffectData::default()
+        });
 }
 
 /// `GetObjectById` (0x005D5BE0) null (the `JZ` at 0x00661961): an area, the module and an id that is no object are left
@@ -287,15 +291,19 @@ fn set_active_0x006618b0_activating_ends_a_pending_deactivation() {
         .get_mut(c)
         .unwrap()
         .commands
-        .push_back(crate::commands::CommandData {
-            kind: crate::commands::WAIT,
+        .push_back(crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
             floats: vec![1.0],
-            ..crate::commands::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         });
     set_object_active(&mut world, c, true, 0, 0);
     let x = world.get(c).unwrap();
     let kinds: Vec<i32> = x.commands.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, [crate::PLAY_ANIMATION], "the plain Wait is freed");
+    assert_eq!(
+        kinds,
+        [crate::game::commands::PLAY_ANIMATION],
+        "the plain Wait is freed"
+    );
     assert!(x.is_active() && !x.deactivating);
 }
 
@@ -311,16 +319,16 @@ fn set_active_0x006618b0_an_animated_activation_queues_the_clip_less_its_blend()
         .get_mut(c)
         .unwrap()
         .commands
-        .push_back(crate::commands::CommandData {
-            kind: crate::commands::WAIT,
+        .push_back(crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
             floats: vec![7.0],
-            ..crate::commands::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         });
     set_object_active(&mut world, c, true, 1, 0);
     assert_eq!(world.appear_clips, [(c, 1)]);
     let x = world.get(c).unwrap();
     let w = x.commands.front().unwrap();
-    assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
+    assert_eq!((w.kind, w.is_static), (crate::game::commands::WAIT, true));
     assert!((w.floats[0] - 2.64).abs() < 1e-6, "{}", w.floats[0]);
     assert_eq!(x.commands.len(), 2);
 }
@@ -359,7 +367,11 @@ fn set_active_0x006618b0_an_animated_deactivation_queues_a_static_play() {
         set_object_active(&mut world, o, false, 5, 0);
         let x = world.get(o).unwrap();
         let play = x.commands.front().unwrap();
-        assert_eq!((play.kind, play.is_static), (crate::PLAY_ANIMATION, true), "object {o}");
+        assert_eq!(
+            (play.kind, play.is_static),
+            (crate::game::commands::PLAY_ANIMATION, true),
+            "object {o}"
+        );
         assert_eq!(play.ints.first(), Some(&5));
         assert!(x.active && x.deactivating && !x.is_active());
         assert_eq!(x.state.get("interactive"), Some(&0));
@@ -404,7 +416,7 @@ fn set_active_0x006618b0_the_vfx_runs_for_the_clip_on_deactivation_too() {
     assert_eq!(e.len(), 1);
     assert_eq!(
         (e[0].kind, e[0].creator, e[0].duration_type),
-        (crate::effects::TYPE_VISUAL_EFFECT, c, 2)
+        (crate::game::effects::TYPE_VISUAL_EFFECT, c, 2)
     );
     assert_eq!(e[0].ints, [1533]);
     // The float 3.3 s truncates to 3299 ms (GetLengthMs 0x00A38F0B: the exact product 3299.99995).
@@ -449,7 +461,7 @@ fn area_with(world: &mut World) -> u32 {
 /// The party's controlled creature in an area, as CreateObject needs one for its area (0x00669550 makes nothing without).
 fn controlled_in(world: &mut World, area: u32) -> u32 {
     let hero = world.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::party::select(&mut crate::scripting::functions::Functions::new(world), hero, false);
+    crate::game::party::select(&mut crate::scripting::functions::Functions::new(world), hero, false);
     hero
 }
 
@@ -471,7 +483,7 @@ impl crate::world::game::Data for Terrain {
     fn ground_height(&self, _: Vec3) -> Option<f32> {
         Some(7.0)
     }
-    fn safe_location(&self, _: Vec3, reach: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+    fn safe_location(&self, _: Vec3, reach: f32, _: &crate::world::placement::SafeProbe) -> Option<Option<Vec3>> {
         assert_eq!(reach, SAFE_POSITION_REACH);
         Some(self.finds.then_some(Vec3::new(1.0, 1.0, 7.0)))
     }
@@ -761,7 +773,7 @@ impl crate::world::game::Data for Asked {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn safe_location(&self, at: Vec3, reach: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+    fn safe_location(&self, at: Vec3, reach: f32, _: &crate::world::placement::SafeProbe) -> Option<Option<Vec3>> {
         assert_eq!(reach, SAFE_POSITION_REACH);
         self.0.borrow_mut().push(at);
         Some(Some(at))
@@ -873,7 +885,13 @@ impl crate::world::game::Data for Crate {
     fn capsule_overlaps(&self, feet: Vec3, radius: f32, _: f32, _: f32) -> Option<bool> {
         Some((feet.x - 5.0).abs() < 1.0 + radius && feet.y.abs() < 1.0 + radius)
     }
-    fn snap_location(&self, _: Vec3, reach: f32, toward: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+    fn snap_location(
+        &self,
+        _: Vec3,
+        reach: f32,
+        toward: Option<Vec2>,
+        _: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
         // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
         // The moving search goes backwards (minus the movement direction, +x here: it came from -x) up to one metre.
         if let Some(dir) = toward {
@@ -968,7 +986,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
             at: Vec3,
             reach: f32,
             toward: Option<Vec2>,
-            probe: &crate::SafeProbe,
+            probe: &crate::world::placement::SafeProbe,
         ) -> Option<Option<Vec3>> {
             // GetSafeLocation answers a spot that is itself safe as it is; the void from x = 40 is not safe though no
             // shape overlaps it.
@@ -985,7 +1003,7 @@ fn a_created_creature_is_snapped_like_a_placed_one() {
     }
     let mut w = World::default();
     let area = area_with(&mut w);
-    let at = |x: f32| crate::commands::Location {
+    let at = |x: f32| crate::game::commands::Location {
         area,
         position: Vec3::new(x, 0.0, 0.0),
         facing: 0.0,
@@ -1028,8 +1046,8 @@ fn pooled(w: &mut World) -> (u32, u32, u32) {
     (area, ids[0], ids[1])
 }
 
-fn here(area: u32) -> crate::commands::Location {
-    crate::commands::Location {
+fn here(area: u32) -> crate::game::commands::Location {
+    crate::game::commands::Location {
         area,
         position: Vec3::new(3.0, 4.0, 0.0),
         facing: 90.0,
@@ -1331,7 +1349,7 @@ fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     f.data = Some(&WolfTemplate);
     let id = f.create_object(CREATURE_TYPE, "wolf", here(area), "", true, NO_PERM_DEATH_CLEAR);
     assert_ne!(id, OBJECT_INVALID);
-    let answer = crate::combat::tests::call(
+    let answer = crate::game::combat::tests::call(
         &mut w,
         id,
         crate::scripting::commands::GET_RES_REF,
@@ -1549,7 +1567,7 @@ fn a_taken_corpse_is_reset() {
         o.state.insert("team", 7);
         o.state.insert("team_original", 2);
         o.properties
-            .insert((crate::combat::HEALTH, crate::world::properties::TOTAL), 30.0);
+            .insert((crate::game::combat::HEALTH, crate::world::properties::TOTAL), 30.0);
     }
     w.set_dead_for_test(first, true);
     assert!(w.creature_dead(first));
@@ -1846,13 +1864,13 @@ fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_not_destroyed() {
         .get_mut(first)
         .unwrap()
         .effects
-        .push(crate::effects::EffectData {
-            duration_type: crate::effects::DURATION_DEATH,
+        .push(crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_DEATH,
             marks: vec![0, 0, 0, 1],
             ..Default::default()
         });
     f.world.now += 2.0;
-    crate::combat::decay::decay_corpses(&mut f, 2.0);
+    crate::game::combat::decay::decay_corpses(&mut f, 2.0);
     f.world.destroy_due();
     let o = f.world.get(first).expect("a pooled creature is not destroyed");
     assert!(!o.active);
@@ -1869,7 +1887,7 @@ fn a_pooled_creatures_resref_is_its_pools_resource() {
     let plain = w.add(ObjectType::Creature, "t", "hurlock", area, Vec3::ZERO);
     let pooled = w.add(ObjectType::Creature, "pool_hurlock0", "hurlock", area, Vec3::ZERO);
     w.ensure_pool_ref(pooled, "hurlock.utc");
-    let answer = |w: &mut World, o: u32| crate::combat::tests::call(w, plain, 208, &[Value::Object(o)]);
+    let answer = |w: &mut World, o: u32| crate::game::combat::tests::call(w, plain, 208, &[Value::Object(o)]);
     assert_eq!(answer(&mut w, plain), [Value::String("hurlock".into())]);
     assert_eq!(answer(&mut w, pooled), [Value::String("hurlock.utc".into())]);
 }
@@ -2768,13 +2786,13 @@ fn objects_in_shape_leaves_out_the_inactive() {
 }
 
 /// 0x006711AC to 0x004EB340: the object's personal space (slot 0x9C) widens its circle: a creature, of the default
-/// [`crate::combat::attack::APPEARANCE_RADIUS`], is in a sphere whose radius its centre is past; a placeable, of none,
+/// [`crate::game::combat::attack::APPEARANCE_RADIUS`], is in a sphere whose radius its centre is past; a placeable, of none,
 /// at the same place is not.
 #[test]
 fn objects_in_shape_sphere_takes_the_objects_personal_space() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let past = 5.0 + crate::combat::attack::APPEARANCE_RADIUS / 2.0;
+    let past = 5.0 + crate::game::combat::attack::APPEARANCE_RADIUS / 2.0;
     let creature = world.add(ObjectType::Creature, "a", "a", area, Vec3::new(0.0, past, 0.0));
     let placeable = world.add(ObjectType::Placeable, "b", "b", area, Vec3::new(0.0, past, 0.0));
     let among = [creature, placeable];
@@ -2978,7 +2996,7 @@ fn get_objects_in_area_by_the_exes_lists() {
 /// call does nothing; the first delay wins; an area is not destroyed.
 #[test]
 fn destroy_by_its_event() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3078,7 +3096,7 @@ fn a_creature_destroyed_takes_its_body_bag() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-    crate::set_is_body_bag(&mut world, bag, 1);
+    crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
     assert!(world.get(bag).is_none());
 }
@@ -3145,7 +3163,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
     world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-    crate::set_is_body_bag(&mut world, bag, 0);
+    crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 0);
     world.destroy(c);
     assert!(world.get(bag).is_some());
 }
@@ -3154,7 +3172,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
 /// a creature of CharType 1 alone (the hero's); the tag compared exactly, cut at 64; the latest tagged first.
 #[test]
 fn tags_by_the_modules_index() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3190,13 +3208,13 @@ fn tags_by_the_modules_index() {
 
 /// SETTAG (0x006693E0) by a script: `SetTag(o, tag)`.
 fn set_tag(world: &mut World, o: u32, tag: &str) {
-    crate::combat::tests::call(world, o, SET_TAG, &[Value::Object(o), Value::String(Arc::from(tag))]);
+    crate::game::combat::tests::call(world, o, SET_TAG, &[Value::Object(o), Value::String(Arc::from(tag))]);
 }
 
 /// GetObjectByTag(tag, nth) by a script.
 fn by_tag(world: &mut World, tag: &str, nth: i32) -> Value {
     let caller = world.hero();
-    let out = crate::combat::tests::call(
+    let out = crate::game::combat::tests::call(
         world,
         caller,
         crate::scripting::commands::GET_OBJECT_BY_TAG,
@@ -3307,7 +3325,7 @@ fn set_tag_0x006693e0_other_tags_go_to_anything() {
 /// or the module answers none; IsObjectValid takes an area but not the party.
 #[test]
 fn areas_are_not_objects_to_these() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -3329,7 +3347,7 @@ fn areas_are_not_objects_to_these() {
 /// (`ForScript_HasConversation` 0x00A29F60 non-zero, pushed as 1 at 0x0065DBB8).
 #[test]
 fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
@@ -3345,7 +3363,7 @@ fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
 /// HasConversation (0x0065DB60): an object with no dialog, or an empty one, answers 0.
 #[test]
 fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
@@ -3360,7 +3378,7 @@ fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
 /// HasConversation (0x0065DB60): an id `GetObjectById` (0x005D5BE0) does not find answers 0 (the `JZ` at 0x0065DB9C).
 #[test]
 fn has_conversation_0x0065db60_no_object_answers_0() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
@@ -3374,7 +3392,7 @@ fn has_conversation_0x0065db60_no_object_answers_0() {
 /// whatever flag they carry.
 #[test]
 fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::HAS_CONVERSATION;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
@@ -3393,7 +3411,7 @@ fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
 /// template's (`CCObject::ReadFields` 0x0069AAD0, CopyLowered at 0x0069B21F) answers 0, a set one over none 1.
 #[test]
 fn has_conversation_0x0065db60_follows_the_instance_conversation() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::HAS_CONVERSATION;
     use crate::world::area::{InstanceReactions, load_template_dialog};
     use Value::{Int as I, Object as O};
@@ -3437,7 +3455,7 @@ fn get_pc_speaker(world: &mut World, caller: u32, under: i32) -> Vec<Value> {
 fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::party::set_selection(&mut world, hero, false);
+    crate::game::party::set_selection(&mut world, hero, false);
     assert_eq!(
         get_pc_speaker(&mut world, hero, 4),
         [Value::Int(4), Value::Object(hero)]
@@ -3453,7 +3471,7 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::ZERO);
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    crate::party::set_selection(&mut world, follower, false);
+    crate::game::party::set_selection(&mut world, follower, false);
     let module = world.module();
     for caller in [hero, follower, p, module] {
         assert_eq!(
@@ -3471,7 +3489,7 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
 fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::party::set_selection(&mut world, hero, false);
+    crate::game::party::set_selection(&mut world, hero, false);
     assert_eq!(
         get_pc_speaker(&mut world, OBJECT_INVALID, 4),
         [Value::Int(4), Value::Object(OBJECT_INVALID)]
@@ -3483,7 +3501,7 @@ fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
 fn get_pc_speaker_0x00661870_pops_nothing_and_pushes_one_object() {
     let mut world = World::default();
     let hero = world.hero();
-    crate::party::set_selection(&mut world, hero, false);
+    crate::game::party::set_selection(&mut world, hero, false);
     let got = run(
         &mut world,
         hero,
@@ -3608,7 +3626,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         let mut world = World::default();
         let area = area_with(&mut world);
         // The demon's template is of group 3.
-        world.set_hostile(crate::party::PARTY_GROUP, 3, hostile);
+        world.set_hostile(crate::game::party::PARTY_GROUP, 3, hostile);
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
         world.get(demon).unwrap().state.get("is_hostile").copied()
     };
@@ -4066,7 +4084,7 @@ impl crate::world::game::Data for Walled {
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
     }
-    fn location_safe(&self, at: Vec3, probe: &crate::SafeProbe) -> Option<bool> {
+    fn location_safe(&self, at: Vec3, probe: &crate::world::placement::SafeProbe) -> Option<bool> {
         // The command's own radius reaches the host as the probe's half.
         assert_eq!(probe.half, 0.5);
         Some(at.x < 10.0)
@@ -4292,16 +4310,16 @@ fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
     set(&mut world, kept, 1);
     assert!(!world.get(gate).unwrap().destroy_pending, "not from the state's set");
     world.now = ANIMATION_END;
-    crate::placeable_animation_done(&mut world, Some(&Gate), gate);
-    crate::placeable_animation_done(&mut world, Some(&Gate), kept);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), gate);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), kept);
     assert_eq!(
         crate::world::destroy::due_at(&world, gate),
-        Some(ANIMATION_END + REMOVAL_DELAY_MS / f64::from(crate::MS_PER_SECOND))
+        Some(ANIMATION_END + REMOVAL_DELAY_MS / f64::from(crate::ai::ai_slice::MS_PER_SECOND))
     );
     assert!(!world.get(kept).unwrap().destroy_pending, "a type kept when dead");
     world.get_mut(gate).unwrap().destroy_pending = false;
     world.get_mut(gate).unwrap().state.insert("health", 150);
-    crate::placeable_animation_done(&mut world, Some(&Gate), gate);
+    crate::world::objects::placeables::placeable_animation_done(&mut world, Some(&Gate), gate);
     assert!(!world.get(gate).unwrap().destroy_pending, "alive");
 }
 
@@ -4323,7 +4341,7 @@ fn create_object_without_a_controlled_creature_makes_nothing() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
     let before = world.ids().len();
-    let l = crate::commands::Location {
+    let l = crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -4421,7 +4439,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     // Far off and out of the perception range: no cluster of its own counts.
     add(Vec3::new(50.0, 0.0, 0.0), 1);
     let cluster = |world: &mut World, size: i32, fail: i32| {
-        rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = Functions::new(world);
         f.data = Some(&Areas);
         f.cluster_center(me, 10, size, fail)
@@ -4437,7 +4455,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
     // A placeable asks for none.
     let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Areas);
     assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
@@ -4462,7 +4480,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.get_mut(o).unwrap().state.insert("group", 1);
     }
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     let mut f = Functions::new(&mut world);
     f.data = Some(&Areas);
     let l = f.cluster_center(me, 10, 2, 0);
@@ -4501,7 +4519,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let b = enemy(&mut world, Vec3::new(10.5, 0.5, 0.0));
     // Before any rebuild there is no tree to ask; after one the pair is a cluster.
     assert!(!cluster(&mut world));
-    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+    rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
     assert!(cluster(&mut world));
     // One made since is not in the tree, so a third enemy (made dead too) changes nothing; one killed since is met as it
     // was but joins no cluster.
@@ -4512,7 +4530,9 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     assert!(!cluster(&mut world), "with a dead the pair is one");
     // A creature in no room (the host's view of itself false) is built into no tree.
     world.set_dead_for_test(a, false);
-    rebuild_creature_trees(&mut world, &|_, id, _| id != b, &|_, _| crate::RoomMask::ALL);
+    rebuild_creature_trees(&mut world, &|_, id, _| id != b, &|_, _| {
+        crate::world::rooms::RoomMask::ALL
+    });
     assert!(!cluster(&mut world), "b is in no room");
     // A stealthed enemy counts only within its StealthRadius of the creator.
     let stealthy = |at: Vec3| {
@@ -4527,7 +4547,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
             state.insert("group", 1);
             state.insert("stealth", 1);
         }
-        rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = Functions::new(&mut world);
         f.data = Some(&Areas);
         f.cluster_center(me, 10, 2, 0).area != OBJECT_INVALID
@@ -4579,7 +4599,7 @@ const fn param1(r: f32) -> Aoe {
 /// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
 /// world, the area, the creator and the creatures in `places`' order.
 fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
-    use crate::combat::perception::{DEFAULT_RANGE, creatures_near};
+    use crate::game::combat::perception::{DEFAULT_RANGE, creatures_near};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
@@ -4594,7 +4614,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
         })
         .collect();
     rebuild_creature_trees(&mut world, &move |_, id, _| creator_in_tree || id != me, &|_, _| {
-        crate::RoomMask::ALL
+        crate::world::rooms::RoomMask::ALL
     });
     let within = |&&o: &&u32| {
         let p = world.get(o).unwrap().position;
@@ -4607,7 +4627,13 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
         .copied()
         .collect();
     assert_eq!(
-        creatures_near(&world, area, crate::RoomMask::ALL, Vec3::ZERO, DEFAULT_RANGE),
+        creatures_near(
+            &world,
+            area,
+            crate::world::rooms::RoomMask::ALL,
+            Vec3::ZERO,
+            DEFAULT_RANGE
+        ),
         walk
     );
     (world, area, me, ids)
@@ -4930,7 +4956,7 @@ fn a_visual_effects_location_and_the_traps() {
     // Held by an area (applied at a location): vectors 0 and 1 as position and orientation (0x00664768 to 0x00664786).
     let placed = Value::Engine(Engine {
         kind: EFFECT,
-        id: world.keep(EngineData::Effect(crate::effects::EffectData {
+        id: world.keep(EngineData::Effect(crate::game::effects::EffectData {
             objects: vec![area],
             vectors: vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
             ..e.clone()
@@ -4955,7 +4981,7 @@ fn a_visual_effects_location_and_the_traps() {
     // Not a visual effect: the default location.
     let other = Value::Engine(Engine {
         kind: EFFECT,
-        id: world.keep(EngineData::Effect(crate::effects::EffectData { kind: 1013, ..e })),
+        id: world.keep(EngineData::Effect(crate::game::effects::EffectData { kind: 1013, ..e })),
     });
     let at = run(
         &mut world,
@@ -5029,7 +5055,7 @@ impl crate::world::game::Data for BaseTypes {
 /// GetAOEFlags and SetAOEFlags an area of effect alone (DAOLib dev/script_commands/placeables.md, aoe.md).
 #[test]
 fn placeable_and_aoe_fields_by_the_objects_kind() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5218,7 +5244,7 @@ fn an_empty_orientation_faces_minus_90() {
     // The exe reads (0, 0, 1) back as -180 through the sign of a zero; here it is 180.
     assert_eq!(location_of(&world, &got[0]).facing, 0.0);
     assert_eq!(
-        crate::commands::mirror_facing(location_of(&world, &got[0]).facing),
+        crate::game::commands::mirror_facing(location_of(&world, &got[0]).facing),
         180.0
     );
 }
@@ -5243,7 +5269,7 @@ fn a_location_keeps_the_engine_angle_of_a_script_facing() {
         args: 2,
     });
     let got = run(&mut world, area, ops);
-    let read = crate::commands::get_facing_from_location(&location_of(&world, &got[0]));
+    let read = crate::game::commands::get_facing_from_location(&location_of(&world, &got[0]));
     assert!((read - 90.0).abs() < 1e-4, "{read}");
 }
 
@@ -5251,7 +5277,7 @@ fn a_location_keeps_the_engine_angle_of_a_script_facing() {
 /// which the conversation's last action or condition set and left (0x007EEDC0, 0x007F0420).
 #[test]
 fn the_conversation_globals_are_the_last_actions() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::Int as I;
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5270,7 +5296,7 @@ fn the_conversation_globals_are_the_last_actions() {
 /// clear before any conversation action or condition has run.
 #[test]
 fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5286,7 +5312,7 @@ fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
 /// the flag neither cleared nor restored.
 #[test]
 fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5330,7 +5356,7 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
 /// conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5352,7 +5378,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
 /// answers the same, the value neither cleared nor restored.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
@@ -5412,7 +5438,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let creature = |world: &mut World, tag: &str, group: i32| {
         let c = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
         world.get_mut(c).unwrap().state.insert("group", group);
-        crate::combat::perception::cache_hostility(world, c);
+        crate::game::combat::perception::cache_hostility(world, c);
         world.set_dead_for_test(c, false);
         c
     };
@@ -5428,7 +5454,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let afar = creature(&mut world, "afar", 3);
     world.get_mut(afar).unwrap().area = far_area;
     world.set_hostile(0, 3, true);
-    crate::combat::perception::group_hostility_changed(&mut world, 0, 3);
+    crate::game::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
     world.get_mut(ally).unwrap().state.insert("follower_state", 1);
     world.switch_mode(GameMode::Dialog, true);
@@ -5465,11 +5491,11 @@ fn the_visible_list_keeps_registration_order_and_drops_what_has_faded_out() {
     let b = world.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
     let position = |w: &World, id| w.visible_order().iter().position(|&x| x == id).unwrap();
     assert!(position(&world, a) < position(&world, b));
-    crate::party::set_visible(&mut world, a, false, 0.0, 0.0);
+    crate::game::party::set_visible(&mut world, a, false, 0.0, 0.0);
     assert!(world.visible_order().contains(&a), "fading out, still listed");
-    crate::party::tick_scene(&mut world, 1.0, 1.0);
+    crate::game::party::tick_scene(&mut world, 1.0, 1.0);
     assert!(!world.visible_order().contains(&a), "faded out, off the list");
-    crate::party::set_visible(&mut world, a, true, 0.0, 0.0);
+    crate::game::party::set_visible(&mut world, a, true, 0.0, 0.0);
     assert!(position(&world, b) < position(&world, a), "re-registered at the end");
     world.destroy(b);
     assert!(!world.visible_order().contains(&b));
@@ -5484,13 +5510,13 @@ fn a_made_creature_fades_in_when_the_band_pass_shows_it() {
     let area = area_with(&mut w);
     w.interface.game_mode = GameMode::Explore;
     let id = Functions::new(&mut w).create_object(32, "hurlock", here(area), "", true, NO_PERM_DEATH_CLEAR);
-    assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
+    assert_eq!(crate::game::party::scene_alpha(&w, id), 0.0);
     assert!(w.band_pass_due, "the activation asks for the pass at once");
-    crate::party::set_visible(&mut w, id, true, 0.1, 0.1);
-    let partway = crate::party::scene_alpha(&w, id);
+    crate::game::party::set_visible(&mut w, id, true, 0.1, 0.1);
+    let partway = crate::game::party::scene_alpha(&w, id);
     assert!(partway > 0.0 && partway < 1.0, "fading in, not shown at once");
-    crate::party::tick_scene(&mut w, 1.0, 1.0);
-    assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
+    crate::game::party::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::game::party::scene_alpha(&w, id), 1.0);
 }
 
 /// `EnablevEvent` (`CCObject::SetEventEnabled` 0x00698C00) switches one event type off and on for one object; the others pass.
@@ -5626,7 +5652,7 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let (target, e) = &world.instant_visuals[0];
     assert_eq!((*target, e.ints.as_slice(), e.creator), (c, &[1514][..], c));
     // Listed as every effect is (0x007A1920), it is gone at the holder's next age (0x007A0B10).
-    crate::effects::expire_effects(&mut Functions::new(&mut world));
+    crate::game::effects::expire_effects(&mut Functions::new(&mut world));
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 
@@ -5641,10 +5667,12 @@ fn an_object_without_a_group_has_the_constructors_minus_one() {
     let loner = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
     let foe = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(1.0, 0.0, 0.0));
     world.get_mut(foe).unwrap().state.insert("group", 1);
-    assert_eq!(crate::combat::perception::group(&world, item), -1);
-    assert_eq!(crate::combat::perception::group(&world, loner), -1);
-    assert!(!crate::combat::hostile_to(&world, loner, foe) && !crate::combat::hostile_to(&world, foe, loner));
-    assert!(!crate::combat::hostile_to_group(&world, 1, loner));
+    assert_eq!(crate::game::combat::perception::group(&world, item), -1);
+    assert_eq!(crate::game::combat::perception::group(&world, loner), -1);
+    assert!(
+        !crate::game::combat::hostile_to(&world, loner, foe) && !crate::game::combat::hostile_to(&world, foe, loner)
+    );
+    assert!(!crate::game::combat::hostile_to_group(&world, 1, loner));
 }
 
 /// GetPlotSummary (0x006640B0) answers only what lies between the summary markers of the flag's text, and "" when either
@@ -5670,13 +5698,13 @@ fn a_visibility_target_of_hidden_fades_the_object_out() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let id = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    assert_eq!(crate::party::scene_alpha(&w, id), 1.0);
-    crate::party::set_visibility_target(&mut w, id, false);
-    crate::party::tick_scene(&mut w, 0.25, 0.25);
-    let partway = crate::party::scene_alpha(&w, id);
+    assert_eq!(crate::game::party::scene_alpha(&w, id), 1.0);
+    crate::game::party::set_visibility_target(&mut w, id, false);
+    crate::game::party::tick_scene(&mut w, 0.25, 0.25);
+    let partway = crate::game::party::scene_alpha(&w, id);
     assert!(partway > 0.0 && partway < 1.0, "fading out, not gone at once");
-    crate::party::tick_scene(&mut w, 1.0, 1.0);
-    assert_eq!(crate::party::scene_alpha(&w, id), 0.0);
+    crate::game::party::tick_scene(&mut w, 1.0, 1.0);
+    assert_eq!(crate::game::party::scene_alpha(&w, id), 0.0);
 }
 
 /// A data double whose install holds the conversations named, and no other.
@@ -5848,7 +5876,7 @@ fn begin_conversation_0x006976b0_with_no_name_opens_the_targets_own() {
 fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_ne!(initiator, crate::party::controlled(&world));
+    assert_ne!(initiator, crate::game::party::controlled(&world));
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
@@ -5877,7 +5905,7 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
 fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
     let mut world = World::default();
     let (talker, _) = talker_and_initiator(&mut world);
-    let controlled = crate::party::controlled(&world);
+    let controlled = crate::game::party::controlled(&world);
     assert_ne!(controlled, talker);
     assert_eq!(
         begin_conversation(&mut world, &["own"], talker, talker, ""),
@@ -5975,7 +6003,7 @@ fn a_destroyed_object_asks_for_its_visual_effects_to_stop_gracefully() {
 /// apr_base's Height and Height_F of appearance 1, and placeable_types' Height of appearance 7.
 struct Heights;
 
-impl crate::Data for Heights {
+impl crate::world::game::Data for Heights {
     fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
         None
     }
@@ -6010,7 +6038,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));
     w.get_mut(chest).unwrap().appearance = 7;
     let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, Vec3::ZERO);
-    let d: Option<&dyn crate::Data> = Some(&Heights);
+    let d: Option<&dyn crate::world::game::Data> = Some(&Heights);
     assert_eq!(get_height(&w, d, man, true), 1.75);
     assert_eq!(get_height(&w, d, woman, true), 1.6);
     assert_eq!(get_height(&w, d, unknown, true), 1.8);
@@ -6040,7 +6068,7 @@ fn ccplaceable_get_height_0x00750f80_a_model_with_a_type_height_has_it() {
 #[test]
 fn ccplaceable_get_height_0x00750f80_no_model_or_no_type_height_is_0() {
     struct ZeroHeight;
-    impl crate::Data for ZeroHeight {
+    impl crate::world::game::Data for ZeroHeight {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -6075,7 +6103,7 @@ fn ccplaceable_get_height_0x00750f80_the_place_does_not_change_it() {
 /// A host with a talk table of one string.
 struct PopupTalk;
 
-impl crate::Data for PopupTalk {
+impl crate::world::game::Data for PopupTalk {
     fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
         None
     }
@@ -6097,11 +6125,15 @@ impl crate::Data for PopupTalk {
 /// (0x0065F35D), where it was always empty.
 #[test]
 fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
-    use crate::ObjectType;
-    use crate::script_commands::GET_PLACEABLE_POPUP_TEXT;
+    use crate::scripting::commands::GET_PLACEABLE_POPUP_TEXT;
     use crate::scripting::value::Value::Object as O;
+    use crate::scripting::{
+        functions::Functions,
+        machine::{Machine, Op, Script},
+        value::Value,
+    };
     use crate::test_support::world;
-    use crate::{Functions, Machine, Op, Script, Value};
+    use crate::world::ObjectType;
     let (mut w, area) = world();
     let hero = w.hero();
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -6124,12 +6156,17 @@ fn get_placeable_popup_text_0x0065f2e0_resolves_the_loc_string() {
 }
 
 /// GetPlaceablePopupText run over `under` then the object, with `data` as the talk table: what the stack holds after.
-fn get_placeable_popup_text(world: &mut World, data: Option<&dyn crate::Data>, under: Value, o: u32) -> Vec<Value> {
+fn get_placeable_popup_text(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    under: Value,
+    o: u32,
+) -> Vec<Value> {
     let ops = vec![
         Op::Const(under),
         object(o),
         Op::Action {
-            command: crate::script_commands::GET_PLACEABLE_POPUP_TEXT,
+            command: crate::scripting::commands::GET_PLACEABLE_POPUP_TEXT,
             args: 1,
         },
         Op::Retn,
@@ -6206,20 +6243,20 @@ fn get_placeable_popup_text_0x0065f2e0_leaves_the_placeable_as_it_was() {
 
 /// A plot manager holding two plots, found as `PlotManager::FindPlot` (0x0075E850) finds them: "aaaa" (resref "quest_a",
 /// flag 3 rewarding 41, flag 200 rewarding 7, flag 4 rewarding nothing) and "bbbb" (resref "quest_b", flag 3 rewarding 99).
-struct RewardPlots(std::collections::BTreeMap<String, Arc<crate::PlotData>>);
+struct RewardPlots(std::collections::BTreeMap<String, Arc<crate::world::plots::PlotData>>);
 
 impl RewardPlots {
     fn new() -> Self {
         let plot = |guid: &str, resref: &str, flags: &[(i32, i32)]| {
             let flags = flags
                 .iter()
-                .map(|&(id, reward)| crate::PlotFlagData {
+                .map(|&(id, reward)| crate::world::plots::PlotFlagData {
                     id,
                     reward,
                     ..Default::default()
                 })
                 .collect();
-            let p = crate::PlotData {
+            let p = crate::world::plots::PlotData {
                 guid: guid.into(),
                 resref: resref.into(),
                 flags,
@@ -6237,7 +6274,7 @@ impl RewardPlots {
     }
 }
 
-impl crate::Data for RewardPlots {
+impl crate::world::game::Data for RewardPlots {
     fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
         None
     }
@@ -6250,8 +6287,8 @@ impl crate::Data for RewardPlots {
     fn ini_value(&self, _: &str, _: &str) -> Option<String> {
         None
     }
-    fn plot(&self, plot: &str) -> Option<Arc<crate::PlotData>> {
-        crate::find_plot(&self.0, plot).cloned()
+    fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+        crate::world::plots::find_plot(&self.0, plot).cloned()
     }
 }
 
@@ -6416,13 +6453,13 @@ fn get_placeable_popup_text_0x0065f2e0_pops_one_object_and_pushes_one_string() {
 mod pooled_creature {
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::{Functions, Location, ObjectType};
+    use crate::{game::commands::Location, scripting::functions::Functions, world::ObjectType};
 
     /// A pool of one parked creature of team 2 in the hero's area, the hero its controlled creature.
-    fn pooled_world() -> (crate::World, u32, u32) {
+    fn pooled_world() -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
-        crate::select(&mut crate::Functions::new(&mut w), hero, false);
+        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         let id = w.add(
             ObjectType::Creature,
             "pool_hurlock0",
@@ -6510,13 +6547,13 @@ mod pooled_creature {
             let x = w.get_mut(id).unwrap();
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
-            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
+            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
         }
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
         assert_eq!(f.world.get(id).unwrap().state["team"], 7);
-        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(5.0));
+        assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(5.0));
         assert!(!f.world.idle_plays.contains(&id));
     }
 
@@ -6528,13 +6565,13 @@ mod pooled_creature {
         let (mut w, _, id) = pooled_world();
         {
             let x = w.get_mut(id).unwrap();
-            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
+            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
         }
         w.set_pool_available(id, false);
         let mut f = Functions::new(&mut w);
         f.reset_pooled_creature(id);
-        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(50.0));
+        assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(50.0));
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006AB9AD to 0x006AB9D5): a taken creature's property 8 is set to
@@ -6571,12 +6608,12 @@ mod pooled_creature {
             regen_combat: 0,
         };
         w.property_rows = Some(std::sync::Arc::new(
-            [(crate::combat::HEALTH, health)].into_iter().collect(),
+            [(crate::game::combat::HEALTH, health)].into_iter().collect(),
         ));
         {
             let x = w.get_mut(id).unwrap();
-            x.properties.insert((crate::combat::HEALTH, BASE), 50.0);
-            x.properties.insert((crate::combat::HEALTH, CURRENT), 5.0);
+            x.properties.insert((crate::game::combat::HEALTH, BASE), 50.0);
+            x.properties.insert((crate::game::combat::HEALTH, CURRENT), 5.0);
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
         }
@@ -6587,7 +6624,7 @@ mod pooled_creature {
         assert!(x.properties.keys().all(|(p, _)| *p != 8));
         assert_eq!(x.state["team"], 2);
         assert_eq!(f.world.idle_plays, [id]);
-        assert_eq!(f.property(id, crate::combat::HEALTH, CURRENT), Some(50.0));
+        assert_eq!(f.property(id, crate::game::combat::HEALTH, CURRENT), Some(50.0));
     }
 
     /// `CCCreature::ResetPooledCreature` (0x006AB900, 0x006ABA05): a taken creature in an area has its current team
@@ -6649,7 +6686,7 @@ mod pooled_creature {
         let (mut w, _, id) = pooled_world();
         {
             let x = w.get_mut(id).unwrap();
-            x.area = crate::OBJECT_INVALID;
+            x.area = crate::scripting::value::OBJECT_INVALID;
             x.state.insert("team", 7);
             x.state.insert("team_original", 2);
             x.state.insert("team_seq", 4);
@@ -6670,7 +6707,7 @@ mod pooled_creature {
 fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
     use crate::test_support::world;
     let (mut w, area) = world();
-    w.interface.game_mode = crate::GameMode::Loading;
+    w.interface.game_mode = crate::gui::GameMode::Loading;
     for name in ["charlie", "alpha", "bravo"] {
         assert!(w.create_pool(area, name, 1));
     }
@@ -6689,7 +6726,7 @@ fn create_pool_creatures_walks_the_pools_in_the_string_maps_order() {
 fn create_pool_creatures_walks_a_grown_string_map_by_bucket_then_key() {
     use crate::test_support::world;
     let (mut w, area) = world();
-    w.interface.game_mode = crate::GameMode::Loading;
+    w.interface.game_mode = crate::gui::GameMode::Loading;
     for name in ["delta", "alpha", "echo", "bravo", "charlie"] {
         assert!(w.create_pool(area, name, 1));
     }
@@ -6724,9 +6761,15 @@ fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
 /// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6), 1.75 (0x00B0F44C), even with an appearance asked past.
 #[test]
 fn creature_get_height_0x006a1a30_no_head_is_one_seventy_five() {
-    assert_eq!(crate::DEFAULT_HEAD, 1.75);
-    assert_eq!(creature_get_height(Some(1.55), true, None), crate::DEFAULT_HEAD);
-    assert_eq!(creature_get_height(None, false, None), crate::DEFAULT_HEAD);
+    assert_eq!(crate::game::combat::attack::DEFAULT_HEAD, 1.75);
+    assert_eq!(
+        creature_get_height(Some(1.55), true, None),
+        crate::game::combat::attack::DEFAULT_HEAD
+    );
+    assert_eq!(
+        creature_get_height(None, false, None),
+        crate::game::combat::attack::DEFAULT_HEAD
+    );
 }
 
 /// `CCObject::MeleeRingSpot` (0x0069A0E0): an object that is no creature nor placeable answers its own position, x, y and z
@@ -7106,7 +7149,7 @@ fn get_placeable_action_0x0065ef60_answers_the_action_use_object_stored() {
     let door = world.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     world.get_mut(door).unwrap().appearance = 1;
     let user = world.add(ObjectType::Creature, "u", "u", area, Vec3::new(1.0, 0.0, 0.0));
-    crate::carry_out::use_object(&mut world, Some(&Door), door, user, 1);
+    crate::game::carry_out::use_object(&mut world, Some(&Door), door, user, 1);
     assert_eq!(get_placeable_action(&mut world, door), [Value::Int(1)]);
 }
 

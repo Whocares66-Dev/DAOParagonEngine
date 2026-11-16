@@ -30,7 +30,7 @@
 //! This file is the list and its rules, with no world in it: each call answers the creatures whose binding or release is
 //! due, for the caller to do (`bind_effects`, `release_effects`).
 
-use crate::World;
+use crate::world::World;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Participant {
@@ -43,7 +43,7 @@ struct Participant {
     ambient: i32,
     /// The record's +8 and +0xC: the pose its last cut actor had and that actor's loop time (`UpdatePoseTransition` 0x007CE490,
     /// `UpdateFollowerAniHack` 0x007D6140); -1 and 0 from the add, the first bind and the release.
-    pose: crate::cutscene::PoseRecord,
+    pose: crate::conversation::cutscene::PoseRecord,
 }
 
 #[derive(Default, Debug)]
@@ -63,7 +63,7 @@ impl Participants {
                 bound: false,
                 marked: false,
                 ambient: -1,
-                pose: crate::cutscene::PoseRecord::default(),
+                pose: crate::conversation::cutscene::PoseRecord::default(),
             }),
         }
     }
@@ -79,7 +79,7 @@ impl Participants {
         }
         p.bound = true;
         p.ambient = -1;
-        p.pose = crate::cutscene::PoseRecord::default();
+        p.pose = crate::conversation::cutscene::PoseRecord::default();
         true
     }
 
@@ -95,7 +95,7 @@ impl Participants {
     /// The pose part of a creature's record (+8, +0xC), for its cut actor's bind (`UpdatePoseTransition` 0x007CE490) and its
     /// loop (`UpdateFollowerAniHack` 0x007D6140 writes +0xC, 0x007D6601); none for a creature without a record
     /// (`FindConversationParticipant` 0x007CD250).
-    pub fn pose_record(&mut self, id: u32) -> Option<&mut crate::cutscene::PoseRecord> {
+    pub fn pose_record(&mut self, id: u32) -> Option<&mut crate::conversation::cutscene::PoseRecord> {
         self.find(id).map(|p| &mut p.pose)
     }
 
@@ -131,7 +131,7 @@ impl Participants {
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
         let ambient = std::mem::replace(&mut p.ambient, -1);
-        p.pose = crate::cutscene::PoseRecord::default();
+        p.pose = crate::conversation::cutscene::PoseRecord::default();
         p.bound = false;
         p.marked = true;
         Some(Released {
@@ -192,13 +192,13 @@ pub struct Released {
 }
 
 /// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
-pub fn admit(world: &mut crate::World, list: &mut Participants, id: u32) {
+pub fn admit(world: &mut crate::world::World, list: &mut Participants, id: u32) {
     list.add_participant(id);
     world.frozen.insert(id);
 }
 
 /// Records erased from the list: no longer participants, so no longer frozen.
-pub fn erase(world: &mut crate::World, erased: &[u32]) {
+pub fn erase(world: &mut crate::world::World, erased: &[u32]) {
     for id in erased {
         world.frozen.remove(id);
     }
@@ -251,14 +251,14 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
     // activation did with the scene: the bound object is drawn at once. No frame's step is given (as `party::active_changed`).
     world.set_active(object, true);
-    crate::party::set_visible(world, object, true, 0.0, 0.0);
+    crate::game::party::set_visible(world, object, true, 0.0, 0.0);
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);
     if let Some(o) = world.get_mut(object) {
         o.save_lod_state(model_level);
     }
     let kind = world.get(object).map(|o| o.kind);
-    if kind == Some(crate::ObjectType::Creature) {
+    if kind == Some(crate::world::ObjectType::Creature) {
         enters_dialogue(world, scripts, object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
         // `IsMoving` (0x00A630E0) answers false until the release.
@@ -266,7 +266,10 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither class has
     // none.
-    if matches!(kind, Some(crate::ObjectType::Creature | crate::ObjectType::Placeable)) {
+    if matches!(
+        kind,
+        Some(crate::world::ObjectType::Creature | crate::world::ObjectType::Placeable)
+    ) {
         world.clear_all_commands_hard(object);
     }
     world.frozen.insert(object)
@@ -275,10 +278,10 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature and delivered at once
 /// (`AIMaster::DeliverNow(creature, module, 10, event)`, the module's handler run inside the call): at a cut's bind of it
 /// (`BindLookAt` 0x007F2460 at 0x007F25A7), and once for a line with no cut whose speaker is a creature (`ShowLine` 0x0068E250;
-/// `crate::staging::sends_enters_dialogue`).
-pub fn enters_dialogue(world: &mut crate::World, scripts: &mut dyn crate::conversation::Scripts, object: u32) {
+/// `crate::game_modes::staging::sends_enters_dialogue`).
+pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate::conversation::Scripts, object: u32) {
     let module = world.module();
-    let mut e = crate::EventData::new(crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
+    let mut e = crate::scripting::events::EventData::new(crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
     e.target = module;
     e.creator = object;
     e.objects = vec![object];
@@ -292,7 +295,7 @@ pub fn enters_dialogue(world: &mut crate::World, scripts: &mut dyn crate::conver
 /// placement, AMBIENT_CONTINUE or the pause, CREATURE_SPAWN_DEAD, the effect's animation replayed). Answers each release's
 /// result; what it plays is in `World::release_shown`, which cutscene.rs `settle` plays.
 pub fn release_effects(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     scripts: &mut dyn crate::conversation::Scripts,
     released: &[Released],
 ) -> Vec<(u32, crate::conversation::ReleaseShown)> {
@@ -310,7 +313,7 @@ pub fn release_effects(
 
 /// [`release_effects`] without its ReleaseLookAt: a script cut's release runs core's `release_look_at` itself, in its own
 /// order (cutscene.rs `finish`: before the end script).
-pub fn let_go(world: &mut crate::World, r: &Released) {
+pub fn let_go(world: &mut crate::world::World, r: &Released) {
     if r.froze {
         world.frozen.remove(&r.id);
     }
@@ -328,9 +331,9 @@ mod tests {
     /// death) and its queued static ones stay, the rest go.
     #[test]
     fn a_bind_keeps_static_commands() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let command = |is_static| crate::CommandData {
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let command = |is_static| crate::game::commands::CommandData {
             is_static,
             ..Default::default()
         };
@@ -354,9 +357,9 @@ mod tests {
     /// drawn at in the world is the one kept (+0x428, from GetModelLodLevel 0x00695DE0), and a creature with no model keeps -1.
     #[test]
     fn a_bind_saves_the_model_level_the_world_draws() {
-        let mut world = crate::World::default();
-        let drawn = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let bare = world.add(crate::ObjectType::Creature, "d", "d", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let drawn = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let bare = world.add(crate::world::ObjectType::Creature, "d", "d", 0, Vec3::ZERO);
         world.model_levels.insert(drawn, 2);
         bind_effects(&mut world, &mut Bare, drawn);
         bind_effects(&mut world, &mut Bare, bare);
@@ -369,9 +372,9 @@ mod tests {
     /// placeable bound has none.
     #[test]
     fn a_bind_turns_the_movement_controller_off_until_the_release() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         assert!(world.movement_enabled(c));
         let mut list = Participants::default();
         assert!(list.bind_participant(c));
@@ -379,8 +382,8 @@ mod tests {
         bind_effects(&mut world, &mut Bare, chest);
         assert!(!world.movement_enabled(c));
         assert!(world.movement_enabled(chest));
-        let mut walker = crate::movement::movement_controller::MovementController::<()>::default();
-        walker.set_state(crate::movement::Motion::Moving);
+        let mut walker = crate::ai::movement::movement_controller::MovementController::<()>::default();
+        walker.set_state(crate::ai::movement::Motion::Moving);
         assert!(!walker.is_moving(world.movement_enabled(c), true));
         release_effects(&mut world, &mut Bare, &list.release_all(false));
         assert!(world.movement_enabled(c));
@@ -391,8 +394,8 @@ mod tests {
     /// an inactive creature bound is active after the bind.
     #[test]
     fn bind_look_at_0x007f2460_makes_the_object_active() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().active = false;
         bind_effects(&mut world, &mut Bare, c);
         assert!(world.get(c).unwrap().active);
@@ -404,9 +407,9 @@ mod tests {
     #[test]
     fn bind_look_at_0x007f2460_shows_what_set_active_leaves_to_the_band_pass() {
         let inactive = || {
-            let mut world = crate::World::default();
+            let mut world = crate::world::World::default();
             world.interface.game_mode = crate::gui::GameMode::Cutscene;
-            let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+            let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
             // Deactivated outside the fading modes: hidden at once and out of the scene's list.
             world.set_active(c, false);
             assert!(!world.get(c).unwrap().scene.listed(), "fixture: out of the scene");
@@ -431,9 +434,9 @@ mod tests {
     /// (0x007F24B7, 0x007F24C5, before the creature cast at 0x007F24D5).
     #[test]
     fn bind_look_at_0x007f2460_shows_a_placeable_too() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         world.interface.game_mode = crate::gui::GameMode::Cutscene;
-        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         world.set_active(chest, false);
         assert!(!world.get(chest).unwrap().scene.shown(), "fixture: hidden");
         world.interface.game_mode = crate::gui::GameMode::Explore;
@@ -448,7 +451,7 @@ mod tests {
     /// 0x007F2568), before its commands are cleared (0x007F25F9): the handler sees them still queued.
     #[test]
     fn bind_look_at_0x007f2460_tells_the_module_before_the_clear() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut hears = Hears::default();
         bind_effects(&mut world, &mut hears, c);
@@ -456,7 +459,7 @@ mod tests {
         assert_eq!(hears.0.len(), 1);
         let (receiver, event, queued) = &hears.0[0];
         assert_eq!(*receiver, module);
-        assert_eq!(event.kind, crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
+        assert_eq!(event.kind, crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
         assert_eq!(event.creator, c);
         assert_eq!(event.target, module);
         assert_eq!(event.objects, [c]);
@@ -470,9 +473,9 @@ mod tests {
     /// 0x007F26C2): the static queued one stays.
     #[test]
     fn bind_look_at_0x007f2460_clears_a_placeables_commands_and_tells_nothing() {
-        let mut world = crate::World::default();
-        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
-        let command = |is_static| crate::CommandData {
+        let mut world = crate::world::World::default();
+        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let command = |is_static| crate::game::commands::CommandData {
             is_static,
             ..Default::default()
         };
@@ -494,15 +497,15 @@ mod tests {
     /// the casts).
     #[test]
     fn bind_look_at_0x007f2460_clears_nothing_of_another_class() {
-        let mut world = crate::World::default();
-        let item = world.add(crate::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let item = world.add(crate::world::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
         world.set_active(item, false);
         assert!(!world.get(item).unwrap().scene.shown(), "fixture: hidden");
         world
             .get_mut(item)
             .unwrap()
             .commands
-            .push_back(crate::CommandData::default());
+            .push_back(crate::game::commands::CommandData::default());
         let mut hears = Hears::default();
         bind_effects(&mut world, &mut hears, item);
         assert!(hears.0.is_empty());
@@ -516,8 +519,8 @@ mod tests {
     /// (`BindParticipant` 0x007F1E90 skips `BindLookAt`): one deactivated since stays inactive.
     #[test]
     fn bind_object_with_a_conversation_activates_on_the_first_bind_only() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().active = false;
         let mut list = Participants::default();
         assert!(bind_object(&mut world, &mut Bare, Some(&mut list), c));
@@ -529,20 +532,29 @@ mod tests {
 
     /// Scripts that note each event delivered: the receiver, the event, and how many commands its creator held then.
     #[derive(Default)]
-    struct Hears(Vec<(u32, crate::EventData, usize)>);
+    struct Hears(Vec<(u32, crate::scripting::events::EventData, usize)>);
 
     impl crate::conversation::Scripts for Hears {
-        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+        fn run(&mut self, _: &mut crate::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
             Ok(None)
         }
-        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: u32) -> bool {
             false
         }
-        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
-        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+        fn set_plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(
+            &mut self,
+            _: &mut crate::world::World,
+            _: u32,
+        ) -> Option<crate::conversation::ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, world: &mut crate::World, receiver: u32, event: crate::EventData) {
+        fn deliver_now(
+            &mut self,
+            world: &mut crate::world::World,
+            receiver: u32,
+            event: crate::scripting::events::EventData,
+        ) {
             let queued = world.get(event.creator).map_or(0, |o| o.commands.len());
             self.0.push((receiver, event, queued));
         }
@@ -552,22 +564,27 @@ mod tests {
     struct Bare;
 
     impl crate::conversation::Scripts for Bare {
-        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+        fn run(&mut self, _: &mut crate::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
             Ok(None)
         }
-        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: u32) -> bool {
             false
         }
-        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn set_plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: bool, _: u32) {}
         fn release_look_at(
             &mut self,
-            world: &mut crate::World,
+            world: &mut crate::world::World,
             creature: u32,
         ) -> Option<crate::conversation::ReleaseShown> {
-            crate::Functions::new(world).release_look_at(creature, None)
+            crate::scripting::functions::Functions::new(world).release_look_at(creature, None)
         }
-        fn deliver_now(&mut self, world: &mut crate::World, receiver: u32, event: crate::EventData) {
-            crate::Functions::new(world).run_event_script(receiver, event);
+        fn deliver_now(
+            &mut self,
+            world: &mut crate::world::World,
+            receiver: u32,
+            event: crate::scripting::events::EventData,
+        ) {
+            crate::scripting::functions::Functions::new(world).run_event_script(receiver, event);
         }
     }
 
@@ -577,8 +594,8 @@ mod tests {
     /// lets it go; its worn-set is dropped and no spawn-dead read is left for later.
     #[test]
     fn a_released_participant_is_released_in_the_same_call() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.state.insert(crate::animation::character::CUT_WORN, 1);
         o.locals.ints.insert("AMBIENT_SYSTEM_STATE".into(), 1);
@@ -603,8 +620,8 @@ mod tests {
     /// saved no appearance (+0x7B8 null, 0x006C1C31): a creature never bound keeps its state as it is.
     #[test]
     fn a_release_of_a_creature_with_no_saved_look_changes_nothing() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let before = world.get(c).unwrap().state.clone();
         let_go(
             &mut world,
@@ -623,9 +640,9 @@ mod tests {
     #[test]
     fn a_release_wears_every_equipped_item_again() {
         use crate::animation::character::{CUT_WORN, cut_keeps};
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let helmet = world.add(crate::ObjectType::Item, "h", "h", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let helmet = world.add(crate::world::ObjectType::Item, "h", "h", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.equipped.insert(5, helmet);
         // A cut that keeps everything but the head.
@@ -650,10 +667,10 @@ mod tests {
     #[test]
     fn a_release_wears_the_active_weapon_set_alone() {
         use crate::animation::character::CUT_WORN;
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
-        let sword = world.add(crate::ObjectType::Item, "s", "s", 0, Vec3::ZERO);
-        let bow = world.add(crate::ObjectType::Item, "b", "b", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let sword = world.add(crate::world::ObjectType::Item, "s", "s", 0, Vec3::ZERO);
+        let bow = world.add(crate::world::ObjectType::Item, "b", "b", 0, Vec3::ZERO);
         let o = world.get_mut(c).unwrap();
         o.equipped.insert(0, sword);
         o.weapon_sets.insert((1, 0), bow);
@@ -685,8 +702,8 @@ mod tests {
     #[test]
     fn a_second_release_does_nothing() {
         use crate::animation::character::CUT_WORN;
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
         let r = Released {
             id: c,
@@ -709,19 +726,19 @@ mod tests {
         list.add_participant(1);
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::cutscene::PoseRecord::default())
+            Some(crate::conversation::cutscene::PoseRecord::default())
         );
         assert!(list.bind_participant(1));
-        *list.pose_record(1).unwrap() = crate::cutscene::PoseRecord { pose: 4, time: 2.5 };
+        *list.pose_record(1).unwrap() = crate::conversation::cutscene::PoseRecord { pose: 4, time: 2.5 };
         assert!(!list.bind_participant(1), "bound already");
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::cutscene::PoseRecord { pose: 4, time: 2.5 })
+            Some(crate::conversation::cutscene::PoseRecord { pose: 4, time: 2.5 })
         );
         list.release(1);
         assert_eq!(
             list.pose_record(1).copied(),
-            Some(crate::cutscene::PoseRecord::default())
+            Some(crate::conversation::cutscene::PoseRecord::default())
         );
         assert!(list.pose_record(2).is_none());
     }
@@ -732,10 +749,10 @@ mod tests {
     /// touched.
     #[test]
     fn a_released_participant_takes_back_the_ambient_pattern_its_cut_gave() {
-        let mut world = crate::World::default();
-        let given = world.add(crate::ObjectType::Creature, "g", "g", 0, Vec3::ZERO);
-        let none = world.add(crate::ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
-        let zero = world.add(crate::ObjectType::Creature, "z", "z", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let given = world.add(crate::world::ObjectType::Creature, "g", "g", 0, Vec3::ZERO);
+        let none = world.add(crate::world::ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
+        let zero = world.add(crate::world::ObjectType::Creature, "z", "z", 0, Vec3::ZERO);
         let mut list = Participants::default();
         for id in [given, none, zero] {
             list.add_participant(id);
@@ -761,30 +778,34 @@ mod tests {
     struct Told(usize);
 
     impl crate::conversation::Scripts for Told {
-        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+        fn run(&mut self, _: &mut crate::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
             Ok(None)
         }
-        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: u32) -> bool {
             false
         }
-        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
-        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+        fn set_plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(
+            &mut self,
+            _: &mut crate::world::World,
+            _: u32,
+        ) -> Option<crate::conversation::ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut crate::World, _: u32, event: crate::EventData) {
-            if event.kind == crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
+        fn deliver_now(&mut self, _: &mut crate::world::World, _: u32, event: crate::scripting::events::EventData) {
+            if event.kind == crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
                 self.0 += 1;
             }
         }
     }
 
-    fn queued_creature(world: &mut crate::World) -> u32 {
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+    fn queued_creature(world: &mut crate::world::World) -> u32 {
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         world
             .get_mut(c)
             .unwrap()
             .commands
-            .push_back(crate::CommandData::default());
+            .push_back(crate::game::commands::CommandData::default());
         c
     }
 
@@ -792,7 +813,7 @@ mod tests {
     /// event 86, its commands cleared, frozen, and its barks ended (BindParticipant's `Clear(id, 0, 0)` at 0x007F1EBA).
     #[test]
     fn bind_object_with_a_conversation_binds_through_its_participants() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut list = Participants::default();
         let mut told = Told::default();
@@ -809,7 +830,7 @@ mod tests {
     /// marked it, tells nothing, clears nothing and ends no barks, and leaves it bound and unmarked.
     #[test]
     fn bind_object_with_a_conversation_binds_a_creature_once() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut list = Participants::default();
         let mut told = Told::default();
@@ -820,7 +841,7 @@ mod tests {
             .get_mut(c)
             .unwrap()
             .commands
-            .push_back(crate::CommandData::default());
+            .push_back(crate::game::commands::CommandData::default());
         assert!(!bind_object(&mut world, &mut told, Some(&mut list), c));
         assert_eq!(told.0, 1, "event 86 once");
         assert_eq!(world.get(c).unwrap().commands.len(), 1, "not cleared again");
@@ -833,7 +854,7 @@ mod tests {
     /// its commands cleared, frozen, and no barks ended (that is BindParticipant's).
     #[test]
     fn bind_object_without_a_conversation_binds_every_time() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut told = Told::default();
         assert!(bind_object(&mut world, &mut told, None, c));
@@ -843,7 +864,7 @@ mod tests {
             .get_mut(c)
             .unwrap()
             .commands
-            .push_back(crate::CommandData::default());
+            .push_back(crate::game::commands::CommandData::default());
         bind_object(&mut world, &mut told, None, c);
         assert_eq!(told.0, 2, "told again");
         assert!(world.get(c).unwrap().commands.is_empty(), "cleared again");
@@ -855,18 +876,22 @@ mod tests {
     struct ClearsAtEvent(Vec<usize>);
 
     impl crate::conversation::Scripts for ClearsAtEvent {
-        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+        fn run(&mut self, _: &mut crate::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
             Ok(None)
         }
-        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: u32) -> bool {
             false
         }
-        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
-        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+        fn set_plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(
+            &mut self,
+            _: &mut crate::world::World,
+            _: u32,
+        ) -> Option<crate::conversation::ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, world: &mut crate::World, _: u32, event: crate::EventData) {
-            if event.kind == crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
+        fn deliver_now(&mut self, world: &mut crate::world::World, _: u32, event: crate::scripting::events::EventData) {
+            if event.kind == crate::game_modes::staging::EVENT_CREATURE_ENTERS_DIALOGUE {
                 self.0.push(world.bark_clears.len());
             }
         }
@@ -876,7 +901,7 @@ mod tests {
     /// them ended already.
     #[test]
     fn bind_object_with_a_conversation_ends_barks_before_the_module_is_told() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut list = Participants::default();
         let mut seen = ClearsAtEvent::default();
@@ -888,7 +913,7 @@ mod tests {
     /// clear (0x007F1EA8) and binds afresh: barks ended and event 86 again, the record bound and unmarked.
     #[test]
     fn bind_object_with_a_conversation_binds_afresh_after_a_release() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let c = queued_creature(&mut world);
         let mut list = Participants::default();
         let mut told = Told::default();
@@ -907,7 +932,7 @@ mod tests {
     /// (0x007CF3B8) of a creature nothing holds reports the freeze.
     #[test]
     fn bind_object_reports_a_freeze_only_where_the_bind_made_it() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let listed = queued_creature(&mut world);
         let free = queued_creature(&mut world);
         let mut list = Participants::default();
@@ -926,8 +951,8 @@ mod tests {
     /// the creature stays bound, listed and frozen, nothing is released, and the next RemoveMarked releases and erases it.
     #[test]
     fn unbind_object_with_a_conversation_marks_only() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let mut list = Participants::default();
         bind_object(&mut world, &mut Told::default(), Some(&mut list), c);
         list.mark(c);
@@ -962,8 +987,8 @@ mod tests {
     #[test]
     fn unbind_object_without_a_conversation_lets_it_go() {
         use crate::animation::character::CUT_WORN;
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let froze = bind_object(&mut world, &mut Told::default(), None, c);
         assert!(froze);
         world.get_mut(c).unwrap().state.insert(CUT_WORN, 1);
@@ -1064,8 +1089,8 @@ mod tests {
     /// bound with an ambient pattern gets none written, and is still released.
     #[test]
     fn release_participant_restores_a_creature_only() {
-        let mut world = crate::World::default();
-        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let chest = world.add(crate::world::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let mut list = Participants::default();
         assert!(list.bind_participant(chest));
         list.set_ambient(chest, 3);
@@ -1083,16 +1108,16 @@ mod tests {
     struct Sees(Vec<(Option<i32>, Option<i32>)>);
 
     impl crate::conversation::Scripts for Sees {
-        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+        fn run(&mut self, _: &mut crate::world::World, _: &str, _: u32) -> Result<Option<i32>, String> {
             Ok(None)
         }
-        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+        fn plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: u32) -> bool {
             false
         }
-        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn set_plot_flag(&mut self, _: &mut crate::world::World, _: &str, _: i32, _: bool, _: u32) {}
         fn release_look_at(
             &mut self,
-            world: &mut crate::World,
+            world: &mut crate::world::World,
             creature: u32,
         ) -> Option<crate::conversation::ReleaseShown> {
             let ints = &world.get(creature)?.locals.ints;
@@ -1102,15 +1127,15 @@ mod tests {
             ));
             None
         }
-        fn deliver_now(&mut self, _: &mut crate::World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut crate::world::World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// The restore (0x007F07D3..0x007F0833) comes before the release (CALL 0x007F2D50 at 0x007F0839), inside the call:
     /// ReleaseLookAt finds the ENABLED bit or-ed in (other bits kept) and the pattern.
     #[test]
     fn release_participant_restores_before_release_look_at() {
-        let mut world = crate::World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let c = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         world
             .get_mut(c)
             .unwrap()
@@ -1174,9 +1199,9 @@ mod tests {
     /// No record is erased by ReleaseAllParticipants: the released stay listed (so still frozen), unbound and marked.
     #[test]
     fn release_all_participants_erases_no_record() {
-        let mut world = crate::World::default();
-        let a = world.add(crate::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
-        let b = world.add(crate::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let a = world.add(crate::world::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(crate::world::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
         let mut list = Participants::default();
         admit(&mut world, &mut list, a);
         admit(&mut world, &mut list, b);
@@ -1207,9 +1232,9 @@ mod tests {
     /// ReleaseLookAt, in list order.
     #[test]
     fn release_all_participants_releases_each_in_turn() {
-        let mut world = crate::World::default();
-        let a = world.add(crate::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
-        let b = world.add(crate::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
+        let mut world = crate::world::World::default();
+        let a = world.add(crate::world::ObjectType::Creature, "a", "a", 0, Vec3::ZERO);
+        let b = world.add(crate::world::ObjectType::Creature, "b", "b", 0, Vec3::ZERO);
         let mut list = Participants::default();
         assert!(list.bind_participant(b));
         assert!(list.bind_participant(a));
@@ -1290,7 +1315,7 @@ mod tests {
     /// the partner stay listed, so frozen; the last cut's other actors are released and erased.
     #[test]
     fn game_mode_dialog_show_line_keeps_its_speaker_and_partner_listed() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let mut list = Participants::default();
         // The last line's cut, torn down: its actors 1, 2 and 3 bound and marked.
         for id in [1, 2, 3] {
@@ -1359,7 +1384,7 @@ mod tests {
     /// left in the list stays frozen; a later bind binds the erased creature afresh (BindParticipant 0x007F1E90).
     #[test]
     fn remove_marked_participants_unfreezes_the_erased() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let mut list = Participants::default();
         admit(&mut world, &mut list, 1);
         admit(&mut world, &mut list, 2);
@@ -1481,7 +1506,7 @@ mod tests {
     /// already listed changes nothing in the world.
     #[test]
     fn add_participant_freezes_the_creature_from_its_add() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let mut list = Participants::default();
         admit(&mut world, &mut list, 1);
         assert!(world.frozen.contains(&1));
@@ -1591,7 +1616,7 @@ mod tests {
     /// it afresh (BindParticipant 0x007F1E90).
     #[test]
     fn remove_participant_unfreezes_and_a_later_bind_binds_afresh() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let mut list = Participants::default();
         admit(&mut world, &mut list, 1);
         admit(&mut world, &mut list, 2);
@@ -1649,7 +1674,10 @@ mod tests {
         list.add_participant(10);
         list.bind_participant(11);
         list.bind_participant(12);
-        assert_eq!(ids(&list.release_others(12, crate::OBJECT_INVALID)), [11]);
+        assert_eq!(
+            ids(&list.release_others(12, crate::scripting::value::OBJECT_INVALID)),
+            [11]
+        );
         assert_eq!(list.remove_marked(), (Vec::new(), vec![11]));
         assert_eq!(list.ids(), [10, 12]);
     }
@@ -1662,7 +1690,10 @@ mod tests {
         for id in [10, 11, 12] {
             list.bind_participant(id);
         }
-        assert_eq!(ids(&list.release_others(11, crate::OBJECT_INVALID)), [10, 12]);
+        assert_eq!(
+            ids(&list.release_others(11, crate::scripting::value::OBJECT_INVALID)),
+            [10, 12]
+        );
         assert!(list.is_bound(11));
 
         let mut list = Participants::default();

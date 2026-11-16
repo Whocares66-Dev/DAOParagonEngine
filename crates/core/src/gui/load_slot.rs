@@ -168,8 +168,8 @@ impl Interface {
 #[cfg(test)]
 // `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box of a save that cannot be read and the record of the slot loaded.
 mod load_game_from_slot_tests {
-    use crate::World;
-    use crate::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad};
+    use crate::gui::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad};
+    use crate::world::World;
 
     /// 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697 and resets the record (0x005DA747 to 0x005DA761).
     #[test]
@@ -232,7 +232,7 @@ mod load_game_from_slot_tests {
 // `SaveGame::LoadAddInNames` (0x00647280) and `CClientExoApp::LoadModule`'s missing module box (0x005D95C0).
 mod missing_module_tests {
     use super::*;
-    use crate::World;
+    use crate::world::World;
 
     /// Ten names as a save's add-in record holds them, English's first: each the language's code, so the one read says
     /// which field it came from.
@@ -396,6 +396,6 @@ mod missing_module_tests {
         assert_eq!(button.label, 0x4F76C);
         assert_eq!(button.callback, "CClientExoApp.GUIDialogResult");
         assert_eq!((popup.kind, popup.input), (0, false));
-        assert_eq!(w.interface.loaded_slot, crate::LoadedSlot::default());
+        assert_eq!(w.interface.loaded_slot, crate::gui::load_slot::LoadedSlot::default());
     }
 }

@@ -33,7 +33,7 @@
 //! the effects and their creators; the engine's is not read).
 
 use super::{ITEM_PROPERTIES, SLOT_CHEST};
-use crate::effects::{DURATION_EQUIPPED, EffectData};
+use crate::game::effects::{DURATION_EQUIPPED, EffectData};
 use crate::scripting::commands::{ADD_ITEM_PROPERTY, GET_ITEM_PROPERTY_POWER, REMOVE_ITEM_PROPERTY};
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
@@ -369,11 +369,11 @@ pub fn landed_blow(
     f: &mut Functions<'_>,
     attacker: u32,
     target: u32,
-    swing: &crate::combat::attack::Swing,
+    swing: &crate::game::combat::attack::Swing,
     ranged: bool,
 ) {
     for (hand, h) in swing.hands.iter().enumerate() {
-        let missed = matches!(h.result, 0 | crate::combat::attack::RESULT_MISS) || (ranged && h.result == 5);
+        let missed = matches!(h.result, 0 | crate::game::combat::attack::RESULT_MISS) || (ranged && h.result == 5);
         if missed || (ranged && hand > 0) {
             continue;
         }
@@ -384,13 +384,13 @@ pub fn landed_blow(
                 .filter(|i| f.item(*i).is_some())
         };
         let weapon = if ranged {
-            held(f, attacker, crate::items::SLOT_RANGEDAMMO)
+            held(f, attacker, crate::game::items::SLOT_RANGEDAMMO)
         } else {
-            held(f, attacker, crate::items::SLOT_BITE).or_else(|| {
+            held(f, attacker, crate::game::items::SLOT_BITE).or_else(|| {
                 let slot = if swing.left {
-                    crate::items::SLOT_OFFHAND
+                    crate::game::items::SLOT_OFFHAND
                 } else {
-                    crate::items::SLOT_MAIN
+                    crate::game::items::SLOT_MAIN
                 };
                 held(f, attacker, slot)
             })
@@ -446,7 +446,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.base_item = 2;
         data.owner = hero;
         data.props.properties = props.iter().map(|p| p.0).collect();
@@ -1230,7 +1230,7 @@ mod tests {
         let effects = &w.get(item).unwrap().effects;
         assert_eq!(effects.len(), 1);
         let e = &effects[0];
-        assert_eq!(e.kind, crate::effects::TYPE_VISUAL_EFFECT);
+        assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, DURATION_EQUIPPED);
         assert_eq!(e.ints, [6000]);
         assert_eq!((e.ability, e.creator), (20, item));
@@ -1458,7 +1458,7 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.props.properties = props.iter().map(|p| p.0).collect();
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.props.property_effects = vec![-1; props.len()];

@@ -36,14 +36,14 @@
 //! a slot past 10 (GetSafeLocation within 4 m, `would_be_location`) is the leader's own place where the
 //! host has no walk grid (only GetFollowerWouldBeLocation asks it, as the update skips such a slot).
 
-use crate::combat::attack::per_space;
-use crate::combat::perception::distance_2d;
-use crate::commands::{
+use crate::game::combat::attack::per_space;
+use crate::game::combat::perception::distance_2d;
+use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
+use crate::game::party::{controlled, for_script_get_follow_party_leader, members_in_order};
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::party::{controlled, for_script_get_follow_party_leader, members_in_order};
 use crate::scripting::functions::Functions;
 use crate::world::{ObjectType, World};
 
@@ -180,7 +180,7 @@ pub fn forward(facing: f32) -> Vec2 {
 /// (`VectorIndexOf` 0x0063C4B0 at 0x00631DDD); -1 in neither (0x00631DE4 `JL` on that index, then `OR EAX, -1`).
 /// Negative is past the table, as the exe's unsigned compare takes it. A creature in both lists (the exe would count it
 /// by its party index, 0x00631DAF and 0x00631DBA returning before the search) is not a case here: the list takes no
-/// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::party::in_party`]).
+/// pool member (`add_non_party_follower`, 0x006342E0) and one in it is no party member ([`crate::game::party::in_party`]).
 pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
@@ -263,7 +263,9 @@ pub fn would_be_location(
             let data = f.data.filter(|_| in_area(leader));
             let probe = f.safe_probe(follower, true);
             match data.and_then(|d| d.safe_search_beyond(leader_at, 0.0, PAST_SLOTS_SAFE_REACH, &probe)) {
-                Some(crate::SafeSearch::Found(p) | crate::SafeSearch::Stopped(p)) => Some(p),
+                Some(
+                    crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p),
+                ) => Some(p),
                 _ => Some(leader_at),
             }
         }
@@ -303,7 +305,7 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
 /// - A creature: a party member (its party byte set) sent to the controlled creature takes its slot of the arrival formation
 ///   about it and keeps its orientation; any other mover a random way (`RandomSymmetric(360)` degrees, unit x turned about z)
 ///   at both personal spaces from it, facing it.
-/// - A placeable: its use point nearest its place, facing it ([`crate::jump_point_of_placeable`]).
+/// - A placeable: its use point nearest its place, facing it ([`crate::world::objects::placeables::jump_point_of_placeable`]).
 /// - A waypoint: its place and its orientation.
 /// - Anything else: the mover's personal space out along the target's orientation, facing it.
 ///
@@ -317,7 +319,10 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     match kind {
         ObjectType::Creature => {}
         // The placeable's branch (0x007A3DA6): its use point nearest its place, facing the placeable.
-        ObjectType::Placeable => return crate::jump_point_of_placeable(f.world, target).map(|(s, way)| (s, Some(way))),
+        ObjectType::Placeable => {
+            return crate::world::objects::placeables::jump_point_of_placeable(f.world, target)
+                .map(|(s, way)| (s, Some(way)));
+        }
         // Type byte 13, the waypoint's (0x007A3D8E): its own place, and its orientation (+0x130) taken as it is.
         ObjectType::Waypoint => return Some((at, Some(orientation))),
         // Any other object (0x007A3D57): the mover's personal space (its slot 0x9C, CALL at 0x007A3D61) along the target's
@@ -327,7 +332,7 @@ pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<(Vec3
     // The target the controlled creature (`IsControlled` at 0x007A3E00) and the mover's party byte set (`InPartyByte` at
     // 0x007A3E0B): its place in the formation (CALL 0x006AA440 at 0x007A3E1C), the target's own place where that answers
     // false (the mover the controlled creature itself). The mover keeps its own orientation (+0x130, 0x007A3E21).
-    if target == controlled(f.world) && crate::creature_update::party_byte(f.world, mover) {
+    if target == controlled(f.world) && crate::game::creature_update::party_byte(f.world, mover) {
         return Some((place_in_party_formation(f, mover, target).unwrap_or(at), None)); // CALL 0x006AA440 at 0x007A3E1C
     }
     // `RandomSymmetric(360)` (0x0073D540 at 0x007A3E32): the stream the fan search shares, from -360 to 359, in degrees made
@@ -356,7 +361,7 @@ pub fn place_near_controlled_in_formation(f: &Functions<'_>, creature: u32, at: 
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return at };
     let near = at.xy().distance_squared(l.position.xy()) < NEAR_CONTROLLED_SQUARED;
-    if near && crate::creature_update::party_byte(f.world, creature) && creature != leader {
+    if near && crate::game::creature_update::party_byte(f.world, creature) && creature != leader {
         return place_in_party_formation(f, creature, leader).unwrap_or(at);
     }
     at
@@ -380,7 +385,7 @@ const ARRIVAL_SAFE_REACH: f32 = 5.0;
 /// spaces out to 5 m, whose point is taken where it writes one.
 pub fn place_in_party_formation(f: &Functions<'_>, creature: u32, controlled: u32) -> Option<Vec3> {
     let world = &*f.world;
-    if !crate::creature_update::party_byte(world, creature) || creature == crate::party::controlled(world) {
+    if !crate::game::creature_update::party_byte(world, creature) || creature == crate::game::party::controlled(world) {
         return None;
     }
     let (leader_at, orientation) = world.get(controlled).map(|l| (l.position, l.orientation))?;
@@ -427,7 +432,7 @@ fn area_grid<'a>(f: &Functions<'a>, follower: u32) -> Option<&'a dyn crate::worl
 ///   path, whose radius is half its controller's +4 (0x00A62AA5). The host's search (`Data::free_formation_spot`,
 ///   [`Ground`]) is handed no creature and asks with `Mover::default`'s radius, the callback being the one
 ///   `WouldBeLocation`'s, `MoveGroupTo`'s and `CatchUpMembers`' ports share.
-/// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::transition::place_party` takes the arrival slot's offset alone
+/// - `PlaceParty`'s call (0x006C75BF, arrival 1): `crate::world::transition::place_party` takes the arrival slot's offset alone
 ///   and neither the free ground nor this step; it holds the world and its host's GetSafeLocation, no walk grid.
 pub fn arrival_reach(
     f: &Functions<'_>,
@@ -437,14 +442,14 @@ pub fn arrival_reach(
     spot: Vec3,
     leader_at: Vec3,
 ) -> Vec3 {
-    let mover = crate::move_update::mover_of(Some(data), f.world, follower);
+    let mover = crate::ai::move_update::mover_of(Some(data), f.world, follower);
     if data.walk_straight(spot, leader_at, mover) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
     let away = per_space(f, leader) + per_space(f, follower);
     let probe = f.safe_probe(follower, true);
     match data.safe_search_beyond(leader_at, away, ARRIVAL_SAFE_REACH, &probe) {
-        Some(crate::SafeSearch::Found(p) | crate::SafeSearch::Stopped(p)) => p,
+        Some(crate::world::placement::SafeSearch::Found(p) | crate::world::placement::SafeSearch::Stopped(p)) => p,
         _ => spot,
     }
 }
@@ -497,11 +502,11 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     }
     // The head of the leader's command list (`GetCurrentCommandType` 0x0073C600 at 0x00760AFC; it returns the head's type, 0x0073C60A): the command under way or,
     // with none begun, the next queued. A Deathblow behind another command does not hold the party.
-    if crate::commands::current_command_type(world, leader) == DEATHBLOW {
+    if crate::game::commands::current_command_type(world, leader) == DEATHBLOW {
         return false;
     }
     // Another area, dead, or fighting: its combat data's state (`[+0xC60]`) set, or its attack target (`[+0xC60]+4`) not
-    // -1 (0x00760B93-0x00760BA6), as a click's attack leaves it ([`crate::combat::CreatureData::attack_target`]) until combat
+    // -1 (0x00760B93-0x00760BA6), as a click's attack leaves it ([`crate::game::combat::CreatureData::attack_target`]) until combat
     // is left or the target is gone, whether its Attack command is still there or not. The test before them, an active
     // party member's follower state being ACTIVE or LOCKEDACTIVE (0x00760B32-0x00760B70), holds of every creature the
     // update asks of, so it is not made here: the active members are those of state ACTIVE or LOCKEDACTIVE (`members`),
@@ -669,7 +674,7 @@ const FOLLOW_MOVE_DISTANCE: f32 = 1e-6;
 /// What `CCCreature::QueueMoveToLocation` (0x0069EF30) is given beside the creature and the place, each where it puts it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct QueuedMove {
-    /// The data's flag 1 (`0069ef81 PUSH 0x1`), here int 0 too ([`crate::performing::run_flag`]).
+    /// The data's flag 1 (`0069ef81 PUSH 0x1`), here int 0 too ([`crate::game::performing::run_flag`]).
     pub run: bool,
     /// The data's float 0 (`0069ef9a PUSH 0x0`).
     pub distance: f32,
@@ -687,21 +692,21 @@ pub struct QueuedMove {
     pub behaviour: i32,
     /// The data's flag 9 (`0069efd2 PUSH 0x9`), the push's mark.
     pub pushed: bool,
-    /// The data's flag 12 (`0069efe0 PUSH 0xc`), the follow's ([`crate::in_way::FLAG_FOLLOW`]).
+    /// The data's flag 12 (`0069efe0 PUSH 0xc`), the follow's ([`crate::ai::in_way::FLAG_FOLLOW`]).
     pub follow: bool,
 }
 
 /// `CCCreature::QueueMoveToLocation` (0x0069EF30): a new move to `spot` (vector 0 alone: [`Location::unoriented`]) with the
 /// data `m` gives, filed by `QueueNewCommand(20, data, front, static, player issued, override)` (0x0073D000,
-/// [`crate::commands::queue::queue_new_command`]). The exe answers 1 whatever comes of it; false here only where there is no
+/// [`crate::game::commands::queue::queue_new_command`]). The exe answers 1 whatever comes of it; false here only where there is no
 /// such object.
 pub fn queue_move_to_location(f: &mut Functions<'_>, o: u32, spot: Location, m: QueuedMove) -> bool {
-    let mut flags = vec![false; crate::in_way::FLAG_FOLLOW + 1];
+    let mut flags = vec![false; crate::ai::in_way::FLAG_FOLLOW + 1];
     flags[FLAG_RUN] = m.run;
     flags[FLAG_PLAYER] = m.player;
-    flags[crate::in_way::FLAG_PUSHED] = m.pushed;
-    flags[crate::in_way::FLAG_FOLLOW] = m.follow;
-    crate::commands::queue::queue_new_command(
+    flags[crate::ai::in_way::FLAG_PUSHED] = m.pushed;
+    flags[crate::ai::in_way::FLAG_FOLLOW] = m.follow;
+    crate::game::commands::queue::queue_new_command(
         f,
         o,
         CommandData {
@@ -759,7 +764,7 @@ fn inventory_full(f: &mut Functions<'_>) {
     if f.world.get(module).is_none() {
         return;
     }
-    let mut e = crate::EventData::new(EVENT_INVENTORY_FULL);
+    let mut e = crate::scripting::events::EventData::new(EVENT_INVENTORY_FULL);
     e.creator = module;
     e.target = module;
     if let Err(error) = f.run_on_object(module, e) {
@@ -901,7 +906,7 @@ const SAME_DESTINATION: f32 = 0.1;
 const STAGGER_MS: i32 = 300;
 /// The effects flags that leave a selected creature out of a group move (`00638a3a PUSH 0x81` for `GetSelectionFiltered` at
 /// 0x00638A48): `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
-const IMMOBILE: i32 = crate::combat::attack::FLAG_MOVEMENT_DISABLED | crate::effects::FLAG_DISABLE_INPUT;
+const IMMOBILE: i32 = crate::game::combat::attack::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
 
 /// The move click (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0, read 2026-11-06), once the controlled creature is
 /// alive (`0070ca4a CALL EDX (slot 0x1D0) / JNZ 0x0070cab5`) and the ground under the cursor walkable (`0070ca50 CMP byte ptr
@@ -1025,7 +1030,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
     // (`GetSelectionFiltered(0x81)` at 0x00638A48). With none left nobody is ordered, the controlled creature neither
     // (0x00638A53, 0x00638A62); with any left the controlled creature is ordered all the same, left out or not
     // (0x00638A86), and the count and the last creature below are the filtered list's.
-    let movers = crate::selection_filtered(f.world, f.data, IMMOBILE);
+    let movers = crate::game::party::selection::selection_filtered(f.world, f.data, IMMOBILE);
     if movers.is_empty() {
         return;
     }
@@ -1087,7 +1092,7 @@ pub fn group_move(f: &mut Functions<'_>, point: Vec3, run: bool, ground: Option<
 /// A conversation's end (`CCParty::CatchUpMembers` 0x006326C0, from GameModeDialog's leave): unless the party holds, every
 /// member of the active list but the controlled creature (no slot limit, 0x006326E7) that the controlled creature is no
 /// longer perceived by, by the member's own perception range and the ray between their eyes (`IsStillPerceived` with its
-/// third argument 0, 0x0063279B; `view` and `ray` are as [`crate::combat::perception::still_perceived_in_own_range`]'s),
+/// third argument 0, 0x0063279B; `view` and `ray` are as [`crate::game::combat::perception::still_perceived_in_own_range`]'s),
 /// is set on its walking slot at once (GetFollowerWouldBeLocation, then `SetPosition` with no area, 0x006327DA).
 pub fn party_after_conversation(
     world: &mut World,
@@ -1102,7 +1107,7 @@ pub fn party_after_conversation(
     for member in members_in_order(world) {
         if member == leader
             || world.get(member).is_none()
-            || crate::combat::perception::still_perceived_in_own_range(world, member, leader, view, ray)
+            || crate::game::combat::perception::still_perceived_in_own_range(world, member, leader, view, ray)
         {
             continue;
         }
@@ -1122,9 +1127,9 @@ pub fn party_after_conversation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::JUMP_TO_LOCATION;
+    use crate::game::commands::JUMP_TO_LOCATION;
+    use crate::game::party::set_selection;
     use crate::gui::GameMode;
-    use crate::party::set_selection;
     use crate::scripting::commands::SET_LOCAL_INT;
 
     const ACTIVE: i32 = 1;
@@ -1139,7 +1144,7 @@ mod tests {
         let mut followers = Vec::new();
         for i in 0..n {
             let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
-            crate::party::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::restore_follower_state(&mut w, f, ACTIVE);
             w.get_mut(hero).unwrap().creature.perceived.push(f);
             followers.push(f);
         }
@@ -1149,7 +1154,7 @@ mod tests {
     /// The script functions with the install's commands.gda add behaviours.
     fn commands(w: &mut World) -> Functions<'_> {
         let mut f = Functions::new(w);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         f
     }
 
@@ -1160,7 +1165,7 @@ mod tests {
             return;
         }
         let mut f = Functions::new(w);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         party_follow(&mut f, seconds, None);
     }
 
@@ -1225,7 +1230,7 @@ mod tests {
                 direction: Vec2::new(1.0, 0.0),
             },
         );
-        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
         // Walking along +x: right is -y.
         let want = slot_offset_location(WALKING[0], Vec3::new(10.0, 20.0, 1.0), Vec3::new(1.0, 0.0, 0.0));
         assert!(near(at, want), "{at:?} {want:?}");
@@ -1247,12 +1252,12 @@ mod tests {
                 direction: Vec2::new(0.0, UNIT - 0.01),
             },
         );
-        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
         let (x, y) = WALKING[0];
         assert!(near(at, Vec3::new(y, -x, 0.0)), "{at:?}");
         // A direction of length 0.99 turns it.
         w.party_state.motion.get_mut(&hero).unwrap().direction = Vec2::new(0.0, UNIT);
-        let at = would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
+        let at = would_be_with(&mut w, &crate::game::commands::queue::CommandsGda, f[0], 0, false, None).unwrap();
         let want = slot_offset_location(WALKING[0], Vec3::ZERO, Vec3::new(0.0, UNIT, 0.0));
         assert!(near(at, want), "{at:?}");
     }
@@ -1264,9 +1269,9 @@ mod tests {
         let (mut w, f) = party(1, Vec3::ZERO);
         let free = Vec3::new(7.0, -2.0, 0.0);
         let ground = |_: Vec3, _: Vec3| Some(free);
-        let grid = crate::commands::queue::CommandsGda;
+        let grid = crate::game::commands::queue::CommandsGda;
         assert_eq!(would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)), Some(free));
-        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         let at = would_be_with(&mut w, &grid, f[0], 0, false, Some(&ground)).unwrap();
         assert!(near(at, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0)), "{at:?}");
     }
@@ -1276,7 +1281,7 @@ mod tests {
     #[test]
     fn would_be_location_0x007608e9_an_arrival_slot_takes_the_arrival_formation_and_its_reach() {
         let (mut w, f) = party(1, Vec3::ZERO);
-        let straight = SlotGrid::new(None, true, crate::SafeSearch::Nothing);
+        let straight = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Nothing);
         let at = would_be_with(&mut w, &straight, f[0], 0, true, None).unwrap();
         assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
         // The arrival slot is tested for a straight walk to the leader's place; the walking slot is not.
@@ -1285,10 +1290,10 @@ mod tests {
         let _ = would_be_with(&mut w, &straight, f[0], 0, false, None);
         assert_eq!(straight.walked.get(), None);
         let safe = Vec3::new(0.0, 3.0, 0.0);
-        let blocked = SlotGrid::new(None, false, crate::SafeSearch::Found(safe));
+        let blocked = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
         assert_eq!(would_be_with(&mut w, &blocked, f[0], 0, true, None), Some(safe));
         // A follower in no area: neither the walk test nor the safe place.
-        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
+        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         let at = would_be_with(&mut w, &blocked, f[0], 0, true, None).unwrap();
         assert!(near(at, Vec3::new(ARRIVAL[0].0, ARRIVAL[0].1, 0.0)), "{at:?}");
     }
@@ -1302,20 +1307,20 @@ mod tests {
         w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 0.0);
         let safe = Vec3::new(3.0, 6.0, 0.0);
         for slot in [SLOTS as i32, -1] {
-            let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+            let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
             assert_eq!(would_be_with(&mut w, &grid, f[0], slot, false, None), Some(safe));
             assert_eq!(
                 grid.asked.get(),
                 Some((Vec3::new(2.0, 5.0, 0.0), 0.0, PAST_SLOTS_SAFE_REACH))
             );
         }
-        let stopped = SlotGrid::new(None, true, crate::SafeSearch::Stopped(safe));
+        let stopped = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Stopped(safe));
         assert_eq!(
             would_be_with(&mut w, &stopped, f[0], SLOTS as i32, true, None),
             Some(safe)
         );
         // Slot 10 is still the table's.
-        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+        let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
         let at = would_be_with(&mut w, &grid, f[0], SLOTS as i32 - 1, false, None).unwrap();
         assert_ne!(at, safe);
         assert_eq!(grid.asked.get(), None);
@@ -1328,13 +1333,20 @@ mod tests {
         let (mut w, f) = party(1, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(2.0, 5.0, 1.0);
-        let nothing = SlotGrid::new(None, true, crate::SafeSearch::Nothing);
+        let nothing = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Nothing);
         assert_eq!(
             would_be_with(&mut w, &nothing, f[0], SLOTS as i32, false, None),
             Some(Vec3::new(2.0, 5.0, 1.0))
         );
         assert_eq!(
-            would_be_with(&mut w, &crate::commands::queue::CommandsGda, f[0], -1, false, None),
+            would_be_with(
+                &mut w,
+                &crate::game::commands::queue::CommandsGda,
+                f[0],
+                -1,
+                false,
+                None
+            ),
             Some(Vec3::new(2.0, 5.0, 1.0))
         );
     }
@@ -1383,7 +1395,7 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let dog = w.add(ObjectType::Creature, "dog", "", area, Vec3::ZERO);
-        assert!(crate::party::add_non_party_follower(&mut w, dog));
+        assert!(crate::game::party::add_non_party_follower(&mut w, dog));
         // The party is the hero and two: the dog's slot is 3 - 1 + 0.
         assert_eq!(would_be_of(&mut w, dog, hero, None), would_be(&w, hero, 2, false, None));
     }
@@ -1403,7 +1415,7 @@ mod tests {
             Some(Vec3::new(2.0, 5.0, 0.0))
         );
         let safe = Vec3::new(4.0, 6.0, 0.0);
-        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(safe));
+        let grid = SlotGrid::new(None, true, crate::world::placement::SafeSearch::Found(safe));
         let mut f = Functions::new(&mut w);
         f.data = Some(&grid);
         assert_eq!(get_follower_would_be_location(&f, stranger, hero, None), Some(safe));
@@ -1435,13 +1447,13 @@ mod tests {
     struct SlotGrid {
         free: Option<Vec3>,
         straight: bool,
-        safe: crate::SafeSearch,
+        safe: crate::world::placement::SafeSearch,
         asked: std::cell::Cell<Option<(Vec3, f32, f32)>>,
         walked: std::cell::Cell<Option<(Vec3, Vec3)>>,
     }
 
     impl SlotGrid {
-        fn new(free: Option<Vec3>, straight: bool, safe: crate::SafeSearch) -> Self {
+        fn new(free: Option<Vec3>, straight: bool, safe: crate::world::placement::SafeSearch) -> Self {
             Self {
                 free,
                 straight,
@@ -1455,7 +1467,7 @@ mod tests {
     impl crate::world::game::Data for SlotGrid {
         fn m2da_int(&self, table: i32, column: &str, row: i32, label: &str) -> Option<i32> {
             // commands.gda's add behaviours, as the follow's commands are queued with them.
-            crate::world::game::Data::m2da_int(&crate::commands::queue::CommandsGda, table, column, row, label)
+            crate::world::game::Data::m2da_int(&crate::game::commands::queue::CommandsGda, table, column, row, label)
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
             None
@@ -1466,11 +1478,17 @@ mod tests {
         fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
             self.free
         }
-        fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::movement::walkgrid::Mover) -> Option<bool> {
+        fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::ai::movement::walkgrid::Mover) -> Option<bool> {
             self.walked.set(Some((from, to)));
             Some(self.straight)
         }
-        fn safe_search_beyond(&self, at: Vec3, min: f32, max: f32, _: &crate::SafeProbe) -> Option<crate::SafeSearch> {
+        fn safe_search_beyond(
+            &self,
+            at: Vec3,
+            min: f32,
+            max: f32,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<crate::world::placement::SafeSearch> {
             self.asked.set(Some((at, min, max)));
             Some(self.safe)
         }
@@ -1594,7 +1612,11 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         party_byte(&mut w, f[0]);
-        let grid = SlotGrid::new(Some(Vec3::new(-0.5, -0.25, 0.0)), true, crate::SafeSearch::Nothing);
+        let grid = SlotGrid::new(
+            Some(Vec3::new(-0.5, -0.25, 0.0)),
+            true,
+            crate::world::placement::SafeSearch::Nothing,
+        );
         let mut fns = Functions::new(&mut w);
         fns.data = Some(&grid);
         assert_eq!(
@@ -1613,13 +1635,13 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
         party_byte(&mut w, f[0]);
-        let spaces = 2.0 * crate::combat::attack::APPEARANCE_RADIUS;
+        let spaces = 2.0 * crate::game::combat::attack::APPEARANCE_RADIUS;
         let found = Vec3::new(6.0, 4.0, 0.0);
         for (safe, want) in [
-            (crate::SafeSearch::Found(found), found),
-            (crate::SafeSearch::Stopped(found), found),
+            (crate::world::placement::SafeSearch::Found(found), found),
+            (crate::world::placement::SafeSearch::Stopped(found), found),
             (
-                crate::SafeSearch::Nothing,
+                crate::world::placement::SafeSearch::Nothing,
                 Vec3::new(4.0 + ARRIVAL[0].0, 4.0 + ARRIVAL[0].1, 0.0),
             ),
         ] {
@@ -1643,8 +1665,8 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         party_byte(&mut w, f[0]);
-        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
-        let elsewhere = crate::SafeSearch::Found(Vec3::new(7.0, 7.0, 0.0));
+        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        let elsewhere = crate::world::placement::SafeSearch::Found(Vec3::new(7.0, 7.0, 0.0));
         let grid = SlotGrid::new(Some(Vec3::new(9.0, 9.0, 0.0)), false, elsewhere);
         let mut fns = Functions::new(&mut w);
         fns.data = Some(&grid);
@@ -2161,11 +2183,11 @@ mod tests {
         let area = w.add(ObjectType::Area, "area", "", w.module(), Vec3::ZERO);
         w.get_mut(hero).unwrap().area = area;
         let camp = w.add(ObjectType::Creature, "camp", "", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::party::restore_follower_state(&mut w, camp, crate::party::AVAILABLE);
+        crate::game::party::restore_follower_state(&mut w, camp, crate::game::party::AVAILABLE);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::new(0.0, -20.0, 0.0));
         let b = w.add(ObjectType::Creature, "b", "", area, Vec3::new(0.0, -20.0, 0.0));
         for f in [a, b] {
-            crate::party::restore_follower_state(&mut w, f, ACTIVE);
+            crate::game::party::restore_follower_state(&mut w, f, ACTIVE);
         }
         assert_eq!(slot_of(&w, a, hero), Some(0));
         assert_eq!(slot_of(&w, b, hero), Some(1));
@@ -2569,7 +2591,11 @@ mod tests {
     fn slot_location_0x007605b0_a_walking_slot_asks_no_walk_test_nor_safe_place() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        let grid = SlotGrid::new(None, false, crate::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+        let grid = SlotGrid::new(
+            None,
+            false,
+            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
+        );
         follow_with(&mut w, &grid);
         let (kind, at, _) = goal(&w, f[0]).expect("a move to its slot");
         assert_eq!(kind, MOVE_TO_LOCATION);
@@ -2585,7 +2611,11 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
         party_byte(&mut w, f[0]);
-        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+        let grid = SlotGrid::new(
+            None,
+            true,
+            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
+        );
         let mut fns = Functions::new(&mut w);
         fns.data = Some(&grid);
         let (x, y) = ARRIVAL[0];
@@ -2604,7 +2634,7 @@ mod tests {
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
         w.get_mut(hero).unwrap().creature.perceived.clear();
         let safe = Vec3::new(6.0, 4.0, 0.0);
-        let grid = SlotGrid::new(None, false, crate::SafeSearch::Found(safe));
+        let grid = SlotGrid::new(None, false, crate::world::placement::SafeSearch::Found(safe));
         follow_with(&mut w, &grid);
         let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
         assert_eq!(c.kind, JUMP_TO_LOCATION);
@@ -2612,7 +2642,7 @@ mod tests {
         let (at, min, max) = grid.asked.get().unwrap();
         assert_eq!(at, Vec3::new(4.0, 4.0, 0.0));
         assert!(
-            (min - 2.0 * crate::combat::attack::APPEARANCE_RADIUS).abs() < 1e-6,
+            (min - 2.0 * crate::game::combat::attack::APPEARANCE_RADIUS).abs() < 1e-6,
             "{min}"
         );
         assert_eq!(max, ARRIVAL_SAFE_REACH);
@@ -2625,7 +2655,11 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perceived.clear();
-        let grid = SlotGrid::new(None, true, crate::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+        let grid = SlotGrid::new(
+            None,
+            true,
+            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
+        );
         follow_with(&mut w, &grid);
         let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
         assert_eq!(c.kind, JUMP_TO_LOCATION);
@@ -2645,7 +2679,7 @@ mod tests {
         w.get_mut(hero).unwrap().position = Vec3::new(4.0, 4.0, 0.0);
         party_byte(&mut w, f[0]);
         let free = Vec3::new(3.5, 3.75, 0.0);
-        let grid = SlotGrid::new(Some(free), true, crate::SafeSearch::Nothing);
+        let grid = SlotGrid::new(Some(free), true, crate::world::placement::SafeSearch::Nothing);
         let mut fns = Functions::new(&mut w);
         fns.data = Some(&grid);
         assert_eq!(place_in_party_formation(&fns, f[0], hero), Some(free));
@@ -2659,8 +2693,12 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -80.0, 0.0));
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perceived.clear();
-        w.get_mut(f[0]).unwrap().area = crate::OBJECT_INVALID;
-        let grid = SlotGrid::new(None, false, crate::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)));
+        w.get_mut(f[0]).unwrap().area = crate::scripting::value::OBJECT_INVALID;
+        let grid = SlotGrid::new(
+            None,
+            false,
+            crate::world::placement::SafeSearch::Found(Vec3::new(9.0, 9.0, 0.0)),
+        );
         follow_with(&mut w, &grid);
         let c = w.get(f[0]).unwrap().commands.front().expect("a jump");
         assert_eq!(c.kind, JUMP_TO_LOCATION);
@@ -2711,7 +2749,7 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
+            (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -2846,7 +2884,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
         w.get_mut(f[0]).unwrap().current = Some(CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         });
         assert!(!moves(&mut w, f[0]));
@@ -2874,7 +2912,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().creature.perceived.clear();
         w.get_mut(f[0]).unwrap().current = Some(CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         });
         assert!(moves(&mut w, f[0]));
@@ -2949,7 +2987,7 @@ mod tests {
         assert!(w.get(f[0]).unwrap().commands.is_empty());
         // Its walk done (the move finished, not yet ended by its next step): neither retargeted nor replaced
         // (0x0076104B).
-        w.complete(f[0], crate::commands::SUCCESSFUL);
+        w.complete(f[0], crate::game::commands::SUCCESSFUL);
         w.get_mut(hero).unwrap().position = Vec3::new(0.0, 20.0, 0.0);
         follow(&mut w, 0.6);
         let c = w.get(f[0]).unwrap().current.clone().unwrap();
@@ -2998,7 +3036,7 @@ mod tests {
             w.add_command(
                 hero,
                 CommandData {
-                    kind: crate::commands::WAIT,
+                    kind: crate::game::commands::WAIT,
                     floats: vec![1.0],
                     ..CommandData::default()
                 },
@@ -3016,7 +3054,7 @@ mod tests {
         w.add_command(
             hero,
             CommandData {
-                kind: crate::commands::WAIT,
+                kind: crate::game::commands::WAIT,
                 is_static: true,
                 ..CommandData::default()
             },
@@ -3024,7 +3062,7 @@ mod tests {
         w.party_state.follow.last_order = None;
         group_move(&mut commands(&mut w), Vec3::new(5.0, 30.0, 0.0), true, None);
         let kinds: Vec<i32> = w.get(hero).unwrap().commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, vec![crate::commands::WAIT, MOVE_TO_LOCATION]);
+        assert_eq!(kinds, vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]);
     }
 
     #[test]
@@ -3034,7 +3072,7 @@ mod tests {
         w.get_mut(hero).unwrap().creature.perceived.clear();
         w.get_mut(hero).unwrap().set_facing(30.0);
         let wait = CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         };
         w.add_command(f[0], wait);
@@ -3063,10 +3101,10 @@ mod tests {
         w.get_mut(f[0]).unwrap().creature.perceived.push(hero);
         set_selection(&mut w, f[0], false);
         assert_eq!(controlled(&w), f[0]);
-        crate::party::for_script_set_follow_party_leader(&mut w, hero, false);
+        crate::game::party::for_script_set_follow_party_leader(&mut w, hero, false);
         follow_update(&mut commands(&mut w), None);
         assert_eq!(goal(&w, hero), None);
-        crate::party::for_script_set_follow_party_leader(&mut w, hero, true);
+        crate::game::party::for_script_set_follow_party_leader(&mut w, hero, true);
         follow_update(&mut commands(&mut w), None);
         assert!(goal(&w, hero).is_some());
     }
@@ -3076,10 +3114,10 @@ mod tests {
     #[test]
     fn get_follow_party_leader_0x00632a80_the_follow_update_leaves_a_member_with_it_cleared() {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
-        crate::party::for_script_set_follow_party_leader(&mut w, f[0], false);
+        crate::game::party::for_script_set_follow_party_leader(&mut w, f[0], false);
         follow_update(&mut commands(&mut w), None);
         assert_eq!(goal(&w, f[0]), None);
-        crate::party::for_script_set_follow_party_leader(&mut w, f[0], true);
+        crate::game::party::for_script_set_follow_party_leader(&mut w, f[0], true);
         follow_update(&mut commands(&mut w), None);
         assert!(goal(&w, f[0]).is_some());
     }
@@ -3341,7 +3379,7 @@ mod tests {
         let (mut w, f) = party(1, Vec3::new(0.0, -20.0, 0.0));
         w.add_command(f[0], script_move());
         w.start_next(f[0]);
-        w.complete(f[0], crate::commands::SUCCESSFUL);
+        w.complete(f[0], crate::game::commands::SUCCESSFUL);
         assert!(w.finished(f[0]));
         let id = w.get(f[0]).unwrap().current.as_ref().unwrap().id;
         (w, f[0], id)
@@ -3388,7 +3426,7 @@ mod tests {
         let c = &o.commands[0];
         assert_ne!(c.id, id);
         assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
-        assert!(c.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(c.flag(crate::ai::in_way::FLAG_FOLLOW));
     }
 
     /// A follower far behind a perceiving leader, playing an animation, with a static wait numbered `number` queued behind
@@ -3403,7 +3441,7 @@ mod tests {
         });
         o.commands.push_back(CommandData {
             id: number,
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             is_static: true,
             ..CommandData::default()
         });
@@ -3424,7 +3462,7 @@ mod tests {
         );
         assert_eq!(
             queue_after_a_plan_with_a_static_wait_numbered(21),
-            vec![crate::commands::WAIT, MOVE_TO_LOCATION]
+            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]
         );
     }
 
@@ -3468,7 +3506,7 @@ mod tests {
         w.get_mut(hero).unwrap().creature.perceived.clear();
         w.get_mut(hero).unwrap().set_facing(30.0);
         let wait = |is_static| CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             is_static,
             ..CommandData::default()
         };
@@ -3482,7 +3520,7 @@ mod tests {
         assert!(o.current.is_none());
         assert_eq!(o.orientation, leader_orientation.normalized());
         let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::commands::WAIT]);
+        assert_eq!(kinds, vec![JUMP_TO_LOCATION, crate::game::commands::WAIT]);
         assert!(o.commands[1].is_static);
         let jump = &o.commands[0];
         assert!(jump.flag(0) && !jump.is_static && !jump.player_issued);
@@ -3503,7 +3541,7 @@ mod tests {
         assert_eq!(c.kind, MOVE_TO_LOCATION);
         assert_eq!(c.location.unwrap().position, Vec3::new(WALKING[0].0, WALKING[0].1, 0.0));
         assert_eq!(c.floats[0], FOLLOW_MOVE_DISTANCE);
-        assert!(c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER) && c.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(c.flag(FLAG_RUN) && !c.flag(FLAG_PLAYER) && c.flag(crate::ai::in_way::FLAG_FOLLOW));
         assert!(!c.player_issued);
     }
 
@@ -3537,7 +3575,7 @@ mod tests {
         assert_eq!(goal(&w, f[0]), None);
         // The same point again within a second: nothing; another, all selected: each to its slot
         // about it, 300 ms more apart each.
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), false, None);
         assert_eq!(goal(&w, f[1]), None);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 12.0, 0.0), false, None);
@@ -3557,7 +3595,7 @@ mod tests {
     fn a_group_move_s_delays() {
         let (mut w, f) = party(2, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         // The members nearer the point than the controlled creature: 300 ms more each; in a fight
         // a fifth of it.
         w.get_mut(hero).unwrap().state.insert("combat_state", 1);
@@ -3584,7 +3622,7 @@ mod tests {
         let hero = w.hero();
         w.get_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         w.party_state.follow.since_flip = 1.0;
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         (w, f)
     }
 
@@ -3686,9 +3724,9 @@ mod tests {
 
     /// An effect whose flags disable the creature's input: `GetSelectionFiltered(0x81)` leaves it out.
     fn disable_input(w: &mut World, o: u32) {
-        w.get_mut(o).unwrap().effects.push(crate::EffectData {
-            flags: crate::effects::FLAG_DISABLE_INPUT,
-            ..crate::EffectData::default()
+        w.get_mut(o).unwrap().effects.push(crate::game::effects::EffectData {
+            flags: crate::game::effects::FLAG_DISABLE_INPUT,
+            ..crate::game::effects::EffectData::default()
         });
     }
 
@@ -3775,7 +3813,7 @@ mod tests {
 
         let (mut w, f) = group(3, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        crate::party::selection::set_selection_list(&mut w, &[hero, f[2]], true);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, f[2]], true);
         group_move(&mut commands(&mut w), Vec3::new(0.0, 10.0, 0.0), true, None);
         assert_eq!(delay_of(&w, f[2]), Some(2 * STAGGER_MS));
         assert_eq!(goal(&w, f[0]), None);
@@ -3899,7 +3937,11 @@ mod tests {
         let set: Vec<usize> = (0..c.flags.len()).filter(|&i| c.flag(i)).collect();
         assert_eq!(
             set,
-            vec![FLAG_PLAYER, crate::in_way::FLAG_PUSHED, crate::in_way::FLAG_FOLLOW]
+            vec![
+                FLAG_PLAYER,
+                crate::ai::in_way::FLAG_PUSHED,
+                crate::ai::in_way::FLAG_FOLLOW
+            ]
         );
         let (mut w, f) = party(1, Vec3::ZERO);
         let spot = east(&w, f[0]);
@@ -3913,7 +3955,7 @@ mod tests {
     #[test]
     fn queue_move_to_location_0x0069ef30_files_it_as_queuenewcommand_is_told() {
         let wait = CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         };
         let (mut w, f) = party(1, Vec3::ZERO);
@@ -3929,13 +3971,13 @@ mod tests {
         let q = queued(&w, f[0]);
         assert_eq!(
             q.iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![MOVE_TO_LOCATION, crate::commands::WAIT]
+            vec![MOVE_TO_LOCATION, crate::game::commands::WAIT]
         );
         assert!(q[0].is_static && q[0].player_issued);
         let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
-        assert!(raised.contains(&(f[0], crate::PLAYER_COMMAND_ADDED)));
+        assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
         // At the back, not the player's: no event.
         let (mut w, f) = party(1, Vec3::ZERO);
         w.add_command(f[0], wait);
@@ -3944,10 +3986,12 @@ mod tests {
         let q = queued(&w, f[0]);
         assert_eq!(
             q.iter().map(|c| c.kind).collect::<Vec<_>>(),
-            vec![crate::commands::WAIT, MOVE_TO_LOCATION]
+            vec![crate::game::commands::WAIT, MOVE_TO_LOCATION]
         );
         assert!(!q[1].is_static && !q[1].player_issued);
-        assert!(!std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::PLAYER_COMMAND_ADDED));
+        assert!(
+            !std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+        );
     }
 
     /// QueueCommand (0x0073CD10) through QueueNewCommand: override -1 takes commands.gda's row 20 (a hard clear), so a queued
@@ -3955,7 +3999,7 @@ mod tests {
     #[test]
     fn queue_move_to_location_0x0069ef30_clears_by_its_override() {
         let wait = |is_static| CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             is_static,
             ..CommandData::default()
         };
@@ -3971,7 +4015,7 @@ mod tests {
         let q = queued(&w, f[0]);
         assert_eq!(
             q.iter().map(|c| (c.kind, c.is_static)).collect::<Vec<_>>(),
-            vec![(crate::commands::WAIT, true), (MOVE_TO_LOCATION, false)]
+            vec![(crate::game::commands::WAIT, true), (MOVE_TO_LOCATION, false)]
         );
         let (mut w, f) = party(1, Vec3::ZERO);
         w.add_command(f[0], wait(false));
@@ -3998,11 +4042,11 @@ mod tests {
         issue_move(&mut commands(&mut w), f[0], spot, true, true, 300);
         issue_move(&mut commands(&mut w), f[1], spot, true, false, 0);
         let click = &queued(&w, f[0])[0];
-        assert!(click.player_issued && click.flag(FLAG_PLAYER) && !click.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(click.player_issued && click.flag(FLAG_PLAYER) && !click.flag(crate::ai::in_way::FLAG_FOLLOW));
         assert_eq!((click.floats.first(), click.ints[MOVE_DELAY]), (Some(&0.0), 300));
         let follow = &queued(&w, f[1])[0];
-        assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(crate::in_way::FLAG_FOLLOW));
-        assert!(follow.flag(FLAG_RUN) && !follow.flag(crate::in_way::FLAG_PUSHED));
+        assert!(!follow.player_issued && !follow.flag(FLAG_PLAYER) && follow.flag(crate::ai::in_way::FLAG_FOLLOW));
+        assert!(follow.flag(FLAG_RUN) && !follow.flag(crate::ai::in_way::FLAG_PUSHED));
         assert_eq!(follow.floats.first(), Some(&FOLLOW_MOVE_DISTANCE));
     }
 
@@ -4022,7 +4066,7 @@ mod tests {
             }),
             ..CommandData::default()
         };
-        c.set_flag(crate::in_way::FLAG_FOLLOW, true);
+        c.set_flag(crate::ai::in_way::FLAG_FOLLOW, true);
         w.add_command(o, c);
         w.start_next(o);
         while w.next_due().is_some() {}
@@ -4149,12 +4193,12 @@ mod tests {
         let m = &q[0];
         assert_eq!(m.kind, MOVE_TO_LOCATION);
         assert_eq!(m.location.map(|l| l.position), Some(Vec3::new(5.0, 0.0, 0.0)));
-        assert!(m.flag(FLAG_RUN) && m.flag(FLAG_PLAYER) && !m.flag(crate::in_way::FLAG_FOLLOW));
+        assert!(m.flag(FLAG_RUN) && m.flag(FLAG_PLAYER) && !m.flag(crate::ai::in_way::FLAG_FOLLOW));
         assert_eq!((m.floats.first(), m.ints[MOVE_DELAY]), (Some(&0.0), 600));
         assert!(m.player_issued && !m.is_static);
 
         let wait = CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             floats: vec![1.0],
             ..CommandData::default()
         };
@@ -4181,12 +4225,14 @@ mod tests {
         let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
-        assert!(raised.contains(&(f[0], crate::PLAYER_COMMAND_ADDED)));
+        assert!(raised.contains(&(f[0], crate::game::commands::PLAYER_COMMAND_ADDED)));
         let (mut w, f) = party(1, Vec3::ZERO);
         following(&mut w, f[0]);
         let spot = east(&w, f[0]);
         click(&mut w, f[0], spot, true, 0);
-        assert!(!std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::PLAYER_COMMAND_ADDED));
+        assert!(
+            !std::iter::from_fn(|| w.next_due()).any(|q| q.event.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+        );
     }
 
     /// `MoveGroupTo` (0x006389F0) calling it: a controlled creature already walking a move has that move retargeted to the
@@ -4217,14 +4263,14 @@ mod tests {
         struct Tutorial(Arc<Script>);
         impl crate::scripting::events::Scripts for Tutorial {
             fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-                (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
+                (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
             }
         }
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_MOVE,
             event: None,
@@ -4234,7 +4280,7 @@ mod tests {
         let here = w.get(hero).unwrap().position;
         // SetLocalInt(hero, "moved", 1) (64): the tutorial script's mark.
         let mut scripts = Tutorial(Arc::new(Script::assemble(
-            crate::tutorials::TUTORIAL_EVENT_SCRIPT,
+            crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
             vec![
                 Op::Const(Value::Int(1)),
                 Op::Const(Value::String("moved".into())),
@@ -4255,7 +4301,7 @@ mod tests {
         // the training.
         w.get_mut(hero).unwrap().locals.ints.remove("moved");
         w.get_mut(hero).unwrap().commands.clear();
-        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_MOVE,
             event: None,
@@ -4329,7 +4375,7 @@ mod tests {
     fn move_character_to_location_0x0070c9a0_a_dead_creature_tells_the_training_nothing() {
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         w.set_dead_for_test(hero, true);
         assert!(!click_tells_the_training(&mut w, Vec3::new(0.0, 10.0, 0.0)));
         assert_eq!(goal(&w, hero), None);
@@ -4354,7 +4400,7 @@ mod tests {
     fn move_character_to_location_0x0070c9a0_a_living_creature_moves_and_tells_the_training() {
         let (mut w, f) = party(1, Vec3::new(0.0, 2.0, 0.0));
         let hero = w.hero();
-        crate::party::select_all(&mut w);
+        crate::game::party::select_all(&mut w);
         let at = move_destination(Vec3::new(0.0, 10.0, 0.0), true).expect("walkable ground is the destination");
         assert!(click_tells_the_training(&mut w, at));
         assert_eq!(goal(&w, hero).map(|g| g.1), Some(at));
@@ -4370,18 +4416,18 @@ mod tests {
         struct Tutorial(Arc<Script>);
         impl crate::scripting::events::Scripts for Tutorial {
             fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-                (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
+                (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| self.0.clone())
             }
         }
         let hero = w.hero();
         w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: TRAINING_MOVE,
             event: None,
         });
         let mut scripts = Tutorial(Arc::new(Script::assemble(
-            crate::tutorials::TUTORIAL_EVENT_SCRIPT,
+            crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT,
             vec![
                 Op::Const(Value::Int(1)),
                 Op::Const(Value::String("moved".into())),
@@ -4481,7 +4527,9 @@ mod tests {
             .filter(|e| e.1 == hero || e.2 == hero)
             .map(|e| e.0)
             .collect();
-        let added = kinds.iter().position(|&k| k == crate::PLAYER_COMMAND_ADDED);
+        let added = kinds
+            .iter()
+            .position(|&k| k == crate::game::commands::PLAYER_COMMAND_ADDED);
         let received = kinds.iter().position(|&k| k == ORDER_RECEIVED);
         assert!(added.is_some() && received.is_some() && added < received, "{kinds:?}");
     }

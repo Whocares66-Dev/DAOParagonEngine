@@ -2,8 +2,8 @@
 
 use super::shapes::apply_facing;
 use super::{MAX_HEALTH, PLACEABLE_ACTION, PLACEABLE_STATE};
-use crate::commands::{CommandData, JUMP_TO_LOCATION, Location};
-use crate::effects::EFFECT;
+use crate::game::commands::{CommandData, JUMP_TO_LOCATION, Location};
+use crate::game::effects::EFFECT;
 use crate::math::Vec3;
 use crate::scripting::commands::{
     BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, CLEAR_AMBIENT_DIALOGS, CREATE_OBJECT,
@@ -184,10 +184,10 @@ impl Functions<'_> {
         }
         // 0x00696E9D `SetCreatorFromObjectId` (0x0079F410): an area of effect stands for its own creator.
         let mut e = self.new_effect(
-            crate::effects::TYPE_VISUAL_EFFECT,
-            crate::effects::creator_of(self.world, object),
+            crate::game::effects::TYPE_VISUAL_EFFECT,
+            crate::game::effects::creator_of(self.world, object),
         );
-        e.duration_type = crate::effects::DURATION_INSTANT;
+        e.duration_type = crate::game::effects::DURATION_INSTANT;
         e.duration = 0.0;
         e.ints = vec![row];
         self.apply_effect_on_object(object, e);
@@ -223,7 +223,7 @@ impl Functions<'_> {
             Some(ObjectType::Creature) => {
                 self.set_property(
                     o,
-                    crate::combat::HEALTH,
+                    crate::game::combat::HEALTH,
                     crate::world::properties::CURRENT,
                     value as f32,
                 );
@@ -363,8 +363,8 @@ impl Functions<'_> {
                     object.deactivating,
                 );
                 // GetTopEffectAnimationPriority, called at 0x00661977.
-                let priority = crate::effects::animation::top_animation_effect(object) // 0x00661977
-                    .map_or(0, crate::effects::animation::animation_priority); // 0x00661977
+                let priority = crate::game::effects::animation::top_animation_effect(object) // 0x00661977
+                    .map_or(0, crate::game::effects::animation::animation_priority); // 0x00661977
                 let animated = animation != 0 && priority <= 0; // 0x006619C3/0x006619CB, 0x00661AA0/0x00661AA8
                 // `CCCreature::AnimationLength` (0x00694E50, called at 0x00661A0F and 0x00661B9E): the clip's whole
                 // milliseconds, of the host's length in seconds (`crate::animation::animation_length`).
@@ -394,14 +394,15 @@ impl Functions<'_> {
                     if animated && kind == ObjectType::Creature {
                         self.world.appear_clips.push((o, animation));
                         if let Some(ms) = length_ms {
-                            let wait_ms = ms - crate::performing::blend_length(ms, crate::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
-                            let wait = crate::commands::CommandData {
-                                kind: crate::commands::WAIT,
-                                floats: vec![wait_ms as f32 / crate::ai_slice::MS_PER_SECOND],
+                            let wait_ms = ms
+                                - crate::game::performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
+                            let wait = crate::game::commands::CommandData {
+                                kind: crate::game::commands::WAIT,
+                                floats: vec![wait_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND],
                                 is_static: true,
-                                ..crate::commands::CommandData::default()
+                                ..crate::game::commands::CommandData::default()
                             };
-                            crate::commands::queue::queue_new_command(self, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
+                            crate::game::commands::queue::queue_new_command(self, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
                         }
                     }
                 } else {
@@ -414,13 +415,13 @@ impl Functions<'_> {
                         // pending-deactivation byte +0x421 set and the object made non-interactive (0x00661AA8). The
                         // object goes inactive when that command ends (`PlayAnimationEnd` 0x00746E80 calls slot 0x140(0)
                         // once +0x421 was set: `World::command_ended`).
-                        let play = crate::commands::CommandData {
-                            kind: crate::commands::PLAY_ANIMATION,
+                        let play = crate::game::commands::CommandData {
+                            kind: crate::game::commands::PLAY_ANIMATION,
                             ints: vec![animation],
                             is_static: true,
-                            ..crate::commands::CommandData::default()
+                            ..crate::game::commands::CommandData::default()
                         };
-                        crate::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
+                        crate::game::commands::queue::queue_new_command(self, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
                         if let Some(x) = self.world.get_mut(o) {
                             x.deactivating = true;
                             x.state.insert("interactive", 0); // SetObjectInteractive(0), 0x0069BA70
@@ -441,8 +442,8 @@ impl Functions<'_> {
                     && let Some(ms) = length_ms
                 {
                     // Duration type 2, 0x00661B99 in 0x006618B0, the effect type 4 made at 0x00661B7A.
-                    let seconds = ms as f32 / crate::ai_slice::MS_PER_SECOND;
-                    crate::effects::apply_visual_effect(self, o, vfx, 2, seconds, 0); // 0x006618B0: 0x00661B7A
+                    let seconds = ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+                    crate::game::effects::apply_visual_effect(self, o, vfx, 2, seconds, 0); // 0x006618B0: 0x00661B7A
                 }
             }
             GET_TEAM => {
@@ -455,7 +456,7 @@ impl Functions<'_> {
                 let kind = m.pop_int()?;
                 let wanted = (kind > 0).then(|| 1 << kind.ilog2());
                 // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
-                let area = crate::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631
+                let area = crate::game::party::selection::current_area(self.world); // CurrentArea called at 0x0066E631
                 let mut ids: Vec<(i32, u32)> = if team == -1 || area.is_none() {
                     Vec::new()
                 } else {
@@ -485,7 +486,7 @@ impl Functions<'_> {
                 let b = m.pop_object()?;
                 let hostile = self.world.get(a).is_some()
                     && self.world.get(b).is_some()
-                    && crate::combat::hostile_to(self.world, a, b);
+                    && crate::game::combat::hostile_to(self.world, a, b);
                 m.push(Value::Int(hostile.into()));
             }
             DESTROY_OBJECT => {
@@ -635,7 +636,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let v = match self.world.get(o).map(|o| o.kind) {
                     Some(ObjectType::Creature) => self
-                        .property(o, crate::combat::HEALTH, crate::world::properties::TOTAL)
+                        .property(o, crate::game::combat::HEALTH, crate::world::properties::TOTAL)
                         .map_or(0, |v| v as i32),
                     Some(ObjectType::Placeable) => self
                         .world
@@ -669,7 +670,7 @@ impl Functions<'_> {
                         return Ok(());
                     }
                     if safe {
-                        p = crate::party::follow::place_near_controlled_in_formation(self, o, p); // 0x006555F9
+                        p = crate::game::party::follow::place_near_controlled_in_formation(self, o, p); // 0x006555F9
                     }
                     let found = safe
                         .then(|| {
@@ -840,9 +841,9 @@ impl Functions<'_> {
                         .data
                         .and_then(|d| d.safe_search(l.position, GET_SAFE_LOCATION_RADIUS, &probe))
                     {
-                        Some(crate::SafeSearch::Stopped(out)) => l.position = out,
-                        Some(crate::SafeSearch::Nothing) => l.position = Vec3::ZERO,
-                        Some(crate::SafeSearch::Found(_)) | None => {}
+                        Some(crate::world::placement::SafeSearch::Stopped(out)) => l.position = out,
+                        Some(crate::world::placement::SafeSearch::Nothing) => l.position = Vec3::ZERO,
+                        Some(crate::world::placement::SafeSearch::Found(_)) | None => {}
                     }
                 }
                 let v = self.keep_location(l);
@@ -868,7 +869,7 @@ impl Functions<'_> {
                     .get(o)
                     .filter(|o| o.kind == ObjectType::Creature)
                     .and_then(|_| {
-                        crate::combat::melee_ring::ring_geoms(self, o)
+                        crate::game::combat::melee_ring::ring_geoms(self, o)
                             .get(ring as u32 as usize)
                             .map(|g| g.centre)
                     })
@@ -888,14 +889,14 @@ impl Functions<'_> {
                 let e = match m.pop()? {
                     Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
                         Some(EngineData::Effect(e)) => e.clone(),
-                        _ => crate::effects::EffectData::default(),
+                        _ => crate::game::effects::EffectData::default(),
                     },
                     v => return Err(format!("an effect wanted, {v:?} found")),
                 };
                 let none = Location::empty();
                 let holder = e.objects.first().copied().unwrap_or(OBJECT_INVALID);
                 let l = match self.world.get(holder) {
-                    _ if e.kind != crate::effects::TYPE_VISUAL_EFFECT => none, // CMP [ECX + 0x24], 4 at 0x00664745
+                    _ if e.kind != crate::game::effects::TYPE_VISUAL_EFFECT => none, // CMP [ECX + 0x24], 4 at 0x00664745
                     Some(a) if a.kind == ObjectType::Area => Location {
                         area: holder,
                         position: e.vectors.first().copied().unwrap_or_default(),
@@ -951,7 +952,7 @@ impl Functions<'_> {
                 let source_area = self.world.area(a);
                 let seen = match (self.world.object(a), self.world.object(b), source_area) {
                     (Some(a), Some(b), Some(area)) if b.area == area => {
-                        let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::combat::perception::EYE_HEIGHT);
+                        let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
                         self.data
                             .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
                             .unwrap_or(true)
@@ -969,7 +970,7 @@ impl Functions<'_> {
                 // (`CCObject::Area` 0x00695180, the `JZ` at 0x00655D32: `World::area`).
                 let from = m.pop_vector()?;
                 let to = m.pop_vector()?;
-                let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::combat::perception::EYE_HEIGHT);
+                let eye = |p: Vec3| Vec3::new(p.x, p.y, p.z + crate::game::combat::perception::EYE_HEIGHT);
                 let in_area = self.world.object(m.caller).is_some() && self.world.area(m.caller).is_some();
                 let seen = in_area
                     && self
@@ -1009,7 +1010,7 @@ impl Functions<'_> {
             GET_CREATURES_IN_AOE => {
                 // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
                 let aoe = m.pop_object()?;
-                let creatures = crate::combat::aoe::creatures_in(self.world, aoe);
+                let creatures = crate::game::combat::aoe::creatures_in(self.world, aoe);
                 m.push(Value::Array(
                     OBJECTS,
                     creatures.into_iter().map(Value::Object).collect(),
@@ -1021,7 +1022,9 @@ impl Functions<'_> {
                 // anything not a creature, and for an id that is no area of effect (not looked up).
                 let creature = m.pop_object()?;
                 let aoe = m.pop_object()?;
-                m.push(Value::Int(crate::combat::aoe::listed(self.world, creature, aoe).into()));
+                m.push(Value::Int(
+                    crate::game::combat::aoe::listed(self.world, creature, aoe).into(),
+                ));
             }
             DO_AREA_TRANSITION => {
                 // DoAreaTransition: kept for the host, which loads the area and places the party.
@@ -1162,7 +1165,7 @@ impl Functions<'_> {
                 // error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here, and -638 for a
                 // failed push (0x0065FF6C), which `Machine::push` cannot give. The wide strings' constructors,
                 // assignment and destructors (0x004C0D90, 0x004C4140, 0x004C2AB0, 0x004C0DB0) are the `Arc<str>`'s.
-                let guid = crate::party::get_party(self.world)
+                let guid = crate::game::party::get_party(self.world)
                     .and_then(|_| self.for_script_get_plot_guid(&plot))
                     .unwrap_or_default();
                 m.push(Value::String(Arc::from(guid)));
@@ -1190,7 +1193,7 @@ impl Functions<'_> {
             GET_PC_SPEAKER => m.push(Value::Object(if m.caller == OBJECT_INVALID {
                 OBJECT_INVALID
             } else {
-                crate::party::controlled(self.world)
+                crate::game::party::controlled(self.world)
             })),
             // BeginConversation 0x0065D9A0: handler (DAOLib dev/script_commands)
             BEGIN_CONVERSATION => {
@@ -1273,7 +1276,7 @@ impl Functions<'_> {
                 // (StackPushEngineStructure(1, 0) at 0x00656CED, `CopyGameDefinedStructure` 0x00674AF0 copying none).
                 let v = match self.world.get(o).filter(|o| o.kind.has_script_state()) {
                     None => Value::Engine(Engine {
-                        kind: crate::commands::LOCATION,
+                        kind: crate::game::commands::LOCATION,
                         id: 0,
                     }),
                     // A local never set reads back the default CScriptLocation (ForScript_GetLocalLocation 0x00702FE0 calls
@@ -1460,7 +1463,7 @@ impl World {
         // Override -1: commands.gda's add behaviour of the jump's row, read through `data` as QueueCommand reads it (0x0073CD10).
         let mut f = crate::scripting::functions::Functions::new(self);
         f.data = data;
-        crate::commands::queue::queue_new_command(&mut f, object, command, -1, front)
+        crate::game::commands::queue::queue_new_command(&mut f, object, command, -1, front)
     }
 
     /// `SetActive` of an object at once (CCCreature 0x006B5D90, the body of SetObjectActive without its animation). A
@@ -1480,16 +1483,16 @@ impl World {
     ///
     /// Left:
     /// - The activation's snap for the callers that hold no tables ([`World::reactivate_hostiles`], 0x0068F7A0,
-    ///   [`crate::party::add_non_party_follower`], 0x006342E0, and a cut's bind,
+    ///   [`crate::game::party::add_non_party_follower`], 0x006342E0, and a cut's bind,
     ///   [`crate::conversation::participants::bind_effects`], 0x007F2460): the ground and the safe places are the host's physics scene
     ///   and walk grid, which only a caller with the tables can ask, so their creature stands where it was
     ///   deactivated, on the ground the host's capsule finds it.
     /// - `PlaceObstacle` (0x006A3BC0 at 0x006B5E27) and `MovementPath::LiftObstacle` (0x00A627D0 at 0x006B5E30) of
     ///   0x006B5D90: the walk grid's stamps are the host's, which lifts an inactive creature's and places an active one's
-    ///   from the active byte ([`crate::movement::walkgrid::CreatureStamp::place_obstacle`]). An activation of a
+    ///   from the active byte ([`crate::ai::movement::walkgrid::CreatureStamp::place_obstacle`]). An activation of a
     ///   creature already active, which the exe stamps again, places none until its next move or stop.
     /// - `SetSelectionVfx` (0x006A5F90 at 0x006B5E67) of 0x006B5D90, with the mode's gate (slot 0x40 at 0x006B5E4C): the
-    ///   ring is the host's, from the object's activity ([`crate::selection_ring::set_active`]).
+    ///   ring is the host's, from the object's activity ([`crate::rendering::selection_ring::set_active`]).
     /// - The capsule `CreatePhysicsController` (0x006B1ED0) builds (+0x770, +0x77C to +0x784, the PhysX calls) and
     ///   `DestroyPhysicsController` (0x0069EDC0 at 0x006B5ED7) frees: whether a creature has one is computed from its state
     ///   ([`crate::vm::functions::Functions::has_controller`]), an inactive creature having none.
@@ -1497,9 +1500,9 @@ impl World {
     ///   giver's (+0x25A) byte (0x00698D1A-0x00698D4B) rebuild lists Paragon does not keep: the pins are made from the
     ///   objects' activity when they are read (interface/panels/map.rs).
     /// - `ObjectTimer::Update` on a change (0x00698E17): the timer of an inactive object is held at the frame's clock
-    ///   ([`crate::ai_slice::begin_frame`]), which reads the same after the reactivation.
+    ///   ([`crate::ai::ai_slice::begin_frame`]), which reads the same after the reactivation.
     /// - The scene-controlled list's `VectorIndexOf`, `push_back` and `VectorRemoveValue` (0x00698DB6, 0x00698DCA,
-    ///   0x00698E01): the list is derived from the objects' activity ([`crate::party::scene_controlled_list`]).
+    ///   0x00698E01): the list is derived from the objects' activity ([`crate::game::party::scene_controlled_list`]).
     ///
     /// [`HolderEffects::RemoveSync`]: crate::world::HolderEffects::RemoveSync
     /// [`Functions::set_active`]: crate::vm::functions::Functions::set_active
@@ -1513,7 +1516,7 @@ impl World {
             x.deactivating = false;
             return;
         }
-        let kept = !active && crate::party::in_party(self, o);
+        let kept = !active && crate::game::party::in_party(self, o);
         let mut changed = false;
         if let Some(x) = self.get_mut(o) {
             x.deactivating = false;
@@ -1523,7 +1526,7 @@ impl World {
             // Then, changed or not, the object's slot 0x154 (`CALL EDX` at 0x00698D5A), before its `SetVisible`: a creature's
             // or a placeable's `UpdateAILevel`, which reads the byte just written (a placeable's level is -1 while inactive),
             // any other class's `Stub::NoOp` (0x005BDCF0).
-            crate::party::request_ai_level_update(self, o);
+            crate::game::party::request_ai_level_update(self, o);
         }
         // A change to inactive ends in `ForScript_ClearAllCommands(1, 1)` (`CCObject::SetActive` 0x00698CD0, after the
         // active byte is written): what waits not static is freed, a static queued command kept, and the command under
@@ -1533,7 +1536,7 @@ impl World {
             // The tail's slot 0x8C (`RemoveVisualEffects`, CALL at 0x00698E35; the creature's 0x006A9460 also sets its selection
             // ring row 0, which the host's ring follows from the object's activity: render/vfx/rings.rs), whose holder part is
             // `StopAllEffectVisuals` (0x007A0750); it comes before `ClearAllCommands`.
-            crate::effects::stop_all_effect_visuals(self, o);
+            crate::game::effects::stop_all_effect_visuals(self, o);
             // `EffectsHolder::RemoveSyncEffects` (CALL 0x007A0DC0 at 0x00698E3A, on the holder +0x70), between the two: run
             // here with the tables, else asked of the holder for the host to run with them.
             if data.is_some() {
@@ -1553,27 +1556,27 @@ impl World {
         }
         if !kept {
             // `CCObject::SetActive` goes on to `SetVisible` (0x00698D87): the scene follows the activity.
-            crate::party::active_changed(self, o, active);
+            crate::game::party::active_changed(self, o, active);
             // Then the creature's triggers, inside the call (`RefreshTriggerMembership`, CALL 0x006B2F70 at 0x006B5E86, when it has an area):
             // activating finds those it stands in, deactivating none, their ENTER and EXIT queued (`AddEventNow`, run when
             // `AIMaster::Update` 0x0064AF00 drains the list), the set itself at once, so `IsInTrigger` and `IsInAOE` read it
             // before the next frame (DAOLib dev/PARTY.md, "A creature's triggers are refreshed in the call").
             if self.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
-                crate::combat::aoe::refresh_trigger_membership(self, o);
+                crate::game::combat::aoe::refresh_trigger_membership(self, o);
             }
         }
         if active && changed {
             // The activating tail of `SetActive`: `ResumeEffects` (CALL 0x006978F0 at 0x00698E22) for an activation that changed the byte,
             // after the scene.
-            crate::effects::request_resume_effects(self, o);
+            crate::game::effects::request_resume_effects(self, o);
         }
         if !active && !kept {
             // The death's ExecuteEffect went with the clear: its DEATH waits for the command again, which only an update of
-            // the creature active again queues (`crate::effects::death::death_command_ended`).
-            crate::effects::death::death_command_ended(self, o);
+            // the creature active again queues (`crate::game::effects::death::death_command_ended`).
+            crate::game::effects::death::death_command_ended(self, o);
             // The end of 0x006B5D90 (0x006B5E9A..0x006B5EAB): a deactivated creature with a pool reference becomes available
             // again (`CreaturePoolRef::SetAvailable(1)` 0x0069E300), unless its head is gone (the appearance's +0x5D, the
-            // Decapitate event 0x006AAC20; [`crate::combat::CreatureData::decapitated`], the byte the event sets).
+            // Decapitate event 0x006AAC20; [`crate::game::combat::CreatureData::decapitated`], the byte the event sets).
             let headless = self.get(o).is_some_and(|x| x.creature.decapitated);
             if !headless {
                 self.set_pool_available(o, true);
@@ -1595,7 +1598,7 @@ impl World {
     /// as it stands in it (0x006B21C9). A snap
     /// that moves the creature does so as its `SetPosition(spot, 0)` does: kept for the host and its regions refreshed.
     pub(crate) fn create_physics_controller(&mut self, data: Option<&dyn crate::world::game::Data>, o: u32) {
-        if self.interface.game_mode == crate::GameMode::Loading {
+        if self.interface.game_mode == crate::gui::GameMode::Loading {
             return;
         }
         let Some(at) = self.get(o).map(|x| x.position) else {
@@ -1611,14 +1614,14 @@ impl World {
             x.position = landed;
         }
         self.place(o);
-        crate::combat::aoe::position_set(self, o, at);
+        crate::game::combat::aoe::position_set(self, o, at);
     }
 
     /// Dialogue mode entered (BeginConversation 0x006913E0 -> `GameModeDialog::DeactivateHostiles` 0x0068F6B0; both branches,
     /// forced or not, and only with an active conversation, which dialogue mode always has here). It walks `ClientAIMaster`'s
     /// id list (app+0xC4: the objects set visible and not yet faded out, in the order each was put on it,
     /// [`World::visible_order`]) and takes the creatures that are not dead (IsDead 0x006A3660, slot 0x1D0), whose cached
-    /// IsHostile (+0x4E8, [`crate::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
+    /// IsHostile (+0x4E8, [`crate::game::combat::perception::cache_hostility`]: the party's group's hostility to the creature's
     /// group when it was last grouped, not the matrix now) is set, and which are active (`CCObject::IsActive` 0x00699FA0, the
     /// +0x70 interface's slot 0x6C: active and no deactivation pending). Each is deactivated (`set_active`, slot 0x140) and put
     /// on the list (+0x1B8) even where the party exception left it active. The list is not emptied here
@@ -1628,7 +1631,11 @@ impl World {
             let hostile = self.get(id).is_some_and(|o| {
                 o.kind == ObjectType::Creature
                     && !self.creature_dead(id)
-                    && o.state.get(crate::combat::perception::IS_HOSTILE).copied().unwrap_or(0) != 0
+                    && o.state
+                        .get(crate::game::combat::perception::IS_HOSTILE)
+                        .copied()
+                        .unwrap_or(0)
+                        != 0
                     && o.is_active()
             });
             if hostile {
@@ -1640,9 +1647,9 @@ impl World {
 
     /// `GameModes::ClearType2EffectVisualsInArea` (0x007F2FF0), run by dialogue mode's enter (0x0068FE40) and the cutscene's
     /// (0x00692980): each object of the module's current area (`CurrentArea` 0x005FE470, the caller's:
-    /// [`crate::party::selection::current_area`]) that its slot 0x94 (`ShouldShowInteractiveEffect`, `CALL EAX` at 0x007F309D)
+    /// [`crate::game::party::selection::current_area`]) that its slot 0x94 (`ShouldShowInteractiveEffect`, `CALL EAX` at 0x007F309D)
     /// answers for has the visuals of its valid type 2 effects stopped (`StopEffectVisualsMatching` 0x007A07F0 with
-    /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::effects::apply::stop_type_2_visuals`]). An object the slot answers false
+    /// `TypeIs` 2, CALL at 0x007F30E3: [`crate::game::effects::apply::stop_type_2_visuals`]). An object the slot answers false
     /// for keeps its visuals (`JZ` at 0x007F30A1). The slot by class:
     /// - a creature's (`CCCreature::ShouldShowInteractiveEffect` 0x006BA840,
     ///   [`crate::world::creature::creature_should_show_interactive_effect`]) is answered from the world, so its visuals
@@ -1650,7 +1657,7 @@ impl World {
     /// - a placeable's (`CCPlaceable::ShouldShowInteractiveEffect` 0x0074E940) asks its state's primary action of the
     ///   placeable state table, which the world does not hold: one holding a valid type 2 effect has the stop asked of its
     ///   holder ([`HolderEffects::StopType2Visuals`]), and the host runs the slot and the stop with the tables
-    ///   ([`crate::effects::apply_requested_effects`]), as it does a deactivation's sync effects;
+    ///   ([`crate::game::effects::apply_requested_effects`]), as it does a deactivation's sync effects;
     /// - any other class's is `CCObject`'s `ReturnFalse` (0x005C5E80): nothing of it is stopped.
     ///
     /// The exe's list is the area's +0x690, here the objects whose area is this one (the same set unless an object's area
@@ -1667,9 +1674,9 @@ impl World {
         for (id, kind) in objects {
             match kind {
                 ObjectType::Creature if crate::world::creature::creature_should_show_interactive_effect(self, id) => {
-                    crate::effects::apply::stop_type_2_visuals(self, id);
+                    crate::game::effects::apply::stop_type_2_visuals(self, id);
                 }
-                ObjectType::Placeable if !crate::effects::apply::valid_type_2_effects(self, id).is_empty() => {
+                ObjectType::Placeable if !crate::game::effects::apply::valid_type_2_effects(self, id).is_empty() => {
                     self.effects_requests
                         .push((id, crate::world::HolderEffects::StopType2Visuals));
                 }
@@ -1773,13 +1780,23 @@ mod tests {
     // `ISLOCATIONSAFE`'s first test, `Grid::CircleClear` 0x00A46FC0, reads a far off-grid point as clear is pinned over a real
     // grid in the host (`walkgrid.rs`, `a_location_far_off_the_grid_is_safe_and_its_cells_are_read_at_the_base`).
     use super::LOCATION_SAFE_RADIUS;
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR, GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION,
         GET_POSITION_FROM_LOCATION, GET_SAFE_LOCATION, IS_LOCATION_SAFE, LOCATION as LOCATION_COMMAND,
     };
     use crate::test_support::{creature, world};
     use crate::{
-        AoeData, Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, SafeProbe, SafeSearch, Script, Value, World,
+        game::combat::aoe::AoeData,
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{
+            ObjectType, World,
+            game::Data,
+            placement::{SafeProbe, SafeSearch},
+        },
     };
     use std::sync::Arc;
 
@@ -1787,9 +1804,13 @@ mod tests {
     mod get_objects_in_area_or_aoe {
         use super::super::OBJECTS;
         use crate::math::Vec3;
-        use crate::script_commands::{GET_CREATURES_IN_AOE, GET_OBJECTS_IN_AREA};
+        use crate::scripting::commands::{GET_CREATURES_IN_AOE, GET_OBJECTS_IN_AREA};
         use crate::test_support::call;
-        use crate::{AoeData, OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            game::combat::aoe::AoeData,
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
         use std::sync::Arc;
 
         /// The objects of the one array the command pushed.
@@ -2010,7 +2031,7 @@ mod tests {
         assert_eq!(stack.len(), 2);
         assert_eq!(stack[0], Value::Int(5));
         assert!(
-            matches!(&stack[1], Value::Engine(e) if e.kind == crate::commands::LOCATION),
+            matches!(&stack[1], Value::Engine(e) if e.kind == crate::game::commands::LOCATION),
             "{stack:?}"
         );
         let ops = vec![
@@ -2094,7 +2115,7 @@ mod tests {
     fn get_safe_location_0x0065b0d0_leaves_a_location_in_no_area_as_it_was() {
         let (mut w, _) = world();
         let at = Vec3::new(1.0, 2.0, 3.0);
-        let nowhere = crate::OBJECT_INVALID;
+        let nowhere = crate::scripting::value::OBJECT_INVALID;
         assert_eq!(get_safe_location(&mut w, nowhere, at, &Search(SafeSearch::Nothing)), at);
     }
 
@@ -2350,7 +2371,7 @@ mod tests {
         let b = creature(&mut w, area, 0, Vec3::new(3.0, 4.0, -1.0));
         let host = Sight::new(true);
         check_line_of_sight_object(&mut w, &[Value::Object(b), Value::Object(a)], Some(&host));
-        let eye = crate::combat::perception::EYE_HEIGHT;
+        let eye = crate::game::combat::perception::EYE_HEIGHT;
         assert_eq!(
             *host.rays.borrow(),
             [(Vec3::new(1.0, 2.0, 0.5 + eye), Vec3::new(3.0, 4.0, -1.0 + eye))]
@@ -2574,7 +2595,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::new(50.0, 50.0, 0.0));
         let host = Sight::new(true);
         check_line_of_sight_vector(&mut w, c, FROM, TO, Some(&host));
-        let eye = crate::combat::perception::EYE_HEIGHT;
+        let eye = crate::game::combat::perception::EYE_HEIGHT;
         assert_eq!(
             host.rays.borrow()[..],
             [(
@@ -2670,8 +2691,8 @@ mod tests {
         Functions::new(&mut w).anim_event_vfx_instant(c, "1514");
         let (target, e) = &w.instant_visuals[0];
         assert_eq!(*target, c);
-        assert_eq!(e.kind, crate::effects::TYPE_VISUAL_EFFECT);
-        assert_eq!(e.duration_type, crate::effects::DURATION_INSTANT);
+        assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
+        assert_eq!(e.duration_type, crate::game::effects::DURATION_INSTANT);
         assert_eq!(e.duration, 0.0);
         assert_eq!(e.ints, [1514]);
     }
@@ -2695,7 +2716,7 @@ mod tests {
         Functions::new(&mut w).anim_event_vfx_instant(c, "3");
         assert_eq!(w.instant_visuals.len(), 1);
         assert_eq!(w.instant_visuals[0].0, c);
-        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
         assert!(w.get(c).unwrap().effects.is_empty());
         assert!(w.get(other).unwrap().effects.is_empty());
     }
@@ -2703,8 +2724,8 @@ mod tests {
     // `CCObject::QueueJumpToLocation` (0x0073D080): a JumpToLocation built from its arguments, queued through
     // `QueueNewCommand` (0x0073D000) with player 0 and override -1.
 
-    use crate::commands::queue::{ADD_HARD_CLEAR, TABLE_COMMANDS};
-    use crate::{CommandData, JUMP_TO_LOCATION, PLAYER_COMMAND_ADDED, WAIT};
+    use crate::game::commands::queue::{ADD_HARD_CLEAR, TABLE_COMMANDS};
+    use crate::game::commands::{CommandData, JUMP_TO_LOCATION, PLAYER_COMMAND_ADDED, WAIT};
 
     /// commands.gda as the test's own: the jump's row hard-clears in both columns, every other row has none.
     struct JumpHardClears;
@@ -2871,9 +2892,9 @@ mod tests {
     /// SetObjectActive(c, FALSE, animation) (0x006618B0) on an active creature holding `effects`: it reads
     /// `GetTopEffectAnimationPriority` (0x0079F270, at 0x00661977) and plays the animation only with that at or below 0
     /// (0x00661AA0). Whether it played it: a PlayAnimation queued and the creature still active, deactivating.
-    fn deactivation_animated(effects: Vec<crate::effects::EffectData>) -> bool {
-        use crate::commands::PLAY_ANIMATION;
-        use crate::script_commands::SET_OBJECT_ACTIVE;
+    fn deactivation_animated(effects: Vec<crate::game::effects::EffectData>) -> bool {
+        use crate::game::commands::PLAY_ANIMATION;
+        use crate::scripting::commands::SET_OBJECT_ACTIVE;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = effects;
@@ -2903,10 +2924,10 @@ mod tests {
     }
 
     /// An effect of a type above the native ones, with an animation and the stored priority given.
-    fn shown_effect(priority: i32) -> crate::effects::EffectData {
+    fn shown_effect(priority: i32) -> crate::game::effects::EffectData {
         /// Fixture: effects.gda's stun.
         const KIND: i32 = 1027;
-        crate::effects::EffectData {
+        crate::game::effects::EffectData {
             kind: KIND,
             animation: DEACTIVATE_ANIMATION,
             priority,
@@ -2927,11 +2948,11 @@ mod tests {
     /// SetObjectActive (0x006618B0) plays no clip under it.
     #[test]
     fn get_top_effect_animation_priority_0x0079f270_a_death_top_is_999() {
-        let death = crate::effects::EffectData {
-            duration_type: crate::effects::DURATION_DEATH,
+        let death = crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_DEATH,
             ..shown_effect(0)
         };
-        assert_eq!(crate::effects::animation::animation_priority(&death), 999);
+        assert_eq!(crate::game::effects::animation::animation_priority(&death), 999);
         assert!(!deactivation_animated(vec![death]));
     }
 
@@ -2941,7 +2962,7 @@ mod tests {
     #[test]
     fn get_top_effect_animation_priority_0x0079f270_answers_0_without_a_top() {
         assert!(deactivation_animated(vec![shown_effect(0)]));
-        let unanimated = crate::effects::EffectData {
+        let unanimated = crate::game::effects::EffectData {
             animation: 0,
             ..shown_effect(5)
         };
@@ -3011,7 +3032,7 @@ mod tests {
     /// +0x4DC (0x0066C109); a creature, which has no such slot, is given nothing and the script goes on.
     #[test]
     fn set_object_property_0x0066be50_aoe_flags_keeps_the_int_whole() {
-        use crate::script_commands::SET_AOE_FLAGS;
+        use crate::scripting::commands::SET_AOE_FLAGS;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
@@ -3028,7 +3049,7 @@ mod tests {
         let pushed = crate::test_support::call(
             w,
             hero,
-            crate::script_commands::UT_GET_NEAREST_OBJECT_BY_TAG,
+            crate::scripting::commands::UT_GET_NEAREST_OBJECT_BY_TAG,
             &[
                 Value::Object(from),
                 Value::String(Arc::from(tag)),
@@ -3122,17 +3143,25 @@ mod tests {
 mod orientation_tests {
     use crate::math::Vec3;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::{Data, Functions, Machine, ObjectType, Op, Script, Value, placeable_update_turn, ring_facing};
+    use crate::{
+        game::combat::melee_ring::ring_facing,
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::{ObjectType, game::Data, objects::placeables::placeable_update_turn},
+    };
     use std::sync::Arc;
 
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         GET_ANGLE_BETWEEN_OBJECTS, GET_FACING, GET_LOCATION, GET_ORIENTATION, SET_FACING, SET_FACING_POSITION,
         SET_LOCATION, SET_OBJECT_ACTIVE, SET_ORIENTATION,
     };
 
     /// A command of (object, vector) run by `o`, as a script's ACTION runs it: the vector one argument of three floats, x pushed
     /// first, then the object on top.
-    fn call_with_vector(w: &mut crate::World, o: u32, command: u16, v: Vec3) {
+    fn call_with_vector(w: &mut crate::world::World, o: u32, command: u16, v: Vec3) {
         let mut ops: Vec<Op> = v.to_array().iter().map(|&c| Op::Const(Value::Float(c))).collect();
         ops.push(Op::Const(Value::Object(o)));
         ops.push(Op::Action { command, args: 2 });
@@ -3149,7 +3178,7 @@ mod orientation_tests {
     }
 
     /// What `GetOrientation` (0x00655290) gives: +0x130 as it is.
-    fn orientation(w: &mut crate::World, o: u32) -> Vec3 {
+    fn orientation(w: &mut crate::world::World, o: u32) -> Vec3 {
         match call(w, o, GET_ORIENTATION, &[Value::Object(o)])[..] {
             [Value::Float(x), Value::Float(y), Value::Float(z)] => Vec3::new(x, y, z),
             ref other => panic!("{other:?}"),
@@ -3210,7 +3239,7 @@ mod orientation_tests {
     }
 
     /// GetAngleBetweenObjects(A, B) as a script calls it, run by A.
-    fn angle_between(w: &mut crate::World, a: u32, b: u32) -> f32 {
+    fn angle_between(w: &mut crate::world::World, a: u32, b: u32) -> f32 {
         match call(w, a, GET_ANGLE_BETWEEN_OBJECTS, &[Value::Object(a), Value::Object(b)])[..] {
             [Value::Float(f)] => f,
             ref other => panic!("{other:?}"),
@@ -3218,7 +3247,7 @@ mod orientation_tests {
     }
 
     /// A creature at `at` whose +0x130 is `facing`.
-    fn facer(w: &mut crate::World, area: u32, at: Vec3, facing: Vec3) -> u32 {
+    fn facer(w: &mut crate::world::World, area: u32, at: Vec3, facing: Vec3) -> u32 {
         let c = creature(w, area, 0, at);
         w.get_mut(c).unwrap().orientation = facing;
         c
@@ -3244,7 +3273,7 @@ mod orientation_tests {
         let gone = a + 1000;
         assert_eq!(angle_between(&mut w, a, gone), 0.0);
         assert_eq!(angle_between(&mut w, gone, a), 0.0);
-        assert_eq!(angle_between(&mut w, crate::OBJECT_INVALID, a), 0.0);
+        assert_eq!(angle_between(&mut w, crate::scripting::value::OBJECT_INVALID, a), 0.0);
     }
 
     /// `GetObjectById` (0x005D5BE0, called at 0x00655959 and 0x0065596B) answers null for an area, the module and the
@@ -3320,7 +3349,7 @@ mod orientation_tests {
     fn set_orientation_stores_the_normalized_vector_with_its_tilt() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let set = |w: &mut crate::World, v: Vec3| call_with_vector(w, c, SET_ORIENTATION, v);
+        let set = |w: &mut crate::world::World, v: Vec3| call_with_vector(w, c, SET_ORIENTATION, v);
         set(&mut w, Vec3::new(0.0, 3.0, 4.0));
         assert!(near(orientation(&mut w, c), Vec3::new(0.0, 0.6, 0.8)));
         // Its yaw is north, the engine angle 0, the script's 180.
@@ -3353,7 +3382,13 @@ mod orientation_tests {
             near(orientation(&mut w, b), Vec3::new(0.0, 0.6, 0.8)),
             "the tilt goes with the location"
         );
-        let nowhere = call(&mut w, a, GET_LOCATION, &[Value::Object(crate::OBJECT_INVALID)]).remove(0);
+        let nowhere = call(
+            &mut w,
+            a,
+            GET_LOCATION,
+            &[Value::Object(crate::scripting::value::OBJECT_INVALID)],
+        )
+        .remove(0);
         call(&mut w, b, SET_LOCATION, &[Value::Object(b), nowhere]);
         assert_eq!(orientation(&mut w, b), Vec3::ZERO);
         assert!((ring_facing(w.get(b).unwrap()) - 90.0).abs() < 1e-3);
@@ -3367,7 +3402,7 @@ mod orientation_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let face_up_north =
-            |w: &mut crate::World| call_with_vector(w, c, SET_FACING_POSITION, Vec3::new(0.0, 3.0, 4.0));
+            |w: &mut crate::world::World| call_with_vector(w, c, SET_FACING_POSITION, Vec3::new(0.0, 3.0, 4.0));
         face_up_north(&mut w);
         assert!(
             near(orientation(&mut w, c), Vec3::new(0.0, 1.0, 0.0)),
@@ -3448,7 +3483,13 @@ mod orientation_tests {
     #[test]
     fn set_facing_position_0x006556b0_leaves_an_area_the_module_and_the_party_alone() {
         let (mut w, area) = world();
-        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
+        let party = w.add(
+            ObjectType::Party,
+            "",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         let before = Vec3::new(0.0, 1.0, 0.0);
         for o in [area, w.module(), party] {
             w.get_mut(o).unwrap().orientation = before;
@@ -3468,7 +3509,7 @@ mod orientation_tests {
         let before = Vec3::new(0.0, 1.0, 0.0);
         w.get_mut(c).unwrap().orientation = before;
         let cells = [
-            Value::Object(crate::OBJECT_INVALID),
+            Value::Object(crate::scripting::value::OBJECT_INVALID),
             Value::Float(5.0),
             Value::Float(0.0),
             Value::Float(0.0),
@@ -3483,7 +3524,13 @@ mod orientation_tests {
     #[test]
     fn set_orientation_0x00655340_leaves_an_area_the_module_and_the_party_alone() {
         let (mut w, area) = world();
-        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
+        let party = w.add(
+            ObjectType::Party,
+            "",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         let before = Vec3::new(0.0, 1.0, 0.0);
         for o in [area, w.module(), party] {
             w.get_mut(o).unwrap().orientation = before;
@@ -3501,7 +3548,7 @@ mod orientation_tests {
         let before = Vec3::new(0.0, 1.0, 0.0);
         w.get_mut(c).unwrap().orientation = before;
         let cells = [
-            Value::Object(crate::OBJECT_INVALID),
+            Value::Object(crate::scripting::value::OBJECT_INVALID),
             Value::Float(0.0),
             Value::Float(0.0),
             Value::Float(3.0),
@@ -3564,7 +3611,12 @@ mod orientation_tests {
     fn get_orientation_0x00655290_of_no_object_is_zero() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(crate::OBJECT_INVALID)]);
+        let got = call(
+            &mut w,
+            c,
+            GET_ORIENTATION,
+            &[Value::Object(crate::scripting::value::OBJECT_INVALID)],
+        );
         assert_eq!(got, [Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
     }
 
@@ -3585,7 +3637,13 @@ mod orientation_tests {
     fn get_orientation_0x00655290_of_the_module_or_the_party_is_zero() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let party = w.add(ObjectType::Party, "", "", crate::OBJECT_INVALID, Vec3::ZERO);
+        let party = w.add(
+            ObjectType::Party,
+            "",
+            "",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
         for o in [w.module(), party] {
             w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
             let got = call(&mut w, c, GET_ORIENTATION, &[Value::Object(o)]);
@@ -3606,7 +3664,7 @@ mod orientation_tests {
             got,
             [under.clone(), Value::Float(0.0), Value::Float(1.0), Value::Float(0.0)]
         );
-        let none = Value::Object(crate::OBJECT_INVALID);
+        let none = Value::Object(crate::scripting::value::OBJECT_INVALID);
         let got = call_counted(&mut w, c, GET_ORIENTATION, &[none, under.clone()], 1);
         assert_eq!(got, [under, Value::Float(0.0), Value::Float(0.0), Value::Float(0.0)]);
     }
@@ -3634,7 +3692,7 @@ mod orientation_tests {
 
     /// A placement saved and read again, as a save writes field 5 (`CCObject::SaveToStruct` 0x00697EE0, 0x00697F34 to
     /// 0x00697FAD) and a load reads it (`LoadPlacementFromStruct` 0x00697B50: `GetYAxis` 0x004CBD30 into +0x130).
-    fn saved_and_read(o: &crate::Object) -> Vec3 {
+    fn saved_and_read(o: &crate::world::Object) -> Vec3 {
         o.saved_rotation().y_axis()
     }
 
@@ -3644,7 +3702,7 @@ mod orientation_tests {
     #[test]
     fn save_to_struct_0x00697ee0_keeps_a_modelless_objects_vector_through_a_save() {
         let (mut w, area) = world();
-        let wp = w.add(crate::ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
+        let wp = w.add(crate::world::ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let (s, k) = 30f32.to_radians().sin_cos();
         for v in [Vec3::new(-s, k, 0.0), Vec3::new(-s * 0.6, k * 0.6, 0.8)] {
             w.get_mut(wp).unwrap().orientation = v;
@@ -3696,7 +3754,7 @@ mod orientation_tests {
     fn save_to_struct_0x00697ee0_writes_a_placeables_model_turn() {
         use crate::math::Quat;
         let (mut w, area) = world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let loaded = Quat::from_yaw_pitch_roll(40.0, 10.0, 20.0);
         w.get_mut(p).unwrap().load_rotation(loaded);
         assert_eq!(w.get(p).unwrap().saved_rotation(), loaded, "untouched: the file's bits");
@@ -3765,12 +3823,19 @@ mod orientation_tests {
 #[cfg(test)]
 mod set_location_area_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         GET_AREA_FROM_LOCATION, GET_FACING_FROM_LOCATION, GET_ORIENTATION_FROM_LOCATION, GET_POSITION_FROM_LOCATION,
         LOCATION, SET_LOCATION_AREA,
     };
     use crate::test_support::{creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// `read(SetLocationArea(Location(area, at, facing), to))` as a script runs it, or `read(Location(area, at, facing))`
@@ -3872,13 +3937,20 @@ mod set_location_area_tests {
 /// the vector copied over the location's position (0x0065B5DA..0x0065B5DF) and the location pushed back (0x0065B5EF).
 #[cfg(test)]
 mod set_location_position_tests {
-    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::script_commands::SET_LOCATION_POSITION;
+    use crate::scripting::commands::SET_LOCATION_POSITION;
     use crate::scripting::value::Engine;
     use crate::test_support::{call_counted, world};
     use crate::world::EngineData;
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn given(area: u32) -> Location {
@@ -4026,13 +4098,20 @@ mod set_location_position_tests {
 #[cfg(test)]
 mod set_location_facing_tests {
     use super::{SET_LOCATION_FACING_Y_SCALE, set_location_facing};
-    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
+    use crate::scripting::commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_FACING};
     use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
     use crate::world::EngineData;
-    use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::World,
+    };
     use std::sync::Arc;
 
     fn given(area: u32) -> Location {
@@ -4114,7 +4193,7 @@ mod set_location_facing_tests {
         let e = set_location_facing(given(area), 37.5).vector();
         assert_eq!(v, [Value::Float(e.x), Value::Float(e.y), Value::Float(e.z)]);
         // GetFacingFromLocation (0x0065B630) mirrors the y back: the script facing given.
-        let facing = crate::commands::get_facing_from_location(&held(&w, &out[0]));
+        let facing = crate::game::commands::get_facing_from_location(&held(&w, &out[0]));
         assert!((facing - 37.5).abs() < 1e-4, "{facing}");
     }
 
@@ -4155,13 +4234,20 @@ mod set_location_facing_tests {
 #[cfg(test)]
 mod get_orientation_from_location_tests {
     use super::set_location_facing;
-    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::script_commands::GET_ORIENTATION_FROM_LOCATION;
+    use crate::scripting::commands::GET_ORIENTATION_FROM_LOCATION;
     use crate::scripting::value::Engine;
     use crate::test_support::{call, world};
     use crate::world::EngineData;
-    use crate::{Functions, Machine, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::World,
+    };
     use std::sync::Arc;
 
     fn handle(w: &mut World, l: Location) -> Value {
@@ -4255,13 +4341,20 @@ mod get_orientation_from_location_tests {
 #[cfg(test)]
 mod set_location_orientation_tests {
     use super::set_location_orientation;
-    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::script_commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
+    use crate::scripting::commands::{GET_ORIENTATION_FROM_LOCATION, SET_LOCATION_ORIENTATION};
     use crate::scripting::value::Engine;
     use crate::test_support::{call, call_counted, world};
     use crate::world::EngineData;
-    use crate::{Functions, Machine, OBJECT_INVALID, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::World,
+    };
     use std::sync::Arc;
 
     fn given(area: u32) -> Location {
@@ -4400,9 +4493,16 @@ mod set_location_orientation_tests {
 #[cfg(test)]
 mod is_object_hostile_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
+    use crate::scripting::commands::{IS_OBJECT_HOSTILE, SET_REACTION_OVERRIDE};
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn hostile(w: &mut World, a: u32, b: u32) -> Vec<Value> {
@@ -4519,15 +4619,22 @@ mod is_object_hostile_tests {
 /// CCObject's +0x2E0) asked for a location by name (`ForScript_GetLocalLocation` 0x00702FE0); no table, the null location.
 #[cfg(test)]
 mod get_local_location_tests {
-    use crate::commands::{LOCATION as LOCATION_KIND, Location};
+    use crate::game::commands::{LOCATION as LOCATION_KIND, Location};
     use crate::math::Vec3;
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         GET_FACING_FROM_LOCATION, GET_LOCAL_LOCATION, SET_LOCAL_LOCATION, SET_LOCATION_POSITION,
     };
     use crate::scripting::value::Engine;
     use crate::test_support::{call, call_counted, creature, world};
     use crate::world::EngineData;
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// What GetLocalLocation(o, name) pushes.
@@ -4732,7 +4839,7 @@ mod get_local_location_tests {
     /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
     struct Declared;
 
-    impl crate::Data for Declared {
+    impl crate::world::game::Data for Declared {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -4748,7 +4855,13 @@ mod get_local_location_tests {
     }
 
     /// SetLocalLocation(o, name, the location handle `l`) run by the hero over `host`; the stack it leaves.
-    fn set_local_location(w: &mut World, o: u32, name: &str, l: Value, host: Option<&dyn crate::Data>) -> Vec<Value> {
+    fn set_local_location(
+        w: &mut World,
+        o: u32,
+        name: &str,
+        l: Value,
+        host: Option<&dyn crate::world::game::Data>,
+    ) -> Vec<Value> {
         let ops = vec![
             Op::Const(l),
             Op::Const(Value::String(Arc::from(name))),
@@ -4969,14 +5082,17 @@ mod get_local_location_tests {
 #[cfg(test)]
 mod reactivate_hostiles_tests {
     use crate::math::Vec3;
-    use crate::{GameMode, ObjectType, World};
+    use crate::{
+        gui::GameMode,
+        world::{ObjectType, World},
+    };
 
     /// A world whose controlled creature is in an area, and the area.
     fn scene() -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -4985,7 +5101,7 @@ mod reactivate_hostiles_tests {
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", group);
-        crate::combat::perception::cache_hostility(w, c);
+        crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
     }
@@ -5084,16 +5200,19 @@ mod reactivate_hostiles_tests {
 /// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
 #[cfg(test)]
 mod deactivate_hostiles_tests {
-    use crate::combat::perception::IS_HOSTILE;
+    use crate::game::combat::perception::IS_HOSTILE;
     use crate::math::Vec3;
-    use crate::{GameMode, ObjectType, World};
+    use crate::{
+        gui::GameMode,
+        world::{ObjectType, World},
+    };
 
     /// A world whose controlled creature is in an area, and the area.
     fn scene() -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         (w, area)
     }
 
@@ -5102,7 +5221,7 @@ mod deactivate_hostiles_tests {
     fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", group);
-        crate::combat::perception::cache_hostility(w, c);
+        crate::game::combat::perception::cache_hostility(w, c);
         w.set_dead_for_test(c, false);
         c
     }
@@ -5184,7 +5303,7 @@ mod deactivate_hostiles_tests {
         w.get_mut(ally)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         w.deactivate_hostiles();
         assert!(active(&w, ally));
         assert_eq!(w.dialog_deactivated, [ally]);
@@ -5223,11 +5342,15 @@ mod deactivate_hostiles_tests {
 /// `CCPlaceable::SetActive` 0x0074F200), for objects outside the active party.
 #[cfg(test)]
 mod clear_type2_effect_visuals_in_area_tests {
-    use crate::effects::{EffectData, EngineArguments, TYPE_VISUAL_EFFECT};
+    use crate::game::effects::{EffectData, EngineArguments, TYPE_VISUAL_EFFECT};
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::world::HolderEffects;
-    use crate::{Functions, GameMode, ObjectType, World};
+    use crate::{
+        gui::GameMode,
+        scripting::functions::Functions,
+        world::{ObjectType, World},
+    };
 
     /// A host whose placeable state rows offer the placeable's appearance as Action0 and nothing else.
     struct Chests;
@@ -5269,7 +5392,7 @@ mod clear_type2_effect_visuals_in_area_tests {
         let c = w.add(ObjectType::Creature, "corpse", "corpse", area, Vec3::ZERO);
         w.set_dead_for_test(c, true);
         w.set_money(c, 5);
-        assert!(crate::creature_should_show_interactive_effect(w, c));
+        assert!(crate::world::creature::creature_should_show_interactive_effect(w, c));
         c
     }
 
@@ -5286,7 +5409,7 @@ mod clear_type2_effect_visuals_in_area_tests {
     fn drain(w: &mut World) {
         let mut f = Functions::new(w);
         f.data = Some(&Chests);
-        crate::apply_requested_effects(&mut f);
+        crate::game::effects::apply_requested_effects(&mut f);
     }
 
     fn stopped(w: &World, o: u32) -> Vec<bool> {
@@ -5478,7 +5601,11 @@ mod set_active_tests {
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::world::HolderEffects;
-    use crate::{CommandData, GameMode, ObjectType, WAIT, World};
+    use crate::{
+        game::commands::{CommandData, WAIT},
+        gui::GameMode,
+        world::{ObjectType, World},
+    };
 
     fn wait(is_static: bool) -> CommandData {
         CommandData {
@@ -5535,16 +5662,19 @@ mod set_active_tests {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.set_active(p, false);
-        assert_eq!(crate::party::held_ai_level(&w, p), -1);
+        assert_eq!(crate::game::party::held_ai_level(&w, p), -1);
         w.set_active(p, true);
-        assert!(crate::party::held_ai_level(&w, p) >= 0);
+        assert!(crate::game::party::held_ai_level(&w, p) >= 0);
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.party_state.selection = vec![c];
         w.get_mut(c).unwrap().state.insert("ai_level", -1);
         assert!(w.get(c).unwrap().active);
         w.set_active(c, true);
-        assert_eq!(crate::party::ai_level(&w, c), crate::party::chosen_ai_level(&w, c));
-        assert_ne!(crate::party::ai_level(&w, c), -1);
+        assert_eq!(
+            crate::game::party::ai_level(&w, c),
+            crate::game::party::chosen_ai_level(&w, c)
+        );
+        assert_ne!(crate::game::party::ai_level(&w, c), -1);
     }
 
     /// 0x00698D85: a deactivation is `SetVisible(0)`, for any kind of object.
@@ -5591,10 +5721,13 @@ mod set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.set_active(c, false);
-        assert_eq!(crate::party::band(&w, c), Some(crate::party::DEACTIVATED_BAND));
-        assert!(!crate::party::scene_controlled_list(&w, |_| true).contains(&c));
+        assert_eq!(
+            crate::game::party::band(&w, c),
+            Some(crate::game::party::DEACTIVATED_BAND)
+        );
+        assert!(!crate::game::party::scene_controlled_list(&w, |_| true).contains(&c));
         w.set_active(c, true);
-        assert!(crate::party::scene_controlled_list(&w, |_| true).contains(&c));
+        assert!(crate::game::party::scene_controlled_list(&w, |_| true).contains(&c));
     }
 
     /// `ResumeEffects` (0x006978F0 at 0x00698E22) for an activation that changes the byte; none for one that does not.
@@ -5642,7 +5775,8 @@ mod set_active_tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY).then_some(0.5)
+            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY)
+                .then_some(0.5)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -5650,15 +5784,15 @@ mod set_active_tests {
     }
 
     /// A temporary grab of an ability, with an animation and a priority: sync where the ability has a sync row.
-    fn grab(id: i32, ability: i32) -> crate::effects::EffectData {
-        crate::effects::EffectData {
+    fn grab(id: i32, ability: i32) -> crate::game::effects::EffectData {
+        crate::game::effects::EffectData {
             id,
-            kind: crate::sync::TYPE_GRABBED,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            kind: crate::game::sync::TYPE_GRABBED,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             ability,
             animation: 148,
             priority: 981,
-            ..crate::effects::EffectData::default()
+            ..crate::game::effects::EffectData::default()
         }
     }
 
@@ -5720,7 +5854,11 @@ mod set_active_tests {
 mod creature_set_active_tests {
     use crate::math::{Vec2, Vec3};
     use crate::test_support::{creature, world};
-    use crate::{CommandData, GameMode, ObjectType, WAIT, World};
+    use crate::{
+        game::commands::{CommandData, WAIT},
+        gui::GameMode,
+        world::{ObjectType, World},
+    };
     use std::cell::Cell;
 
     /// Fixture: the host's ground height.
@@ -5750,10 +5888,20 @@ mod creature_set_active_tests {
         fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(false)
         }
-        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+        fn controllers_overlap(
+            &self,
+            _: crate::world::placement::Placed,
+            _: crate::world::placement::Placed,
+        ) -> Option<bool> {
             Some(false)
         }
-        fn snap_location(&self, _: Vec3, _: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+        fn snap_location(
+            &self,
+            _: Vec3,
+            _: f32,
+            _: Option<Vec2>,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
             self.searches.set(self.searches.get() + 1);
             Some(Some(FOUND))
         }
@@ -5810,7 +5958,7 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::ACTIVE);
         o.deactivating = true;
         o.commands.push_back(wait());
         o.creature.pool = Some(crate::world::pool::PoolRef {
@@ -5851,7 +5999,7 @@ mod creature_set_active_tests {
         w.get_mut(a)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         w.set_active(a, false);
         assert!(w.sync_rate_runs(a), "a party member returns before the pair");
         w.get_mut(a).unwrap().state.insert("follower_state", 0);
@@ -5971,7 +6119,10 @@ mod creature_set_active_tests {
     /// with the host's ground: the creature is snapped inside the command.
     #[test]
     fn creature_set_active_0x006b5d90_a_scripts_activation_snaps_the_creature() {
-        use crate::{Machine, Op, Script, Value};
+        use crate::scripting::{
+            machine::{Machine, Op, Script},
+            value::Value,
+        };
         let (mut w, area) = world();
         let c = alive(&mut w, area);
         w.set_active(c, false);
@@ -5979,7 +6130,7 @@ mod creature_set_active_tests {
         let cells = [Value::Object(c), Value::Int(1), Value::Int(0), Value::Int(0)];
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::script_commands::SET_OBJECT_ACTIVE,
+            command: crate::scripting::commands::SET_OBJECT_ACTIVE,
             args: 4,
         });
         ops.push(Op::Retn);
@@ -6016,10 +6167,17 @@ mod creature_set_active_tests {
 mod get_local_player_tests {
     use super::{NO_TABLE_PLAYER, PLAYER};
     use crate::math::Vec3;
-    use crate::script_commands::GET_LOCAL_PLAYER;
+    use crate::scripting::commands::GET_LOCAL_PLAYER;
     use crate::scripting::value::Engine;
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn player(id: u64) -> Value {
@@ -6090,7 +6248,7 @@ mod get_local_player_tests {
         let x = w.get_mut(c).unwrap();
         x.locals
             .locations
-            .insert("L".to_owned(), crate::commands::Location::empty());
+            .insert("L".to_owned(), crate::game::commands::Location::empty());
         x.locals.resources.insert("L".to_owned(), "r".to_owned());
         assert_eq!(get_local_player(&mut w, c, "L"), player(0));
         put(&mut w, c, "L", player(5));
@@ -6179,16 +6337,23 @@ mod get_local_player_tests {
 mod set_local_player_tests {
     use super::PLAYER;
     use crate::math::Vec3;
-    use crate::script_commands::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
+    use crate::scripting::commands::{GET_LOCAL_PLAYER, SET_LOCAL_PLAYER};
     use crate::scripting::value::Engine;
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
     struct Declared;
 
-    impl crate::Data for Declared {
+    impl crate::world::game::Data for Declared {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -6356,7 +6521,7 @@ mod set_local_player_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         declare(&mut w, c, "P");
         let other = Value::Engine(Engine {
-            kind: crate::effects::EFFECT,
+            kind: crate::game::effects::EFFECT,
             id: 1,
         });
         let cases = [
@@ -6408,9 +6573,16 @@ mod set_local_player_tests {
 #[cfg(test)]
 mod get_local_resource_tests {
     use crate::math::Vec3;
-    use crate::script_commands::GET_LOCAL_RESOURCE;
+    use crate::scripting::commands::GET_LOCAL_RESOURCE;
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn resource(r: &str) -> Value {
@@ -6576,15 +6748,22 @@ mod get_local_resource_tests {
 #[cfg(test)]
 mod set_local_resource_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{GET_LOCAL_RESOURCE, SET_LOCAL_RESOURCE};
+    use crate::scripting::commands::{GET_LOCAL_RESOURCE, SET_LOCAL_RESOURCE};
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// A host whose objects' locals are declared by their templates (`Data::locals_declared_first`).
     struct Declared;
 
-    impl crate::Data for Declared {
+    impl crate::world::game::Data for Declared {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -6757,12 +6936,19 @@ mod set_local_resource_tests {
 /// (0x005D5BE0) asked to destroy itself through its slot 0x198 (`CCObject::ForScript_DestroyObject` 0x00696A60).
 #[cfg(test)]
 mod destroy_object_tests {
-    use crate::items::{ItemData, ItemTemplate};
+    use crate::game::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
-    use crate::script_commands::DESTROY_OBJECT;
+    use crate::scripting::commands::DESTROY_OBJECT;
     use crate::test_support::{call, creature, world};
     use crate::world::destroy::{DESTROY_EVENT, due_at};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// DestroyObject(o, ms) run by the hero.
@@ -6890,7 +7076,10 @@ mod destroy_object_tests {
         let mut data = ItemData::of(&ItemTemplate::default());
         data.owner = c;
         w.get_mut(item).unwrap().item = Some(data);
-        w.get_mut(c).unwrap().equipped.insert(crate::items::SLOT_MAIN, item);
+        w.get_mut(c)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_MAIN, item);
         destroy_object(&mut w, item, 0);
         assert!(w.get(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
         let x = w.get(item).expect("not destroyed before its event");
@@ -6991,9 +7180,16 @@ mod destroy_object_tests {
 #[cfg(test)]
 mod is_destroyable_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{IS_DESTROYABLE, SET_DESTROYABLE};
+    use crate::scripting::commands::{IS_DESTROYABLE, SET_DESTROYABLE};
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn is_destroyable(w: &mut World, o: u32) -> Vec<Value> {
@@ -7082,9 +7278,16 @@ mod is_destroyable_tests {
 #[cfg(test)]
 mod set_destroyable_tests {
     use crate::math::Vec3;
-    use crate::script_commands::{DESTROY_OBJECT, IS_DESTROYABLE, SET_DESTROYABLE};
+    use crate::scripting::commands::{DESTROY_OBJECT, IS_DESTROYABLE, SET_DESTROYABLE};
     use crate::test_support::{call, creature, world};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn set_destroyable(w: &mut World, o: u32, v: i32) -> Vec<Value> {
@@ -7216,13 +7419,20 @@ mod set_destroyable_tests {
 /// 0x124 called with the value's low 16 bits and the flag 1; nothing pushed.
 #[cfg(test)]
 mod set_health_tests {
-    use crate::combat::HEALTH;
-    use crate::effects::DURATION_DEATH;
+    use crate::game::combat::HEALTH;
+    use crate::game::effects::DURATION_DEATH;
     use crate::math::Vec3;
-    use crate::script_commands::{GET_HEALTH, SET_PLACEABLE_HEALTH};
+    use crate::scripting::commands::{GET_HEALTH, SET_PLACEABLE_HEALTH};
     use crate::test_support::{call, creature, world};
     use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     /// A world whose health is a depletable from 0 to 999, and a creature at 50 of 50.
@@ -7390,13 +7600,20 @@ mod set_health_tests {
 /// its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
 #[cfg(test)]
 mod get_max_health_tests {
-    use crate::combat::HEALTH;
+    use crate::game::combat::HEALTH;
     use crate::math::Vec3;
-    use crate::script_commands::DEPRECATED_GET_MAX_HEALTH;
+    use crate::scripting::commands::DEPRECATED_GET_MAX_HEALTH;
     use crate::test_support::{call, creature, world};
     use crate::world::objects::MAX_HEALTH;
     use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows};
-    use crate::{Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn get_max_health(w: &mut World, o: u32) -> Vec<Value> {
@@ -7509,7 +7726,7 @@ mod get_max_health_tests {
             Op::Const(Value::Int(5)),
             Op::Const(cell),
             Op::Action {
-                command: crate::script_commands::GET_NAME_STRREF,
+                command: crate::scripting::commands::GET_NAME_STRREF,
                 args: 1,
             },
             Op::Retn,
@@ -7525,7 +7742,7 @@ mod get_max_health_tests {
     /// for any kind of object `GetObjectById` (0x005D5BE0) finds.
     #[test]
     fn get_name_strref_0x00669370_answers_the_strref_set_loc_name_gave() {
-        use crate::script_commands::SET_LOC_NAME;
+        use crate::scripting::commands::SET_LOC_NAME;
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
@@ -7593,11 +7810,18 @@ mod get_max_health_tests {
 
 #[cfg(test)]
 mod get_m2da_rows_tests {
-    use crate::effects::TYPE_VISUAL_EFFECT;
+    use crate::game::effects::TYPE_VISUAL_EFFECT;
     use crate::math::Vec3;
-    use crate::script_commands::{GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS};
+    use crate::scripting::commands::{GET_M2DA_ROW_ID_FROM_ROW_INDEX, GET_M2DA_ROWS};
     use crate::test_support::{creature, world};
-    use crate::{Data, Functions, Machine, OBJECT_INVALID, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::{OBJECT_INVALID, Value},
+        },
+        world::{ObjectType, World, game::Data},
+    };
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -7608,7 +7832,7 @@ mod get_m2da_rows_tests {
         asked: RefCell<Vec<(i32, String)>>,
     }
 
-    impl crate::Data for Rows {
+    impl crate::world::game::Data for Rows {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -7729,7 +7953,7 @@ mod get_m2da_rows_tests {
         asked: RefCell<Vec<(i32, i32, String)>>,
     }
 
-    impl crate::Data for RowIds {
+    impl crate::world::game::Data for RowIds {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -7860,7 +8084,7 @@ mod get_m2da_rows_tests {
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
-            command: crate::script_commands::SET_PLOT_GIVER,
+            command: crate::scripting::commands::SET_PLOT_GIVER,
             args: 2,
         });
         ops.push(Op::Retn);
@@ -7983,22 +8207,22 @@ mod get_m2da_rows_tests {
                 _ => None,
             }
         }
-        fn plot(&self, plot: &str) -> Option<Arc<crate::PlotData>> {
-            let flag = |id: i32, journal: u32| crate::PlotFlagData {
+        fn plot(&self, plot: &str) -> Option<Arc<crate::world::plots::PlotData>> {
+            let flag = |id: i32, journal: u32| crate::world::plots::PlotFlagData {
                 id,
                 journal,
-                ..crate::PlotFlagData::default()
+                ..crate::world::plots::PlotFlagData::default()
             };
             let (guid, resref, flags) = match plot {
                 "GUIDX" | "plt_x" => ("GUIDX", "plt_x", vec![flag(1, 10), flag(2, u32::MAX), flag(3, 99)]),
                 "GUIDY" | "plt_y" => ("GUIDY", "plt_y", vec![flag(1, 20)]),
                 _ => return None,
             };
-            Some(Arc::new(crate::PlotData {
+            Some(Arc::new(crate::world::plots::PlotData {
                 guid: guid.into(),
                 resref: resref.into(),
                 flags,
-                ..crate::PlotData::default()
+                ..crate::world::plots::PlotData::default()
             }))
         }
     }
@@ -8011,7 +8235,7 @@ mod get_m2da_rows_tests {
         let mut ops = vec![Op::Const(Value::Int(7))];
         ops.extend(args.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
-            command: crate::script_commands::GET_PLOT_SUMMARY,
+            command: crate::scripting::commands::GET_PLOT_SUMMARY,
             args: 2,
         });
         ops.push(Op::Retn);
@@ -8122,14 +8346,14 @@ mod get_m2da_rows_tests {
 
     /// A visual effect (type 4) held by `objects` with `vectors`, as its handle.
     fn visual_effect(w: &mut World, kind: i32, objects: Vec<u32>, vectors: Vec<Vec3>) -> Value {
-        let id = w.keep(crate::world::EngineData::Effect(crate::effects::EffectData {
+        let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
             kind,
             objects,
             vectors,
-            ..crate::effects::EffectData::default()
+            ..crate::game::effects::EffectData::default()
         }));
         Value::Engine(crate::scripting::value::Engine {
-            kind: crate::effects::EFFECT,
+            kind: crate::game::effects::EFFECT,
             id,
         })
     }
@@ -8140,7 +8364,7 @@ mod get_m2da_rows_tests {
             Op::Const(Value::Int(7)),
             Op::Const(arg),
             Op::Action {
-                command: crate::script_commands::GET_VISUAL_EFFECT_LOCATION,
+                command: crate::scripting::commands::GET_VISUAL_EFFECT_LOCATION,
                 args: 1,
             },
             Op::Retn,
@@ -8154,7 +8378,7 @@ mod get_m2da_rows_tests {
     }
 
     /// The location GetVisualEffectLocation answers for `effect`.
-    fn visual_effect_location(w: &mut World, effect: Value) -> crate::commands::Location {
+    fn visual_effect_location(w: &mut World, effect: Value) -> crate::game::commands::Location {
         let (ok, stack) = get_visual_effect_location_run(w, effect);
         assert!(ok);
         match &stack[..] {
@@ -8172,7 +8396,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 0.6, 0.8);
-        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -8186,7 +8410,7 @@ mod get_m2da_rows_tests {
         let (mut w, area) = world();
         let e = visual_effect(
             &mut w,
-            crate::effects::TYPE_VISUAL_EFFECT,
+            crate::game::effects::TYPE_VISUAL_EFFECT,
             vec![area],
             vec![Vec3::new(3.0, 4.0, 5.0), Vec3::new(0.0, 0.6, 0.8)],
         );
@@ -8218,7 +8442,7 @@ mod get_m2da_rows_tests {
             let e = visual_effect(&mut w, kind, vec![c], vec![]);
             assert_eq!(
                 visual_effect_location(&mut w, e),
-                crate::commands::Location::empty(),
+                crate::game::commands::Location::empty(),
                 "{kind}"
             );
         }
@@ -8230,11 +8454,14 @@ mod get_m2da_rows_tests {
         let (mut w, _) = world();
         let e = visual_effect(
             &mut w,
-            crate::effects::TYPE_VISUAL_EFFECT,
+            crate::game::effects::TYPE_VISUAL_EFFECT,
             vec![987_654],
             vec![Vec3::new(1.0, 1.0, 1.0)],
         );
-        assert_eq!(visual_effect_location(&mut w, e), crate::commands::Location::empty());
+        assert_eq!(
+            visual_effect_location(&mut w, e),
+            crate::game::commands::Location::empty()
+        );
     }
 
     /// 0x006647AB: AsCCObject (slot 0x18) is null for the module and the party: the default location.
@@ -8244,13 +8471,13 @@ mod get_m2da_rows_tests {
         for o in [w.module(), w.party()] {
             let e = visual_effect(
                 &mut w,
-                crate::effects::TYPE_VISUAL_EFFECT,
+                crate::game::effects::TYPE_VISUAL_EFFECT,
                 vec![o],
                 vec![Vec3::new(1.0, 1.0, 1.0); 2],
             );
             assert_eq!(
                 visual_effect_location(&mut w, e),
-                crate::commands::Location::empty(),
+                crate::game::commands::Location::empty(),
                 "{o}"
             );
         }
@@ -8269,7 +8496,7 @@ mod get_m2da_rows_tests {
             Vec3::new(4.0, 5.0, 6.0),
         );
         w.get_mut(o).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
-        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
+        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![o], vec![]);
         let l = visual_effect_location(&mut w, e);
         assert_eq!(
             (l.area, l.position, l.orientation),
@@ -8281,8 +8508,11 @@ mod get_m2da_rows_tests {
     #[test]
     fn get_visual_effect_location_0x006646b0_an_effect_never_applied_is_the_default() {
         let (mut w, _) = world();
-        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![], vec![]);
-        assert_eq!(visual_effect_location(&mut w, e), crate::commands::Location::empty());
+        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![], vec![]);
+        assert_eq!(
+            visual_effect_location(&mut w, e),
+            crate::game::commands::Location::empty()
+        );
     }
 
     /// 0x00664717 and 0x006647D8: the effect is popped and one location pushed, the stack below kept; anything else on top
@@ -8291,12 +8521,12 @@ mod get_m2da_rows_tests {
     fn get_visual_effect_location_0x006646b0_pops_an_effect_and_pushes_one_location() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let e = visual_effect(&mut w, crate::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
+        let e = visual_effect(&mut w, crate::game::effects::TYPE_VISUAL_EFFECT, vec![c], vec![]);
         let (ok, stack) = get_visual_effect_location_run(&mut w, e);
         assert!(ok);
         assert!(matches!(
             &stack[..],
-            [Value::Int(7), Value::Engine(crate::scripting::value::Engine { kind, .. })] if *kind == crate::commands::LOCATION
+            [Value::Int(7), Value::Engine(crate::scripting::value::Engine { kind, .. })] if *kind == crate::game::commands::LOCATION
         ));
         let (ok, _) = get_visual_effect_location_run(&mut w, Value::Int(1));
         assert!(!ok);
@@ -8320,7 +8550,7 @@ mod get_m2da_rows_tests {
         crate::test_support::call(
             w,
             hero,
-            crate::script_commands::SET_NAME,
+            crate::scripting::commands::SET_NAME,
             &[Value::Object(o), Value::String(Arc::from(name))],
         )
     }
@@ -8339,7 +8569,7 @@ mod get_m2da_rows_tests {
         set_name(&mut w, c, "Alistair");
         assert_eq!(name_of(&w, c), Some("Alistair"));
         let hero = w.hero();
-        let got = crate::test_support::call(&mut w, hero, crate::script_commands::GET_NAME, &[Value::Object(c)]);
+        let got = crate::test_support::call(&mut w, hero, crate::scripting::commands::GET_NAME, &[Value::Object(c)]);
         assert_eq!(got, [Value::String(Arc::from("Alistair"))]);
         set_name(&mut w, c, "Loghain");
         assert_eq!(name_of(&w, c), Some("Loghain"));
@@ -8414,7 +8644,7 @@ mod get_m2da_rows_tests {
             Op::Const(Value::Int(ring)),
             Op::Const(Value::Object(o)),
             Op::Action {
-                command: crate::script_commands::GET_MELEE_RING_POSITION,
+                command: crate::scripting::commands::GET_MELEE_RING_POSITION,
                 args: 2,
             },
             Op::Retn,
@@ -8448,7 +8678,7 @@ mod get_m2da_rows_tests {
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         w.get_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let host = RingOffset(0.5);
-        let offset = 0.5 * crate::combat::melee_ring::OFFSET_SHARE;
+        let offset = 0.5 * crate::game::combat::melee_ring::OFFSET_SHARE;
         assert_eq!(
             ring_position(&mut w, c, 0, Some(&host)),
             floats(Vec3::new(1.0, 2.0 + offset, 3.0))
@@ -8461,10 +8691,10 @@ mod get_m2da_rows_tests {
     fn get_melee_ring_position_0x0066cac0_answers_the_centre_last_made() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
-        crate::combat::melee_ring::update_melee_ring_centre(&mut w, c);
+        crate::game::combat::melee_ring::update_melee_ring_centre(&mut w, c);
         w.get_mut(c).unwrap().position = Vec3::new(7.0, 8.0, 9.0);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
-        crate::combat::melee_ring::update_melee_ring_centre(&mut w, c);
+        crate::game::combat::melee_ring::update_melee_ring_centre(&mut w, c);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(7.0, 8.0, 9.0)));
     }
 
@@ -8506,7 +8736,7 @@ mod get_m2da_rows_tests {
         crate::test_support::call(
             w,
             hero,
-            crate::script_commands::IS_IN_TRIGGER,
+            crate::scripting::commands::IS_IN_TRIGGER,
             &[Value::Object(o), Value::Object(trigger)],
         )
     }
@@ -8586,7 +8816,10 @@ mod get_m2da_rows_tests {
     }
 
     /// The two commands the handler serves: the one 0xAA names (the `CMP` at 0x0066E08E) and IsInAOE.
-    const PERCEIVING_OR_IN_AOE: [u16; 2] = [crate::script_commands::IS_PERCEIVING, crate::script_commands::IS_IN_AOE];
+    const PERCEIVING_OR_IN_AOE: [u16; 2] = [
+        crate::scripting::commands::IS_PERCEIVING,
+        crate::scripting::commands::IS_IN_AOE,
+    ];
 
     /// 0x0066E051 then 0x0066E071: the creature is the cell on top, the other id under it; asked the other way round, the
     /// other creature's own (empty) lists are read.
@@ -8615,7 +8848,7 @@ mod get_m2da_rows_tests {
     /// it stands: 0 before the other is in it, 1 while it is, 0 once it is out.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_is_perceiving_reads_the_perceived_set() {
-        use crate::script_commands::IS_PERCEIVING;
+        use crate::scripting::commands::IS_PERCEIVING;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
@@ -8632,7 +8865,7 @@ mod get_m2da_rows_tests {
     /// a placeable or names nothing, as one whose creature is gone does.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_the_perceived_id_is_not_looked_up() {
-        use crate::script_commands::IS_PERCEIVING;
+        use crate::scripting::commands::IS_PERCEIVING;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
@@ -8650,7 +8883,7 @@ mod get_m2da_rows_tests {
     /// IsPerceiving the perceived set; an id in one list only is in for its own command alone.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_each_command_reads_its_own_list() {
-        use crate::script_commands::{IS_IN_AOE, IS_PERCEIVING};
+        use crate::scripting::commands::{IS_IN_AOE, IS_PERCEIVING};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
@@ -8667,7 +8900,7 @@ mod get_m2da_rows_tests {
     /// 0 before the id is in it, 1 while it is, 0 once it is out; the id is not looked up, so one naming nothing is in too.
     #[test]
     fn is_perceiving_or_in_aoe_0x0066e040_is_in_aoe_reads_the_trigger_and_aoe_list() {
-        use crate::script_commands::IS_IN_AOE;
+        use crate::scripting::commands::IS_IN_AOE;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
@@ -8723,7 +8956,7 @@ mod get_m2da_rows_tests {
         crate::test_support::call(
             w,
             hero,
-            crate::script_commands::SET_TEAM_ID,
+            crate::scripting::commands::SET_TEAM_ID,
             &[Value::Object(o), Value::Int(team)],
         );
     }
@@ -8735,7 +8968,7 @@ mod get_m2da_rows_tests {
         let got = crate::test_support::call(
             w,
             hero,
-            crate::script_commands::GET_TEAM,
+            crate::scripting::commands::GET_TEAM,
             &[Value::Int(team), Value::Int(kind.bit())],
         );
         match got.as_slice() {
@@ -8846,7 +9079,7 @@ mod get_m2da_rows_tests {
     fn get_team(w: &mut World, cells: &[Value], args: u8) -> Result<Vec<Value>, String> {
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
-            command: crate::script_commands::GET_TEAM,
+            command: crate::scripting::commands::GET_TEAM,
             args,
         });
         ops.push(Op::Retn);
@@ -8938,11 +9171,11 @@ mod get_m2da_rows_tests {
         let there = creature(&mut w, other, 0, Vec3::ZERO);
         join_team(&mut w, here, 7);
         join_team(&mut w, there, 7);
-        let controlled = crate::party::controlled(&w);
-        assert_eq!(crate::party::selection::current_area(&w), Some(area));
+        let controlled = crate::game::party::controlled(&w);
+        assert_eq!(crate::game::party::selection::current_area(&w), Some(area));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
         w.get_mut(controlled).unwrap().area = other;
-        assert_eq!(crate::party::selection::current_area(&w), Some(other));
+        assert_eq!(crate::game::party::selection::current_area(&w), Some(other));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [there]);
     }
 
@@ -9023,12 +9256,12 @@ mod get_m2da_rows_tests {
         join_team(&mut w, mover, 4);
         join_team(&mut w, here, 4);
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here]);
-        crate::commands::functions::set_location(
+        crate::game::commands::functions::set_location(
             &mut Functions::new(&mut w),
             mover,
             area,
             Vec3::ZERO,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(team_members(&mut w, 4, ObjectType::Creature), [here, mover]);
     }
@@ -9037,8 +9270,15 @@ mod get_m2da_rows_tests {
 #[cfg(test)]
 mod get_hashed_m2da_int_tests {
     use super::HASHED_M2DA_NO_TABLE;
-    use crate::script_commands::GET_HASHED_M2DA_INT;
-    use crate::{Functions, Machine, Op, Script, Value, World};
+    use crate::scripting::commands::GET_HASHED_M2DA_INT;
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::World,
+    };
     use std::cell::RefCell;
     use std::sync::Arc;
 
@@ -9049,7 +9289,7 @@ mod get_hashed_m2da_int_tests {
         asked: RefCell<Vec<(i32, i32, i32)>>,
     }
 
-    impl crate::Data for Cells {
+    impl crate::world::game::Data for Cells {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -9178,9 +9418,16 @@ mod get_hashed_m2da_int_tests {
 #[cfg(test)]
 mod do_area_transition_tests {
     use crate::math::Vec3;
-    use crate::script_commands::DO_AREA_TRANSITION;
+    use crate::scripting::commands::DO_AREA_TRANSITION;
     use crate::test_support::{call, call_counted, creature, world};
-    use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::{ObjectType, World},
+    };
     use std::sync::Arc;
 
     fn s(t: &str) -> Value {
@@ -9276,9 +9523,16 @@ mod do_area_transition_tests {
 
 #[cfg(test)]
 mod get_plot_guid_tests {
-    use crate::script_commands::GET_PLOT_GUID;
+    use crate::scripting::commands::GET_PLOT_GUID;
     use crate::world::plots::{PlotData, find_plot};
-    use crate::{Data, Functions, Machine, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::{World, game::Data},
+    };
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -9361,7 +9615,7 @@ mod get_plot_guid_tests {
     #[test]
     fn get_plot_guid_0x0065fe60_answers_the_guid_of_the_plot_named_by_resref() {
         let mut w = World::default();
-        assert!(crate::party::get_party(&w).is_some());
+        assert!(crate::game::party::get_party(&w).is_some());
         assert_eq!(get_plot_guid(&mut w, s("plt_bears")).1[1], s(GUID));
     }
 
@@ -9385,7 +9639,7 @@ mod get_plot_guid_tests {
         let mut w = World::default();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(crate::game::party::get_party(&w), None);
         assert_eq!(
             get_plot_guid(&mut w, s("plt_bears")),
             (true, vec![Value::Int(7), s("")])

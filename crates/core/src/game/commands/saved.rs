@@ -85,7 +85,7 @@ impl CommandData {
             // Int 0 the milliseconds (CommandWait, 0x0066FDB0).
             WAIT => {
                 out.ints.clear();
-                out.floats = vec![int(0).max(0) as f32 / crate::ai_slice::MS_PER_SECOND];
+                out.floats = vec![int(0).max(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND];
             }
             // Int 0 the animation, int 2 the loops, int 7 the blend (2: none), flag 4 play next (0x0066FC20); as
             // the script's arguments, in their order.
@@ -162,7 +162,7 @@ impl CommandData {
         };
         match self.kind {
             WAIT => {
-                d.ints = vec![(float(0).max(0.0) * crate::ai_slice::MS_PER_SECOND).round() as i32];
+                d.ints = vec![(float(0).max(0.0) * crate::ai::ai_slice::MS_PER_SECOND).round() as i32];
                 d.floats.clear();
             }
             // The explicit next and the lead are the data's ints 4 and 5 (the idle twitch's lead of 400, `UpdateIdleTwitch`
@@ -279,7 +279,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{MOVE_TO_OBJECT, SHEATHING, START_CONVERSATION, SUBACTION_WAIT, USE_OBJECT};
+    use crate::game::commands::{MOVE_TO_OBJECT, SHEATHING, START_CONVERSATION, SUBACTION_WAIT, USE_OBJECT};
 
     const AREA: u32 = 77;
     const FACING: f32 = 33.0;
@@ -534,7 +534,7 @@ mod tests {
         assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING).unoriented()));
         assert_eq!(c.location.and_then(|l| l.turn()), None);
         assert_eq!(c.to_saved().data.vectors, vec![Vec3::new(16.25, 233.3, 31.0)]);
-        assert!(c.flag(crate::commands::FLAG_RUN));
+        assert!(c.flag(crate::game::commands::FLAG_RUN));
         assert!(c.flag(12));
     }
 
@@ -602,7 +602,7 @@ mod tests {
     #[test]
     fn the_other_constructors_come_back_as_they_went() {
         for c in [
-            crate::commands::command_turn(120.0),
+            crate::game::commands::command_turn(120.0),
             CommandData {
                 kind: ATTACK,
                 ints: vec![2],
@@ -683,7 +683,7 @@ mod tests {
         const CURRENT_MS: i32 = 500;
         /// Fixture: the queue's waits.
         const QUEUED_MS: [i32; 2] = [1000, 2000];
-        let seconds = |ms: i32| ms as f32 / crate::ai_slice::MS_PER_SECOND;
+        let seconds = |ms: i32| ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
         world.load_commands(hero, Some(&wait(CURRENT_MS)), &QUEUED_MS.map(wait), None);
         let o = world.get(hero).unwrap();
         assert_eq!(o.current.as_ref().map(|c| c.floats[0]), Some(seconds(CURRENT_MS)));

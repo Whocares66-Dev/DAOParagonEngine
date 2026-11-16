@@ -137,11 +137,11 @@ impl Location {
     /// The way sub-action 42 turns to (`CSSubActionHandler::Turn` 0x007A6BA0: `TurnToward(owner, data, vector 0, -1, 1)` at
     /// 0x007A6BF4, its vector 0 the command's vector 1 that `MoveToLocationStart` 0x00745630 copies in, unfiltered): its
     /// orientation vector ([`Self::vector`]); none for one whose squared length in three dimensions is under
-    /// [`crate::combat::attack::TURN_NO_WAY_SQUARED`], which `TurnToward` (0x007A51F0, the compare at 0x007A521F) answers 1 at
+    /// [`crate::game::combat::attack::TURN_NO_WAY_SQUARED`], which `TurnToward` (0x007A51F0, the compare at 0x007A521F) answers 1 at
     /// once. One straight up has a length, so it turns: its ground direction (0, 0) normalized is (1, 0, 0), the engine's -90.
     pub fn turn(&self) -> Option<Vec3> {
         let v = self.vector();
-        (v.length_squared() >= crate::combat::attack::TURN_NO_WAY_SQUARED).then_some(v)
+        (v.length_squared() >= crate::game::combat::attack::TURN_NO_WAY_SQUARED).then_some(v)
     }
 }
 
@@ -194,7 +194,7 @@ pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 /// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command at the head of the object's list (+0x2DC),
 /// the one it is doing or, with none begun, the next queued (the list holds both); 0 for an empty list (0x0073C60A) or
 /// no object.
-pub fn current_command_type(world: &crate::World, o: u32) -> i32 {
+pub fn current_command_type(world: &crate::world::World, o: u32) -> i32 {
     world
         .get(o)
         .and_then(|o| o.current.as_ref().or(o.commands.front()))

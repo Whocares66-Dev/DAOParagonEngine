@@ -159,7 +159,7 @@ impl Functions<'_> {
     pub(crate) fn put_in(&mut self, to: u32, item: u32) {
         // The party's OnItemAdded (0x006313A0) gives the pool the item's ability.
         if self.place_in(to, item) && self.world.pack_of(to) == self.world.party() {
-            crate::party::item_abilities::on_item_added(self.world, item);
+            crate::game::party::item_abilities::on_item_added(self.world, item);
         }
     }
 
@@ -612,7 +612,7 @@ impl Functions<'_> {
     /// item's add pushed out of its place (`ItemLocation::Add` 0x00762240 pushes only the item it found there). The
     /// loader empties the location first (`DestroyAllItems` 0x00761720 at 0x0076272D) and a save writes each item at a
     /// place of its own, so that move is empty (the test at 0x0076290E) and the call is not reached; the load
-    /// ([`crate::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
+    /// ([`crate::game::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
     /// past the list, which the loop's own test at 0x007621F8 has ruled out.
     pub(crate) fn for_script_remove_items_by_tag(&mut self, moved: Vec<u32>) {
         let now = self.world.now;
@@ -724,7 +724,7 @@ impl Functions<'_> {
                     o.creature.slot_looks.set_slot_material_type(appearance_slot, material);
                 }
                 // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
-                crate::items::equipment::set_appearance(self, owner, false); // CALL 0x006C1400 at 0x00756629
+                crate::game::items::equipment::set_appearance(self, owner, false); // CALL 0x006C1400 at 0x00756629
                 // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
                 if let Some(o) = self.world.get_mut(owner) {
                     crate::world::creature::recheck_instant(o, true);
@@ -777,8 +777,8 @@ const DEFAULT_POWER: i32 = 0;
 
 /// 0x00755A70's property-list test: lists of the same size, each id of `this`'s (`a`, walked at 0x00755BF0) found in `other`'s
 /// (`b`, `IndexOf` CALL at 0x00755C15) with the same power; a power past the end of its list reads as the default element.
-fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> bool {
-    let power = |p: &crate::items::ItemProps, i: usize| p.powers.get(i).copied().unwrap_or(DEFAULT_POWER); // 0x00755C36
+fn same_properties(a: &crate::game::items::ItemProps, b: &crate::game::items::ItemProps) -> bool {
+    let power = |p: &crate::game::items::ItemProps, i: usize| p.powers.get(i).copied().unwrap_or(DEFAULT_POWER); // 0x00755C36
     a.properties.len() == b.properties.len()
         && a.properties.iter().enumerate().all(|(i, id)| {
             b.properties
@@ -1166,7 +1166,7 @@ impl Functions<'_> {
         // from the members, so a REMOVED handler run at once still sees it.
         forget_party_item_ability(self.world, from, item); // CALL 0x006314C4
         if self.world.get(from).is_some_and(|o| o.kind == ObjectType::Placeable) {
-            crate::party::selection::forget_stored_item(self.world, item);
+            crate::game::party::selection::forget_stored_item(self.world, item);
         }
         self.emptied(from);
         from
@@ -1177,7 +1177,7 @@ impl Functions<'_> {
     /// holder at once, destroyed when its event 0xB is delivered. Setting
     /// the stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
     /// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's is the only one
-    /// ([`crate::World::stack_uses_due`]).
+    /// ([`crate::world::World::stack_uses_due`]).
     pub(crate) fn consume_one(&mut self, item: u32) {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return;
@@ -1353,7 +1353,7 @@ impl Functions<'_> {
         // it, and the controlled creature's INVENTORY_ADDED is queued before its ABILITY_ACQUIRED. For a merged item it is
         // the stack's ability that is given, which the pool has unless the hero has no source of it for the stack's tag.
         if (placed || consumed) && self.world.pack_of(to) == party {
-            crate::party::item_abilities::on_item_added(self.world, told);
+            crate::game::party::item_abilities::on_item_added(self.world, told);
         }
         true
     }
@@ -1374,7 +1374,7 @@ impl Functions<'_> {
         let Some((base, plot, id)) = self.item(item).map(|i| (i.base_item, i.plot, i.props.crafting_recipe)) else {
             return false;
         };
-        if base != crate::crafting::BASE_ITEM_RECIPE || plot || !self.world.is_inventory(to) {
+        if base != crate::game::crafting::BASE_ITEM_RECIPE || plot || !self.world.is_inventory(to) {
             return false;
         }
         let holder = self.world.pack_of(to);
@@ -1413,8 +1413,8 @@ mod cost_tests {
 #[cfg(test)]
 mod recalculate_cost_tests {
     use super::*;
-    use crate::items::ItemTemplate;
-    use crate::items::equipment::TYPE_AMMO;
+    use crate::game::items::ItemTemplate;
+    use crate::game::items::equipment::TYPE_AMMO;
     use std::collections::HashMap;
 
     /// Fixture: a base item of bitm_base Type 7, ammunition.
@@ -1675,7 +1675,7 @@ mod recalculate_cost_tests {
 #[cfg(test)]
 mod merge_tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
 
     /// Fixture: one property id.
     const PROP_A: i32 = 4;
@@ -1900,7 +1900,7 @@ mod merge_tests {
 #[cfg(test)]
 mod removal_tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::scripting::commands::{
         COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
@@ -2110,7 +2110,7 @@ mod removal_tests {
     #[test]
     fn raise_inventory_removed_event_0x00763240_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let gem = w.add(ObjectType::Item, "gem", "gem", OBJECT_INVALID, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate::default());
@@ -2142,7 +2142,7 @@ mod removal_tests {
 
     /// A stored-items entry noting `item` as `owner`'s, slot 0 of set 0.
     fn note_stored(w: &mut World, item: u32, owner: u32) {
-        let stored = crate::party::selection::StoredItem {
+        let stored = crate::game::party::selection::StoredItem {
             owner,
             slot: 0,
             weapon_set: 0,
@@ -2187,15 +2187,15 @@ mod removal_tests {
     #[test]
     fn on_item_removed_0x0074fc60_handles_the_chest_once_it_is_emptied() {
         let (mut w, chest, [a, b, c]) = chest_of_three_gems();
-        let innate = |id: i32, kind: i32| crate::effects::EffectData {
+        let innate = |id: i32, kind: i32| crate::game::effects::EffectData {
             id,
             kind,
-            duration_type: crate::effects::DURATION_INNATE,
+            duration_type: crate::game::effects::DURATION_INNATE,
             ..Default::default()
         };
         w.get_mut(chest).unwrap().effects = vec![
-            innate(1, crate::combat::INTERACTIVE_EFFECT_TYPE),
-            innate(2, crate::combat::INTERACTIVE_EFFECT_TYPE + 1),
+            innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
+            innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
         ];
         let ids = |w: &World| w.get(chest).unwrap().effects.iter().map(|e| e.id).collect::<Vec<i32>>();
         Functions::new(&mut w).take_item(a);
@@ -2210,7 +2210,7 @@ mod removal_tests {
 // `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole and added again under the flags 0x46.
 mod re_add_item_tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
 
     /// Fixture: a material type.
     const MATERIAL: i32 = 1;
@@ -2332,7 +2332,7 @@ mod re_add_item_tests {
     #[test]
     fn re_add_item_0x007ca770_has_the_party_forget_a_chests_item_as_stored() {
         let (mut w, chest, [a, b, _]) = chest_of_three();
-        let stored = crate::party::selection::StoredItem {
+        let stored = crate::game::party::selection::StoredItem {
             owner: chest,
             slot: 0,
             weapon_set: 0,
@@ -2408,7 +2408,7 @@ mod re_add_item_tests {
 // `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): the INVENTORY_ADDED an owner is told of an item added.
 mod added_event_tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::scripting::commands::{
         GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
@@ -2598,8 +2598,8 @@ mod added_event_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::ItemTemplate;
-    use crate::items::can_use::NO_ITEM_ABILITY;
+    use crate::game::items::ItemTemplate;
+    use crate::game::items::can_use::NO_ITEM_ABILITY;
     use crate::scripting::commands::{HAS_ABILITY, INT_TO_STRING, PRINT_STRING};
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
@@ -2652,7 +2652,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let i = item(&mut w, NO_ITEM_ABILITY, "a");
         add(&mut w, i, 0);
@@ -2667,7 +2667,7 @@ mod tests {
         let i = item(&mut w, NO_ITEM_ABILITY, "a");
         add(&mut w, i, NO_EVENTS);
         assert!(added(&mut w).is_empty());
-        assert!(!crate::party::take_items_alert(&mut w));
+        assert!(!crate::game::party::take_items_alert(&mut w));
     }
 
     /// An add that leaves the backpack's entries at or above its limit marks the pack full (`JL` at 0x006313D8, 0x006313DA),
@@ -2692,10 +2692,10 @@ mod tests {
         let party = w.party();
         let (a, b) = (item(&mut w, NO_ITEM_ABILITY, "a"), item(&mut w, NO_ITEM_ABILITY, "b"));
         add(&mut w, a, 0);
-        assert!(crate::party::take_items_alert(&mut w));
+        assert!(crate::game::party::take_items_alert(&mut w));
         let _ = added(&mut w);
         add(&mut w, b, NO_ALERT);
-        assert!(!crate::party::take_items_alert(&mut w));
+        assert!(!crate::game::party::take_items_alert(&mut w));
         assert!(added(&mut w).contains(&(party, b)));
     }
 
@@ -2741,7 +2741,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_queues_inventory_added_before_ability_acquired() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::party::controlled(&w);
+        let controlled = crate::game::party::controlled(&w);
         let potion = item(&mut w, ABILITY, "a");
         add(&mut w, potion, 0);
         assert!(has(&w, controlled, ABILITY));
@@ -2827,7 +2827,7 @@ mod tests {
     #[test]
     fn on_item_removed_0x00631470_tells_the_party_then_the_controlled_creature() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
         assert_ne!(controlled, OBJECT_INVALID);
         let i = packed(&mut w, NO_ITEM_ABILITY, "a");
         Functions::new(&mut w).take_item(i);
@@ -2858,7 +2858,7 @@ mod tests {
     #[test]
     fn on_item_removed_0x00631470_an_event_delivered_at_once_runs_before_the_ability_is_taken() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::party::controlled(&w);
+        let controlled = crate::game::party::controlled(&w);
         let potion = packed(&mut w, ABILITY, "a");
         assert!(has(&w, controlled, ABILITY));
         w.get_mut(controlled).unwrap().script = "rec".into();
@@ -2878,7 +2878,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_an_event_delivered_at_once_runs_before_the_ability_is_given() {
         let (mut w, _) = crate::test_support::world();
-        let controlled = crate::party::controlled(&w);
+        let controlled = crate::game::party::controlled(&w);
         w.get_mut(controlled).unwrap().script = "rec".into();
         let mut scripts = recorder();
         let potion = item(&mut w, ABILITY, "a");
@@ -2924,7 +2924,7 @@ mod tests {
     #[test]
     fn on_item_added_0x006313a0_is_told_of_the_stack_a_merged_item_went_onto() {
         let (mut w, _) = crate::test_support::world();
-        let (party, controlled) = (w.party(), crate::party::controlled(&w));
+        let (party, controlled) = (w.party(), crate::game::party::controlled(&w));
         let stack_of = |w: &mut World, size: i32| {
             let i = item(w, NO_ITEM_ABILITY, "p");
             let data = w.get_mut(i).unwrap().item.as_mut().unwrap();
@@ -3257,7 +3257,7 @@ mod tests {
         let (mut w, _) = chest();
         let source = item(&mut w, NO_ITEM_ABILITY, "t");
         w.get_mut(source).unwrap().effects = [(1, false), (2, true), (3, false)]
-            .map(|(id, invalid)| crate::effects::EffectData {
+            .map(|(id, invalid)| crate::game::effects::EffectData {
                 id,
                 invalid,
                 ..Default::default()
@@ -3363,7 +3363,7 @@ mod tests {
         let source = item(&mut w, NO_ITEM_ABILITY, "t");
         let rune = item(&mut w, NO_ITEM_ABILITY, "rune");
         let o = w.get_mut(source).unwrap();
-        o.locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+        o.locals.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
         o.item.as_mut().unwrap().runes = vec![rune, OBJECT_INVALID];
         let c = copied_from(&mut w, source);
         assert!(record(&w, c).runes.is_empty());
@@ -3479,7 +3479,7 @@ mod tests {
             let rune = item(&mut w, NO_ITEM_ABILITY, "rune");
             let o = w.get_mut(source).unwrap();
             o.locals.ints.insert("x".into(), 1);
-            o.locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+            o.locals.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
             let d = o.item.as_mut().unwrap();
             d.runes = vec![rune];
             d.props.infinite = infinite;
@@ -3923,7 +3923,7 @@ mod tests {
 /// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): a move's items each asked their slot 0x198 with 0.
 mod remove_items_by_tag_tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::world::destroy::{DESTROY_EVENT, due_at};
 
     /// A chest in its own area and `n` items in it, each tagged "gem".
@@ -4032,6 +4032,6 @@ pub(crate) fn forget_party_item_ability(world: &mut crate::world::World, owner: 
         && let Some(ability) = o.item.as_ref().map(|i| i.ability)
     {
         let tag = o.tag.clone();
-        crate::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4
+        crate::game::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4
     }
 }

@@ -22,7 +22,7 @@ pub fn is_room_in_view(state: u8) -> bool {
 
 /// The script object state key of a placeable's rooms' state (`CCPlaceable` +0x6E4), which its update stores each frame
 /// (`CCPlaceable::SetRoomSeenState` 0x0074BDE0, called by `CCPlaceable::AIUpdate` 0x0074D8C0 at 0x0074DA19,
-/// [`crate::placeable_ai_update`]).
+/// [`crate::world::objects::placeables::placeable_ai_update`]).
 pub const ROOM_SEEN_STATE: &str = "room_seen_state";
 
 /// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NEVER_SEEN`] before its first.
@@ -197,7 +197,11 @@ pub fn door_of(o: &Object, mut blocks_in: impl FnMut(i32, i32) -> Option<bool>) 
     if (a == -1 && b == -1) || a == b || o.appearance <= 0 {
         return None;
     }
-    let state = o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0);
+    let state = o
+        .state
+        .get(crate::world::objects::PLACEABLE_STATE)
+        .copied()
+        .unwrap_or(0);
     let mut registered = false;
     for s in 0.. {
         match blocks_in(o.appearance, s) {
@@ -320,7 +324,7 @@ pub struct RoomVisibility {
     /// update skips the rooms (the test at 0x0068AF68).
     pub suspended: bool,
     /// The objects not drawn: those other than creatures in a never-seen room (a creature goes by its shown-in-room flag,
-    /// [`crate::shown_in_room`]).
+    /// [`crate::world::creature::shown_in_room`]).
     pub hidden: HashSet<u32>,
 }
 
@@ -365,7 +369,7 @@ impl RoomVisibility {
     }
 
     /// The darkness of the room an object stands in, as the client update asks it of the object's room (`CCObject` +0x41C,
-    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`crate::refresh_shown_in_room`]); none for
+    /// `CRoom::GetDarknessLevel` 0x005D33E0 through the room's vtable +0x6C, [`crate::world::creature::refresh_shown_in_room`]); none for
     /// an object with no room. The exe's room of a place is `CCArea::RoomAt` (0x0067B3A0), the layout's `IAreaLayout::RoomAt`
     /// (0x005D1E00): a physics-scene ray (mask 0x20) from above the place, the first hit that carries a room the area holds,
     /// else the layout chunk (`GetLayoutChunk` 0x005CA100, [`LAYOUT_CHUNK`], the app's `Ground::room_at`), whose darkness is the
@@ -1394,13 +1398,13 @@ mod tests {
     /// 0x0068519D/0x006851A3: an id that names no placeable now is left out; it is no door, blocking or not.
     #[test]
     fn get_doors_between_rooms_0x00685100_an_id_naming_no_placeable_is_left_out() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.appearance = 90;
         o.state.insert(ROOM_1, 3);
         o.state.insert(ROOM_2, 7);
-        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let gone = id + 1000;
         assert!(world.get(gone).is_none());
@@ -1625,13 +1629,13 @@ mod tests {
     /// unsigned (0x0068510F), so -1 is the higher room; the order only makes one key, so it is found either way round.
     #[test]
     fn get_doors_between_rooms_0x00685100_a_door_to_no_room_is_found_from_either_side() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.appearance = 90;
         o.state.insert(ROOM_1, -1);
         o.state.insert(ROOM_2, 7);
-        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let doors: Vec<Door> = door_of(world.get(id).unwrap(), blocks).into_iter().collect();
         assert!(pair_blocked(&doors, -1, 7));
@@ -1686,7 +1690,7 @@ mod tests {
 
     #[test]
     fn a_placeable_between_two_rooms_is_a_door_when_one_of_its_states_blocks_sight() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.appearance = 90;
@@ -1696,7 +1700,11 @@ mod tests {
         let blocks = |_: i32, s: i32| (s < 12).then_some(s == 2);
         let door = door_of(world.get(id).unwrap(), blocks).unwrap();
         assert_eq!((door.pair, door.blocks), ((3, 7), false));
-        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 2);
+        world
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 2);
         assert!(door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
         world.get_mut(id).unwrap().active = false;
         assert!(!door_of(world.get(id).unwrap(), blocks).unwrap().blocks);
@@ -1712,13 +1720,13 @@ mod tests {
     /// A door placeable between `room_a` and `room_b` (RoomIDs), standing in `state`, made a door by `door_of` with state 2
     /// the one that blocks sight.
     fn registered(room_a: i32, room_b: i32, state: i32) -> Door {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.appearance = 90;
         o.state.insert(ROOM_1, room_a);
         o.state.insert(ROOM_2, room_b);
-        o.state.insert(crate::PLACEABLE_STATE, state);
+        o.state.insert(crate::world::objects::PLACEABLE_STATE, state);
         door_of(world.get(id).unwrap(), |_, s| (s < 12).then_some(s == 2)).unwrap()
     }
 

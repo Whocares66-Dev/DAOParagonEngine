@@ -255,9 +255,9 @@ pub mod tag {
     pub const SCALE: u32 = 27;
     pub const ROTATIONAL_ACCELERATION: u32 = 31;
     pub const WORLD_AXIS_ACCELERATION: u32 = 32;
-    pub const REMOTE_TINT: u32 = crate::remote_material::REMOTE_TINT_CHANNEL;
-    pub const REMOTE_FALLOFF: u32 = crate::remote_material::REMOTE_FALLOFF_CHANNEL;
-    pub const REMOTE_ALPHA: u32 = crate::remote_material::REMOTE_ALPHA_CHANNEL;
+    pub const REMOTE_TINT: u32 = crate::rendering::remote_material::REMOTE_TINT_CHANNEL;
+    pub const REMOTE_FALLOFF: u32 = crate::rendering::remote_material::REMOTE_FALLOFF_CHANNEL;
+    pub const REMOTE_ALPHA: u32 = crate::rendering::remote_material::REMOTE_ALPHA_CHANNEL;
     pub const SPLAT_COLOUR_MULTIPLIER: u32 = 37;
     /// The bounding box's lower corner (`MinBBox`: 0x0055D80C).
     pub const MIN_BBOX: u32 = 2;
@@ -333,7 +333,7 @@ pub const PRIORITY_HASH: u32 = 0x76E5_BBCB;
 /// Left: the exe reaches its table store through the global at 0x00C1D090 (0x007E9CA1), and `FindTable` (0x004DF580)
 /// loads a table's worksheet on its first use (0x004DF5FC); here the tables are the host's `Data`. The getter's own
 /// answer is dropped (nothing reads EAX after 0x007E9CD0), as `unwrap_or` drops it here.
-pub fn get_row_priority(data: &dyn crate::Data, row: u32) -> i32 {
+pub fn get_row_priority(data: &dyn crate::world::game::Data, row: u32) -> i32 {
     data.m2da_int_hashed(VISUAL_EFFECTS, PRIORITY_HASH as i32, row as i32)
         .unwrap_or(0)
 }
@@ -342,7 +342,7 @@ pub fn get_row_priority(data: &dyn crate::Data, row: u32) -> i32 {
 /// unless size and Size1 are both above 0; then the one whose Size is nearest (a tie the smaller,
 /// one larger than all the last), scaled by size over its Size. ModelName2 and 3 count only with
 /// Size1 above 0 (the row loader, 0x007E9E00). The name is cut of spaces and tabs at its ends, nothing else; a name of
-/// only those is none (`ECString::Trim` 0x004C3310 throws there, [`crate::ec_string::trim`]). Only the names before the
+/// only those is none (`ECString::Trim` 0x004C3310 throws there, [`crate::trim`]). Only the names before the
 /// first empty one count (the length test at 0x007EA73B ends the count), and with none there is no model.
 pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32)> {
     let named = sizes.iter().take_while(|(name, _)| !name.is_empty()).count();
@@ -372,7 +372,7 @@ pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32
         1.0
     };
     // The name cut of spaces and tabs at its ends only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x007EA817).
-    let name = crate::ec_string::trim(&chosen.0, &crate::ec_string::SPACE_AND_TAB)?;
+    let name = crate::trim(&chosen.0, &crate::SPACE_AND_TAB)?;
     Some((name.to_owned(), ratio))
 }
 
@@ -1408,7 +1408,7 @@ mod tests {
     /// column hash. Any other table, column or row reads none, as a missing one does.
     struct Cells(Vec<(i32, u32, i32, i32)>);
 
-    impl crate::Data for Cells {
+    impl crate::world::game::Data for Cells {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1692,7 +1692,7 @@ mod tests {
     /// that hides a mesh (0) a cut-away effect's emitters are given an opacity of 0 and nothing more, whatever their kind.
     #[test]
     fn a_cut_away_effects_emitters_at_zero_are_drawn_at_zero_not_hidden() {
-        let scene = crate::material_instance::CUTOFF_HIDDEN;
+        let scene = crate::rendering::material_instance::CUTOFF_HIDDEN;
         assert_eq!(emitter_cutoff_opacity(true, scene), 0.0);
         assert_eq!(emitter_cutoff_opacity(false, scene), 1.0);
     }

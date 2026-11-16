@@ -112,7 +112,7 @@ impl Functions<'_> {
                 let text = rest[from..]
                     .find(|c| !SPACE.contains(&c))
                     .map_or("", |k| &rest[from + k..]);
-                let caller = crate::party::controlled(self.world);
+                let caller = crate::game::party::controlled(self.world);
                 let found = self
                     .scripts
                     .as_deref_mut()
@@ -296,7 +296,7 @@ mod tests {
     #[test]
     fn command_run_script_0x006d8130_runs_the_script_on_the_controlled_creature_and_answers_success() {
         let mut world = World::default();
-        let controlled = crate::party::controlled(&world);
+        let controlled = crate::game::party::controlled(&world);
         assert_ne!(controlled, OBJECT_INVALID);
         let (answer, log) = console(&mut world, "runscript echo");
         assert_eq!(answer, "Success");
@@ -426,8 +426,8 @@ mod tests {
 /// Contracts of the console (`DEBUG_ConsoleCommand`, script command 704), through the script machine's public entry point.
 #[cfg(test)]
 mod console_tests {
-    use crate::Value;
-    use crate::script_commands::DEBUG_CONSOLE_COMMAND;
+    use crate::scripting::commands::DEBUG_CONSOLE_COMMAND;
+    use crate::scripting::value::Value;
     use std::sync::Arc;
 
     fn run(line: &str) -> (String, Vec<u32>) {

@@ -2,7 +2,7 @@
 //! target its alpha moves toward) and the frame's pass over it (`CameraRig::FadeNearbyObjects` 0x006C4130). The host
 //! gives the objects the camera's sphere meets and draws each alpha (the app's camera/near_fade.rs).
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use std::collections::HashMap;
 use std::hash::Hash;
 

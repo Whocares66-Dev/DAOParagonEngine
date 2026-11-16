@@ -9,7 +9,7 @@
 //! `std::sort` here is MSVC 2005's, which is not stable, and `EntryOrder` answers true for two items alike, so the order of
 //! items alike is the sort's own: [`msvc_sort`] is that sort step for step (DAOLib `AddInOrder.h` is the same, in C++).
 
-use crate::views::ItemView;
+use crate::gui::views::ItemView;
 
 /// The list `Refresh` makes of `items`, which are in the location's order, for the location's sort mode.
 pub fn listed(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn the_backpack_is_listed_by_the_partys_backpack_sort() {
         let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
-        let world = crate::World::default();
+        let world = crate::world::World::default();
         assert_eq!(world.party_state.backpack_sort, 0);
         assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [2, 1, 3]);
     }
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn a_backpack_sort_just_set_orders_the_next_list() {
         let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         world.party_state.backpack_sort = 1;
         assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [3, 1, 2]);
         world.party_state.backpack_sort = 2;

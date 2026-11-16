@@ -6,7 +6,7 @@
 //! 0x006C2118, with [`load_offset_ms`]), at every command's end (`EndShared` 0x00746900, initial 0) and when it has run out
 //! (`CCCreature::UpdateIdleTwitch` 0x006AB6E0 at 0x006AB8E0, initial 0, on every path out of the expired countdown).
 
-use crate::commands::{CommandData, PLAY_ANIMATION};
+use crate::game::commands::{CommandData, PLAY_ANIMATION};
 use crate::gui::GameMode;
 use crate::world::World;
 use crate::world::game::Data;
@@ -107,7 +107,7 @@ pub fn queued_commands(combat_trees: bool, row: i32) -> Vec<CommandData> {
     }
     if row != 0 {
         let mut flags = vec![false; 8];
-        flags[crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG] = true;
+        flags[crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG] = true;
         queued.push(CommandData {
             kind: PLAY_ANIMATION,
             // `UpdateIdleTwitch` 0x006AB6E0 (0x006AB866-0x006AB8C5): int 2 -1, int 5 400.
@@ -192,9 +192,9 @@ pub fn update(
     // The countdown's base (`ResetTwitchCountdown` 0x006A59D0): the mode, the party membership and the hostility to the
     // controlled creature, read where a countdown is rolled.
     let base = |world: &World| {
-        let hostile = crate::combat::hostile_to(world, object, party.controlled);
+        let hostile = crate::game::combat::hostile_to(world, object, party.controlled);
         (
-            base_ms(data, party.mode, crate::party::in_party(world, object), hostile),
+            base_ms(data, party.mode, crate::game::party::in_party(world, object), hostile),
             hostile,
         )
     };
@@ -214,7 +214,7 @@ pub fn update(
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
     let idle = o.state.get("combat_state").copied().unwrap_or(0) != 1
-        && frame.playing == Some(crate::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
+        && frame.playing == Some(crate::game::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
         && o.current.is_none()
         && o.commands.is_empty();
     if !idle {
@@ -223,8 +223,8 @@ pub fn update(
     // Below AI level 2, a party member within 50 m on the ground (`CCParty::FindMemberWithinRange2D` 0x00630120, CALL at
     // 0x006AB777): the party's list is read here, the one place the twitch needs it.
     let at = o.position;
-    let near = crate::party::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
-        || crate::creature_update::member_within_range_2d(world, at, TWITCH_RANGE_SQUARED).is_some(); // CALL 0x006AB777
+    let near = crate::game::party::ai_level(world, object) >= TWITCH_ALWAYS_LEVEL
+        || crate::game::creature_update::member_within_range_2d(world, at, TWITCH_RANGE_SQUARED).is_some(); // CALL 0x006AB777
     if !near {
         return;
     }
@@ -373,7 +373,7 @@ mod tests {
             let q = queued_commands(false, pick_pause_twitch_animation(GameMode::Explore, &mut random));
             assert_eq!(q.len(), 1);
             assert!((640..645).contains(&q[0].ints[0]));
-            assert!(q[0].flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
+            assert!(q[0].flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
             assert_eq!(q[0].ints[1], -1);
         }
         let q = queued_commands(true, TWITCH_FIRST + 3);
@@ -394,15 +394,15 @@ mod tests {
 // The idle twitch's contracts (`CCCreature::UpdateIdleTwitch` 0x006AB6E0): which twitch an expired countdown plays and
 // how the C runtime's `rand()` stream is drawn for it, which later draws of the same stream depend on.
 mod idle_twitch_tests {
-    use crate::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, update};
+    use crate::animation::idle_twitch::{Frame, Party, TWITCH_FIRST, base_ms, countdown_ms, update};
     use crate::math::Vec3;
     use crate::random::Randoms;
     use crate::test_support::{creature, world};
-    use crate::{GameMode, PLAY_ANIMATION};
+    use crate::{game::commands::PLAY_ANIMATION, gui::GameMode};
 
     struct NoTables;
 
-    impl crate::Data for NoTables {
+    impl crate::world::game::Data for NoTables {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -428,7 +428,7 @@ mod idle_twitch_tests {
         look_at_disabled: bool,
         before: Randoms,
         base: i32,
-        world: crate::World,
+        world: crate::world::World,
         creature: u32,
     }
 
@@ -444,11 +444,11 @@ mod idle_twitch_tests {
         let party = Party { controlled: hero, mode };
         let frame = Frame {
             elapsed_ms: 1,
-            playing: Some(crate::performing::PAUSE_ROW),
+            playing: Some(crate::game::performing::PAUSE_ROW),
             combat_trees: false,
             command_ended: false,
         };
-        let base = base_ms(&NoTables, mode, false, crate::hostile_to(&w, c, hero));
+        let base = base_ms(&NoTables, mode, false, crate::game::combat::hostile_to(&w, c, hero));
         let before = w.random;
         let mut countdown = Some(0);
         update(&mut w, c, &party, &frame, &mut countdown, &NoTables);
@@ -479,7 +479,7 @@ mod idle_twitch_tests {
         let mut e = expire(GameMode::Explore);
         let c = e.creature;
         assert_eq!(e.world.look_at_switches, [(c, false)]);
-        crate::set_animation_paused(&mut e.world, c, false);
+        crate::world::creature::set_animation_paused(&mut e.world, c, false);
         assert_eq!(e.world.look_at_switches, [(c, false), (c, true)]);
     }
 
@@ -551,7 +551,7 @@ mod idle_twitch_tests {
             .unwrap()
             .state
             .insert("reaction_override", i32::from(hostile));
-        assert_eq!(crate::hostile_to(&w, c, hero), hostile);
+        assert_eq!(crate::game::combat::hostile_to(&w, c, hero), hostile);
         let party = Party {
             controlled: hero,
             mode: GameMode::Explore,
@@ -574,7 +574,7 @@ mod idle_twitch_tests {
     fn on_created_0x006c2010_a_friendly_offset_is_the_first_draw_mod_5000() {
         let (countdown, before, after) = first_roll(false);
         let mut stream = before;
-        let offset = crate::idle_twitch::load_offset_ms(&NoTables, false, stream.crt_rand());
+        let offset = crate::animation::idle_twitch::load_offset_ms(&NoTables, false, stream.crt_rand());
         assert!((0..5000).contains(&offset));
         let base = base_ms(&NoTables, GameMode::Explore, false, false);
         assert_eq!(countdown, countdown_ms(base, stream.crt_rand(), offset));
@@ -588,7 +588,10 @@ mod idle_twitch_tests {
         let (countdown, before, after) = first_roll(true);
         let mut stream = before;
         let base = base_ms(&NoTables, GameMode::Explore, false, true);
-        assert_eq!(crate::idle_twitch::load_offset_ms(&NoTables, true, 12_345), -base);
+        assert_eq!(
+            crate::animation::idle_twitch::load_offset_ms(&NoTables, true, 12_345),
+            -base
+        );
         assert_eq!(countdown, countdown_ms(base, stream.crt_rand(), -base));
         assert_eq!(after, stream, "one draw");
         assert!((0..base / 2).contains(&countdown));
@@ -597,7 +600,7 @@ mod idle_twitch_tests {
     /// NoTables's globals, with every ability given a non-empty abi_base `BlendTree`.
     struct BlendTrees;
 
-    impl crate::Data for BlendTrees {
+    impl crate::world::game::Data for BlendTrees {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -605,17 +608,18 @@ mod idle_twitch_tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-            (table == crate::idle_twitch::ABILITIES_TABLE && column == "BlendTree").then(|| "tree".to_string())
+            (table == crate::animation::idle_twitch::ABILITIES_TABLE && column == "BlendTree")
+                .then(|| "tree".to_string())
         }
         fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-            crate::Data::m2da_float_hashed(&NoTables, table, column_hash, row)
+            crate::world::game::Data::m2da_float_hashed(&NoTables, table, column_hash, row)
         }
     }
 
     /// One pass of the twitch: a creature beside the hero, set up by `setup`, its pause playing, in the explore mode; what
     /// the pass left.
     struct Pass {
-        world: crate::World,
+        world: crate::world::World,
         creature: u32,
         countdown: Option<i32>,
         before: Randoms,
@@ -627,7 +631,7 @@ mod idle_twitch_tests {
         countdown: i32,
         elapsed_ms: i32,
         combat_trees: bool,
-        data: &dyn crate::Data,
+        data: &dyn crate::world::game::Data,
         setup: impl FnOnce(&mut crate::world::Object),
     ) -> Pass {
         let (mut w, area) = world();
@@ -640,11 +644,16 @@ mod idle_twitch_tests {
         };
         let frame = Frame {
             elapsed_ms,
-            playing: Some(crate::performing::PAUSE_ROW),
+            playing: Some(crate::game::performing::PAUSE_ROW),
             combat_trees,
             command_ended: false,
         };
-        let base = base_ms(&NoTables, GameMode::Explore, false, crate::hostile_to(&w, c, hero));
+        let base = base_ms(
+            &NoTables,
+            GameMode::Explore,
+            false,
+            crate::game::combat::hostile_to(&w, c, hero),
+        );
         let before = w.random;
         let mut countdown = Some(countdown);
         update(&mut w, c, &party, &frame, &mut countdown, data);
@@ -658,7 +667,7 @@ mod idle_twitch_tests {
     }
 
     impl Pass {
-        fn queued(&self) -> Vec<crate::CommandData> {
+        fn queued(&self) -> Vec<crate::game::commands::CommandData> {
             self.world
                 .get(self.creature)
                 .unwrap()
@@ -691,8 +700,8 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_skips_a_creature_with_a_command() {
         let p = pass(Vec3::ZERO, 0, 100, false, &NoTables, |o| {
-            o.current = Some(crate::CommandData {
-                kind: crate::commands::WAIT,
+            o.current = Some(crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
                 ..Default::default()
             });
         });
@@ -700,7 +709,7 @@ mod idle_twitch_tests {
         assert_eq!(p.countdown, Some(0));
         assert_eq!(
             p.world.get(p.creature).unwrap().current.as_ref().map(|c| c.kind),
-            Some(crate::commands::WAIT)
+            Some(crate::game::commands::WAIT)
         );
     }
 
@@ -764,7 +773,7 @@ mod idle_twitch_tests {
         let q = p.queued();
         assert_eq!(
             q.iter().map(|c| c.kind).collect::<Vec<_>>(),
-            [crate::commands::SHEATHING]
+            [crate::game::commands::SHEATHING]
         );
         assert_eq!(q[0].ints[0], 1);
         assert!(p.world.look_at_switches.is_empty());
@@ -792,7 +801,7 @@ mod idle_twitch_tests {
         let q = p.queued();
         assert_eq!(q.len(), 2);
         assert_eq!(q[0].kind, PLAY_ANIMATION);
-        assert_eq!(q[0].ints[0], crate::idle_twitch::UNARMED_EXIT);
+        assert_eq!(q[0].ints[0], crate::animation::idle_twitch::UNARMED_EXIT);
         assert!(q[0].flag(3));
         assert!(q[0].silent);
         let mut stream = p.before;
@@ -802,7 +811,7 @@ mod idle_twitch_tests {
         assert_eq!(q[1].ints[1], -1);
         assert_eq!(q[1].ints[2], 1);
         assert_eq!(q[1].ints[5], 400);
-        assert!(q[1].flag(crate::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
+        assert!(q[1].flag(crate::game::commands::queue::PLAY_INTERRUPTIBLE_FLAG));
         assert!(q[1].silent);
         assert_eq!(p.world.look_at_switches, [(p.creature, false)]);
         assert_eq!(p.countdown, Some(countdown_ms(p.base, stream.crt_rand(), 0)));

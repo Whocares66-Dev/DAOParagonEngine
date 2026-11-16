@@ -68,8 +68,8 @@ pub struct AreaObjectsIterator {
 
 impl AreaObjectsIterator {
     /// The iterator over the controlled creature's area.
-    pub fn new(world: &crate::World) -> Self {
-        let area = crate::party::get_controlled_creature_area(world); // GetControlledCreature called at 0x007C5439
+    pub fn new(world: &crate::world::World) -> Self {
+        let area = crate::game::party::get_controlled_creature_area(world); // GetControlledCreature called at 0x007C5439
         Self { area }
     }
 
@@ -77,7 +77,7 @@ impl AreaObjectsIterator {
     /// area+0x690); none where there is no area. An id that resolves to no object is skipped (0x007C54B3). The vector's
     /// order is the order the objects joined the area; here ids ascending, which the sort by screen x shows only for
     /// objects at one x, as a tie.
-    pub fn collect_candidates(&self, world: &crate::World) -> Vec<u32> {
+    pub fn collect_candidates(&self, world: &crate::world::World) -> Vec<u32> {
         let Some(area) = self.area else { return Vec::new() };
         world
             .ids()
@@ -107,17 +107,17 @@ pub fn step_sorted_target(candidates: &[Candidate], rule: TargetRule, current: O
 
 /// `GameModeExplore::GetTargetingStartObjectId` (0x0070C7D0): the object a targeting mode starts from. The pending
 /// target (`+0xBC`) if its object is there (`GetObjectById`, 0x0070C7DE), its slot 0x19C answers true (`can_glow`, which
-/// the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300, [`crate::World::is_dead`]);
+/// the host answers by the object's kind) and it is not dead (`CCObject::ForScript_IsDead` 0x00695300, [`crate::world::World::is_dead`]);
 /// else the selected target (`g_selectedTarget`), as it stands, whether its object is there or not (0x0070C80D .. 0x0070C815);
 /// else the controlled creature where its object is there (`GetControlledCreature` 0x00694990); else none (-1).
 pub fn get_targeting_start_object_id(
-    world: &crate::World,
+    world: &crate::world::World,
     pending: Option<u32>,
     selected: Option<u32>,
-    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
+    can_glow: impl FnOnce(u32, &crate::world::Object) -> bool,
 ) -> Option<u32> {
     let live_pending = pending.filter(|&id| world.get(id).is_some_and(|o| can_glow(id, o)) && !world.is_dead(id));
-    let controlled = Some(crate::party::controlled(world)).filter(|&id| world.get(id).is_some());
+    let controlled = Some(crate::game::party::controlled(world)).filter(|&id| world.get(id).is_some());
     live_pending.or(selected).or(controlled)
 }
 
@@ -136,10 +136,10 @@ pub const TARGETED: &str = " targeted";
 /// function of the mode reads; the console message's colour 9 and duration (the float at 0x00AE7308, 0x0070D0DB ..
 /// 0x0070D0E5), which shape a console window there is none of here.
 pub fn select_target(
-    world: &crate::World,
+    world: &crate::world::World,
     selected: &mut Option<u32>,
     id: Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     if *selected == id {
         return None;
@@ -156,11 +156,11 @@ pub fn select_target(
 /// always taken (`MOV AL, 1`, 0x0070D66E). Not kept: its zeroing of the pad stick's +0xB4 and +0xB8 first (0x0070D655),
 /// which no analog targeting here reads.
 pub fn handle_message_activate_linear_target_mode_message(
-    world: &crate::World,
+    world: &crate::world::World,
     pending: Option<u32>,
     selected: &mut Option<u32>,
-    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
-    name: impl FnOnce(&crate::Object) -> String,
+    can_glow: impl FnOnce(u32, &crate::world::Object) -> bool,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     handle_message_activate_analog_target_mode_message(world, pending, selected, can_glow, name)
 }
@@ -169,11 +169,11 @@ pub fn handle_message_activate_linear_target_mode_message(
 /// [`get_targeting_start_object_id`] (0x0070D683, 0x0070D68B), its answer [`select_target`]'s; the message is always taken
 /// (`MOV AL, 1`, 0x0070D690).
 pub fn handle_message_activate_analog_target_mode_message(
-    world: &crate::World,
+    world: &crate::world::World,
     pending: Option<u32>,
     selected: &mut Option<u32>,
-    can_glow: impl FnOnce(u32, &crate::Object) -> bool,
-    name: impl FnOnce(&crate::Object) -> String,
+    can_glow: impl FnOnce(u32, &crate::world::Object) -> bool,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let start = get_targeting_start_object_id(world, pending, *selected, can_glow);
     select_target(world, selected, start, name)
@@ -185,10 +185,10 @@ pub fn handle_message_activate_analog_target_mode_message(
 /// `candidates` the host collected of the controlled creature's area), and [`select_target`] of the id it gives, -1
 /// included (0x0070EE60); its answer [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070EE76).
 pub fn handle_message_select_next_creature_target_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let next = step_sorted_target(candidates, TargetRule::Creature, *selected, 1);
     select_target(world, selected, next, name)
@@ -200,10 +200,10 @@ pub fn handle_message_select_next_creature_target_message(
 /// `candidates` the host collected of the controlled creature's area), and [`select_target`] of the id it gives, -1
 /// included (0x0070EEE0); its answer [`select_target`]'s. The message is always taken (`MOV AL, 1`, 0x0070EEF6).
 pub fn handle_message_select_previous_creature_target_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let previous = step_sorted_target(candidates, TargetRule::Creature, *selected, -1);
     select_target(world, selected, previous, name)
@@ -216,10 +216,10 @@ pub fn handle_message_select_previous_creature_target_message(
 /// [`select_target`] of the id it gives, -1 included (0x0070F450); its answer [`select_target`]'s. The message is always
 /// taken (`MOV AL, 1`, 0x0070F466).
 pub fn handle_message_select_next_hostile_target_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let next = step_sorted_target(candidates, TargetRule::Hostile, *selected, 1);
     select_target(world, selected, next, name)
@@ -232,10 +232,10 @@ pub fn handle_message_select_next_hostile_target_message(
 /// [`select_target`] of the id it gives, -1 included (0x0070F4D0); its answer [`select_target`]'s. The message is always
 /// taken (`MOV AL, 1`, 0x0070F4E6).
 pub fn handle_message_select_previous_hostile_target_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let previous = step_sorted_target(candidates, TargetRule::Hostile, *selected, -1);
     select_target(world, selected, previous, name)
@@ -248,10 +248,10 @@ pub fn handle_message_select_previous_hostile_target_message(
 /// [`select_target`] of the id it gives, -1 included (0x0070F550); its answer [`select_target`]'s. The message is always
 /// taken (`MOV AL, 1`, 0x0070F566).
 pub fn handle_message_select_next_usable_object_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let next = step_sorted_target(candidates, TargetRule::Usable, *selected, 1);
     select_target(world, selected, next, name)
@@ -264,10 +264,10 @@ pub fn handle_message_select_next_usable_object_message(
 /// creature's area), and [`select_target`] of the id it gives, -1 included (0x0070F5D0); its answer [`select_target`]'s.
 /// The message is always taken (`MOV AL, 1`, 0x0070F5E6).
 pub fn handle_message_select_previous_usable_object_message(
-    world: &crate::World,
+    world: &crate::world::World,
     candidates: &[Candidate],
     selected: &mut Option<u32>,
-    name: impl FnOnce(&crate::Object) -> String,
+    name: impl FnOnce(&crate::world::Object) -> String,
 ) -> Option<Option<String>> {
     let previous = step_sorted_target(candidates, TargetRule::Usable, *selected, -1);
     select_target(world, selected, previous, name)
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn only_the_controlled_creatures_area_is_collected() {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (a, b) = (
             w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
             w.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
@@ -303,14 +303,14 @@ mod tests {
     #[test]
     fn nothing_is_collected_with_nobody_controlled() {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = a;
         w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
         assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
         // A selection of a non-creature leaves nobody controlled.
-        crate::set_selection(&mut w, a, false);
+        crate::game::party::set_selection(&mut w, a, false);
         assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
     }
 
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn only_the_objects_the_rule_accepts_are_stepped_to() {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = a;
@@ -436,9 +436,9 @@ mod tests {
     }
 
     /// A world with the hero controlled and alive, and a living creature `pending` beside it.
-    fn targeting_world() -> (crate::World, u32, u32) {
+    fn targeting_world() -> (crate::world::World, u32, u32) {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
         w.set_dead_for_test(hero, false);
@@ -555,7 +555,7 @@ mod tests {
         let before = w.party_state.selection.clone();
         get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
         assert_eq!(w.party_state.selection, before);
-        assert_eq!(crate::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
     }
 
     /// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,
@@ -649,7 +649,7 @@ mod tests {
     fn handle_message_activate_linear_target_mode_message_0x0070d650_selects_the_targeting_start() {
         let (mut w, hero, pending) = targeting_world();
         let other = w.add(crate::world::ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let tag = |o: &crate::Object| o.tag.clone();
+        let tag = |o: &crate::world::Object| o.tag.clone();
         let mut selected = Some(other);
         handle_message_activate_linear_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
         assert_eq!(selected, Some(pending), "the pending target");
@@ -730,7 +730,7 @@ mod tests {
     fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_the_targeting_start() {
         let (mut w, hero, pending) = targeting_world();
         let other = w.add(crate::world::ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let tag = |o: &crate::Object| o.tag.clone();
+        let tag = |o: &crate::world::Object| o.tag.clone();
         let mut selected = Some(other);
         handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
         assert_eq!(selected, Some(pending), "the pending target");
@@ -1685,7 +1685,7 @@ mod tests {
     fn hostile_rule_takes_an_item_by_its_kind() {
         use crate::gui::explore_actions::{KIND_ITEM, get_primary_action_kind};
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let kind = get_primary_action_kind(&w, &NoData, item);
@@ -1701,10 +1701,10 @@ mod tests {
     #[test]
     fn hostile_rule_asks_is_active_of_the_object() {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let candidate = |w: &crate::World| Candidate {
+        let candidate = |w: &crate::world::World| Candidate {
             selectable: w.get(id).unwrap().is_active(),
             ..creature(id, 0)
         };
@@ -1828,7 +1828,7 @@ mod tests {
     #[test]
     fn a_placeable_with_no_action_has_no_primary_kind() {
         use crate::world::ObjectType;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let kind = crate::gui::explore_actions::get_primary_action_kind(&w, &NoData, chest);

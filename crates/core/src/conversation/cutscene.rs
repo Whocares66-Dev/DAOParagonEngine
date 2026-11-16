@@ -1081,7 +1081,7 @@ impl KeepOut {
 
     /// The dialogue mode's leave (`GameModeDialog::Leave` 0x006910D0, after the conversation is deleted): the box is zeroed
     /// (+0x2D0..+0x2EC, so nothing is inside it) and the walkers it held are answered, to have their wait's timer set to 0
-    /// ([`crate::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each one that still exists). The vector is
+    /// ([`crate::ai::in_way::Blocked::release`]; the leave's loop over +0x2F4 does this to each one that still exists). The vector is
     /// the mode's own, and only its constructors, `AddKeptCreature` (0x0068F820) and the destructor's tidy touch it (every
     /// `GameModeDialog` function read for +0x2F0): every leave answers every walker ever kept, and a wait begun since for another
     /// reason has its timer set to 0 too (see [`KeepOut`] for why the set is kept whole).
@@ -1424,7 +1424,7 @@ pub enum TeardownPlace {
     /// Its actor's final place on the stage, its orientation that place's turn flattened (0x007E1402..0x007E14CA): a
     /// creature still exactly where it was bound (`Vector3::Equals` 0x004D4EB0 of both, 0x007E13D5 and 0x007E13FC). Only
     /// here is a creature's attached areas of effect carried to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070,
-    /// CALL at 0x007E14FC, for a creature with an area: [`crate::Functions::carry_attached`]).
+    /// CALL at 0x007E14FC, for a creature with an area: [`crate::scripting::functions::Functions::carry_attached`]).
     Stage,
 }
 
@@ -1434,16 +1434,16 @@ pub enum TeardownPlace {
 /// exe keeps a record for no such object (`BindObjectToActor` 0x007E30B0 makes one only where a cast answers, the `JZ` at
 /// 0x007E312D), so its teardown never meets one.
 pub fn teardown_place(
-    world: &crate::World,
+    world: &crate::world::World,
     object: u32,
     put_back: bool,
     bound: Option<(Vec3, f32)>,
 ) -> Option<TeardownPlace> {
     let o = world.get(object)?;
     match o.kind {
-        crate::ObjectType::Placeable => Some(TeardownPlace::Bound),
-        crate::ObjectType::Creature if put_back => Some(TeardownPlace::Bound),
-        crate::ObjectType::Creature => Some(match bound {
+        crate::world::ObjectType::Placeable => Some(TeardownPlace::Bound),
+        crate::world::ObjectType::Creature if put_back => Some(TeardownPlace::Bound),
+        crate::world::ObjectType::Creature => Some(match bound {
             Some(was) if (o.position, o.facing()) != was => TeardownPlace::Current,
             _ => TeardownPlace::Stage,
         }),
@@ -1539,11 +1539,11 @@ pub fn movie_reset_acts(seeking: bool) -> bool {
 /// enters state 5 only with bit 4 of its +0x99 (0x007E3FA3), which none of its writers sets, and each caller above runs in
 /// state 3 or 7.
 pub fn action_play_movie_stop(
-    sounds: &mut Vec<crate::SoundRequest>,
+    sounds: &mut Vec<crate::gui::sound::SoundRequest>,
     started: &mut std::collections::HashSet<(usize, usize)>,
     action: (usize, usize),
 ) {
-    sounds.push(crate::SoundRequest::Stop {
+    sounds.push(crate::gui::sound::SoundRequest::Stop {
         event: crate::audio::ON_MOVIE.into(),
     }); // CALL 0x005BA100 at 0x007CE8F3
     started.remove(&action); // MOV byte ptr [ESI + 0x44], 0x0 at 0x007CE909
@@ -1607,7 +1607,7 @@ pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> F
 ///
 /// Left: the second null test of +0x28 (0x007D921A), the field tested at 0x007D91D4 and not written between; the
 /// project `PinProject` loads (`SoundManager::LoadProject` at 0x005BAFF3), the host playing a cut's events from the whole
-/// bank ([`crate::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor (0x007D9040),
+/// bank ([`crate::audio::sound_set`]'s `load_project`); the path's string (0x007D923D) and the base's destructor (0x007D9040),
 /// which ownership does.
 pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(&T) -> bool) -> Vec<T> {
     let mut stopped = std::mem::take(kept); // CALL 0x007D91F4, MOV dword ptr [ESI + 0x28], 0x0 at 0x007D922E
@@ -1625,19 +1625,19 @@ pub fn action_sound_destructor<T>(kept: &mut Vec<T>, stop: bool, loops: impl Fn(
 ///
 /// `GetMappedCreature`'s own tests, an id of -1 (0x007CDD16) and no client app (0x007CDD21), are `object` being none: an
 /// actor bound to nothing has no id, and the app exists while a cut plays.
-pub fn action_change_visibility_reset(world: &crate::World, object: Option<u32>) -> bool {
+pub fn action_change_visibility_reset(world: &crate::world::World, object: Option<u32>) -> bool {
     object
         .and_then(|object| world.get(object))
-        .filter(|o| o.kind == crate::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
         .is_none_or(|o| o.is_active())
 }
 
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GoreTaker {
-    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::Object::set_gore`]: within 0
+    /// The mapped creature's appearance, through `CAppearance::SetGore` (0x00747C40, [`crate::world::Object::set_gore`]: within 0
     /// and 1), which its model then draws as `CCCreature::ApplyGoreLevel` (0x006B73C0) reads it back: 0 with the
-    /// `ShowGore` option off ([`crate::gore::threshold`]).
+    /// `ShowGore` option off ([`crate::rendering::gore::threshold`]).
     Appearance(u32),
     /// The actor's own model, through `SetModelGoreThreshold` (0x006B1BC0): the level as given, unclamped, and whatever
     /// the `ShowGore` option says, for no appearance's getter is asked.
@@ -1656,9 +1656,9 @@ pub enum GoreTaker {
 /// drew one (the template's model not made leaves +0x1E0 null, 0x007E3947).
 ///
 /// Left: the creature with no appearance (+0x7B0 null, the JZ at 0x007CFCBA), whose model would take the level
-/// straight: every creature of the world has its appearance's gore ([`crate::Object::set_gore`]).
+/// straight: every creature of the world has its appearance's gore ([`crate::world::Object::set_gore`]).
 pub fn action_set_gore_update(
-    world: &crate::World,
+    world: &crate::world::World,
     object: Option<u32>,
     model: &str,
     creature: &str,
@@ -1666,7 +1666,7 @@ pub fn action_set_gore_update(
     match object {
         Some(object) => world
             .get(object)
-            .filter(|o| o.kind == crate::ObjectType::Creature)
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
             .map(|_| GoreTaker::Appearance(object)),
         None => (model.is_empty() && !creature.is_empty()).then_some(GoreTaker::Model),
     }
@@ -1888,7 +1888,7 @@ pub fn follower_realign(t: f32, timer: &PoseTimer, loop_begun: bool, has_look_at
 /// else the row it had, `before` where known, else `now`, the row it plays now), then the row `ReplayEffectAnimation` asks.
 pub fn release_rows(shown: crate::conversation::ReleaseShown, before: Option<i32>, now: i32) -> Vec<i32> {
     let current = if shown.pause {
-        crate::performing::PAUSE_ROW
+        crate::game::performing::PAUSE_ROW
     } else {
         before.unwrap_or(now)
     };
@@ -2843,9 +2843,9 @@ mod tests {
 
     /// Fixture for `ActionChangeVisibility::Reset` (0x007D44D0): a world with one object of `kind` in an area, its active
     /// byte and its pending deactivation as given.
-    fn reset_world(kind: crate::ObjectType, active: bool, deactivating: bool) -> (crate::World, u32) {
-        let mut w = crate::World::default();
-        let area = w.add(crate::ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
+    fn reset_world(kind: crate::world::ObjectType, active: bool, deactivating: bool) -> (crate::world::World, u32) {
+        let mut w = crate::world::World::default();
+        let area = w.add(crate::world::ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let object = w.add(kind, "c", "c", area, Vec3::ZERO);
         let o = w.get_mut(object).unwrap();
         o.active = active;
@@ -2857,14 +2857,14 @@ mod tests {
     /// with no deactivation pending is set visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_active_creature_is_visible() {
-        let (w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
         assert!(action_change_visibility_reset(&w, Some(c)));
     }
 
     /// 0x007D44E7: a mapped creature whose active byte is clear (0x00699FA0 answers 0 at 0x00699FA7) is set not visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_inactive_creature_is_not_visible() {
-        let (w, c) = reset_world(crate::ObjectType::Creature, false, false);
+        let (w, c) = reset_world(crate::world::ObjectType::Creature, false, false);
         assert!(!action_change_visibility_reset(&w, Some(c)));
     }
 
@@ -2872,7 +2872,7 @@ mod tests {
     /// with one pending is set not visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_a_pending_deactivation_is_not_visible() {
-        let (w, c) = reset_world(crate::ObjectType::Creature, true, true);
+        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, true);
         assert!(!action_change_visibility_reset(&w, Some(c)));
     }
 
@@ -2880,7 +2880,7 @@ mod tests {
     /// takes the level (`CAppearance::SetGore` at 0x007CFCC3), whatever names the actor's file gives it.
     #[test]
     fn action_set_gore_update_0x007cfca0_a_mapped_creatures_appearance_takes_the_level() {
-        let (w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
         assert_eq!(
             action_set_gore_update(&w, Some(c), "", ""),
             Some(GoreTaker::Appearance(c))
@@ -2900,7 +2900,7 @@ mod tests {
     /// 0, above 1 as 1.
     #[test]
     fn action_set_gore_update_0x007cfca0_the_appearance_stores_the_level_within_0_and_1() {
-        let (mut w, c) = reset_world(crate::ObjectType::Creature, true, false);
+        let (mut w, c) = reset_world(crate::world::ObjectType::Creature, true, false);
         for (level, stored) in [(0.25, 0.25), (-0.5, 0.0), (2.0, 1.0), (1.0, 1.0)] {
             let Some(GoreTaker::Appearance(taker)) = action_set_gore_update(&w, Some(c), "", "") else {
                 panic!("the mapped creature takes it");
@@ -2915,7 +2915,7 @@ mod tests {
     /// actor's names would give.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_id_that_names_no_creature_takes_nothing() {
-        let (w, placeable) = reset_world(crate::ObjectType::Placeable, true, false);
+        let (w, placeable) = reset_world(crate::world::ObjectType::Placeable, true, false);
         assert_eq!(action_set_gore_update(&w, Some(placeable), "", "template"), None);
         let missing = placeable + 1000;
         assert!(w.get(missing).is_none());
@@ -2927,7 +2927,7 @@ mod tests {
     /// model takes the level (`SetModelGoreThreshold` at 0x007CFCEF).
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_template_figure_takes_the_level() {
-        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "", "template"), Some(GoreTaker::Model));
     }
 
@@ -2935,7 +2935,7 @@ mod tests {
     /// template or not (the JZ at 0x007E388D skips the template): `GetEntity` answers null and nothing takes the level.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_that_names_a_model_takes_nothing() {
-        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "model", ""), None);
         assert_eq!(action_set_gore_update(&w, None, "model", "template"), None);
     }
@@ -2944,7 +2944,7 @@ mod tests {
     /// takes the level.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_with_no_names_takes_nothing() {
-        let (w, _) = reset_world(crate::ObjectType::Creature, true, false);
+        let (w, _) = reset_world(crate::world::ObjectType::Creature, true, false);
         assert_eq!(action_set_gore_update(&w, None, "", ""), None);
     }
 
@@ -2952,7 +2952,7 @@ mod tests {
     /// set visible.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_nothing_mapped_is_visible() {
-        let (w, _) = reset_world(crate::ObjectType::Creature, false, false);
+        let (w, _) = reset_world(crate::world::ObjectType::Creature, false, false);
         assert!(action_change_visibility_reset(&w, None));
     }
 
@@ -2961,7 +2961,7 @@ mod tests {
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_object_that_is_no_creature_is_visible() {
         for (active, deactivating) in [(false, false), (true, true), (true, false)] {
-            let (w, p) = reset_world(crate::ObjectType::Placeable, active, deactivating);
+            let (w, p) = reset_world(crate::world::ObjectType::Placeable, active, deactivating);
             assert!(action_change_visibility_reset(&w, Some(p)));
         }
     }
@@ -2969,7 +2969,7 @@ mod tests {
     /// `GetCreatureById` (0x005D58C0) finds no object for the id (0x005D58EA): the actor is set visible (0x007D44F7).
     #[test]
     fn action_change_visibility_reset_0x007d44d0_an_id_of_no_object_is_visible() {
-        let (mut w, c) = reset_world(crate::ObjectType::Creature, false, false);
+        let (mut w, c) = reset_world(crate::world::ObjectType::Creature, false, false);
         w.destroy(c);
         assert!(action_change_visibility_reset(&w, Some(c)));
     }
@@ -2977,7 +2977,7 @@ mod tests {
     /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask, and no effects are asked for.
     #[test]
     fn action_change_visibility_reset_0x007d44d0_changes_nothing() {
-        let (w, c) = reset_world(crate::ObjectType::Creature, true, true);
+        let (w, c) = reset_world(crate::world::ObjectType::Creature, true, true);
         let asked = w.effects_requests.len();
         action_change_visibility_reset(&w, Some(c));
         let o = w.get(c).unwrap();
@@ -4304,9 +4304,9 @@ mod tests {
         let mut keep = ten_box();
         assert!(keep.keep_walker_out_of_conversation(true, Some(0), 7, Vec2::new(-1.5, 5.0), Vec2::new(1.0, 0.0), 1.0));
         assert_eq!(keep.kept, [7].into());
-        let mut blocked = crate::in_way::Blocked::Clear;
+        let mut blocked = crate::ai::in_way::Blocked::Clear;
         blocked.keep();
-        assert_eq!(blocked, crate::in_way::Blocked::Waiting(KEPT_TIMER));
+        assert_eq!(blocked, crate::ai::in_way::Blocked::Waiting(KEPT_TIMER));
         assert_eq!(blocked.state(), KEPT_STATE);
         assert_eq!(KEPT_TIMER, 0x7FFF_FFFF);
         // From below, along y, the same.
@@ -5649,7 +5649,7 @@ mod tests {
         assert!(
             interface
                 .sounds
-                .contains(&crate::SoundRequest::Engine(crate::audio::ON_MOVIE))
+                .contains(&crate::gui::sound::SoundRequest::Engine(crate::audio::ON_MOVIE))
         );
     }
 
@@ -5689,7 +5689,11 @@ mod tests {
         update_cut_movie("intro", &mut ending, &mut interface);
         update_cut_movie("intro", &mut ending, &mut interface);
         assert_eq!(clock, Clock::new(30.0, 10.0), "no step, no end");
-        assert!(!crate::cutscene::player::is_finished(clock.ended, false, false));
+        assert!(!crate::conversation::cutscene::player::is_finished(
+            clock.ended,
+            false,
+            false
+        ));
     }
 
     /// `CutscenePlayer::Update` (0x007E3D30): with no movie of its own (+0x138 0, 0x007E4221) nothing is queued, the state
@@ -5922,13 +5926,13 @@ pub fn apply_look_at_pitch(position: Vec3, orientation: Quat, p: &PitchPlaces) -
 /// Contracts of the cutscene player, through core's public API (the exe's address in each name).
 #[cfg(test)]
 mod cutscene_tests {
-    use crate::cutscene::{
+    use crate::conversation::cutscene::{
         ActionKind, Clock, HENCHMAN_TARGET, LOOK_AT_HEIGHT, LookPlace, action_speak_line_update, actor_dependencies,
         animate_face_starts, apply_henchman_actions, apply_look_at_height, bind_order, find_actor_by_id,
         make_active_camera, speak_line_starts, step_order, weapon_node_column,
     };
     use crate::math::Vec3;
-    use crate::shadow_maps::{CREATED_REACHES, ShadowReach};
+    use crate::rendering::shadow_maps::{CREATED_REACHES, ShadowReach};
 
     /// `GetExtendedGadOrientation` (0x007D3A90): an extended entry turns the clips after it only if it sets ApplyFutureGads,
     /// and the later entry goes on the left, `entry x product`; an entry that does not still turns the actor itself.
@@ -6225,7 +6229,7 @@ mod cutscene_tests {
     /// or below to above 20 (`CMP [EBP + 0xc], 0x14` at 0x007D862A), the offset's from 49 or below to above 49 (`CMP [EBP + 0xc], 0x32` at 0x007D872D).
     #[test]
     fn actor_advance_crosses_the_gads_at_20_and_the_offset_at_50() {
-        use crate::cutscene::{AFTER_LAST, BEFORE_FIRST, crossings};
+        use crate::conversation::cutscene::{AFTER_LAST, BEFORE_FIRST, crossings};
         assert_eq!(crossings(BEFORE_FIRST, 20), (false, false));
         assert_eq!(crossings(20, 21), (true, false));
         assert_eq!(crossings(BEFORE_FIRST, 30), (true, false));
@@ -6243,7 +6247,7 @@ mod cutscene_tests {
     /// 0x00B231F0, 0x00B232B8: AnimateFace, PlayMovie, Sound, SpeakLine) are not updated; the base's answers false.
     #[test]
     fn actor_advance_skips_the_four_kinds_that_skip_when_seeking() {
-        use crate::cutscene::{ActionKind, skips_when_seeking};
+        use crate::conversation::cutscene::{ActionKind, skips_when_seeking};
         let skipped: Vec<ActionKind> = ActionKind::ALL
             .into_iter()
             .filter(|k| skips_when_seeking(*k as u8))
@@ -6263,7 +6267,7 @@ mod cutscene_tests {
     /// and pitch from the direction, its roll kept.
     #[test]
     fn update_between_categories_turns_an_actor_toward_its_camera_target() {
-        use crate::cutscene::camera_target_turn;
+        use crate::conversation::cutscene::camera_target_turn;
         use crate::math::Quat;
         // Along +y: no yaw, no pitch.
         let turn = camera_target_turn(Vec3::ZERO, Vec3::new(0.0, 5.0, 0.0), Quat::IDENTITY);
@@ -6283,7 +6287,7 @@ mod cutscene_tests {
     /// actor's height less 1.75, divided by their count; a place no actor jumped to counts for nothing; none at all adds 0.
     #[test]
     fn apply_look_at_height_averages_the_places_actors_jumped_to() {
-        use crate::cutscene::{LookPlace, apply_look_at_height};
+        use crate::conversation::cutscene::{LookPlace, apply_look_at_height};
         let places = [
             LookPlace {
                 ground_delta: 0.5,
@@ -6307,7 +6311,7 @@ mod cutscene_tests {
     /// it is, whether above, below or at the default.
     #[test]
     fn get_height_0x007ce5e0_is_the_records_height() {
-        use crate::cutscene::get_height;
+        use crate::conversation::cutscene::get_height;
         for h in [2.25, 1.0, 1.75, 0.0] {
             assert_eq!(get_height(Some(h)), h);
         }
@@ -6316,7 +6320,7 @@ mod cutscene_tests {
     /// GetHeight 0x007CE5E0 (FLD [0x00B0F44C] at 0x007CE5ED): an actor with no appearance record is 1.75 tall.
     #[test]
     fn get_height_0x007ce5e0_without_a_record_is_the_default() {
-        use crate::cutscene::{DEFAULT_HEIGHT, get_height};
+        use crate::conversation::cutscene::{DEFAULT_HEIGHT, get_height};
         assert_eq!(DEFAULT_HEIGHT, 1.75);
         assert_eq!(get_height(None), DEFAULT_HEIGHT);
     }
@@ -6391,7 +6395,7 @@ mod cutscene_tests {
     /// delta alone (1.75 less 1.75), one with a record by its height less 1.75 too.
     #[test]
     fn get_height_0x007ce5e0_an_actor_with_no_record_adds_only_its_ground_delta() {
-        use crate::cutscene::{LookPlace, apply_look_at_height, get_height};
+        use crate::conversation::cutscene::{LookPlace, apply_look_at_height, get_height};
         let place = |record| LookPlace {
             ground_delta: 0.5,
             actor_height: Some(get_height(record)),
@@ -6404,7 +6408,7 @@ mod cutscene_tests {
     /// with no record scales it by one, so the camera rises by A's ground delta alone; one with a record of 3.5 doubles it.
     #[test]
     fn get_height_0x007ce5e0_an_actor_with_no_record_leaves_the_pitch_cameras_height_unscaled() {
-        use crate::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
+        use crate::conversation::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
         use crate::math::{Quat, Vec3};
         let places = |record| PitchPlaces {
             height_a: get_height(record),
@@ -6425,7 +6429,7 @@ mod cutscene_tests {
     /// action stops the latest; there is no test against the action's own stop.
     #[test]
     fn find_actor_jumped_to_place_at_takes_the_latest_stop_among_those_begun() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         let jumps = vec![
             vec![("a", 0.0, 3.0)],
             vec![("a", 1.0, 9.0), ("b", 0.0, 99.0)],
@@ -6441,7 +6445,7 @@ mod cutscene_tests {
     /// by a space or as a prefix picks no actor.
     #[test]
     fn find_actor_jumped_to_place_at_matches_the_tag_exactly() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         let jumps = vec![
             vec![("Place", 0.0, 4.0)],
             vec![("place ", 0.0, 5.0), ("Plac", 0.0, 6.0)],
@@ -6455,7 +6459,7 @@ mod cutscene_tests {
     /// equality), and still counts after its own stop; a start of NaN never counts.
     #[test]
     fn find_actor_jumped_to_place_at_counts_an_action_from_its_start_and_past_its_stop() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         let jumps = vec![vec![("a", 2.0, 3.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 2.0), Some(0));
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.5), None);
@@ -6468,7 +6472,7 @@ mod cutscene_tests {
     /// one stopping at 0 does; a later stop replaces an earlier one whatever the list order.
     #[test]
     fn find_actor_jumped_to_place_at_takes_the_latest_stop_from_zero() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         assert_eq!(
             find_actor_jumped_to_place_at(&[vec![("a", -5.0, -1.0)]], "a", 0.0),
             None
@@ -6485,7 +6489,7 @@ mod cutscene_tests {
     /// actors the later in the list wins, and a later action of an earlier actor taking the tie back wins again.
     #[test]
     fn find_actor_jumped_to_place_at_gives_a_tie_to_the_later() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         let jumps = vec![vec![("a", 0.0, 5.0)], vec![("a", 0.0, 5.0)], vec![("a", 0.0, 4.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(1));
         let within = vec![
@@ -6500,7 +6504,7 @@ mod cutscene_tests {
     /// 0x007D0371).
     #[test]
     fn find_actor_jumped_to_place_at_answers_none_when_nothing_counts() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         assert_eq!(find_actor_jumped_to_place_at(&[], "a", 1.0), None);
         assert_eq!(find_actor_jumped_to_place_at(&[vec![], vec![]], "a", 1.0), None);
         assert_eq!(find_actor_jumped_to_place_at(&[vec![("a", 2.0, 9.0)]], "a", 1.0), None);
@@ -6510,7 +6514,7 @@ mod cutscene_tests {
     /// +0x1CC), an actor with no matching action keeping its place.
     #[test]
     fn find_actor_jumped_to_place_at_answers_the_position_in_the_list() {
-        use crate::cutscene::find_actor_jumped_to_place_at;
+        use crate::conversation::cutscene::find_actor_jumped_to_place_at;
         let jumps = vec![vec![], vec![("b", 0.0, 7.0)], vec![], vec![("a", 0.0, 1.0)]];
         assert_eq!(find_actor_jumped_to_place_at(&jumps, "a", 1.0), Some(3));
     }
@@ -6555,7 +6559,7 @@ mod cutscene_tests {
     /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
     #[test]
     fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
-        use crate::cutscene::{PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
         // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
@@ -6584,9 +6588,9 @@ mod cutscene_tests {
 
     /// Places for the ApplyLookAtPitch 0x007DE220 tests: both actors of the default height, no ground deltas, A at the
     /// origin and B 10 m along +y.
-    fn pitch_places() -> crate::cutscene::PitchPlaces {
-        use crate::cutscene::LOOK_AT_HEIGHT;
-        crate::cutscene::PitchPlaces {
+    fn pitch_places() -> crate::conversation::cutscene::PitchPlaces {
+        use crate::conversation::cutscene::LOOK_AT_HEIGHT;
+        crate::conversation::cutscene::PitchPlaces {
             height_a: LOOK_AT_HEIGHT,
             ground_delta_a: 0.0,
             ground_delta_b: 0.0,
@@ -6604,7 +6608,7 @@ mod cutscene_tests {
     /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went in.
     #[test]
     fn apply_look_at_pitch_0x007de220_keeps_the_cameras_x_and_y() {
-        use crate::cutscene::{PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let places = PitchPlaces {
             height_a: 3.5,
@@ -6620,7 +6624,7 @@ mod cutscene_tests {
     /// 0x007DE31C..0x007DE387: the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d its z less place A's world z.
     #[test]
     fn apply_look_at_pitch_0x007de220_lifts_the_camera_by_as_height_over_1_75_and_as_ground_delta() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let at = Vec3::new(0.0, 0.0, 3.0);
         // d is 2 (A at z 1): a default-height actor lifts by the ground delta alone.
@@ -6651,7 +6655,7 @@ mod cutscene_tests {
     /// camera, and an actor with no record (`GetHeight` 0x007CE5E0's default) scales d by one.
     #[test]
     fn apply_look_at_pitch_0x007de220_lifts_by_as_ground_delta_not_bs() {
-        use crate::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
+        use crate::conversation::cutscene::{PitchPlaces, apply_look_at_pitch, get_height};
         use crate::math::Quat;
         let at = Vec3::new(0.0, 0.0, 2.0);
         let b_only = PitchPlaces {
@@ -6674,7 +6678,7 @@ mod cutscene_tests {
     /// lift; the camera's forward comes to that angle above the horizontal.
     #[test]
     fn apply_look_at_pitch_0x007de220_pitches_by_the_atan_of_bs_rise_less_the_lift_over_the_distance() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         // The camera at A, so the lift is A's ground delta, 0.25; B's actor rises 1 over the default and its ground 0.5.
         let places = PitchPlaces {
@@ -6702,7 +6706,7 @@ mod cutscene_tests {
     /// already pitched, its forward has a z, so the lifted position would project differently.
     #[test]
     fn apply_look_at_pitch_0x007de220_measures_the_horizontal_from_the_unlifted_camera() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let a = 0.3f32;
         let orientation = Quat::from_rotation_x(a);
@@ -6730,7 +6734,7 @@ mod cutscene_tests {
     /// counts, so B set aside sideways pitches the camera the same.
     #[test]
     fn apply_look_at_pitch_0x007de220_counts_only_the_way_to_b_along_the_cameras_forward() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let ahead = PitchPlaces {
             height_b: LOOK_AT_HEIGHT + 1.0,
@@ -6753,7 +6757,7 @@ mod cutscene_tests {
     /// turned in yaw pitches up about its own right, not the world's +x.
     #[test]
     fn apply_look_at_pitch_0x007de220_puts_the_pitch_about_the_cameras_own_x_on_the_left() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let orientation = Quat::from_rotation_z(0.7);
         let forward = orientation.y_axis();
@@ -6777,7 +6781,7 @@ mod cutscene_tests {
     /// leaves the turn as it was.
     #[test]
     fn apply_look_at_pitch_0x007de220_with_nothing_to_rise_keeps_the_turn() {
-        use crate::cutscene::apply_look_at_pitch;
+        use crate::conversation::cutscene::apply_look_at_pitch;
         use crate::math::Quat;
         let orientation = Quat::from_rotation_z(0.7);
         let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), orientation, &pitch_places());
@@ -6791,7 +6795,7 @@ mod cutscene_tests {
     /// the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by that over the 10 m.
     #[test]
     fn apply_look_at_pitch_0x007de220_rounds_bs_rise_once_and_the_quotient_before_the_arctangent() {
-        use crate::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
+        use crate::conversation::cutscene::{LOOK_AT_HEIGHT, PitchPlaces, apply_look_at_pitch};
         use crate::math::Quat;
         let (height_b, ground_delta_b) = (0.1f32, 1.65f32);
         assert_eq!(
@@ -7053,7 +7057,7 @@ mod cutscene_tests {
     #[test]
     fn a_release_reapplies_the_pause_or_the_row_it_had() {
         use crate::conversation::ReleaseShown;
-        let pause_row = crate::performing::PAUSE_ROW;
+        let pause_row = crate::game::performing::PAUSE_ROW;
         let pause = ReleaseShown {
             pause: true,
             replay: Some(3),
@@ -7210,8 +7214,8 @@ mod euler_tests {
         assert!((clock.t - 47.0 / 24.0).abs() < 1e-6);
     }
 
-    fn stop_on_movie() -> crate::SoundRequest {
-        crate::SoundRequest::Stop {
+    fn stop_on_movie() -> crate::gui::sound::SoundRequest {
+        crate::gui::sound::SoundRequest::Stop {
             event: crate::audio::ON_MOVIE.into(),
         }
     }
@@ -7220,7 +7224,7 @@ mod euler_tests {
     /// 0x007CE8F3), once for each call, after what was asked before it.
     #[test]
     fn action_play_movie_stop_0x007ce880_stops_the_on_movie_ducking() {
-        let earlier = crate::SoundRequest::Stop { event: "a".into() };
+        let earlier = crate::gui::sound::SoundRequest::Stop { event: "a".into() };
         let mut sounds = vec![earlier.clone()];
         let mut started = std::collections::HashSet::from([(0, 0)]);
         action_play_movie_stop(&mut sounds, &mut started, (0, 0));
@@ -7253,7 +7257,7 @@ mod euler_tests {
 #[cfg(test)]
 mod teardown_tests {
     use super::*;
-    use crate::{ObjectType, World};
+    use crate::world::{ObjectType, World};
 
     /// A world with an area and one object of `kind` in it at `at` facing `facing`.
     fn one(kind: ObjectType, at: Vec3, facing: f32) -> (World, u32) {

@@ -48,9 +48,12 @@ pub fn end_movement(driven: bool) -> EndMovement {
 /// state (`SetState` 0x00A63800 does nothing for a state already 0), so the shared end after it stops, and finding the
 /// state 0 asks no stop clip.
 ///
-/// [`MovementController::turn_end`]: crate::movement::movement_controller::MovementController::turn_end
-/// [`MovementController::stop_movement`]: crate::movement::movement_controller::MovementController::stop_movement
-pub fn end_controller<N>(controller: &mut crate::movement::movement_controller::MovementController<N>, turn_end: bool) {
+/// [`MovementController::turn_end`]: crate::ai::movement::movement_controller::MovementController::turn_end
+/// [`MovementController::stop_movement`]: crate::ai::movement::movement_controller::MovementController::stop_movement
+pub fn end_controller<N>(
+    controller: &mut crate::ai::movement::movement_controller::MovementController<N>,
+    turn_end: bool,
+) {
     if turn_end {
         controller.turn_end();
     }
@@ -62,7 +65,7 @@ pub fn end_controller<N>(controller: &mut crate::movement::movement_controller::
 
 /// What the controller's update (`MovementController::Update` 0x00A644E0) does about its state before the animation
 /// controller runs: in state 3 or 4 it turns toward the stored facing and writes the current speed 0 at once (0x00A64565..67),
-/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, [`crate::movement::eased_speed`]).
+/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, [`crate::ai::movement::eased_speed`]).
 pub fn steps_along_path(state: i32) -> bool {
     !matches!(state, 3 | 4)
 }
@@ -229,7 +232,7 @@ pub fn release_count(size: usize) -> usize {
     i
 }
 
-/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::World::command_ends`]).
+/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::world::World::command_ends`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
@@ -239,7 +242,7 @@ pub struct CommandEnd {
     pub clear_root_motion_flags: bool,
     /// The command was a turn: its end handler (`Commands::TurnEnd` 0x00746E10) zeroes the creature's desired facing and
     /// sets its controller's state 0 before `EndShared`
-    /// ([`crate::movement::movement_controller::MovementController::turn_end`]).
+    /// ([`crate::ai::movement::movement_controller::MovementController::turn_end`]).
     pub turn_end: bool,
 }
 
@@ -479,13 +482,17 @@ mod tests {
     /// the flags, a success's and a failure's alike; another command's end (`EndShared` alone) does not.
     #[test]
     fn an_attacks_end_clears_the_root_motion_flags_whatever_its_status() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
-        let attack = crate::commands::CommandData {
-            kind: crate::commands::ATTACK,
+        let attack = crate::game::commands::CommandData {
+            kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
-        for status in [crate::SUCCESSFUL, crate::FAILED, crate::CLEARED] {
+        for status in [
+            crate::game::commands::SUCCESSFUL,
+            crate::game::combat::attack::FAILED,
+            crate::game::commands::CLEARED,
+        ] {
             world.command_ends.clear();
             world.command_ended(hero, &attack, status, false);
             assert_eq!(
@@ -498,12 +505,12 @@ mod tests {
                 "status {status}"
             );
         }
-        let other = crate::commands::CommandData {
-            kind: crate::commands::USE_ABILITY,
+        let other = crate::game::commands::CommandData {
+            kind: crate::game::commands::USE_ABILITY,
             ..Default::default()
         };
         world.command_ends.clear();
-        world.command_ended(hero, &other, crate::SUCCESSFUL, false);
+        world.command_ended(hero, &other, crate::game::commands::SUCCESSFUL, false);
         assert_eq!(
             world.command_ends,
             [CommandEnd {
@@ -519,13 +526,17 @@ mod tests {
     /// turn kept as the previous command.
     #[test]
     fn a_creatures_turn_end_asks_the_turns_own_end_whatever_the_status() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
-        let turn = crate::commands::CommandData {
-            kind: crate::commands::TURN,
+        let turn = crate::game::commands::CommandData {
+            kind: crate::game::commands::TURN,
             ..Default::default()
         };
-        for status in [crate::SUCCESSFUL, crate::FAILED, crate::CLEARED] {
+        for status in [
+            crate::game::commands::SUCCESSFUL,
+            crate::game::combat::attack::FAILED,
+            crate::game::commands::CLEARED,
+        ] {
             world.command_ends.clear();
             world.command_ended(hero, &turn, status, false);
             assert_eq!(
@@ -538,7 +549,7 @@ mod tests {
                 "status {status}"
             );
             let previous = world.get(hero).unwrap().previous.as_ref().map(|p| p.kind);
-            assert_eq!(previous, Some(crate::commands::TURN), "status {status}");
+            assert_eq!(previous, Some(crate::game::commands::TURN), "status {status}");
         }
     }
 
@@ -547,23 +558,29 @@ mod tests {
     /// kept as its previous command.
     #[test]
     fn a_turns_end_on_an_object_that_is_no_creature_runs_the_shared_end_alone() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let area = world.add(
-            crate::ObjectType::Area,
+            crate::world::ObjectType::Area,
             "a",
             "a",
             world.module(),
             crate::math::Vec3::ZERO,
         );
-        let door = world.add(crate::ObjectType::Placeable, "d", "d", area, crate::math::Vec3::ZERO);
-        let turn = crate::commands::CommandData {
-            kind: crate::commands::TURN,
+        let door = world.add(
+            crate::world::ObjectType::Placeable,
+            "d",
+            "d",
+            area,
+            crate::math::Vec3::ZERO,
+        );
+        let turn = crate::game::commands::CommandData {
+            kind: crate::game::commands::TURN,
             ..Default::default()
         };
-        world.command_ended(door, &turn, crate::SUCCESSFUL, false);
+        world.command_ended(door, &turn, crate::game::commands::SUCCESSFUL, false);
         assert!(world.command_ends.is_empty());
         let previous = world.get(door).unwrap().previous.as_ref().map(|p| p.kind);
-        assert_eq!(previous, Some(crate::commands::TURN));
+        assert_eq!(previous, Some(crate::game::commands::TURN));
     }
 
     /// `Commands::AttackEnd` (0x00746B30) always goes on to `EndShared` (0x00746900, at 0x00746B8B) with its command and
@@ -571,37 +588,43 @@ mod tests {
     /// flags off).
     #[test]
     fn an_attacks_end_runs_the_shared_end() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
         world.get_mut(hero).unwrap().creature.lunging = true;
-        let attack = crate::commands::CommandData {
-            kind: crate::commands::ATTACK,
+        let attack = crate::game::commands::CommandData {
+            kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
-        world.command_ended(hero, &attack, crate::CLEARED, false);
+        world.command_ended(hero, &attack, crate::game::commands::CLEARED, false);
         let o = world.get(hero).unwrap();
         assert!(!o.creature.lunging);
-        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(crate::commands::ATTACK));
+        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(crate::game::commands::ATTACK));
     }
 
     /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46 taken) has
     /// neither the pause nor `ClearRootMotionFlags`; nothing is asked of the host for its body.
     #[test]
     fn an_attacks_end_on_an_object_that_is_no_creature_clears_nothing() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let area = world.add(
-            crate::ObjectType::Area,
+            crate::world::ObjectType::Area,
             "a",
             "a",
             world.module(),
             crate::math::Vec3::ZERO,
         );
-        let door = world.add(crate::ObjectType::Placeable, "d", "d", area, crate::math::Vec3::ZERO);
-        let attack = crate::commands::CommandData {
-            kind: crate::commands::ATTACK,
+        let door = world.add(
+            crate::world::ObjectType::Placeable,
+            "d",
+            "d",
+            area,
+            crate::math::Vec3::ZERO,
+        );
+        let attack = crate::game::commands::CommandData {
+            kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
-        world.command_ended(door, &attack, crate::FAILED, false);
+        world.command_ended(door, &attack, crate::game::combat::attack::FAILED, false);
         assert!(world.command_ends.is_empty());
     }
 
@@ -610,7 +633,7 @@ mod tests {
     fn a_creatures_command_end_reaches_the_host_with_its_unlaunched_projectiles() {
         /// Fixture: the loaded projectile's id.
         const SHOT: u32 = 42;
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
         world
             .get_mut(hero)
@@ -618,7 +641,7 @@ mod tests {
             .creature
             .loaded
             .on_anim_event_projectile_load(SHOT);
-        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
         assert_eq!(
             world.command_ends,
             [CommandEnd {
@@ -667,7 +690,7 @@ mod tests {
     /// popped are not handed over and stay on the creature's queue.
     #[test]
     fn a_commands_end_hands_each_popped_projectile_to_the_host_in_order() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
         for id in [10, 11, 12] {
             world
@@ -677,7 +700,7 @@ mod tests {
                 .loaded
                 .on_anim_event_projectile_load(id);
         }
-        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
         assert_eq!(world.removed_projectiles, [(hero, 10), (hero, 11)]);
         assert_eq!(world.get(hero).unwrap().creature.loaded.queue, [12]);
     }
@@ -685,9 +708,9 @@ mod tests {
     /// 0x00745D95: a command's end with nothing queued hands the host nothing.
     #[test]
     fn a_commands_end_with_nothing_queued_hands_the_host_nothing() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let hero = world.hero();
-        world.end_shared_creature(hero, &crate::commands::CommandData::default());
+        world.end_shared_creature(hero, &crate::game::commands::CommandData::default());
         assert!(world.removed_projectiles.is_empty());
         assert!(!world.get(hero).unwrap().creature.loaded.look_loaded);
     }

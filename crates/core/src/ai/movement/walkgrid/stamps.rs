@@ -2,15 +2,15 @@
 //! object's Place 0x00A629F0, Lift 0x00A627D0 and the stamper 0x00A469C0; lib-agent-2's reading, DAOLib's
 //! dev/PATHFINDING.md section 12). This module is the one place the grid's creature bytes are written: kind 6 (kind 5 for
 //! a ghost) over the cells of the creature's footprint and the crowding ring (bits 6 and 7) about it. When a stamp is
-//! placed, lifted and by whom is the host's (`crate::movement::creature_stamps`): the engine's life events (a position change, a stop, a
+//! placed, lifted and by whom is the host's (`crate::ai::movement::creature_stamps`): the engine's life events (a position change, a stop, a
 //! death, a revive, activation, the ghost flag) come to the same two calls here, [`WalkGrid::place_creature`] and
 //! [`WalkGrid::lift_creature`].
 
 use super::WalkGrid;
+pub(crate) use crate::ai::movement::path_search::MIN_RADIUS;
+pub use crate::ai::movement::path_search::RADIUS_FACTOR;
+use crate::ai::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use crate::math::Vec2;
-pub(crate) use crate::movement::path_search::MIN_RADIUS;
-pub use crate::movement::path_search::RADIUS_FACTOR;
-use crate::movement::path_search::{RECORD_MARGIN, get_stamp_record_size};
 use std::collections::HashMap;
 
 /// The ring's width past the radius, in metres: a hard stamp's, and a soft one's (the constant 0x00AE7104).
@@ -55,7 +55,7 @@ impl CreatureStamp {
     }
 
     /// `CCCreature::PlaceObstacle` (0x006A3BC0): the stamp a creature places, `stamp` as it stands (its place `+0x120`, its
-    /// ghost flag `+0xC90` and soft where its movement state `+0xB20` is 1 or 2, [`crate::movement::movement_controller::MovementController::stamps_soft`]),
+    /// ghost flag `+0xC90` and soft where its movement state `+0xB20` is 1 or 2, [`crate::ai::movement::movement_controller::MovementController::stamps_soft`]),
     /// or none: a dead creature (`IsDead`, slot 0x1D0, at 0x006A3BCC) or an inactive one (its byte `+0x2C5`, 0x006A3BD2) places
     /// nothing, and its stamp is left as it is. `active` is that byte alone ([`crate::world::Object::active`]), not
     /// `CCObject::IsActive` (0x00699FA0), which also asks `+0x421`: a creature whose deactivation is pending places still. The
@@ -253,7 +253,7 @@ impl WalkGrid {
     /// `LiftObstacle` before its search (0x00A627D0 at 0x0073ED63) and `PlaceObstacle` after it whatever the answer
     /// (0x006A3BC0 at 0x0073EF7B), and the away goal's the same about its candidates (0x007A553C, 0x007A596D, 0x007A59A3).
     /// The stamp written again is the one lifted: where the call moved the creature (RequestPath's NearestFree start), the
-    /// host's stamp sync moves it after (`crate::movement::creature_stamps`), as the engine's SetPosition does.
+    /// host's stamp sync moves it after (`crate::ai::movement::creature_stamps`), as the engine's SetPosition does.
     pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&WalkGrid) -> T) -> T {
         let Some(stamp) = self.creatures.placed.get(&object).map(|p| p.stamp) else {
             return f(self);
@@ -268,7 +268,7 @@ impl WalkGrid {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::movement::walkgrid::Mover;
+    use crate::ai::movement::walkgrid::Mover;
 
     fn open(side: i32) -> WalkGrid {
         WalkGrid::test_grid(vec![1u8; (side * side) as usize], side)
@@ -358,8 +358,8 @@ mod tests {
     /// (3) and turning (4) place a hard stamp. A soft stamp writes no kind, a hard one kind 6.
     #[test]
     fn place_obstacle_0x006a3bc0_is_soft_only_while_walking_or_running() {
-        use crate::movement::Motion;
-        use crate::movement::movement_controller::MovementController;
+        use crate::ai::movement::Motion;
+        use crate::ai::movement::movement_controller::MovementController;
         for (motion, running, soft) in [
             (Motion::Idle, false, false),
             (Motion::Moving, false, true),

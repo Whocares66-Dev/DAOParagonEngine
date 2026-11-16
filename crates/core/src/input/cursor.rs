@@ -226,8 +226,8 @@ pub enum ModeCursor {
 /// `GameMode::UpdateCursorShape` (0x00694800) and its overrides: the cursor `mode` asks for. The base's is every mode
 /// that does not override it: the loading, GUI, character creation, party picker, fixed, fly-camera, dead and start-menu
 /// modes.
-pub fn update_cursor_shape(mode: crate::GameMode) -> ModeCursor {
-    use crate::GameMode;
+pub fn update_cursor_shape(mode: crate::gui::GameMode) -> ModeCursor {
+    use crate::gui::GameMode;
     match mode {
         GameMode::Explore | GameMode::Combat => ModeCursor::Pick,
         GameMode::Dialog | GameMode::Cutscene | GameMode::Movie => ModeCursor::Idle,
@@ -817,7 +817,7 @@ mod tests {
     /// `GUISystem::SetCursor` (0x00523960) shows the interface's own cursor.
     #[test]
     fn update_cursor_shape_0x00694800_asks_the_base_modes_for_the_interface_cursor() {
-        use crate::GameMode;
+        use crate::gui::GameMode;
         for mode in [
             GameMode::Dead,
             GameMode::Gui,
@@ -838,7 +838,7 @@ mod tests {
     /// pointer (0x0070F600), a conversation, a cutscene and a movie have the idle cursor (0x0068CD50).
     #[test]
     fn update_cursor_shape_0x00694800_is_overridden_by_explore_combat_and_the_idle_modes() {
-        use crate::GameMode;
+        use crate::gui::GameMode;
         assert_eq!(update_cursor_shape(GameMode::Explore), ModeCursor::Pick);
         assert_eq!(update_cursor_shape(GameMode::Combat), ModeCursor::Pick);
         for mode in [GameMode::Dialog, GameMode::Cutscene, GameMode::Movie] {
@@ -851,7 +851,7 @@ mod tests {
     /// and the name reaching the platform is only ever the interface's own cursor of that frame.
     #[test]
     fn update_cursor_shape_0x00694800_asks_the_same_every_frame() {
-        use crate::GameMode;
+        use crate::gui::GameMode;
         let first = update_cursor_shape(GameMode::Gui);
         for _ in 0..3 {
             assert_eq!(update_cursor_shape(GameMode::Gui), first);

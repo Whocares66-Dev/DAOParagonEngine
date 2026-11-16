@@ -150,7 +150,7 @@ impl Functions<'_> {
             }
         }
         if dropped {
-            crate::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
+            crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x0079F694
         }
     }
 
@@ -189,7 +189,7 @@ impl Functions<'_> {
                 // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
                 // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
                 // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
-                crate::creature_update::mark_effects_dirty(self.world, holder);
+                crate::game::creature_update::mark_effects_dirty(self.world, holder);
                 Walked::Keep
             }
         }

@@ -34,7 +34,7 @@ impl Data for HumanSpaces {
         None
     }
     fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-        (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(0.35)
+        (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(0.35)
     }
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None
@@ -43,7 +43,7 @@ impl Data for HumanSpaces {
 
 /// Functions over `world` with [`HumanSpaces`] for tables.
 #[cfg(test)]
-pub(crate) fn human_spaces(world: &mut crate::World) -> crate::scripting::functions::Functions<'_> {
+pub(crate) fn human_spaces(world: &mut crate::world::World) -> crate::scripting::functions::Functions<'_> {
     let mut f = crate::scripting::functions::Functions::new(world);
     f.data = Some(&HumanSpaces);
     f
@@ -118,7 +118,7 @@ pub trait Data {
     /// A placeable's walk-grid patch for a state (`CCPlaceable` +0x690, its `.pwk`'s patches by state, indexed by the state
     /// +0x658): what `CCPlaceable::Covers` (0x0074DC40) tests a point against, whether or not the appearance is ever stamped
     /// on the grid. None where the appearance has no patches, the state is past them, or the host cannot say.
-    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::movement::walkgrid::WalkPatch> {
+    fn walk_patch(&self, _appearance: i32, _state: i32) -> Option<crate::ai::movement::walkgrid::WalkPatch> {
         None
     }
     /// The transition animation of a state change (`PlaceableStateTable::GetTransitionAnimation(from, to)` 0x00A3BA80): none
@@ -174,25 +174,25 @@ pub trait Data {
     /// (0x00A285D0 on the second's +0x41C: 0x0067A3C0, its own bits against the first room's visible mask), the
     /// perception update's area query's test (`perception::perceive_with`'s `view`). None where the host has no rooms
     /// (the test is then passed).
-    fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
+    fn room_views(&self, _world: &crate::world::World, _a: u32, _b: u32) -> Option<bool> {
         None
     }
     /// The rooms a creature's room sees, the mask a query of the area's creature tree is made with
-    /// ([`crate::combat::perception::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
+    /// ([`crate::game::combat::perception::RoomsSeen`]: `CCArea::SpatialQuerySphere` 0x00686F70's first argument, a room's
     /// +0x278). None where the host has no rooms (every room is then taken as seen).
-    fn rooms_seen(&self, _world: &crate::World, _id: u32) -> Option<crate::RoomMask> {
+    fn rooms_seen(&self, _world: &crate::world::World, _id: u32) -> Option<crate::world::rooms::RoomMask> {
         None
     }
     /// The rooms an object counts in for the party's room tests (`CCParty::IsObjectInMemberRoom` 0x00637460): its own room
     /// (+0x150) first, then the two (+0x6A8, +0x6AC) of the object its slot 0x24 (`AsPlaceable`) answers, the placeable itself; empty where the host has no rooms.
-    fn object_rooms(&self, _world: &crate::World, _o: u32) -> Vec<i32> {
+    fn object_rooms(&self, _world: &crate::world::World, _o: u32) -> Vec<i32> {
         Vec::new()
     }
     /// `CCArea::IsLocationSafe` (0x0073DE70) for the script command `ISLOCATIONSAFE` (0x0065AF40), which has no mover:
     /// the walk grid's `IsFree` at `at` with the radius 0.25 (the path's 0.5 halved) and the one ray over the level's shapes
-    /// and the probe's controllers ([`crate::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then
+    /// and the probe's controllers ([`crate::world::placement::SafeProbe::half`] 0.5). None where the host has no walk grid: the core then
     /// takes the walk as free and tests the creatures' controllers alone.
-    fn location_safe(&self, _at: Vec3, _probe: &crate::SafeProbe) -> Option<bool> {
+    fn location_safe(&self, _at: Vec3, _probe: &crate::world::placement::SafeProbe) -> Option<bool> {
         None
     }
     fn ground_height(&self, _at: Vec3) -> Option<f32> {
@@ -200,14 +200,14 @@ pub trait Data {
     }
     /// The free ground a formation spot is moved to (`SlotLocation`'s cleanup, which GetFollowerWouldBeLocation's
     /// `GetFollowerWouldBeLocation` 0x00632640 reaches through `PartyFollow::WouldBeLocation` 0x00760810): the host's walk grid's
-    /// ([`crate::Ground`]); None where it has none or nothing is free, and the spot stays as it is.
+    /// ([`crate::game::party::follow::Ground`]); None where it has none or nothing is free, and the spot stays as it is.
     fn free_formation_spot(&self, _spot: Vec3, _toward: Vec3) -> Option<Vec3> {
         None
     }
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1 and 1:
     /// creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to `to` for
     /// `mover`. None where the host has no walk grid.
-    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::movement::walkgrid::Mover) -> Option<bool> {
+    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::ai::movement::walkgrid::Mover) -> Option<bool> {
         None
     }
     /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`, rings from
@@ -218,8 +218,8 @@ pub trait Data {
         _at: Vec3,
         _min_radius: f32,
         _max_radius: f32,
-        _probe: &crate::SafeProbe,
-    ) -> Option<crate::SafeSearch> {
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
         None
     }
     /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
@@ -230,7 +230,11 @@ pub trait Data {
     }
     /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
     /// A physics host supplies its geometry backend; none uses the script world's standalone reference test.
-    fn controllers_overlap(&self, _a: crate::Placed, _b: crate::Placed) -> Option<bool> {
+    fn controllers_overlap(
+        &self,
+        _a: crate::world::placement::Placed,
+        _b: crate::world::placement::Placed,
+    ) -> Option<bool> {
         None
     }
     /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at 0x006B18A9),
@@ -241,7 +245,7 @@ pub trait Data {
         _at: Vec3,
         _max_radius: f32,
         _toward: Option<Vec2>,
-        _probe: &crate::SafeProbe,
+        _probe: &crate::world::placement::SafeProbe,
     ) -> Option<Option<Vec3>> {
         None
     }
@@ -270,16 +274,26 @@ pub trait Data {
     /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
     /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
     /// where it searched and found nothing (the engine then leaves the creature where it is).
-    fn safe_location(&self, _at: Vec3, _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<Vec3>> {
+    fn safe_location(
+        &self,
+        _at: Vec3,
+        _max_radius: f32,
+        _probe: &crate::world::placement::SafeProbe,
+    ) -> Option<Option<Vec3>> {
         None
     }
     /// GetSafeLocation (0x0073E370) with what it wrote as well as its answer, as the script command GETSAFELOCATION
     /// (0x0065B0D0) reads it. Callers that only want a spot use [`Data::safe_location`], which a host with a search gives
-    /// the [`crate::SafeSearch::Found`] of; the default is that call's answer, a host with no walk grid answering None.
-    fn safe_search(&self, at: Vec3, max_radius: f32, probe: &crate::SafeProbe) -> Option<crate::SafeSearch> {
+    /// the [`crate::world::placement::SafeSearch::Found`] of; the default is that call's answer, a host with no walk grid answering None.
+    fn safe_search(
+        &self,
+        at: Vec3,
+        max_radius: f32,
+        probe: &crate::world::placement::SafeProbe,
+    ) -> Option<crate::world::placement::SafeSearch> {
         Some(match self.safe_location(at, max_radius, probe)? {
-            Some(spot) => crate::SafeSearch::Found(spot),
-            None => crate::SafeSearch::Nothing,
+            Some(spot) => crate::world::placement::SafeSearch::Found(spot),
+            None => crate::world::placement::SafeSearch::Nothing,
         })
     }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
@@ -315,21 +329,21 @@ pub trait Data {
     }
     /// An item template (`<resref>.uti`) as an item is made from it (items.rs); none where there
     /// is no such template.
-    fn item_template(&self, _resref: &str) -> Option<crate::items::ItemTemplate> {
+    fn item_template(&self, _resref: &str) -> Option<crate::game::items::ItemTemplate> {
         None
     }
     /// A store template (`<resref>.utm`, store.rs): its values and its stock; none where there is no such template.
-    fn store_template(&self, _resref: &str) -> Option<crate::store::StoreTemplate> {
+    fn store_template(&self, _resref: &str) -> Option<crate::game::store::StoreTemplate> {
         None
     }
     /// A creature template's items (`<resref>.utc`'s Equip_ItemList and ItemList, items.rs); none
     /// where there is no such template.
-    fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {
+    fn creature_items(&self, _resref: &str) -> Option<crate::game::items::TemplateItems> {
         None
     }
     /// A placeable template's items (`<resref>.utp`'s ItemList, items.rs); none where there is
     /// no such template or it holds none.
-    fn placeable_items(&self, _resref: &str) -> Vec<crate::items::TemplateItem> {
+    fn placeable_items(&self, _resref: &str) -> Vec<crate::game::items::TemplateItem> {
         Vec::new()
     }
     /// A creature's or placeable's template (`<resref>.utc`, `<resref>.utp`, its extension given)
@@ -413,8 +427,8 @@ impl Functions<'_> {
             // (`CClientExoApp::GetParty` 0x005D57C0, the JZ at 0x0066AC31: `get_party`), else OBJECT_INVALID (`OR ESI,-1` at
             // 0x0066AC27).
             GET_PARTY_LEADER => {
-                let leader = match crate::party::get_party(self.world) {
-                    Some(_) => crate::party::leader(self.world),
+                let leader = match crate::game::party::get_party(self.world) {
+                    Some(_) => crate::game::party::leader(self.world),
                     None => OBJECT_INVALID,
                 };
                 m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47
@@ -470,7 +484,8 @@ impl Functions<'_> {
                 // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
                 // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
-                let v = crate::party::get_party(self.world).is_some() && crate::party::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
+                let v =
+                    crate::game::party::get_party(self.world).is_some() && crate::game::party::in_party(self.world, o); // CALL 0x00631830 at 0x00660D2E
                 m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
             }
             // GetFollowerState 0x0065E670 (ForScript_GetFollowerState 0x00632810: the party's follower map's entry, 0 for none)
@@ -484,8 +499,8 @@ impl Functions<'_> {
                 // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065E6A8 and 0x0065E6AF: `get_party`); with none,
                 // 0 is pushed (`XOR ESI,ESI` at 0x0065E685).
                 let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E687
-                let v = if crate::party::get_party(self.world).is_some() {
-                    crate::party::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
+                let v = if crate::game::party::get_party(self.world).is_some() {
+                    crate::game::party::follower_state(self.world, o) // CALL 0x00632810 at 0x0065E6B6
                 } else {
                     0
                 };
@@ -503,8 +518,8 @@ impl Functions<'_> {
                 // only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672C11 and
                 // 0x00672C18: `get_party`); else the empty vector made at 0x00672BF6 is pushed as an object array (0x00672C5E).
                 m.pop_object()?; // CALL 0x00A2F6D0 at 0x00672BCF
-                let party = match crate::party::get_party(self.world) {
-                    Some(_) => crate::party::members(self.world)
+                let party = match crate::game::party::get_party(self.world) {
+                    Some(_) => crate::game::party::members(self.world)
                         .into_iter()
                         .map(Value::Object)
                         .collect(),
@@ -517,15 +532,18 @@ impl Functions<'_> {
             // length of the party's member list (the one GetPartyList copies); 0 with no party.
             GET_PARTY_SIZE => {
                 m.pop_object()?;
-                m.push(Value::Int(crate::party::members(self.world).len() as i32));
+                m.push(Value::Int(crate::game::party::members(self.world).len() as i32));
             }
             // GetPartyPoolList: the party and every follower in its pool (party.rs).
             // GetPartyPoolList 0x00672AC0: nothing popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client
             // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
             // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
             GET_PARTY_POOL_LIST => {
-                let pool = match crate::party::get_party(self.world) {
-                    Some(_) => crate::party::pool(self.world).into_iter().map(Value::Object).collect(),
+                let pool = match crate::game::party::get_party(self.world) {
+                    Some(_) => crate::game::party::pool(self.world)
+                        .into_iter()
+                        .map(Value::Object)
+                        .collect(),
                     None => Vec::new(),
                 };
                 m.push(Value::Array(0x43, pool));
@@ -668,8 +686,8 @@ impl Functions<'_> {
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let call_script = m.pop_int()? != 0;
-                let set =
-                    crate::party::get_party(self.world).is_some() && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
+                let set = crate::game::party::get_party(self.world).is_some()
+                    && self.plot_flag(&plot, flag, m.caller, call_script); // CALL 0x0075EA60 at 0x00660337
                 m.push(Value::Int(set.into())); // CALL 0x00A2D650 at 0x00660346
             }
             SET_PARTY_PLOT_FLAG => {
@@ -744,7 +762,7 @@ impl Functions<'_> {
                 // GetM2DAString, 0x006542AB, 0x0065461E, 0x006548F0) and lowered (`String::ToLowerAscii` 0x004C3970) into the
                 // CRC-32 the table's getter takes (0x004C1150); the host's column hash lowers it, the cut is here. A column
                 // of only spaces and tabs, or none, makes the exe's `substr` throw: it is handed on as it was.
-                let column = crate::ec_string::trim(&popped, &crate::ec_string::SPACE_AND_TAB).unwrap_or(&popped);
+                let column = crate::trim(&popped, &crate::SPACE_AND_TAB).unwrap_or(&popped);
                 // No data tables (no rules loaded) is no table found: the command's own empty answer is pushed (0x0065424E,
                 // GetM2DAString's `JZ` at 0x0065400F: the lookup is skipped, not the push).
                 let data = self.data;
@@ -830,7 +848,7 @@ mod tests {
     /// A world with the hero and three followers set ACTIVE, UNAVAILABLE and SUSPENDED, in that order, and a creature with
     /// no follower state.
     fn world_with_pool() -> (World, [u32; 4]) {
-        use crate::party::{ACTIVE, SUSPENDED, UNAVAILABLE, set_follower_state};
+        use crate::game::party::{ACTIVE, SUSPENDED, UNAVAILABLE, set_follower_state};
         let (mut w, area) = world();
         let hero = w.hero();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
@@ -875,7 +893,7 @@ mod tests {
         let (mut w, _) = world_with_pool();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(crate::game::party::get_party(&w), None);
         assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, Vec::new())]);
     }
 
@@ -927,7 +945,7 @@ mod tests {
         let (mut w, [hero, ..]) = world_with_pool();
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(crate::game::party::get_party(&w), None);
         assert_eq!(
             party_list(&mut w, &[Value::Object(hero)]),
             [Value::Array(0x43, Vec::new())]
@@ -950,7 +968,7 @@ mod tests {
         let rows: Rows = [
             (1, row(Kind::Attribute)),
             (2, row(Kind::Simple)),
-            (crate::HEALTH, row(Kind::Depletable)),
+            (crate::game::combat::HEALTH, row(Kind::Depletable)),
             (9, row(Kind::Derived)),
             (PARTY_FIRST, row(Kind::Simple)),
         ]
@@ -990,7 +1008,7 @@ mod tests {
         for (property, kind) in [
             (1, Kind::Attribute),
             (2, Kind::Simple),
-            (crate::HEALTH, Kind::Depletable),
+            (crate::game::combat::HEALTH, Kind::Depletable),
             (9, Kind::Derived),
         ] {
             assert_eq!(
@@ -1080,7 +1098,10 @@ mod tests {
     #[test]
     fn get_creature_property_0x0066cf60_kind_3_answers_the_current() {
         let (mut w, _, c) = creature_with_properties();
-        assert_eq!(get_property(&mut w, c, crate::HEALTH, CURRENT), [Value::Float(25.0)]);
+        assert_eq!(
+            get_property(&mut w, c, crate::game::combat::HEALTH, CURRENT),
+            [Value::Float(25.0)]
+        );
     }
 
     /// 0x0066CF60: kind 4 answers `CreatureProperties::GetModifier` (0x00643890, the case at 0x0066D068).
@@ -1580,7 +1601,7 @@ mod tests {
         };
         let mut rows = Rows::new();
         rows.insert(ATTRIBUTE, row(Kind::Attribute));
-        rows.insert(crate::combat::HEALTH, row(Kind::Depletable));
+        rows.insert(crate::game::combat::HEALTH, row(Kind::Depletable));
         let mut world = crate::world::World {
             property_rows: Some(Arc::new(rows)),
             ..Default::default()
@@ -1593,8 +1614,8 @@ mod tests {
         let p = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         for o in [c, p] {
             let props = &mut world.get_mut(o).unwrap().properties;
-            props.insert((crate::combat::HEALTH, BASE), 50.0);
-            props.insert((crate::combat::HEALTH, CURRENT), 50.0);
+            props.insert((crate::game::combat::HEALTH, BASE), 50.0);
+            props.insert((crate::game::combat::HEALTH, CURRENT), 50.0);
         }
         world.get_mut(c).unwrap().properties.insert((ATTRIBUTE, BASE), 10.0);
         (world, c, p)
@@ -1640,7 +1661,7 @@ mod tests {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+            .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
             .count()
     }
 
@@ -1658,7 +1679,7 @@ mod tests {
     /// Case 3 (0x00669958, `SetCurrent` 0x0071B320): a depletable's current is set, within its total.
     #[test]
     fn set_creature_property_0x00669890_sets_a_depletables_current_within_its_total() {
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::world::properties::CURRENT;
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 20.0, CURRENT);
@@ -1681,7 +1702,7 @@ mod tests {
     /// above it kills, with a death effect.
     #[test]
     fn set_creature_property_0x00669890_notifies_a_health_of_0_as_a_death() {
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::world::properties::CURRENT;
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
@@ -1693,7 +1714,7 @@ mod tests {
     /// revive, its death effect gone.
     #[test]
     fn set_creature_property_0x00669890_notifies_a_health_raised_from_0_as_a_revive() {
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::world::properties::CURRENT;
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
@@ -1707,7 +1728,7 @@ mod tests {
     /// and nothing notified: a dead creature's death effect stays, its health 0.
     #[test]
     fn set_creature_property_0x00669890_writes_and_notifies_nothing_for_another_kind() {
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::world::properties::{BASE, CURRENT};
         let (mut w, c, _) = set_creature_property_world();
         set_creature_property(&mut w, c, HEALTH, 0.0, CURRENT);
@@ -1725,7 +1746,7 @@ mod tests {
     /// left as it is with no death effect, and an id that is no object changes nothing; the command still succeeds.
     #[test]
     fn set_creature_property_0x00669890_leaves_anything_but_a_creature_untouched() {
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::world::properties::{BASE, CURRENT};
         let (mut w, c, p) = set_creature_property_world();
         set_creature_property(&mut w, p, HEALTH, 0.0, CURRENT);
@@ -3030,8 +3051,8 @@ mod tests {
             world.module(),
             Vec3::ZERO,
         );
-        crate::party::set_leader(&mut world, follower);
-        assert_eq!(crate::party::leader(&world), follower);
+        crate::game::party::set_leader(&mut world, follower);
+        assert_eq!(crate::game::party::leader(&world), follower);
         let stack = get_hero(&mut world);
         assert_eq!(stack[1], Value::Object(hero));
         assert!(world.is_hero(hero));
@@ -3082,12 +3103,12 @@ mod tests {
         assert_eq!(world.decay.total_ms, 90_000.0);
     }
 
-    /// The store replaces the 60000 ms default ([`crate::combat::decay::TOTAL_MS`]) that the decay reads, and any int is
+    /// The store replaces the 60000 ms default ([`crate::game::combat::decay::TOTAL_MS`]) that the decay reads, and any int is
     /// stored as given (no clamp between 0x0066565F and 0x00665662): 0 and a negative included; a later call replaces it.
     #[test]
     fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
         let mut world = crate::world::World::default();
-        assert_eq!(world.decay.total_ms, crate::combat::decay::TOTAL_MS);
+        assert_eq!(world.decay.total_ms, crate::game::combat::decay::TOTAL_MS);
         assert_eq!(world.decay.saved_total(false), None);
         set_time_before_decay(&mut world, Value::Int(5000));
         assert_eq!(world.decay.total_ms, 5000.0);
@@ -3151,7 +3172,7 @@ mod tests {
         let hero = world.hero();
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-        crate::party::set_leader(&mut world, follower);
+        crate::game::party::set_leader(&mut world, follower);
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(follower));
     }
 
@@ -3162,7 +3183,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let hero = world.hero();
         let follower = world.add(ObjectType::Creature, "follower", "", world.module(), Vec3::ZERO);
-        crate::party::set_selection(&mut world, follower, false);
+        crate::game::party::set_selection(&mut world, follower, false);
         assert_eq!(get_party_leader(&mut world)[1], Value::Object(hero));
     }
 
@@ -3173,7 +3194,7 @@ mod tests {
         let mut world = crate::world::World::default();
         let party = world.party();
         world.destroy(party);
-        assert!(crate::party::get_party(&world).is_none());
+        assert!(crate::game::party::get_party(&world).is_none());
         assert_ne!(world.hero(), OBJECT_INVALID);
         assert_eq!(
             get_party_leader(&mut world),
@@ -3312,9 +3333,9 @@ mod tests {
         use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
         let (mut w, c, _) = set_creature_property_world();
         let props = &mut w.get_mut(c).unwrap().properties;
-        props.insert((crate::combat::HEALTH, MODIFIER), 6.0);
-        props.insert((crate::combat::HEALTH, CURRENT), 20.0);
-        let health = crate::combat::HEALTH;
+        props.insert((crate::game::combat::HEALTH, MODIFIER), 6.0);
+        props.insert((crate::game::combat::HEALTH, CURRENT), 20.0);
+        let health = crate::game::combat::HEALTH;
         assert_eq!(get_creature_property(&mut w, c, health, TOTAL)[1], Value::Float(56.0));
         assert_eq!(get_creature_property(&mut w, c, health, BASE)[1], Value::Float(50.0));
         assert_eq!(get_creature_property(&mut w, c, health, CURRENT)[1], Value::Float(20.0));
@@ -3364,7 +3385,7 @@ mod tests {
         for o in [p, item, OBJECT_INVALID] {
             for kind in [TOTAL, BASE, CURRENT] {
                 assert_eq!(
-                    get_creature_property(&mut w, o, crate::combat::HEALTH, kind)[1],
+                    get_creature_property(&mut w, o, crate::game::combat::HEALTH, kind)[1],
                     Value::Float(-1.0)
                 );
             }
@@ -3398,7 +3419,7 @@ mod tests {
     /// there, so `GetText` 0x004D1EB0 does not look the strref up).
     #[test]
     fn get_name_0x0066bba0_answers_the_name_set_name_gave() {
-        use crate::script_commands::{SET_LOC_NAME, SET_NAME};
+        use crate::scripting::commands::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
@@ -3412,7 +3433,7 @@ mod tests {
     /// GetName (0x0066BBA0): the name attribute given a strref by SetLocName answers the talk table's text of it.
     #[test]
     fn get_name_0x0066bba0_answers_the_strrefs_text_set_loc_name_gave() {
-        use crate::script_commands::{SET_LOC_NAME, SET_NAME};
+        use crate::scripting::commands::{SET_LOC_NAME, SET_NAME};
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         run_named(&mut w, SET_NAME, &[Value::Object(c), text("Rex")]);
@@ -3424,7 +3445,7 @@ mod tests {
     /// 0x0066BC5E), not its tag; one with no Name answers the LocString's default, "".
     #[test]
     fn get_name_0x0066bba0_an_area_answers_its_are_name() {
-        use crate::{Locals, area_rules};
+        use crate::world::{Locals, area as area_rules};
         let mut w = World::default();
         let named = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(43));
         let unnamed = area_rules::add_area_object(&mut w, None, "other", "", Locals::default(), None);
@@ -3437,7 +3458,7 @@ mod tests {
     /// nothing of its answer.
     #[test]
     fn get_name_0x0066bba0_an_area_reads_no_name_string() {
-        use crate::{Locals, area_rules};
+        use crate::world::{Locals, area as area_rules};
         let mut w = World::default();
         let a = area_rules::add_area_object(&mut w, None, "ost100ar", "", Locals::default(), Some(42));
         w.get_mut(a).unwrap().strings.insert("name", "Other".into());

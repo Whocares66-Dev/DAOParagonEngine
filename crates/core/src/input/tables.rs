@@ -3930,7 +3930,7 @@ pub fn parse(text: &str) -> InputWord {
 }
 
 fn input_word_parse(text: &str) -> Option<InputWord> {
-    use crate::ec_string::{SPACE_AND_TAB, trim};
+    use crate::{SPACE_AND_TAB, trim};
     let pieces: Vec<&str> = text.split(KEY_TEXT_SEPARATORS).filter(|p| !p.is_empty()).collect();
     let (name, prefixes) = pieces.split_last()?;
     let mut modifiers = super::word::Modifiers::NONE;

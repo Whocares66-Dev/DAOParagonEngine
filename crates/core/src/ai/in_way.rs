@@ -13,7 +13,7 @@
 //!   active party members, by control and formation slot ([`react`]); its clock is the creature's movement tick
 //!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
 
-use crate::commands::{Location, PLAY_ANIMATION, WAIT};
+use crate::game::commands::{Location, PLAY_ANIMATION, WAIT};
 use crate::math::Vec3;
 use crate::scripting::functions::Functions;
 use crate::world::World;
@@ -63,7 +63,7 @@ pub enum Blocked {
 }
 
 impl Blocked {
-    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 truncated by `_ftol2_sse`, [`crate::movement::controller_ms`],
+    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 truncated by `_ftol2_sse`, [`crate::ai::movement::controller_ms`],
     /// 0x006BB8B0): a wait run out asks a search, a settling run out clears. Answers whether the walker is to stand now:
     /// a wait with time left drops its walk each tick (0x006A2A20: the path's data zeroed, 0x00A62F30, and the movement
     /// state 0, 0x00A63800(0), when it is moving).
@@ -101,7 +101,7 @@ impl Blocked {
 
     /// `KeepWalkerOutOfConversation` (0x007A3B90) holds a walker: state 4 with the timer 0x7FFFFFFF.
     pub fn keep(&mut self) {
-        *self = Blocked::Waiting(crate::cutscene::KEPT_TIMER);
+        *self = Blocked::Waiting(crate::conversation::cutscene::KEPT_TIMER);
     }
 
     /// `GameModeDialog::Leave` (0x006910D0) writes 0 into the timer of each walker it kept (`Movement()` +4), whatever the state
@@ -133,7 +133,7 @@ pub enum Verdict {
 
 /// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
 fn radius(f: &Functions<'_>, o: u32) -> f32 {
-    (0.6 * crate::combat::attack::per_space(f, o)).max(0.1)
+    (0.6 * crate::game::combat::attack::per_space(f, o)).max(0.1)
 }
 
 /// The point of the line through `a` and `b` nearest `p`: `Geometry::ProjectOnLine` (0x004EE610), t not clamped.
@@ -275,7 +275,7 @@ pub fn in_the_way(at: Vec3, r: f32, probe: Vec3, near: &[Near]) -> Vec<u32> {
 /// are the creatures `CCArea::RebuildCreatureTree` (0x00686C10, each world update) keeps: those of the area's list with a
 /// room (+0x41C), flagged by `KDCreatureNode::SetCreature` (0x0067A2F0) dead (`CCCreature::IsDead` 0x006A3660, left out by
 /// 0x00685B50), party byte and active (`CCObject::IsActive`, required).
-/// The entries and their order are the tree walk's ([`crate::combat::perception::creatures_near`], `SpatialQueryNode`
+/// The entries and their order are the tree walk's ([`crate::game::combat::perception::creatures_near`], `SpatialQueryNode`
 /// 0x00685B50 over the tree `BuildCreatureTreeNode` 0x00685D20 made): the creatures alive and active, in their places, as the
 /// frame's rebuild saw them, the nearer side of each branch first; the sphere is centred on the mover's own position (+0x120,
 /// `MOVSS` of `param_1 + 0x120` into the sphere, 0x0073F0E0) and has the radius the caller gives (`param_2`); the party filter (0x0073F0E0's third argument) is 0.
@@ -286,20 +286,20 @@ pub fn near(f: &Functions<'_>, mover: u32, view: &dyn Fn(&World, u32, u32) -> bo
     if !view(f.world, mover, mover) {
         return Vec::new();
     }
-    let reach = crate::combat::attack::per_space(f, mover) + NEAR_PAD;
+    let reach = crate::game::combat::attack::per_space(f, mover) + NEAR_PAD;
     // The query is made with the mask of the room at the mover's place (`RoomAt` of +0x120, its +0x278, 0x0073F156).
     let query = f
         .data
         .and_then(|d| d.rooms_seen(f.world, mover))
-        .unwrap_or(crate::RoomMask::ALL);
-    crate::combat::perception::creatures_near(f.world, area, query, centre, reach)
+        .unwrap_or(crate::world::rooms::RoomMask::ALL);
+    crate::game::combat::perception::creatures_near(f.world, area, query, centre, reach)
         .into_iter()
         .filter(|&id| id != mover)
         .filter_map(|id| {
             let o = f.world.get(id)?;
             if o.locals
                 .ints
-                .get(crate::effects::death::SPAWN_DEAD)
+                .get(crate::game::effects::death::SPAWN_DEAD)
                 .is_some_and(|d| *d >= 1)
                 || !view(f.world, mover, id)
             {
@@ -324,7 +324,14 @@ fn ghost(world: &World, o: u32) -> bool {
 fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
     let appearance = f.world.get(o).map_or(0, |o| o.appearance);
     f.data
-        .and_then(|d| d.m2da_int(crate::combat::attack::TABLE_APPEARANCE, "BumpLevel", appearance, ""))
+        .and_then(|d| {
+            d.m2da_int(
+                crate::game::combat::attack::TABLE_APPEARANCE,
+                "BumpLevel",
+                appearance,
+                "",
+            )
+        })
         .unwrap_or(0)
 }
 
@@ -332,10 +339,10 @@ fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 pub fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == crate::party::controlled(f.world) && in_combat(f.world, b) {
+    if b == crate::game::party::controlled(f.world) && in_combat(f.world, b) {
         return false;
     }
-    if !crate::creature_update::party_byte(f.world, b) {
+    if !crate::game::creature_update::party_byte(f.world, b) {
         return false;
     }
     f.world.get(b).is_some_and(|o| {
@@ -368,9 +375,9 @@ fn push(
     };
     let p = project_on_line(at, probe, there);
     let away = ((there - p).normalized() + (there - at).normalized()).normalized();
-    let spaces = crate::combat::attack::per_space(f, mover) + crate::combat::attack::per_space(f, b);
+    let spaces = crate::game::combat::attack::per_space(f, mover) + crate::game::combat::attack::per_space(f, b);
     let spot = p + (away * spaces);
-    let reach = PUSH_REACH * crate::combat::attack::per_space(f, b);
+    let reach = PUSH_REACH * crate::game::combat::attack::per_space(f, b);
     let probe_b = f.safe_probe(b, false);
     let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
         return false;
@@ -378,7 +385,7 @@ fn push(
     // QueueMoveToLocation (CALL 0x006AC20B, its arguments pushed at 0x006AC1EC-0x006AC202): run 1, distance 0, flag 6 clear,
     // delay 0, front 1, static 0, player issued 1, override 2, flag 9 set, flag 12 clear. QueueNewCommand raises
     // PLAYER_COMMAND_ADDED on the pushed creature's script ahead of the clear, as for any player's command.
-    crate::party::follow::queue_move_to_location(
+    crate::game::party::follow::queue_move_to_location(
         f,
         b,
         Location {
@@ -387,7 +394,7 @@ fn push(
             facing,
             orientation: None,
         },
-        crate::party::follow::QueuedMove {
+        crate::game::party::follow::QueuedMove {
             run: true,
             distance: 0.0,
             player: false,
@@ -404,7 +411,7 @@ fn push(
 
 /// 0x007A3810's loop out of combat over the creatures in the way (`list`, 0x0073F230's order): who blocks, who is pushed
 /// aside, and the follow move's end. `follow` is the walker's command's flag 12. Party is the party byte of each
-/// (`InPartyByte` 0x0069F140 at 0x007A38EC and 0x007A3954, [`crate::creature_update::party_byte`]): a non-party follower
+/// (`InPartyByte` 0x0069F140 at 0x007A38EC and 0x007A3954, [`crate::game::creature_update::party_byte`]): a non-party follower
 /// counts, and a creature whose update has not set it does not.
 pub fn judge(
     f: &mut Functions<'_>,
@@ -415,15 +422,15 @@ pub fn judge(
     follow: bool,
     in_combat: &dyn Fn(&World, u32) -> bool,
 ) -> Verdict {
-    let mover_in_party = crate::creature_update::party_byte(f.world, mover);
+    let mover_in_party = crate::game::creature_update::party_byte(f.world, mover);
     let mover_bump = bump_level(f, mover);
-    let controlled = crate::party::controlled(f.world);
+    let controlled = crate::game::party::controlled(f.world);
     let mut blocked = false;
     for &b in list {
         if ghost(f.world, b) {
             continue;
         }
-        let b_in_party = crate::creature_update::party_byte(f.world, b);
+        let b_in_party = crate::game::creature_update::party_byte(f.world, b);
         let pushed = if !mover_in_party {
             b_in_party && bump_level(f, b) <= mover_bump && push(f, mover, at, probe, b, in_combat)
         } else if !b_in_party {
@@ -455,14 +462,14 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
         return;
     }
     let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
-    if crate::party::in_party(world, mover) && crate::party::in_party(world, b) {
-        let controlled = crate::party::controlled(world);
+    if crate::game::party::in_party(world, mover) && crate::game::party::in_party(world, b) {
+        let controlled = crate::game::party::controlled(world);
         *blocked = if mover == controlled {
             Blocked::Repath
         } else if b == controlled {
             wait(world)
-        } else if crate::party::follow::slot_raw(world, mover, controlled)
-            < crate::party::follow::slot_raw(world, b, controlled)
+        } else if crate::game::party::follow::slot_raw(world, mover, controlled)
+            < crate::game::party::follow::slot_raw(world, b, controlled)
         {
             Blocked::Repath
         } else {
@@ -540,7 +547,7 @@ pub fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION};
+    use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION};
     use crate::math::Vec2;
     use crate::world::ObjectType;
 
@@ -821,9 +828,9 @@ mod tests {
 
     fn member(world: &mut World, at: Vec3) -> u32 {
         let o = creature(world, at);
-        crate::party::restore_follower_state(world, o, 1);
+        crate::game::party::restore_follower_state(world, o, 1);
         // Its party byte (+0xC95), as its update makes it.
-        crate::creature_update::refresh_party_byte(world, o);
+        crate::game::creature_update::refresh_party_byte(world, o);
         o
     }
 
@@ -888,7 +895,9 @@ mod tests {
         world.party_state.selection = vec![walker];
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
         let mut f = Functions::new(&mut world);
         let delta = Vec3::new(0.0, 1.0, 0.0);
         let mut blocked = Blocked::Clear;
@@ -927,8 +936,8 @@ mod tests {
         let hero = world.hero();
         let follower = member(&mut world, Vec3::ZERO);
         let stranger = creature(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::party::restore_selected(&mut world, hero, hero);
-        crate::creature_update::refresh_party_byte(&mut world, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::creature_update::refresh_party_byte(&mut world, hero);
         let mut f = Functions::new(&mut world);
         let (at, p) = (Vec3::ZERO, Vec3::new(0.0, 0.25, 0.0));
         assert_eq!(
@@ -958,7 +967,7 @@ mod tests {
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
         let two = member(&mut world, Vec3::ZERO);
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one]);
         assert_eq!(blocked, Blocked::Repath);
@@ -966,12 +975,13 @@ mod tests {
         react(&mut world, &mut blocked, one, &[hero]);
         assert!(matches!(blocked, Blocked::Waiting(_)));
         // The lower slot searches again, the higher waits.
-        let (low, high) =
-            if crate::party::follow::slot_raw(&world, one, hero) < crate::party::follow::slot_raw(&world, two, hero) {
-                (one, two)
-            } else {
-                (two, one)
-            };
+        let (low, high) = if crate::game::party::follow::slot_raw(&world, one, hero)
+            < crate::game::party::follow::slot_raw(&world, two, hero)
+        {
+            (one, two)
+        } else {
+            (two, one)
+        };
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, low, &[high]);
         assert_eq!(blocked, Blocked::Repath);
@@ -999,7 +1009,7 @@ mod tests {
             at: Vec3,
             reach: f32,
             toward: Option<Vec2>,
-            _: &crate::SafeProbe,
+            _: &crate::world::placement::SafeProbe,
         ) -> Option<Option<Vec3>> {
             assert!(toward.is_none());
             self.0.set(reach);
@@ -1013,8 +1023,8 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        crate::party::restore_selected(&mut world, hero, hero);
-        crate::creature_update::refresh_party_byte(&mut world, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::creature_update::refresh_party_byte(&mut world, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1025,7 +1035,7 @@ mod tests {
         let o = world.get(one).unwrap();
         let moved = o.commands.front().expect("the push's move");
         assert_eq!(moved.kind, MOVE_TO_LOCATION);
-        assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED) && !moved.flag(crate::commands::FLAG_PLAYER));
+        assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED) && !moved.flag(crate::game::commands::FLAG_PLAYER));
         assert!(!moved.flag(FLAG_FOLLOW));
         // At both personal spaces (0.7) from its projection P = (0, 0.5), along the sum of the ways from P and from the
         // walker to it: (1, 0) + (0.196, 0.981), normalized.
@@ -1048,7 +1058,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.1, 0.5, 0.0));
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1064,14 +1074,14 @@ mod tests {
         assert_eq!(moved.kind, MOVE_TO_LOCATION);
         assert!(moved.player_issued && !moved.is_static);
         assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED));
-        assert!(!moved.flag(crate::commands::FLAG_PLAYER) && !moved.flag(FLAG_FOLLOW));
+        assert!(!moved.flag(crate::game::commands::FLAG_PLAYER) && !moved.flag(FLAG_FOLLOW));
         assert_eq!(moved.floats.first(), Some(&0.0));
-        assert_eq!(moved.ints[crate::party::follow::MOVE_DELAY], 0);
+        assert_eq!(moved.ints[crate::game::party::follow::MOVE_DELAY], 0);
         assert_eq!(moved.to_saved().data.vectors.len(), 1);
         let raised: Vec<(u32, i32)> = std::iter::from_fn(|| world.next_due())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
-        assert!(raised.contains(&(one, crate::PLAYER_COMMAND_ADDED)));
+        assert!(raised.contains(&(one, crate::game::commands::PLAYER_COMMAND_ADDED)));
     }
 
     #[test]
@@ -1255,7 +1265,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.3, 0.4, 0.0));
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1288,7 +1298,7 @@ mod tests {
         let hero = world.hero();
         world.get_mut(hero).unwrap().active = true;
         let one = member(&mut world, Vec3::new(0.0, 0.5, 0.0));
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1316,7 +1326,7 @@ mod tests {
         world.get_mut(one).unwrap().appearance = 1;
         let wolf = creature(&mut world, Vec3::ZERO);
         world.get_mut(wolf).unwrap().appearance = 1;
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1333,7 +1343,7 @@ mod tests {
         world2.get_mut(member2).unwrap().appearance = 2;
         let man = creature(&mut world2, Vec3::ZERO);
         world2.get_mut(man).unwrap().appearance = 1;
-        crate::party::restore_selected(&mut world2, hero2, hero2);
+        crate::game::party::restore_selected(&mut world2, hero2, hero2);
         let mut f = Functions::new(&mut world2);
         f.data = Some(&tables);
         // A lower bump level does not push.
@@ -1354,7 +1364,9 @@ mod tests {
 
     /// The area's tree as the frame's rebuild makes it, every room seen.
     fn rebuild(world: &mut World) {
-        crate::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
     }
 
     fn near_ids(f: &Functions<'_>, a: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<u32> {
@@ -1378,7 +1390,7 @@ mod tests {
     #[test]
     fn objects_near_creature_0x0073f0e0_the_sphere_is_the_walkers_reach_inclusive() {
         let (mut world, a) = walker_world();
-        let reach = crate::combat::attack::per_space_of(None, 0) + NEAR_PAD;
+        let reach = crate::game::combat::attack::per_space_of(None, 0) + NEAR_PAD;
         let edge = creature(&mut world, Vec3::new(0.0, reach, 0.0));
         let past = creature(&mut world, Vec3::new(0.0, -(reach + 0.01), 0.0));
         // 3-D: the height counts.
@@ -1413,7 +1425,7 @@ mod tests {
                     .unwrap()
                     .locals
                     .ints
-                    .insert(crate::effects::death::SPAWN_DEAD.into(), v);
+                    .insert(crate::game::effects::death::SPAWN_DEAD.into(), v);
             }
             if value.unwrap_or(0) >= 1 {
                 out.push(c);
@@ -1446,8 +1458,8 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::party::restore_selected(&mut world, hero, hero);
-        crate::creature_update::refresh_party_byte(&mut world, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
+        crate::game::creature_update::refresh_party_byte(&mut world, hero);
         (world, hero, one)
     }
 
@@ -1485,10 +1497,10 @@ mod tests {
     fn can_be_pushed_aside_not_with_the_party_byte_clear() {
         let (mut world, _, _) = pushing_world();
         let stranger = creature(&mut world, Vec3::ZERO);
-        crate::creature_update::refresh_party_byte(&mut world, stranger);
+        crate::game::creature_update::refresh_party_byte(&mut world, stranger);
         let escort = creature(&mut world, Vec3::ZERO);
         world.party_state.non_party.push(escort);
-        crate::creature_update::refresh_party_byte(&mut world, escort);
+        crate::game::creature_update::refresh_party_byte(&mut world, escort);
         let f = Functions::new(&mut world);
         assert!(!pushable(&f, stranger, &|_, _| false));
         assert!(
@@ -1529,7 +1541,11 @@ mod tests {
 
     #[test]
     fn can_be_pushed_aside_not_with_any_other_command_under_way() {
-        for kind in [MOVE_TO_LOCATION, crate::commands::ATTACK, crate::commands::USE_ABILITY] {
+        for kind in [
+            MOVE_TO_LOCATION,
+            crate::game::commands::ATTACK,
+            crate::game::commands::USE_ABILITY,
+        ] {
             let (mut world, _, one) = pushing_world();
             world.get_mut(one).unwrap().current = Some(command(kind));
             let f = Functions::new(&mut world);
@@ -1554,7 +1570,13 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn snap_location(&self, at: Vec3, reach: f32, _: Option<Vec2>, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+        fn snap_location(
+            &self,
+            at: Vec3,
+            reach: f32,
+            _: Option<Vec2>,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
             self.asked.set(Some((at, reach)));
             Some(self.found)
         }
@@ -1567,8 +1589,8 @@ mod tests {
         world.get_mut(hero).unwrap().appearance = 1;
         let one = member(world, there);
         world.get_mut(one).unwrap().appearance = 2;
-        crate::party::restore_selected(world, hero, hero);
-        crate::creature_update::refresh_party_byte(world, hero);
+        crate::game::party::restore_selected(world, hero, hero);
+        crate::game::creature_update::refresh_party_byte(world, hero);
         (hero, one)
     }
 
@@ -1692,7 +1714,7 @@ mod tests {
         assert_eq!(location.position, found);
         assert_eq!(location.area, area);
         assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED));
-        assert!(!moved.flag(crate::commands::FLAG_PLAYER));
+        assert!(!moved.flag(crate::game::commands::FLAG_PLAYER));
         assert!(!moved.flag(FLAG_FOLLOW));
         assert!(moved.player_issued);
     }
@@ -1726,7 +1748,9 @@ mod tests {
         world.party_state.selection = vec![walker];
         world.get_mut(walker).unwrap().state.insert("ghost", 1);
         let ahead = member(&mut world, Vec3::new(0.0, 0.3, 0.0));
-        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1774,7 +1798,7 @@ mod tests {
         let (hero, _) = hero_and_member(&mut world, Vec3::new(5.0, 5.0, 0.0));
         let escort = creature(&mut world, Vec3::new(0.1, 0.5, 0.0));
         world.party_state.non_party.push(escort);
-        crate::creature_update::refresh_party_byte(&mut world, escort);
+        crate::game::creature_update::refresh_party_byte(&mut world, escort);
         let unset = member(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         world.get_mut(unset).unwrap().creature.timers.party_byte = false;
         let tables = Tables(std::cell::Cell::new(0.0));
@@ -1809,7 +1833,7 @@ mod tests {
         let other = creature(&mut world, Vec3::new(-0.1, 0.5, 0.0));
         let tall = member(&mut world, Vec3::new(0.2, 0.5, 0.0));
         world.get_mut(tall).unwrap().appearance = 2;
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let tables = Tables(std::cell::Cell::new(0.0));
         let mut f = Functions::new(&mut world);
         f.data = Some(&tables);
@@ -1986,8 +2010,8 @@ mod tests {
             if stranger_too {
                 creature(&mut world, Vec3::new(-0.05, 0.3, 0.0));
             }
-            crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
-                crate::RoomMask::ALL
+            crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+                crate::world::rooms::RoomMask::ALL
             });
             let tables = Tables(std::cell::Cell::new(0.0));
             let mut f = Functions::new(&mut world);
@@ -2057,7 +2081,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let streams = world.random;
         let mut blocked = Blocked::Clear;
         react(&mut world, &mut blocked, hero, &[one]);
@@ -2072,7 +2096,7 @@ mod tests {
         let mut world = World::default();
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let mut streams = world.random;
         let wait = streams.random_wait_ms();
         let mut blocked = Blocked::Clear;
@@ -2090,10 +2114,10 @@ mod tests {
         let hero = world.hero();
         let one = member(&mut world, Vec3::ZERO);
         let two = member(&mut world, Vec3::ZERO);
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         let (s1, s2) = (
-            crate::party::follow::slot_raw(&world, one, hero),
-            crate::party::follow::slot_raw(&world, two, hero),
+            crate::game::party::follow::slot_raw(&world, one, hero),
+            crate::game::party::follow::slot_raw(&world, two, hero),
         );
         let (low, high) = if s1 < s2 { (one, two) } else { (two, one) };
         let streams = world.random;
@@ -2127,8 +2151,8 @@ mod tests {
         let escort = member(&mut world, Vec3::ZERO);
         world.party_state.non_party.push(escort);
         let others = [(); 3].map(|_| creature(&mut world, Vec3::ZERO));
-        crate::party::restore_selected(&mut world, hero, hero);
-        assert!(!crate::party::in_party(&world, escort));
+        crate::game::party::restore_selected(&mut world, hero, hero);
+        assert!(!crate::game::party::in_party(&world, escort));
         for b in [stranger, escort] {
             for n in 1..=4 {
                 for _ in 0..20 {
@@ -2157,7 +2181,7 @@ mod tests {
         let stranger = creature(&mut world, Vec3::ZERO);
         let ghost_one = creature(&mut world, Vec3::ZERO);
         world.get_mut(ghost_one).unwrap().state.insert("ghost", 1);
-        crate::party::restore_selected(&mut world, hero, hero);
+        crate::game::party::restore_selected(&mut world, hero, hero);
         for _ in 0..20 {
             let (want, streams) = rolled(&world, 2);
             let mut blocked = Blocked::Clear;
@@ -2178,7 +2202,9 @@ mod tests {
         let walker = member(world, Vec3::ZERO);
         world.party_state.selection = vec![walker];
         let ahead = member(world, Vec3::new(0.0, 0.3, 0.0));
-        crate::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(world, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
         (walker, ahead)
     }
 
@@ -2261,7 +2287,9 @@ mod tests {
         let walker = creature(&mut world, Vec3::ZERO);
         world.party_state.selection = vec![walker];
         let _ahead = creature(&mut world, Vec3::new(0.0, 0.3, 0.0));
-        crate::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
         let (want, streams) = rolled(&world, 1);
         let mut f = Functions::new(&mut world);
         let mut blocked = Blocked::Clear;

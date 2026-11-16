@@ -9,7 +9,7 @@
 //! places a new one of row 30000, and shows it at the position). The pool is the exe's way of not making visuals again; here a
 //! slot is a serial the host draws a visual by, and Bevy's entities need no pool.
 
-use crate::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
+use crate::game::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
 use crate::math::Vec3;
 use crate::world::World;
 use std::collections::HashMap;
@@ -51,8 +51,8 @@ pub struct Slot {
 impl AreaSlots {
     /// `UpdatePartyAreaSlot` for one creature: its slot after the update, none where it holds none.
     pub fn update(&mut self, world: &World, creature: u32) -> Option<Slot> {
-        let wanted = (crate::party::in_party(world, creature)
-            && crate::party::controlled(world) == creature
+        let wanted = (crate::game::party::in_party(world, creature)
+            && crate::game::party::controlled(world) == creature
             && !world.creature_dead(creature))
         .then(|| get_move_to_location_target(world, creature))
         .flatten();
@@ -78,7 +78,7 @@ impl AreaSlots {
     /// `CCParty::RemoveMembersAreaEntries` (0x006300B0): the slot of each member of the active party let go.
     pub fn remove_members_area_entries(&mut self, world: &World) {
         for id in world.ids() {
-            if crate::party::in_party(world, id) {
+            if crate::game::party::in_party(world, id) {
                 self.release_area_slot(id);
             }
         }
@@ -93,7 +93,7 @@ impl AreaSlots {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{CommandData, Location};
+    use crate::game::commands::{CommandData, Location};
 
     fn order(w: &mut World, creature: u32, at: Vec3, player: bool) {
         let mut c = CommandData {

@@ -8,7 +8,7 @@ use super::splats::SplatRecord;
 use super::step::{step_emitter, step_emitter_over};
 use super::{DistanceFade, EmitterBounds, tag};
 use crate::math::{Mat4, Quat, Vec3};
-use crate::particle_orientation::{Axes, Eye};
+use crate::rendering::particle_orientation::{Axes, Eye};
 
 /// An emitter node's place in the level: its world matrix (the node's +0x60, scale and all) and its orientation (+0x490),
 /// which the exe keeps beside the matrix and reads for the node's turned axes (`GetXAxis`, `GetYAxis`, `GetZAxis`) and to
@@ -339,7 +339,7 @@ pub fn presimulate_emitter(
     if !chunky && emitter.update_only_when_visible {
         return;
     }
-    let steps = crate::emitter_update::presimulate_steps(time, !chunky);
+    let steps = crate::rendering::emitter_update::presimulate_steps(time, !chunky);
     // A mesh emitter's update reads the count of particles it updates once, before its steps (`+0x504` at 0x005841D8,
     // the steps' loop coming back to 0x005841EA), less one for each death (0x005843CC).
     let mut updated = sim.particles.len();
@@ -426,7 +426,7 @@ pub fn update(
         emit,
         teleported,
     } = input;
-    if !chunky && !crate::emitter_update::update_runs(emitter.update_only_when_visible, seen, opacity) {
+    if !chunky && !crate::rendering::emitter_update::update_runs(emitter.update_only_when_visible, seen, opacity) {
         if teleported || sim.previous.is_none() {
             sim.previous = Some((now, frame));
         }
@@ -596,13 +596,13 @@ impl EmitterSim {
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::emitter::test_frames::*;
-    #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::test_frames::*;
 
     /// A sphere at `x` of volume 1.
     fn world_sphere(x: f32) -> WorldShape {
@@ -964,7 +964,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::particle_orientation::WORLD_AXES,
             });
             let a = NodeFrame::default();
             presimulate_emitter(
@@ -1014,7 +1014,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::particle_orientation::WORLD_AXES,
             });
             let a = NodeFrame::default();
             presimulate_emitter(
@@ -1118,7 +1118,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::particle_orientation::WORLD_AXES,
         });
         let frame = UpdateInput {
             chunky: true,
@@ -1326,7 +1326,7 @@ mod tests {
                 spin: 0.0,
                 angle: 0.0,
                 frame: 0.0,
-                axes: crate::particle_orientation::WORLD_AXES,
+                axes: crate::rendering::particle_orientation::WORLD_AXES,
             });
             let frame = UpdateInput {
                 seen,
@@ -1542,7 +1542,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::particle_orientation::WORLD_AXES,
         }
     }
 

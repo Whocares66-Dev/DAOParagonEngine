@@ -3,8 +3,14 @@
 
 use std::collections::HashMap;
 
-use crate::panels::messages::Value;
-use crate::{Abilities, ChainEntry, EffectData, TacticsData};
+use crate::gui::panels::messages::Value;
+use crate::{
+    game::{
+        combat::{abilities::Abilities, tactics::TacticsData},
+        effects::EffectData,
+    },
+    gui::chains::ChainEntry,
+};
 
 /// A creature of the party, as the interface sees it.
 #[derive(Clone, Debug, Default)]
@@ -22,7 +28,7 @@ pub struct Member {
     pub attributes: HashMap<i32, (f32, f32)>,
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
     pub bases: HashMap<i32, (f32, f32)>,
-    /// Whether the quickbar's lock keeps it from items with an ability ([`crate::quickbar_locked_out`]).
+    /// Whether the quickbar's lock keeps it from items with an ability ([`crate::game::items::can_use::quickbar_locked_out`]).
     pub quickbar_locked_out: bool,
     pub class_has_mana: bool,
     /// `Stats.ClassName`: the class's name in the talk table.
@@ -129,7 +135,7 @@ pub struct Slot {
     /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
     pub cooling: f32,
     /// The engine's "cannot use now" (the disabled overlay) and its reason, a string reference (0 for none): the one rule
-    /// the commands' checks run too (`crate::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
+    /// the commands' checks run too (`crate::gui::quickbar::quickslot_usable`; DAOLib dev/ABILITIES.md, "Why an ability is
     /// greyed").
     pub unusable: bool,
     pub error: i32,
@@ -463,11 +469,11 @@ impl SaveView {
     /// 0x006D1A6E) is the movie's reading of `SaveLoad.Mode`.
     pub fn gui_save_load_close(&mut self) {
         // Mode 0 neither chooses a hero nor lists the saves, so neither is given.
-        self.set_mode(crate::panels::saves::MODE_NONE, None, |_| {});
+        self.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
     }
 
     /// `SaveLoadProxy::SetMode` 0x006D1A50: `mode` is stored (0x006D1A65), then by the mode read back
-    /// ([`crate::panels::saves::mode_effect`]): the load and save modes (0x006D1A7A, 0x006D1A86) choose the hero
+    /// ([`crate::gui::panels::saves::mode_effect`]): the load and save modes (0x006D1A7A, 0x006D1A86) choose the hero
     /// (`ChooseHero` 0x006CBF10, the call at 0x006D1A8A, [`SaveView::choose_hero`] with `party_hero`) and then list the
     /// saves again (`RefreshSaves` 0x006D1160, the call at 0x006D1A91, `refresh_saves`), the two calls
     /// [`SaveView::choose_hero_and_refresh_saves`] makes; mode 0 clears the saves ([`SaveView::clear_saves`],
@@ -478,7 +484,7 @@ impl SaveView {
     /// `SaveLoad.Mode`, which the tree reads from `mode` itself; the three reads of the attribute (0x006D1A72,
     /// 0x006D1A7E, 0x006D1A9D) all return the value just stored and are one match here.
     pub fn set_mode(&mut self, mode: i32, party_hero: Option<PartyHero>, refresh_saves: impl FnOnce(&mut SaveView)) {
-        use crate::panels::saves::{ModeEffect, mode_effect};
+        use crate::gui::panels::saves::{ModeEffect, mode_effect};
         self.mode = mode;
         match mode_effect(self.mode) {
             ModeEffect::Refresh => self.choose_hero_and_refresh_saves(party_hero, refresh_saves),
@@ -519,7 +525,7 @@ impl SaveView {
     /// - OpenSlot is set to [`SaveView::REFRESHED_SLOT`] (0x006D11B6).
     /// - Where the hero's folder (CurrentHeroDir +0xE4, [`SaveView::hero`]) is not empty (0x006D1200), `gather` lists its
     ///   saves (`GatherSaves` 0x006D0A50), and OpenSlot takes the free manual slot of those listed, the kind 0 ones
-    ///   ([`crate::panels::saves::free_manual_slot`], kind 0's gather at 0x006D1217, set at 0x006D122A), in every mode:
+    ///   ([`crate::gui::panels::saves::free_manual_slot`], kind 0's gather at 0x006D1217, set at 0x006D122A), in every mode:
     ///   `gather`'s flag is false in the save mode, which lists the manual saves alone (kind 0, 0x006D123A), true in
     ///   another, which lists the autosaves, quicksave and post-campaign save too (kinds 1 to 3, 0x006D124D, 0x006D126F,
     ///   0x006D1290). A profile's saves, which Paragon lists under kinds of 10 more and never writes, take no slot here.
@@ -534,7 +540,7 @@ impl SaveView {
         gather: impl FnOnce(&str, bool) -> Vec<SaveEntry>,
         new_save: impl FnOnce(&str) -> SaveEntry,
     ) {
-        use crate::panels::saves::{MODE_SAVE, free_manual_slot};
+        use crate::gui::panels::saves::{MODE_SAVE, free_manual_slot};
         self.clear_saves();
         if self.current_hero().is_empty() {
             return;
@@ -927,7 +933,7 @@ impl Invoke {
         let rest = rest.trim_start();
         let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
         let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
-        let argument = crate::ec_string::trim(argument, &crate::ec_string::SPACE_AND_TAB).unwrap_or_default();
+        let argument = crate::trim(argument, &crate::SPACE_AND_TAB).unwrap_or_default();
         Some(Invoke {
             argument: Some(argument.to_owned()),
             ..Invoke::new(&movie, object, method)
@@ -1209,7 +1215,7 @@ impl BookBack {
     /// `GUI::GUIBookback::Close` (0x00717090): the base close takes scene 0x3B down (`GUIScene::Close` 0x00A55910) and
     /// ShowContents (+0xC0) goes to 0 (0x007170BB). Its third step, the blur behind the book off (`ScreenFade::SetBlurState`
     /// mode 2, 0x007170A5), is the frame effects' and follows the back's going down
-    /// ([`crate::frame_effects::lists::FrameEffects::book_blur`]).
+    /// ([`crate::rendering::frame_effects::lists::FrameEffects::book_blur`]).
     pub fn close(&mut self) {
         self.back_up = false;
         self.show_contents = false;
@@ -1391,7 +1397,7 @@ impl ItemView {
 /// `Command::GetDisplayName` (0x00744A80) and `GetIconName` (0x00743B20). `number` and `text` read a worksheet's cell (table,
 /// row, column), `string` is the talk table and `item_icon` an item's icon (`CCItem::GetIconName` 0x00743990).
 pub fn command_strings(
-    c: &crate::CommandData,
+    c: &crate::game::commands::CommandData,
     number: &dyn Fn(i32, i32, &str) -> Option<f64>,
     text: &dyn Fn(i32, i32, &str) -> Option<String>,
     string: &dyn Fn(u32) -> Option<String>,
@@ -1406,7 +1412,7 @@ pub fn command_strings(
     if number(COMMANDS_TABLE, c.kind, "DisplayInGUI") != Some(1.0) {
         return Default::default();
     }
-    if c.kind == crate::USE_ABILITY {
+    if c.kind == crate::game::commands::USE_ABILITY {
         let ability = c.ints.first().copied().unwrap_or(0);
         let icon = match c.objects.get(1).and_then(|&item| item_icon(item)) {
             Some(icon) => icon,
@@ -1433,9 +1439,9 @@ pub struct CommandDisplayStrings {
 /// one's. Where there is no command, the name and icon are blank (0x006AE5CF, 0x006AE703). `strings` gives a command's
 /// `GetDisplayName` and `GetIconName` ([`command_strings`]).
 pub fn refresh_command_display_strings(
-    current: Option<&crate::CommandData>,
-    queue: &std::collections::VecDeque<crate::CommandData>,
-    strings: &mut dyn FnMut(&crate::CommandData) -> (String, String),
+    current: Option<&crate::game::commands::CommandData>,
+    queue: &std::collections::VecDeque<crate::game::commands::CommandData>,
+    strings: &mut dyn FnMut(&crate::game::commands::CommandData) -> (String, String),
 ) -> CommandDisplayStrings {
     CommandDisplayStrings {
         action: current.map(&mut *strings).unwrap_or_default(), // 0x006AE581
@@ -2202,7 +2208,7 @@ mod tests {
     /// bitm_base (table 6) with one sized base item: InvSlotWidth 2 and InvSlotHeight 3 at row 1, nothing else.
     struct SizedBase;
 
-    impl crate::Data for SizedBase {
+    impl crate::world::game::Data for SizedBase {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
                 (6, "InvSlotWidth", 1) => Some(2),
@@ -2224,13 +2230,13 @@ mod tests {
     #[test]
     fn register_data_tree_0x007546f0_sizes_are_the_base_items_inventory_size() {
         let sized = ItemView {
-            size: crate::get_inventory_size(&SizedBase, 1),
+            size: crate::game::items::get_inventory_size(&SizedBase, 1),
             ..attribute_item()
         };
         assert_eq!(sized.field(&["SizeX"]).as_deref(), Some("2"));
         assert_eq!(sized.field(&["SizeY"]).as_deref(), Some("3"));
         let rowless = ItemView {
-            size: crate::get_inventory_size(&SizedBase, 9),
+            size: crate::game::items::get_inventory_size(&SizedBase, 9),
             ..attribute_item()
         };
         assert_eq!(rowless.field(&["SizeX"]).as_deref(), Some("-1"));
@@ -2241,7 +2247,7 @@ mod tests {
     /// value as it is, not turned into 200000.
     #[test]
     fn register_data_tree_0x007546f0_ability_id_is_the_items_own() {
-        for ability in [crate::NO_ITEM_ABILITY, 0, 10, -3] {
+        for ability in [crate::game::items::can_use::NO_ITEM_ABILITY, 0, 10, -3] {
             let item = ItemView {
                 ability,
                 ..attribute_item()
@@ -2701,7 +2707,7 @@ mod tests {
     /// The mode given is stored (0x006D1A65), whatever its value, from either screen's mode.
     #[test]
     fn set_mode_0x006d1a50_stores_any_mode_given() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         for from in [MODE_SAVE, MODE_LOAD] {
             for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1, 7] {
                 let mut v = open_save_load(from);
@@ -2715,7 +2721,7 @@ mod tests {
     /// open slot are what the refresh leaves.
     #[test]
     fn set_mode_0x006d1a50_load_mode_chooses_the_hero_and_refreshes() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
         let mut v = open_save_load(MODE_NONE);
         assert_eq!(set_mode_counting(&mut v, MODE_LOAD).0, 1);
         assert_eq!(v.files.len(), 2);
@@ -2725,7 +2731,7 @@ mod tests {
     /// The save mode (`CMP EAX, 1` at 0x006D1A83) runs the same hero choice and refresh, once, without clearing.
     #[test]
     fn set_mode_0x006d1a50_save_mode_chooses_the_hero_and_refreshes() {
-        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_SAVE};
         let mut v = open_save_load(MODE_LOAD);
         assert_eq!(set_mode_counting(&mut v, MODE_SAVE).0, 1);
         assert_eq!(v.files.len(), 2);
@@ -2737,7 +2743,7 @@ mod tests {
     /// the one chosen before.
     #[test]
     fn set_mode_0x006d1a50_chooses_the_hero_before_the_refresh() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         for mode in [MODE_SAVE, MODE_LOAD] {
             let mut v = open_save_load(MODE_NONE);
             let mut seen = Vec::new();
@@ -2759,7 +2765,7 @@ mod tests {
     /// given is not taken, for mode 0 and for a mode that is none of the three.
     #[test]
     fn set_mode_0x006d1a50_chooses_no_hero_outside_the_save_and_load_modes() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
         for mode in [MODE_NONE, 3, -1] {
             let mut v = open_save_load(MODE_LOAD);
             v.hero = "Mahariel".into();
@@ -2774,7 +2780,7 @@ mod tests {
     /// hero choice or refresh, and keeps the hero and the hero list.
     #[test]
     fn set_mode_0x006d1a50_mode_0_clears_without_refreshing() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
         let mut v = open_save_load(MODE_LOAD);
         assert_eq!(set_mode_counting(&mut v, MODE_NONE).0, 0);
         assert!(v.files.is_empty());
@@ -2788,7 +2794,7 @@ mod tests {
     /// kept.
     #[test]
     fn set_mode_0x006d1a50_another_mode_only_stores_itself() {
-        use crate::panels::saves::MODE_SAVE;
+        use crate::gui::panels::saves::MODE_SAVE;
         for mode in [3, -1, 100] {
             let mut v = open_save_load(MODE_SAVE);
             assert_eq!(set_mode_counting(&mut v, mode).0, 0);
@@ -2802,7 +2808,7 @@ mod tests {
     /// The mode is stored (0x006D1A65) before the refresh runs (0x006D1A91): RefreshSaves sees the new mode, not the old.
     #[test]
     fn set_mode_0x006d1a50_the_refresh_sees_the_new_mode() {
-        use crate::panels::saves::{MODE_LOAD, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_SAVE};
         let mut v = open_save_load(MODE_SAVE);
         assert_eq!(set_mode_counting(&mut v, MODE_LOAD), (1, Some(MODE_LOAD)));
         let mut v = open_save_load(MODE_LOAD);
@@ -2813,7 +2819,7 @@ mod tests {
     /// 0x006D1A65): the mode is 0 after, from the save mode and from the load mode.
     #[test]
     fn gui_save_load_close_0x0072dfb0_sets_the_mode_to_0() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         assert_eq!(MODE_NONE, 0);
         for mode in [MODE_SAVE, MODE_LOAD] {
             let mut v = open_save_load(mode);
@@ -2826,7 +2832,7 @@ mod tests {
     /// refresh: the save list is empty after and none is made again.
     #[test]
     fn gui_save_load_close_0x0072dfb0_empties_the_save_list() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE, ModeEffect, mode_effect};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE, ModeEffect, mode_effect};
         assert_eq!(mode_effect(MODE_NONE), ModeEffect::Clear);
         for mode in [MODE_SAVE, MODE_LOAD] {
             let mut v = open_save_load(mode);
@@ -2841,7 +2847,7 @@ mod tests {
     fn gui_save_load_close_0x0072dfb0_sets_the_open_slot_to_minus_1() {
         assert_eq!(SaveView::CLEARED_SLOT, -1);
         for open_slot in [3, 0, 500] {
-            let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+            let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
             v.open_slot = open_slot;
             v.gui_save_load_close();
             assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
@@ -2852,7 +2858,7 @@ mod tests {
     /// attributes and the list alone: the hero chosen, the hero list and ImportItemIssues stay as they were.
     #[test]
     fn gui_save_load_close_0x0072dfb0_keeps_the_hero_the_hero_list_and_import_item_issues() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.gui_save_load_close();
         assert_eq!(v.hero, "Surana");
         assert_eq!(
@@ -2866,10 +2872,10 @@ mod tests {
     /// open slot -1.
     #[test]
     fn gui_save_load_close_0x0072dfb0_twice_is_as_once() {
-        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
         v.gui_save_load_close();
         v.gui_save_load_close();
-        assert_eq!(v.mode, crate::panels::saves::MODE_NONE);
+        assert_eq!(v.mode, crate::gui::panels::saves::MODE_NONE);
         assert!(v.files.is_empty());
         assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
         assert_eq!(v.hero, "Surana");
@@ -2879,9 +2885,9 @@ mod tests {
     /// does not write the mode (+0xAC), only the open slot and the list.
     #[test]
     fn clear_saves_0x006cf4e0_leaves_the_mode_to_its_caller() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.clear_saves();
-        assert_eq!(v.mode, crate::panels::saves::MODE_LOAD);
+        assert_eq!(v.mode, crate::gui::panels::saves::MODE_LOAD);
         assert!(v.files.is_empty());
         assert_eq!(v.open_slot, SaveView::CLEARED_SLOT);
         assert_eq!(v.hero, "Surana");
@@ -2902,7 +2908,7 @@ mod tests {
     /// The message's mode (+4, 0x006D1C44) is what SetMode stores (0x006D1C48, 0x006D1A65), whatever its value.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_stores_the_messages_mode() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         for from in [MODE_NONE, MODE_SAVE, MODE_LOAD] {
             for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1] {
                 let mut v = open_save_load(from);
@@ -2916,7 +2922,7 @@ mod tests {
     /// refresh seeing the new mode and the hero just chosen.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_save_and_load_choose_the_hero_and_refresh() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         for mode in [MODE_SAVE, MODE_LOAD] {
             let mut v = open_save_load(MODE_NONE);
             assert_eq!(mode_message_counting(&mut v, mode), (true, 1, Some(mode)));
@@ -2935,7 +2941,7 @@ mod tests {
     /// Mode 0 clears the saves (ClearSaves 0x006D1AA8): open slot -1, list empty, no refresh, the hero and hero list kept.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_mode_0_clears_the_saves() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE};
         let mut v = open_save_load(MODE_LOAD);
         v.hero = "Mahariel".into();
         let mut runs = 0;
@@ -2950,7 +2956,7 @@ mod tests {
     /// Another mode is only stored: no hero chosen, no refresh, no clear.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_another_mode_changes_nothing_else() {
-        use crate::panels::saves::MODE_SAVE;
+        use crate::gui::panels::saves::MODE_SAVE;
         for mode in [3, -1, 100] {
             let mut v = open_save_load(MODE_SAVE);
             v.hero = "Mahariel".into();
@@ -2967,7 +2973,7 @@ mod tests {
     /// The handler answers true (`MOV AL, 0x1` at 0x006D1C4D) whatever the mode, refreshed, cleared or only stored.
     #[test]
     fn handle_message_set_save_load_mode_message_0x006d1c40_is_always_handled() {
-        use crate::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
+        use crate::gui::panels::saves::{MODE_LOAD, MODE_NONE, MODE_SAVE};
         for mode in [MODE_NONE, MODE_SAVE, MODE_LOAD, 3, -1] {
             let mut v = open_save_load(MODE_LOAD);
             assert!(mode_message_counting(&mut v, mode).0);
@@ -2975,8 +2981,8 @@ mod tests {
     }
 
     /// A save of `kind` at `slot` as the gather answers it.
-    fn listed_save(slot: i32, kind: i32) -> crate::views::SaveEntry {
-        crate::views::SaveEntry {
+    fn listed_save(slot: i32, kind: i32) -> crate::gui::views::SaveEntry {
+        crate::gui::views::SaveEntry {
             name: format!("{kind}/{slot}"),
             slot,
             kind,
@@ -2996,8 +3002,8 @@ mod tests {
     }
 
     /// "New Save" as the caller makes it (slot -1, 0x006D12F2).
-    fn new_save(folder: &str) -> crate::views::SaveEntry {
-        crate::views::SaveEntry {
+    fn new_save(folder: &str) -> crate::gui::views::SaveEntry {
+        crate::gui::views::SaveEntry {
             name: "New Save".into(),
             slot: -1,
             hero: folder.into(),
@@ -3013,10 +3019,10 @@ mod tests {
     /// answers is listed.
     #[test]
     fn refresh_saves_0x006d1160_drops_the_old_list_first() {
-        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Surana");
         v.refresh_saves(|_, _| vec![listed_save(1, 1)], new_save);
         assert_eq!(names(&v), ["1/1"]);
-        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Surana");
         v.refresh_saves(|_, _| Vec::new(), new_save);
         assert!(v.files.is_empty());
     }
@@ -3025,7 +3031,10 @@ mod tests {
     /// list empty and OpenSlot -1, and the save mode gets no New Save entry.
     #[test]
     fn refresh_saves_0x006d1160_with_no_hero_leaves_the_list_cleared() {
-        for mode in [crate::panels::saves::MODE_SAVE, crate::panels::saves::MODE_LOAD] {
+        for mode in [
+            crate::gui::panels::saves::MODE_SAVE,
+            crate::gui::panels::saves::MODE_LOAD,
+        ] {
             let mut v = refreshing(mode, "");
             let mut gathered = false;
             v.refresh_saves(
@@ -3045,7 +3054,7 @@ mod tests {
     /// (0x006D1200) and OpenSlot stays 1.
     #[test]
     fn refresh_saves_0x006d1160_with_no_folder_keeps_open_slot_1() {
-        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "");
         v.hero_name = Some("Lyna".into());
         let mut gathered = false;
         v.refresh_saves(
@@ -3065,7 +3074,10 @@ mod tests {
     /// the saves of the kinds 1 to 3 take none of them.
     #[test]
     fn refresh_saves_0x006d1160_open_slot_is_the_free_manual_slot_in_every_mode() {
-        for mode in [crate::panels::saves::MODE_SAVE, crate::panels::saves::MODE_LOAD] {
+        for mode in [
+            crate::gui::panels::saves::MODE_SAVE,
+            crate::gui::panels::saves::MODE_LOAD,
+        ] {
             let mut v = refreshing(mode, "Surana");
             let mut folder = String::new();
             v.refresh_saves(
@@ -3095,11 +3107,11 @@ mod tests {
     /// 0x006D0AB3) is taken, and OpenSlot takes it; with slot 500 alone free, that.
     #[test]
     fn refresh_saves_0x006d1160_open_slot_is_0_with_every_manual_slot_taken() {
-        let end = crate::panels::saves::MANUAL_SLOT_END as i32;
-        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "Surana");
+        let end = crate::gui::panels::saves::MANUAL_SLOT_END as i32;
+        let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
         v.refresh_saves(|_, _| (1..end - 1).map(|n| listed_save(n, 0)).collect(), new_save);
         assert_eq!(v.open_slot, end - 1);
-        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "Surana");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
         v.refresh_saves(|_, _| (1..end).map(|n| listed_save(n, 0)).collect(), new_save);
         assert_eq!(v.open_slot, 0);
     }
@@ -3108,9 +3120,9 @@ mod tests {
     #[test]
     fn refresh_saves_0x006d1160_gathers_every_kind_but_in_the_save_mode() {
         for (mode, every_kind) in [
-            (crate::panels::saves::MODE_SAVE, false),
-            (crate::panels::saves::MODE_LOAD, true),
-            (crate::panels::saves::MODE_NONE, true),
+            (crate::gui::panels::saves::MODE_SAVE, false),
+            (crate::gui::panels::saves::MODE_LOAD, true),
+            (crate::gui::panels::saves::MODE_NONE, true),
         ] {
             let mut v = refreshing(mode, "Surana");
             let mut asked = None;
@@ -3129,20 +3141,20 @@ mod tests {
     /// an empty folder too; the load mode adds none. New Save's -1 takes no manual slot: OpenSlot is the gathered saves'.
     #[test]
     fn refresh_saves_0x006d1160_new_save_goes_first_in_the_save_mode_alone() {
-        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "Surana");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "Surana");
         v.refresh_saves(|_, _| vec![listed_save(2, 0), listed_save(1, 0)], new_save);
         assert_eq!(names(&v), ["New Save", "0/2", "0/1"]);
         assert_eq!((v.files[0].slot, v.files[0].kind), (-1, 0));
         assert_eq!(v.files[0].hero, "Surana");
         assert_eq!(v.open_slot, 3);
 
-        let mut v = refreshing(crate::panels::saves::MODE_SAVE, "");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_SAVE, "");
         v.hero_name = Some("Lyna".into());
         v.refresh_saves(|_, _| vec![listed_save(2, 0)], new_save);
         assert_eq!(names(&v), ["New Save"]);
         assert_eq!(v.open_slot, SaveView::REFRESHED_SLOT);
 
-        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Surana");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Surana");
         v.refresh_saves(|_, _| vec![listed_save(2, 0)], new_save);
         assert_eq!(names(&v), ["0/2"]);
     }
@@ -3151,7 +3163,7 @@ mod tests {
     /// one just chosen, and the hero list itself is left as it is.
     #[test]
     fn refresh_saves_0x006d1160_after_choose_hero_gathers_the_chosen_folder() {
-        let mut v = refreshing(crate::panels::saves::MODE_LOAD, "Cousland");
+        let mut v = refreshing(crate::gui::panels::saves::MODE_LOAD, "Cousland");
         v.heroes = ["Tabris", "Surana"]
             .map(|f| HeroEntry {
                 name: f.into(),
@@ -3176,14 +3188,14 @@ mod tests {
     /// `RefreshHeroes` 0x006CFB60: the hero list is not made again nor changed, and its first hero as it stands is chosen.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_keeps_the_hero_list_as_it_is() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.hero = "Cousland".into();
         v.heroes = vec![new_hero("Tabris"), new_hero("Surana")];
         v.choose_hero_and_refresh_saves(None, |_| {});
         assert_eq!(v.hero, "Tabris");
         let folders: Vec<&str> = v.heroes.iter().map(|h| h.folder.as_str()).collect();
         assert_eq!(folders, ["Tabris", "Surana"]);
-        assert_eq!(v.mode, crate::panels::saves::MODE_LOAD, "the mode is not touched");
+        assert_eq!(v.mode, crate::gui::panels::saves::MODE_LOAD, "the mode is not touched");
         // The function itself clears nothing: the saves and the open slot change only by what RefreshSaves does.
         assert_eq!((v.files.len(), v.open_slot), (2, 3));
     }
@@ -3192,7 +3204,7 @@ mod tests {
     /// there is one, and an empty list with no party hero keeps the one chosen before.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_chooses_the_hero_as_choose_hero_does() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.hero = "Tabris".into();
         v.choose_hero_and_refresh_saves(None, |_| {});
         assert_eq!(v.hero, "Surana", "the list's first");
@@ -3208,7 +3220,7 @@ mod tests {
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_the_saves_once_whatever_was_chosen() {
         let mut runs = 0;
-        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
         v.choose_hero_and_refresh_saves(None, |_| runs += 1);
         assert_eq!(runs, 1, "the hero chosen is the one already current");
         v.choose_hero_and_refresh_saves(Some(party("Tabris")), |_| runs += 1);
@@ -3222,7 +3234,7 @@ mod tests {
     /// the saves of is the one just chosen, not the one before, and what it writes stays on the view.
     #[test]
     fn choose_hero_and_refresh_saves_0x006d15d0_refreshes_after_the_choice_on_the_same_proxy() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.hero = "Cousland".into();
         let mut seen = Vec::new();
         v.choose_hero_and_refresh_saves(None, |s| {
@@ -3255,7 +3267,7 @@ mod tests {
     /// (0x006CBF27 and 0x006CBF35 jump to 0x006CBFCC, 0x006CBFD9 leaves), unlike `ResetForPregame`, which empties them.
     #[test]
     fn choose_hero_0x006cbf10_an_empty_list_keeps_the_hero_chosen_before() {
-        let mut v = open_save_load(crate::panels::saves::MODE_LOAD);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_LOAD);
         v.heroes.clear();
         v.choose_hero(None);
         assert_eq!(v.hero, "Surana");
@@ -3324,7 +3336,7 @@ mod tests {
         let mut seen = Vec::new();
         let mut see = |s: &mut SaveView| seen.push((s.hero.clone(), s.current_hero().to_owned()));
         v.set_mode(
-            crate::panels::saves::MODE_LOAD,
+            crate::gui::panels::saves::MODE_LOAD,
             Some(party_named("Aedan_ Cousland", "Aedan: Cousland")),
             &mut see,
         );
@@ -3539,7 +3551,7 @@ mod tests {
     /// folder of the hero imported from, which has its saves.
     #[test]
     fn import_hero_from_save_0x006d1850_a_done_import_makes_its_folder_current() {
-        use crate::panels::saves::make_new_hero_folder_name;
+        use crate::gui::panels::saves::make_new_hero_folder_name;
         let mut v = SaveView {
             heroes: vec![listed("Surana", "Surana")],
             files: vec![save_at("Surana/Slot_1")],
@@ -3618,7 +3630,7 @@ mod tests {
     /// or not the list holds it, and an empty list does not stop it.
     #[test]
     fn choose_hero_0x006cbf10_the_party_hero_is_chosen_in_play() {
-        let mut v = open_save_load(crate::panels::saves::MODE_SAVE);
+        let mut v = open_save_load(crate::gui::panels::saves::MODE_SAVE);
         v.choose_hero(Some(party("Tabris")));
         assert_eq!(v.hero, "Tabris");
         v.choose_hero(Some(party("Aeducan")));
@@ -3999,7 +4011,7 @@ mod tests {
     #[test]
     fn refresh_effect_list_0x006b9470_lets_an_uncollected_effect_claim_no_ability() {
         let mut instant = permanent_effect(5);
-        instant.duration_type = crate::effects::DURATION_INSTANT;
+        instant.duration_type = crate::game::effects::DURATION_INSTANT;
         let mut invalid = permanent_effect(6);
         invalid.invalid = true;
         let mut lasting = timed_effect(5, 20.0, 110.0);
@@ -4016,7 +4028,7 @@ mod tests {
     fn timed_effect(ability: i32, duration: f32, ends: f64) -> EffectData {
         EffectData {
             ability,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             duration,
             ends: Some(ends),
             ..Default::default()
@@ -4529,7 +4541,7 @@ mod tests {
                 front_up,
                 ..Default::default()
             };
-            b.show_book_front(Some(crate::TRAVEL_STATE_EVENT));
+            b.show_book_front(Some(crate::gui::worldmap::TRAVEL_STATE_EVENT));
             assert_eq!(b.front_up, front_up);
         }
     }
@@ -4796,7 +4808,7 @@ mod tests {
                 .find(|((t, r, k), _)| (*t, *r, *k) == (table, row, column))
                 .map(|(_, v)| *v)
         }
-        fn strings(&self, c: &crate::CommandData, item_icon: Option<&str>) -> (String, String) {
+        fn strings(&self, c: &crate::game::commands::CommandData, item_icon: Option<&str>) -> (String, String) {
             command_strings(
                 c,
                 &|t, r, k| self.find(t, r, k).and_then(|v| v.0),
@@ -4807,8 +4819,8 @@ mod tests {
         }
     }
 
-    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> crate::CommandData {
-        crate::CommandData {
+    fn command(kind: i32, ints: Vec<i32>, objects: Vec<u32>) -> crate::game::commands::CommandData {
+        crate::game::commands::CommandData {
             kind,
             ints,
             objects,
@@ -4823,11 +4835,11 @@ mod tests {
         let sheet = Sheet::default()
             .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
             .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
             .number(1, 30, "NameStrRef", 9.0);
         assert_eq!(sheet.strings(&command(4, vec![], vec![]), None), Default::default());
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None),
+            sheet.strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None),
             Default::default()
         );
     }
@@ -4837,12 +4849,13 @@ mod tests {
     #[test]
     fn an_abilitys_use_takes_the_items_icon_and_the_label_fall_back_get_icon_name_0x00743b20() {
         let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
             .number(1, 30, "NameStrRef", 9.0)
             .text(1, 30, "Icon", "ability_icon")
             .number(1, 31, "NameStrRef", 0.0)
             .text(1, 31, "Label", "Lbl");
-        let use_ability = |ability, objects: Vec<u32>| command(crate::USE_ABILITY, vec![ability], objects);
+        let use_ability =
+            |ability, objects: Vec<u32>| command(crate::game::commands::USE_ABILITY, vec![ability], objects);
         assert_eq!(
             sheet.strings(&use_ability(30, vec![0]), None),
             ("string 9".into(), "ability_icon".into())
@@ -4863,17 +4876,22 @@ mod tests {
             .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
             .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
             .text(COMMANDS_TABLE, 5, "Icon", "rowless_icon")
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
             .text(1, 30, "Icon", "ability_icon");
         assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).1, "");
         assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).1, "");
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![0]), None).1,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![0]), None)
+                .1,
             ""
         );
         assert_eq!(
             sheet
-                .strings(&command(crate::USE_ABILITY, vec![30], vec![0, 77]), Some("item_icon"))
+                .strings(
+                    &command(crate::game::commands::USE_ABILITY, vec![30], vec![0, 77]),
+                    Some("item_icon")
+                )
                 .1,
             ""
         );
@@ -4884,11 +4902,11 @@ mod tests {
     #[test]
     fn get_icon_name_0x00743b20_shows_the_item_named_by_object_1() {
         let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
             .text(1, 30, "Icon", "ability_icon");
         let mut asked = Vec::new();
         let (_, icon) = command_strings(
-            &command(crate::USE_ABILITY, vec![30], vec![55, 77]),
+            &command(crate::game::commands::USE_ABILITY, vec![30], vec![55, 77]),
             &|t, r, k| sheet.find(t, r, k).and_then(|v| v.0),
             &|t, r, k| sheet.find(t, r, k).and_then(|v| v.1.map(str::to_owned)),
             &|_| None,
@@ -4906,25 +4924,34 @@ mod tests {
     #[test]
     fn get_icon_name_0x00743b20_falls_back_to_the_abilitys_icon() {
         let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
-            .text(COMMANDS_TABLE, crate::USE_ABILITY, "Icon", "row_icon")
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "Icon", "row_icon")
             .text(1, 30, "Icon", "ability_icon")
             .text(1, 31, "Icon", "other_icon");
         assert_eq!(
             sheet
-                .strings(&command(crate::USE_ABILITY, vec![30, 31], vec![0, 77]), None)
+                .strings(
+                    &command(crate::game::commands::USE_ABILITY, vec![30, 31], vec![0, 77]),
+                    None
+                )
                 .1,
             "ability_icon"
         );
         assert_eq!(
             sheet
-                .strings(&command(crate::USE_ABILITY, vec![31], vec![0]), Some("item_icon"))
+                .strings(
+                    &command(crate::game::commands::USE_ABILITY, vec![31], vec![0]),
+                    Some("item_icon")
+                )
                 .1,
             "other_icon"
         );
         assert_eq!(
             sheet
-                .strings(&command(crate::USE_ABILITY, vec![30], vec![]), Some("item_icon"))
+                .strings(
+                    &command(crate::game::commands::USE_ABILITY, vec![30], vec![]),
+                    Some("item_icon")
+                )
                 .1,
             "ability_icon"
         );
@@ -4952,17 +4979,21 @@ mod tests {
             .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
             .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
             .text(COMMANDS_TABLE, 5, "Label", "Rowless")
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 0.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
             .number(1, 30, "NameStrRef", 9.0)
             .text(1, 31, "Label", "Lbl");
         assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).0, "");
         assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).0, "");
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None).0,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None)
+                .0,
             ""
         );
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
+                .0,
             ""
         );
     }
@@ -4972,18 +5003,20 @@ mod tests {
     #[test]
     fn get_display_name_0x00744a80_names_an_abilitys_use_by_its_name_str_ref() {
         let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "StrRef", 7.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "StrRef", 7.0)
             .number(1, 30, "NameStrRef", 9.0)
             .number(1, 31, "NameStrRef", 11.0);
         assert_eq!(
             sheet
-                .strings(&command(crate::USE_ABILITY, vec![30, 31], vec![]), None)
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![30, 31], vec![]), None)
                 .0,
             "string 9"
         );
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
+                .0,
             "string 11"
         );
     }
@@ -4993,18 +5026,27 @@ mod tests {
     #[test]
     fn get_display_name_0x00744a80_an_abilitys_use_without_a_string_shows_its_label() {
         let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, crate::USE_ABILITY, "StrRef", 7.0)
-            .text(COMMANDS_TABLE, crate::USE_ABILITY, "Label", "UseAbility")
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "StrRef", 7.0)
+            .text(
+                COMMANDS_TABLE,
+                crate::game::commands::USE_ABILITY,
+                "Label",
+                "UseAbility",
+            )
             .number(1, 30, "NameStrRef", 0.0)
             .text(1, 30, "Label", "Zero")
             .text(1, 31, "Label", "Missing");
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![30], vec![]), None).0,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None)
+                .0,
             "?(Zero)"
         );
         assert_eq!(
-            sheet.strings(&command(crate::USE_ABILITY, vec![31], vec![]), None).0,
+            sheet
+                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
+                .0,
             "?(Missing)"
         );
     }
@@ -5037,11 +5079,11 @@ mod tests {
     }
 
     /// A command's (name, icon) fixture: its type in each, as `GetDisplayName` and `GetIconName` would give.
-    fn kind_strings(c: &crate::CommandData) -> (String, String) {
+    fn kind_strings(c: &crate::game::commands::CommandData) -> (String, String) {
         (format!("name {}", c.kind), format!("icon {}", c.kind))
     }
 
-    fn queue(kinds: &[i32]) -> std::collections::VecDeque<crate::CommandData> {
+    fn queue(kinds: &[i32]) -> std::collections::VecDeque<crate::game::commands::CommandData> {
         kinds.iter().map(|&k| command(k, vec![], vec![])).collect()
     }
 

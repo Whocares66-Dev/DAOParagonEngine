@@ -2,7 +2,7 @@
 //! after; the animation requests it queues for the rows whose Type has bit 2 (the look rows), which `CCObject::UpdateMovement`
 //! (0x00697C90) starts and ends.
 
-use crate::commands::animation::TABLE_ANIMATIONS;
+use crate::game::commands::animation::TABLE_ANIMATIONS;
 use crate::world::game::Data;
 use crate::world::{ObjectType, World};
 
@@ -179,12 +179,12 @@ pub fn play(
     let mut blend = blend;
     // The float 0x00AFF63C is -2.0 (0x0069B413); the fade is made from the step length at 0x0069B416.
     if blend <= -2.0 {
-        let fade = crate::performing::blend_length((animation.step_ms)(row), blend);
+        let fade = crate::game::performing::blend_length((animation.step_ms)(row), blend);
         // The rate is the double 0x00AEBC00 (1000.0) over the fade's milliseconds.
         blend = 1000.0 / fade as f32;
     }
     if is_request_row(data, row) {
-        let looping = crate::performing::row_loops(data, row);
+        let looping = crate::game::performing::row_loops(data, row);
         world
             .animation_requests
             .entry(object)

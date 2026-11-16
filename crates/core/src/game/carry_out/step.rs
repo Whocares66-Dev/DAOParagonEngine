@@ -1,5 +1,5 @@
 //! The creature's current command carried out in its update: `CCObject::StepCommands` (0x0073D320, the last call of
-//! `CCCreature::Update` 0x006BE4B0), whose head has ended a finished success (`crate::end_finished_command`, in the world pass)
+//! `CCCreature::Update` 0x006BE4B0), whose head has ended a finished success (`crate::scripting::events::end_finished_command`, in the world pass)
 //! and which runs the sub-action under way or, with none, begins the next command (`StartNextCommand`, each command's
 //! `Commands::*Start`). The sub-actions run here are the walks and their move update (`CSSubActionHandler::MoveUpdate`
 //! 0x007A9130), the turns (`TurnToward` 0x007A51F0), the talk (12), the use (21), the jump (32, 33), the flight (47), the walk
@@ -13,21 +13,28 @@
 use super::carrying::{Carrying, Follow, StartAt, Using};
 use super::search::{Searching, Then, grow_path, step_search, use_spot_floor};
 use super::{Fly, FlyClip, Resume, TalkApproach};
-use crate::approach::{self, Approach, Band, TIMEOUT};
-use crate::in_way::{self, Blocked, Verdict};
-use crate::interact::{self, AfterWalk};
+use crate::ai::in_way::{self, Blocked, Verdict};
+use crate::ai::move_update::{PathContext, mover_of};
+use crate::ai::movement::Motion;
+use crate::ai::movement::movement_controller::MovementController;
+use crate::ai::movement::walkgrid::WalkGrid;
+use crate::ai::multi_move::{MultiMoveWalker, Points, deliver_reached, first_goals};
+use crate::game::approach::{self, Approach, Band, TIMEOUT};
+use crate::game::commands::interact::{self, AfterWalk};
+use crate::game::performing::{run_flag, runs};
+use crate::game::sync::Placement;
 use crate::math::{Vec2, Vec3};
-use crate::move_update::{PathContext, mover_of};
-use crate::movement::Motion;
-use crate::movement::movement_controller::MovementController;
-use crate::movement::walkgrid::WalkGrid;
-use crate::multi_move::{MultiMoveWalker, Points, deliver_reached, first_goals};
-use crate::performing::{run_flag, runs};
-use crate::sync::Placement;
 use crate::{
-    ATTACK, CommandData, FLY, Functions, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
-    MOVE_TO_POINTS, Object, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL,
-    SWITCH_WEAPON_SETS, SafeProbe, SightRay, TURN, TurnRun, USE_ABILITY, USE_OBJECT, World,
+    game::{
+        combat::attack::{SightRay, TurnRun},
+        commands::{
+            ATTACK, CommandData, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+            MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN,
+            USE_ABILITY, USE_OBJECT, animation::PlayingAnimation,
+        },
+    },
+    scripting::functions::Functions,
+    world::{Object, World, placement::SafeProbe},
 };
 
 /// A move to an object's or a talk's flag 13: a dead target is valid (`ApproachTargetValid` 0x007A59C0).
@@ -38,13 +45,13 @@ const FLAG_ALLOW_DEAD: usize = 13;
 const STOPPED_SPEED: f32 = 0.01;
 
 /// script.ldf's `COMMAND_FAILED_INVALID_PATH`: the move update's standing count fails the walk with it (0x007A9812-0x007A9830,
-/// [`crate::Stall`]).
+/// [`crate::game::combat::melee_ring::Stall`]).
 const INVALID_PATH: i32 = -4;
 
 /// `CommandSwitchWeaponSets`'s set when its int 0 is missing: the set after the active one (`ForScript_SwitchWeaponSet`'s -1).
 const NEXT_WEAPON_SET: i32 = -1;
 
-/// Sub-action 48's int 0 that draws (0 sheathes, any other toggles: [`crate::performing::sheathing_drawn`]), as
+/// Sub-action 48's int 0 that draws (0 sheathes, any other toggles: [`crate::game::performing::sheathing_drawn`]), as
 /// `Commands::SwitchWeaponSetsStart` sets it (`PUSH 0x1` at 0x00743631).
 const DRAW: i32 = 1;
 
@@ -66,7 +73,7 @@ pub struct StepCx<'a, 'f> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Done,
-    /// An attack under way or begun this step ([`Carrying::attack`]): its carrier runs (`crate::swing::AttackState::carry_out`).
+    /// An attack under way or begun this step ([`Carrying::attack`]): its carrier runs (`crate::game::swing::AttackState::carry_out`).
     Attack,
     /// An interaction's sync animation under way (sub-action 53, 0x007A6EA0): its step plays the phases' clips.
     Interact,
@@ -120,7 +127,7 @@ pub trait CommandHost<N> {
     /// A move's cycle where the controller is moving already (a move retargeted, a path found again).
     fn begin_move(&mut self);
     /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as a walk's first run calls it with its int 2,
-    /// `mode` ([`crate::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws): weapons not as asked
+    /// `mode` ([`crate::game::performing::weapon_state_wanted`]: 0 nothing, 2 sheathes, any other draws): weapons not as asked
     /// are drawn or sheathed over the legs' clip, as asked only the combat trees follow.
     fn set_weapon_state(&mut self, world: &mut World, object: u32, mode: i32, now: f32);
     /// A cleared PlayAnimation's clip let run out (`Commands::PlayAnimationEnd` 0x00746E80 stops none).
@@ -163,7 +170,7 @@ fn current_id(world: &World, object: u32) -> Option<u64> {
     world.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id)
 }
 
-/// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, [`crate::end_shared`]),
+/// The exe's stop (`Commands::EndShared` 0x00746A0C: `RequestStop` 0x00A63AC0 unless the keys drive it, [`crate::game::end_shared`]),
 /// its pause playing where it was already standing; a walker that was moving goes to state 3 and its stop clip hands back to
 /// the pause.
 pub(super) fn stand<N>(host: &mut dyn CommandHost<N>) {
@@ -185,27 +192,27 @@ pub(super) fn begin_talk(world: &mut World, carrying: &mut Carrying, target: u32
     }
 }
 
-/// One run of `CSSubActionHandler::TurnToward` (0x007A51F0, [`crate::turn_toward_run`]) for a command's own turn from the
+/// One run of `CSSubActionHandler::TurnToward` (0x007A51F0, [`crate::game::combat::attack::turn_toward_run`]) for a command's own turn from the
 /// creature's `orientation` toward `way`.
 fn turn_run(f: &mut Functions<'_>, object: u32, orientation: Vec3, way: Vec3) -> TurnRun {
-    crate::turn_toward_run(f, object, way, orientation.to_angle())
+    crate::game::combat::attack::turn_toward_run(f, object, way, orientation.to_angle())
 }
 
 /// The use itself, sub-action 21 (`CSSubActionHandler::UseObject` 0x007A78F0) on arrival: the target gone or dead (-3) or out
 /// of the user's line of sight (-1, `Combat::LineOfSight`: the placeable branch's ray) fails the command at once
 /// ([`super::use_check`]); a target that is not a placeable is done with no event; a body bag whose creature is still there
-/// is filled (0x006B9620, [`crate::fill_body_bag`]); then the command's action must be one the placeable's state offers (-1
+/// is filled (0x006B9620, [`crate::game::items::loot::fill_body_bag`]); then the command's action must be one the placeable's state offers (-1
 /// else), is kept as its +0x68C, and EVENT_TYPE_USE (14) or the trap follows ([`super::use_object`]). A failure ends the
 /// command here (its sub-action's answer, 0x0073D3C3), so the callers' success after it finds no command to end.
 pub(super) fn use_placeable<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, target: u32) {
     let user = cx.object;
-    let ray = crate::attack_sight_ray(cx.f, user, target);
+    let ray = crate::game::combat::attack::attack_sight_ray(cx.f, user, target);
     let sees = host.sees(ray, target);
     let answer = match super::use_check(cx.f.world, target, user, sees) {
         Err(failure) => failure,
         Ok(false) => SUCCESSFUL,
         Ok(true) => {
-            crate::fill_body_bag(cx.f, target);
+            crate::game::items::loot::fill_body_bag(cx.f, target);
             let action =
                 cx.f.world
                     .get(user)
@@ -234,9 +241,11 @@ fn fail_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, status: 
 }
 
 /// The move update's answer 0 (going on) is -8 where hold position blocks the creature (FilterMoveResult 0x007A3190 at
-/// 0x007A9190, 0x007A96B5 and 0x007A9894; [`crate::filter_move_result`]): the move ends as a stall's does.
+/// 0x007A9190, 0x007A96B5 and 0x007A9894; [`crate::game::commands::queue::filter_move_result`]): the move ends as a stall's does.
 fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
-    if crate::filter_move_result(cx.f.world, cx.ctx.data, cx.object, 0) != crate::DISABLED {
+    if crate::game::commands::queue::filter_move_result(cx.f.world, cx.ctx.data, cx.object, 0)
+        != crate::game::combat::ability::DISABLED
+    {
         return;
     }
     let c = host.parts().0;
@@ -246,7 +255,7 @@ fn hold_fails<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     c.band = None;
     c.using = None;
     c.talking = None;
-    fail_walk(cx, host, crate::DISABLED, "is held in position");
+    fail_walk(cx, host, crate::game::combat::ability::DISABLED, "is held in position");
 }
 
 /// The creature's command step (`CCObject::StepCommands` 0x0073D320) at its turn in the world pass: the sub-action under way
@@ -323,7 +332,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
                 .and_then(|o| o.current.as_mut())
                 .filter(|c| c.kind == MOVE_TO_LOCATION)
                 .map(|c| {
-                    c.set_flag(crate::FLAG_REGOAL, false);
+                    c.set_flag(crate::game::commands::FLAG_REGOAL, false);
                     c.clone()
                 });
         if let Some(command) = command
@@ -353,7 +362,7 @@ pub fn step_commands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) 
     // Out of a move, no standing is counted: the next move's count starts from nothing.
     let c = host.parts().0;
     if !c.moving {
-        c.stall = crate::Stall::default();
+        c.stall = crate::game::combat::melee_ring::Stall::default();
         c.follow = None;
     }
     if host.parts().0.moving && walk(cx, host, update_ms) {
@@ -423,7 +432,7 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
     if walking {
         return None;
     }
-    let goal = crate::turn_goal(cx.f, object, partner);
+    let goal = crate::game::combat::attack::turn_goal(cx.f, object, partner);
     let here = host.here();
     let (c, w) = host.parts();
     let st = c.interact.as_mut()?;
@@ -436,7 +445,7 @@ fn interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Opt
         )
     });
     match st.after_walk(goal, here) {
-        AfterWalk::Failed => cx.f.world.complete(object, crate::FAILED),
+        AfterWalk::Failed => cx.f.world.complete(object, crate::game::combat::attack::FAILED),
         AfterWalk::Turn(a) => {
             c.moving = true;
             // CommandTurn's way: the standing turn is the movement controller's, the walk done once faced.
@@ -484,7 +493,12 @@ fn follow<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option<O
         c.talking = None;
         c.follow = None;
         c.searching = None;
-        fail_walk(cx, host, crate::TARGET_DESTROYED, "loses its target");
+        fail_walk(
+            cx,
+            host,
+            crate::game::combat::attack::TARGET_DESTROYED,
+            "loses its target",
+        );
         return Some(Outcome::Done);
     }
     // A walk waiting for a creature in its way searches nothing (the move update answers at its head in state 4,
@@ -543,10 +557,10 @@ fn retarget<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> bool {
             .and_then(|c| {
                 let to = c
                     .location
-                    .filter(|_| c.kind == MOVE_TO_LOCATION && c.flag(crate::FLAG_REGOAL))?
+                    .filter(|_| c.kind == MOVE_TO_LOCATION && c.flag(crate::game::commands::FLAG_REGOAL))?
                     .position;
                 // The request clears flag 3 (0x007A9307).
-                c.set_flag(crate::FLAG_REGOAL, false);
+                c.set_flag(crate::game::commands::FLAG_REGOAL, false);
                 Some((c.id, to))
             })
     else {
@@ -593,7 +607,7 @@ fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f3
         return true;
     }
     // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
-    // `crate::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head (0x007A9190): nothing walks,
+    // `crate::ai::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head (0x007A9190): nothing walks,
     // no standing is counted, no arrival. A walk through places runs its own move update ([`walk_points`]), the waiting and
     // the re-path in it: its sub-action goes on past them (0x007A9BD0 searches ahead while the update answers 0).
     let (points, blocked) = (c.points.is_some(), c.blocked);
@@ -634,9 +648,9 @@ fn walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: f3
     // personal spaces ahead (`CCCreature::PersonalSpace` 0x006A21A0, slot 0x9C) is inside it is held, state 4 with a timer of
     // 0x7FFFFFFF, and listed for the mode's leave.
     let w = host.parts().1;
-    if cx.f.world.interface.game_mode == crate::GameMode::Dialog && w.path.get(w.next).is_some() {
+    if cx.f.world.interface.game_mode == crate::gui::GameMode::Dialog && w.path.get(w.next).is_some() {
         let appearance = cx.f.world.get(object).map_or(0, |o| o.appearance);
-        let space = crate::per_space_of(cx.ctx.data, appearance);
+        let space = crate::game::combat::attack::per_space_of(cx.ctx.data, appearance);
         let forward = host.forward();
         let c = host.parts().0;
         if cx.f.world.keep_out.keep_walker_out_of_conversation(
@@ -691,7 +705,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
     };
     let current = cx.f.world.get(object).and_then(|o| o.current.as_ref());
     let follow = current.is_some_and(|c| c.flag(in_way::FLAG_FOLLOW));
-    let no_move_target = current.is_some_and(crate::strafe::walk_takes_no_move_target);
+    let no_move_target = current.is_some_and(crate::ai::strafe::walk_takes_no_move_target);
     let in_combat = approach::is_in_combat(cx.f.world, object);
     let strafes = host.strafes();
     let mut blocked = host.parts().0.blocked;
@@ -724,7 +738,7 @@ fn in_the_way<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, here: V
         w.clear_move_target();
     } else if strafes {
         let goal = w.path.last().copied().unwrap_or(here);
-        let target = crate::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
+        let target = crate::ai::strafe::within_approach_range(&f, object, goal, false, w.move_target.is_some());
         w.take_move_target(target);
     }
     match verdict {
@@ -742,13 +756,13 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
     let here = host.here();
     // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in the move
     // update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under 300 ms (2 s out of
-    // combat) (DAOLib dev/TURN_BASED.md, [`crate::Stall`]); a use's walk is ApproachMelee's, the same update. A move to an
+    // combat) (DAOLib dev/TURN_BASED.md, [`crate::game::combat::melee_ring::Stall`]); a use's walk is ApproachMelee's, the same update. A move to an
     // object's update counts the same way: the command adds sub-action 4 for a placeable or 15 for another object
     // (`MoveToObjectStart` 0x00746F00), and the approaches that run them (`ApproachMelee` 0x007AA560 at 0x007AA7CC,
     // `ApproachRanged` 0x007AA200 at 0x007AA546) and a move to several places (sub-action 52, 0x007A9BD0) call 0x007A9130 with
     // the parameter 7, as `MoveToLocation` does (0x007A9BB9).
     let quick = approach::quick_stall(cx.f.world, object);
-    let level = crate::ai_level(cx.f.world, object);
+    let level = crate::game::party::ai_level(cx.f.world, object);
     let (c, w) = host.parts();
     if (c.band.is_some() || w.next < w.path.len()) && c.stall.stood(here.xy(), update_ms, quick, level) {
         c.approach_timer = None;
@@ -773,7 +787,7 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
             // A turn already under way (flag 0 set) found within a degree: the controller is given the way and stepped
             // once more (0x007A5336 to 0x007A53E2) before its goal is let go (0x007A53FC, 0x007A5403).
             TurnRun::Done => {
-                let drawn = crate::controller_drawn(cx.f.world, object);
+                let drawn = crate::game::party::controller_drawn(cx.f.world, object);
                 w.turn_toward_update(drawn, target, update_ms as i32);
                 w.turning = None;
             }
@@ -781,14 +795,14 @@ fn stands<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
                 c.moving = false;
                 c.talking = None;
                 w.drop_walk();
-                cx.f.world.complete(object, crate::TURN_DISABLED);
+                cx.f.world.complete(object, crate::game::combat::attack::TURN_DISABLED);
                 host.say(format!("{now:.2} s: object {object}'s turn is disabled"));
                 return false;
             }
             TurnRun::Turning => {}
         }
     }
-    let drawn = crate::controller_drawn(cx.f.world, object);
+    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     if let Some(target) = w.turning {
         w.turn_toward_update(drawn, target, update_ms as i32);
@@ -823,19 +837,19 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         // ends here; a use's sub-action 21 follows.
         use_placeable(cx, host, using.target);
     }
-    let drawn = crate::controller_drawn(cx.f.world, object);
+    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
     let c = host.parts().0;
     if let Some(target) = c.talking.take() {
         match c.talk_face.take() {
             // Sub-action 40 after the walk to the spot (0x007452A0): TurnToPoint (0x007A6AF0) turns toward the target's place,
-            // `TurnToward` (0x007A51F0) on the normalised way to it ([`crate::turn_to_point_way`]), and the talk follows the turn.
+            // `TurnToward` (0x007A51F0) on the normalised way to it ([`crate::game::combat::attack::turn_to_point_way`]), and the talk follows the turn.
             Some(point) => {
-                let facing = crate::turn_to_point_way(point, host.here());
+                let facing = crate::game::combat::attack::turn_to_point_way(point, host.here());
                 let (c, w) = host.parts();
                 // Its first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
                 match turn_run(cx.f, object, w.orientation, facing) {
                     TurnRun::Disabled => {
-                        cx.f.world.complete(object, crate::TURN_DISABLED);
+                        cx.f.world.complete(object, crate::game::combat::attack::TURN_DISABLED);
                         return true;
                     }
                     // Faced already: the talk follows at once, as with no turn.
@@ -873,7 +887,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
         // command then ending with the walk as a turn that is over does.
         match turn_run(cx.f, object, w.orientation, location) {
             TurnRun::Disabled => {
-                cx.f.world.complete(object, crate::TURN_DISABLED);
+                cx.f.world.complete(object, crate::game::combat::attack::TURN_DISABLED);
                 return true;
             }
             TurnRun::Done => {}
@@ -900,7 +914,7 @@ fn arrive<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_ms: 
     interacting
 }
 
-/// One run of the walk through places of the creature's command under way (0x007A9BD0, once an update, [`crate::multi_move`]):
+/// One run of the walk through places of the creature's command under way (0x007A9BD0, once an update, [`crate::ai::multi_move`]):
 /// the sub-action's answer, 0 going on, 1 done (the last place passed), or a failure (-4, -8, -9); none where the creature has
 /// no such walk for its command. `met` is the in-the-way pass's meeting the controlled creature this update. The walker's path
 /// goes into the controller's current slot for the run and is taken back after; the events it raises run on the creature's
@@ -997,7 +1011,7 @@ fn end_points<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, answer:
 /// its first run (`CSSubActionHandler::Wait` 0x007A20C0: `RemainingMs` <= 0) and the runner (0x0073CB60) goes on to the next
 /// sub-action in the same run, so the draw or sheathe begins at once.
 fn sheathing_start<N>(world: &mut World, host: &mut dyn CommandHost<N>, object: u32, command: &CommandData, now: f32) {
-    let wait = crate::performing::sheathing_wait(command);
+    let wait = crate::game::performing::sheathing_wait(command);
     if wait > 0.0 {
         if let Some(o) = world.get_mut(object) {
             o.sheathing_wait = Some(command.id);
@@ -1029,7 +1043,7 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
     // A 32 already under way is its sub-action 51's (0x007AAC10), which the effects' poses carry out, and was begun once. It is
     // not begun again each frame: one whose effect shows no pose here (a SimulateDeath, which the death draws; any effect with
     // no clip) came this far every frame, and its "begins command 32" filled the trace every 0.05 s (#240).
-    if crate::executing_effect(cx.f.world, object) {
+    if crate::game::effects::animation::executing_effect(cx.f.world, object) {
         return Outcome::Done;
     }
     let next = cx.f.world.start_next(object).cloned();
@@ -1040,8 +1054,8 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
         return Outcome::Done;
     };
     // The keys' drive (command 0x21, `Commands::DriveStart` 0x00745870) is carried out by the steering each frame
-    // (`CSSubActionHandler::Drive` 0x007A8C20, [`crate::drive`]), not begun here.
-    if command.kind == crate::drive::DRIVE {
+    // (`CSSubActionHandler::Drive` 0x007A8C20, [`crate::ai::drive`]), not begun here.
+    if command.kind == crate::ai::drive::DRIVE {
         return Outcome::Done;
     }
     let mut resumed_animation = None;
@@ -1090,7 +1104,7 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
     match command.kind {
         // ExecuteEffect (32): its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10),
         // which the effects' poses carry out and end.
-        crate::EXECUTE_EFFECT => Outcome::Done,
+        crate::game::commands::EXECUTE_EFFECT => Outcome::Done,
         ATTACK => begin_attack(cx, host, &command),
         START_CONVERSATION => {
             begin_conversation(cx, host, &command);
@@ -1125,7 +1139,7 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
             Outcome::Done
         }
         // A deathblow is the deathblow's carrier's, from the next frame.
-        crate::DEATHBLOW => Outcome::Done,
+        crate::game::commands::DEATHBLOW => Outcome::Done,
         _ => {
             begin_other(cx, host, &command);
             Outcome::Done
@@ -1133,14 +1147,18 @@ fn begin_next<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, update_
     }
 }
 
-/// S5: an attack (`Commands::AttackStart` 0x00742FD0, [`crate::swing::attack_start`]): a target id naming no object adds no
+/// S5: an attack (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::attack_start`]): a target id naming no object adds no
 /// sub-action, and the command, with none to run, ends with success at its next step; a dead one fails in its approach (-7).
 /// The approach's kind and range are chosen here, once. The draw is the attack's own: the approach's overlay on the move,
 /// else AttackPrepare's standing draw before the turn (0x007A4F90).
 fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) -> Outcome {
     let object = cx.object;
-    let target = command.objects.first().copied().unwrap_or(crate::OBJECT_INVALID);
-    let Some(start) = crate::swing::attack_start(cx.f, object, target, command, cx.now) else {
+    let target = command
+        .objects
+        .first()
+        .copied()
+        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
+    let Some(start) = crate::game::swing::attack_start(cx.f, object, target, command, cx.now) else {
         cx.f.world.complete(object, SUCCESSFUL);
         return Outcome::Done;
     };
@@ -1160,7 +1178,11 @@ fn begin_attack<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
 /// walk.
 fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let object = cx.object;
-    let target = command.objects.first().copied().unwrap_or(crate::OBJECT_INVALID);
+    let target = command
+        .objects
+        .first()
+        .copied()
+        .unwrap_or(crate::scripting::value::OBJECT_INVALID);
     // The target's orientation as it stands, +0x130..+0x138 (0x007453EC..0x0074540A), tilted or zero as it may be:
     // `talk_approach` normalises it in 3-D (`Vector3::Normalized` 0x00451A30, CALL at 0x00745414).
     let Some((there, radius, facing)) =
@@ -1169,10 +1191,10 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
             .map(|o| (o.position, o.interaction_radius, o.orientation))
     else {
         // The exe faults on a missing target (no check at 0x00745355).
-        cx.f.world.complete(object, crate::FAILED);
+        cx.f.world.complete(object, crate::game::combat::attack::FAILED);
         return;
     };
-    let personal_space = crate::per_space(cx.f, object);
+    let personal_space = crate::game::combat::attack::per_space(cx.f, object);
     let here = host.here();
     let c = host.parts().0;
     c.talk_face = None;
@@ -1220,7 +1242,7 @@ fn begin_conversation<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>,
     step_search(cx, host);
 }
 
-/// The interact command (type 37, 0x00743690, [`crate::interact`]): the walk to the spot or the partner is sub-action 14 or 15's
+/// The interact command (type 37, 0x00743690, [`crate::game::commands::interact`]): the walk to the spot or the partner is sub-action 14 or 15's
 /// (the move update's search, [`step_search`]), then the turn, then the animation.
 fn begin_interaction<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let object = cx.object;
@@ -1256,12 +1278,12 @@ fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
     let object = cx.object;
     // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
     let target = super::turn_to(command);
-    let drawn = crate::controller_drawn(cx.f.world, object);
+    let drawn = crate::game::party::controller_drawn(cx.f.world, object);
     let (c, w) = host.parts();
     // Sub-action 42's first run (`TurnToward` 0x007A51F0, `turn_run`): done within a degree, -8 over it disabled.
     match turn_run(cx.f, object, w.orientation, target) {
         TurnRun::Disabled => {
-            cx.f.world.complete(object, crate::TURN_DISABLED);
+            cx.f.world.complete(object, crate::game::combat::attack::TURN_DISABLED);
             return;
         }
         TurnRun::Done => {}
@@ -1275,7 +1297,7 @@ fn begin_turn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
 }
 
 /// `Commands::SwitchWeaponSetsStart` (0x00743570): sub-action 22 (`PUSH 0x16` at 0x007435F2) on fresh data whose int 0 is the
-/// command's (0x007435DC..0x007435E6), ForScript_SwitchWeaponSet ([`crate::switch_weapon_set`]); then, where the weapons were
+/// command's (0x007435DC..0x007435E6), ForScript_SwitchWeaponSet ([`crate::game::items::switch_weapon_set`]); then, where the weapons were
 /// drawn when the command began (`CCCombatData::WeaponsDrawn`, CALL 0x00743601, read before either sub-action runs), sub-action
 /// 48 (`PUSH 0x30` at 0x0074364B) on fresh data whose int 0 is 1, a draw (0x00743631..0x0074363F) and no flag set. Both are
 /// linked at the back and untimed (`PUSH 0`, `PUSH 0x1`, `PUSH 0` at 0x007435EB and 0x00743644). The draw is the Sheathing's
@@ -1289,14 +1311,14 @@ fn switch_weapon_sets_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
     let Some(drawn) =
         cx.f.world
             .get(object)
-            .filter(|o| o.kind == crate::ObjectType::Creature)
-            .map(crate::weapons_drawn)
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+            .map(crate::world::creature::weapons_drawn)
     else {
         cx.f.world.complete(object, SUCCESSFUL);
         return;
     };
     let set = command.ints.first().copied().unwrap_or(NEXT_WEAPON_SET);
-    crate::switch_weapon_set(cx.f, object, set);
+    crate::game::items::switch_weapon_set(cx.f, object, set);
     if !drawn {
         cx.f.world.complete(object, SUCCESSFUL);
         return;
@@ -1317,7 +1339,7 @@ fn switch_weapon_sets_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHo
 /// Sub-action 37 (`CSSubActionHandler::PlayAnimation` 0x007A4390) on its first run: the clip played at the commands' blend 2.5,
 /// its int 7 unset. `ApplyAnimationPlacement` (0x007A3370) sets the root motion's target place (flag 1, vector 1) and target
 /// yaw (flag 2, float 2), clears the movement controller's desired facing (`SetDesiredFacing` of the zero vector, CALL at
-/// 0x007A33CB) and ends the ease at float 1 of the step, at least 101 ms ([`crate::sync::end_ms`]). The walk is dropped
+/// 0x007A33CB) and ends the ease at float 1 of the step, at least 101 ms ([`crate::game::sync::end_ms`]). The walk is dropped
 /// (`CCCreature::DropWalk`), and the command lasts the step (`CCCreature::AnimationStepLength`, CALL 0x006957A0 at 0x007A4457):
 /// its end is the sub-action's answer 1 ([`Carrying::until`]).
 fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
@@ -1326,12 +1348,12 @@ fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
     let is_creature =
         cx.f.world
             .get(object)
-            .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
     let mut answer = SUCCESSFUL;
     if let (true, Some(l)) = (is_creature, command.location) {
         let mover = mover_of(cx.ctx.data, cx.f.world, object);
         // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
-        let personal_space = crate::per_space(cx.f, object);
+        let personal_space = crate::game::combat::attack::per_space(cx.f, object);
         // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
         // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
         // the walk grid held, which is that area's.
@@ -1362,9 +1384,9 @@ fn begin_flight<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comma
                 no_collision,
             } => {
                 if no_collision {
-                    crate::movement::disable_controller_collision(cx.f.world, object); // CALL at 0x007A2F86
+                    crate::ai::movement::disable_controller_collision(cx.f.world, object); // CALL at 0x007A2F86
                 } else if let Some(events) = host.fly_clip(clip) {
-                    host.controller_off_at(now + crate::movement::ms_seconds(events.collision_ms));
+                    host.controller_off_at(now + crate::ai::movement::ms_seconds(events.collision_ms));
                 }
                 let seconds = host.step_seconds(cx.f.world, object, clip);
                 let placement = Placement {
@@ -1395,7 +1417,7 @@ fn begin_points<N>(
 ) {
     let object = cx.object;
     // Int 2, `GetMovementMode` (0x00745250) as the start asks it at 0x007457C0; a load's resume keeps the saved one.
-    let mode = resumed_mode.unwrap_or_else(|| crate::drive::creature_movement_mode(cx.f.world, object));
+    let mode = resumed_mode.unwrap_or_else(|| crate::ai::drive::creature_movement_mode(cx.f.world, object));
     let Some(points) = Points::of(command, mode) else {
         cx.f.world.complete(object, SUCCESSFUL);
         return;
@@ -1417,14 +1439,14 @@ fn begin_animation<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
     command: &CommandData,
-    resumed: Option<(i32, u8, crate::Subaction)>,
+    resumed: Option<(i32, u8, crate::game::commands::Subaction)>,
 ) {
     let (object, now) = (cx.object, cx.now);
     if let Some((animation, phase, saved)) = resumed {
         // The step is where the record puts it: TimeIndex gone of Length, and the record's other fields as read (a save taken
         // now keeps them).
-        let length = saved.length_ms.max(0) as f32 / crate::MS_PER_SECOND;
-        let elapsed = (saved.elapsed_ms.max(0) as f32 / crate::MS_PER_SECOND).min(length);
+        let length = saved.length_ms.max(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND;
+        let elapsed = (saved.elapsed_ms.max(0) as f32 / crate::ai::ai_slice::MS_PER_SECOND).min(length);
         // The lead the record holds (its int 5), which the steps before the save may have raised or cleared.
         let lead = saved.ints.get(5).copied().unwrap_or(0);
         host.parts().0.animation = Some(PlayingAnimation::resumed(command, animation, phase).with_lead(lead));
@@ -1439,7 +1461,7 @@ fn begin_animation<N>(
     }
     host.parts().0.kept = None;
     // The tree change a kind 0 or 1 carries is sub-action 5 at the front: carried out before the clip plays.
-    if let Some((order, true)) = crate::performing::animation_tree_order(command)
+    if let Some((order, true)) = crate::game::performing::animation_tree_order(command)
         && let Some(o) = cx.f.world.get_mut(object)
     {
         o.creature.tree_orders.push(order);
@@ -1457,7 +1479,7 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
             .objects
             .first()
             .and_then(|o| world.get(*o))
-            .is_some_and(|t| t.kind == crate::ObjectType::Placeable);
+            .is_some_and(|t| t.kind == crate::world::ObjectType::Placeable);
     if command.kind == USE_OBJECT || to_placeable {
         begin_use(cx, host, command);
         return;
@@ -1484,7 +1506,7 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
             host.play_pause();
         }
         Some(until) => host.parts().0.until = Some(until),
-        None => cx.f.world.complete(object, crate::FAILED),
+        None => cx.f.world.complete(object, crate::game::combat::attack::FAILED),
     }
 }
 
@@ -1500,7 +1522,7 @@ fn begin_other<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, comman
 /// so nothing is used.
 ///
 /// `Commands::UseObjectStart` (0x00745920) builds the use's walk on fresh data, not the command's: object 0 the target, flag 1
-/// (the run, [`run_flag`]), flag 2 (no move target, [`crate::strafe::walk_takes_no_move_target`]), floats 0 and 1 at 0 and
+/// (the run, [`run_flag`]), flag 2 (no move target, [`crate::ai::strafe::walk_takes_no_move_target`]), floats 0 and 1 at 0 and
 /// float 3 the user's PersonalSpace (its slot 0x9C), so the command's float 5 arms no countdown. A user that is no creature
 /// (its slot 0x10 cast null, `JZ 0x00745a30`) gets sub-action 21 alone: the use from where it stands.
 /// The walk's int 2 (`GetMovementMode` 0x00745250, stored at 0x00745A1B) is asked here, where ApproachMelee's first run hands
@@ -1511,7 +1533,7 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     let (object, now) = (cx.object, cx.now);
     let uses = command.kind == USE_OBJECT;
     let Some(target) = command.objects.first().copied() else {
-        cx.f.world.complete(object, crate::FAILED);
+        cx.f.world.complete(object, crate::game::combat::attack::FAILED);
         return;
     };
     // `Commands::UseObjectStart` (0x00745920): a user whose creature cast (slot 0x10, 0x00745960) is null gets no walk (JZ
@@ -1519,7 +1541,7 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     let creature =
         cx.f.world
             .get(object)
-            .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
     if uses && !creature {
         use_placeable(cx, host, target);
         cx.f.world.complete(object, SUCCESSFUL);
@@ -1528,20 +1550,21 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     // ApproachTargetValid (0x007A59C0, called with no away distance and dead not allowed, 0x007AA5C3..0x007AA5D3): a target
     // gone, dead (any object whose health is at or below 0), in another area or the user itself fails -7 (0x007AA5DC).
     if use_target_gone(cx.f.world, object, target) {
-        cx.f.world.complete(object, crate::TARGET_DESTROYED);
+        cx.f.world
+            .complete(object, crate::game::combat::attack::TARGET_DESTROYED);
         return;
     }
     let Some(there) = cx.f.world.get(target).map(|o| o.position) else {
         return;
     };
     let here = host.here();
-    let personal_space = crate::per_space(cx.f, object);
+    let personal_space = crate::game::combat::attack::per_space(cx.f, object);
     // A body bag's use radius asks for the appearance it holds (`GetBodyBagPersonalSpace` 0x0074CC30, from `MeleeRingSpot`
     // 0x0074F305), which is cached at the first ask (`CacheBodyBagAppearanceType` 0x0074CB30).
-    crate::doors::cache_body_bag_appearance_type(cx.f.world, target, None);
+    crate::world::doors::cache_body_bag_appearance_type(cx.f.world, target, None);
     let Some(spot) = ask_use_spot(cx, host, target, personal_space) else {
         // COMMAND_FAILED_NO_SPACE_IN_MELEE_RING.
-        cx.f.world.complete(object, crate::swing::NO_SPACE);
+        cx.f.world.complete(object, crate::game::swing::NO_SPACE);
         return;
     };
     // ApproachMelee's first run answers 1 where slot 33 says the creature is in reach (`CALL EDX` of [vtable + 0x84] at
@@ -1556,7 +1579,7 @@ fn begin_use<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command:
     // A first run that walks sets the weapon state over the legs (`SetWeaponState(creature, int 2, 1)`, 0x007AA75D..0x007AA76E)
     // from the mode the start stored as int 2 (`GetMovementMode` 0x00745250 for the command's type, both listed: CALL at
     // 0x00745A11 for a use, at 0x0074705C for a move to an object), asked in this same step.
-    let mode = crate::drive::creature_movement_mode(cx.f.world, object);
+    let mode = crate::ai::drive::creature_movement_mode(cx.f.world, object);
     host.set_weapon_state(cx.f.world, object, mode, now);
     // The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA6A8). A use's sub-action 4 has
     // fresh data (`CDataArrays::CDataArrays` at 0x007459A5, floats 0, 1 and 3 alone set), so its float 5 is 0 and it never
@@ -1622,7 +1645,10 @@ fn ask_use_spot<N>(
         (None, None) => Some(t.position.xy().extend(0.0)),
         (None, Some(g)) => {
             // The user's `GetHeight(1)` (0x006A1A30), its eye for the spot's sight test.
-            let eye = cx.f.world.get(object).map_or(crate::DEFAULT_HEAD, crate::head_height);
+            let eye = cx.f.world.get(object).map_or(
+                crate::game::combat::attack::DEFAULT_HEAD,
+                crate::game::combat::attack::head_height,
+            );
             host.use_spot(g, t, here, personal_space, eye, false, &probe)
                 .map(|s| s.extend(g.grid_height_at(s)))
         }
@@ -1688,9 +1714,15 @@ fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option
     }
     let target = using.target;
     let failure = if use_target_gone(cx.f.world, object, target) {
-        Some((crate::TARGET_DESTROYED, "loses the target of its walk to a use spot"))
-    } else if crate::movement_disabled(cx.f, object) {
-        Some((crate::TURN_DISABLED, "cannot move on its walk to a use spot"))
+        Some((
+            crate::game::combat::attack::TARGET_DESTROYED,
+            "loses the target of its walk to a use spot",
+        ))
+    } else if crate::game::combat::attack::movement_disabled(cx.f, object) {
+        Some((
+            crate::game::combat::attack::TURN_DISABLED,
+            "cannot move on its walk to a use spot",
+        ))
     } else {
         None
     };
@@ -1719,7 +1751,7 @@ fn use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> Option
     let mut asked = None;
     if due {
         let Some(new) = ask_use_spot(cx, host, target, using.personal_space) else {
-            fail_use_walk(cx, host, crate::swing::NO_SPACE, "finds no use spot");
+            fail_use_walk(cx, host, crate::game::swing::NO_SPACE, "finds no use spot");
             return Some(Outcome::Done);
         };
         asked = approach::use_spot_moved(using.spot.xy(), new.xy()).then_some(new);
@@ -1783,7 +1815,7 @@ fn fail_use_walk<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, stat
 
 /// A move to an object that is no placeable (0x00746F00, commands.md; a placeable's is the use spot's walk): within float 0's
 /// range of it (ApproachRanged, sub-action 15), or, where float 4 is set (MoveAwayFromObject), to the point
-/// [`crate::flee_goal`] finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
+/// [`crate::game::party::flee::flee_goal`] finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
 fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData) {
     let (object, now) = (cx.object, cx.now);
     let Some(target) = command.objects.first().and_then(|o| cx.f.world.get(*o)) else {
@@ -1792,7 +1824,7 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
     let (target_id, there, target_area) = (target.id, target.position.xy(), target.area);
     let here = host.here();
     // ApproachRanged (0x007AA200) clamps floats 0 and 1 first (ClampRangeFloats 0x007A2270), tests the band (WithinBand
-    // 0x007A3090) and walks to a goal float 1 from the target ([`crate::move_update::plain_goal`]).
+    // 0x007A3090) and walks to a goal float 1 from the target ([`crate::ai::move_update::plain_goal`]).
     let (range, least) = approach::clamp_range(
         command.floats.first().copied().unwrap_or(0.0),
         command.floats.get(1).copied().unwrap_or(0.0),
@@ -1809,11 +1841,12 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         command.objects[0] == object,
         away,
     ) {
-        cx.f.world.complete(object, crate::TARGET_DESTROYED);
+        cx.f.world
+            .complete(object, crate::game::combat::attack::TARGET_DESTROYED);
         return;
     }
     // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
-    let flee = approach::asks_away_goal(away).then(|| crate::per_space(cx.f, object));
+    let flee = approach::asks_away_goal(away).then(|| crate::game::combat::attack::per_space(cx.f, object));
     // The approach (sub-action 15: 0x00746F00) runs the move update 0x007A9130 from its first run (0x007AA200): a search, as a
     // move's ([`step_search`]), unless the creature is in range already or flees (0x007A5450's straight walk: the goal's
     // RequestPath answers 1 at once). The countdown, armed at the approach's first run where float 5 is above 0 (0x007AA312).
@@ -1849,7 +1882,7 @@ fn begin_move_to_object<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         // (DAOLib dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight walk
         // (Direct 0x00A626F0) fails at its first sample.
         let goal = g.with_lifted(object, |grid| {
-            crate::choose_away_goal(
+            crate::game::party::flee::choose_away_goal(
                 here.xy(),
                 there,
                 away,
@@ -1918,7 +1951,7 @@ fn begin_move<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command
         return;
     }
     // Sub-action 14's int 2 is the start's (`GetMovementMode` 0x00745250, CALL at 0x007456FB), asked before the delay.
-    let mode = crate::drive::creature_movement_mode(cx.f.world, object);
+    let mode = crate::ai::drive::creature_movement_mode(cx.f.world, object);
     if let Some(due) = super::move_start_at(command, now) {
         host.parts().0.start_at = Some(StartAt { due, mode });
         return;
@@ -1970,7 +2003,7 @@ fn set_off<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &
 /// 9 and 12, `Commands::StartConversationStart` 0x007452A0 flag 1); and vector 2, the standing count's last place
 /// (0x007A9A3D), which the move update's search block places itself ([`step_search`]).
 /// Not run through here: an interaction's walk to its spot and an ability's to a ground point, which start their own
-/// searches ([`begin_interaction`], `crate::cast`).
+/// searches ([`begin_interaction`], `crate::game::cast`).
 fn move_to_location<N>(
     cx: &mut StepCx<'_, '_>,
     host: &mut dyn CommandHost<N>,
@@ -1982,7 +2015,7 @@ fn move_to_location<N>(
         .xy()
         .extend(cx.ctx.data.and_then(|d| d.ground_height(place)).unwrap_or(place.z));
     let (most, least) = approach::clamp_range(floats.0, floats.1);
-    if crate::within_band(host.here().xy(), place.xy(), most, least) {
+    if crate::game::combat::melee_ring::within_band(host.here().xy(), place.xy(), most, least) {
         return None;
     }
     host.set_weapon_state(cx.f.world, cx.object, mode, cx.now);
@@ -1992,7 +2025,7 @@ fn move_to_location<N>(
 /// A jump (`Commands::JumpToObjectStart` 0x007426D0 adds sub-action 32, `JumpToLocationStart` 0x00742770 sub-action 33, and each
 /// answers 0 for no object; their reach is [`super::jump_reach`]; DAOLib dev/PATHFINDING.md, B): to GetSafeLocation's point
 /// about the target, reachable, on the ground; with none the command fails and the creature stays. Without a grid, the target
-/// as given. A jump to an object (`CSSubActionHandler::JumpToObject` 0x007A3C80) aims where [`crate::jump_spot`] puts it by
+/// as given. A jump to an object (`CSSubActionHandler::JumpToObject` 0x007A3C80) aims where [`crate::game::party::follow::jump_spot`] puts it by
 /// the target's kind, turned as it says, in the target's area. A jump to a location (`CSSubActionHandler::JumpToLocation`
 /// 0x007A4100) first plays the pause, past its refusals and whether or not a safe spot is then found (0x007A41F5).
 fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &CommandData, target: Vec3) {
@@ -2001,11 +2034,15 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     // JumpToLocation's own refusals (`CSSubActionHandler::JumpToLocation` 0x007A4100): the creature dead (slot 0x1D0 answering
     // 1, 0x007A41A5) or the location's area none (`GetAreaById` null, 0x007A41AD) fails the command; a creature in no area
     // that is a hero (+0x7D4 is 1) answers 0, the sub-action left as it is (0x007A41CA).
-    let jump_area = (kind == JUMP_TO_LOCATION).then(|| command.location.map_or(crate::OBJECT_INVALID, |l| l.area));
+    let jump_area = (kind == JUMP_TO_LOCATION).then(|| {
+        command
+            .location
+            .map_or(crate::scripting::value::OBJECT_INVALID, |l| l.area)
+    });
     if let Some(area) = jump_area {
         let world = &*cx.f.world;
-        if world.creature_dead(object) || world.get(area).is_none_or(|a| a.kind != crate::ObjectType::Area) {
-            cx.f.world.complete(object, crate::FAILED);
+        if world.creature_dead(object) || world.get(area).is_none_or(|a| a.kind != crate::world::ObjectType::Area) {
+            cx.f.world.complete(object, crate::game::combat::attack::FAILED);
             return;
         }
         let in_area = world.get(object).and_then(|o| world.get(o.area)).is_some();
@@ -2016,7 +2053,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         // safe spot is asked, so a jump that finds none stands in it too; the host plays it (`World::pause_plays`). Its fourth
         // argument lets the creature go of its pair (`after_play`, 0x006AA83B).
         cx.f.world.pause_plays.push(object);
-        crate::animation::sync_align::after_play(cx.f.world, object, crate::performing::PAUSE_ROW, true);
+        crate::animation::sync_align::after_play(cx.f.world, object, crate::game::performing::PAUSE_ROW, true);
     }
     let mut face = None;
     let mut jump_area = jump_area;
@@ -2026,11 +2063,11 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             // refusal of a dead creature (slot 0x1D0 answering 1, 0x007A3CFB) is not reached: the dead step no commands
             // (`step_commands`).
             if to == object {
-                cx.f.world.complete(object, crate::INVALID_DATA);
+                cx.f.world.complete(object, crate::game::commands::INVALID_DATA);
                 return;
             }
             // Where the target's kind puts the creature and the way it is turned there (`jump_spot`).
-            let (spot, facing) = crate::jump_spot(cx.f, object, to).unwrap_or((target, None));
+            let (spot, facing) = crate::game::party::follow::jump_spot(cx.f, object, to).unwrap_or((target, None));
             face = facing;
             // The area is the target's (`CCObject::Area` 0x00695180 of the target at 0x007A3EE4); one in none answers -1
             // (0x007A3EED).
@@ -2038,9 +2075,9 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
             let area = world
                 .get(to)
                 .map(|t| t.area)
-                .filter(|&a| world.get(a).is_some_and(|a| a.kind == crate::ObjectType::Area));
+                .filter(|&a| world.get(a).is_some_and(|a| a.kind == crate::world::ObjectType::Area));
             let Some(area) = area else {
-                cx.f.world.complete(object, crate::FAILED);
+                cx.f.world.complete(object, crate::game::combat::attack::FAILED);
                 return;
             };
             jump_area = Some(area);
@@ -2050,7 +2087,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
         }
         // JumpToLocation (0x007A4100): a party member sent onto the controlled creature's own spot takes its slot of the
         // arrival formation (0x007A426A, `PlaceInPartyFormation` 0x006AA440).
-        (JUMP_TO_LOCATION, _) => crate::place_near_controlled_in_formation(cx.f, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
+        (JUMP_TO_LOCATION, _) => crate::game::party::follow::place_near_controlled_in_formation(cx.f, object, target), // 0x007A426A in JumpToLocation (0x007A4100)
         _ => target,
     };
     let reach = super::jump_reach(kind);
@@ -2076,7 +2113,7 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
                     if kind == JUMP_TO_LOCATION {
                         host.parts().1.clear_path();
                     }
-                    cx.f.world.complete(object, crate::FAILED);
+                    cx.f.world.complete(object, crate::game::combat::attack::FAILED);
                     return;
                 }
             }

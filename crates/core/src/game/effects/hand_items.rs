@@ -81,7 +81,7 @@ impl Functions<'_> {
                 .and_then(|o| o.state.get(key).copied())
                 .is_some_and(|v| v != 0)
         };
-        if crate::party::in_party(self.world, creature) && flag(self.world, "stealth") {
+        if crate::game::party::in_party(self.world, creature) && flag(self.world, "stealth") {
             self.apply_hand_item_stealth(item);
         }
         if flag(self.world, "ghost") {
@@ -123,7 +123,7 @@ pub(crate) fn reapply_hand_item_effects(f: &mut Functions<'_>, creature: u32) {
 /// mode's number 9 is the loading mode, `GM_LOADING`; 0x006BE09F compares it): the creature's own effects applied again
 /// (holder slot 0x14 with 0, the CALL at 0x006BE0AF) and those of each item in its equipment (the CALL at 0x006BE0F0), the events off. The equipment
 /// location's count (`Equipment::GetItemCount`, `ItemLocation::GetItemCount`) is that of the active
-/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::party::set_visible`]).
+/// set's slots, which `equipped` holds. A load reaches the effects when the object is shown ([`crate::game::party::set_visible`]).
 pub(crate) fn build_model_effects(f: &mut Functions<'_>, creature: u32) {
     if f.world.interface.game_mode == crate::gui::GameMode::Loading {
         return;
@@ -166,7 +166,7 @@ pub(crate) fn refresh_hand_item_stealth(f: &mut Functions<'_>, creature: u32) {
         return;
     }
     let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
-    let in_party = crate::party::in_party(f.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
+    let in_party = crate::game::party::in_party(f.world, creature); // the byte: CALL 0x006BC432 (0x00838210)
     if in_party {
         for item in f.hand_items(creature) {
             if stealth {
@@ -300,8 +300,8 @@ mod tests {
         let off = w.add(ObjectType::Item, "o", "o", area, Vec3::ZERO);
         let ammo = w.add(ObjectType::Item, "a", "a", area, Vec3::ZERO);
         let equipped = &mut w.get_mut(creature).unwrap().equipped;
-        equipped.insert(crate::items::SLOT_OFFHAND, off);
-        equipped.insert(crate::items::SLOT_RANGEDAMMO, ammo);
+        equipped.insert(crate::game::items::SLOT_OFFHAND, off);
+        equipped.insert(crate::game::items::SLOT_RANGEDAMMO, ammo);
         let items = [main, off, ammo];
         let mut f = Functions::new(&mut w);
         for item in items {
@@ -395,9 +395,9 @@ mod tests {
         };
         vfx.ints = vec![77];
         w.get_mut(creature).unwrap().effects.push(vfx);
-        crate::items::equipment::build_model(&mut Functions::new(&mut w), creature, false);
+        crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, false);
         assert!(w.get(creature).unwrap().effects[0].visual_stopped);
-        crate::items::equipment::build_model(&mut Functions::new(&mut w), creature, true);
+        crate::game::items::equipment::build_model(&mut Functions::new(&mut w), creature, true);
         assert!(!w.get(creature).unwrap().effects[0].visual_stopped);
     }
 
@@ -412,7 +412,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::tables::TABLE_APPEARANCE)
+            (table == crate::TABLE_APPEARANCE)
                 .then(|| self.0.iter().find(|(r, c, _)| *r == row && *c == column))
                 .flatten()
                 .map(|(_, _, v)| (*v).to_owned())
@@ -427,7 +427,7 @@ mod tests {
         f.data = Some(rows);
         f.apply_ghost_vfx_to_item(item);
         f.world.applied_visuals.clear();
-        crate::items::equipment::build_model(&mut f, creature, false);
+        crate::game::items::equipment::build_model(&mut f, creature, false);
         !f.world.applied_visuals.is_empty()
     }
 

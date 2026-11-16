@@ -1,9 +1,9 @@
 //! A creature's two sound emitters, as `CCCreature::UpdateSoundEmitters` (0x006AA4D0) places them each update (DAOLib
 //! dev/AUDIO.md, Q8 "The emitters"): the body's (+0x870) and the main-hand weapon's (+0x8D0), and the reverb preset of its
 //! place that a creature not controlled gives both every 0.3 to 0.5 s. The cell's sound byte and the vegetation's rustle
-//! the same function reads and plays are [`crate::Rustle`]'s and the host's walk grid's.
+//! the same function reads and plays are [`crate::game::creature_update::Rustle`]'s and the host's walk grid's.
 
-use crate::cutscene::player::{EMITTER_LIFT_NO_RECORD, EMITTER_LIFT_OF_HEIGHT};
+use crate::conversation::cutscene::player::{EMITTER_LIFT_NO_RECORD, EMITTER_LIFT_OF_HEIGHT};
 use crate::math::Vec3;
 
 /// The reverb countdown's draw: `rand() % 100` (`MOV ECX, 0x64` before the `IDIV` at 0x006AA709).
@@ -14,7 +14,7 @@ const REVERB_STEP_SECS: f64 = 0.002;
 const REVERB_BASE_SECS: f64 = 0.3;
 
 /// The body emitter's place (+0x8A0, 0x006AA628..0x006AA65B): the creature's place raised by its `GetHeight(0)`
-/// (`CCCreature::GetHeight` 0x006A1A30, slot 0x1B0, [`crate::get_height`]) times the double 0.5 at 0x00AE70F8 (`FMUL` at
+/// (`CCCreature::GetHeight` 0x006A1A30, slot 0x1B0, [`crate::world::objects::get_height`]) times the double 0.5 at 0x00AE70F8 (`FMUL` at
 /// 0x006AA61E), or by the float 0.9 at 0x00AF91D0 (`FLD` at 0x006AA604) where the creature has no appearance object (+0x7B0
 /// null, `height` none): the two constants a cut's actor lifts its emitter by ([`EMITTER_LIFT_OF_HEIGHT`],
 /// [`EMITTER_LIFT_NO_RECORD`]). `InitMembers` (0x006B4070) makes the appearance with the creature, so only a failed

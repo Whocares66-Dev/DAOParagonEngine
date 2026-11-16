@@ -295,7 +295,7 @@ pub fn handle_message_show_crafting_gui_message(request: &mut Option<i32>, shown
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
     use crate::world::ObjectType;
 
@@ -581,8 +581,14 @@ mod tests {
     /// A non-stacking item of `tag` in the party's backpack.
     fn carry(w: &mut World, tag: &str) {
         let party = w.party();
-        let i = w.add(ObjectType::Item, tag, tag, crate::OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::ItemData::of(&ItemTemplate {
+        let i = w.add(
+            ObjectType::Item,
+            tag,
+            tag,
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        let mut data = crate::game::items::ItemData::of(&ItemTemplate {
             base_item: 1,
             stack: 1,
             ..Default::default()
@@ -1092,7 +1098,11 @@ mod tests {
 mod craft_ingredients_tests {
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::{Functions, ItemData, ItemTemplate, OBJECT_INVALID, ObjectType};
+    use crate::{
+        game::items::{ItemData, ItemTemplate},
+        scripting::{functions::Functions, value::OBJECT_INVALID},
+        world::ObjectType,
+    };
 
     /// `Backpack::CountByTag` walks the container's whole item list with no filter (0x0073FF6C): a plot item with the tag counts, and
     /// the tag is compared exactly (a tag that differs only in case does not).

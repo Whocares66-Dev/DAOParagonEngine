@@ -411,7 +411,7 @@ mod tests {
     /// the radius from the centre, and its generator moves once a point; a box leaves it where it was.
     #[test]
     fn the_geodesic_vertex_sets_the_spheres_distance_and_moves_once_a_point() {
-        let table = crate::geodesic::get_geodesic_sphere();
+        let table = crate::rendering::geodesic::get_geodesic_sphere();
         let mut seed = 0u32;
         let shape = WorldShape::Sphere {
             centre: Vec3::new(5.0, 5.0, 5.0),
@@ -781,7 +781,7 @@ mod tests {
     /// shape leave it where it was.
     #[test]
     fn the_geodesic_vertex_moves_once_for_spheres_and_capsules_only() {
-        let table = crate::geodesic::get_geodesic_sphere();
+        let table = crate::rendering::geodesic::get_geodesic_sphere();
         let mut seed = 0u32;
         let sphere = WorldShape::Sphere {
             centre: Vec3::new(5.0, 5.0, 5.0),

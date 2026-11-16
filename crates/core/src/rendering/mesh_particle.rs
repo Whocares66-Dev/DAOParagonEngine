@@ -3,10 +3,10 @@
 //! A mesh particle's step (`MeshParticle::Update` 0x005AC5E0, from `ObjectNodeEmitterMesh<MeshParticle>::Update`
 //! 0x00583F80 after the particle has aged).
 
-use crate::emitter::blueprint::AgeKey;
-use crate::emitter::fill::{Colour, evaluate_age_map};
-use crate::emitter::sim::{Live, Particle, life_share};
 use crate::math::{Quat, Vec3};
+use crate::rendering::emitter::blueprint::AgeKey;
+use crate::rendering::emitter::fill::{Colour, evaluate_age_map};
+use crate::rendering::emitter::sim::{Live, Particle, life_share};
 
 /// How a mesh emitter's particle is drawn: its model's colour, one uniform scale, place and turn.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -904,7 +904,7 @@ mod tests {
     // ObjectNodeEmitterMesh<MeshParticle>::Render 0x00583640.
 
     fn live_with(colour: [f32; 4], scale_x: f32) -> Live {
-        Live::of(&crate::emitter::blueprint::Emitter {
+        Live::of(&crate::rendering::emitter::blueprint::Emitter {
             age_map_colour_multiplier: colour,
             age_map_scale_x_multiplier: scale_x,
             age_map_scale_y_multiplier: 7.0,
@@ -923,7 +923,7 @@ mod tests {
             spin: 0.0,
             angle: 0.5,
             frame: 4.0,
-            axes: crate::particle_orientation::Axes {
+            axes: crate::rendering::particle_orientation::Axes {
                 a: Vec3::Z,
                 b: Vec3::X,
                 normal: Vec3::ZERO,

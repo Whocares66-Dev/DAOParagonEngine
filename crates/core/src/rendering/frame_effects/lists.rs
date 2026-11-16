@@ -25,7 +25,7 @@
 //! when it draws nothing.
 
 use super::{Float, Ramp, Runtime, sort_by_layer};
-use crate::frame_target::{self, Created, SharedTargets};
+use crate::rendering::frame_target::{self, Created, SharedTargets};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -876,7 +876,7 @@ impl<F: EffectFiles> FrameEffects<F> {
     /// sort (Add 0x00457400 with 1, 0x0064C9FB). No file, no blur (0x0064C94B).
     ///
     /// Left: the colour fade (da_colorfade, 0x0064C665 to 0x0064C89B) is loaded, given its colours and TimeToFade and
-    /// switched on, but put in no list: its value stays 0 in the shipped game ([`crate::mode_effects::ColorFade`]), so it
+    /// switched on, but put in no list: its value stays 0 in the shipped game ([`crate::gui::mode_effects::ColorFade`]), so it
     /// is never drawn. The resources cached for SetBlurState (+0x4, +0x8, +0xC) are found by name where they are used.
     /// With no da_colorfade file the exe returns before the blur (0x0064C70F): the install has the file. An effect
     /// already made is not made again (0x0064C65F, 0x0064C8A3): `CClientExoApp::Initialize` calls this once.
@@ -3193,7 +3193,7 @@ mod tests {
     /// update adds it again.
     #[test]
     fn action_frame_buffer_effect_update_0x007d4500_leaves_the_list_at_its_stop() {
-        use crate::cutscene::player::frame_effect_live;
+        use crate::conversation::cutscene::player::frame_effect_live;
         assert!(frame_effect_live(1.0, 3.0, 2.5));
         assert!(!frame_effect_live(1.0, 3.0, 3.0));
         let mut e = cut_library();

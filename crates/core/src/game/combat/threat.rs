@@ -57,7 +57,7 @@ pub fn threat_update(f: &mut Functions<'_>, id: u32, ms: f32) {
         .collect();
     // `UpdateThreatTable` (0x006AB620) hands 0x00741AC0 the update's seconds (`secs_of_ms`, 0x006AB6A3) times the rate,
     // rounded to a float (0x006AB6BB-0x006AB6BF).
-    let by = crate::ai_slice::secs_of_ms(ms) * rate;
+    let by = crate::ai::ai_slice::secs_of_ms(ms) * rate;
     let Some(o) = world.get_mut(id) else { return };
     for (e, near) in o.creature.threat.iter_mut().zip(near) {
         // 0x00741B12-0x00741B39: the sum rounded to a float, replaced by 0 only where it is below 0 (`FCOM`, `TEST AH, 5`).
@@ -144,7 +144,7 @@ mod tests {
     use super::{
         PROXIMITY_BONUS, PROXIMITY_RANGE, THREAT_DECREASE_RATE, clear_enemy_threat, threat_update, update_threat,
     };
-    use crate::ai_slice::SECONDS_PER_MS;
+    use crate::ai::ai_slice::SECONDS_PER_MS;
     use crate::math::Vec3;
     use crate::scripting::functions::Functions;
     use crate::scripting::value::OBJECT_INVALID;
@@ -319,8 +319,8 @@ mod tests {
         o.active = true;
         o.state.insert("ai_level", 1);
         // The first update only sets the timer; the second is given the 500 ms since.
-        crate::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
-        crate::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut w, 500.0, false, &mut |_, _| {});
         update(&mut w, c, 1000.0);
         assert_eq!(w.get(c).unwrap().creature.threat, [(e, 19.5, 0.0)]);
     }

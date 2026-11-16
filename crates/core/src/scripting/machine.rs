@@ -2247,7 +2247,7 @@ mod tests {
     #[derive(Default)]
     struct Plain;
 
-    fn run_plain(ops: Vec<Op>) -> (Result<(), crate::Error>, Vec<Value>) {
+    fn run_plain(ops: Vec<Op>) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
         let mut machine = Machine::default();
         let mut host = Plain;
         let result = machine.run(&Arc::new(Script::assemble("t", ops)), &mut host);

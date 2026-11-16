@@ -319,7 +319,7 @@ const CORNER_W_FACTOR: f32 = 1.0;
 /// A scale equal to the one held changes nothing and answers None (the compare at 0x00545345, the leave at 0x0054534E);
 /// a NaN is equal to nothing, so it is stored like any other. Else the scale is held (0x00545357) and the object's own
 /// box is made again from the model's, not from the box it had: each corner times (scale, scale, scale, 1), lane by lane
-/// (`MULPS`, 0x005453C8 and 0x0054546F), then over its w (`NormalizeW` 0x004D4650, [`crate::light::normalize_w`]). The
+/// (`MULPS`, 0x005453C8 and 0x0054546F), then over its w (`NormalizeW` 0x004D4650, [`crate::rendering::light::normalize_w`]). The
 /// answer is that box, least corner then greatest (the object's +0x138 and +0x148, 0x005454A1 and 0x005453FC). So the
 /// box follows the scale given, never the product of the scales given one after another.
 ///
@@ -337,8 +337,8 @@ pub fn set_uniform_scale(held: &mut f32, scale: f32, model_box: ([f32; 4], [f32;
         return None;
     }
     *held = scale;
-    let corner = |[x, y, z, w]: crate::light::Vec4| {
-        crate::light::normalize_w([x * scale, y * scale, z * scale, w * CORNER_W_FACTOR])
+    let corner = |[x, y, z, w]: crate::rendering::light::Vec4| {
+        crate::rendering::light::normalize_w([x * scale, y * scale, z * scale, w * CORNER_W_FACTOR])
     };
     // The greatest corner is made first (0x005453F0), then the least (0x00545497); neither reads the other.
     let greatest = corner(model_box.1);
@@ -366,7 +366,7 @@ pub fn get_world_bounding_box_corners(
     scale: f32,
     least: Vec3,
     greatest: Vec3,
-) -> [crate::light::Vec4; 8] {
+) -> [crate::rendering::light::Vec4; 8] {
     let matrix =
         crate::math::Mat4::from_quaternion_translation_scale(orientation, position, Vec3::new(scale, scale, scale));
     let (lo, hi) = (least, greatest);
@@ -400,7 +400,7 @@ pub const LEAST_BOX_DIAGONAL_SQUARED: f64 = 0.0001;
 /// `Object::Object` 0x0054F990 makes them (0x0054FD0B to 0x0054FD23).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct HeldSphere {
-    pub centre: crate::light::Vec4,
+    pub centre: crate::rendering::light::Vec4,
     pub radius: f32,
 }
 
@@ -438,7 +438,7 @@ pub fn get_world_bounding_sphere(
 ) -> Option<(Vec3, f32)> {
     let word = flags.get_flags();
     if word & SPHERE_FROM_HELD != 0 || word & (KEEPS_SPHERE | SPHERE_HELD) == KEEPS_SPHERE | SPHERE_HELD {
-        let [x, y, z, _] = crate::light::normalize_w(held.centre);
+        let [x, y, z, _] = crate::rendering::light::normalize_w(held.centre);
         return Some((Vec3::new(x, y, z), held.radius));
     }
     let diagonal_squared = greatest.distance_squared(least);
@@ -496,9 +496,9 @@ pub struct TransformDirty {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ObjectPlacement {
     /// +0xFC: the place, four floats.
-    pub place: crate::light::Vec4,
+    pub place: crate::rendering::light::Vec4,
     /// +0x10C: the place `SetPlace` 0x00543470 last left (its copy at 0x0054355C).
-    pub last_place: crate::light::Vec4,
+    pub last_place: crate::rendering::light::Vec4,
     /// +0x11C: the turn.
     pub orientation: crate::math::Quat,
     /// +0x12C: the turn `SetOrientation` 0x005435D0 last left (its copy at 0x00543623).
@@ -542,7 +542,7 @@ pub struct TransformsRebuild {
 /// In Paragon the tree is Bevy's: an object's `Transform` holds the three, a change of it is the owed update, and
 /// transform propagation makes the nodes' `GlobalTransform`s under it, attached objects included.
 ///
-/// Left to the node's update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0, [`crate::object_node`]): the root node
+/// Left to the node's update (`ObjectNode::UpdateWorldTransform` 0x0055E9D0, [`crate::physics::object_node`]): the root node
 /// (+0x54, tested at 0x00548FF0) is also handed the matrix's inverse (`InverseScaled` 0x004D3F80, called at
 /// 0x0054900A), which only that function reads. Left as the caller's: the out-parameter, given the address of the
 /// object's +0x5C when it is not null (0x00549066), whether or not anything was made. Left to the renderer: the
@@ -573,7 +573,7 @@ pub fn update_transforms(
         last_orientation,
         scale,
     } = placement;
-    let set_place = crate::light::normalize_w(last_place) != crate::light::normalize_w(place);
+    let set_place = crate::rendering::light::normalize_w(last_place) != crate::rendering::light::normalize_w(place);
     let set_orientation = orientation != last_orientation;
     let [x, y, z, _] = place;
     let world = crate::math::Mat4::from_quaternion_translation_scale(

@@ -8,7 +8,7 @@
 //! With it, an instance's level-of-detail distances, the parts' alpha reference, the cut trees' alpha, the billboards'
 //! light weight and the wind slot's tag (moved from the app's render/trees.rs, #392).
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use crate::math::{Quat, Vec3};
 
 /// `EC::CExteriorChunk::BuildTreeForests` (0x005CBDE0), a tree node's place: where a room's tree node (`at`, `turn`, the
@@ -222,7 +222,7 @@ mod tests {
     /// level changed in play gives its factor at once; explore squares it into the trees' factor (0x0052E8F0).
     #[test]
     fn set_graphics_detail_level_0x00458eb0_gives_the_tree_factor_by_the_level() {
-        let mut maps = crate::shadow_maps::ShadowMaps::at_start(&Default::default());
+        let mut maps = crate::rendering::shadow_maps::ShadowMaps::at_start(&Default::default());
         for (level, want) in [(0, 0.5), (1, 1.0), (2, 1.2), (3, 1.5), (0, 0.5)] {
             maps.set_graphics_detail_level(level);
             assert_eq!(lod_factor(maps.detail()), want, "level {level}");

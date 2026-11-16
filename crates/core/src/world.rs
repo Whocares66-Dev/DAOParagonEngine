@@ -26,8 +26,8 @@ use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 
-use crate::commands::{CommandData, Location};
-use crate::effects::EffectData;
+use crate::game::commands::{CommandData, Location};
+use crate::game::effects::EffectData;
 use crate::gui::GameMode;
 use crate::gui::worldmap::NO_STRING;
 use crate::random::Randoms;
@@ -757,7 +757,7 @@ pub struct Object {
     pub current: Option<CommandData>,
     /// The saved sub-actions of `current`, put back by a load and not yet taken up by the host: the command resumes from
     /// them, it does not begin (`restore_commands`).
-    pub resumed: Option<Vec<crate::commands::Subaction>>,
+    pub resumed: Option<Vec<crate::game::commands::Subaction>>,
     /// The command it last finished (`GetPreviousCommand`).
     pub previous: Option<CommandData>,
     /// What `SetCommandResult` last set.
@@ -782,7 +782,7 @@ pub struct Object {
     pub saved_model_level: i32,
     /// Whether its model is in the scene, and the fade between (the band pass's show and hide, `party::set_shown`): a
     /// creature's and a placeable's alike (`CCObject::SetVisible` 0x0069A950 is the one body, 0x00695A90 the fade).
-    pub scene: crate::party::Scene,
+    pub scene: crate::game::party::Scene,
     /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
     /// where the host gives it.
     pub state: HashMap<&'static str, i32>,
@@ -799,7 +799,7 @@ pub struct Object {
     pub fade_scale: f32,
     /// `CCObject` +0x23C, the object's shown-in-room flag (`SetShownInRoom` 0x0069B640, read by `GetShownInRoom` 0x006951C0 and
     /// `GETISVISIBLE`): the constructor's 0 (0x006998B3) until a creature's client update sets it from its room
-    /// ([`crate::refresh_shown_in_room`]), or a placeable's from its rooms' state ([`crate::placeable_ai_update`]).
+    /// ([`crate::world::creature::refresh_shown_in_room`]), or a placeable's from its rooms' state ([`crate::world::objects::placeables::placeable_ai_update`]).
     pub shown_in_room: bool,
     /// `CCObject` +0x23D: whether the client update keeps +0x23C from the room (the constructor's 1; a cut's suspension clears it
     /// for the party and the release sets it again, `CCArea::SuspendForCutscene` 0x0067C980, `ResumeAfterCutscene` 0x0067CAD0).
@@ -809,15 +809,15 @@ pub struct Object {
     /// interaction markers read (0x006A52D3, 0x0074CA80 to 0x0074CA91). Clear as made.
     pub highlighted: bool,
     /// A creature's sub-action progress (`CCCreature` +0xB64, made on first use by `GetOrCreateSubActionProgress` 0x006AB440; a
-    /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::cast::SubActionProgress`]).
-    pub progress: crate::cast::SubActionProgress,
+    /// zeroed record is the same as none): the bar the action-bar floaty shows ([`crate::game::cast::SubActionProgress`]).
+    pub progress: crate::game::cast::SubActionProgress,
     /// How far from its edge a user stands to use it, metres: `CCObject` +0x3CC, `GetInteractionRadius` 0x006953D0 (the
     /// constructor's 0, `ReadFields` 0x0069AAD0 over the instance's or the template's `InteractRadius`, saved as
     /// `SavegameInteractionRadius` 16262). A placeable's approach adds it to the user's PersonalSpace
-    /// ([`crate::movement::walkgrid::WalkGrid::melee_ring_spot`]).
+    /// ([`crate::ai::movement::walkgrid::WalkGrid::melee_ring_spot`]).
     pub interaction_radius: f32,
     /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
-    pub abilities: crate::combat::abilities::Abilities,
+    pub abilities: crate::game::combat::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
     /// The event its script is handling now (`CCObject +0x2A8`, `currentScriptEvent`, which `GetCurrentEvent` 0x00658210 reads
@@ -837,9 +837,9 @@ pub struct Object {
     /// The destroy-pending flag (+0x2BD), set by `DestroyObject` (0x00696A60) with its event 0xB in the queue ([`destroy`]).
     pub destroy_pending: bool,
     /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
-    pub creature: crate::combat::CreatureData,
+    pub creature: crate::game::combat::CreatureData,
     /// An item's own values (items.rs); none for any other object.
-    pub item: Option<crate::items::ItemData>,
+    pub item: Option<crate::game::items::ItemData>,
     /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
     pub equipped: std::collections::BTreeMap<i32, u32>,
     /// The weapons of its weapon sets not active, by (set, slot).
@@ -853,11 +853,11 @@ pub struct Object {
     /// party's are `World::recipes`. None for any other object.
     pub recipes: Vec<i32>,
     /// A projectile's own values (effects.rs); none for any other object.
-    pub projectile: Option<crate::effects::projectiles::Projectile>,
+    pub projectile: Option<crate::game::effects::projectiles::Projectile>,
     /// A store's own values (store.rs); none for any other object.
-    pub store: Option<crate::store::StoreData>,
+    pub store: Option<crate::game::store::StoreData>,
     /// An area of effect's own values (aoe.rs); none for any other object.
-    pub aoe: Option<crate::combat::aoe::AoeData>,
+    pub aoe: Option<crate::game::combat::aoe::AoeData>,
 }
 
 /// What `CAppearance::SetGender` takes off the gender byte before its range test (`SUB DL, 1`, 0x00747B56).
@@ -996,7 +996,7 @@ impl Object {
         if !active {
             // The list's entry goes with the next frame's fade pass (`tick_scene`), which sees the two differ.
             let listed = self.scene.listed();
-            self.scene = crate::party::Scene::gone();
+            self.scene = crate::game::party::Scene::gone();
             self.scene.set_listed(listed);
         }
     }
@@ -1360,9 +1360,9 @@ mod date_tests {
     #[test]
     fn client_update_0x0064a2d0_gives_its_timers_milliseconds_as_seconds() {
         let mut client = ObjectTimer::default();
-        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 1_000)) as f32), 0.0);
-        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 1_250)) as f32), 0.25);
-        assert_eq!(crate::ai_slice::secs_of_ms(client.update((10, 3_250)) as f32), 2.0);
+        assert_eq!(crate::ai::ai_slice::secs_of_ms(client.update((10, 1_000)) as f32), 0.0);
+        assert_eq!(crate::ai::ai_slice::secs_of_ms(client.update((10, 1_250)) as f32), 0.25);
+        assert_eq!(crate::ai::ai_slice::secs_of_ms(client.update((10, 3_250)) as f32), 2.0);
     }
 
     /// `ObjectTimer::Update` (0x006FA1D0): a timer not yet set is only stamped (0x006FA211, +8 unwritten) and gives 0; the
@@ -1562,9 +1562,9 @@ pub struct World {
     pub perceive_clock: f64,
     /// The areas' creature trees as the frame's rebuild left them (perception.rs's `rebuild_creature_trees`), which the
     /// area's sphere query walks.
-    pub(crate) creature_trees: crate::combat::perception::CreatureTrees,
+    pub(crate) creature_trees: crate::game::combat::perception::CreatureTrees,
     /// Each area's creatures as the same rebuild found them (`SceneCreatures`): a walker's sweep meets its area's.
-    pub(crate) scene_creatures: crate::combat::perception::SceneCreatures,
+    pub(crate) scene_creatures: crate::game::combat::perception::SceneCreatures,
     /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
     /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
     /// them (`World::complete`, `Object::finished`).
@@ -1632,14 +1632,14 @@ pub struct World {
     /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
     /// moves what shows them to the script's place and facing instead of reading its own back.
     pub placed: Vec<u32>,
-    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::suspend_for_cutscene`]), since the
+    /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::suspend_for_cutscene`]), since the
     /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     pub shown_on: Vec<u32>,
-    /// The creatures whose visible byte changed ([`crate::party::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
+    /// The creatures whose visible byte changed ([`crate::game::party::set_visible`], `CCCreature::SetVisible` 0x006AA890), in order,
     /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
-    /// for a hide (+0xD00, [`crate::creature_throttle::UpdateThrottle`]).
+    /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
     pub visible_changed: Vec<(u32, bool)>,
-    /// The creatures whose location was set ([`crate::Functions::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
+    /// The creatures whose location was set ([`crate::scripting::functions::Functions::set_location`]: `CCCreature::SetLocation` 0x006B6BC0, which the
     /// script's SetLocation, CreateObject and JumpToLocation go through) since the host last took them: it places their
     /// selection ring again (0x006B6DE3).
     pub located: Vec<u32>,
@@ -1666,7 +1666,7 @@ pub struct World {
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::gui::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
-    pub melee: crate::combat::melee_ring::Rings,
+    pub melee: crate::game::combat::melee_ring::Rings,
     /// The area's script triggers and their outlines in x and y, as the host read them from its layout (the area's +0x1C0
     /// triggers, `CCTrigger::SetLocation` 0x0079B6B0; the containment 0x00799130): what a creature's regions are sought
     /// among (aoe.rs `regions_at`), each frame and inside `SetActive` (`RefreshTriggerMembership` 0x006B2F70).
@@ -1691,22 +1691,22 @@ pub struct World {
     /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
     /// `hold_effect` and `remove_effect`.
     pub effect_poses: Vec<(u32, i32, bool)>,
-    /// The creatures whose death hook ran (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::effects::death::on_death`]): a death
+    /// The creatures whose death hook ran (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]): a death
     /// with no SimulateDeath held, or a SimulateDeath (0x415) applied with no death effect on top and no simulated death held.
     /// Its look-at neutral and movement stopped are the host's.
     pub death_notices: Vec<u32>,
     /// The holders whose effects the exe applies again (`SEffectsHolder::ApplyAllEffects` 0x007A17D0 with its argument 0, holder
     /// slot 0x14) or removes with their handlers run and kept (`SEffectsHolder::RemoveAllEffects` 0x007A1710, slot 0x18), in the
-    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::party::set_visible`]), one activated or whose
-    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::effects::resume_effects`]), a creature's equipped items' on its show, hide and
+    /// order asked: an object shown (`CCObject::SetVisible` 0x0069A950, [`crate::game::party::set_visible`]), one activated or whose
+    /// conversation was left (`CCObject::ResumeEffects` 0x006978F0, [`crate::game::effects::resume_effects`]), a creature's equipped items' on its show, hide and
     /// removal from an area (`CCCreature::SetEquippedItemsEffectsActive` 0x006A00D0) and a cutscene actor's hide and show
     /// (`CCCreature::SetEffectsActive` 0x006A0F10), and a placeable's shimmer at a conversation's or a cutscene's enter
-    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::effects::apply_requested_effects`], which needs the install's
+    /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::apply_requested_effects`], which needs the install's
     /// tables (an effect's sync rules, its clip's length) that the world does not hold.
     pub effects_requests: Vec<(u32, HolderEffects)>,
     /// The rows `CCObject::ReplayEffectAnimation` (0x006964D0) plays on an object at once, the top effect's animation (or its
     /// transition to a looping one): the host plays each (`vfunction45(row, 1.0, -1.0)`, then `SetNextAnimation`). Filled by
-    /// [`crate::effects::apply_requested_effects`] for a [`HolderEffects::Resume`].
+    /// [`crate::game::effects::apply_requested_effects`] for a [`HolderEffects::Resume`].
     pub effect_animation_replays: Vec<(u32, i32)>,
     /// The creatures whose DEATH was raised and whose decay behaviour is not 2: their physics controller is destroyed
     /// (`CCCreature::DestroyPhysicsController`, in sub-action 51 after the event, 0x007AAC10), which the host takes as the
@@ -1717,22 +1717,22 @@ pub struct World {
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
     pub journal: Journal,
     /// The Chanter's board ShowChantersGUI built, for the screen (chanters.rs); none until then and after it is cleared.
-    pub chanter_board: Option<crate::chanters::ChanterBoard>,
+    pub chanter_board: Option<crate::game::chanters::ChanterBoard>,
     /// The recipes the party knows (its `Inventory`+0x38, saved as SavegameCraftingRecipeList 16227), in the order learnt
     /// (crafting.rs).
     pub recipes: Vec<i32>,
     /// Who the player controls and who follows outside the party (party.rs).
-    pub party_state: crate::party::PartyData,
+    pub party_state: crate::game::party::PartyData,
     /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
-    pub survival: crate::combat::perception::Survival,
+    pub survival: crate::game::combat::perception::Survival,
     /// survival.gda's rows, kept by the first refresh that had the tables (perception.rs).
-    pub survival_tables: Option<crate::combat::perception::SurvivalTables>,
+    pub survival_tables: Option<crate::game::combat::perception::SurvivalTables>,
     /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
     /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival; perception.rs).
     pub tracked: Vec<u32>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
-    pub(crate) effect_events: crate::effects::Running,
+    pub(crate) effect_events: crate::game::effects::Running,
     /// properties.gda's rows, read once (properties.rs).
     pub(crate) property_rows: Option<std::sync::Arc<crate::world::properties::Rows>>,
     /// Whether table 0x10E's party-wide rows are in `property_rows` (read once a hero is set up, properties.rs).
@@ -1747,15 +1747,15 @@ pub struct World {
     /// with `play_death`.
     pub death_restarts: Vec<u32>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
-    pub decay: crate::combat::decay::Decays,
+    pub decay: crate::game::combat::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
     /// player's character, or a staged cutscene's actors (CCCreature::Update returns at once for
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
     /// The AIMaster's time slice: which creatures the world pass updates this frame and the time each is given
-    /// ([`crate::ai_slice::begin_frame`]).
-    pub slice: crate::ai_slice::SliceState,
+    /// ([`crate::ai::ai_slice::begin_frame`]).
+    pub slice: crate::ai::ai_slice::SliceState,
     /// The objects the cutscene player running has bound (`CutscenePlayer::IsObjectBound` 0x007D05B0): in dialogue mode the
     /// dialogue's own player's while no conversation is open (`GameModeDialog` +0x208, asked at 0x0068CC56; empty while one
     /// is, whose participant list, `frozen`, answers alone), in a cutscene the cutscene's (`GameModeCutscene::HasActor`).
@@ -1766,10 +1766,10 @@ pub struct World {
     /// around the end.
     pub conversation_ending: bool,
     /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
-    /// +0x2F0; [`crate::cutscene::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
-    pub keep_out: crate::cutscene::KeepOut,
+    /// +0x2F0; [`crate::conversation::cutscene::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
+    pub keep_out: crate::conversation::cutscene::KeepOut,
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
-    /// ([`crate::in_way::Blocked::release`], through [`World::take_released_walkers`]).
+    /// ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     released_walkers: Vec<u32>,
     /// The dialogue mode's leave made, a second take having accepted a conversation (`Self::second_take`): the enter that
     /// follows is the mode's next and does not leave again.
@@ -1785,13 +1785,13 @@ pub struct World {
     /// The party's members' area slots are to be let go (`CCParty::RemoveMembersAreaEntries` 0x006300B0): set at every enter of
     /// the dialogue mode (`GameModeDialog::Enter` 0x0068FE40) and of the cutscene mode (`GameModeCutscene::Enter` 0x00692980,
     /// the CALL at 0x00692BFA), a cut that follows a cut included. The host, which keeps the slots
-    /// ([`crate::move_marker::AreaSlots`]), takes it ([`Self::take_area_entries_released`]).
+    /// ([`crate::game::move_marker::AreaSlots`]), takes it ([`Self::take_area_entries_released`]).
     area_entries_released: bool,
     /// The module's shared character stage while it is switched to (`CCModule` +0x388 non-null and its byte +0x45C set, by
     /// 0x00707040, for character creation and the party picker): its area. `CCModule::CurrentArea` (0x005FE470) answers it first.
     pub stage_area: Option<u32>,
     /// Creatures whose movement controller is moving as its walker last answered (`MovementController::IsMoving`
-    /// 0x00A630E0, [`crate::movement::movement_controller::MovementController::is_moving`]: walking, running, stopping or
+    /// 0x00A630E0, [`crate::ai::movement::movement_controller::MovementController::is_moving`]: walking, running, stopping or
     /// turning in place, or gone idle with its movement tree not yet faded); the host keeps it as its walkers move
     /// (walk.rs). The snap's search is NearestFree for them. Kept here because the walker is a Bevy component that
     /// `Functions` cannot reach, and the creature's current command is not its state (follows, approaches, flee and jumps
@@ -1808,7 +1808,7 @@ pub struct World {
     pub move_direction: std::collections::HashMap<u32, Vec2>,
     /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
     /// root motion's ease flags, the loaded projectiles to destroy); the host drains it.
-    pub command_ends: Vec<crate::end_shared::CommandEnd>,
+    pub command_ends: Vec<crate::game::end_shared::CommandEnd>,
     /// Creatures whose root motion is reset (`RootMotion::Reset` 0x00A65CF0 at the safe branch of SETPOSITION, 0x00655671).
     pub root_motion_resets: Vec<u32>,
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
@@ -1840,9 +1840,9 @@ pub struct World {
     /// Each change of a creature's combat state, in the order made, as (creature, the value stored, what the enter saw):
     /// `CCCreature::SetCombatState` (0x006AE0A0) runs `EnterCombat` (0x006ABA40) for a 1 and `LeaveCombat` (0x006ABBF0) for any
     /// other value at every change of the stored int (0x006AE0B7), a change between two values neither of them 1 included. The
-    /// enter's command is queued by the call itself ([`crate::carry_out::enter_combat_commands`], which answers the third
+    /// enter's command is queued by the call itself ([`crate::game::carry_out::enter_combat_commands`], which answers the third
     /// field); the enter's overlay and trees, and the leave whole, are the host's, which takes each creature's changes at its turn.
-    pub combat_changes: Vec<(u32, i32, Option<crate::carry_out::Entered>)>,
+    pub combat_changes: Vec<(u32, i32, Option<crate::game::carry_out::Entered>)>,
     /// What each release made (`Functions::release_look_at`, run inside the call that lets the creature go) asks the creature's
     /// model to play, with its current row before the release where the caller knows it: for the host to play on the
     /// creature's entity, as `instant_visuals` and `death_notices` hand theirs over.
@@ -1916,7 +1916,7 @@ pub struct World {
     /// The creatures whose movement path was set up since the host last looked (`CCCreature::SetupMovementPath` 0x006A2A40,
     /// which `CCCreature::SetLocation` 0x006B6BC0 calls at 0x006B6D22), with the model level it read (the model holder's
     /// slot 0x64, 0x006A2AB5; none for the holder's -1): the host gives it to the creature's movement controller
-    /// ([`crate::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null, 0x006A2A4C).
+    /// ([`crate::ai::movement::movement_controller::MovementController::model_lod`]), where it has one (`Movement` non-null, 0x006A2A4C).
     pub movement_path_setups: Vec<(u32, Option<i32>)>,
     /// The uses that ended other than in success since the host last looked (`Commands::UseAbilityEnd` 0x00746BA0, past its
     /// status test at 0x00746BE6): the creature and the ability (the command's int 0). The host takes the ability's conjure
@@ -1925,7 +1925,7 @@ pub struct World {
     pub failed_uses: Vec<(u32, i32)>,
     /// The ends whose COMMAND_COMPLETE the exe runs at once, inside the end, before the creature's records are reset
     /// (`World::end_command`): each waits here for the event's delivery (`World::finish_end`).
-    pub(crate) held_ends: Vec<(u32, crate::commands::CommandData)>,
+    pub(crate) held_ends: Vec<(u32, crate::game::commands::CommandData)>,
     /// The same ends, for the idle countdown's restart (`EndShared` 0x00746900 -> `ResetTwitchCountdown` 0x006A59D0); the
     /// idle twitch drains it.
     pub twitch_resets: Vec<u32>,
@@ -1963,9 +1963,9 @@ pub struct World {
     /// fifth of its length, and drains the list.
     pub pause_plays: Vec<u32>,
     /// What the removals of sync effects left the host's animation of their holders to do, in order
-    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::effects::animation::SyncEffectRemoved`]): drained by the
+    /// (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, [`crate::game::effects::animation::SyncEffectRemoved`]): drained by the
     /// effects' poses, dropped for a holder with no figure.
-    pub sync_effects_removed: Vec<crate::effects::animation::SyncEffectRemoved>,
+    pub sync_effects_removed: Vec<crate::game::effects::animation::SyncEffectRemoved>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::set_is_statue`]).
@@ -1981,7 +1981,7 @@ pub struct World {
     /// Visual effects applied instant (`ApplyEffectVisualEffect` with EFFECT_DURATION_TYPE_INSTANT,
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
-    pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
+    pub instant_visuals: Vec<(u32, crate::game::effects::EffectData)>,
     /// Visual effects the engine places on an object itself, with no effect behind them (`VfxManager::Get` 0x0079E820 then
     /// `VfxManager::Place` 0x0079EDC0 on the object): the object and the visual effects row, played once. The host takes them.
     pub vfx_places: Vec<(u32, i32)>,
@@ -1992,12 +1992,12 @@ pub struct World {
     /// Sound sets whose project a creature lets go (`SoundManager::UnloadProject` 0x005B8630): the set
     /// `ForScript_SetSoundSet` replaces (0x006BD14D) and a destroyed creature's (`~CCCreature`, 0x006BB3E4). Each with
     /// the number of `sound_set_loads` asked before it, which keeps the calls' order
-    /// ([`crate::sound_set::project_steps`]). The host's audio takes them with the loads.
+    /// ([`crate::audio::sound_set::project_steps`]). The host's audio takes them with the loads.
     pub sound_set_unloads: Vec<(usize, String)>,
     /// Temporary camera shake effects applied (the holder and the effect: duration in its +0x2C, four floats of its script
     /// arguments, `ApplyCameraShake` 0x0079F300 through `CCObject::ApplyCameraShake` 0x00695FE0): the host starts the shake
     /// ([`crate::camera::CameraShake::apply_camera_shake`]).
-    pub camera_shakes: Vec<(u32, crate::effects::EffectData)>,
+    pub camera_shakes: Vec<(u32, crate::game::effects::EffectData)>,
     /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
     /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
     pub appear_clips: Vec<(u32, i32)>,
@@ -2097,7 +2097,7 @@ impl Default for World {
             party_properties: HashMap::new(),
             dying: Vec::new(),
             death_restarts: Vec::new(),
-            decay: crate::combat::decay::Decays::default(),
+            decay: crate::game::combat::decay::Decays::default(),
             frozen: Default::default(),
             slice: Default::default(),
             scene_bound: Default::default(),
@@ -2182,8 +2182,8 @@ impl Default for World {
         // gender is a real load's to set (`party::restore_selected`, 0x00637EDD): the hero made here has no
         // gender yet, so it stays unset and the tables follow the hero's as it is given.
         let hero = world.hero;
-        crate::party::set_leader(&mut world, hero);
-        crate::party::set_selection(&mut world, hero, false);
+        crate::game::party::set_leader(&mut world, hero);
+        crate::game::party::set_selection(&mut world, hero, false);
         world
     }
 }
@@ -2296,7 +2296,7 @@ impl World {
         // (a controller made with it joins the scene's list then, not at the next frame's rebuild).
         if kind == ObjectType::Creature {
             self.scene_creatures.join(area, id);
-            crate::party::update_ai_level(self, id);
+            crate::game::party::update_ai_level(self, id);
         }
         id
     }
@@ -2403,12 +2403,12 @@ impl World {
         }
         let Some(area) = self.area(receiver) else { return };
         let place = Vec3::from_array(std::array::from_fn(float));
-        crate::commands::functions::set_location(
+        crate::game::commands::functions::set_location(
             &mut crate::scripting::functions::Functions::new(self),
             mover,
             area,
             place,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
     }
 
@@ -2563,14 +2563,14 @@ impl World {
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
     /// set back and its keeping cleared ([`Object::restore_lod_state`]), and between the two the kept model level handed to
     /// slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands it to the model as
-    /// a band, [`crate::party::set_band`], as the band pass does). The model level comes back on the restored levels; an
+    /// a band, [`crate::game::party::set_band`], as the band pass does). The model level comes back on the restored levels; an
     /// object with no model ([`World::model_levels`] without it) takes nothing (the null model at 0x00695E2B). A kept
     /// [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row (`LodManager::LevelOrderRow`
-    /// 0x00617024), as [`crate::model_node::lod_of_band`] reads no band.
+    /// 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
     ///
     /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
     /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
-    /// ([`crate::party::set_band`] stores a creature's only, as in [`crate::party::active_changed`]) and draws its model at
+    /// ([`crate::game::party::set_band`] stores a creature's only, as in [`crate::game::party::active_changed`]) and draws its model at
     /// one level, so nothing would read it.
     pub fn restore_lod_state(&mut self, object: u32) {
         let Some(model_level) = self.get_mut(object).map(Object::restore_lod_state) else {
@@ -2578,7 +2578,7 @@ impl World {
         };
         if self.model_levels.contains_key(&object) {
             let band = (model_level != NO_MODEL_LEVEL).then_some(model_level);
-            crate::party::set_band(self, object, band);
+            crate::game::party::set_band(self, object, band);
         }
     }
 
@@ -2596,7 +2596,7 @@ impl World {
             self.placed.push(object);
         }
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
-        crate::party::update_ai_level(self, object);
+        crate::game::party::update_ai_level(self, object);
         crate::world::objects::placeables::update_ai_level(self, object); // slot 0x154, 0x00697042
     }
 
@@ -2647,7 +2647,7 @@ impl World {
     /// the flag), its state "money" the purse (+0x28, copper), its state `MAX_SLOTS` the backpack's +0x28.
     /// Equipment stays on each creature (+0xBE0).
     pub fn pack_of(&self, o: u32) -> u32 {
-        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && crate::party::in_pool(self, o) {
+        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && crate::game::party::in_pool(self, o) {
             self.party
         } else {
             o
@@ -2706,13 +2706,13 @@ impl World {
     /// gives 0x60 = 96, which a script's `SetMaxInventorySize` changes).
     pub fn max_slots(&self, o: u32) -> i32 {
         let Some(p) = self.get(self.pack_of(o)) else {
-            return crate::items::loot::BACKPACK_MAX as i32;
+            return crate::game::items::loot::BACKPACK_MAX as i32;
         };
         // A store's template load sets its repository's limit to -1, unlimited (`Store::ReadFields` 0x007EBDD0, ITEMS.md).
         let default = if p.kind == ObjectType::Store {
             -1
         } else {
-            crate::items::loot::BACKPACK_MAX as i32
+            crate::game::items::loot::BACKPACK_MAX as i32
         };
         p.state.get(MAX_SLOTS).copied().unwrap_or(default)
     }
@@ -2735,7 +2735,7 @@ impl World {
                     || self
                         .get(i)
                         .and_then(|o| o.item.as_ref())
-                        .is_some_and(|i| !i.plot && i.base_item != crate::items::loot::COPPER)
+                        .is_some_and(|i| !i.plot && i.base_item != crate::game::items::loot::COPPER)
             })
             .count()
     }
@@ -2754,7 +2754,7 @@ impl World {
             return vec![holder];
         }
         let mut to = vec![self.party];
-        let controlled = crate::party::controlled(self);
+        let controlled = crate::game::party::controlled(self);
         if self.get(controlled).is_some() && controlled != self.party {
             to.push(controlled);
         }
@@ -3023,14 +3023,14 @@ impl World {
 
     /// `GameModeLoading::SetLoadKind` (0x006C63F0): the kind kept (`GameModeLoadingData` +0, the store at 0x006C63F8), and of its
     /// case what the rules hold: whether it called `UseWorldMapAsScreen` (0x006C6060; the kinds 4, 5 and 7, CALLs 0x006C647A,
-    /// 0x006C64AC and 0x006C64CF) or set a screen of its own (2, 3 and 8), kept as [`crate::Interface::loading_world_map_asked`]
+    /// 0x006C64AC and 0x006C64CF) or set a screen of its own (2, 3 and 8), kept as [`crate::gui::Interface::loading_world_map_asked`]
     /// for the host's load screen; the area load steps' kind (6) and the kinds no case takes leave it. Every case but 0, 1 and
     /// 6 begins the loading state (`GameModeLoadingState::Begin` 0x006C50B0, [`Self::game_mode_loading_state_begin`]); the
     /// screens (`SetScreen` 0x006C5FE0) are the host's, and so is each routine's first phase, which the kinds 2, 3, 4, 5
     /// and 8 set to 1 in the state (+0x64 `SetDword_0x64` 0x00537F80, +0x70 0x0089AFA0, +0x6C 0x0089AF90): the host runs
     /// the routines' phases.
     ///
-    /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::LoadKind::begins_fade`]),
+    /// Answers whether the case ran `GameModeLoading::BeginFade` (0x006C60F0, the CALL at 0x006C64C4, [`crate::gui::mode_effects::LoadKind::begins_fade`]),
     /// whose camera work is [`crate::camera::Camera::begin_fade`], which the host calls: the explore controller
     /// (`CClientExoApp`+0x114, its +0x60) given the controlled creature (`CameraControllerBase::SetTarget` 0x007EE840 with
     /// `GetControlledCreatureId` 0x005D5CA0; nothing where it has that one already), its reset byte +0x25 set and its slot
@@ -3079,9 +3079,9 @@ impl World {
     /// `GetLoadKind`, read at 0x006C5AA1 before the kind is cleared) and the code
     /// ([`crate::interface::mode_effects::fail_load`]); the code is stored as the state's error (0x006C5B3D); the kind is set
     /// to 0 through slot +0x38 (`SetLoadKind` at 0x006C5B49), which ends the load, so the controller's next update takes
-    /// what waits ([`crate::Interface::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
+    /// what waits ([`crate::gui::Interface::takes_request_now`]); and GM_PREGAME (8) is filed unforced (`SetGameMode(8, 0, data)`
     /// at 0x006C5BD5) with a `GameModePregameData` of scene -1 (0x006C5BC0) and the box, or none where no string applies
-    /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::Interface::pregame_popup`]). Nothing switches in
+    /// (0x006C5BC3), which the pregame mode shows as it is entered ([`crate::gui::Interface::pregame_popup`]). Nothing switches in
     /// the call. Answers the failure, whose reason the exe only assigns to a local string it then destroys (0x006C5B22,
     /// 0x006C5BE2): the host may log it.
     ///
@@ -3142,7 +3142,7 @@ impl World {
     ///
     /// Left to the host: the requests `ReadArrivalPoint` answers false for (the area the party is in, 0x006C7246; an area
     /// the module has no row for, 0x006C7112) the app's transition drops before it enters the loading mode
-    /// ([`crate::transition::is_current_area`], or the area's file failing to open), so its call always finds the arrival and the
+    /// ([`crate::world::transition::is_current_area`], or the area's file failing to open), so its call always finds the arrival and the
     /// kind 1 is set by no host call: the mode is not entered and left about such a request as the exe's is.
     pub fn update_area_transition(
         &mut self,
@@ -3384,7 +3384,7 @@ impl World {
     /// ? 0x3f : 0) - 1`). The start-up list ends with it (`GameModeMovie::Finish` 0x006DC040, once; no list at all
     /// `PlayStartupMoviesOrReturnToStartMenu` 0x005DD5A0 goes there directly), the start menu's own command (362) does the same
     /// with the script's flag. With credits the module's name is kept for the credits file (0x005DD440 to 0x005DD4A1: the
-    /// module's own credits where the install has them, [`crate::mode_effects::return_to_start_menu_credits_name`], named
+    /// module's own credits where the install has them, [`crate::gui::mode_effects::return_to_start_menu_credits_name`], named
     /// by the host's enter, which has the resources and the language). The module's teardown is the pregame enter's, the
     /// host's.
     ///
@@ -3424,13 +3424,13 @@ impl World {
 
     /// Whether a dialogue or cutscene mode has been entered since the last call (`CCParty::RemoveMembersAreaEntries`
     /// 0x006300B0 at `GameModeDialog::Enter` 0x0068FE40 and `GameModeCutscene::Enter` 0x00692980): the host then lets the
-    /// party's members' area slots go ([`crate::move_marker::AreaSlots::remove_members_area_entries`]).
+    /// party's members' area slots go ([`crate::game::move_marker::AreaSlots::remove_members_area_entries`]).
     pub fn take_area_entries_released(&mut self) -> bool {
         std::mem::take(&mut self.area_entries_released)
     }
 
     /// The walkers the dialogue mode's leave let go, for the host to set each one's wait to run out
-    /// ([`crate::in_way::Blocked::release`]).
+    /// ([`crate::ai::in_way::Blocked::release`]).
     pub fn take_released_walkers(&mut self) -> Vec<u32> {
         std::mem::take(&mut self.released_walkers)
     }
@@ -3726,7 +3726,7 @@ impl World {
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
         // The mode's enter sets the save proxy's saving flag, or leaves it (GameMode::Enter 0x00694AE0).
-        if let Some(on) = crate::screens::mode_saving(mode) {
+        if let Some(on) = crate::game_modes::screens::mode_saving(mode) {
             self.interface.saving_flag = on;
         }
         // Dialogue mode's enter deactivates the hostiles (BeginConversation 0x006913E0, reached from the enter's first line
@@ -3742,7 +3742,7 @@ impl World {
         // Then both have the area's type 2 effects' visuals stopped (`ClearType2EffectVisualsInArea` 0x007F2FF0: the CALLs at
         // 0x0068FED0 and 0x00692BFF).
         if matches!(mode, GameMode::Dialog | GameMode::Cutscene)
-            && let Some(area) = crate::party::selection::current_area(self)
+            && let Some(area) = crate::game::party::selection::current_area(self)
         {
             self.clear_type2_effect_visuals_in_area(area);
         }
@@ -3786,7 +3786,7 @@ impl World {
     ///
     /// Left: the stores to +0x90 and +0x94 (0x0070E857), which only the mode's copy constructor (0x0070C5A0) reads; the
     /// colour fade's timer and flag (+0xC0, +0xC4, 0x0070E8DF), which stay 0 while the fade's value does and nothing raises
-    /// it ([`crate::mode_effects::ColorFade`]); `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host
+    /// it ([`crate::gui::mode_effects::ColorFade`]); `UpdateRoom` (0x0070E8F8) and `SetFocusObject` (0x0070E916), since the host
     /// works the controlled creature's room out every frame; `ClearCursorLookTarget` (0x0070E93E), which finds nothing
     /// remembered, the leave of explore or combat having cleared it (0x00711560) and no other mode setting it; the tests
     /// for no module and no tutorial control (0x0070E872, 0x0070E885, 0x0070EA22), which explore and combat always have.
@@ -3883,7 +3883,7 @@ impl World {
         // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
         // (combat.rs's `fresh_tactics`).
         if let Some(h) = self.objects.get_mut(&self.hero) {
-            crate::combat::tactics::fresh_tactics(&mut h.creature);
+            crate::game::combat::tactics::fresh_tactics(&mut h.creature);
             h.state.insert(CHAR_TYPE, 1);
             // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's -1.
             h.state.insert("group", 0);
@@ -3900,7 +3900,7 @@ impl World {
     /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
         self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
-        self.party_state = crate::party::PartyData::default();
+        self.party_state = crate::game::party::PartyData::default();
         self.recipes.clear();
         self.survival = Default::default();
         self.tracked.clear();
@@ -4010,7 +4010,7 @@ impl World {
     /// against 0 and `TEST AH, 0x41` at 0x0064A4D2-0x0064A4DB, which a NaN fails too). None either where the update does not
     /// come that far: its paused branch returns before it (0x0064A307-0x0064A314), and a mode that does not run the world
     /// runs none of it ([`World::client_update_held`]). A frame with none flies no projectile, lands none and takes none
-    /// away, one marked for removal included: the host runs [`crate::effects::projectiles::fly_projectiles`] and its own
+    /// away, one marked for removal included: the host runs [`crate::game::effects::projectiles::fly_projectiles`] and its own
     /// projectiles' flight only with this.
     ///
     /// Left of the update, with the reason: the drain of the client master's own delayed events (0x0064A31C-0x0064A413,
@@ -4022,7 +4022,7 @@ impl World {
     }
 
     /// Whether a creature's update does not run this frame for either reason: [`World::update_held`], or the AIMaster's time
-    /// slice (`World_Update` 0x0064B010) left it out of the pass ([`crate::ai_slice::begin_frame`]). What `CCCreature::Update`
+    /// slice (`World_Update` 0x0064B010) left it out of the pass ([`crate::ai::ai_slice::begin_frame`]). What `CCCreature::Update`
     /// (0x006BE4B0) does, its perception, threat, regeneration, heartbeat, corpse decay and the commands' step, waits for the
     /// creature's turn.
     pub fn update_skipped(&self, id: u32) -> bool {
@@ -4079,15 +4079,15 @@ impl World {
     /// the mode's slot +0x3C). Every mode's, `GameMode::OnPausedChanged` (0x006946E0), clears the tutorial control's byte +0x84
     /// (`ActionPlayAnimation::Reset` 0x007CD350 is the folded `mov byte [ecx+0x84], 0`, called on the module's +0x498, the
     /// `TutorialControl`: its `paused`) when the game goes on, so a tutorial's popup left open over a pause the player lifted
-    /// no longer unpauses at its consume ([`crate::tutorials::TutorialControl::consume_in`]). The explore and combat modes'
+    /// no longer unpauses at its consume ([`crate::gui::tutorials::TutorialControl::consume_in`]). The explore and combat modes'
     /// own addition, `StopIfNoInput`, is the host's (steer.rs). What the change does to the sound (the `OnGamePause` duck
     /// and the speech categories, 0x005D67E8..0x005D69CF) is [`crate::audio::Ducking::set_paused`], which the host gives
     /// this flag as it changes.
     ///
     /// **A training mode refuses every unpause** (0x005D6780..0x005D67AF, DAOLib dev/PLOTS.md, "Training mode"): while the
     /// tutorial control's mode (+0x88, `interface.training_mode`) is set, an unpause is not made and the answer is false (the
-    /// popup is refreshed instead, 0x005D68F1: [`crate::tutorials::refresh_popup`]). The one exception is the player's own
-    /// unpause for a step that waits for it, [`crate::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
+    /// popup is refreshed instead, 0x005D68F1: [`crate::gui::tutorials::refresh_popup`]). The one exception is the player's own
+    /// unpause for a step that waits for it, [`crate::scripting::functions::Functions::user_set_paused`]: every other caller (`ToggleGamePause`, the
     /// dialogue, the GUI and loading) passes byPlayer 0, the case here. A call that changes nothing is dropped first
     /// (0x005D6757) and answers true. The answer is whether the game is now as asked, so a host whose clock went on first puts
     /// it back where the world stays paused.
@@ -4096,7 +4096,7 @@ impl World {
             return true;
         }
         if !paused && self.interface.training_mode != 0 {
-            crate::tutorials::refresh_popup(self);
+            crate::gui::tutorials::refresh_popup(self);
             return false;
         }
         self.apply_paused(paused);
@@ -4434,7 +4434,7 @@ impl World {
         let creature = self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Creature);
         // Before that it leaves the party (`CCParty::Remove` and `RemoveFromPartyPool` forced, 0x006BB120 and 0x006BB131).
         if creature {
-            crate::party::remove_destroyed(self, id);
+            crate::game::party::remove_destroyed(self, id);
         }
         let in_area = creature
             && self
@@ -4442,14 +4442,17 @@ impl World {
                 .get(&id)
                 .is_some_and(|o| self.objects.get(&o.area).is_some_and(|a| a.kind == ObjectType::Area));
         if in_area {
-            crate::commands::functions::remove_from_area(&mut crate::scripting::functions::Functions::new(self), id); // CALL 0x006BB143
+            crate::game::commands::functions::remove_from_area(
+                &mut crate::scripting::functions::Functions::new(self),
+                id,
+            ); // CALL 0x006BB143
         }
         if creature {
             // Off the corpses waiting to decay (`VectorRemoveValue` on 0x00C3552C, 0x006BB15D), the list's only remover
             // besides the decay's own end.
             self.decay.forget(id);
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master app+0x1AC).
-            crate::party::clear_ai_level(self, id);
+            crate::game::party::clear_ai_level(self, id);
         }
         // An item's destructor (`CCItem::~CCItem` 0x00755F60) clears its AI level too (`AIMaster::ClearAILevel` 0x0064B240,
         // CALL 0x0075607A): an item holds none (-1) unless a script gave it one (`ForScript_SetAILevel` 0x0064B480), and
@@ -4458,7 +4461,7 @@ impl World {
         // possessor has an area, `CCItem::GetArea` 0x00753030) takes it off lists the object's removal below ends, and its
         // animation's release (0x00752B80) is the host's.
         if self.objects.get(&id).is_some_and(|o| o.kind == ObjectType::Item) {
-            crate::party::clear_ai_level(self, id);
+            crate::game::party::clear_ai_level(self, id);
         }
         // An object's destructor ends all its effects with the script events off (the effects holder's 0x007A16F0, called
         // from the object destructors at 0x0069A297 and 0x0068AADF: each valid effect through EndEffect 0x007A0A90): no
@@ -4468,12 +4471,12 @@ impl World {
         let areas: Vec<u32> = self.objects.get(&id).map_or_else(Vec::new, |o| {
             o.effects
                 .iter()
-                .filter(|e| e.kind == crate::effects::TYPE_AOE && !e.invalid)
+                .filter(|e| e.kind == crate::game::effects::TYPE_AOE && !e.invalid)
                 .filter_map(|e| e.objects.first().copied())
                 .collect()
         });
         for aoe in areas {
-            crate::combat::aoe::area_of_effect_effect_ended(self, aoe);
+            crate::game::combat::aoe::area_of_effect_effect_ended(self, aoe);
         }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
@@ -4513,7 +4516,7 @@ impl World {
             }
         }
         if let Some(item) = &o.item {
-            crate::items::release(self, id, &o.tag, item);
+            crate::game::items::release(self, id, &o.tag, item);
         }
         // An item's destructor (CCItem 0x00755F60) deletes each rune in its slots (+0x4BC) with it.
         let runes = o
@@ -4538,7 +4541,10 @@ impl World {
         if o.kind == ObjectType::Creature
             && let Some(&bag) = o.state.get("body_bag")
             && self.get(bag as u32).is_some_and(|b| {
-                b.kind == ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).is_some_and(|&f| f != 0)
+                b.kind == ObjectType::Placeable
+                    && b.state
+                        .get(crate::world::objects::placeables::IS_BODY_BAG)
+                        .is_some_and(|&f| f != 0)
             })
         {
             self.destroy(bag as u32);
@@ -4565,7 +4571,7 @@ impl World {
 
     /// The next event due, as `next_due`, with the object it is delivered to.
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
-        crate::effects::projectiles::land_projectiles(self);
+        crate::game::effects::projectiles::land_projectiles(self);
         self.destroy_due();
         self.stack_uses_due();
         // An item's last use asks its slot 0x198 with 0 (`CCItem::ForScript_DestroyObject` 0x00752C90), whose event 0xB is
@@ -4638,7 +4644,7 @@ impl World {
             .collect();
         // The pool, a walk over every object too, only for a tag something has.
         let pool = match &self.current_list {
-            Some(_) if !matching.is_empty() => crate::party::pool(self),
+            Some(_) if !matching.is_empty() => crate::game::party::pool(self),
             _ => Vec::new(),
         };
         let mut found: Vec<(u64, u32)> = matching
@@ -4683,9 +4689,9 @@ impl World {
     /// that differs by case and sorts before the key is never reached, nor one past an entry of another tag. An entry of
     /// another type is passed over and the walk goes on (0x005FF6CC); one of the type counts `skip` down (0x005FF6D5).
     pub fn get_object_id_by_tag(&self, tag: &str, kind: ObjectType, skip: usize) -> Option<u32> {
-        use crate::transition::{tag_units, units_equal_no_case};
+        use crate::world::transition::{tag_units, units_equal_no_case};
         let pool = match &self.current_list {
-            Some(_) => crate::party::pool(self),
+            Some(_) => crate::game::party::pool(self),
             None => Vec::new(),
         };
         let mut index: Vec<(Vec<u16>, u64, u32, ObjectType)> = self
@@ -5004,9 +5010,9 @@ mod lod_state_tests {
             let c = modelled_creature(&mut w, kept);
             let level = w.get_model_lod_level(c);
             w.get_mut(c).unwrap().save_lod_state(level);
-            crate::party::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
+            crate::game::party::set_band(&mut w, c, Some(if kept == 3 { 0 } else { 3 }));
             w.restore_lod_state(c);
-            assert_eq!(crate::party::band(&w, c), Some(kept), "kept {kept}");
+            assert_eq!(crate::game::party::band(&w, c), Some(kept), "kept {kept}");
         }
     }
 
@@ -5019,12 +5025,15 @@ mod lod_state_tests {
         let c = modelled_creature(&mut w, 0);
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
-        crate::party::set_band(&mut w, c, Some(3));
-        let far = crate::party::ai_level(&w, c);
+        crate::game::party::set_band(&mut w, c, Some(3));
+        let far = crate::game::party::ai_level(&w, c);
         assert_eq!(far, 2);
         w.restore_lod_state(c);
-        assert_eq!(crate::party::ai_level(&w, c), 4);
-        assert_eq!(crate::party::ai_level(&w, c), crate::party::chosen_ai_level(&w, c));
+        assert_eq!(crate::game::party::ai_level(&w, c), 4);
+        assert_eq!(
+            crate::game::party::ai_level(&w, c),
+            crate::game::party::chosen_ai_level(&w, c)
+        );
     }
 
     /// The levels are set (0x006952CA) before the band is handed over (0x006952E0): the level the model draws is chosen
@@ -5040,7 +5049,10 @@ mod lod_state_tests {
         o.force_model_level(3);
         w.restore_lod_state(c);
         let o = w.get(c).unwrap();
-        let drawn = crate::model_node::lod_of_band_unavailable(crate::party::band(&w, c), o.unavailable_levels);
+        let drawn = crate::rendering::model_node::lod_of_band_unavailable(
+            crate::game::party::band(&w, c),
+            o.unavailable_levels,
+        );
         assert_eq!(drawn, 2);
     }
 
@@ -5058,7 +5070,7 @@ mod lod_state_tests {
         assert_eq!(o.saved_unavailable_levels, 0);
         assert_eq!(o.saved_model_level, NO_MODEL_LEVEL);
         assert_eq!(o.unavailable_levels, 0b1000 | LEVEL_1_UNAVAILABLE);
-        assert_eq!(crate::party::band(&w, c), Some(2));
+        assert_eq!(crate::game::party::band(&w, c), Some(2));
     }
 
     /// An object with no model takes no level (the null model at 0x00695E2B, so no `UpdateAILevel`, 0x0069F1AE): the band
@@ -5069,12 +5081,12 @@ mod lod_state_tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.get_mut(c).unwrap().state.insert("combat_state", 1);
-        crate::party::set_band(&mut w, c, Some(3));
-        let ai = crate::party::ai_level(&w, c);
+        crate::game::party::set_band(&mut w, c, Some(3));
+        let ai = crate::game::party::ai_level(&w, c);
         w.get_mut(c).unwrap().save_lod_state(0);
         w.restore_lod_state(c);
-        assert_eq!(crate::party::band(&w, c), Some(3));
-        assert_eq!(crate::party::ai_level(&w, c), ai);
+        assert_eq!(crate::game::party::band(&w, c), Some(3));
+        assert_eq!(crate::game::party::ai_level(&w, c), ai);
         assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
         assert_eq!(w.get(c).unwrap().saved_unavailable_levels, 0);
     }
@@ -5086,11 +5098,11 @@ mod lod_state_tests {
     fn restore_lod_state_0x006952c0_a_kept_minus_1_draws_band_0s_level() {
         let mut w = World::default();
         let c = modelled_creature(&mut w, 3);
-        crate::party::set_band(&mut w, c, Some(3));
+        crate::game::party::set_band(&mut w, c, Some(3));
         assert_eq!(w.get(c).unwrap().saved_model_level, NO_MODEL_LEVEL);
         w.restore_lod_state(c);
-        assert_eq!(crate::party::band(&w, c), Some(0));
-        assert_eq!(crate::party::ai_level(&w, c), 4);
+        assert_eq!(crate::game::party::band(&w, c), Some(0));
+        assert_eq!(crate::game::party::ai_level(&w, c), 4);
     }
 
     /// `Conversation::ReleaseLookAt` (0x007F2800) restores at 0x007F2839: the band kept by the bind is the creature's again.
@@ -5100,9 +5112,9 @@ mod lod_state_tests {
         let c = modelled_creature(&mut w, 2);
         let level = w.get_model_lod_level(c);
         w.get_mut(c).unwrap().save_lod_state(level);
-        crate::party::set_band(&mut w, c, Some(3));
-        crate::Functions::new(&mut w).release_look_at(c, None);
-        assert_eq!(crate::party::band(&w, c), Some(2));
+        crate::game::party::set_band(&mut w, c, Some(3));
+        crate::scripting::functions::Functions::new(&mut w).release_look_at(c, None);
+        assert_eq!(crate::game::party::band(&w, c), Some(2));
     }
 
     /// A constructed object keeps -1 at +0x428 (`CCObject::CCObject` 0x006999A5), and `RestoreLodState` (0x006952EC) puts
@@ -5130,7 +5142,7 @@ mod clock_tests {
     /// object not a creature never; a destroy event spares a CharType 1 creature.
     #[test]
     fn is_hero_reads_the_char_type() {
-        use crate::combat::tests::call;
+        use crate::game::combat::tests::call;
         use crate::scripting::value::Value::{Int as I, Object as O};
         let mut w = World::default();
         let hero = w.hero();
@@ -5160,7 +5172,7 @@ mod clock_tests {
     /// IsHero on one object: what the command left on the stack.
     fn is_hero_of(w: &mut World, o: u32) -> Vec<crate::scripting::value::Value> {
         let hero = w.hero();
-        crate::combat::tests::call(w, hero, IS_HERO, &[crate::scripting::value::Value::Object(o)])
+        crate::game::combat::tests::call(w, hero, IS_HERO, &[crate::scripting::value::Value::Object(o)])
     }
 
     /// A creature whose CharType byte (+0x7D4) is 1 is a hero: 1 is pushed (`CMP byte [EAX+0x7D4],1` at 0x00660A6C,
@@ -5777,7 +5789,7 @@ mod tests {
         assert_eq!(w.interface.game_mode, GameMode::Loading);
         assert_eq!(
             w.interface.loading.active,
-            kind != crate::LoadKind::AreaLoadSteps as i32
+            kind != crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32
         );
         w
     }
@@ -6012,7 +6024,7 @@ mod tests {
     /// `ReadArrivalPoint` is not called, the load not failed, the kind kept.
     #[test]
     fn update_area_transition_0x006c7380_does_nothing_once_the_load_has_failed() {
-        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
         w.interface.loading_error = FAIL_NO_IFO;
         let mut read = false;
         let failed = w.update_area_transition("a", |_| {
@@ -6021,21 +6033,27 @@ mod tests {
         });
         assert!(failed.is_none());
         assert!(!read, "ReadArrivalPoint is not called");
-        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaTransition as i32);
+        assert_eq!(
+            w.interface.loading_kind,
+            crate::gui::mode_effects::LoadKind::AreaTransition as i32
+        );
         assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
         assert!(w.interface.loading.active);
         assert_eq!(w.interface.game_mode, GameMode::Loading);
         // An empty area changes nothing either: the error is tested first.
         assert!(w.update_area_transition("", |_| true).is_none());
         assert_eq!(w.interface.loading_error, FAIL_NO_IFO);
-        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaTransition as i32);
+        assert_eq!(
+            w.interface.loading_kind,
+            crate::gui::mode_effects::LoadKind::AreaTransition as i32
+        );
     }
 
     /// `UpdateAreaTransition` (0x006C7380), `JZ` at 0x006C7395: a request naming no area fails the load with 0x12
     /// (`FailLoad` at 0x006C73B8), the kind 7's box (0x609F8), and `ReadArrivalPoint` is not called.
     #[test]
     fn update_area_transition_0x006c7380_fails_a_request_naming_no_area() {
-        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
         let mut read = false;
         let failure = w
             .update_area_transition("", |_| {
@@ -6056,8 +6074,11 @@ mod tests {
     /// stands and the load goes on.
     #[test]
     fn update_area_transition_0x006c7380_keeps_the_kind_the_arrival_set() {
-        for kind in [crate::LoadKind::AreaListSwap, crate::LoadKind::LightLoading] {
-            let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        for kind in [
+            crate::gui::mode_effects::LoadKind::AreaListSwap,
+            crate::gui::mode_effects::LoadKind::LightLoading,
+        ] {
+            let mut w = loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
             let failed = w.update_area_transition("a", |w| {
                 w.set_load_kind(kind as i32);
                 true
@@ -6074,7 +6095,7 @@ mod tests {
     #[test]
     fn update_area_transition_0x006c7380_ends_the_load_where_no_arrival_is_found() {
         use crate::gui::mode_effects::LOAD_KIND_NO_ARRIVAL;
-        let mut w = loading(crate::LoadKind::AreaTransition as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
         let mut read = false;
         let failed = w.update_area_transition("a", |_| {
             read = true;
@@ -6093,7 +6114,7 @@ mod tests {
     /// 0x006C8B15), whatever it was.
     #[test]
     fn update_area_list_swap_0x006c8800_step_1_pauses_the_game() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaListSwap as i32);
         assert!(!w.paused());
         w.update_area_list_swap_begin();
         assert!(w.paused());
@@ -6107,7 +6128,7 @@ mod tests {
     #[test]
     fn update_area_list_swap_0x006c8800_step_0xe_unpauses_the_game() {
         for paused_before in [false, true] {
-            let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+            let mut w = loading(crate::gui::mode_effects::LoadKind::AreaListSwap as i32);
             w.set_paused(paused_before);
             w.update_area_list_swap_begin();
             assert!(!w.update_area_list_swap_end(), "paused before: {paused_before}");
@@ -6119,7 +6140,7 @@ mod tests {
     /// (`CClientExoApp::SetPaused` 0x005D6780..0x005D67AF): the game stays as step 1 paused it, and the answer says so.
     #[test]
     fn update_area_list_swap_0x006c8800_a_training_mode_keeps_the_game_paused() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaListSwap as i32);
         w.interface.training_mode = 1;
         w.update_area_list_swap_begin();
         assert!(w.update_area_list_swap_end());
@@ -6130,7 +6151,7 @@ mod tests {
     /// light loading (0x006C8650) it sets no LOD gate (+0x14B), so the loading mode updates no LOD until the area's load steps.
     #[test]
     fn update_area_list_swap_0x006c8800_sets_no_lod_gate_after_the_party_is_placed() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaListSwap as i32);
         w.update_area_list_swap_begin();
         w.update_area_list_swap_end();
         assert!(!w.interface.loading_lod);
@@ -6141,12 +6162,18 @@ mod tests {
     /// swap's pause and unpause leave the kind 4 as it is, and the area's load steps make it 6, whose case begins the fade.
     #[test]
     fn update_area_list_swap_0x006c8800_the_kind_becomes_the_area_load_steps() {
-        let mut w = loading(crate::LoadKind::AreaListSwap as i32);
+        let mut w = loading(crate::gui::mode_effects::LoadKind::AreaListSwap as i32);
         w.update_area_list_swap_begin();
         w.update_area_list_swap_end();
-        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaListSwap as i32);
+        assert_eq!(
+            w.interface.loading_kind,
+            crate::gui::mode_effects::LoadKind::AreaListSwap as i32
+        );
         assert!(w.begin_area_load_steps(), "kind 6, BeginFade");
-        assert_eq!(w.interface.loading_kind, crate::LoadKind::AreaLoadSteps as i32);
+        assert_eq!(
+            w.interface.loading_kind,
+            crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32
+        );
         assert!(!w.paused(), "the kind's case leaves the unpause");
     }
 
@@ -6156,8 +6183,11 @@ mod tests {
     fn fail_load_0x006c5a60_code_overrides_the_kinds_string() {
         for kind in [2, 3, 7] {
             let mut w = loading(kind);
-            assert_eq!(w.fail_load(FAIL_BAD_SAVE).string, crate::LOAD_FAILED_TEXT as u32);
-            assert_eq!(crate::LOAD_FAILED_TEXT, 0x5B697);
+            assert_eq!(
+                w.fail_load(FAIL_BAD_SAVE).string,
+                crate::gui::load_slot::LOAD_FAILED_TEXT as u32
+            );
+            assert_eq!(crate::gui::load_slot::LOAD_FAILED_TEXT, 0x5B697);
             for code in [FAIL_VERSION, FAIL_CHARACTER] {
                 let mut w = loading(kind);
                 assert_eq!(w.fail_load(code).string, 0x609F7, "kind {kind} code {code:#x}");
@@ -6261,7 +6291,7 @@ mod tests {
         let [popup] = w.interface.popups.as_slice() else {
             panic!("one box shown");
         };
-        assert_eq!(popup.message, crate::LOAD_FAILED_TEXT);
+        assert_eq!(popup.message, crate::gui::load_slot::LOAD_FAILED_TEXT);
         assert_eq!(w.interface.pregame_popup, None, "handed to the GUI system");
         w.tick(w.now);
         assert_eq!(w.interface.popups.len(), 1, "shown once");
@@ -6385,13 +6415,13 @@ mod tests {
 
     /// The kinds whose case begins the loading state (`GameModeLoadingState::Begin` 0x006C50B0, the CALLs at 0x006C6418,
     /// 0x006C643F, 0x006C6466, 0x006C6498 and 0x006C64DA): 2, 3, 4, 5, 7 and 8.
-    const BEGINNING_KINDS: [crate::LoadKind; 6] = [
-        crate::LoadKind::GameLoad,
-        crate::LoadKind::Save,
-        crate::LoadKind::AreaListSwap,
-        crate::LoadKind::LightLoading,
-        crate::LoadKind::AreaTransition,
-        crate::LoadKind::NewGame,
+    const BEGINNING_KINDS: [crate::gui::mode_effects::LoadKind; 6] = [
+        crate::gui::mode_effects::LoadKind::GameLoad,
+        crate::gui::mode_effects::LoadKind::Save,
+        crate::gui::mode_effects::LoadKind::AreaListSwap,
+        crate::gui::mode_effects::LoadKind::LightLoading,
+        crate::gui::mode_effects::LoadKind::AreaTransition,
+        crate::gui::mode_effects::LoadKind::NewGame,
     ];
 
     /// `SetLoadKind` (0x006C63F0) stores the kind (0x006C63F8) before its switch, whatever case takes it or none.
@@ -6412,7 +6442,7 @@ mod tests {
             let mut w = World::default();
             assert_eq!(
                 w.set_load_kind(kind),
-                kind == crate::LoadKind::AreaLoadSteps as i32,
+                kind == crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32,
                 "kind {kind}"
             );
         }
@@ -6449,15 +6479,15 @@ mod tests {
     /// finished, and no `UseWorldMapAsScreen`, so the screen choice the kind before made stays.
     #[test]
     fn set_load_kind_0x006c63f0_the_kind_6_only_begins_the_fade() {
-        let area_load_steps = crate::LoadKind::AreaLoadSteps as i32;
+        let area_load_steps = crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32;
         let mut w = World::default();
         w.interface.loading_error = FAIL_CHARACTER;
         assert!(w.set_load_kind(area_load_steps));
         assert!(w.interface.loading.is_finished());
         assert_eq!(w.interface.loading_error, FAIL_CHARACTER);
         for (before, asked) in [
-            (crate::LoadKind::LightLoading, true),
-            (crate::LoadKind::GameLoad, false),
+            (crate::gui::mode_effects::LoadKind::LightLoading, true),
+            (crate::gui::mode_effects::LoadKind::GameLoad, false),
         ] {
             let mut w = World::default();
             w.set_load_kind(before as i32);
@@ -6474,12 +6504,16 @@ mod tests {
             let mut w = World::default();
             w.interface.loading_world_map_asked = !matches!(
                 kind,
-                crate::LoadKind::AreaListSwap | crate::LoadKind::LightLoading | crate::LoadKind::AreaTransition
+                crate::gui::mode_effects::LoadKind::AreaListSwap
+                    | crate::gui::mode_effects::LoadKind::LightLoading
+                    | crate::gui::mode_effects::LoadKind::AreaTransition
             );
             w.set_load_kind(kind as i32);
             let asked = matches!(
                 kind,
-                crate::LoadKind::AreaListSwap | crate::LoadKind::LightLoading | crate::LoadKind::AreaTransition
+                crate::gui::mode_effects::LoadKind::AreaListSwap
+                    | crate::gui::mode_effects::LoadKind::LightLoading
+                    | crate::gui::mode_effects::LoadKind::AreaTransition
             );
             assert_eq!(w.interface.loading_world_map_asked, asked, "{kind:?}");
         }
@@ -6604,16 +6638,16 @@ mod tests {
     /// 0x00600BAC), the answer 1; a tag nobody holds requests nothing, the answer 0.
     #[test]
     fn for_script_do_area_transition_0x00600a40_requests_the_listed_area_with_its_waypoint() {
-        use crate::script_commands::DO_AREA_TRANSITION;
-        let s = |t: &str| crate::Value::String(std::sync::Arc::from(t));
+        use crate::scripting::commands::DO_AREA_TRANSITION;
+        let s = |t: &str| crate::scripting::value::Value::String(std::sync::Arc::from(t));
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         area_lists(&mut w, &["far"]);
         let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("nowhere"), s("wp")]);
-        assert_eq!(stack, [crate::Value::Int(0)]);
+        assert_eq!(stack, [crate::scripting::value::Value::Int(0)]);
         assert!(w.area_transition.is_none());
         let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[s("far"), s("wp_gate")]);
-        assert_eq!(stack, [crate::Value::Int(1)]);
+        assert_eq!(stack, [crate::scripting::value::Value::Int(1)]);
         assert_eq!(w.area_transition, Some(("far".into(), "wp_gate".into())));
     }
 
@@ -6672,12 +6706,12 @@ mod tests {
         assert!(o.creature.perceived.is_empty());
         assert!(o.creature.timers.effects_dirty);
         assert_eq!(o.creature.ability_upkeep_cost, 0.0);
-        assert_eq!(o.progress, crate::cast::SubActionProgress::default());
+        assert_eq!(o.progress, crate::game::cast::SubActionProgress::default());
         assert_eq!(o.state.get("stealth").copied().unwrap_or(0), 0);
         assert_eq!(o.state.get("plot_giver").copied().unwrap_or(0), 0);
         assert_eq!(o.state.get(CHAR_TYPE).copied().unwrap_or(NO_CHAR_TYPE), 0);
         assert!(!o.state.contains_key(SPAWNED));
-        assert!(!crate::approach::is_in_combat(&w, c));
+        assert!(!crate::game::approach::is_in_combat(&w, c));
         assert!(!w.is_hero(c));
     }
 
@@ -6805,20 +6839,20 @@ mod tests {
     fn add_to_object_lists_0x00682450_appends_a_creature_to_the_areas_creatures() {
         let (mut w, area) = crate::test_support::world();
         let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData::default());
+        w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData::default());
         let early = joined(&mut w, ObjectType::Creature, 9.0, area);
         let late = joined(&mut w, ObjectType::Creature, 1.0, area);
         for c in [early, late] {
             w.get_mut(c).unwrap().creature.regions.push(aoe);
         }
-        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [early, late]);
+        assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [early, late]);
     }
 
     /// An area of effect in `area` that lists each of `creatures` as inside: GetCreaturesInAOE then walks the area's
     /// creature list (+0x680) in its order.
     fn aoe_over(w: &mut World, area: u32, creatures: &[u32]) -> u32 {
         let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData::default());
+        w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData::default());
         for &c in creatures {
             w.get_mut(c).unwrap().creature.regions.push(aoe);
         }
@@ -6836,7 +6870,7 @@ mod tests {
         add_to_object_lists(&mut w, early, area);
         assert_eq!(w.get(early).unwrap().area_joined, place);
         let aoe = aoe_over(&mut w, area, &[early, late]);
-        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [early, late]);
+        assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [early, late]);
     }
 
     /// A creature taken off the area's lists as it leaves (`CCObject::RemoveFromArea` 0x00697060: its area -1 at 0x00697079,
@@ -6851,7 +6885,7 @@ mod tests {
         add_to_object_lists(&mut w, first, area);
         assert!(w.get(first).unwrap().area_joined > w.get(second).unwrap().area_joined);
         let aoe = aoe_over(&mut w, area, &[first, second]);
-        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [second, first]);
+        assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [second, first]);
     }
 
     /// A creature coming from another area is absent from this one's list (the other area's `RemoveFromObjectLists`
@@ -6864,7 +6898,7 @@ mod tests {
         let here = joined(&mut w, ObjectType::Creature, 0.0, area);
         add_to_object_lists(&mut w, mover, area);
         let aoe = aoe_over(&mut w, area, &[mover, here]);
-        assert_eq!(crate::combat::aoe::creatures_in(&w, aoe), [here, mover]);
+        assert_eq!(crate::game::combat::aoe::creatures_in(&w, aoe), [here, mover]);
     }
 
     /// The switch at 0x00682470 falls through to 0x00682492 for every type: a placeable, a waypoint and a creature all join
@@ -6948,20 +6982,20 @@ mod tests {
         n.last = "B".into();
         n.dog = "C".into();
         w.create_party();
-        assert_eq!(w.party_state.names, crate::PartyNames::default());
+        assert_eq!(w.party_state.names, crate::game::party::names::PartyNames::default());
         assert!(w.party_state.names.first.is_empty() && w.party_state.names.dog.is_empty());
     }
 
     /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
-        assert_eq!(crate::party::PARTY_GROUP, 0);
+        assert_eq!(crate::game::party::PARTY_GROUP, 0);
         let mut w = World::default();
         w.create_party();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 3);
-        crate::set_follower_state(&mut w, c, crate::party::ACTIVE);
-        assert_eq!(crate::combat::perception::group(&w, c), 0);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
+        assert_eq!(crate::game::combat::perception::group(&w, c), 0);
     }
 
     /// 0x0063A877 and 0x0063A6CC: the follow's sides are not swapped (+0x450 = 1) and its flip clock (+0x228) is 0.
@@ -6997,7 +7031,7 @@ mod tests {
         let i = &mut w.interface;
         i.approval_notices.push((7, 5));
         i.level_up_notices.push((7, true));
-        i.alert_requests.push(crate::AlertRequest::Money(5));
+        i.alert_requests.push(crate::gui::AlertRequest::Money(5));
         i.items_alert = true;
         i.quest_notices.push(Default::default());
         i.quest_banners.push_back(Default::default());
@@ -7008,10 +7042,10 @@ mod tests {
             alert: None,
         });
         w.create_party();
-        assert!(crate::take_approval_notices(&mut w).is_empty());
-        assert!(crate::take_level_up_notices(&mut w).is_empty());
-        assert!(crate::take_alert_requests(&mut w).is_empty());
-        assert!(!crate::take_items_alert(&mut w));
+        assert!(crate::game::party::take_approval_notices(&mut w).is_empty());
+        assert!(crate::game::party::take_level_up_notices(&mut w).is_empty());
+        assert!(crate::game::party::take_alert_requests(&mut w).is_empty());
+        assert!(!crate::game::party::take_items_alert(&mut w));
         assert!(w.interface.quest_notices.is_empty());
         assert!(w.interface.quest_banners.is_empty());
         assert!(w.journal.codex.pending.is_empty());
@@ -9026,12 +9060,18 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_money(c, 5);
-        assert!(crate::take_money_changed(&mut w, c));
-        assert!(!crate::take_money_changed(&mut w, c), "tested and cleared");
+        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(
+            !crate::game::party::selection::take_money_changed(&mut w, c),
+            "tested and cleared"
+        );
         w.purse_add(c, 0);
-        assert!(crate::take_money_changed(&mut w, c), "an amount of 0 sets it too");
+        assert!(
+            crate::game::party::selection::take_money_changed(&mut w, c),
+            "an amount of 0 sets it too"
+        );
         w.purse_add(c, -7);
-        assert!(crate::take_money_changed(&mut w, c));
+        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
         assert_eq!(w.money(c), -2);
     }
 
@@ -9071,9 +9111,9 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        assert!(!crate::take_money_changed(&mut w, c));
+        assert!(!crate::game::party::selection::take_money_changed(&mut w, c));
         w.purse_add(c, 1);
-        assert!(crate::take_money_changed(&mut w, c));
+        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
     }
 
     /// `Money::Subtract` (0x007CA020) writes the old total minus the amount (`SUB EAX, [ESP+0x10]` at 0x007CA038) with no
@@ -9117,12 +9157,15 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.set_money(c, 9);
-        assert!(crate::take_money_changed(&mut w, c));
+        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
         w.purse_add(c, 0i32.wrapping_neg());
-        assert!(crate::take_money_changed(&mut w, c), "an amount of 0 sets it too");
+        assert!(
+            crate::game::party::selection::take_money_changed(&mut w, c),
+            "an amount of 0 sets it too"
+        );
         w.purse_add(c, -4);
-        assert!(crate::take_money_changed(&mut w, c));
-        assert!(!crate::take_money_changed(&mut w, c));
+        assert!(crate::game::party::selection::take_money_changed(&mut w, c));
+        assert!(!crate::game::party::selection::take_money_changed(&mut w, c));
         assert_eq!(w.money(c), 5);
     }
 
@@ -10957,7 +11000,7 @@ mod tests {
         w.switch_mode(GameMode::Gui, true);
         assert_eq!(w.interface.game_mode, GameMode::Gui);
         assert!(w.interface.saving_flag);
-        assert_eq!(crate::screens::mode_saving(GameMode::Gui), None);
+        assert_eq!(crate::game_modes::screens::mode_saving(GameMode::Gui), None);
     }
 
     /// `GameMode::Enter` (0x00694AE0) sets the band pass timer to -1 (0x00694B99) on every enter, a forced enter of the
@@ -11248,7 +11291,7 @@ mod tests {
     fn take_request_0x00640c60_goes_on_past_a_refused_conversation() {
         let request = || crate::gui::ConversationRequest {
             owner: 7,
-            other: crate::OBJECT_INVALID,
+            other: crate::scripting::value::OBJECT_INVALID,
             tag: "talker".to_owned(),
             file: "talk".to_owned(),
             forced: false,
@@ -11285,7 +11328,7 @@ mod tests {
             cutscene: None,
             conversation: Some(crate::gui::ConversationRequest {
                 owner: 7,
-                other: crate::OBJECT_INVALID,
+                other: crate::scripting::value::OBJECT_INVALID,
                 tag: "talker".to_owned(),
                 file: "talk".to_owned(),
                 forced: false,
@@ -11623,7 +11666,7 @@ mod tests {
     const UNMODELLED_EVENT: (i32, u32, u32, f64) = (99, 7, 8, 8.0);
 
     /// Fixture: a destroy a save holds, as the rows above are (id 0xB, `DestroyObject`'s).
-    const SAVED_DESTROY: (i32, u32, u32, f64) = (crate::destroy::DESTROY_EVENT, 9, 10, 9.0);
+    const SAVED_DESTROY: (i32, u32, u32, f64) = (crate::world::destroy::DESTROY_EVENT, 9, 10, 9.0);
 
     /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes each event of the queue whatever its type, but `CAIEvent::ReadFromSave`
     /// (0x0079C0C0) keeps a plain record only for the types of its switch at 0x0079C0F0 (6, 7, 0xB, 0xC, 0xD, 0x10, 0x1B):
@@ -11631,7 +11674,7 @@ mod tests {
     /// due.
     #[test]
     fn read_from_save_0x0079c0c0_keeps_the_switchs_types_in_the_order_read() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let read = [
             FIRST_EVENT,
             SECOND_EVENT,
@@ -11644,7 +11687,7 @@ mod tests {
             .map(|&(id, caller, target, at)| w.restore_plain_event(id, caller, target, at))
             .collect();
         assert_eq!(kept, [true, false, true, false, true]);
-        let queued = |w: &crate::World| {
+        let queued = |w: &crate::world::World| {
             w.pending_events()
                 .into_iter()
                 .map(|(to, q)| (q.event.kind, q.event.creator, to, q.at))
@@ -11672,12 +11715,12 @@ mod tests {
     /// 0x0074D08B): a script event queued for a placeable is delivered to it for its script, as to any object.
     #[test]
     fn placeable_event_handler_0x0074d030_delivers_a_script_event_as_the_base() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let placeable = w.add(
             ObjectType::Placeable,
             "p",
             "p",
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             crate::math::Vec3::ZERO,
         );
         let mut event = crate::scripting::events::EventData::new(SCRIPT_EVENT);
@@ -11696,12 +11739,12 @@ mod tests {
     /// and no script is run for it.
     #[test]
     fn placeable_event_handler_0x0074d030_passes_a_plain_event_by() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let placeable = w.add(
             ObjectType::Placeable,
             "p",
             "p",
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             crate::math::Vec3::ZERO,
         );
         assert!(w.restore_plain_event(0x10, placeable, placeable, 1.0));
@@ -11716,7 +11759,7 @@ mod tests {
     /// exe's and no rule of a save, so the keys are compared in sorted order.
     #[test]
     fn plot_manager_write_to_save_0x0075ce00_lists_every_plot_made() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.set_plot_flag("zz-plot", 3, true);
         w.set_plot_flag("aa-plot", 1, true);
         w.set_plot_flag("mm-plot", 2, true);
@@ -11734,7 +11777,7 @@ mod tests {
     /// `PlotManager::WriteToSave` (0x0075CE00): the loop tests no word, so a plot whose words are all zero is written with them.
     #[test]
     fn plot_manager_write_to_save_0x0075ce00_writes_a_zero_plot_with_zero_words() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.set_plot_flag("cleared", 5, true);
         w.set_plot_flag("cleared", 5, false);
         assert_eq!(w.plots_stored(), [("cleared".to_owned(), [0; 4])]);
@@ -11744,7 +11787,7 @@ mod tests {
     /// (0x4013 to 0x4016, node+0x2C to +0x38).
     #[test]
     fn plot_manager_write_to_save_0x0075ce00_writes_each_plots_key_and_four_words_in_order() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.set_plot_flag("words", 0, true);
         w.set_plot_flag("words", 33, true);
         w.set_plot_flag("words", 66, true);
@@ -11761,7 +11804,7 @@ mod tests {
     /// plot set many times is one entry, holding its latest words.
     #[test]
     fn plot_manager_write_to_save_0x0075ce00_a_plot_set_again_is_one_entry() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.set_plot_flag("again", 1, true);
         w.set_plot_flag("again", 2, true);
         w.set_plot_flag("again", 1, false);
@@ -11772,7 +11815,7 @@ mod tests {
     /// 0x0075CE96 past the loop).
     #[test]
     fn plot_manager_write_to_save_0x0075ce00_no_plots_writes_an_empty_list() {
-        let w = crate::World::default();
+        let w = crate::world::World::default();
         assert!(w.plots_stored().is_empty());
     }
 
@@ -11780,7 +11823,7 @@ mod tests {
     /// (the setters' flag argument 1, 0x0065685C): a variable set to the value it already had is changed, one never set is not.
     #[test]
     fn script_var_table_writer_0x00705a70_a_set_local_marks_the_variable_changed() {
-        use crate::{LocalKind, Value};
+        use crate::{scripting::value::Value, world::LocalKind};
         use std::sync::Arc;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
@@ -11791,7 +11834,7 @@ mod tests {
         crate::test_support::call(
             &mut w,
             hero,
-            crate::script_commands::SET_LOCAL_INT,
+            crate::scripting::commands::SET_LOCAL_INT,
             &args("DECLARED", 5),
         );
         let locals = &w.get(hero).unwrap().locals;
@@ -11813,9 +11856,9 @@ mod tests {
         const PLAYED: f64 = 100.0;
         /// Fixture: the save's world day and time of day.
         const DAY_AND_TIME: (i32, i32) = (450_280, 5_610_030);
-        let mut w = crate::World {
+        let mut w = crate::world::World {
             now: LOADED_AT,
-            ..crate::World::default()
+            ..crate::world::World::default()
         };
         w.set_clocks(DAY_AND_TIME.0, DAY_AND_TIME.1, PLAYED);
         assert_eq!(w.play_time().floor(), PLAYED);
@@ -11835,8 +11878,8 @@ mod tests {
 
     /// A quest filed under a group as SetPlotFlag passes it to `Journal::UpdateEntry` (0x006F5040): the group as its parent,
     /// which the new-entry branch makes its group (0x006F51ED) and numbers (0x006F5200).
-    fn grouped(resref: &str, group: &str) -> crate::JournalEntry {
-        crate::JournalEntry {
+    fn grouped(resref: &str, group: &str) -> crate::world::JournalEntry {
+        crate::world::JournalEntry {
             resref: resref.into(),
             parent: group.into(),
             ..Default::default()
@@ -11847,11 +11890,11 @@ mod tests {
     /// the next id when a quest is first filed under it, from `g_plotGroupLastId` (0xFFFF to start, so the first is 0), and keeps it.
     #[test]
     fn assign_id_if_unset_0x006eb5c0_numbers_groups_in_the_order_first_filed() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.journal.add_plot_group(GROUP, GROUP_NAME);
         w.journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME);
-        assert_eq!(w.journal.groups[0].priority, crate::PLOT_GROUP_UNSET);
-        let mut f = crate::Functions::new(&mut w);
+        assert_eq!(w.journal.groups[0].priority, crate::world::PLOT_GROUP_UNSET);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.file_entry(grouped("second_quest", OTHER_GROUP));
         f.file_entry(grouped("first_quest", GROUP));
         f.file_entry(grouped("third_quest", OTHER_GROUP));
@@ -11867,7 +11910,7 @@ mod tests {
         const GIVEN: u16 = 5;
         /// Fixture: the last id given before.
         const LAST: u16 = 9;
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME).priority = GIVEN;
         journal.plot_group_last_id = LAST;
         journal.assign_id_if_unset(GROUP);
@@ -11879,12 +11922,12 @@ mod tests {
     /// the unset value itself: the group stays unset and the next call gives it 0.
     #[test]
     fn assign_id_if_unset_0x006eb5c0_counts_in_a_word_through_the_unset_value() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME);
-        journal.plot_group_last_id = crate::PLOT_GROUP_UNSET - 1;
+        journal.plot_group_last_id = crate::world::PLOT_GROUP_UNSET - 1;
         journal.assign_id_if_unset(GROUP);
-        assert_eq!(journal.groups[0].priority, crate::PLOT_GROUP_UNSET);
-        assert_eq!(journal.plot_group_last_id, crate::PLOT_GROUP_UNSET);
+        assert_eq!(journal.groups[0].priority, crate::world::PLOT_GROUP_UNSET);
+        assert_eq!(journal.plot_group_last_id, crate::world::PLOT_GROUP_UNSET);
         journal.assign_id_if_unset(GROUP);
         assert_eq!(journal.groups[0].priority, 0);
     }
@@ -11893,9 +11936,9 @@ mod tests {
     /// `PlotGroup::AssignIdIfUnset` (0x006EB5C0) at 0x006F5200, so a quest whose group is written in another case still numbers it.
     #[test]
     fn assign_id_if_unset_0x006eb5c0_reaches_the_group_filed_under_in_any_case() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.journal.add_plot_group(GROUP, GROUP_NAME);
-        let mut f = crate::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.file_entry(grouped("a_quest", &GROUP.to_ascii_uppercase()));
         assert_eq!(w.journal.groups[0].priority, 0);
     }
@@ -11929,14 +11972,17 @@ mod tests {
     /// `PlotGroup::PlotGroup` (0x006EC420): the Priority (+0xD4) is built with 0xFFFF (0x006EC4D2), unset.
     #[test]
     fn plot_group_0x006ec420_starts_with_the_priority_unset() {
-        assert_eq!(super::plot_group(GROUP, GROUP_NAME).priority, crate::PLOT_GROUP_UNSET);
+        assert_eq!(
+            super::plot_group(GROUP, GROUP_NAME).priority,
+            crate::world::PLOT_GROUP_UNSET
+        );
     }
 
     /// `Journal::AddPlotGroup` (0x006F1DF0) makes a new group with `PlotGroup::PlotGroup` (0x006EC420): open in both lists and
     /// unset, which a save then writes.
     #[test]
     fn plot_group_0x006ec420_is_what_add_plot_group_makes() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         let g = journal.add_plot_group(GROUP, GROUP_NAME).clone();
         assert_eq!(g, super::plot_group(GROUP, GROUP_NAME));
     }
@@ -11949,14 +11995,14 @@ mod tests {
         const SAVED_HIGH: u16 = 7;
         /// Fixture: the priority a save gave the second group.
         const SAVED_LOW: u16 = 3;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.journal.read_plot_group_from_save(GROUP, SAVED_HIGH, false, true);
         w.journal.read_plot_group_from_save(OTHER_GROUP, SAVED_LOW, true, false);
         w.journal
-            .read_plot_group_from_save("unset_group", crate::PLOT_GROUP_UNSET, true, true);
+            .read_plot_group_from_save("unset_group", crate::world::PLOT_GROUP_UNSET, true, true);
         assert_eq!(w.journal.plot_group_last_id, SAVED_HIGH);
         w.journal.add_plot_group("new_group", GROUP_NAME);
-        let mut f = crate::Functions::new(&mut w);
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
         f.file_entry(grouped("new_quest", "new_group"));
         let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
         assert_eq!(new.priority, SAVED_HIGH + 1);
@@ -11967,7 +12013,7 @@ mod tests {
     /// 0x006F1EC1) and stays the one group.
     #[test]
     fn add_plot_group_0x006f1df0_names_a_new_group_and_renames_an_existing_one() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         assert_eq!(journal.add_plot_group(GROUP, GROUP_NAME).name, GROUP_NAME);
         assert_eq!(
             journal.add_plot_group(&GROUP.to_uppercase(), OTHER_GROUP_NAME).name,
@@ -11982,7 +12028,7 @@ mod tests {
     /// (0x006F1E4A), appended at the end (push_back 0x006F1E88) and returned (0x006F1E96).
     #[test]
     fn add_plot_group_0x006f1df0_appends_and_returns_a_new_group() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME);
         let g = journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME).clone();
         assert_eq!(g, super::plot_group(OTHER_GROUP, OTHER_GROUP_NAME));
@@ -11994,7 +12040,7 @@ mod tests {
     /// that group is returned (0x006F1EC3), no second one added.
     #[test]
     fn add_plot_group_0x006f1df0_returns_the_group_found_ignoring_case() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME).priority = 3;
         let g = journal.add_plot_group(&GROUP.to_ascii_uppercase(), GROUP_NAME);
         assert_eq!(g.resref, GROUP);
@@ -12006,7 +12052,7 @@ mod tests {
     /// passes.
     #[test]
     fn add_plot_group_0x006f1df0_sets_an_empty_name_on_a_group_there() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME);
         assert_eq!(journal.add_plot_group(GROUP, NO_STRING).name, NO_STRING);
         assert_eq!(journal.groups[0].name, NO_STRING);
@@ -12016,7 +12062,7 @@ mod tests {
     /// flags stay as they were.
     #[test]
     fn add_plot_group_0x006f1df0_keeps_a_found_groups_priority_and_flags() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.read_plot_group_from_save(GROUP, 4, false, false);
         journal.add_plot_group(GROUP, GROUP_NAME);
         let g = &journal.groups[0];
@@ -12029,7 +12075,7 @@ mod tests {
     /// resref is renamed, the others untouched and the order kept.
     #[test]
     fn add_plot_group_0x006f1df0_renames_only_the_matching_group_in_place() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_plot_group(GROUP, GROUP_NAME);
         journal.add_plot_group(OTHER_GROUP, OTHER_GROUP_NAME);
         journal.add_plot_group(OTHER_GROUP, GROUP_NAME);
@@ -12041,7 +12087,7 @@ mod tests {
     /// added and no record is made.
     #[test]
     fn add_conversation_line_0x006f25e0_adds_nothing_with_no_record() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_conversation_line(7, 8);
         assert!(journal.conversations.is_empty());
     }
@@ -12050,7 +12096,7 @@ mod tests {
     /// (`BeginConversationRecord` 0x006F4A40 puts it at the front); the older one is untouched.
     #[test]
     fn add_conversation_line_0x006f25e0_adds_to_the_newest_record() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(1, 2);
         journal.begin_conversation();
@@ -12063,7 +12109,7 @@ mod tests {
     /// Player flag 0 (`ConversationLine::ConversationLine` 0x006ECFE0, 0x006ED059).
     #[test]
     fn add_conversation_line_0x006f25e0_keeps_both_strrefs_and_no_player_flag() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(100_912, 12_194);
         journal.add_conversation_line(NO_STRING, 0);
@@ -12074,7 +12120,7 @@ mod tests {
     /// replies (`AddPlayerConversationLine` 0x006F26B0) in the order said.
     #[test]
     fn add_conversation_line_0x006f25e0_appends_in_the_order_said() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(5, 10);
         journal.add_player_line(11);
@@ -12086,7 +12132,7 @@ mod tests {
     /// and no record is made.
     #[test]
     fn add_player_conversation_line_0x006f26b0_adds_nothing_with_no_record() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.add_player_line(9);
         assert!(journal.conversations.is_empty());
     }
@@ -12095,7 +12141,7 @@ mod tests {
     /// push_back 0x006F27CC); the older one is untouched.
     #[test]
     fn add_player_conversation_line_0x006f26b0_appends_to_the_newest_record() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(1, 2);
         journal.begin_conversation();
@@ -12109,7 +12155,7 @@ mod tests {
     /// given, Speaker 0 (0x006ED1F8) and Player 1 (0x006ED23D).
     #[test]
     fn add_player_conversation_line_0x006f26b0_is_speaker_0_with_the_player_flag() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_player_line(12_233);
         assert_eq!(journal.conversations[0], [[0u32, 12_233, 1]]);
@@ -12120,7 +12166,7 @@ mod tests {
     /// speakers the NPC lines around it name.
     #[test]
     fn add_player_conversation_line_0x006f26b0_never_names_a_speaker() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(100_912, 1);
         journal.add_player_line(2);
@@ -12138,7 +12184,7 @@ mod tests {
     /// records there following it unchanged and in order.
     #[test]
     fn begin_conversation_record_0x006f4a40_puts_an_empty_record_first() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(1, 2);
         journal.begin_conversation();
@@ -12152,7 +12198,7 @@ mod tests {
     /// 0x006F6465), no codex group without the table's rows, and the codex is not Updated (0x006F648A).
     #[test]
     fn journal_0x006f6350_starts_empty() {
-        let journal = crate::Journal::default();
+        let journal = crate::world::Journal::default();
         assert!(journal.active.is_empty());
         assert!(journal.completed.is_empty());
         assert!(journal.bare.is_empty());
@@ -12166,7 +12212,7 @@ mod tests {
     /// `Journal::Journal` (0x006F6350) stores the conversations' cap 0x19 at +0x1E8 (0x006F6577).
     #[test]
     fn journal_0x006f6350_caps_conversations_at_25() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         for i in 0..30 {
             journal.begin_conversation();
             journal.add_conversation_line(i, i);
@@ -12179,7 +12225,7 @@ mod tests {
     /// record, the oldest, is dropped until the cap is held, so the newest 25 stay.
     #[test]
     fn begin_conversation_record_0x006f4a40_drops_the_oldest_past_the_cap() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         for i in 0..=super::JOURNAL_CONVERSATIONS as u32 {
             journal.begin_conversation();
             journal.add_conversation_line(i, i);
@@ -12193,7 +12239,7 @@ mod tests {
     /// `Journal::BeginConversationRecord` (0x006F4A40): at the cap after the insert none is dropped (`JBE` at 0x006F4AD9 taken).
     #[test]
     fn begin_conversation_record_0x006f4a40_keeps_all_up_to_the_cap() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         for i in 0..super::JOURNAL_CONVERSATIONS as u32 {
             journal.begin_conversation();
             journal.add_conversation_line(i, i);
@@ -12206,7 +12252,7 @@ mod tests {
     /// (0x006F25E0) and `AddPlayerConversationLine` (0x006F26B0) add to next, not the one before it.
     #[test]
     fn begin_conversation_record_0x006f4a40_takes_the_lines_that_follow() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(1, 2);
         journal.begin_conversation();
@@ -12223,7 +12269,7 @@ mod tests {
         let saved: Vec<Vec<[u32; 3]>> = (0..=super::JOURNAL_CONVERSATIONS as u32)
             .map(|i| vec![[i, i, 0]])
             .collect();
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.read_conversations_from_save(&saved);
         assert_eq!(journal.conversations, saved[..super::JOURNAL_CONVERSATIONS]);
     }
@@ -12233,7 +12279,7 @@ mod tests {
     #[test]
     fn add_conversation_line_0x006f25e0_replays_a_saves_records_as_saved() {
         let saved: Vec<Vec<[u32; 3]>> = vec![vec![[3, 4, 0], [0, 5, 1]], vec![[1, 2, 0]]];
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.read_conversations_from_save(&saved);
         assert_eq!(journal.conversations, saved);
     }
@@ -12248,7 +12294,7 @@ mod tests {
         const SAVED: u16 = 4;
         /// Fixture: a group the save has and no plot of the install (an add-in's not loaded).
         const ADDIN_GROUP: &str = "addin_group";
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.read_plot_group_from_save(GROUP, SAVED, false, true);
         journal.read_plot_group_from_save(ADDIN_GROUP, SAVED, true, true);
         assert_eq!(journal.groups[0].name, NO_STRING);
@@ -12282,7 +12328,7 @@ mod tests {
             Vec::new(),
             vec![[SPEAKER, REPLY, 0]],
         ];
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.read_conversations_from_save(&saved);
         assert_eq!(
             journal.conversations,
@@ -12296,9 +12342,9 @@ mod tests {
     fn journal_read_from_save_0x006f7290_restores_the_story_text() {
         /// Fixture: the saved story text's string id.
         const STORY: u32 = 345_678;
-        let mut w = crate::World::default();
-        let mut f = crate::Functions::new(&mut w);
-        crate::read_journal_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
+        let mut w = crate::world::World::default();
+        let mut f = crate::scripting::functions::Functions::new(&mut w);
+        crate::world::plots::read_from_save(&mut f, Vec::new(), Vec::new(), Vec::new(), STORY, "");
         assert_eq!(w.interface.story_text, STORY);
     }
 
@@ -12464,7 +12510,7 @@ mod tests {
     /// An item object with its item data, held by `owner` (OBJECT_INVALID for none).
     fn cc_item(w: &mut World, tag: &str, owner: u32) -> u32 {
         let id = w.add(ObjectType::Item, tag, "", OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate::default());
+        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.owner = owner;
         w.get_mut(id).unwrap().item = Some(data);
         id
@@ -12483,7 +12529,7 @@ mod tests {
             .map(|i| cc_item(&mut w, &format!("i{i}"), OBJECT_INVALID))
             .collect();
         for &id in &ids {
-            crate::party::set_ai_level(&mut w, id, 2);
+            crate::game::party::set_ai_level(&mut w, id, 2);
         }
         assert_eq!(w.slice.list(2), ids.as_slice(), "fixture: listed");
         w.destroy(ids[1]);
@@ -12496,7 +12542,7 @@ mod tests {
     fn cc_item_destructor_0x00755f60_an_unlevelled_item_changes_no_list() {
         let mut w = World::default();
         let listed = cc_item(&mut w, "listed", OBJECT_INVALID);
-        crate::party::set_ai_level(&mut w, listed, 0);
+        crate::game::party::set_ai_level(&mut w, listed, 0);
         let lists: Vec<Vec<u32>> = (0..5).map(|l| w.slice.list(l).to_vec()).collect();
         let plain = cc_item(&mut w, "plain", OBJECT_INVALID);
         w.destroy(plain);
@@ -12831,7 +12877,7 @@ mod tests {
         let kept = cc_item(&mut w, "kept", c);
         let o = w.get_mut(c).unwrap();
         o.inventory = vec![packed, kept];
-        o.equipped.insert(crate::items::SLOT_MAIN, worn);
+        o.equipped.insert(crate::game::items::SLOT_MAIN, worn);
         w.destroy(packed);
         w.destroy(worn);
         let o = w.get(c).unwrap();
@@ -12845,10 +12891,10 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+        crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("group", 1);
-        crate::combat::perception::cache_hostility(&mut w, c);
+        crate::game::combat::perception::cache_hostility(&mut w, c);
         w.set_dead_for_test(c, false);
         w.switch_mode(GameMode::Explore, true);
         (w, c)
@@ -13207,7 +13253,7 @@ mod tests {
     /// An item as the template path makes it (`CreateFromTemplate`, items/inventory.rs): of type item, with its values.
     fn add_item(w: &mut World, tag: &str, owner: u32) -> u32 {
         let id = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate::default());
+        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.owner = owner;
         w.get_mut(id).unwrap().item = Some(data);
         id
@@ -13279,11 +13325,11 @@ mod tests {
         let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
         let held_elsewhere = add_item(&mut w, "gen_im_potion", other);
         assert_eq!(
-            crate::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", held_elsewhere),
+            crate::game::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", held_elsewhere),
             Some(held_elsewhere)
         );
         assert_eq!(
-            crate::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", other),
+            crate::game::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", other),
             None
         );
     }
@@ -13292,9 +13338,9 @@ mod tests {
 /// The world's objects as a load and a save meet them: a placeable's saved roll, a creature's gore.
 #[cfg(test)]
 mod object_rule_tests {
-    use crate::ObjectType;
     use crate::math::Vec3;
     use crate::test_support::world;
+    use crate::world::ObjectType;
 
     /// `CCObject::SaveToStruct` (0x00697EE0): a model's orientation (`AnimBase::GetOrientation` 0x00A5CD00, called at 0x00697F57) where the
     /// holder answers one, else yaw and elevation of +0x130 with no roll (0x00697F5E..0x00697F81). A placeable with no model keeps no roll.
@@ -13312,7 +13358,7 @@ mod object_rule_tests {
             roll,
             "a model keeps the file's quaternion"
         );
-        w.get_mut(p).unwrap().state.insert(crate::NO_MODEL, 1);
+        w.get_mut(p).unwrap().state.insert(crate::world::NO_MODEL, 1);
         let saved = w.get(p).unwrap().saved_rotation();
         /// Fixture: the largest Y component taken as no roll.
         const NO_ROLL: f32 = 1e-3;
@@ -13511,7 +13557,7 @@ mod saved_tests {
     /// variable is not written at all, however it was set.
     #[test]
     fn only_changed_variables_of_the_five_types_are_written() {
-        use crate::Value;
+        use crate::scripting::value::Value;
         let mut l = Locals::default();
         l.ints.declare("DECLARED".into(), 5);
         l.floats.insert("F".into(), 1.5);
@@ -13587,7 +13633,7 @@ mod saved_tests {
     /// writes no value: a location, event, effect, command, player or item-property local is not written.
     #[test]
     fn write_value_field_0x00702bc0_other_types_write_nothing() {
-        use crate::Value;
+        use crate::scripting::value::Value;
         let mut l = Locals::default();
         l.locations.insert("L".into(), Location::default());
         l.events.insert("E".into(), EventData::new(1));

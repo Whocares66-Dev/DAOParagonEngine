@@ -59,7 +59,7 @@ const LAST_NATIVE: i32 = 11;
 /// effects.gda's number among the m2da tables.
 const TABLE_EFFECTS: i32 = 136;
 
-use crate::tables::TABLE_APPEARANCE;
+use crate::TABLE_APPEARANCE;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
 pub const FLAG_DISABLE_COMBAT: i32 = 4;
@@ -103,7 +103,7 @@ pub fn effects_flags(world: &World, data: Option<&dyn crate::world::game::Data>,
 /// flags) over the selection (`CCParty` +0x194), from 0xFFFFFFFF: with nobody selected it is all ones (DAOLib dev/GUI.md,
 /// "The cursor"). The attack cursor tests its bit 4 ([`FLAG_DISABLE_COMBAT`], `test bl, 4` at 0x0070CE4A).
 pub fn common_effect_flags(world: &World, data: Option<&dyn crate::world::game::Data>) -> i32 {
-    crate::party::selection(world)
+    crate::game::party::selection(world)
         .into_iter()
         .fold(-1, |all, o| all & effects_flags(world, data, o))
 }
@@ -429,7 +429,7 @@ pub fn apply_visual_effect(
 
 /// A use's conjure effect as its builder adds it (`Commands::UseAbilityStart` 0x00743F50, 0x007446DA..0x0074479A): for
 /// a `ConjureVFX` above 0, a new visual effect (`CGameEffect(4)` 0x00A652A0, taking the next effect id) of duration type 2
-/// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::combat::ability::conjure_effect_ms`]; the
+/// and `duration_ms` (the conjure's ms over its speed, truncated: [`crate::game::combat::ability::conjure_effect_ms`]; the
 /// effect's +0x2C is milliseconds, `CGameEffect::AddElapsed` 0x0079F2A0), its creator the caster (0x0079F410), its ability,
 /// its int 0 the row, and its visual held (flag and int [`HELD`] of its engine arguments 1); added to the caster's effects
 /// at once (`SEffectsHolder::AddEffect`, the call at 0x0074479A), so the scripts see it from the command's start, before
@@ -440,7 +440,7 @@ pub fn add_conjure_effect(f: &mut Functions<'_>, caster: u32, row: i32, ability:
     }
     let mut e = f.new_effect(TYPE_VISUAL_EFFECT, caster);
     e.duration_type = DURATION_TEMPORARY;
-    e.duration = duration_ms as f32 / crate::ai_slice::MS_PER_SECOND;
+    e.duration = duration_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND;
     e.ability = ability;
     e.ints = vec![row];
     put(&mut e.marks, HELD, 0, 1);
@@ -558,7 +558,7 @@ pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i3
 /// its visual before it is dropped. The host starts a visual on the frame it is asked (`World::instant_visuals`), so its
 /// first age finds it started.
 pub fn age_effects(functions: &mut Functions<'_>, holder: u32) {
-    if !crate::creature_update::object_updates(functions.world, holder) {
+    if !crate::game::creature_update::object_updates(functions.world, holder) {
         return;
     }
     age_listed(functions, holder);
@@ -616,7 +616,7 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
         .map(|e| e.id)
         .collect();
     if dropped {
-        crate::creature_update::mark_effects_dirty(functions.world, holder); // the holder's slot 0x34 (0x0069EB30)
+        crate::game::creature_update::mark_effects_dirty(functions.world, holder); // the holder's slot 0x34 (0x0069EB30)
     }
     for id in due {
         functions.remove_effect(holder, id);
@@ -639,7 +639,7 @@ fn advance_death(functions: &mut Functions<'_>, creature: u32) {
     if !functions.world.update_held(creature) {
         functions.drop_dying_health(creature);
     }
-    let runs = crate::creature_update::object_updates(functions.world, creature); // the tick 0x007AB313
+    let runs = crate::game::creature_update::object_updates(functions.world, creature); // the tick 0x007AB313
     if due.is_some_and(|t| functions.world.now >= t) && runs {
         finish_death(functions, creature);
     }
@@ -650,7 +650,7 @@ fn advance_death(functions: &mut Functions<'_>, creature: u32) {
 #[cfg(test)]
 pub(crate) fn expire_effects(functions: &mut Functions<'_>) {
     for holder in functions.world.update_order() {
-        if crate::creature_update::object_updates(functions.world, holder) {
+        if crate::game::creature_update::object_updates(functions.world, holder) {
             age_listed(functions, holder);
         }
     }
@@ -692,7 +692,7 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 
 /// The pictures an object's held effects make when its graphics are placed, it is made active (`ResumeEffects` 0x006978F0) or
 /// a weapon of it is wielded: each held effect with a row ([`visual_of`]), by its id.
-pub fn held_pictures(world: &crate::World, object: u32) -> Vec<(i32, i64)> {
+pub fn held_pictures(world: &crate::world::World, object: u32) -> Vec<(i32, i64)> {
     world
         .get(object)
         .map(|o| {
@@ -709,7 +709,7 @@ pub fn held_pictures(world: &crate::World, object: u32) -> Vec<(i32, i64)> {
 /// (`HasAnimationModel` 0x00694FC0 on +0x154, or its slot +0x14; tested at 0x00697879). Then the row is placed on the
 /// object itself, its own id as the owner (0x0069788B) and with no location (VfxManager::Get with 0 places, 0x00697887).
 ///
-/// Slot 0xA0 is `CCObject::GetArea` (0x00695CD0, [`crate::World::area`]: the area the object's own area id names) for
+/// Slot 0xA0 is `CCObject::GetArea` (0x00695CD0, [`crate::world::World::area`]: the area the object's own area id names) for
 /// every kind but an item, whose `CCItem::GetArea` (0x00753030) never reads the item's own area id: it asks the slot
 /// 0xA0 of the object holding it (the holder link +0x4E8, found by `GetObjectById` at 0x00753047), and answers none
 /// for an item nobody holds (0x0075303B) or whose holder is no game object (the party's pool, 0x0075304E). So a
@@ -718,11 +718,11 @@ pub fn held_pictures(world: &crate::World, object: u32) -> Vec<(i32, i64)> {
 /// Not ported: the area's +0x234 refusal (0x0069786E), which holds only while a save is read (0x0068B36D), when
 /// Paragon asks for no pictures; and the answer (0x006978A3 the place's, 0x006978AC the id passed in), which no
 /// caller in Paragon reads.
-pub fn s_effects_holder_create_visual(world: &crate::World, object: u32, graphics_placed: bool) -> bool {
+pub fn s_effects_holder_create_visual(world: &crate::world::World, object: u32, graphics_placed: bool) -> bool {
     let Some(o) = world.get(object) else { return false };
     let area = match (o.kind, &o.item) {
-        (crate::ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
-        (crate::ObjectType::Item, None) => None,
+        (crate::world::ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
+        (crate::world::ObjectType::Item, None) => None,
         _ => world.area(object),
     };
     area.is_some() && graphics_placed
@@ -746,11 +746,11 @@ pub const EFFECT_TYPE_AOE: i32 = 5;
 /// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
 /// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
 /// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
-pub fn visual_of(e: &crate::EffectData) -> Option<i64> {
+pub fn visual_of(e: &crate::game::effects::EffectData) -> Option<i64> {
     // An effect listed invalid (refused by its apply, `EffectsManager::AddEffect` 0x007A1920 lists it all the same) started no
     // visual (0x007A0E30 answers 3 before any handler), and an instant one's visual is played once from
     // `World::instant_visuals`: neither is held, though each stays listed until its holder's next age.
-    if e.invalid || e.duration_type == crate::DURATION_INSTANT {
+    if e.invalid || e.duration_type == crate::game::effects::DURATION_INSTANT {
         return None;
     }
     // An innate visual stopped by its holder's death draws nothing: its stop (`Pictures::stops`) plays its cessation, and its
@@ -760,7 +760,7 @@ pub fn visual_of(e: &crate::EffectData) -> Option<i64> {
         return None;
     }
     match e.kind {
-        crate::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
+        crate::game::effects::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
         // The shimmer's, where its visual is made (engine int 2 the row `ApplyVisualEffect` 0x007A00A0 copied there): with the
         // LootShimmer option off none is, though its int 0 holds the row all the same (`ApplyEffectType2` 0x007A01A0).

@@ -3,10 +3,10 @@
 //! (IGraphicsInternal slots 63 and 64, 0x005273B0 and 0x005274C0, called by GameModeDialog::Enter 0x0068FE4C and
 //! Leave 0x0069110D, GameModeCutscene::Enter 0x006929B6 and Leave 0x006924A0). On a narrower window nothing changes.
 //!
-//! The rectangle ([`crate::screenshot::rectangle`]) is worked out once, on entering. A resize inside the mode gives the
+//! The rectangle ([`crate::rendering::screenshot::rectangle`]) is worked out once, on entering. A resize inside the mode gives the
 //! camera the whole window and leaves the interface where it was, as slot 17 (0x00527A70) does.
 
-use crate::screenshot::{Rectangle, rectangle};
+use crate::rendering::screenshot::{Rectangle, rectangle};
 
 /// Where the camera and the interface are drawn.
 #[derive(Default, Debug, Clone, PartialEq)]

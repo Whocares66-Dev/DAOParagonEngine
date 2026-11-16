@@ -180,7 +180,7 @@ impl EffectLibrary {
     ) -> Result<EffectAsset, String> {
         let id = row.id;
         // Trimmed of spaces and tabs (0x007EA809); a model of only those (or none) makes the exe's `substr` throw.
-        let Some(model) = paragon_core::ec_string::trim(model, &paragon_core::ec_string::SPACE_AND_TAB) else {
+        let Some(model) = paragon_core::trim(model, &paragon_core::SPACE_AND_TAB) else {
             return Err("its row names no model".into());
         };
         let model = model.to_ascii_lowercase();

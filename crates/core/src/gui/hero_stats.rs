@@ -5,11 +5,11 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::combat::abilities::{SKILL, SPELL, TALENT};
-use crate::combat::{HEALTH, MANA_STAMINA};
-use crate::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
+use crate::TABLE_ABILITIES;
+use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
+use crate::game::combat::{HEALTH, MANA_STAMINA};
+use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::scripting::functions::Functions;
-use crate::tables::TABLE_ABILITIES;
 use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL, property};
 use crate::world::{Object, ObjectType};
 
@@ -270,7 +270,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
     };
     let value = |id: i32, kind: i32| property(world, hero, id, kind) as i32;
 
-    let area = crate::party::selection::current_area(world)
+    let area = crate::game::party::selection::current_area(world)
         .and_then(|a| world.get(a))
         .and_then(text)
         .unwrap_or_default();
@@ -366,7 +366,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
         root.children.push(list);
     }
 
-    let active = crate::items::active_set(world, hero);
+    let active = crate::game::items::active_set(world, hero);
     let mut equipped = Element::new("EquippedItems");
     equipped.set_attribute("ActiveSet", active);
     let worn = h.equipped.iter().map(|(&slot, &item)| (slot, item, false));
@@ -420,7 +420,7 @@ pub fn write_hero_stats_xml(f: &Functions<'_>, players: &Path, folder: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::{ItemData, ItemTemplate};
+    use crate::game::items::{ItemData, ItemTemplate};
     use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;

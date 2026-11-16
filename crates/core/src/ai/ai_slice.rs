@@ -21,7 +21,7 @@
 //! with the frame's own `ObjectTimer`: `UpdateFade`, and slot 0x160 (`CCCreature::RefreshIsInParty` 0x006BD4D0), which runs
 //! `UpdateMovement` (slot 0x110, 0x006BB890: the blocked count, the movement controller, the creature's placing), the
 //! movement sounds, animation events, body tilt, look-at, the cooldowns' tick, the melee rings' centres, the quickbar and the
-//! selection ring; then the `VfxManager` and the animation manager. That function has a throttle of its own, [`crate::creature_throttle`]
+//! selection ring; then the `VfxManager` and the animation manager. That function has a throttle of its own, [`crate::game::creature_throttle`]
 //! (`ThrottleUpdate` 0x006A5200, dt accumulated in +0xD00): a creature that is not in the party and whose model is not flagged
 //! (+0xCFC clear) runs it only once 0.1 s, 0.2 s or 0.5 s of dt (by the model holder's level of detail) has gathered, and is then
 //! given all of it; the global byte 0x00C021C0 that enables it is 1 and nothing writes it. The host gates its movement, tilt and
@@ -429,12 +429,12 @@ impl SliceState {
         }
     }
 
-    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged ([`crate::creature_throttle::flagged`]).
+    /// The host's answer for `UpdateByte0xCFC` this frame: the creatures whose model is flagged ([`crate::game::creature_throttle::flagged`]).
     pub fn set_flagged(&mut self, ids: impl IntoIterator<Item = u32>) {
         self.flagged = Some(ids.into_iter().collect());
     }
 
-    /// The creature's byte +0xCFC. The throttle ([`crate::creature_throttle`]) and the approach's standing limit
+    /// The creature's byte +0xCFC. The throttle ([`crate::game::creature_throttle`]) and the approach's standing limit
     /// (`approach::fighting`) read it. Before the host has said, set.
     pub fn is_flagged(&self, id: u32) -> bool {
         self.flagged.as_ref().is_none_or(|f| f.contains(&id))
@@ -489,7 +489,7 @@ impl SliceState {
     }
 }
 
-/// The level an object is listed at: a creature's stored level (+0x2B0, `crate::party::ai_level`); a placeable, a trigger and
+/// The level an object is listed at: a creature's stored level (+0x2B0, `crate::game::party::ai_level`); a placeable, a trigger and
 /// an area of effect join level 0 as they are made (`AIMaster::SetAILevel(this, 0)` in `CCPlaceable::InitFields` at
 /// 0x0074EF7A, `CCTrigger::CCTrigger` at 0x0079B20B, `CCAreaOfEffectObject::CCAreaOfEffectObject` at 0x007E6085) and keep
 /// it unless a script sets another; an item is made in no list (it starts at -1) and joins one only where a script sets its
@@ -508,7 +508,7 @@ fn listed_level(world: &crate::world::World, id: u32) -> Option<usize> {
     ) {
         return None;
     }
-    let level = crate::party::held_ai_level(world, id);
+    let level = crate::game::party::held_ai_level(world, id);
     usize::try_from(level).ok().filter(|l| *l < LEVELS)
 }
 
@@ -580,7 +580,7 @@ pub fn begin_frame(world: &mut crate::world::World, frame_ms: f32, loading: bool
 /// read before it, after the updates before it have run (0x0064B0C0), so the budget is measured. A creature whose active
 /// byte (+0x2C5) is clear keeps its place in the round-robin and is passed by (0x0064B12F). Taking it is its update's start:
 /// it is due from now on, and its `ObjectTimer` is read (0x006BE58D) unless it is a conversation's participant, whose
-/// update returns before (the host's [`crate::creature_update`] gates then skip its parts). A creature's first update
+/// update returns before (the host's [`crate::game::creature_update`] gates then skip its parts). A creature's first update
 /// finds the timer unset and only sets it: it is given 0 ms (0x006FA1D0's first branch writes +0 and +4, not +8).
 pub fn next_creature(world: &mut crate::world::World) -> Option<u32> {
     let mut state = std::mem::take(&mut world.slice);
@@ -1136,7 +1136,7 @@ mod tests {
                     area,
                     Vec3::ZERO,
                 );
-                crate::party::clear_ai_level(w, id);
+                crate::game::party::clear_ai_level(w, id);
                 id
             })
             .collect()
@@ -1148,10 +1148,10 @@ mod tests {
     fn level_list_remove_erases_a_listed_object() {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 1);
-        crate::party::set_ai_level(&mut w, ids[0], 1);
+        crate::game::party::set_ai_level(&mut w, ids[0], 1);
         assert_eq!(w.slice.list(1), &[ids[0]]);
-        w.get_mut(ids[0]).unwrap().state.insert(crate::party::AI_LOCK, 0);
-        crate::party::set_ai_level(&mut w, ids[0], 2);
+        w.get_mut(ids[0]).unwrap().state.insert(crate::game::party::AI_LOCK, 0);
+        crate::game::party::set_ai_level(&mut w, ids[0], 2);
         assert!(w.slice.list(1).is_empty());
         assert_eq!(w.slice.list(2), &[ids[0]]);
     }
@@ -1163,7 +1163,7 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 3);
         for id in &ids {
-            crate::party::set_ai_level(&mut w, *id, 1);
+            crate::game::party::set_ai_level(&mut w, *id, 1);
         }
         assert_eq!(w.slice.list(1), ids.as_slice(), "fixture: listed");
         w.destroy(ids[1]);
@@ -1176,10 +1176,10 @@ mod tests {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 4);
         for id in &ids {
-            crate::party::set_ai_level(&mut w, *id, 1);
+            crate::game::party::set_ai_level(&mut w, *id, 1);
         }
-        w.get_mut(ids[1]).unwrap().state.insert(crate::party::AI_LOCK, 0);
-        crate::party::set_ai_level(&mut w, ids[1], 2);
+        w.get_mut(ids[1]).unwrap().state.insert(crate::game::party::AI_LOCK, 0);
+        crate::game::party::set_ai_level(&mut w, ids[1], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[2], ids[3]]);
     }
 
@@ -1192,7 +1192,7 @@ mod tests {
         let (a, b, c) = (ids[0], ids[1], ids[2]);
         w.slice.lists[1] = vec![a, b, a, c, a];
         w.get_mut(a).unwrap().state.insert("ai_level", 1);
-        crate::party::set_ai_level(&mut w, a, 2);
+        crate::game::party::set_ai_level(&mut w, a, 2);
         assert_eq!(w.slice.list(1), &[b, c]);
         assert_eq!(w.slice.list(2), &[a]);
     }
@@ -1203,10 +1203,10 @@ mod tests {
     fn level_list_remove_leaves_the_list_for_an_object_not_in_it() {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 3);
-        crate::party::set_ai_level(&mut w, ids[0], 1);
-        crate::party::set_ai_level(&mut w, ids[1], 1);
+        crate::game::party::set_ai_level(&mut w, ids[0], 1);
+        crate::game::party::set_ai_level(&mut w, ids[1], 1);
         w.get_mut(ids[2]).unwrap().state.insert("ai_level", 1);
-        crate::party::set_ai_level(&mut w, ids[2], 2);
+        crate::game::party::set_ai_level(&mut w, ids[2], 2);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
         assert_eq!(w.slice.list(2), &[ids[2]]);
         assert_eq!(w.get(ids[2]).unwrap().state.get("ai_level"), Some(&2));
@@ -1218,10 +1218,10 @@ mod tests {
     fn level_list_add_unique_appends_an_object_not_listed() {
         let mut w = crate::world::World::default();
         let ids = unlevelled(&mut w, 3);
-        crate::party::set_ai_level(&mut w, ids[0], 1);
-        crate::party::set_ai_level(&mut w, ids[1], 1);
+        crate::game::party::set_ai_level(&mut w, ids[0], 1);
+        crate::game::party::set_ai_level(&mut w, ids[1], 1);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1]]);
-        crate::party::set_ai_level(&mut w, ids[2], 1);
+        crate::game::party::set_ai_level(&mut w, ids[2], 1);
         assert_eq!(w.slice.list(1), &[ids[0], ids[1], ids[2]]);
     }
 
@@ -1234,7 +1234,7 @@ mod tests {
         let (a, b, c) = (ids[0], ids[1], ids[2]);
         // `a` holds no level (so `ClearAILevel` takes it from no list) yet is listed at level 2.
         w.slice.lists[2] = vec![b, a, c];
-        crate::party::set_ai_level(&mut w, a, 2);
+        crate::game::party::set_ai_level(&mut w, a, 2);
         assert_eq!(w.slice.list(2), &[b, a, c]);
     }
 
@@ -1246,7 +1246,7 @@ mod tests {
         let ids = unlevelled(&mut w, 2);
         let (a, b) = (ids[0], ids[1]);
         w.slice.lists[2] = vec![a, b];
-        crate::party::set_ai_level(&mut w, a, 2);
+        crate::game::party::set_ai_level(&mut w, a, 2);
         assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&2));
         assert_eq!(w.slice.list(2), &[a, b]);
     }

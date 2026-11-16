@@ -3,7 +3,7 @@
 //! leave, the listener's reverb stack, the renderer's three reverb groups with their fade, and which reverb an event
 //! sends to. The host plays; these say what to play and when.
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use crate::math::{Vec2, Vec3};
 
 pub mod emitters;
@@ -708,10 +708,10 @@ pub struct MusicVolumeTrigger {
 
 impl MusicVolumeTrigger {
     /// A trigger as its `.are` gives it (`CCTriggerAudioMusicVolume::ReadFields` 0x00799AD0): the delays are milliseconds
-    /// there and seconds once loaded, the integer times the double 0.001 ([`SECONDS_PER_MS`](crate::ai_slice::SECONDS_PER_MS),
+    /// there and seconds once loaded, the integer times the double 0.001 ([`SECONDS_PER_MS`](crate::ai::ai_slice::SECONDS_PER_MS),
     /// 0x00AE7118) rounded to a float (`FILD`, `FMUL double`, `FSTP float` at 0x00799B29 and 0x00799B56).
     pub fn from_file(enter_state: i32, exit_state: i32, enter_delay_ms: i32, exit_delay_ms: i32) -> Self {
-        let seconds = |ms: i32| (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS) as f32;
+        let seconds = |ms: i32| (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32;
         Self {
             enter_state,
             exit_state,
@@ -1693,7 +1693,7 @@ pub fn release_clip_attachments<V>(
     length_seconds: f32,
 ) -> Vec<V> {
     let gone = release_named(attached, name);
-    let length_ms = (f64::from(length_seconds) * f64::from(crate::ai_slice::MS_PER_SECOND)) as i32;
+    let length_ms = (f64::from(length_seconds) * f64::from(crate::ai::ai_slice::MS_PER_SECOND)) as i32;
     if length_ms > 0 { gone } else { Vec::new() }
 }
 
@@ -1755,7 +1755,7 @@ mod clip_sound_tests {
     /// and stops nothing; one of 1 ms stops its sounds.
     #[test]
     fn release_clip_attachments_0x00a603c0_truncates_the_length_to_whole_milliseconds() {
-        let one_ms = 1.0 / crate::ai_slice::MS_PER_SECOND;
+        let one_ms = 1.0 / crate::ai::ai_slice::MS_PER_SECOND;
         let mut attached = kept();
         assert!(release_clip_attachments(&mut attached, "mh_walk", 0.9 * one_ms).is_empty());
         let mut attached = kept();
@@ -3157,7 +3157,7 @@ pub fn emitter_at(position: Vec3) -> Vec3 {
 /// Where `AnimBase::PlayVoice` (0x00A5DA60) puts a model's voice's emitter as it is made: a model whose voice-at-listener
 /// byte (+0x1A8, tested at 0x00A5DBD7) is set has it at the listener's position (`SoundManager::GetListenerPosition`
 /// 0x005B5E70, CALL at 0x00A5DBEC), any other at its own position plus (0, 0, 1.8) ([`emitter_at`]). The byte is set on a
-/// paperdoll's paper creature alone ([`crate::chargen::paper_creature_voice_at_listener`]).
+/// paperdoll's paper creature alone ([`crate::game_modes::chargen::paper_creature_voice_at_listener`]).
 pub fn play_voice_emitter(position: Vec3, voice_at_listener: bool, listener: Vec3) -> Vec3 {
     if voice_at_listener {
         listener
@@ -3377,7 +3377,7 @@ pub struct DuckOrder {
 /// ([`order_rest`]) before its first comma, its spaces removed (0x005B98BB, 0x005B9922), is the category (the whole rest where
 /// it has no comma: `Left` with `Find`'s -1, read as `substr`'s keeping all, INFERRED). Each of the attack, hold and release
 /// (+0x24, +0x28, +0x2C) is then the number the rest past the next comma starts with (`ForScript_StringToFloat` 0x004C09D0,
-/// [`crate::wcstod_f32`]) times 0.001 to seconds, and the dB after them (+0x1C) a gain by `Audio::DecibelsToGain`
+/// [`crate::scripting::strings::wcstod_f32`]) times 0.001 to seconds, and the dB after them (+0x1C) a gain by `Audio::DecibelsToGain`
 /// (0x005B6110, [`decibels_to_gain`]); where a comma is missing the rest is kept and read again (`past_comma`), so the last
 /// number present stands for those after it. An order with a negative release, hold or attack, or a gain outside 0 to 1, is
 /// dropped, not kept on the instance (the tests at 0x005B9B24..0x005B9B50, the record deleted and the project's name logged
@@ -3395,10 +3395,10 @@ pub fn parse_duck_order(name: &str) -> Option<DuckOrder> {
     let db_field = past_comma(release_field);
     let order = DuckOrder {
         category: category.to_ascii_lowercase(), // empty: every category (0x005C3A90)
-        attack: crate::wcstod_f32(attack_field) * MS_TO_SECONDS,
-        hold: crate::wcstod_f32(hold_field) * MS_TO_SECONDS,
-        release: crate::wcstod_f32(release_field) * MS_TO_SECONDS,
-        gain: decibels_to_gain(crate::wcstod_f32(db_field)),
+        attack: crate::scripting::strings::wcstod_f32(attack_field) * MS_TO_SECONDS,
+        hold: crate::scripting::strings::wcstod_f32(hold_field) * MS_TO_SECONDS,
+        release: crate::scripting::strings::wcstod_f32(release_field) * MS_TO_SECONDS,
+        gain: decibels_to_gain(crate::scripting::strings::wcstod_f32(db_field)),
     };
     let refused = order.release < 0.0 || order.hold < 0.0 || order.attack < 0.0 || order.gain > 1.0 || order.gain < 0.0;
     (!refused).then_some(order)
@@ -3700,7 +3700,7 @@ impl<K: Eq + std::hash::Hash + Clone> Ducking<K> {
     }
 
     /// `CClientExoApp::SetPaused` (0x005D6740), what it does to the sound once the pause is let (the flag itself, the
-    /// training mode's refusal and the clocks are [`crate::World::set_paused`]'s): given the game's flag and the mode it is
+    /// training mode's refusal and the clocks are [`crate::world::World::set_paused`]'s): given the game's flag and the mode it is
     /// in, nothing where the flag is as it was (0x005D677A). The sounds are made at the change, not held by the state:
     /// - a pause in explore, combat, death, a conversation or a cutscene (modes 0, 1, 2, 4, 5: 0x005D67FC..0x005D6812) plays
     ///   `OnGamePause` (`ForScript_PlaySound` at 0x005D683C: a new instance with its own ducks, as the modes' events are
@@ -5815,7 +5815,7 @@ mod tests {
     // a float.
     #[test]
     fn a_music_trigger_reads_its_delays_as_milliseconds_times_the_double_thousandth() {
-        let seconds = |ms: i32| (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS) as f32;
+        let seconds = |ms: i32| (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32;
         for ms in [0, 1, 3, 500, 1234, 16_777_217, i32::MAX, -250] {
             let t = MusicVolumeTrigger::from_file(0, 0, ms, ms);
             assert_eq!(t.enter_delay_s, seconds(ms), "{ms}");
@@ -7901,8 +7901,8 @@ mod tests {
 /// A refactor that breaks one of these changes what is heard, so the test names the exe function it holds.
 #[cfg(test)]
 mod audio_tests {
-    use crate::GameMode;
     use crate::audio::{ChannelGroup, CutsceneStart, channel_group_position_ms, cutscene_start, scale_after_cutscene};
+    use crate::gui::GameMode;
     use crate::math::Vec3;
 
     /// SoundEventInstance::Start 0x005BAC80, the cutscene block: in a conversation or a cutscene, an event whose category has no
@@ -8104,7 +8104,10 @@ mod audio_tests {
     /// and nothing lowers it, though its set is changed; a thing that is not a creature has none.
     #[test]
     fn set_sound_set_disable_2da_probabilities_flag_is_raised_and_stays() {
-        use crate::{World, ignores_2da_probabilities, set_ignores_2da_probabilities, set_sound_set};
+        use crate::world::{
+            World,
+            creature::{ignores_2da_probabilities, set_ignores_2da_probabilities, set_sound_set},
+        };
         let mut world = World::default();
         let hero = world.hero();
         assert!(!ignores_2da_probabilities(&world, hero));
@@ -8121,7 +8124,7 @@ mod audio_tests {
     /// that goes away and comes back to the place rustles nowhere. The callers pass no position (0x006A557D: the creature's own).
     #[test]
     fn vegetation_rustle_is_due_by_the_squared_3d_distance_0x006a55c9() {
-        use crate::Rustle;
+        use crate::game::creature_update::Rustle;
         let mut r = Rustle::default();
         r.rustled(Vec3::ZERO, 50); // threshold 0.8 + 0.004 * 50 = 1.0
         assert!((r.threshold - 1.0).abs() < 1e-6);
@@ -8142,7 +8145,7 @@ mod audio_tests {
     /// sound's own gate (0x006A5557) is asked by the caller before any of it.
     #[test]
     fn vegetation_rustle_renews_only_in_vegetation_0x006a55da() {
-        use crate::Rustle;
+        use crate::game::creature_update::Rustle;
         let mut r = Rustle::default();
         assert!(
             !r.due(Vec3::new(5.0, 0.0, 0.0), 0),

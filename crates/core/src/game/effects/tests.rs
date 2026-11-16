@@ -19,7 +19,7 @@ use crate::scripting::commands::{
 use std::sync::Arc;
 
 use super::*;
-use crate::commands::EXECUTE_EFFECT;
+use crate::game::commands::EXECUTE_EFFECT;
 use crate::scripting::functions::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
@@ -365,7 +365,7 @@ fn modify_property_applied_and_removed() {
     // -1000 is above 0 for none: the constructor keeps the first pair alone, as the exe does.
     assert_eq!(effect(&world, &stack[0]).ints, [5]);
     let o = world.get(c).unwrap();
-    let total = crate::combat::property(o, 5, VALUE_TOTAL);
+    let total = crate::game::combat::property(o, 5, VALUE_TOTAL);
     assert_eq!((o.properties[&(5, VALUE_MODIFIER)], total), (2.0, 12.0));
     // Applying the attributes' change by hand: every attribute's modifier moves.
     let mut all = effect(&world, &stack[0]);
@@ -419,7 +419,7 @@ fn modify_property_applied_and_removed() {
     assert_eq!(
         (
             p[&(5, VALUE_MODIFIER)],
-            crate::combat::property(o, 5, VALUE_TOTAL),
+            crate::game::combat::property(o, 5, VALUE_TOTAL),
             p[&(1, VALUE_MODIFIER)]
         ),
         (0.0, 10.0, 0.0)
@@ -459,7 +459,7 @@ fn applied_on_the_party() {
     assert!(world.get(c).unwrap().effects.is_empty());
 }
 
-use crate::combat::tests::call;
+use crate::game::combat::tests::call;
 use Value::{Float as F, Int as I, Object as O};
 
 fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
@@ -810,7 +810,10 @@ fn shimmer(c: u32, id: i32) -> EffectData {
 fn age_effect_0x007a0b10_stops_a_type_2_visual_with_the_option_off_or_in_a_conversation() {
     // Mode 5 is not aged here: the world's pass that ages a holder does not run in a cutscene (`World::update_held`,
     // `GameModeController::Update` 0x00641F90), whose enter stopped the visual already (0x007F2FF0).
-    for (shimmer_on, mode) in [(false, crate::GameMode::Explore), (true, crate::GameMode::Dialog)] {
+    for (shimmer_on, mode) in [
+        (false, crate::gui::GameMode::Explore),
+        (true, crate::gui::GameMode::Dialog),
+    ] {
         let mut w = World::default();
         let c = creature(&mut w, "");
         w.interface.loot_shimmer = shimmer_on;
@@ -834,7 +837,7 @@ fn age_effect_0x007a0b10_makes_a_stopped_type_2_visual_again_and_only_type_2() {
     let mut w = World::default();
     let c = creature(&mut w, "");
     w.interface.loot_shimmer = true;
-    w.interface.game_mode = crate::GameMode::Explore;
+    w.interface.game_mode = crate::gui::GameMode::Explore;
     let mut stopped = shimmer(c, 1);
     stopped.visual_stopped = true;
     let mut other = held(TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 2);
@@ -862,20 +865,26 @@ fn age_effect_0x007a0b10_keeps_a_made_type_2_visual_among_its_holders_pictures()
     use super::apply::{TYPE_2, TYPE_2_ROW};
     let mut w = World::default();
     let c = creature(&mut w, "");
-    w.interface.game_mode = crate::GameMode::Explore;
+    w.interface.game_mode = crate::gui::GameMode::Explore;
     // Applied with the option off: the row in its int 0, no visual made.
     let mut unmade = held(TYPE_2, DURATION_INNATE, 0, c, 1);
     unmade.ints = vec![TYPE_2_ROW];
     w.get_mut(c).unwrap().effects = vec![unmade];
     w.interface.loot_shimmer = false;
     expire(&mut w);
-    assert!(crate::held_pictures(&w, c).is_empty(), "the option off: none made");
+    assert!(
+        crate::game::effects::held_pictures(&w, c).is_empty(),
+        "the option off: none made"
+    );
     w.interface.loot_shimmer = true;
     expire(&mut w);
-    assert_eq!(crate::held_pictures(&w, c), [(1, i64::from(TYPE_2_ROW))]);
-    w.interface.game_mode = crate::GameMode::Dialog;
+    assert_eq!(crate::game::effects::held_pictures(&w, c), [(1, i64::from(TYPE_2_ROW))]);
+    w.interface.game_mode = crate::gui::GameMode::Dialog;
     expire(&mut w);
-    assert!(crate::held_pictures(&w, c).is_empty(), "stopped in a conversation");
+    assert!(
+        crate::game::effects::held_pictures(&w, c).is_empty(),
+        "stopped in a conversation"
+    );
 }
 
 /// Holds a type 2 effect of the duration given, its int 0 the script's 77, on `c` with the LootShimmer option as given, and
@@ -910,7 +919,7 @@ fn apply_effect_type_2_0x007a01a0_starts_no_visual_with_the_option_off() {
     assert!(!e.invalid);
     assert_eq!(e.engine.ints.get(2).copied().unwrap_or(0), 0);
     assert!(w.applied_visuals.is_empty());
-    assert!(crate::held_pictures(&w, c).is_empty());
+    assert!(crate::game::effects::held_pictures(&w, c).is_empty());
 }
 
 /// `ApplyEffectType2` (0x007A01A0) with the option on answers `ApplyVisualEffect`'s (CALL 0x007A00A0 at 0x007A01D7): the
@@ -1355,7 +1364,7 @@ fn at_a_location_on_its_area() {
     let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
     let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
     let at = |w: &mut World| {
-        let l = crate::commands::Location {
+        let l = crate::game::commands::Location {
             area,
             position: Vec3::new(1.0, 2.0, 3.0),
             facing: 90.0,
@@ -1737,13 +1746,13 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     let caster = creature(&mut world, "keeper");
     let rows = OverwhelmRows;
     let o = world.get_mut(caster).unwrap();
-    o.current = Some(crate::commands::CommandData {
-        kind: crate::commands::USE_ABILITY,
+    o.current = Some(crate::game::commands::CommandData {
+        kind: crate::game::commands::USE_ABILITY,
         ints: vec![90129],
         ..Default::default()
     });
-    o.commands.push_back(crate::commands::CommandData {
-        kind: crate::commands::WAIT,
+    o.commands.push_back(crate::game::commands::CommandData {
+        kind: crate::game::commands::WAIT,
         ..Default::default()
     });
     apply_with_data(
@@ -1763,13 +1772,20 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     assert!(execute.is_static);
     // Not an INSTANT effect: the command carries nothing (0x00695F71).
     assert!(execute.ints.is_empty() && execute.objects.is_empty());
-    assert_eq!(o.previous.as_ref().map(|c| c.kind), Some(crate::commands::USE_ABILITY));
+    assert_eq!(
+        o.previous.as_ref().map(|c| c.kind),
+        Some(crate::game::commands::USE_ABILITY)
+    );
     assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 5.567).abs() < 1e-5));
     let (_, q) = world.next_due_to().unwrap();
-    assert_eq!(q.event.kind, crate::commands::COMMAND_COMPLETE);
+    assert_eq!(q.event.kind, crate::game::commands::COMMAND_COMPLETE);
     assert_eq!(
         q.event.ints,
-        [crate::commands::USE_ABILITY, crate::commands::CLEARED, 90129]
+        [
+            crate::game::commands::USE_ABILITY,
+            crate::game::commands::CLEARED,
+            90129
+        ]
     );
     // A second effect with a priority, not INSTANT, while ExecuteEffect waits queues no other (0x0073C650(0x20)).
     apply_with_data(&mut world, caster, caster, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
@@ -1777,11 +1793,11 @@ fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use
     assert_eq!(o.commands.iter().filter(|c| c.kind == EXECUTE_EFFECT).count(), 1);
     // Taken as current, the 32 is static: a hard clear (a command queued in front with add behaviour 2) leaves it (ClearCurrentCommand 0x0073C730).
     world.start_next(caster);
-    let wait = crate::commands::CommandData {
-        kind: crate::commands::WAIT,
+    let wait = crate::game::commands::CommandData {
+        kind: crate::game::commands::WAIT,
         ..Default::default()
     };
-    crate::commands::queue::queue_command_front(&mut world, caster, wait, 2);
+    crate::game::commands::queue::queue_command_front(&mut world, caster, wait, 2);
     assert_eq!(
         world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
         Some(EXECUTE_EFFECT)
@@ -1871,8 +1887,8 @@ fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
     let mut world = World::default();
     let caster = creature(&mut world, "keeper");
     let o = world.get_mut(caster).unwrap();
-    o.current = Some(crate::commands::CommandData {
-        kind: crate::commands::USE_ABILITY,
+    o.current = Some(crate::game::commands::CommandData {
+        kind: crate::game::commands::USE_ABILITY,
         ints: vec![13002],
         ..Default::default()
     });
@@ -1894,7 +1910,11 @@ fn a_cones_casting_effect_queues_execute_effect_and_clears_the_use() {
     let (_, q) = world.next_due_to().unwrap();
     assert_eq!(
         q.event.ints,
-        [crate::commands::USE_ABILITY, crate::commands::CLEARED, 13002]
+        [
+            crate::game::commands::USE_ABILITY,
+            crate::game::commands::CLEARED,
+            13002
+        ]
     );
 }
 
@@ -1932,8 +1952,8 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
     world.start_next(victim);
     world.add_command(
         victim,
-        crate::commands::CommandData {
-            kind: crate::commands::WAIT,
+        crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
             ..Default::default()
         },
     );
@@ -1943,7 +1963,7 @@ fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
     assert!(world.is_dead(victim));
     assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
     assert_eq!(o.commands.len(), 1);
-    assert_eq!(o.commands[0].kind, crate::commands::WAIT);
+    assert_eq!(o.commands[0].kind, crate::game::commands::WAIT);
 }
 
 #[test]
@@ -1951,8 +1971,8 @@ fn effects_without_an_animation_priority_queue_nothing() {
     let mut world = World::default();
     let target = creature(&mut world, "keeper");
     let rows = OverwhelmRows;
-    world.get_mut(target).unwrap().current = Some(crate::commands::CommandData {
-        kind: crate::commands::WAIT,
+    world.get_mut(target).unwrap().current = Some(crate::game::commands::CommandData {
+        kind: crate::game::commands::WAIT,
         ..Default::default()
     });
     // A damage effect: no row, no priority.
@@ -1966,7 +1986,7 @@ fn effects_without_an_animation_priority_queue_nothing() {
         Some(&rows),
     );
     let o = world.get(target).unwrap();
-    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
+    assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::game::commands::WAIT));
     assert!(o.commands.is_empty());
     // A placeable queues one too: every object has the effects list (`CCObject::CCObject` 0x00699A13, tested at 0x006977C3).
     let p = world.add(ObjectType::Placeable, "p", "p", world.module(), Vec3::ZERO);
@@ -1977,7 +1997,7 @@ fn effects_without_an_animation_priority_queue_nothing() {
         q.current
             .iter()
             .chain(q.commands.iter())
-            .any(|c| c.kind == crate::commands::EXECUTE_EFFECT)
+            .any(|c| c.kind == crate::game::commands::EXECUTE_EFFECT)
     );
 }
 
@@ -1995,8 +2015,8 @@ fn an_update_queues_execute_effect_again_while_the_effect_stands() {
     world.get_mut(c).unwrap().current = None;
     world.add_command(
         c,
-        crate::commands::CommandData {
-            kind: crate::commands::WAIT,
+        crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
             ..Default::default()
         },
     );
@@ -2328,8 +2348,8 @@ fn death_kills_and_hands_the_death_on() {
     world.now = 1.0;
     // What it was doing and had queued (a wait under way, another queued) is dropped.
     for _ in 0..2 {
-        let wait = crate::commands::CommandData {
-            kind: crate::commands::WAIT,
+        let wait = crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
             floats: vec![1.0],
             ..Default::default()
         };
@@ -2353,10 +2373,10 @@ fn death_kills_and_hands_the_death_on() {
     assert!(expire(&mut world).is_empty());
     assert!(world.is_dead(victim));
     assert_eq!(
-        crate::combat::property(
+        crate::game::combat::property(
             world.get(victim).unwrap(),
-            crate::combat::HEALTH,
-            crate::combat::CURRENT
+            crate::game::combat::HEALTH,
+            crate::game::combat::CURRENT
         ),
         0.0
     );
@@ -2581,7 +2601,12 @@ fn creatures_placed_dead_or_playing_dead() {
     Functions::new(&mut world).spawn_dead(faker);
     assert_eq!(simulated(&world), 0);
     // Brought back: no longer placed dead.
-    Functions::new(&mut world).set_property(corpse, crate::combat::HEALTH, crate::world::properties::CURRENT, 20.0);
+    Functions::new(&mut world).set_property(
+        corpse,
+        crate::game::combat::HEALTH,
+        crate::world::properties::CURRENT,
+        20.0,
+    );
     assert!(!world.creature_dead(corpse));
     assert_eq!(world.get(corpse).unwrap().locals.ints[SPAWN_DEAD], 0);
 }
@@ -2589,7 +2614,7 @@ fn creatures_placed_dead_or_playing_dead() {
 /// prj_base's row 3: 10 m/s, no acceleration.
 struct Projectiles;
 
-use crate::combat::ability::PROJECTILES_TABLE;
+use crate::game::combat::ability::PROJECTILES_TABLE;
 
 impl crate::world::game::Data for Projectiles {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -2650,7 +2675,7 @@ fn load_model_0x007e7390_marks_a_projectile_whose_model_fails_for_removal() {
     assert!(world.get(p).unwrap().projectile.as_ref().unwrap().marked_for_removal);
     // The manager's next update, in a frame with game time (`ClientAIMaster::Update` 0x0064A4DB).
     world.now += 0.05;
-    crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+    crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     assert!(world.get(p).is_none());
     assert!(world.next_due().is_none(), "no impact");
 }
@@ -2671,9 +2696,9 @@ fn mark_for_removal_0x007e6850_a_marked_projectile_is_not_in_flight() {
     let good = fire(&mut f, 3);
     let flying = |w: &World, id: u32| w.get(id).unwrap().projectile.as_ref().unwrap().in_flight();
     assert!(!flying(&world, broken));
-    assert!(crate::drawn_projectile(world.get(broken).unwrap(), None).is_none());
+    assert!(crate::game::effects::projectiles::drawn_projectile(world.get(broken).unwrap(), None).is_none());
     assert!(flying(&world, good));
-    assert!(crate::drawn_projectile(world.get(good).unwrap(), None).is_some());
+    assert!(crate::game::effects::projectiles::drawn_projectile(world.get(good).unwrap(), None).is_some());
 }
 
 /// Fixture for `CProjectile::LoadModel` (0x007E7390): prj_base's rows 0, `MEASURED_ROW` and `BROKEN_ROW`, each flying at
@@ -2771,7 +2796,9 @@ fn a_projectile_is_drawn_while_it_flies_in_no_area_or_the_one_shown() {
     let scripts = f.fire_projectile(ROW, Vec3::ZERO, Vec3::new(0.0, 1.0, 0.0), OBJECT_INVALID, 0, false, me);
     let placeables = f.add_projectile(ROW, area, Vec3::ZERO, |p| p.launched = true);
     let held = f.add_projectile(ROW, area, Vec3::ZERO, |_| {});
-    let drawn = |w: &World, id: u32, shown: Option<u32>| crate::drawn_projectile(w.get(id).unwrap(), shown).is_some();
+    let drawn = |w: &World, id: u32, shown: Option<u32>| {
+        crate::game::effects::projectiles::drawn_projectile(w.get(id).unwrap(), shown).is_some()
+    };
     for shown in [None, Some(area), Some(other)] {
         assert!(drawn(&world, scripts, shown), "a script's, in no area: {shown:?}");
     }
@@ -2801,7 +2828,7 @@ fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
 #[test]
 fn start_0x007e8700_puts_the_projectile_in_the_area_given() {
     let (mut w, [a, b]) = start_world(Some(1));
-    assert_eq!(crate::controlled_area(&w), b);
+    assert_eq!(crate::game::party::selection::controlled_area(&w), b);
     let id = Functions::new(&mut w).add_projectile(5, a, Vec3::ZERO, |_| {});
     assert_eq!(w.get(id).unwrap().area, a);
 }
@@ -2850,7 +2877,7 @@ fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
     let taken = f.add_projectile(5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
     assert_eq!(w.get(given).unwrap().area, b);
     assert_eq!(w.get(taken).unwrap().area, b);
-    assert_eq!(crate::area_by_x(&w, b), [hero, chest]);
+    assert_eq!(crate::world::creature::area_by_x(&w, b), [hero, chest]);
 }
 
 /// `CProjectile::ComputeStuckPosition` (0x007E6A80) draws the C runtime's `rand` (0x008E6A8E, the call at 0x007E6A90), once a
@@ -2858,7 +2885,7 @@ fn start_0x007e8700_puts_the_projectile_on_no_areas_object_list() {
 /// step nothing stops draws nothing.
 #[test]
 fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
-    use crate::combat::attack::Struck;
+    use crate::game::combat::attack::Struck;
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
@@ -2871,13 +2898,15 @@ fn compute_stuck_position_draws_the_c_runtimes_rand_and_no_other_stream() {
     // The launch, then a step through clear air.
     for _ in 0..2 {
         world.now += 0.05;
-        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| {
+            Vec::new()
+        });
     }
     assert!(!landed(&world));
     assert_eq!(world.random, before, "no stop, no draw");
     // A wall stops the next step.
     world.now += 0.05;
-    crate::effects::projectiles::fly_projectiles(
+    crate::game::effects::projectiles::fly_projectiles(
         &mut world,
         &mut |_, to, _| Some((to, Struck::Wall { surface: None })),
         &mut |_, _, _, _| Vec::new(),
@@ -2915,7 +2944,9 @@ fn client_update_0x0064a2d0_takes_no_marked_projectile_away_until_a_frame_with_g
     let frame = |world: &mut World, secs: f32| {
         world.now += f64::from(secs);
         if world.projectile_update_secs(secs).is_some() {
-            crate::effects::projectiles::fly_projectiles(world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+            crate::game::effects::projectiles::fly_projectiles(world, &mut |_, _, _| None, &mut |_, _, _, _| {
+                Vec::new()
+            });
         }
     };
     frame(&mut world, 0.0);
@@ -2980,7 +3011,7 @@ fn creature_shapes(
 /// alone; nothing without one.
 #[test]
 fn projectiles_fired_land_on_their_event_target() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -3019,10 +3050,10 @@ fn projectiles_fired_land_on_their_event_target() {
     let frames = |w: &mut World, to: f64| {
         while w.now + 0.05 < to {
             w.now += 0.05;
-            crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+            crate::game::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
         }
         w.now = to;
-        crate::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        crate::game::effects::projectiles::fly_projectiles(w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     };
     assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
     // 20 m at 10 m/s: two seconds, after the frame of the launch (0x007E80E0 moves nothing).
@@ -3322,7 +3353,7 @@ fn set_individual_impact_aoe_event_0x0065c580_pops_five_and_pushes_nothing() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -3332,7 +3363,7 @@ fn set_individual_impact_aoe_event_0x0065c580_pops_five_and_pushes_nothing() {
     let mut ops = vec![Op::Const(I(7))];
     ops.extend(args.iter().rev().cloned().map(Op::Const));
     ops.push(Op::Action {
-        command: crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        command: crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         args: 5,
     });
     ops.push(Op::Retn);
@@ -3347,14 +3378,14 @@ fn set_individual_impact_aoe_event_0x0065c580_pops_five_and_pushes_nothing() {
 /// caster it names: the event is delivered to the caller.
 #[test]
 fn set_individual_impact_aoe_event_0x0065c580_is_delivered_to_object_self() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     let caster = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let them = world.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -3363,7 +3394,7 @@ fn set_individual_impact_aoe_event_0x0065c580_is_delivered_to_object_self() {
     call(
         &mut world,
         me,
-        crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(caster), O(them), I(12), l, I(0)],
     );
     world.now = 0.15;
@@ -3376,12 +3407,12 @@ fn set_individual_impact_aoe_event_0x0065c580_is_delivered_to_object_self() {
 /// and due by 1.15 s.
 #[test]
 fn set_individual_impact_aoe_event_0x0065c580_is_due_base_delay_plus_under_150_ms() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -3391,7 +3422,7 @@ fn set_individual_impact_aoe_event_0x0065c580_is_due_base_delay_plus_under_150_m
     call(
         &mut world,
         me,
-        crate::script_commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
+        crate::scripting::commands::SET_INDIVIDUAL_IMPACT_AOE_EVENT,
         &[O(me), O(me), I(12), l, I(1000)],
     );
     world.now = start + 0.999;
@@ -3402,13 +3433,13 @@ fn set_individual_impact_aoe_event_0x0065c580_is_due_base_delay_plus_under_150_m
 
 #[test]
 fn an_individual_impact_runs_the_calling_script() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     let them = world.add(ObjectType::Creature, "them", "them", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::new(1.0, 2.0, 3.0),
         facing: 0.0,
@@ -3432,12 +3463,12 @@ fn an_individual_impact_runs_the_calling_script() {
 /// writes it by that id with its base fields alone (`CAIEvent::WriteToSave` 0x0079BF10: data for 10 and 24 only).
 #[test]
 fn event_handler_0x00698a50_is_sent_the_individual_impact_as_a_named_script_event() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -3459,12 +3490,12 @@ fn event_handler_0x00698a50_is_sent_the_individual_impact_as_a_named_script_even
 /// day stays at or above 0, and carried into the next day (none here) when it does not.
 #[test]
 fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
-    let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+    let l = Functions::new(&mut world).keep_location(crate::game::commands::Location {
         area,
         position: Vec3::new(1.0, 2.0, 3.0),
         facing: 0.0,
@@ -4568,7 +4599,7 @@ fn the_effect_counter_is_kept_across_a_save() {
 /// OnRevive part (the AI level).
 #[test]
 fn a_revive_clears_commands_and_resets_the_dead_time() {
-    use crate::commands::CommandData;
+    use crate::game::commands::CommandData;
     let revive = |simulate: bool| {
         let mut world = World::default();
         let c = creature(&mut world, "");
@@ -4590,7 +4621,7 @@ fn a_revive_clears_commands_and_resets_the_dead_time() {
         }
         o.state.insert("ai_level", 7);
         world.set_dead_for_test(c, true);
-        Functions::new(&mut world).set_property(c, 7, crate::combat::CURRENT, 1.0);
+        Functions::new(&mut world).set_property(c, 7, crate::game::combat::CURRENT, 1.0);
         (world, c)
     };
     let (world, c) = revive(false);
@@ -4649,7 +4680,7 @@ fn a_trap_bolt_hurts_a_creature_it_passes_through_without_a_static_hit() {
     while world.now < 3.0 {
         world.now += 0.05;
         let mut objects = creature_shapes(&asked);
-        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
+        crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     }
     let mut struck = Vec::new();
     while let Some(q) = world.next_due() {
@@ -4677,11 +4708,11 @@ fn sweep_collision_drops_the_projectiles_own_target_from_the_creatures_it_passes
     let asked = std::cell::RefCell::new(Vec::new());
     world.now += 0.05;
     let mut objects = creature_shapes(&asked);
-    crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
+    crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     while world.now < 1.5 {
         world.now += 0.05;
         let mut objects = creature_shapes(&asked);
-        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
+        crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
     }
     while let Some(q) = world.next_due() {
         assert!(!q.event.objects.iter().skip(1).any(|&o| o == target), "{:?}", q.event);
@@ -5406,33 +5437,33 @@ fn read_effect_row_0x00a650c0_reads_the_row_only_for_a_scripted_type() {
 /// (`DestroyPhysicsController`), not before.
 #[test]
 fn a_selected_hero_stays_selected_until_the_death_event_is_raised() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     let mut world = World::default();
     let hero = world.hero();
     world.party_state.selection.clear();
-    crate::party::join_new_game(&mut world);
+    crate::game::party::join_new_game(&mut world);
     let friend = world.add(ObjectType::Creature, "friend", "", world.module(), Vec3::ZERO);
     call(
         &mut world,
         hero,
         706,
-        &[Value::Object(friend), Value::Int(crate::party::ACTIVE)],
+        &[Value::Object(friend), Value::Int(crate::game::party::ACTIVE)],
     );
-    assert_eq!(crate::party::selection(&world), [hero]);
+    assert_eq!(crate::game::party::selection(&world), [hero]);
     let mut functions = Functions::new(&mut world);
     functions.apply_death_effect(hero);
     world.now += 0.5;
     expire(&mut world);
     assert!(world.is_dead(hero));
     assert_eq!(
-        crate::party::selection(&world),
+        crate::game::party::selection(&world),
         [hero],
         "still selected through the fall"
     );
     assert!(world.physics_released.is_empty());
     world.now += DEATH_DELAY;
     expire(&mut world);
-    assert_eq!(crate::party::selection(&world), [friend]);
+    assert_eq!(crate::game::party::selection(&world), [friend]);
     assert_eq!(world.physics_released, [hero]);
 }
 
@@ -6260,7 +6291,10 @@ fn set_active_stops_the_visuals_of_a_deactivated_holder_and_resumes_them() {
     world.set_active(c, false);
     let e = world.get(c).unwrap().effects[0].clone();
     assert!(e.visual_stopped && !e.invalid);
-    assert_eq!(crate::party::band(&world, c), Some(crate::party::DEACTIVATED_BAND));
+    assert_eq!(
+        crate::game::party::band(&world, c),
+        Some(crate::game::party::DEACTIVATED_BAND)
+    );
     world.set_active(c, true);
     super::apply_requested_effects(&mut Functions::new(&mut world));
     assert_eq!(world.applied_visuals, started);
@@ -6796,10 +6830,10 @@ fn resume_effects_0x006978f0_queues_an_invalid_top_even_with_one_queued() {
         .get_mut(c)
         .unwrap()
         .commands
-        .push_back(crate::commands::CommandData {
+        .push_back(crate::game::commands::CommandData {
             kind: EXECUTE_EFFECT,
             is_static: true,
-            ..crate::commands::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         });
     super::request_resume_effects(&mut world, c);
     let mut f = Functions::new(&mut world);
@@ -7130,18 +7164,20 @@ fn sweep_collision_casts_two_side_rays_for_a_wide_model() {
         );
         let asked = std::cell::RefCell::new(Vec::new());
         world.now += FRAME;
-        crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
+        crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut |_, _, _, _| {
+            Vec::new()
+        });
         while world.now < FLOWN {
             world.now += FRAME;
             let mut objects = creature_shapes(&asked);
-            crate::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
+            crate::game::effects::projectiles::fly_projectiles(&mut world, &mut |_, _, _| None, &mut objects);
         }
         assert_eq!(asked.borrow().len() % rays, 0);
         assert!(
             asked
                 .borrow()
                 .iter()
-                .all(|r| r.2 == crate::effects::projectiles::DYNAMIC_MASK)
+                .all(|r| r.2 == crate::game::effects::projectiles::DYNAMIC_MASK)
         );
         let mut got = Vec::new();
         while let Some(q) = world.next_due() {
@@ -7279,7 +7315,9 @@ fn remove_visual_effect_0x007a0150_is_immediate_for_the_item_visual_removals() {
     let c = creature(&mut world, "");
     let area = world.get(c).unwrap().area;
     let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate::default()));
+    world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
+        &crate::game::items::ItemTemplate::default(),
+    ));
     for id in [FIRST_ID, SECOND_ID, 3] {
         hold_visual(&mut world, item, id);
     }
@@ -7298,7 +7336,9 @@ fn item_holding_visuals(world: &mut World, ids: &[i32]) -> u32 {
     let c = creature(world, "");
     let area = world.get(c).unwrap().area;
     let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    world.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate::default()));
+    world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
+        &crate::game::items::ItemTemplate::default(),
+    ));
     for &id in ids {
         hold_visual(world, item, id);
     }
@@ -7711,7 +7751,7 @@ struct Bleeding;
 
 impl crate::world::game::Data for Bleeding {
     fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-        if table != crate::tables::TABLE_APPEARANCE || column != "BCanBleed" {
+        if table != crate::TABLE_APPEARANCE || column != "BCanBleed" {
             return None;
         }
         match row {
@@ -7922,7 +7962,7 @@ impl crate::world::game::Data for Priorities {
         None
     }
     fn m2da_int_hashed(&self, table: i32, column: i32, row: i32) -> Option<i32> {
-        use crate::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
+        use crate::rendering::emitter::{PRIORITY_HASH, VISUAL_EFFECTS};
         self.0
             .iter()
             .find(|&&(id, _)| table == VISUAL_EFFECTS && column as u32 == PRIORITY_HASH && id == row)
@@ -8291,8 +8331,8 @@ fn animated(duration_type: i32, priority: i32) -> EffectData {
 }
 
 /// An ExecuteEffect (32), static, so a hard clear leaves it.
-fn execute_effect_command() -> crate::commands::CommandData {
-    crate::commands::CommandData {
+fn execute_effect_command() -> crate::game::commands::CommandData {
+    crate::game::commands::CommandData {
         kind: EXECUTE_EFFECT,
         is_static: true,
         ..Default::default()
@@ -8425,7 +8465,7 @@ fn holder_of_a_visual() -> (World, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let mut e = held(crate::TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
+    let mut e = held(crate::game::effects::TYPE_VISUAL_EFFECT, DURATION_PERMANENT, 0, c, 1);
     e.ints = vec![7];
     world.get_mut(c).unwrap().effects.push(e);
     (world, c)
@@ -8454,7 +8494,7 @@ fn s_effects_holder_create_visual_0x00697830_an_items_area_is_its_holders() {
     let (mut world, c) = holder_of_a_visual();
     let area = world.get(c).unwrap().area;
     let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
-    let mut data = crate::ItemData::of(&crate::ItemTemplate {
+    let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
         base_item: 1,
         stack: 1,
         ..Default::default()
@@ -8489,7 +8529,7 @@ fn s_effects_holder_create_visual_0x00697830_waits_for_the_graphics() {
 /// (0x0079EC20) ends it and its area's does not; it is placed at no location (0x00697887).
 #[test]
 fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
-    use crate::visual_effect::{EffectObjects, ModelOf, model_object_id};
+    use crate::rendering::visual_effect::{EffectObjects, ModelOf, model_object_id};
     let (world, c) = holder_of_a_visual();
     let area = world.get(c).unwrap().area;
     assert!(s_effects_holder_create_visual(&world, c, true));

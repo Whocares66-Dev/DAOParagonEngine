@@ -117,7 +117,7 @@ impl Cooldown {
 /// list (`Contains` at 0x0071D656) is set cooling for `duration` seconds, a time under 0 taken as 0 (0x0071D66E: a NaN is
 /// kept), its fraction left starting at 1.0; nothing without one. The list holds the ability's own entry, under an empty tag,
 /// for a creature that has the ability, and the item ability's instance for its item's tag (`AddOrUpdateInstance` 0x0062D760,
-/// [`crate::party::item_abilities`]); an ability taken away leaves its entry cooling but off that list (`Remove` 0x0071C7E0),
+/// [`crate::game::party::item_abilities`]); an ability taken away leaves its entry cooling but off that list (`Remove` 0x0071C7E0),
 /// so it is not set again. An entry already cooling is set anew, not added twice (0x0071D6A9).
 pub fn set_cooldown(world: &mut World, creature: u32, ability: i32, tag: &str, duration: f32) {
     let tag = tag.to_ascii_lowercase();
@@ -165,13 +165,13 @@ pub struct CreatureData {
     /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
     /// Its root motion's no-clip byte (+0x6A, `IsRootMotionLunging` 0x006A3CB0): set by a swing's lunge
-    /// (`StartRootMotionLunge` 0x006A3C50, `crate::combat::attack::swing_lunge`) and by the controller turned off
-    /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
+    /// (`StartRootMotionLunge` 0x006A3C50, `crate::game::combat::attack::swing_lunge`) and by the controller turned off
+    /// (`DisableControllerCollision` 0x006A0DF0 at 0x006A0DFB, `crate::ai::movement::disable_controller_collision`), cleared by every command's end (`EndShared`,
     /// the animation's +0xE8..+0xEA). The host eases the place (creature/root_motion.rs).
     pub lunging: bool,
     /// The projectiles it made at "Projectile Load" and has not launched, and the look-at's loaded-shot byte (+0x0E): the
     /// object's queue at +0x158 (end_shared.rs).
-    pub loaded: crate::end_shared::LoadedShots,
+    pub loaded: crate::game::end_shared::LoadedShots,
     /// Its threat table: each enemy, its stored threat (the entry's +4, the scripts') and its proximity term (+8, the
     /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
     /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated"). The one home of both; readers add them.
@@ -191,8 +191,8 @@ pub struct CreatureData {
     pub use_points: Vec<Vec3>,
     /// What its rings' centres were last made from (`CCCreature::UpdateMeleeRingCentre` 0x006A3060 stores each ring's centre at
     /// the ring's +0..+0xC): the place, orientation and crust nodes as they stood then. The rings are placed from this, not the
-    /// creature's place now ([`crate::combat::melee_ring`]); none until it is first made.
-    pub ring_anchor: Option<crate::combat::melee_ring::RingAnchor>,
+    /// creature's place now ([`crate::game::combat::melee_ring`]); none until it is first made.
+    pub ring_anchor: Option<crate::game::combat::melee_ring::RingAnchor>,
     /// The world rotation of each of [`Self::crust_nodes`] (x, y, z, w; the node's slot 0xC, as `GetModelEyePlacement` 0x006CA450
     /// reads the hook's), in the same order; empty where the host gave none (each is then no turn).
     pub crust_turns: Vec<Quat>,
@@ -201,7 +201,7 @@ pub struct CreatureData {
     pub model_turn: Option<Quat>,
     /// Where its model's node `Prop01` (the right hand) is and its world rotation (x, y, z, w), in the game's space, as the
     /// host last posed it: where a plain ranged attack's arrow is held, and the place and turn it leaves with (0x007E80E0,
-    /// DAOLib dev/COMBAT.md:149, [`crate::Flying::held_in`]); none where it has no such node.
+    /// DAOLib dev/COMBAT.md:149, [`crate::game::combat::attack::Flying::held_in`]); none where it has no such node.
     pub prop01: Option<(Vec3, Quat)>,
     /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
     /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
@@ -217,7 +217,7 @@ pub struct CreatureData {
     pub seen_by_party: bool,
     /// The byte at creature +0xA10, the cursor-targeted flag (`CCCreature::SetCursorTargeted` 0x006AAE00): set on the party's
     /// common attack target and cleared on the one before by `UpdateSelectedTargetMarker` (0x00712700,
-    /// [`crate::party::selection::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
+    /// [`crate::game::party::selection::update_selected_target_marker`]); it holds between the explore updates. Its stats floaty
     /// (0x006A52CA) and its selection ring (0x006AAD8A) read it.
     pub cursor_targeted: bool,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,
@@ -259,7 +259,7 @@ pub struct CreatureData {
     pub morph_name: String,
     /// Its portrait record's backdrop (`PortraitProperties` +0x6C, the float attribute `PortraitTint` of the record
     /// `CCCreature::InitMembers` 0x006B4070 makes for every creature) where `GUIPaperdoll::SetPortraitBackground`
-    /// (0x007FF450, [`crate::chargen::set_portrait_background`]) has written it; none: as its portrait renderer's making
+    /// (0x007FF450, [`crate::game_modes::chargen::set_portrait_background`]) has written it; none: as its portrait renderer's making
     /// left it (`PortraitRenderer::ReadPortraitRow` 0x007F3740: its portraits row's, 1 for the hero).
     pub portrait_background: Option<f32>,
     /// Its appearance before `SetAppearanceType` changed it.
@@ -270,16 +270,16 @@ pub struct CreatureData {
     /// `original_appearance`, which `bSetAsOriginal` moves.
     pub first_appearance: Option<i32>,
     /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`, +0xC98); the update raises
-    /// EVENT_TYPE_HEARTBEAT2 ([`crate::creature_update::raise_update_events`]).
+    /// EVENT_TYPE_HEARTBEAT2 ([`crate::game::creature_update::raise_update_events`]).
     pub heartbeat: Option<f32>,
     /// The update's own timers: the heartbeat's and the roam check's.
-    pub timers: crate::creature_update::UpdateTimers,
+    pub timers: crate::game::creature_update::UpdateTimers,
     /// Its class list (+0x544, `ClassRank`s: the class at +0x58, the rank at +0x68), in its order: a save's
     /// (SavegameCreatureClassRankList) as loaded, then as `SetClassRank` changes it (creature.rs). The first entry of a class
     /// answers for it.
     pub class_ranks: Vec<(i32, i32)>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
-    pub attack: crate::combat::attack::AttackRecord,
+    pub attack: crate::game::combat::attack::AttackRecord,
     /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the
     /// trails of its main and off hand weapons, 0x00A676F0); the host draws them (trails.rs).
     pub weapon_trail: bool,
@@ -294,10 +294,10 @@ pub struct CreatureData {
     pub modal: Vec<i32>,
     /// The blend-tree changes its modal abilities asked for and the host has not played (`Engine_SetModalAbilityGUI`
     /// 0x0071DA90 and `SwitchModalAbilityOff` 0x006B9970): the host drains it.
-    pub blend_tree_changes: Vec<crate::combat::modal::BlendTreeChange>,
+    pub blend_tree_changes: Vec<crate::game::combat::modal::BlendTreeChange>,
     /// What the interface is to be told of its modal abilities (`SetAbilityGuiAttribute` from 0x0071DA90): the last value
-    /// per ability, kept as the instance's Status is (the HUD's quickbar reads it, `ability_status`): [`AbilityGuiAttribute`](crate::combat::modal::AbilityGuiAttribute).
-    pub ability_gui: Vec<crate::combat::modal::AbilityGuiAttribute>,
+    /// per ability, kept as the instance's Status is (the HUD's quickbar reads it, `ability_status`): [`AbilityGuiAttribute`](crate::game::combat::modal::AbilityGuiAttribute).
+    pub ability_gui: Vec<crate::game::combat::modal::AbilityGuiAttribute>,
     /// `AbilityUpkeepCost` (creature+0x754, value +0x760): the sum of float 0 of the held upkeep effects (0x3F8), which the
     /// effects manager hands holder slot 0x80 (0x0069EB40) after an apply or removal of one (0x007A11BD, 0x007A0A57). The
     /// scripts pass each cost negative. Not saved; 0 after a load.
@@ -318,7 +318,7 @@ pub struct CreatureData {
     pub tree_orders: Vec<crate::world::properties::TreeOrder>,
     /// The trees applied as temporary (the creature's list at +0xCA0, which `ApplyAnimationTree` 0x006B5B30 adds a name to where
     /// its flag is set, `FUN_0054b380` for kinds 0 and 1): what `RemoveTemporaryAnimationTrees` (0x006B5D00) takes off again
-    /// ([`World::remove_temporary_animation_trees`](crate::World::remove_temporary_animation_trees)). A deathblow's lent tree is one.
+    /// ([`World::remove_temporary_animation_trees`](crate::world::World::remove_temporary_animation_trees)). A deathblow's lent tree is one.
     pub temporary_trees: Vec<String>,
     /// `ApplyWieldModelTrees` (0x006B78D0) asked the body overlay's slot 0 (`SetBodyOverlayWeightSlot0(0.05)`, for an item whose
     /// EquippableSlots has bit 0x10) and the host has not yet asked it; the host takes it.
@@ -336,7 +336,7 @@ pub struct CreatureData {
     pub items_scaled: bool,
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
-    pub decay: crate::combat::decay::CorpseDecay,
+    pub decay: crate::game::combat::decay::CorpseDecay,
     /// Its pool reference (`CCCreature` +0xB60, `CreaturePoolRef`): the area pool it belongs to and whether it may be taken
     /// (world/pool.rs).
     pub pool: Option<crate::world::pool::PoolRef>,
@@ -346,9 +346,9 @@ pub struct CreatureData {
     pub regions: Vec<u32>,
     /// The ability headers collapsed in its skills' list (`MinimizedAbilityHeaderList` +0x70C, the save's
     /// SavegameCreatureMinimizedSkillHeaderList 16471, read at 0x006BF309 and written at 0x006B2C72), each header a
-    /// `short` cell: [`handle_message_hide_ability_header_message`](crate::handle_message_hide_ability_header_message)
+    /// `short` cell: [`handle_message_hide_ability_header_message`](crate::gui::chains::handle_message_hide_ability_header_message)
     /// (0x006B75B0) adds one, and
-    /// [`handle_message_show_ability_header_message`](crate::handle_message_show_ability_header_message) takes it out.
+    /// [`handle_message_show_ability_header_message`](crate::gui::chains::handle_message_show_ability_header_message) takes it out.
     pub minimized_skill_headers: Vec<i16>,
     /// The same for every other ability type (`MinimizedAbilityHeaderList` +0x728, the save's 16472).
     pub minimized_talent_headers: Vec<i16>,
@@ -444,7 +444,7 @@ pub(crate) fn use_conditions(
         return (true, written);
     }
     if mask & 0xC7 != 0 {
-        let (main, off, two_handed) = crate::items::hand_types(world, data, o);
+        let (main, off, two_handed) = crate::game::items::hand_types(world, data, o);
         let melee = |t: i32| t == 2;
         if mask & 0x4 != 0 {
             // Ranged decides alone (0x0071C3E0).
@@ -535,7 +535,9 @@ pub(crate) fn remove_innate_type_2_effects(f: &mut Functions<'_>, o: u32) {
         x.effects
             .iter()
             .filter(|e| {
-                e.kind == INTERACTIVE_EFFECT_TYPE && e.duration_type == crate::effects::DURATION_INNATE && !e.invalid
+                e.kind == INTERACTIVE_EFFECT_TYPE
+                    && e.duration_type == crate::game::effects::DURATION_INNATE
+                    && !e.invalid
             })
             .map(|e| e.id)
             .collect()
@@ -663,7 +665,7 @@ impl Functions<'_> {
         {
             return;
         }
-        crate::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
+        crate::game::creature_update::raise(self.world, o, MANA_STAM_DEPLETED, Vec::new());
     }
 
     /// Adds to an object's property as the engine's own callers do (the effects'): the health handler's flag 0. The
@@ -720,17 +722,21 @@ impl Functions<'_> {
     /// 0x006BC516); for a party member (+0x4F8, 0x006BC521) the party's tracking again (`UpdateSurvival` 0x00631F30, at
     /// 0x006BC533); slot 0x1B8 with 0 (`SetGlow` 0x006A1B80 at 0x006BC544, black: the host's glow, drawn from state); and,
     /// unless a SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC54D), slot 0x78
-    /// (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::effects::death::on_death`]).
+    /// (`SEffectsHolder_OnDeath` 0x006B3620, [`crate::game::effects::death::on_death`]).
     fn creature_died(&mut self, o: u32, flag: bool) {
         if flag && crate::world::creature::is_immortal(self.world, o) == 0 {
             self.apply_death_effect(o); // slot 0x50 at 0x006BC512
         }
         self.clear_perception_list(o); // CALL 0x006B8D20 at 0x006BC516
-        if crate::party::in_party(self.world, o) {
+        if crate::game::party::in_party(self.world, o) {
             self.refresh_survival(); // CALL 0x00631F30 at 0x006BC533
         }
-        if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
-            crate::effects::death::on_death(self.world, o); // slot 0x78 at 0x006BC561
+        if !self
+            .world
+            .get(o)
+            .is_some_and(crate::game::effects::death::has_simulate_death)
+        {
+            crate::game::effects::death::on_death(self.world, o); // slot 0x78 at 0x006BC561
         }
     }
 
@@ -739,11 +745,11 @@ impl Functions<'_> {
     /// effects removed (slot 0x54, `RemoveDeathEffects` 0x007A0D30, at 0x006BC5A1: each effect of duration type 6, with its
     /// REMOVE_EFFECT); the dead time (+0xC88, decay.rs) back to 0 (0x006BC5A9); for a party member the party's tracking again
     /// (0x006BC5C5); with an area (slot 0xA0 at 0x006BC5D4) `RefreshTriggerMembership` (0x006B2F70 at 0x006BC5E4: the revived
-    /// creature's regions found in the call; [`crate::combat::aoe::refresh_trigger_membership`] returns itself for no area);
+    /// creature's regions found in the call; [`crate::game::combat::aoe::refresh_trigger_membership`] returns itself for no area);
     /// `CREATURE_SPAWN_DEAD` 1 made 0 (0x006BC60B, 0x006BC631); `CCObject::RemoveInnateType2Effects` (0x0069B830 at 0x006BC638,
     /// ID 14237: the valid innate effects of type 2, matchers 0x00651810 = 2, 0x00695400 = 5, 0x006953E0 = 0); and, unless a
     /// SimulateDeath effect is held (`HasSimulateDeath(0)` 0x0079FD80 at 0x006BC644), slot 0x7C (`OnRevive` 0x006B3690,
-    /// [`crate::effects::death::on_revive`]: the look-at enabled and the AI level chosen again).
+    /// [`crate::game::effects::death::on_revive`]: the look-at enabled and the AI level chosen again).
     fn creature_revived(&mut self, o: u32, flag: bool) {
         self.world.clear_all_commands_hard(o); // CALL 0x0073C930 at 0x006BC58C
         if flag {
@@ -752,18 +758,22 @@ impl Functions<'_> {
         if let Some(x) = self.world.get_mut(o) {
             x.creature.decay.dead_ms = 0.0; // +0xC88 at 0x006BC5A9
         }
-        if crate::party::in_party(self.world, o) {
+        if crate::game::party::in_party(self.world, o) {
             self.refresh_survival(); // CALL 0x00631F30 at 0x006BC5C5
         }
-        crate::combat::aoe::refresh_trigger_membership(self.world, o); // CALL 0x006B2F70 at 0x006BC5E4
+        crate::game::combat::aoe::refresh_trigger_membership(self.world, o); // CALL 0x006B2F70 at 0x006BC5E4
         if let Some(x) = self.world.get_mut(o)
-            && x.locals.ints.get(crate::effects::death::SPAWN_DEAD) == Some(&1)
+            && x.locals.ints.get(crate::game::effects::death::SPAWN_DEAD) == Some(&1)
         {
-            x.locals.set_int(crate::effects::death::SPAWN_DEAD, 0); // CALL 0x00703DB0 at 0x006BC631
+            x.locals.set_int(crate::game::effects::death::SPAWN_DEAD, 0); // CALL 0x00703DB0 at 0x006BC631
         }
         remove_innate_type_2_effects(self, o); // CALL 0x0069B830 at 0x006BC638
-        if !self.world.get(o).is_some_and(crate::effects::death::has_simulate_death) {
-            crate::effects::death::on_revive(self.world, o); // slot 0x7C at 0x006BC655
+        if !self
+            .world
+            .get(o)
+            .is_some_and(crate::game::effects::death::has_simulate_death)
+        {
+            crate::game::effects::death::on_revive(self.world, o); // slot 0x7C at 0x006BC655
         }
     }
 
@@ -786,7 +796,7 @@ impl Functions<'_> {
             .map(|x| {
                 x.effects
                     .iter()
-                    .filter(|e| e.duration_type == crate::effects::DURATION_DEATH && !e.invalid)
+                    .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
                     .map(|e| e.id)
                     .collect()
             })

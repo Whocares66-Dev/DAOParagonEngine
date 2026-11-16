@@ -3,9 +3,9 @@
 //! `SetLightIntensity` 0x007D0C80, `SetLightColor` 0x007D0C00), and its flicker's controller (`Instantiate` 0x0055FAC0).
 //! The app chooses which mesh takes which light and fills the registers (render/vfx/lights.rs).
 
-use crate::cutscene::step::Light;
-use crate::emitter::tag;
-use crate::random_wave::RandomWave;
+use crate::conversation::cutscene::step::Light;
+use crate::rendering::emitter::tag;
+use crate::rendering::random_wave::RandomWave;
 
 /// A point light of an effect ("nplt") as it runs: its live colour and radius (its clips' tags 24
 /// and 25 write them, 0x0053C890), whom it lights (MMHNodeLightAffectDomain: 1 the figures, 0 or
@@ -68,7 +68,7 @@ impl LightSim {
 
     /// One `Update` of the controller (0x008156E0), made first if the variation is above 0 (0x0055FC08), then the
     /// factor the colour register is multiplied by (1.0 for a steady light).
-    pub fn tick(&mut self, dt: f64, seed: &mut crate::random_wave::RandomWaveSeed) -> f32 {
+    pub fn tick(&mut self, dt: f64, seed: &mut crate::rendering::random_wave::RandomWaveSeed) -> f32 {
         let (variation, period, delta) = self.wave;
         if self.flicker.is_none() && variation > 0.0 {
             self.flicker = Some((RandomWave::new(1.0, variation, period, delta, seed), 1.0));
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn a_light_without_variation_is_steady() {
         for steady in [0.0, -0.5, f32::NAN] {
-            let mut seed = crate::random_wave::RandomWaveSeed(0);
+            let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
             let mut light = sim(steady);
             for _ in 0..10 {
                 assert_eq!(light.tick(0.016, &mut seed), 1.0);
@@ -125,9 +125,9 @@ mod tests {
     /// value 1.0 is its base, with the light's variation, period and period delta; the constructor takes three draws.
     #[test]
     fn a_flickering_light_waves_about_one_with_its_own_values() {
-        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
-        let mut reference_seed = crate::random_wave::RandomWaveSeed(0);
+        let mut reference_seed = crate::rendering::random_wave::RandomWaveSeed(0);
         let mut reference = RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference_seed);
         for _ in 0..50 {
             assert_eq!(
@@ -146,9 +146,9 @@ mod tests {
     /// cycle takes no more.
     #[test]
     fn making_the_controller_takes_three_draws() {
-        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
         sim(0.3).tick(0.0, &mut seed);
-        let mut reference = crate::random_wave::RandomWaveSeed(0);
+        let mut reference = crate::rendering::random_wave::RandomWaveSeed(0);
         RandomWave::new(1.0, 0.3, 0.075, 0.025, &mut reference);
         assert_ne!(seed.0, 0);
         assert_eq!(seed.0, reference.0);
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_light_with_variation_flickers_within_it() {
-        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
         let seen: Vec<f32> = (0..200).map(|_| light.tick(0.016, &mut seed)).collect();
         assert!(seen.iter().all(|v| (0.7 - 1e-4..=1.3 + 1e-4).contains(v)));
@@ -401,7 +401,7 @@ mod tests {
     /// The light's colour as a Version 1 point light's score reads it (`ObjectNodeLight::Color` 0x0053CD90).
     struct Scored<'a>(&'a LightSim);
 
-    impl crate::light_choice::PointLightNode for Scored<'_> {
+    impl crate::rendering::light_choice::PointLightNode for Scored<'_> {
         fn position(&self) -> crate::math::Vec3 {
             crate::math::Vec3::new(0.0, 0.0, 0.0)
         }
@@ -431,7 +431,7 @@ mod tests {
         let mut light = sim(0.0);
         light.apply_cut(&colour_cut([0.3, -0.6, 0.9]), &[]);
         // reach 5, distance 0: (5 - 0) / 5 * (0.3 + 0.6 + 0.9) / 3.
-        let score = crate::light_choice::point_light_score(&Scored(&light), at, 0.0);
+        let score = crate::rendering::light_choice::point_light_score(&Scored(&light), at, 0.0);
         assert!((score - 0.6).abs() < 1e-6, "{score}");
 
         let mut bound_light = sim(0.0);
@@ -442,7 +442,7 @@ mod tests {
             [0.0, 0.0, 0.3, 1.0],
         );
         bound_light.apply_cut(&colour_cut([1.0, 1.0, 1.0]), &[(0, tag::LIGHT_COLOUR)]);
-        let score = crate::light_choice::point_light_score(&Scored(&bound_light), at, 0.0);
+        let score = crate::rendering::light_choice::point_light_score(&Scored(&bound_light), at, 0.0);
         assert!((score - 0.1).abs() < 1e-6, "{score}");
     }
 
@@ -506,7 +506,7 @@ mod tests {
     /// flicker and tint.
     #[test]
     fn set_light_radius_0x007d0b80_leaves_colour_intensity_and_flicker() {
-        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
         light.tick(0.016, &mut seed);
         let flicker = light.flicker.clone().map(|f| f.0);
@@ -557,7 +557,7 @@ mod tests {
     /// `SetLightColor` (0x007D0C00) writes the colour alone: radius, intensity and flicker controller stay.
     #[test]
     fn set_light_color_0x007d0c00_leaves_radius_intensity_and_flicker() {
-        let mut seed = crate::random_wave::RandomWaveSeed(0);
+        let mut seed = crate::rendering::random_wave::RandomWaveSeed(0);
         let mut light = sim(0.3);
         light.tick(0.016, &mut seed);
         let flicker = light.flicker.clone().map(|f| f.0);

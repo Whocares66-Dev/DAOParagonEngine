@@ -18,7 +18,7 @@
 //! dev/script_commands/events.md), not string 0 of the data arrays; the calling object (+0x60) is `DeliverNow`'s sender
 //! (0x0070D97A, the argument pushed first), which the script event does not carry.
 
-use crate::commands::Location;
+use crate::game::commands::Location;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::world::World;
@@ -50,7 +50,7 @@ impl ScriptTarget {
     /// ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
-        e.creator = crate::party::controlled(world);
+        e.creator = crate::game::party::controlled(world);
         e.target = self.receiver;
         e.objects = vec![target];
         e.locations = vec![Location {
@@ -114,7 +114,7 @@ impl super::Interface {
 /// `GameModeExplore::AutoLevelUpParty` (0x0070D760): the party members, in the party's order, that the mode's enter sends the
 /// auto level-up to: one that can level up (+0xB84) and whose auto level-up setting (the party data's, `GetAutoLevelUp`) is not 0.
 pub fn auto_level_up_party(world: &World) -> Vec<u32> {
-    crate::party::members_in_order(world)
+    crate::game::party::members_in_order(world)
         .into_iter()
         .filter(|o| {
             world.interface.can_level_up.contains(o) && world.interface.auto_level_up.get(o).is_some_and(|a| *a != 0)
@@ -140,29 +140,29 @@ pub const TARGET_PARTY_HOSTILE: i32 = 0x80;
 
 /// `GameModeExplore::ValidTarget` (0x0070D550): whether an ability of `target_type` may be aimed at `id`. A creature: the
 /// controlled one needs the self bit; a dead one (slot 0x1D0, 0x0070D599) the body bit; one whose cached IsHostile byte
-/// (+0x4E8, [`crate::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility now) is clear the friendly
+/// (+0x4E8, [`crate::gui::explore_actions::is_hostile`], read at 0x0070D5B9 as stored, not the groups' hostility now) is clear the friendly
 /// bit; a hostile member of the party (`CCParty::IsInParty` 0x00631830) 0x80; any other hostile the hostile bit. A
 /// placeable needs the placeable bit and an area of effect (type 0xC, 0x0070D63C) the 0x10 bit; anything else is taken.
-pub fn valid_target(w: &crate::World, id: u32, target_type: i32) -> bool {
+pub fn valid_target(w: &crate::world::World, id: u32, target_type: i32) -> bool {
     let Some(o) = w.get(id) else { return false };
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
-        crate::ObjectType::Creature => {
-            let controlled = crate::controlled(w);
+        crate::world::ObjectType::Creature => {
+            let controlled = crate::game::party::controlled(w);
             if id == controlled {
                 bit(TARGET_SELF)
             } else if w.creature_dead(id) {
                 bit(TARGET_BODY)
-            } else if !crate::is_hostile(w, id) {
+            } else if !crate::gui::explore_actions::is_hostile(w, id) {
                 bit(TARGET_FRIENDLY)
-            } else if crate::members_in_order(w).contains(&id) {
+            } else if crate::game::party::members_in_order(w).contains(&id) {
                 bit(TARGET_PARTY_HOSTILE)
             } else {
                 bit(TARGET_HOSTILE)
             }
         }
-        crate::ObjectType::Placeable => bit(TARGET_PLACEABLE),
-        crate::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
+        crate::world::ObjectType::Placeable => bit(TARGET_PLACEABLE),
+        crate::world::ObjectType::AreaOfEffect => bit(TARGET_AREA_OF_EFFECT),
         _ => true,
     }
 }
@@ -173,7 +173,7 @@ pub fn valid_target(w: &crate::World, id: u32, target_type: i32) -> bool {
 /// caster that is no creature does nothing (0x00711DAA); else the caster's attack target (`AttackTarget` 0x0070B980: none for
 /// a dead caster) is used on if `ValidTarget` takes it, else the aim begins (0x00711DC6, 0x00711DD7).
 pub fn order_off_caster(
-    w: &crate::World,
+    w: &crate::world::World,
     caster: u32,
     selected: Option<u32>,
     auto_target: bool,
@@ -188,10 +188,13 @@ pub fn order_off_caster(
         }
     } else if !auto_target {
         Order::Begin
-    } else if !w.get(caster).is_some_and(|o| o.kind == crate::ObjectType::Creature) {
+    } else if !w
+        .get(caster)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
+    {
         Order::Nothing
     } else {
-        let target = crate::party::selection::attack_target(w, caster).filter(|t| valid(*t));
+        let target = crate::game::party::selection::attack_target(w, caster).filter(|t| valid(*t));
         target.map_or(Order::Begin, Order::Use)
     }
 }
@@ -220,7 +223,7 @@ pub enum PerformAbility {
     /// The ability's `TargetType` is 0 (0x00711B86): nothing at all.
     NoTargetType,
     /// `CanUseAbility` refused it (0x00711C3F): nothing done, the refusal for the host to tell.
-    Refused(crate::combat::ability::Refusal),
+    Refused(crate::game::combat::ability::Refusal),
     /// It is allowed: what is done, and the `TargetType` the aim keeps where it begins.
     Allowed { order: Order, target_type: i32 },
 }
@@ -228,10 +231,10 @@ pub enum PerformAbility {
 /// `GameModeExplore::HandleMessage_PerformAbilityMessage` (0x00711B50): the player's order to use `ability` by `caster`, from
 /// `item` (`OBJECT_INVALID` for none). abi_base's `TargetType` 0 does nothing (0x00711B86). A caster that is a creature
 /// (`GetCreatureById` 0x00711BC4) must be let by `CanUseAbility` with the item's tag (`item + 0xB8`, empty without an
-/// item, 0x00711C13; [`crate::combat::ability::can_use_ability`] with `conjuring`, the ability the caster's use is
+/// item, 0x00711C13; [`crate::game::combat::ability::can_use_ability`] with `conjuring`, the ability the caster's use is
 /// conjuring). Then it is used on the caster ([`on_caster`]): `TargetType` the self bit alone (0x00711C4A), input 0x2F
 /// `ForceSelfTarget` held (`force_self`, `Input::IsDown` 0x00711C90) with the self bit (0x00711C99), or `UseType`
-/// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
+/// [`USE_TYPE_MODE`] with `IsModeOn` 1 ([`crate::game::combat::modal::order_sees_mode_on`], 0x00711CCC, 0x00711CD3); else
 /// [`order_off_caster`] with `AutoTarget` (0x00711D22) and `selected` (`g_selectedTarget` 0x00C06794).
 ///
 /// The shape the order sets after ([`ability_target_shape`], 0x00711E0D) is read for the aim's ability
@@ -252,7 +255,7 @@ pub fn handle_message_perform_ability_message(
 ) -> PerformAbility {
     let data = f.data;
     let row = |column: &str| {
-        data.and_then(|d| d.m2da_int(crate::tables::TABLE_ABILITIES, column, ability, ""))
+        data.and_then(|d| d.m2da_int(crate::TABLE_ABILITIES, column, ability, ""))
             .unwrap_or(0)
     };
     let target_type = row("TargetType");
@@ -262,15 +265,16 @@ pub fn handle_message_perform_ability_message(
     let is_creature = f
         .world
         .get(caster)
-        .is_some_and(|o| o.kind == crate::ObjectType::Creature);
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
     if is_creature {
         let tag = f.world.get(item).map(|o| o.tag.clone()).unwrap_or_default();
-        if let Err(refusal) = crate::combat::ability::can_use_ability(f, caster, ability, &tag, conjuring) {
+        if let Err(refusal) = crate::game::combat::ability::can_use_ability(f, caster, ability, &tag, conjuring) {
             return PerformAbility::Refused(refusal);
         }
     }
     let w = &*f.world;
-    let mode_on = row("UseType") == USE_TYPE_MODE && crate::combat::modal::order_sees_mode_on(w, data, caster, ability);
+    let mode_on =
+        row("UseType") == USE_TYPE_MODE && crate::game::combat::modal::order_sees_mode_on(w, data, caster, ability);
     let order = if on_caster(target_type, force_self, mode_on) {
         Order::Use(caster)
     } else {
@@ -301,8 +305,8 @@ pub fn handle_message_perform_ability_message_gui(
     if !in_targeting_mode {
         return false;
     }
-    let selected = selected_char.unwrap_or_else(|| crate::controlled(f.world));
-    crate::party::select(f, selected, false);
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::controlled(f.world));
+    crate::game::party::select(f, selected, false);
     true
 }
 
@@ -347,7 +351,7 @@ pub enum Pointed {
 /// cursor object, not the record, so it is never the record's object.
 pub fn aim_record_valid(w: &World, target_type: i32, pointed: Pointed, portrait: Option<u32>) -> bool {
     match pointed {
-        Pointed::Ground { walkable: true } => target_type & crate::combat::ability::TARGET_GROUND != 0,
+        Pointed::Ground { walkable: true } => target_type & crate::game::combat::ability::TARGET_GROUND != 0,
         Pointed::Object(id) if portrait != Some(id) => valid_target(w, id, target_type),
         _ => false,
     }
@@ -442,7 +446,7 @@ pub fn end_targeting<A>(aim: &mut Option<A>) -> &'static str {
 /// left alone. Any other aim ends where the controlled creature (`GetControlledCreatureId` 0x005D5CA0, -1 with no party
 /// or app, 0x00711EA7 and 0x00711EB3) is not its caster (0x00711EC3), where `GetCreatureById` finds no caster
 /// (0x00711EDF), or where the caster's `CanUseAbility(ability, 0, 0)` (0x00711EF9: no reason kept and no tag,
-/// [`crate::combat::ability::usable`]) refuses it (0x00711F05).
+/// [`crate::game::combat::ability::usable`]) refuses it (0x00711F05).
 ///
 /// Left: the exe's second `EndTargeting` (0x00711F05) after a first (0x00711EC7) for a caster no longer controlled, which
 /// finds the aim already gone and sets the same cursor again; the stats attribute's read (+0x7C4, 0x00711EE7), how the exe
@@ -456,9 +460,9 @@ pub fn check_targeting<A>(
     if ability == 0 {
         return None;
     }
-    let keeps = crate::controlled(&*f.world) == caster
+    let keeps = crate::game::party::controlled(&*f.world) == caster
         && f.world.get(caster).is_some()
-        && crate::combat::ability::usable(f, caster, ability).is_ok();
+        && crate::game::combat::ability::usable(f, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
 }
 
@@ -474,7 +478,7 @@ pub struct CancelledAim {
 
 /// `GameModeExplore::HandleMessage_CancelAbilityTargetingMessage` (0x00711AC0): the interface's "Click" played (the GUI
 /// system, the app's +0x158, slot 0x124 at 0x00711B16 with row 3 pushed at 0x00711B0C and the wstring of 0x00B05DAC,
-/// [`crate::CLICK_SOUND_INDEX`] and [`crate::CLICK_SOUND`]), then the aim ended ([`end_targeting`] at 0x00711B2B). There
+/// [`crate::game::party::follow::CLICK_SOUND_INDEX`] and [`crate::game::party::follow::CLICK_SOUND`]), then the aim ended ([`end_targeting`] at 0x00711B2B). There
 /// is no test: the sound is played and the aim ended whether or not one was up; the input contexts that bind the
 /// message are the targeting ones alone (0x00710120). The message is always taken (`MOV AL, 1` at 0x00711B30).
 ///
@@ -483,7 +487,10 @@ pub struct CancelledAim {
 /// frame, security cookie and saved registers (0x00711AC0 to 0x00711AE4, 0x00711B32 to 0x00711B42), the compiler's; the
 /// wstring's making and destroying (0x00711AEF, 0x00711B24), how the name is passed.
 pub fn handle_message_cancel_ability_targeting_message<A>(aim: &mut Option<A>) -> CancelledAim {
-    let sound = (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND);
+    let sound = (
+        crate::game::party::follow::CLICK_SOUND_INDEX,
+        crate::game::party::follow::CLICK_SOUND,
+    );
     CancelledAim {
         sound,
         cursor: end_targeting(aim),
@@ -542,7 +549,9 @@ pub fn perform_ability_on_target_under_cursor_message(
         .then(|| w.get(caster).map(|o| o.position))
         .flatten();
     Some(CursorPick::Point(match from {
-        Some(from) if crate::distance_2d(point, from) > reach => from + (point - from).normalized() * reach,
+        Some(from) if crate::game::combat::perception::distance_2d(point, from) > reach => {
+            from + (point - from).normalized() * reach
+        }
         _ => point,
     }))
 }
@@ -577,7 +586,7 @@ pub struct AimPlacement {
 /// `PrimaryRange` (ranges.gda at its `Range`), none for a script's request, which has no ability (0x0071105B, 0x007110E9).
 ///
 /// A circle is centred at `at`, out of reach (`AimRingEffect` 0x0070AB20's `far`) when its ground distance from the caster
-/// (`Distance2D` 0x0067A000) is above the reach capped by `ClampReach60` (0x0069F330, [`crate::combat::ability::MAX_RANGE`]);
+/// (`Distance2D` 0x0067A000) is above the reach capped by `ClampReach60` (0x0069F330, [`crate::game::combat::ability::MAX_RANGE`]);
 /// its direction is not set (the `Vector3::Zero` at 0x00711106 is thrown away). A cone is centred at the caster, never out
 /// of reach, its direction the level one from `at` to the caster (`at` given the caster's height, 0x00711138), made unit by
 /// `Vector3::Normalized` (0x00451A30): (1, 0, 0) where the two are within a millimetre.
@@ -594,7 +603,8 @@ pub fn update_aim(good: bool, shape: AimShape, at: Vec3, caster_at: Vec3, reach:
         AimShape::Creature => None,
         AimShape::Circle => {
             let far = reach.is_some_and(|r| {
-                crate::distance_2d(at, caster_at) > r.min(crate::combat::ability::MAX_RANGE) // 0x007110CF
+                crate::game::combat::perception::distance_2d(at, caster_at)
+                    > r.min(crate::game::combat::ability::MAX_RANGE) // 0x007110CF
             });
             Some(AimPlacement {
                 row: aim_ring_effect(shape, far),
@@ -631,14 +641,14 @@ pub struct AimedArea {
 /// it clears), for `UpdateGlow`. `good` is the aim's judgement of what is under the cursor (`AimObjectValid` 0x0070F090 or
 /// `AimRecordValid` 0x0070F030, [`aim_good`]); `query` the room mask of the room at the centre (`CCArea::RoomAt`
 /// 0x0067B3A0, its +0x278), `None` for no room; `data` the tables a creature's slot 0x9C reads
-/// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::per_space_of`]).
+/// (`CCCreature::PersonalSpace` 0x006A21A0, [`crate::game::combat::attack::per_space_of`]).
 ///
 /// Nothing with no good aim, or a creature's shape (0x00710BEA: the shape 0 is no good aim). Else, first, every placeable
 /// of the controlled creature's area (the exe tests every object that is no creature, 0x00710C83; only a placeable can
 /// glow), active or not, by its position alone (slot 0x9C is `Stub::ReturnZeroFloat` 0x0083A430 for those); then the
 /// creatures of the room query about the centre (`SpatialQuerySphere` 0x00686F70, the radius or length and
 /// [`AIM_QUERY_MARGIN`]), by their personal space, interactive (+0x42C) and not the controlled creature. A circle takes what
-/// its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what [`crate::in_cone_2d`] takes (0x004EB3B0).
+/// its disc meets on the ground (`WithinRadius2D` 0x004EB340), a cone what [`crate::world::objects::shapes::in_cone_2d`] takes (0x004EB3B0).
 ///
 /// Left, as the game cannot reach them or they change nothing here: with no controlled creature's area the exe returns
 /// with the old marks kept (0x00710BD1; `UpdateAim` 0x00710F80 runs only in the explore and combat modes, which have one),
@@ -650,18 +660,25 @@ pub fn mark_aimed_area(
     w: &World,
     good: bool,
     area: &AimedArea,
-    query: Option<crate::RoomMask>,
+    query: Option<crate::world::rooms::RoomMask>,
     data: Option<&dyn crate::world::game::Data>,
 ) -> Vec<u32> {
     if !good || area.shape == AimShape::Creature {
         return Vec::new();
     }
-    let controlled = crate::controlled(w);
+    let controlled = crate::game::party::controlled(w);
     let Some(home) = w.get(controlled).map(|o| o.area) else {
         return Vec::new();
     };
-    let hit = |o: &crate::Object, radius: f32| match area.shape {
-        AimShape::Cone => crate::in_cone_2d(o.position, radius, area.centre, -area.direction, area.size, area.length),
+    let hit = |o: &crate::world::Object, radius: f32| match area.shape {
+        AimShape::Cone => crate::world::objects::shapes::in_cone_2d(
+            o.position,
+            radius,
+            area.centre,
+            -area.direction,
+            area.size,
+            area.length,
+        ),
         _ => crate::math::Vec2::new(o.position.x, o.position.y).within_radius(
             radius,
             crate::math::Vec2::new(area.centre.x, area.centre.y),
@@ -675,7 +692,7 @@ pub fn mark_aimed_area(
         .into_iter()
         .filter(|&id| {
             w.get(id)
-                .is_some_and(|o| o.area == home && o.kind == crate::ObjectType::Placeable && hit(o, 0.0))
+                .is_some_and(|o| o.area == home && o.kind == crate::world::ObjectType::Placeable && hit(o, 0.0))
         })
         .collect();
     // Pass 2 (0x00710DD7 to 0x00710F55): the room query's creatures.
@@ -683,11 +700,17 @@ pub fn mark_aimed_area(
         AimShape::Cone => area.length,
         _ => area.size,
     } + AIM_QUERY_MARGIN;
-    let queried = query.map_or_else(Vec::new, |q| crate::creatures_near(w, home, q, area.centre, reach));
+    let queried = query.map_or_else(Vec::new, |q| {
+        crate::game::combat::perception::creatures_near(w, home, q, area.centre, reach)
+    });
     for id in queried {
         let Some(o) = w.get(id) else { continue };
         let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
-        if id != controlled && interactive && hit(o, crate::per_space_of(data, o.appearance)) && !inside.contains(&id) {
+        if id != controlled
+            && interactive
+            && hit(o, crate::game::combat::attack::per_space_of(data, o.appearance))
+            && !inside.contains(&id)
+        {
             inside.push(id);
         }
     }
@@ -733,7 +756,7 @@ mod tests {
     #[test]
     fn the_aims_cursor_is_its_shapes_by_the_record_under_it() {
         let w = World::default();
-        let ground = crate::combat::ability::TARGET_GROUND;
+        let ground = crate::game::combat::ability::TARGET_GROUND;
         let over = |walkable| Pointed::Ground { walkable };
         let name =
             |shape, target_type, pointed, pressed| aim_cursor_name(&w, shape, target_type, pointed, None, pressed);
@@ -761,7 +784,7 @@ mod tests {
             "target_creature_invalid_pressed"
         );
     }
-    use crate::OBJECT_INVALID;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::world::ObjectType;
 
     /// A world with one placeable, which [`TARGET_PLACEABLE`] takes and [`TARGET_HOSTILE`] does not.
@@ -779,7 +802,7 @@ mod tests {
         let (w, p) = with_placeable();
         let on = Pointed::Object(p);
         let ground = Pointed::Ground { walkable: true };
-        let g = crate::combat::ability::TARGET_GROUND;
+        let g = crate::game::combat::ability::TARGET_GROUND;
         let name = |shape, t, pointed, pressed| aim_cursor_name(&w, shape, t, pointed, None, pressed);
         assert_eq!(name(AimShape::Creature, TARGET_PLACEABLE, on, false), "target_creature");
         assert_eq!(name(AimShape::Creature, g, ground, true), "target_creature_pressed");
@@ -839,7 +862,14 @@ mod tests {
     /// A script's request of `radius`, as `request_target` records it.
     fn request_of(radius: f32) -> ScriptTarget {
         let mut interface = super::super::Interface::default();
-        assert!(interface.request_target(1, crate::combat::ability::TARGET_GROUND, radius, 1001, 2, String::new()));
+        assert!(interface.request_target(
+            1,
+            crate::game::combat::ability::TARGET_GROUND,
+            radius,
+            1001,
+            2,
+            String::new()
+        ));
         interface.target_request.unwrap()
     }
 
@@ -904,9 +934,9 @@ mod tests {
         let area = w.module();
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, hero, 1);
-        crate::party::set_follower_state(&mut w, other, 1);
-        crate::set_selection_list(&mut w, &[hero], true);
+        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::set_follower_state(&mut w, other, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero], true);
         let foe = w.add(ObjectType::Creature, "foe", "foe", area, Vec3::new(3.0, 0.0, 0.0));
         let ask = ScriptTarget {
             target_type: TARGET_HOSTILE,
@@ -933,10 +963,10 @@ mod tests {
     #[test]
     fn deliver_target_event_0x0070d8d0_is_made_by_the_controlled_creature() {
         let (mut w, hero, other, foe, ask) = with_request();
-        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero);
-        crate::set_selection_list(&mut w, &[other], true);
-        assert_eq!(crate::controlled(&w), other);
+        crate::game::party::selection::set_selection_list(&mut w, &[other], true);
+        assert_eq!(crate::game::party::controlled(&w), other);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, other);
         let not_caller = ScriptTarget { caller: foe, ..ask };
         assert_eq!(not_caller.build_target_event(&w, foe, Vec3::ZERO).creator, other);
@@ -1004,7 +1034,7 @@ mod tests {
             .map(|i| {
                 let tag = format!("m{i}");
                 let c = w.add(ObjectType::Creature, &tag, &tag, area, Vec3::ZERO);
-                crate::party::set_follower_state(&mut w, c, 1);
+                crate::game::party::set_follower_state(&mut w, c, 1);
                 c
             })
             .collect::<Vec<_>>();
@@ -1045,7 +1075,7 @@ mod tests {
             w.interface.can_level_up.insert(c);
             w.interface.auto_level_up.insert(c, 1);
         }
-        assert!(!crate::members_in_order(&w).contains(&outsider));
+        assert!(!crate::game::party::members_in_order(&w).contains(&outsider));
         assert_eq!(auto_level_up_party(&w), vec![m[0]]);
     }
 
@@ -1058,8 +1088,8 @@ mod tests {
             w.interface.auto_level_up.insert(c, 1);
         }
         assert_eq!(auto_level_up_party(&w), m);
-        crate::party::set_leader(&mut w, m[2]);
-        let order: Vec<u32> = crate::members_in_order(&w)
+        crate::game::party::set_leader(&mut w, m[2]);
+        let order: Vec<u32> = crate::game::party::members_in_order(&w)
             .into_iter()
             .filter(|c| m.contains(c))
             .collect();
@@ -1078,10 +1108,10 @@ mod tests {
         }
         let module = w.module();
         for (sent, &c) in auto_level_up_party(&w).into_iter().zip(&m) {
-            let e = crate::chargen::handle_message_auto_level_up_message(module, sent);
+            let e = crate::game_modes::chargen::handle_message_auto_level_up_message(module, sent);
             assert_eq!(
                 (e.kind, e.creator, e.target),
-                (crate::CHARGEN_AUTOLEVEL, module, module)
+                (crate::gui::levelup::CHARGEN_AUTOLEVEL, module, module)
             );
             assert_eq!(e.objects, vec![c]);
         }
@@ -1102,8 +1132,8 @@ mod tests {
     /// type with the 0x10 bit.
     #[test]
     fn valid_target_takes_an_area_of_effect_object_only_by_the_0x10_bit() {
-        let mut w = crate::World::default();
-        let aoe = w.add(crate::ObjectType::AreaOfEffect, "a", "a", w.module(), Vec3::ZERO);
+        let mut w = crate::world::World::default();
+        let aoe = w.add(crate::world::ObjectType::AreaOfEffect, "a", "a", w.module(), Vec3::ZERO);
         assert!(valid_target(&w, aoe, TARGET_AREA_OF_EFFECT));
         assert!(!valid_target(&w, aoe, TARGET_AREA_OF_EFFECT - 1));
         assert!(!valid_target(&w, aoe, EVERY_BIT & !TARGET_AREA_OF_EFFECT));
@@ -1119,13 +1149,13 @@ mod tests {
         let hero = w.hero();
         let area = w.get(hero).map_or(0, |o| o.area);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::set_follower_state(&mut w, hero, 1);
         w.party_state.selection = vec![hero];
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
         w.get_mut(hero).unwrap().state.insert("group", 0);
         w.get_mut(other).unwrap().state.insert("group", 1);
-        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         (w, hero, other)
     }
 
@@ -1133,7 +1163,7 @@ mod tests {
         w.get_mut(id)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, i32::from(hostile));
+            .insert(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
     }
 
     /// 0x0070D557: no object is refused, whatever the bits.
@@ -1167,7 +1197,7 @@ mod tests {
         let (mut w, _, other) = with_controlled();
         crate::test_support::set_health(&mut w, other, 0.0);
         for (hostile, member) in [(false, false), (true, false), (true, true)] {
-            crate::party::set_follower_state(&mut w, other, if member { 1 } else { 0 });
+            crate::game::party::set_follower_state(&mut w, other, if member { 1 } else { 0 });
             set_hostile_byte(&mut w, other, hostile);
             assert!(valid_target(&w, other, TARGET_BODY), "{hostile} {member}");
             assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_BODY), "{hostile} {member}");
@@ -1180,7 +1210,7 @@ mod tests {
     fn valid_target_0x0070d550_a_creature_not_flagged_hostile_needs_the_friendly_bit() {
         let (mut w, hero, other) = with_controlled();
         w.set_hostile(0, 1, true);
-        assert!(crate::hostile_to(&w, hero, other));
+        assert!(crate::game::combat::hostile_to(&w, hero, other));
         set_hostile_byte(&mut w, other, false);
         assert!(valid_target(&w, other, TARGET_FRIENDLY));
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_FRIENDLY));
@@ -1190,8 +1220,8 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_a_hostile_party_member_needs_the_0x80_bit() {
         let (mut w, _, other) = with_controlled();
-        crate::party::set_follower_state(&mut w, other, 1);
-        assert!(crate::members_in_order(&w).contains(&other));
+        crate::game::party::set_follower_state(&mut w, other, 1);
+        assert!(crate::game::party::members_in_order(&w).contains(&other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_PARTY_HOSTILE));
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_PARTY_HOSTILE));
@@ -1203,7 +1233,7 @@ mod tests {
     fn valid_target_0x0070d550_a_hostile_stranger_needs_the_hostile_bit() {
         let (mut w, hero, other) = with_controlled();
         w.set_hostile(0, 1, false);
-        assert!(!crate::hostile_to(&w, hero, other));
+        assert!(!crate::game::combat::hostile_to(&w, hero, other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_HOSTILE));
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_HOSTILE));
@@ -1224,7 +1254,7 @@ mod tests {
         let area = w.module();
         for kind in [ObjectType::Item, ObjectType::Waypoint, ObjectType::Trigger] {
             let o = w.add(kind, "x", "x", area, Vec3::ZERO);
-            for t in [0, EVERY_BIT, crate::combat::ability::TARGET_GROUND] {
+            for t in [0, EVERY_BIT, crate::game::combat::ability::TARGET_GROUND] {
                 assert!(valid_target(&w, o, t), "{kind:?} {t:#x}");
             }
         }
@@ -1235,7 +1265,7 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_only_the_cases_own_bit_counts() {
         let (mut w, _, other) = with_controlled();
-        let ground = crate::combat::ability::TARGET_GROUND;
+        let ground = crate::game::combat::ability::TARGET_GROUND;
         let area = w.module();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "a", "a", area, Vec3::ZERO);
@@ -1252,11 +1282,17 @@ mod tests {
     /// at 0x00711DAA a caster that is no creature does nothing when AutoTarget is set, and begins the aim when it is not.
     #[test]
     fn perform_ability_message_0x00711b50_selected_target_and_missing_caster() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let module = w.module();
-        let caster = w.add(crate::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
-        let friend = w.add(crate::ObjectType::Creature, "f", "f", module, Vec3::new(1.0, 0.0, 0.0));
-        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
+        let caster = w.add(crate::world::ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let friend = w.add(
+            crate::world::ObjectType::Creature,
+            "f",
+            "f",
+            module,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        let placeable = w.add(crate::world::ObjectType::Placeable, "p", "p", module, PLACEABLE_AT);
         // The selection is taken: the placeable is valid for the placeable bit, and AutoTarget is not asked.
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_PLACEABLE),
@@ -1298,7 +1334,7 @@ mod tests {
     #[test]
     fn aim_record_valid_walkable_ground_is_good_by_the_ground_bit_alone() {
         let w = World::default();
-        let ground = crate::combat::ability::TARGET_GROUND;
+        let ground = crate::game::combat::ability::TARGET_GROUND;
         assert!(aim_record_valid(&w, ground, WALKABLE, None));
         assert!(aim_record_valid(&w, ground | TARGET_HOSTILE, WALKABLE, None));
         assert!(!aim_record_valid(&w, 0, WALKABLE, None));
@@ -1309,7 +1345,7 @@ mod tests {
     #[test]
     fn aim_record_valid_unwalkable_ground_is_never_good() {
         let w = World::default();
-        let ground = crate::combat::ability::TARGET_GROUND;
+        let ground = crate::game::combat::ability::TARGET_GROUND;
         let unwalkable = Pointed::Ground { walkable: false };
         assert!(!aim_record_valid(&w, ground, unwalkable, None));
         assert!(!aim_record_valid(&w, -1, unwalkable, None));
@@ -1334,7 +1370,7 @@ mod tests {
     #[test]
     fn aim_record_valid_an_object_ignores_the_ground_bit() {
         let (w, p) = with_placeable();
-        let ground = crate::combat::ability::TARGET_GROUND;
+        let ground = crate::game::combat::ability::TARGET_GROUND;
         assert!(!aim_record_valid(&w, ground, Pointed::Object(p), None));
     }
 
@@ -1396,7 +1432,9 @@ mod tests {
 
     /// The area's creatures put in its tree, every one in a room.
     fn build_trees(w: &mut World) {
-        crate::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| crate::RoomMask::ALL);
+        crate::game::combat::perception::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
     }
 
     /// A circle of radius 2 at the origin.
@@ -1429,7 +1467,7 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-            (table == crate::tables::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
+            (table == crate::TABLE_APPEARANCE && column == "PerSpace").then_some(self.0)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -1437,7 +1475,13 @@ mod tests {
     }
 
     /// What is marked where every creature's personal space is `space`.
-    fn marked(w: &World, good: bool, area: &AimedArea, query: Option<crate::RoomMask>, space: f32) -> Vec<u32> {
+    fn marked(
+        w: &World,
+        good: bool,
+        area: &AimedArea,
+        query: Option<crate::world::rooms::RoomMask>,
+        space: f32,
+    ) -> Vec<u32> {
         mark_aimed_area(w, good, area, query, Some(&Spaces(space)))
     }
 
@@ -1449,8 +1493,8 @@ mod tests {
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         build_trees(&mut w);
-        assert!(marked(&w, false, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty());
-        let both = marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5);
+        assert!(marked(&w, false, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
+        let both = marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5);
         assert!(both.contains(&p) && both.contains(&c));
     }
 
@@ -1469,7 +1513,7 @@ mod tests {
             "the record's object alone"
         );
         assert!(
-            aim_good(&w, crate::combat::ability::TARGET_GROUND, Some(p), ground, None),
+            aim_good(&w, crate::game::combat::ability::TARGET_GROUND, Some(p), ground, None),
             "the record's ground alone"
         );
         assert!(!aim_good(&w, TARGET_HOSTILE, Some(p), Pointed::Object(p), None));
@@ -1493,7 +1537,7 @@ mod tests {
             shape: AimShape::Creature,
             ..circle()
         };
-        assert!(marked(&w, true, &shape, Some(crate::RoomMask::ALL), 0.5).is_empty());
+        assert!(marked(&w, true, &shape, Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }
 
     /// 0x00710D1D (`WithinRadius2D` 0x004EB340, the object's radius 0): a placeable of the area, active or not, is marked
@@ -1533,7 +1577,7 @@ mod tests {
         let (mut w, area, _) = aimed_world();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert!(
-            marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty(),
+            marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty(),
             "no tree built"
         );
         build_trees(&mut w);
@@ -1541,7 +1585,10 @@ mod tests {
             marked(&w, true, &circle(), None, 0.5).is_empty(),
             "no room at the centre"
         );
-        assert_eq!(marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5), vec![c]);
+        assert_eq!(
+            marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5),
+            vec![c]
+        );
     }
 
     /// 0x00710DD7, 0x00710E1C: the room query is a sphere about the centre, of the circle's radius or the cone's length (not
@@ -1555,7 +1602,7 @@ mod tests {
         let near_tip = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(14.0, 0.0, 0.0));
         let far_tip = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(16.0, 0.0, 0.0));
         build_trees(&mut w);
-        let all = Some(crate::RoomMask::ALL);
+        let all = Some(crate::world::rooms::RoomMask::ALL);
         let m = marked(&w, true, &circle(), all, 0.5);
         assert!(m.contains(&low), "the sphere's edge is in");
         assert!(!m.contains(&high), "the distance is the sphere's, not the ground's");
@@ -1569,7 +1616,7 @@ mod tests {
 
     /// 0x00710EDD, 0x00710F0D: a creature counts by its personal space (slot 0x9C, `CCCreature::PersonalSpace` 0x006A21A0):
     /// one whose centre is outside the circle is marked when its space reaches it. The space is its appearance's
-    /// `PerSpace`, and where the row has none the record's preset ([`crate::APPEARANCE_RADIUS`]), not 0.
+    /// `PerSpace`, and where the row has none the record's preset ([`crate::game::combat::attack::APPEARANCE_RADIUS`]), not 0.
     #[test]
     fn game_mode_explore_mark_aimed_area_0x00710b90_a_creature_counts_by_its_personal_space() {
         let (mut w, area, _) = aimed_world();
@@ -1579,10 +1626,14 @@ mod tests {
             "d",
             "d",
             area,
-            Vec3::new(circle().size + crate::APPEARANCE_RADIUS + 0.1, 0.0, 0.0),
+            Vec3::new(
+                circle().size + crate::game::combat::attack::APPEARANCE_RADIUS + 0.1,
+                0.0,
+                0.0,
+            ),
         );
         build_trees(&mut w);
-        let all = Some(crate::RoomMask::ALL);
+        let all = Some(crate::world::rooms::RoomMask::ALL);
         assert_eq!(marked(&w, true, &circle(), all, 0.5), vec![c]);
         assert!(marked(&w, true, &circle(), all, 0.4).is_empty());
         let preset = mark_aimed_area(&w, true, &circle(), all, None);
@@ -1597,7 +1648,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         w.get_mut(c).unwrap().state.insert("interactive", 0);
         build_trees(&mut w);
-        assert!(marked(&w, true, &circle(), Some(crate::RoomMask::ALL), 0.5).is_empty());
+        assert!(marked(&w, true, &circle(), Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }
 
     /// 0x00710F35 to 0x00710F3C: the controlled creature is never marked, though inside.
@@ -1609,7 +1660,7 @@ mod tests {
             ..circle()
         };
         build_trees(&mut w);
-        assert!(marked(&w, true, &at_me, Some(crate::RoomMask::ALL), 0.5).is_empty());
+        assert!(marked(&w, true, &at_me, Some(crate::world::rooms::RoomMask::ALL), 0.5).is_empty());
     }
 
     /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever the shape.
@@ -1700,10 +1751,10 @@ mod tests {
         assert_eq!(row(Vec3::new(2.0, 2.0, 0.0)), RING_CIRCLE);
     }
 
-    /// `ClampReach60` (0x0069F330, at 0x007110B1): a reach above [`crate::combat::ability::MAX_RANGE`] is taken as it.
+    /// `ClampReach60` (0x0069F330, at 0x007110B1): a reach above [`crate::game::combat::ability::MAX_RANGE`] is taken as it.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_the_reach_is_capped_at_60() {
-        let cap = crate::combat::ability::MAX_RANGE;
+        let cap = crate::game::combat::ability::MAX_RANGE;
         let row = |x: f32| {
             update_aim(
                 true,
@@ -1994,7 +2045,13 @@ mod tests {
     fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_the_click() {
         let mut aim = Some(1);
         let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
-        assert_eq!(cancelled.sound, (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND));
+        assert_eq!(
+            cancelled.sound,
+            (
+                crate::game::party::follow::CLICK_SOUND_INDEX,
+                crate::game::party::follow::CLICK_SOUND
+            )
+        );
         assert_eq!(cancelled.sound, (3, "Click"));
     }
 
@@ -2037,7 +2094,10 @@ mod tests {
         assert_eq!(
             cancelled,
             CancelledAim {
-                sound: (crate::CLICK_SOUND_INDEX, crate::CLICK_SOUND),
+                sound: (
+                    crate::game::party::follow::CLICK_SOUND_INDEX,
+                    crate::game::party::follow::CLICK_SOUND
+                ),
                 cursor: crate::input::cursor::STANDARD,
             }
         );
@@ -2149,7 +2209,7 @@ mod tests {
 
     impl crate::world::game::Data for OrderRow {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            if table != crate::tables::TABLE_ABILITIES || row != ORDER_ABILITY {
+            if table != crate::TABLE_ABILITIES || row != ORDER_ABILITY {
                 return None;
             }
             match column {
@@ -2229,7 +2289,7 @@ mod tests {
         w.now = 1.0;
         w.get_mut(who).unwrap().creature.cooldowns.insert(
             (ORDER_ABILITY, String::new()),
-            crate::combat::Cooldown {
+            crate::game::combat::Cooldown {
                 end: 5.0,
                 duration: 4.0,
             },
@@ -2418,7 +2478,7 @@ mod tests {
         w.now = 1.0;
         w.get_mut(caster).unwrap().creature.cooldowns.insert(
             (ORDER_ABILITY, "potion".into()),
-            crate::combat::Cooldown {
+            crate::game::combat::Cooldown {
                 end: 5.0,
                 duration: 4.0,
             },
@@ -2468,7 +2528,7 @@ mod tests {
     fn cool(w: &mut World, who: u32, ability: i32, tag: &str) {
         w.get_mut(who).unwrap().creature.cooldowns.insert(
             (ability, tag.to_owned()),
-            crate::combat::Cooldown {
+            crate::game::combat::Cooldown {
                 end: 6.0,
                 duration: 6.0,
             },
@@ -2566,7 +2626,11 @@ mod tests {
     /// Two creatures selected, the first controlled, and the event queue emptied.
     fn gui_world() -> (World, u32, u32) {
         let (mut w, caster, friend, _) = order_world();
-        assert!(crate::set_selection_list(&mut w, &[caster, friend], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[caster, friend],
+            true
+        ));
         w.truncate_queue(0);
         (w, caster, friend)
     }
@@ -2575,7 +2639,7 @@ mod tests {
     fn on_selects(w: &World) -> Vec<(u32, u32)> {
         w.pending_events()
             .into_iter()
-            .filter(|(_, q)| q.event.kind == crate::ON_SELECT)
+            .filter(|(_, q)| q.event.kind == crate::game::party::ON_SELECT)
             .map(|(_, q)| (q.event.creator, q.event.target))
             .collect()
     }
@@ -2593,9 +2657,9 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_no_aim_selects_nothing_and_hides_nothing() {
         let (mut w, caster, friend) = gui_world();
         assert!(!gui_order(&mut w, false, Some(friend)));
-        assert_eq!(crate::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
         assert!(!gui_order(&mut w, false, None));
-        assert_eq!(crate::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
         assert!(on_selects(&w).is_empty());
     }
 
@@ -2614,8 +2678,8 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_selects_the_screens_character() {
         let (mut w, _, friend) = gui_world();
         gui_order(&mut w, true, Some(friend));
-        assert_eq!(crate::selection(&w), [friend]);
-        assert_eq!(crate::controlled(&w), friend);
+        assert_eq!(crate::game::party::selection(&w), [friend]);
+        assert_eq!(crate::game::party::controlled(&w), friend);
         assert_eq!(on_selects(&w), [(friend, friend)]);
     }
 
@@ -2625,8 +2689,8 @@ mod tests {
     fn perform_ability_message_gui_0x00718110_none_selects_the_controlled_creature_alone() {
         let (mut w, caster, _) = gui_world();
         gui_order(&mut w, true, None);
-        assert_eq!(crate::selection(&w), [caster]);
-        assert_eq!(crate::controlled(&w), caster);
+        assert_eq!(crate::game::party::selection(&w), [caster]);
+        assert_eq!(crate::game::party::controlled(&w), caster);
         assert_eq!(on_selects(&w), [(caster, caster)]);
     }
 
@@ -2635,10 +2699,14 @@ mod tests {
     #[test]
     fn perform_ability_message_gui_0x00718110_the_selection_already_made_still_hides() {
         let (mut w, caster, _) = gui_world();
-        assert!(crate::set_selection_list(&mut w, &[caster], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[caster],
+            true
+        ));
         w.truncate_queue(0);
         assert!(gui_order(&mut w, true, Some(caster)));
-        assert_eq!(crate::selection(&w), [caster]);
+        assert_eq!(crate::game::party::selection(&w), [caster]);
         assert!(on_selects(&w).is_empty());
     }
 
@@ -2650,11 +2718,11 @@ mod tests {
         let performed = order(&mut w, (TARGET_HOSTILE | TARGET_PLACEABLE, 0, 0), caster, false, None);
         assert!(begun(&performed));
         assert!(gui_order(&mut w, begun(&performed), Some(friend)));
-        assert_eq!(crate::selection(&w), [friend]);
+        assert_eq!(crate::game::party::selection(&w), [friend]);
         let (mut w, caster, friend) = gui_world();
         let performed = order(&mut w, (TARGET_SELF, 0, 0), caster, false, None);
         assert_eq!(used_on(&performed), Some(caster));
         assert!(!gui_order(&mut w, begun(&performed), Some(friend)));
-        assert_eq!(crate::selection(&w), [caster, friend]);
+        assert_eq!(crate::game::party::selection(&w), [caster, friend]);
     }
 }

@@ -1,7 +1,7 @@
 //! A script's message box (#146): what the gate leaves of the boxes asked for, the modes that show one, and the popup layer's
 //! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use crate::gui::Popup;
 use crate::gui::load_slot::GUI_DIALOG_RESULT;
 use crate::gui::tree::Tree;
@@ -774,7 +774,7 @@ mod tests {
             missing.text("The module \"%ls\" is missing."),
             "The module \"Leliana's Song\" is missing."
         );
-        let plain = crate::failed_popup();
+        let plain = crate::gui::load_slot::failed_popup();
         assert_eq!(plain.text("100% %ls"), "100% %ls");
     }
 
@@ -819,7 +819,7 @@ mod tests {
             callbacks,
             [1, 2, 3, 4].map(|i| format!("{SCRIPT_DIALOG_RESULT} 3 {i} 42"))
         );
-        let (_, callbacks) = show_popup_buttons(1, crate::OBJECT_INVALID, |_| String::new());
+        let (_, callbacks) = show_popup_buttons(1, crate::scripting::value::OBJECT_INVALID, |_| String::new());
         assert_eq!(callbacks[1], format!("{SCRIPT_DIALOG_RESULT} 1 2 -1"));
         let n = script_dialog_result(&callbacks[1]).unwrap();
         assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));

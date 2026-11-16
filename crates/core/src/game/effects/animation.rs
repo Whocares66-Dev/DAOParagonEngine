@@ -1,7 +1,7 @@
 //! An effect's animation: its priority, the one a creature shows on top, and the execute-effect command that plays it.
 
 use super::{DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, LAST_NATIVE};
-use crate::commands::EXECUTE_EFFECT;
+use crate::game::commands::EXECUTE_EFFECT;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::{ObjectType, World};
@@ -36,7 +36,7 @@ pub fn animation_priority(e: &EffectData) -> i32 {
 /// `EffectsHolder::TryStartEffectAnimation` (0x0079F180), the gate of the sync animation the apply starts for an effect after the
 /// holder's slot 0x1C (CALL at 0x007A129E, this at 0x007A12A2): false for a holder that is no object of the world (slot 0x4 answering
 /// 0, 0x0079F193), for a holder whose top effect's animation priority is strictly above the new effect's (the signed compare at
-/// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]); else the holder's slot 0x68,
+/// 0x0079F1B6), and for an effect that is not sync (`CGameEffect::IsSync` 0x00A653D0, [`crate::game::sync::is_sync`]); else the holder's slot 0x68,
 /// [`is_not_deathblowing`] (0x006953C0, tail jump at 0x0079F1D0). The caller then calls the holder's slot 0x70
 /// ([`s_effects_holder_on_sync_effect_applied`]) when this is true.
 pub fn try_start_effect_animation(
@@ -49,17 +49,17 @@ pub fn try_start_effect_animation(
     if top_animation_effect(o).is_some_and(|top| animation_priority(e) < animation_priority(top)) {
         return false;
     }
-    if !crate::sync::is_sync(data, e) {
+    if !crate::game::sync::is_sync(data, e) {
         return false;
     }
     is_not_deathblowing(world, holder)
 }
 
 /// `CCObject::IsNotDeathblowing` (0x006953C0): the type of the command at the head of the object's list
-/// (`GetCurrentCommandType` 0x0073C600, [`crate::commands::current_command_type`]: the one under way or, with none begun,
-/// the next queued; 0 for none) is not the deathblow's ([`crate::commands::DEATHBLOW`], `CMP EAX, 0x26` at 0x006953C8).
+/// (`GetCurrentCommandType` 0x0073C600, [`crate::game::commands::current_command_type`]: the one under way or, with none begun,
+/// the next queued; 0 for none) is not the deathblow's ([`crate::game::commands::DEATHBLOW`], `CMP EAX, 0x26` at 0x006953C8).
 pub fn is_not_deathblowing(world: &World, o: u32) -> bool {
-    crate::commands::current_command_type(world, o) != crate::commands::DEATHBLOW
+    crate::game::commands::current_command_type(world, o) != crate::game::commands::DEATHBLOW
 }
 
 /// The effect's flag (its engine array's, +0x54) `OnSyncEffectApplied` sets once it has started the clip (`SetFlag(0, 1)` at
@@ -78,7 +78,7 @@ const UNCOLLIDE: i32 = 1;
 /// +0x60), where it is not empty (`FUN_004c0e50` against the empty string). A creature with no appearance record answers false
 /// (0x006A51C8): the caller passes none for it.
 pub(crate) fn get_sync_tree_name(data: &dyn crate::world::game::Data, appearance: i32) -> Option<String> {
-    data.m2da_string(crate::tables::TABLE_APPEARANCE, "OverrideTree", appearance, "")
+    data.m2da_string(crate::TABLE_APPEARANCE, "OverrideTree", appearance, "")
         .filter(|name| !name.is_empty())
 }
 
@@ -89,14 +89,14 @@ pub(crate) fn get_sync_tree_name(data: &dyn crate::world::game::Data, appearance
 ///   0x006A51C0: apr_base's OverrideTree, not empty), which `ApplyAnimationTree` kind 1 adds to the holder (the host lends it as
 ///   the pose begins: performer/effects.rs);
 /// - clears the root motion's ease and no-clip bytes (the animation base's +0xE8..+0xEA, slot 0x60 at 0x006B9223, stores at
-///   0x006B9229..0x006B9237): the lunge's ([`crate::combat::CreatureData::lunging`]) here, the host's root motion through
+///   0x006B9229..0x006B9237): the lunge's ([`crate::game::combat::CreatureData::lunging`]) here, the host's root motion through
 ///   [`crate::animation::sync_align::SyncRequest::ClearRootMotionFlags`]. The clear comes before the effect's own clip is
 ///   played (0x006B9251, 0x006B92BE), so a host that begins the clip before it has carried the request out drops it
 ///   ([`World::root_motion_replaced`]). The null test of slot 0x60's answer (0x006B9227) needs no code: the host ignores the
 ///   request for a creature with no root motion;
 /// - with the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`) set and the holder its creator, the creator's dwarf offset
-///   ([`crate::sync::creator_dwarf_offset`], 0x006B9267..0x006B9291); with int 3 clear the clip is played placed
-///   (`PlayEffectOneShotPlaced` 0x007A7290), whose record does the same ([`crate::sync::sync_effect_record`]);
+///   ([`crate::game::sync::creator_dwarf_offset`], 0x006B9267..0x006B9291); with int 3 clear the clip is played placed
+///   (`PlayEffectOneShotPlaced` 0x007A7290), whose record does the same ([`crate::game::sync::sync_effect_record`]);
 /// - marks flag 0, the clip started;
 /// - with the effect's int 0 at 1 marks flag 2, sets the controller's interaction count to 0 (`SetControllerInteractionCount`
 ///   0x0069EBB0, at 0x006B92E7: no other creature's sweep meets it) and the manual placement byte (+0x420, 0x006B92EC), so its root
@@ -131,16 +131,16 @@ pub(crate) fn s_effects_holder_on_sync_effect_applied(
         .sync_requests
         .push(crate::animation::sync_align::SyncRequest::ClearRootMotionFlags(holder));
     // `GetInteger(3)` at 0x006B9242, `JNZ` at 0x006B924A; `IsHolderCreator` (0x0079F4F0) at 0x006B925D, `JZ` at 0x006B9267.
-    if crate::sync::dont_interpolate(e) && e.creator == holder {
-        crate::sync::creator_dwarf_offset(world, data, holder, e);
+    if crate::game::sync::dont_interpolate(e) && e.creator == holder {
+        crate::game::sync::creator_dwarf_offset(world, data, holder, e);
     }
     super::put(&mut e.marks, SYNC_FLAG_STARTED, 0, 1);
     // `GetInteger(0)` at 0x006B92CF, `JNZ` at 0x006B92D7.
     if e.engine.ints.get(SYNC_INT_UNCOLLIDE).copied() == Some(UNCOLLIDE) {
         super::put(&mut e.marks, SYNC_FLAG_UNCOLLIDED, 0, 1);
-        crate::movement::set_controller_interaction_count(world, holder, 0); // CALL 0x0069EBB0 at 0x006B92E7
+        crate::ai::movement::set_controller_interaction_count(world, holder, 0); // CALL 0x0069EBB0 at 0x006B92E7
         if let Some(o) = world.get_mut(holder) {
-            o.state.insert(crate::movement::MANUAL_PLACEMENT, 1); // 0x006B92EC
+            o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1); // 0x006B92EC
         }
     }
 }
@@ -151,7 +151,7 @@ pub(crate) fn s_effects_holder_on_sync_effect_applied(
 pub struct SyncEffectRemoved {
     pub holder: u32,
     /// The lent tree taken off: `ApplyAnimationTree(2, name, 0)` (CALL 0x006B5B30 at 0x006B93BF) with the creator's sync
-    /// tree name. The host takes it off, plays again a clip playing from it ([`crate::performing::lent_tree_replay`], kind 2's
+    /// tree name. The host takes it off, plays again a clip playing from it ([`crate::game::performing::lent_tree_replay`], kind 2's
     /// tail 0x006B5C3F..0x006B5C77) and begins the look-at's part clips again (0x006B5CD8).
     pub tree: Option<String>,
     /// The pause played: the creature's slot 0xB0, `CCCreature::Play(1, 1.0, -2.0, 1)` (CALL at 0x006B944C), over a fifth of
@@ -196,13 +196,13 @@ pub(crate) fn s_effects_holder_on_sync_effect_removed(
     }
     if set(e, SYNC_FLAG_UNCOLLIDED) {
         super::put(&mut e.marks, SYNC_FLAG_UNCOLLIDED, 0, 0); // 0x006B93F4
-        crate::movement::set_controller_interaction_count(world, holder, 1); // CALL 0x0069EBB0 at 0x006B9400
+        crate::ai::movement::set_controller_interaction_count(world, holder, 1); // CALL 0x0069EBB0 at 0x006B9400
         world.end_manual_placement(holder); // slot 0x178 at 0x006B940F
     }
     if set(e, SYNC_FLAG_STARTED) {
         super::put(&mut e.marks, SYNC_FLAG_STARTED, 0, 0); // 0x006B9425
         removed.pause = true;
-        crate::animation::sync_align::after_play(world, holder, crate::performing::PAUSE_ROW, true); // 0x006B944C
+        crate::animation::sync_align::after_play(world, holder, crate::game::performing::PAUSE_ROW, true); // 0x006B944C
     }
     if removed.tree.is_some() || removed.pause {
         world.sync_effects_removed.push(removed);
@@ -291,16 +291,16 @@ fn has_execute_effect(o: &crate::world::Object) -> bool {
 /// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and `CCObject::ResumeEffects`
 /// 0x006978F0 ([`queue_top_execute_effect`]).
 fn queue_execute_effect(world: &mut World, target: u32, e: &EffectData) {
-    let mut command = crate::commands::CommandData {
+    let mut command = crate::game::commands::CommandData {
         kind: EXECUTE_EFFECT,
         is_static: true,
-        ..crate::commands::CommandData::default()
+        ..crate::game::commands::CommandData::default()
     };
     if e.duration_type == DURATION_INSTANT {
         command.ints = vec![0, e.animation, animation_priority(e)];
         command.objects = vec![OBJECT_INVALID, e.creator];
     }
-    crate::commands::queue::queue_command_front(world, target, command, ADD_HARD_CLEAR);
+    crate::game::commands::queue::queue_command_front(world, target, command, ADD_HARD_CLEAR);
 }
 
 /// The tail of `CCObject::ResumeEffects` (0x006978F0, 0x00697909 to 0x0069791F): the object's top effect (+0x158 through
@@ -335,7 +335,7 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
 /// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`Functions::animation_loops`]'s
 /// rule, for a caller that holds the world only to read it.
 pub fn object_animation_loops(
-    world: &crate::World,
+    world: &crate::world::World,
     data: &dyn crate::world::game::Data,
     object: u32,
     row: i32,
@@ -366,9 +366,9 @@ impl Functions<'_> {
         let o = self.world.get(creature)?;
         let mut row = top_animation_effect(o).map_or(0, |e| e.animation);
         if row == 0 {
-            return play_pause.then_some(crate::performing::PAUSE_ROW);
+            return play_pause.then_some(crate::game::performing::PAUSE_ROW);
         }
-        let transition = |r: i32| self.data.map_or(0, |d| crate::performing::row_transition(d, r));
+        let transition = |r: i32| self.data.map_or(0, |d| crate::game::performing::row_transition(d, r));
         let mut loops = self.animation_loops(creature, row);
         for _ in 0..5 {
             if loops {
@@ -492,7 +492,7 @@ fn top_shown(world: &World, object: u32) -> Option<&EffectData> {
 /// `SkipToStateLoop` (0x00696060, [`crate::animation::skip_to_state_loop`]) from the creature's current row `current`, so a
 /// creature already in the row's state goes straight to its loop. None where no effect is shown.
 pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::game::Data, current: i32) -> Option<i32> {
-    use crate::performing::{row_loops, row_transition};
+    use crate::game::performing::{row_loops, row_transition};
     let e = top_shown(world, object)?;
     let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
     // `GetAnimState` answers -1 for a row or a cell that is missing, not 0 (`SkipToStateLoop` 0x00696060, 0x0069607E, the compare and the
@@ -514,7 +514,8 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
     // step (0x007AB06C).
     // `test al, 0x5` and `cmp eax, 0x1` in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
     let disabled = super::effects_flags(world, Some(data), object) & 5 != 0;
-    if e.kind != EFFECT_PARALYZE && row != 0 && !crate::sync::is_sync(data, e) && disabled && state(current) == 1 {
+    if e.kind != EFFECT_PARALYZE && row != 0 && !crate::game::sync::is_sync(data, e) && disabled && state(current) == 1
+    {
         return Some(super::death::DEAD);
     }
     Some(row)
@@ -523,7 +524,7 @@ pub fn effect_start_row(world: &World, object: u32, data: &dyn crate::world::gam
 /// The row a pose goes on to when its effect is gone (the effect's animation `row` as shown): its TransitionTo, once more past a
 /// loop, the pause where there is none.
 pub fn pose_end_row(data: &dyn crate::world::game::Data, row: i32) -> i32 {
-    use crate::performing::{PAUSE_ROW, row_transition, row_type_loops};
+    use crate::game::performing::{PAUSE_ROW, row_transition, row_type_loops};
     let mut end = row_transition(data, row);
     if end != 0 && row_type_loops(data, end) {
         end = row_transition(data, end);
@@ -549,17 +550,17 @@ pub fn shows_an_effect(world: &World, object: u32) -> bool {
 /// set (0x007AB3C1-0x007AB3D4) and flag 3 of the effect after it (0x007AB3F8): a raised death is saved as [0, 1, 0, 1], as a vanilla save has it.
 /// INFERRED: the partner (0x007AAF55, the object at index 2: a sync effect's) always none. None for a
 /// creature with no effect to show.
-pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::commands::Subaction> {
+pub fn execute_effect_subaction(world: &World, object: u32) -> Option<crate::game::commands::Subaction> {
     let shown = top_animation_effect(world.get(object)?)?;
     // A save's none (the engine's invalid id), not the script world's.
     let none = u32::MAX;
     let raised = shown.duration_type == DURATION_DEATH && shown.marks.get(super::death::DEATH_RAISED_MARK) == Some(&1);
-    Some(crate::commands::Subaction {
-        kind: crate::commands::SUBACTION_EXECUTE_EFFECT,
+    Some(crate::game::commands::Subaction {
+        kind: crate::game::commands::SUBACTION_EXECUTE_EFFECT,
         ints: vec![shown.kind, 0, 0, 0, 0, shown.ability],
         flags: vec![false, raised, false, raised],
         objects: vec![none, none, none, shown.creator],
-        ..crate::commands::Subaction::default()
+        ..crate::game::commands::Subaction::default()
     })
 }
 
@@ -617,10 +618,10 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     // 0x006BE740 `JLE`; 0x006BE749 `CMP EAX, 0x1; JZ` (the playing animation the pause); 0x006BE758
     // `CALL CCObject::IsAnimationLooping`, 0x006BE75F `JZ`; 0x006BE769 `PUSH 0x1; PUSH 0x0; CALL [EAX+0x124]`.
     let Some(o) = world.get(object) else { return false };
-    if !crate::effects::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
+    if !crate::game::effects::has_top_death_effect(o, false) || world.health_of(object) <= 0 {
         return false;
     }
-    let Some(row) = playing.filter(|&r| r != crate::performing::PAUSE_ROW) else {
+    let Some(row) = playing.filter(|&r| r != crate::game::performing::PAUSE_ROW) else {
         return false;
     };
     let mut f = Functions::new(world);
@@ -628,7 +629,12 @@ pub fn death_hold(world: &mut World, object: u32, data: &dyn crate::world::game:
     if !f.animation_loops(object, row) {
         return false;
     }
-    f.set_property(object, crate::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
+    f.set_property(
+        object,
+        crate::game::combat::HEALTH,
+        crate::world::properties::CURRENT,
+        0.0,
+    );
     true
 }
 
@@ -640,7 +646,7 @@ pub fn end_execute_effect(world: &mut World, object: u32) -> bool {
     if !executing_effect(world, object) {
         return false;
     }
-    world.complete(object, crate::commands::SUCCESSFUL);
+    world.complete(object, crate::game::commands::SUCCESSFUL);
     true
 }
 
@@ -703,7 +709,10 @@ impl PoseClip {
 /// The sub-action 51 of a creature's ExecuteEffect under way. The handler keeps its record while the same effect shows (it
 /// writes the record only for an effect of another type than int 0: 0x007AAC10), so a record a load put back and the
 /// performer has not taken up stands; else it is made of the effect shown (`execute_effect_subaction`).
-pub fn executing_effect_subactions(world: &crate::World, object: u32) -> Option<Vec<crate::Subaction>> {
+pub fn executing_effect_subactions(
+    world: &crate::world::World,
+    object: u32,
+) -> Option<Vec<crate::game::commands::Subaction>> {
     // An inactive creature's update and steps do not run (`CCCreature::Update` 0x006BE4B0 returns at once when +0x2C5 is 0,
     // 0x006BE4D9, before the effects' update that queues ExecuteEffect, 0x006BE6FF to 0x006BE70A, and before `StepCommands`): its 32
     // stands queued, as the game's file has it, and is not begun here.
@@ -721,8 +730,8 @@ pub fn executing_effect_subactions(world: &crate::World, object: u32) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::commands::{CommandData, EXECUTE_EFFECT};
-    use crate::effects::{DURATION_DEATH, DURATION_TEMPORARY, EffectData};
+    use crate::game::commands::{CommandData, EXECUTE_EFFECT};
+    use crate::game::effects::{DURATION_DEATH, DURATION_TEMPORARY, EffectData};
     use crate::math::Vec3;
 
     /// anim_base rows of the tests: a loop and a one-shot (`Type` bit 0).
@@ -783,7 +792,7 @@ mod tests {
 
     impl crate::world::game::Data for ChainRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            use crate::commands::animation::TABLE_ANIMATIONS;
+            use crate::game::commands::animation::TABLE_ANIMATIONS;
             if table != TABLE_ANIMATIONS {
                 return None;
             }
@@ -801,7 +810,7 @@ mod tests {
             None
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
-            (table == crate::commands::animation::TABLE_ANIMATIONS && column == "AnimName")
+            (table == crate::game::commands::animation::TABLE_ANIMATIONS && column == "AnimName")
                 .then(|| format!("anim{row}"))
         }
         fn clip_loops(&self, _: i32, _: i32, _: i32) -> crate::animation::ClipNodeLoops {
@@ -824,7 +833,7 @@ mod tests {
     /// What `ReplayEffectAnimation` (0x006964D0) plays on a creature showing the effects given, over [`ChainRows`].
     fn replay(effects: Vec<EffectData>, tree: Option<bool>, play_pause: bool) -> Option<i32> {
         let mut world = World::default();
-        let c = world.add(crate::ObjectType::Creature, "c", "", 0, Vec3::ZERO);
+        let c = world.add(crate::world::ObjectType::Creature, "c", "", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().effects = effects;
         let rows = ChainRows { tree };
         let mut f = Functions::new(&mut world);
@@ -841,7 +850,7 @@ mod tests {
     /// 0x00696558..0x0069657E: no top effect animation and playPause set plays the pause row (1), `PUSH 0x1`.
     #[test]
     fn replay_effect_animation_0x006964d0_plays_the_pause_when_asked_without_an_animation() {
-        assert_eq!(replay(vec![], None, true), Some(crate::performing::PAUSE_ROW));
+        assert_eq!(replay(vec![], None, true), Some(crate::game::performing::PAUSE_ROW));
     }
 
     /// 0x006964F2 `JNZ 0x00696512`: a top animation that loops is played as it is.
@@ -905,7 +914,7 @@ mod tests {
         /// Fixture: the animation of both.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let listed = effect(LISTED, KIND, ANIMATION);
         let refused = EffectData {
             invalid: true,
@@ -935,7 +944,7 @@ mod tests {
         /// Fixture: the animation of every effect.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, LOW, ANIMATION));
         o.effects.push(effect(2, HIGH, ANIMATION));
@@ -947,7 +956,7 @@ mod tests {
     /// A creature listing `effects`, in order, for `FindTopAnimationEffect` (0x00A64640) to scan.
     fn listing(effects: Vec<EffectData>) -> (World, u32) {
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         world.get_mut(holder).unwrap().effects = effects;
         (world, holder)
     }
@@ -1033,7 +1042,7 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         assert!(top_animation_effect(o).is_none());
         o.effects.push(effect(1, NO_ROW, ANIMATION));
@@ -1116,7 +1125,7 @@ mod tests {
     /// 0x0071C190 to the end): an ExecuteEffect queued behind other commands, under a command of another type, answers true.
     #[test]
     fn has_command_of_type_0x0073c650_finds_a_queued_command_anywhere() {
-        use crate::commands::WAIT;
+        use crate::game::commands::WAIT;
         let (mut world, c) = has_command_world(Some(WAIT), &[WAIT, WAIT, EXECUTE_EFFECT]);
         assert!(!update_execute_effect(&mut world, c));
         let o = world.get(c).unwrap();
@@ -1128,7 +1137,7 @@ mod tests {
     /// one is of the type, and where the object has no commands at all: the update then queues the ExecuteEffect.
     #[test]
     fn has_command_of_type_0x0073c650_answers_false_without_one() {
-        use crate::commands::WAIT;
+        use crate::game::commands::WAIT;
         let (mut world, c) = has_command_world(None, &[]);
         assert!(update_execute_effect(&mut world, c));
         assert!(world.get(c).unwrap().commands.iter().any(|q| q.kind == EXECUTE_EFFECT));
@@ -1146,7 +1155,7 @@ mod tests {
         /// Fixture: the animation.
         const ANIMATION: i32 = 250;
         let mut world = World::default();
-        let holder = world.add(crate::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
+        let holder = world.add(crate::world::ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let o = world.get_mut(holder).unwrap();
         o.effects.push(effect(1, HIGH, ANIMATION));
         o.effects.push(effect(2, LOW, ANIMATION));
@@ -1217,7 +1226,7 @@ mod tests {
         assert_eq!(replay_with_rows(&mut world, c, false), None);
         assert_eq!(
             replay_with_rows(&mut world, c, true),
-            Some(crate::performing::PAUSE_ROW)
+            Some(crate::game::performing::PAUSE_ROW)
         );
     }
 
@@ -1231,7 +1240,7 @@ mod tests {
         assert_eq!(replay_with_rows(&mut world, c, false), None);
         assert_eq!(
             replay_with_rows(&mut world, c, true),
-            Some(crate::performing::PAUSE_ROW)
+            Some(crate::game::performing::PAUSE_ROW)
         );
     }
 
@@ -1240,7 +1249,7 @@ mod tests {
     /// Fixture: the new effect's animation priority.
     const SYNC_PRIORITY: i32 = 2;
 
-    /// Rows where [`TRY_START_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::sync::is_sync`]) and nothing else is.
+    /// Rows where [`TRY_START_ABILITY`] is a sync ability (`CGameEffect::IsSync` 0x00A653D0, [`crate::game::sync::is_sync`]) and nothing else is.
     struct TryStartRows;
     impl crate::world::game::Data for TryStartRows {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -1358,7 +1367,7 @@ mod tests {
     /// next with none begun (`GetCurrentCommandType` 0x0073C600); one queued behind another command under way does not.
     #[test]
     fn try_start_effect_animation_0x0079f180_answers_is_not_deathblowing() {
-        use crate::commands::{DEATHBLOW, WAIT};
+        use crate::game::commands::{DEATHBLOW, WAIT};
         let new = try_start_sync_effect(1, SYNC_PRIORITY);
         let (mut world, holder) = try_start_world();
         world.get_mut(holder).unwrap().current = Some(command(DEATHBLOW));
@@ -1389,7 +1398,7 @@ mod tests {
     fn is_not_deathblowing_0x006953c0_is_false_with_the_deathblow_under_way() {
         let mut world = World::default();
         let c = idle(&mut world);
-        world.get_mut(c).unwrap().current = Some(command(crate::commands::DEATHBLOW));
+        world.get_mut(c).unwrap().current = Some(command(crate::game::commands::DEATHBLOW));
         assert!(!is_not_deathblowing(&world, c));
     }
 
@@ -1403,7 +1412,7 @@ mod tests {
             .get_mut(c)
             .unwrap()
             .commands
-            .push_back(command(crate::commands::DEATHBLOW));
+            .push_back(command(crate::game::commands::DEATHBLOW));
         assert!(!is_not_deathblowing(&world, c));
     }
 
@@ -1412,24 +1421,24 @@ mod tests {
     fn is_not_deathblowing_0x006953c0_is_true_with_another_command_at_the_head() {
         let mut world = World::default();
         let c = idle(&mut world);
-        world.get_mut(c).unwrap().current = Some(command(crate::commands::ATTACK));
+        world.get_mut(c).unwrap().current = Some(command(crate::game::commands::ATTACK));
         world
             .get_mut(c)
             .unwrap()
             .commands
-            .push_back(command(crate::commands::DEATHBLOW));
+            .push_back(command(crate::game::commands::DEATHBLOW));
         assert!(is_not_deathblowing(&world, c));
         let queued = idle(&mut world);
         world
             .get_mut(queued)
             .unwrap()
             .commands
-            .push_back(command(crate::commands::WAIT));
+            .push_back(command(crate::game::commands::WAIT));
         world
             .get_mut(queued)
             .unwrap()
             .commands
-            .push_back(command(crate::commands::DEATHBLOW));
+            .push_back(command(crate::game::commands::DEATHBLOW));
         assert!(is_not_deathblowing(&world, queued));
     }
 
@@ -1462,13 +1471,13 @@ mod tests {
         let c = idle(&mut world);
         let behind = CommandData {
             is_static: true,
-            ..command(crate::commands::WAIT)
+            ..command(crate::game::commands::WAIT)
         };
         world.get_mut(c).unwrap().commands.push_back(behind);
         let queued = queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         assert_eq!(queued.kind, EXECUTE_EFFECT);
         let kinds: Vec<i32> = world.get(c).unwrap().commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, [EXECUTE_EFFECT, crate::commands::WAIT]);
+        assert_eq!(kinds, [EXECUTE_EFFECT, crate::game::commands::WAIT]);
     }
 
     /// The command is static (argument 4, 0x00695FB4) and not the player's (argument 5, 0x00695FB2).
@@ -1489,17 +1498,17 @@ mod tests {
         let c = idle(&mut world);
         let kept = CommandData {
             is_static: true,
-            ..command(crate::commands::PLAY_ANIMATION)
+            ..command(crate::game::commands::PLAY_ANIMATION)
         };
         let o = world.get_mut(c).unwrap();
-        o.current = Some(command(crate::commands::WAIT));
-        o.commands.push_back(command(crate::commands::ATTACK));
+        o.current = Some(command(crate::game::commands::WAIT));
+        o.commands.push_back(command(crate::game::commands::ATTACK));
         o.commands.push_back(kept);
         queued_for(&mut world, c, shown_of_duration(DURATION_TEMPORARY));
         let o = world.get(c).unwrap();
         assert!(o.current.is_none());
         let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, [EXECUTE_EFFECT, crate::commands::PLAY_ANIMATION]);
+        assert_eq!(kinds, [EXECUTE_EFFECT, crate::game::commands::PLAY_ANIMATION]);
     }
 
     /// An INSTANT effect (0x00695F71): int 1 its animation (+0x34), int 2 its animation priority (`GetAnimationPriority`
@@ -1561,15 +1570,15 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::sync::TABLE_SYNC_ABILITIES
-                && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET
+            (table == crate::game::sync::TABLE_SYNC_ABILITIES
+                && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET
                 && row == SYNC_ABILITY)
                 .then_some(TABLE_OFFSET)
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             match (table, column, row) {
-                (crate::tables::TABLE_APPEARANCE, "OverrideTree", TREE_ROW) => Some("sync_tree".to_owned()),
-                (crate::tables::TABLE_APPEARANCE, "OverrideTree", EMPTY_TREE_ROW) => Some(String::new()),
+                (crate::TABLE_APPEARANCE, "OverrideTree", TREE_ROW) => Some("sync_tree".to_owned()),
+                (crate::TABLE_APPEARANCE, "OverrideTree", EMPTY_TREE_ROW) => Some(String::new()),
                 _ => None,
             }
         }
@@ -1581,7 +1590,7 @@ mod tests {
             creator,
             ability: SYNC_ABILITY,
             objects: vec![OBJECT_INVALID, partner],
-            engine: crate::EngineArguments {
+            engine: crate::game::effects::EngineArguments {
                 ints: vec![int0, 0, 0, int3],
                 ..Default::default()
             },
@@ -1633,7 +1642,7 @@ mod tests {
         let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let human = w.add(ObjectType::Creature, "p", "", 0, Vec3::ZERO);
         let dwarf = w.add(ObjectType::Creature, "d", "", 0, Vec3::ZERO);
-        w.get_mut(dwarf).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.get_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let mut e = sync_effect(holder, human, 0, 1);
@@ -1656,7 +1665,7 @@ mod tests {
         let mut w = World::default();
         let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "o", "", 0, Vec3::ZERO);
-        w.get_mut(other).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.get_mut(other).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
         let offset = |w: &World| w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         let mut made_by_other = sync_effect(other, other, 0, 1);
@@ -1691,8 +1700,8 @@ mod tests {
         s_effects_holder_on_sync_effect_applied(&mut w, &SyncRows, holder, &mut e);
         assert!(mark(&e, SYNC_FLAG_UNCOLLIDED));
         let o = w.get(holder).unwrap();
-        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&0));
-        assert_eq!(o.state.get(crate::movement::MANUAL_PLACEMENT), Some(&1));
+        assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&0));
+        assert_eq!(o.state.get(crate::ai::movement::MANUAL_PLACEMENT), Some(&1));
     }
 
     /// `JNZ` at 0x006B92D7: int 0 at any value but 1 (0, 2) leaves flag 2 clear and the count and the placement as they were.
@@ -1792,7 +1801,7 @@ mod tests {
         world.start_next(c);
         let subs = executing_effect_subactions(&world, c).expect("a 32 under way");
         assert_eq!(subs.len(), 1);
-        assert_eq!(subs[0].kind, crate::commands::SUBACTION_EXECUTE_EFFECT);
+        assert_eq!(subs[0].kind, crate::game::commands::SUBACTION_EXECUTE_EFFECT);
         assert_eq!(subs[0].ints.first(), Some(&1041));
     }
 
@@ -1815,7 +1824,7 @@ mod tests {
         let sub = execute_effect_subaction(&world, c).unwrap();
         assert_eq!(sub.flags, [false; 4], "not raised yet");
         let e = &mut world.get_mut(c).unwrap().effects[0];
-        crate::effects::put(&mut e.marks, super::super::death::DEATH_RAISED_MARK, 0, 1);
+        crate::game::effects::put(&mut e.marks, super::super::death::DEATH_RAISED_MARK, 0, 1);
         let sub = execute_effect_subaction(&world, c).unwrap();
         assert_eq!(sub.flags, [false, true, false, true]);
     }
@@ -1865,7 +1874,7 @@ mod tests {
         assert!(executing_effect(&world, c));
         assert!(shows_an_effect(&world, c));
         // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
-        world.complete(c, crate::commands::CLEARED);
+        world.complete(c, crate::game::commands::CLEARED);
         start_execute_effect(&mut world, c, &Rows, None);
         assert!(executing_effect(&world, c));
         while world.next_due_to().is_some() {}
@@ -1883,13 +1892,13 @@ mod tests {
         assert!(o.current.is_none());
         assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
         let (_, q) = world.next_due_to().unwrap();
-        assert_eq!(q.event.kind, crate::commands::COMMAND_COMPLETE);
-        assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, crate::commands::SUCCESSFUL]);
+        assert_eq!(q.event.kind, crate::game::commands::COMMAND_COMPLETE);
+        assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, crate::game::commands::SUCCESSFUL]);
         // Only a 32 under way is ended.
         world.add_command(
             c,
             CommandData {
-                kind: crate::commands::WAIT,
+                kind: crate::game::commands::WAIT,
                 ..CommandData::default()
             },
         );
@@ -1902,7 +1911,7 @@ mod tests {
         end_execute_effect(&mut world, c);
         assert_eq!(
             world.get(c).unwrap().current.as_ref().map(|p| p.kind),
-            Some(crate::commands::WAIT)
+            Some(crate::game::commands::WAIT)
         );
     }
 
@@ -1964,7 +1973,12 @@ mod tests {
         let mut death = effect(1, 1027, 271);
         death.duration_type = DURATION_DEATH;
         world.get_mut(c).unwrap().effects.push(death);
-        assert!(!death_hold(&mut world, c, &Rows, Some(crate::performing::PAUSE_ROW)));
+        assert!(!death_hold(
+            &mut world,
+            c,
+            &Rows,
+            Some(crate::game::performing::PAUSE_ROW)
+        ));
         assert!(!death_hold(&mut world, c, &Rows, Some(ONE_SHOT_ROW)));
         assert!(!world.creature_dead(c));
         assert!(death_hold(&mut world, c, &Rows, Some(LOOP_ROW)));
@@ -1977,7 +1991,7 @@ mod tests {
     }
 
     /// Fixture: a scripted effect type, which has no handler in the manager's table (types 1, 2 and 4 to 11 do).
-    const SCRIPTED_KIND: i32 = crate::effects::LAST_NATIVE + 1;
+    const SCRIPTED_KIND: i32 = crate::game::effects::LAST_NATIVE + 1;
 
     /// An effect made by `creator` with its flags 0, 1 and 2 as given.
     fn flagged_sync(creator: u32, flags: [i32; 3]) -> EffectData {
@@ -1993,11 +2007,11 @@ mod tests {
     /// A holder whose controller is out of the sweeps (count 0) and placed plainly (+0x420), as the apply leaves it.
     fn uncollided_holder(w: &mut World) -> u32 {
         let holder = w.add(ObjectType::Creature, "h", "", 0, Vec3::ZERO);
-        crate::movement::set_controller_interaction_count(w, holder, 0);
+        crate::ai::movement::set_controller_interaction_count(w, holder, 0);
         w.get_mut(holder)
             .unwrap()
             .state
-            .insert(crate::movement::MANUAL_PLACEMENT, 1);
+            .insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
         holder
     }
 
@@ -2076,8 +2090,8 @@ mod tests {
         s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
         assert!(!mark(&e, SYNC_FLAG_UNCOLLIDED));
         let o = w.get(holder).unwrap();
-        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
-        assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&1));
+        assert!(!o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT));
         assert!(w.sync_effects_removed.is_empty());
     }
 
@@ -2089,8 +2103,8 @@ mod tests {
         let mut e = flagged_sync(holder, [0, 0, 0]);
         s_effects_holder_on_sync_effect_removed(&mut w, Some(&SyncRows), holder, &mut e);
         let o = w.get(holder).unwrap();
-        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&0));
-        assert_eq!(o.state.get(crate::movement::MANUAL_PLACEMENT), Some(&1));
+        assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&0));
+        assert_eq!(o.state.get(crate::ai::movement::MANUAL_PLACEMENT), Some(&1));
     }
 
     /// 0x006B941D..0x006B944C: flag 0 at 1 is cleared and the pause played (`Play(1, 1.0, -2.0, 1)`), whose fourth argument lets
@@ -2144,7 +2158,7 @@ mod tests {
         );
         assert_eq!(e.marks, [0, 0, 0]);
         assert_eq!(
-            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            w.get(holder).unwrap().state.get(crate::ai::movement::INTERACTION_COUNT),
             Some(&1)
         );
     }
@@ -2161,7 +2175,7 @@ mod tests {
         assert_eq!(e.marks, [2, 2, 2]);
         assert!(w.sync_effects_removed.is_empty());
         assert_eq!(
-            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            w.get(holder).unwrap().state.get(crate::ai::movement::INTERACTION_COUNT),
             Some(&0)
         );
     }
@@ -2195,19 +2209,19 @@ mod tests {
             }]
         );
         assert_eq!(
-            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            w.get(holder).unwrap().state.get(crate::ai::movement::INTERACTION_COUNT),
             Some(&1)
         );
 
         let mut w = World::default();
         let holder = uncollided_holder(&mut w);
         let mut visual = flagged_sync(holder, [1, 0, 1]);
-        visual.kind = crate::effects::TYPE_VISUAL_EFFECT;
+        visual.kind = crate::game::effects::TYPE_VISUAL_EFFECT;
         w.get_mut(holder).unwrap().effects.push(visual);
         Functions::new(&mut w).end_effect(holder, 7, false);
         assert!(w.sync_effects_removed.is_empty());
         assert_eq!(
-            w.get(holder).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            w.get(holder).unwrap().state.get(crate::ai::movement::INTERACTION_COUNT),
             Some(&0)
         );
     }
@@ -2259,7 +2273,7 @@ mod tests {
                 .get(holder)
                 .unwrap()
                 .state
-                .get(crate::movement::INTERACTION_COUNT)
+                .get(crate::ai::movement::INTERACTION_COUNT)
                 .copied();
             assert_eq!(count, Some(if left { 1 } else { 0 }), "looping {looping}");
         }

@@ -30,7 +30,7 @@ pub fn get_ability_type(data: &dyn crate::world::game::Data, ability: i32, kind:
     if kind != 0 {
         return kind;
     }
-    data.m2da_int(crate::tables::TABLE_ABILITIES, "AbilityType", ability, "")
+    data.m2da_int(crate::TABLE_ABILITIES, "AbilityType", ability, "")
         .unwrap_or(0)
 }
 
@@ -263,9 +263,9 @@ mod tests {
     impl crate::world::game::Data for Rows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column, row) {
-                (crate::tables::TABLE_ABILITIES, "AbilityType", 8) => Some(0),
-                (crate::tables::TABLE_ABILITIES, "AbilityType", 9) => None,
-                (crate::tables::TABLE_ABILITIES, "AbilityType", a) => type_of(a),
+                (crate::TABLE_ABILITIES, "AbilityType", 8) => Some(0),
+                (crate::TABLE_ABILITIES, "AbilityType", 9) => None,
+                (crate::TABLE_ABILITIES, "AbilityType", a) => type_of(a),
                 _ => None,
             }
         }

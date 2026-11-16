@@ -2,7 +2,7 @@
 //! (0x006A52C0) makes each explore frame, with the slots it asks of the creature (0x006A52EA, 0x006A5309, 0x006A5319,
 //! 0x006A5329, 0x006A5351). The app gathers what it reads; the rule is here.
 
-use crate::GameMode;
+use crate::gui::GameMode;
 use crate::world::{ObjectType, World};
 
 /// What `CCCreature::UpdateInteractionMarker` reads of a creature.
@@ -39,8 +39,8 @@ pub struct StatsInputs {
 const NEAR_FOCUS_SQUARED: f32 = 2500.0;
 
 /// `IsObjectNearCameraFocus` (0x007C4AE0), for `DisplayFloatyMessage` (0x00662180) and `UpdateInteractionMarker`: false for an
-/// object whose visible byte (+0x1AC, [`crate::party::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
-/// clear (0x007C4B14, [`crate::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
+/// object whose visible byte (+0x1AC, [`crate::game::party::Scene::shown`]) is clear (`CMP byte [obj+0x1AC], 0` 0x007C4AF0, `JZ` 0x007C4AF6), for a creature whose byte +0xCFC is
+/// clear (0x007C4B14, [`crate::ai::ai_slice::SliceState::is_flagged`]), and with no area for the controlled creature (0x007C4B23) or no
 /// layout (0x007C4B2D, [`World::layout_origin`]); else whether the 2-D squared distance from the layout's point to the object is
 /// under 2500 (`DistanceSquaredXY`, CALL at 0x007C4B52; a NaN is not, 0x007C4B5A).
 pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
@@ -50,7 +50,10 @@ pub fn is_object_near_camera_focus(world: &World, object: u32) -> bool {
     if o.kind == ObjectType::Creature && !world.slice.is_flagged(object) {
         return false;
     }
-    if world.get(crate::controlled_area(world)).is_none() {
+    if world
+        .get(crate::game::party::selection::controlled_area(world))
+        .is_none()
+    {
         return false;
     }
     let Some(origin) = world.layout_origin else {
@@ -153,10 +156,10 @@ pub fn class_has_mana(world: &World, data: Option<&dyn crate::world::game::Data>
     let class = crate::world::properties::property(
         world,
         creature,
-        crate::combat::ability::CURRENT_CLASS,
+        crate::game::combat::ability::CURRENT_CLASS,
         crate::world::properties::BASE,
     );
-    crate::combat::ability::uses_mana(data, class as i32)
+    crate::game::combat::ability::uses_mana(data, class as i32)
 }
 
 /// `StatsFloaty::Update` (0x00764E40): the owner's plate numbers. An owner that is not a creature has flags 1 and zeros
@@ -170,7 +173,7 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
             ..StatsNumbers::default()
         };
     };
-    let health = |kind| crate::world::properties::property(world, owner, crate::combat::HEALTH, kind) as i32;
+    let health = |kind| crate::world::properties::property(world, owner, crate::game::combat::HEALTH, kind) as i32;
     StatsNumbers {
         flags: stats_flags(StatsFlagInputs {
             hostile: crate::gui::explore_actions::is_hostile(world, owner),
@@ -295,7 +298,10 @@ mod tests {
     fn refresh_creature_attributes_0x0071e300_the_mana_flag_follows_the_class() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
-        let class = (crate::combat::ability::CURRENT_CLASS, crate::world::properties::BASE);
+        let class = (
+            crate::game::combat::ability::CURRENT_CLASS,
+            crate::world::properties::BASE,
+        );
         world.get_mut(c).unwrap().properties.insert(class, 2.0);
         assert!(class_has_mana(&world, Some(&Classes), c));
         world.get_mut(c).unwrap().properties.insert(class, 1.0);
@@ -387,9 +393,9 @@ mod tests {
         let id = world.add(ObjectType::Creature, "c", "", 1, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.properties
-            .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), 40.9);
+            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 40.9);
         o.properties
-            .insert((crate::combat::HEALTH, crate::world::properties::BASE), 50.7);
+            .insert((crate::game::combat::HEALTH, crate::world::properties::BASE), 50.7);
         id
     }
 
@@ -433,15 +439,19 @@ mod tests {
         let mut world = World::default();
         let id = creature(&mut world);
         world.get_mut(id).unwrap().state.insert("group", 5);
-        world.set_hostile(crate::party::PARTY_GROUP, 5, true);
-        assert!(crate::combat::hostile_to_group(&world, crate::party::PARTY_GROUP, id));
+        world.set_hostile(crate::game::party::PARTY_GROUP, 5, true);
+        assert!(crate::game::combat::hostile_to_group(
+            &world,
+            crate::game::party::PARTY_GROUP,
+            id
+        ));
         assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
-        world.set_hostile(crate::party::PARTY_GROUP, 5, false);
+        world.set_hostile(crate::game::party::PARTY_GROUP, 5, false);
         world
             .get_mut(id)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, 1);
+            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE
@@ -469,7 +479,7 @@ mod tests {
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 0);
         let o = world.get_mut(id).unwrap();
         o.state.insert("rank", 4);
-        o.state.insert(crate::combat::perception::IS_HOSTILE, 1);
+        o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
         o.state.insert("combat_state", 1);
         let n = stats_floaty_numbers(&world, id, false, true);
         assert_eq!(n.rank, 4);
@@ -482,7 +492,7 @@ mod tests {
             .get_mut(id)
             .unwrap()
             .properties
-            .insert((crate::combat::HEALTH, crate::world::properties::CURRENT), 0.0);
+            .insert((crate::game::combat::HEALTH, crate::world::properties::CURRENT), 0.0);
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_DEAD + STATS_HOSTILE
@@ -631,7 +641,7 @@ mod tests {
 #[cfg(test)]
 // `CCCreature::UpdateInteractionMarker` (0x006A52C0): when a creature has its stats floaty.
 mod floaty_stats_tests {
-    use crate::floaty_stats::*;
+    use crate::gui::floaty_stats::*;
 
     fn shown() -> StatsInputs {
         StatsInputs {

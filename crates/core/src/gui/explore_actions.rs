@@ -26,7 +26,7 @@
 //! and the slot is `Stub::NoOp_8` 0x00738C90, a bare `ret 8`, in `CameraControllerExplore`'s table and in `CameraControllerBase`'s
 //! (DAOLib dev/CAMERA.md, "After a talk or a use"). The camera does nothing after either.
 
-use crate::commands::{ATTACK, CommandData, START_CONVERSATION};
+use crate::game::commands::{ATTACK, CommandData, START_CONVERSATION};
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
 use crate::scripting::value::OBJECT_INVALID;
@@ -78,12 +78,12 @@ pub trait ActionHost {
 
 /// A creature's body bag with something to take (`CCCreature::HasLootableBodyBag` 0x006AB100), for the primary kind.
 fn lootable_bag(world: &World, host: &dyn ActionHost, creature: u32) -> Option<u32> {
-    crate::items::loot::lootable_body_bag(world, host.data(), creature)
+    crate::game::items::loot::lootable_body_bag(world, host.data(), creature)
 }
 
 /// The creature's body bag at all, where it is still in the world, for a use of the corpse.
 fn body_bag(world: &World, creature: u32) -> Option<u32> {
-    Some(crate::combat::body_bag::body_bag(world, creature)).filter(|&b| b != OBJECT_INVALID)
+    Some(crate::game::combat::body_bag::body_bag(world, creature)).filter(|&b| b != OBJECT_INVALID)
 }
 
 /// Which of the two kinds is asked for: they differ for a party member, a corpse and a placeable.
@@ -166,7 +166,7 @@ pub fn get_object_cursor_name(
                 (placeable_action(world, data, object, 1), CURSOR_ID_COLUMN)
             } else {
                 let action = placeable_action(world, data, object, 0);
-                let controlled = crate::party::controlled(world);
+                let controlled = crate::game::party::controlled(world);
                 if can_perform_placeable_action(world, data, controlled, object, action) {
                     (action, CURSOR_ID_COLUMN)
                 } else {
@@ -189,10 +189,10 @@ pub fn get_object_cursor_name(
 /// The creature half of `GameModeExplore::GetObjectCursorName` (0x0070CDA0): the cursor's name for a creature by the `kind`
 /// its click carries out (the primary's, or the secondary's with input 0x32 down: the caller's).
 ///
-/// 4 is "attack", or "standard" where bit 4 ([`crate::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
+/// 4 is "attack", or "standard" where bit 4 ([`crate::game::effects::FLAG_DISABLE_COMBAT`], `test bl, 4` 0x0070CE4A) is set in the party's
 /// common effect flags (0x0070CE34: with no party object the flags are 0, so "attack"); 3 is "examine" for a creature whose
 /// byte +0xC94 is set (the state "statue"), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
-/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::party::in_party`]) is clear; anything else
+/// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::in_party`]) is clear; anything else
 /// "standard".
 pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
     match kind {
@@ -200,9 +200,9 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
             let flags = if world.party() == OBJECT_INVALID {
                 0
             } else {
-                crate::effects::common_effect_flags(world, data)
+                crate::game::effects::common_effect_flags(world, data)
             };
-            if flags & crate::effects::FLAG_DISABLE_COMBAT != 0 {
+            if flags & crate::game::effects::FLAG_DISABLE_COMBAT != 0 {
                 CURSOR_STANDARD
             } else {
                 CURSOR_ATTACK
@@ -217,7 +217,7 @@ pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u3
         }
         KIND_TALK => CURSOR_CONVERSE,
         KIND_USE => CURSOR_CHEST,
-        KIND_INVALID if !crate::party::in_party(world, creature) => CURSOR_INVALID,
+        KIND_INVALID if !crate::game::party::in_party(world, creature) => CURSOR_INVALID,
         _ => CURSOR_STANDARD,
     }
 }
@@ -247,11 +247,11 @@ fn kind(world: &World, host: &dyn ActionHost, object: u32, which: Which) -> i32 
 }
 
 fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Which) -> i32 {
-    let controlled = crate::party::controlled(world);
+    let controlled = crate::game::party::controlled(world);
     if creature == controlled {
         return KIND_NONE;
     }
-    if crate::party::members_in_order(world).contains(&creature) {
+    if crate::game::party::members_in_order(world).contains(&creature) {
         return match which {
             Which::Secondary => KIND_INVALID,
             // A member talks only while the controlled creature's combat word is 0: the click swaps control to it.
@@ -276,7 +276,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
             Which::Primary => lootable_bag(world, host, creature).is_some(),
             // `0070ccf5 MOV EAX,[ESI+0x790] / SUB EAX,-0x1 / NEG / SBB / AND EAX,0x8`: the link as it stands, not -1, whether or
             // not that bag is still there.
-            Which::Secondary => crate::combat::body_bag::get_creature_body_bag(world, creature) != OBJECT_INVALID,
+            Which::Secondary => crate::game::combat::body_bag::get_creature_body_bag(world, creature) != OBJECT_INVALID,
         };
         return if bag { KIND_USE } else { KIND_NONE };
     }
@@ -302,7 +302,7 @@ fn creature_kind(world: &World, host: &dyn ActionHost, creature: u32, which: Whi
 ///   of the target's (slot 0x100) that is not 0, the first member is ordered to use it (`Orders::UseObject`) with that action.
 /// - any other kind: nothing.
 pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, secondary: bool) {
-    let members = crate::selection_filtered(f.world, f.data, BARS_ORDERS);
+    let members = crate::game::party::selection::selection_filtered(f.world, f.data, BARS_ORDERS);
     match kind {
         KIND_TALK => {
             if let Some(&speaker) = members.first() {
@@ -319,9 +319,9 @@ pub fn perform_action_on_target(f: &mut Functions<'_>, target: u32, kind: i32, s
             }
         }
         KIND_SELECT => {
-            crate::party::select(f, target, false);
+            crate::game::party::select(f, target, false);
         }
-        KIND_DESELECT => crate::party::deselect(f.world, target),
+        KIND_DESELECT => crate::game::party::deselect(f.world, target),
         KIND_USE => {
             let mut used = target;
             if f.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
@@ -384,7 +384,7 @@ pub(crate) fn attack_order(f: &mut Functions<'_>, member: u32, target: u32) {
         objects: vec![target],
         ..CommandData::default()
     };
-    crate::commands::queue::queue_player_command(f, member, order, true);
+    crate::game::commands::queue::queue_player_command(f, member, order, true);
     order_received(f, member, target);
 }
 
@@ -426,7 +426,7 @@ pub enum AbilityOrder {
 /// - Else USE_ABILITY (25) with int 0 the ability, object 0 the target, object 1 the item and vector 0 the point
 ///   (0x007F67FB..0x007F682E) and nothing else (no float, no string: the command's time and the item's tag are the
 ///   script's `CommandUseAbility`'s), queued as the player's at the back (`QueuePlayerCommand(25, .., 0)` 0x007F683A,
-///   [`crate::commands::queue::queue_player_command`]).
+///   [`crate::game::commands::queue::queue_player_command`]).
 pub fn use_ability(
     f: &mut Functions<'_>,
     ability: i32,
@@ -468,17 +468,17 @@ pub fn use_ability(
     }
     let area = f.world.get(creature).map_or(OBJECT_INVALID, |o| o.area);
     let order = CommandData {
-        kind: crate::commands::USE_ABILITY,
+        kind: crate::game::commands::USE_ABILITY,
         ints: vec![ability],
         objects: vec![target, item],
-        location: point.map(|position| crate::commands::Location {
+        location: point.map(|position| crate::game::commands::Location {
             area,
             position,
-            ..crate::commands::Location::default()
+            ..crate::game::commands::Location::default()
         }),
         ..CommandData::default()
     };
-    crate::commands::queue::queue_player_command(f, creature, order, false);
+    crate::game::commands::queue::queue_player_command(f, creature, order, false);
     // QueueCommand's modal check, which the exe runs inside the queueing (0x0073CEF3).
     f.run_queued_ability_checks();
     AbilityOrder::Queued
@@ -518,14 +518,14 @@ pub(crate) const ORDER_RECEIVED: i32 = 90;
 /// static commands kept: a second click does not queue a second conversation. Then `Orders::OrderReceived`.
 fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
     let creature = |o: u32| f.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
-    if !creature(speaker) || !creature(target) || crate::combat::hostile_to(f.world, target, speaker) {
+    if !creature(speaker) || !creature(target) || crate::game::combat::hostile_to(f.world, target, speaker) {
         return;
     }
     if f.world
         .get(target)
         .is_some_and(|t| t.state.get("ai_level").copied().unwrap_or(0) == 0)
     {
-        crate::party::for_script_set_ai_level(f.world, target, 1);
+        crate::game::party::for_script_set_ai_level(f.world, target, 1);
     }
     let order = CommandData {
         kind: START_CONVERSATION,
@@ -533,7 +533,7 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
         strings: vec![String::new()],
         ..CommandData::default()
     };
-    crate::commands::queue::queue_new_command(f, speaker, order, -1, false);
+    crate::game::commands::queue::queue_new_command(f, speaker, order, -1, false);
     order_received(f, speaker, target);
 }
 
@@ -541,9 +541,13 @@ fn talk_order(f: &mut Functions<'_>, speaker: u32, target: u32) {
 /// (0x006B8250) and the group-hostility refresh write it, which the kinds (`0070cbab LEA ECX,[ESI+0x4e8] / CALL 0x00838210 /
 /// TEST AL,AL / JZ 0x0070cbc3`) and the hostile target (`0070f375 LEA ECX,[EAX+0x4e8]`) read.
 pub fn is_hostile(world: &World, creature: u32) -> bool {
-    world
-        .get(creature)
-        .is_some_and(|c| c.state.get(crate::combat::perception::IS_HOSTILE).copied().unwrap_or(0) != 0)
+    world.get(creature).is_some_and(|c| {
+        c.state
+            .get(crate::game::combat::perception::IS_HOSTILE)
+            .copied()
+            .unwrap_or(0)
+            != 0
+    })
 }
 
 /// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a
@@ -555,7 +559,7 @@ pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
     }
     let o = world.get(creature)?;
     let hostile_object = |c: &CommandData| {
-        if !matches!(c.kind, ATTACK | crate::commands::USE_ABILITY) {
+        if !matches!(c.kind, ATTACK | crate::game::commands::USE_ABILITY) {
             return None;
         }
         let id = c.objects.first().copied()?;
@@ -575,8 +579,8 @@ pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
 /// performed again (the message `PerformPrimaryActionOnTargetUnderCursor` to the mode: every selected member attacks); then the
 /// member's attack target is the cursor's object.
 pub fn select_hostile_under_cursor(f: &mut Functions<'_>, host: &dyn ActionHost, cursor_object: u32) {
-    for member in crate::selection_filtered(f.world, f.data, BARS_ORDERS) {
-        let controlled = crate::party::controlled(f.world);
+    for member in crate::game::party::selection::selection_filtered(f.world, f.data, BARS_ORDERS) {
+        let controlled = crate::game::party::controlled(f.world);
         if hostile_target_of_creature(f.world, controlled).is_some() {
             perform_primary_action(f, host, cursor_object);
         }
@@ -597,7 +601,7 @@ mod tests {
 
     impl ActionHost for Host {
         fn data(&self) -> Option<&dyn Data> {
-            Some(&crate::commands::queue::CommandsGda)
+            Some(&crate::game::commands::queue::CommandsGda)
         }
         fn has_conversation(&self, creature: u32) -> bool {
             self.talkers.contains(&creature)
@@ -607,13 +611,13 @@ mod tests {
     /// The orders through the script functions, commands.gda's add behaviours the install's.
     fn act(w: &mut World, target: u32, kind: i32) {
         let mut f = Functions::new(w);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         perform_action_on_target(&mut f, target, kind, false);
     }
 
     fn select_hostile(w: &mut World, target: u32) {
         let mut f = Functions::new(w);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         select_hostile_under_cursor(&mut f, &host(), target);
     }
 
@@ -622,7 +626,7 @@ mod tests {
     fn recache(w: &mut World) {
         for id in w.ids() {
             if w.get(id).is_some_and(|o| o.kind == ObjectType::Creature) {
-                crate::combat::perception::cache_hostility(w, id);
+                crate::game::combat::perception::cache_hostility(w, id);
             }
         }
     }
@@ -636,8 +640,8 @@ mod tests {
         let mut w = World::default();
         let area = w.module();
         let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, hero, 1);
-        crate::set_selection_list(&mut w, &[hero], true);
+        crate::game::party::set_follower_state(&mut w, hero, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero], true);
         (w, hero)
     }
 
@@ -697,7 +701,7 @@ mod tests {
     fn a_party_member_is_swapped_to_only_out_of_combat() {
         let (mut w, hero) = party_of_one();
         let member = creature(&mut w, "member", 0);
-        crate::party::set_follower_state(&mut w, member, 1);
+        crate::game::party::set_follower_state(&mut w, member, 1);
         let h = host();
         assert_eq!(get_primary_action_kind(&w, &h, member), KIND_TALK);
         assert_eq!(get_secondary_action_kind(&w, &h, member), KIND_INVALID);
@@ -710,8 +714,8 @@ mod tests {
     fn an_attack_is_ordered_of_every_selected_member() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::party::set_follower_state(&mut w, second, 1);
-        crate::set_selection_list(&mut w, &[hero, second], true);
+        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", 5);
         act(&mut w, foe, KIND_ATTACK);
         for m in [hero, second] {
@@ -731,7 +735,7 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let foe = creature(&mut w, "foe", 5);
         let mut held = CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         };
         held.is_static = true;
@@ -739,10 +743,10 @@ mod tests {
         act(&mut w, foe, KIND_ATTACK);
         let o = w.get(hero).unwrap();
         let kinds: Vec<i32> = o.commands.iter().map(|c| c.kind).collect();
-        assert_eq!(kinds, [ATTACK, crate::commands::WAIT]);
+        assert_eq!(kinds, [ATTACK, crate::game::commands::WAIT]);
         assert!(o.commands[0].player_issued);
         let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
-        assert!(raised.contains(&crate::commands::PLAYER_COMMAND_ADDED) && raised.contains(&ORDER_RECEIVED));
+        assert!(raised.contains(&crate::game::commands::PLAYER_COMMAND_ADDED) && raised.contains(&ORDER_RECEIVED));
     }
 
     /// `Orders::Talk` (0x007F64C0): the conversation is not the player's command (no PLAYER_COMMAND_ADDED), and a target at
@@ -758,10 +762,10 @@ mod tests {
         assert_eq!(order.kind, START_CONVERSATION);
         assert!(!order.player_issued);
         let raised: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
-        assert!(!raised.contains(&crate::commands::PLAYER_COMMAND_ADDED));
+        assert!(!raised.contains(&crate::game::commands::PLAYER_COMMAND_ADDED));
         // A pinned level stays.
         let pinned = creature(&mut w, "pinned", 0);
-        crate::party::set_ai_level(&mut w, pinned, 0);
+        crate::game::party::set_ai_level(&mut w, pinned, 0);
         act(&mut w, pinned, KIND_TALK);
         assert_eq!(w.get(pinned).unwrap().state.get("ai_level"), Some(&0));
     }
@@ -795,12 +799,12 @@ mod tests {
         let foe = creature(&mut w, "foe", 5);
         let mut scripts = NoScripts;
         let mut f = Functions::new(&mut w);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         f.scripts = Some(&mut scripts);
         perform_action_on_target(&mut f, foe, KIND_ATTACK, false);
         let log = std::mem::take(&mut f.log);
         drop(f);
-        for kind in [crate::commands::PLAYER_COMMAND_ADDED, ORDER_RECEIVED] {
+        for kind in [crate::game::commands::PLAYER_COMMAND_ADDED, ORDER_RECEIVED] {
             assert!(
                 log.iter()
                     .any(|l| l.starts_with(&format!("no script player_core for event {kind} "))),
@@ -808,7 +812,7 @@ mod tests {
             );
         }
         let queued: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
-        assert!(!queued.contains(&ORDER_RECEIVED) && !queued.contains(&crate::commands::PLAYER_COMMAND_ADDED));
+        assert!(!queued.contains(&ORDER_RECEIVED) && !queued.contains(&crate::game::commands::PLAYER_COMMAND_ADDED));
     }
 
     /// A talk is the first selected member's alone, and a second click does not queue a second conversation.
@@ -816,8 +820,8 @@ mod tests {
     fn a_talk_is_one_conversation_of_the_first_member() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::party::set_follower_state(&mut w, second, 1);
-        crate::set_selection_list(&mut w, &[hero, second], true);
+        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let npc = creature(&mut w, "npc", 0);
         for _ in 0..2 {
             act(&mut w, npc, KIND_TALK);
@@ -831,12 +835,12 @@ mod tests {
     fn select_and_deselect_move_the_selection() {
         let (mut w, hero) = party_of_one();
         let second = creature(&mut w, "second", 0);
-        crate::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::set_follower_state(&mut w, second, 1);
         act(&mut w, second, KIND_SELECT);
-        assert_eq!(crate::party::selection(&w), vec![second]);
-        crate::set_selection_list(&mut w, &[hero, second], true);
+        assert_eq!(crate::game::party::selection(&w), vec![second]);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         act(&mut w, second, KIND_DESELECT);
-        assert_eq!(crate::party::selection(&w), vec![hero]);
+        assert_eq!(crate::game::party::selection(&w), vec![hero]);
     }
 
     /// A creature is going for a hostile one by its queue (newest first) or the command under way; a dead one for none
@@ -871,13 +875,13 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.get(hero).unwrap().state.get("group").copied().unwrap_or(-1);
         let second = creature(&mut w, "second", hero_group);
-        crate::party::set_follower_state(&mut w, second, 1);
-        crate::set_selection_list(&mut w, &[hero, second], true);
+        crate::game::party::set_follower_state(&mut w, second, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", hero_group + 1);
         let other = creature(&mut w, "other", hero_group + 1);
         w.set_hostile(hero_group, hero_group + 1, true);
         recache(&mut w);
-        assert_eq!(crate::party::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         (w, hero, second, foe, other)
     }
 
@@ -912,10 +916,13 @@ mod tests {
     #[test]
     fn select_hostile_under_cursor_0x00712de0_skips_a_member_barred_from_orders() {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
-        w.get_mut(second).unwrap().effects.push(crate::EffectData {
-            flags: crate::effects::FLAG_DISABLE_INPUT,
-            ..crate::EffectData::default()
-        });
+        w.get_mut(second)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                flags: crate::game::effects::FLAG_DISABLE_INPUT,
+                ..crate::game::effects::EffectData::default()
+            });
         select_hostile(&mut w, foe);
         assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(foe));
         assert_eq!(w.get(second).unwrap().creature.attack_target, None);
@@ -1002,7 +1009,7 @@ mod tests {
         let c = w.get(hero).unwrap().commands.back().cloned().unwrap();
         assert_eq!(
             (c.kind, c.ints, c.objects),
-            (crate::commands::USE_OBJECT, vec![2], vec![chest])
+            (crate::game::commands::USE_OBJECT, vec![2], vec![chest])
         );
     }
 
@@ -1026,7 +1033,7 @@ mod tests {
                 (ABILITIES_TABLE, "ProcessWithEvent", _) => Some(0),
                 (ABILITIES_TABLE, "Condition_Group", STRIKE | STANCE) => Some(GROUP),
                 (ABILITIES_TABLE, _, _) => None,
-                _ => crate::commands::queue::CommandsGda.m2da_int(table, column, row, s),
+                _ => crate::game::commands::queue::CommandsGda.m2da_int(table, column, row, s),
             }
         }
         fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
@@ -1076,7 +1083,7 @@ mod tests {
     fn an_item(w: &mut World, damaged: bool) -> u32 {
         let area = w.module();
         let item = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&Default::default());
+        let mut data = crate::game::items::ItemData::of(&Default::default());
         data.damaged = damaged;
         data.stack = 1;
         w.get_mut(item).unwrap().item = Some(data);
@@ -1124,7 +1131,11 @@ mod tests {
         let events = due(&mut w);
         assert_eq!(events[0].kind, ORDER_RECEIVED);
         assert_eq!((events[0].creator, events[0].target), (hero, foe));
-        assert!(events.iter().any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED));
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+        );
         let broken = an_item(&mut w, true);
         order(&mut w, STRIKE, hero, broken, foe, None);
         let events = due(&mut w);
@@ -1138,7 +1149,7 @@ mod tests {
         let (mut w, hero) = living();
         w.get_mut(hero).unwrap().creature.modal.push(STANCE);
         w.get_mut(hero).unwrap().commands.push_back(CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         });
         let broken = an_item(&mut w, true);
@@ -1146,8 +1157,12 @@ mod tests {
         assert_eq!(trees_off(&w, hero), [TREE]);
         let events = due(&mut w);
         assert_eq!(events[0].kind, ORDER_RECEIVED);
-        assert!(!events.iter().any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED));
-        assert_eq!(kinds(&w, hero), [crate::commands::WAIT]);
+        assert!(
+            !events
+                .iter()
+                .any(|e| e.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
+        );
+        assert_eq!(kinds(&w, hero), [crate::game::commands::WAIT]);
     }
 
     #[test]
@@ -1196,7 +1211,7 @@ mod tests {
         let (order, _) = explore_order(&mut w, &mut aim, STRIKE, hero, whole, foe, Some(at));
         assert_eq!(order, AbilityOrder::Queued);
         let queued = w.get(hero).unwrap().commands.back().unwrap().clone();
-        assert_eq!(queued.kind, crate::commands::USE_ABILITY);
+        assert_eq!(queued.kind, crate::game::commands::USE_ABILITY);
         assert_eq!(queued.ints, [STRIKE]);
         assert_eq!(queued.objects, [foe, whole]);
         assert_eq!(queued.location.map(|l| l.position), Some(at));
@@ -1211,7 +1226,7 @@ mod tests {
         let mut aim = Some(1);
         let (order, cursor) = explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None);
         assert_eq!(order, AbilityOrder::Queued);
-        assert_eq!(kinds(&w, hero), [crate::commands::USE_ABILITY]);
+        assert_eq!(kinds(&w, hero), [crate::game::commands::USE_ABILITY]);
         assert_eq!(aim, None);
         assert_eq!(cursor, crate::input::cursor::STANDARD);
     }
@@ -1246,7 +1261,7 @@ mod tests {
         // The queue as the mode's switching off (`SwitchModalAbilityOff` 0x006B9970) left it: the dead creature's order
         // adds nothing to it (0x007F66EC).
         let before = kinds(&w, hero);
-        assert!(!before.contains(&crate::commands::USE_ABILITY));
+        assert!(!before.contains(&crate::game::commands::USE_ABILITY));
         aim = Some(4);
         assert_eq!(
             explore_order(&mut w, &mut aim, STRIKE, hero, OBJECT_INVALID, foe, None),
@@ -1301,7 +1316,7 @@ mod tests {
             AbilityOrder::Queued
         );
         let c = w.get(hero).unwrap().commands.back().cloned().unwrap();
-        assert_eq!(c.kind, crate::commands::USE_ABILITY);
+        assert_eq!(c.kind, crate::game::commands::USE_ABILITY);
         assert_eq!(c.ints, [STRIKE]);
         assert_eq!(c.objects, [OBJECT_INVALID, OBJECT_INVALID]);
         assert_eq!(c.location.map(|l| l.position), Some(point));
@@ -1317,7 +1332,7 @@ mod tests {
         // (0x0073CEF3) switches off a mode of the ability's Condition_Group within the order.
         let (mut w, hero) = living();
         w.get_mut(hero).unwrap().commands.push_back(CommandData {
-            kind: crate::commands::WAIT,
+            kind: crate::game::commands::WAIT,
             ..CommandData::default()
         });
         w.get_mut(hero).unwrap().creature.modal.push(STANCE);
@@ -1325,12 +1340,12 @@ mod tests {
             order(&mut w, STRIKE, hero, OBJECT_INVALID, hero, None),
             AbilityOrder::Queued
         );
-        assert_eq!(kinds(&w, hero), [crate::commands::USE_ABILITY]);
+        assert_eq!(kinds(&w, hero), [crate::game::commands::USE_ABILITY]);
         assert!(w.get(hero).unwrap().commands[0].player_issued);
         assert!(
             due(&mut w)
                 .iter()
-                .any(|e| e.kind == crate::commands::PLAYER_COMMAND_ADDED)
+                .any(|e| e.kind == crate::game::commands::PLAYER_COMMAND_ADDED)
         );
         assert_eq!(trees_off(&w, hero), [TREE], "the mode of the same group switched off");
         assert!(w.queued_abilities.is_empty(), "the check ran inside the order");
@@ -1344,8 +1359,14 @@ mod explore_mode_tests {
     use crate::test_support::{creature, world};
 
     use crate::{
-        CURSOR_INVALID, CURSOR_STANDARD, Functions, Interface, KIND_INVALID, creature_cursor_name, perform_use_object,
-        restore_follower_state,
+        game::party::restore_follower_state,
+        gui::{
+            Interface,
+            explore_actions::{
+                CURSOR_INVALID, CURSOR_STANDARD, KIND_INVALID, creature_cursor_name, perform_use_object,
+            },
+        },
+        scripting::functions::Functions,
     };
 
     /// GameModeExplore::BeginTargeting 0x0070BA30 (0x0070BA69): with the option byte at ClientOptions +0x614 set the order shows
@@ -1358,7 +1379,7 @@ mod explore_mode_tests {
         interface.target_required = true;
         assert!(interface.refuses_targeting());
         match interface.floaties.as_slice() {
-            [crate::FloatyRequest::Status { text, colour }] => {
+            [crate::gui::FloatyRequest::Status { text, colour }] => {
                 assert_eq!(text, "Target Required");
                 assert_eq!(*colour, 0x00ff_1493);
             }
@@ -1388,7 +1409,7 @@ mod explore_mode_tests {
         talkers: Vec<u32>,
     }
 
-    impl crate::Data for Cursors {
+    impl crate::world::game::Data for Cursors {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1423,8 +1444,8 @@ mod explore_mode_tests {
         }
     }
 
-    impl crate::ActionHost for Cursors {
-        fn data(&self) -> Option<&dyn crate::Data> {
+    impl crate::gui::explore_actions::ActionHost for Cursors {
+        fn data(&self) -> Option<&dyn crate::world::game::Data> {
             Some(self)
         }
         fn has_conversation(&self, creature: u32) -> bool {
@@ -1433,7 +1454,7 @@ mod explore_mode_tests {
     }
 
     /// A world whose hero is alive, selected and so controlled, and its area.
-    fn controlled_world() -> (crate::World, u32) {
+    fn controlled_world() -> (crate::world::World, u32) {
         let (mut w, area) = world();
         let hero = w.hero();
         w.set_dead_for_test(hero, false);
@@ -1442,7 +1463,7 @@ mod explore_mode_tests {
     }
 
     /// A living creature of the hero's group.
-    fn bystander(w: &mut crate::World, area: u32) -> u32 {
+    fn bystander(w: &mut crate::world::World, area: u32) -> u32 {
         let group = w.get(w.hero()).unwrap().state.get("group").copied().unwrap_or(-1);
         let c = creature(w, area, group, Vec3::new(2.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
@@ -1450,18 +1471,18 @@ mod explore_mode_tests {
     }
 
     /// A living creature of a group hostile to the hero's, its hostile byte cached.
-    fn foe(w: &mut crate::World, area: u32) -> u32 {
+    fn foe(w: &mut crate::world::World, area: u32) -> u32 {
         let group = w.get(w.hero()).unwrap().state.get("group").copied().unwrap_or(-1);
         let c = creature(w, area, group + 1, Vec3::new(3.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
         w.set_hostile(group, group + 1, true);
-        crate::cache_hostility(w, c);
+        crate::game::combat::perception::cache_hostility(w, c);
         c
     }
 
     /// An interactive placeable offering Action0 `a0` and Action1 `a1` under [`Cursors`].
-    fn offering(w: &mut crate::World, area: u32, a0: i32, a1: i32) -> u32 {
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+    fn offering(w: &mut crate::world::World, area: u32, a0: i32, a1: i32) -> u32 {
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(p).unwrap().appearance = a0 * 10 + a1;
         p
     }
@@ -1470,7 +1491,10 @@ mod explore_mode_tests {
     /// byte is none of 6, 7 and 10 (an area), gives 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_no_object_or_another_type_is_none() {
-        use crate::{KIND_NONE, OBJECT_INVALID, get_primary_action_kind};
+        use crate::{
+            gui::explore_actions::{KIND_NONE, get_primary_action_kind},
+            scripting::value::OBJECT_INVALID,
+        };
         let (w, area) = controlled_world();
         let host = Cursors::default();
         assert_eq!(get_primary_action_kind(&w, &host, OBJECT_INVALID), KIND_NONE);
@@ -1481,7 +1505,7 @@ mod explore_mode_tests {
     /// 0x0070CB0E: the controlled creature itself gives 0, even with a conversation.
     #[test]
     fn get_primary_action_kind_0x0070cad0_the_controlled_creature_is_none() {
-        use crate::{KIND_NONE, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, get_primary_action_kind};
         let (w, _) = controlled_world();
         let hero = w.hero();
         let host = Cursors { talkers: vec![hero] };
@@ -1492,7 +1516,7 @@ mod explore_mode_tests {
     /// combat word is 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_member_is_a_talk_while_out_of_combat() {
-        use crate::{KIND_TALK, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_TALK, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
         restore_follower_state(&mut w, member, 1);
@@ -1503,7 +1527,7 @@ mod explore_mode_tests {
     /// controlled creature, whether the member is hostile, stealthed or dead: the party test comes first.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_member_is_invalid_in_combat_or_with_no_controlled_creature() {
-        use crate::{KIND_INVALID, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_INVALID, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let member = foe(&mut w, area);
         restore_follower_state(&mut w, member, 1);
@@ -1522,7 +1546,7 @@ mod explore_mode_tests {
     /// stealthed hostile and a stealthed speaker all give 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_stealthed_creature_is_none_before_anything_else() {
-        use crate::{KIND_NONE, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let corpse = looted_corpse(&mut w, area);
         let enemy = foe(&mut w, area);
@@ -1535,7 +1559,7 @@ mod explore_mode_tests {
     }
 
     /// A dead creature of a group hostile to the hero's, its body bag (a placeable offering Action0 1) and 10 coppers on it.
-    fn looted_corpse(w: &mut crate::World, area: u32) -> u32 {
+    fn looted_corpse(w: &mut crate::world::World, area: u32) -> u32 {
         let corpse = foe(w, area);
         w.set_dead_for_test(corpse, true);
         let bag = offering(w, area, 1, 0);
@@ -1548,7 +1572,7 @@ mod explore_mode_tests {
     /// though its hostile byte is set and it has a conversation: the dead test comes before both.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_corpse_is_a_use_only_with_a_lootable_bag() {
-        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let corpse = looted_corpse(&mut w, area);
         let host = Cursors { talkers: vec![corpse] };
@@ -1565,12 +1589,12 @@ mod explore_mode_tests {
     /// 0x0070CBAB..0x0070CBC2: a living creature whose cached hostile byte is set gives 4, before the conversation test.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_hostile_is_an_attack_before_a_talk() {
-        use crate::{KIND_ATTACK, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_ATTACK, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let enemy = foe(&mut w, area);
         let host = Cursors { talkers: vec![enemy] };
         assert_eq!(get_primary_action_kind(&w, &host, enemy), KIND_ATTACK);
-        w.interface.game_mode = crate::GameMode::Combat;
+        w.interface.game_mode = crate::gui::GameMode::Combat;
         assert_eq!(get_primary_action_kind(&w, &host, enemy), KIND_ATTACK);
     }
 
@@ -1578,7 +1602,10 @@ mod explore_mode_tests {
     /// mode is not combat (1): any other mode talks, combat gives 0, and with no conversation it is 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_speaker_is_a_talk_unless_in_combat() {
-        use crate::{GameMode, KIND_NONE, KIND_TALK, get_primary_action_kind};
+        use crate::gui::{
+            GameMode,
+            explore_actions::{KIND_NONE, KIND_TALK, get_primary_action_kind},
+        };
         let (mut w, area) = controlled_world();
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
@@ -1595,9 +1622,9 @@ mod explore_mode_tests {
     /// 0x0070CBDC: an item (type 7) gives 7.
     #[test]
     fn get_primary_action_kind_0x0070cad0_an_item_is_kind_7() {
-        use crate::{KIND_ITEM, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_ITEM, get_primary_action_kind};
         let (mut w, area) = controlled_world();
-        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
         assert_eq!(get_primary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
     }
 
@@ -1605,7 +1632,7 @@ mod explore_mode_tests {
     /// interactive byte (+0x42C) is clear.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_placeable_is_a_use_when_interactive_with_an_action() {
-        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind};
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         for (a0, a1, kind) in [(1, 0, KIND_USE), (0, 1, KIND_USE), (3, 4, KIND_USE), (0, 0, KIND_NONE)] {
@@ -1621,7 +1648,10 @@ mod explore_mode_tests {
     /// type byte is none of 6, 7 and 10 (an area), gives 0.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_no_object_or_another_type_is_none() {
-        use crate::{KIND_NONE, OBJECT_INVALID, get_secondary_action_kind};
+        use crate::{
+            gui::explore_actions::{KIND_NONE, get_secondary_action_kind},
+            scripting::value::OBJECT_INVALID,
+        };
         let (w, area) = controlled_world();
         let host = Cursors::default();
         assert_eq!(get_secondary_action_kind(&w, &host, OBJECT_INVALID), KIND_NONE);
@@ -1632,7 +1662,7 @@ mod explore_mode_tests {
     /// 0x0070CC8E: the controlled creature itself gives 0, even with a conversation.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_the_controlled_creature_is_none() {
-        use crate::{KIND_NONE, get_secondary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, get_secondary_action_kind};
         let (w, _) = controlled_world();
         let hero = w.hero();
         let host = Cursors { talkers: vec![hero] };
@@ -1644,7 +1674,7 @@ mod explore_mode_tests {
     /// creature's combat word (0x0070CB47) has no counterpart here.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_member_is_always_invalid() {
-        use crate::{KIND_INVALID, get_secondary_action_kind};
+        use crate::gui::explore_actions::{KIND_INVALID, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
         restore_follower_state(&mut w, member, 1);
@@ -1665,7 +1695,9 @@ mod explore_mode_tests {
     /// stealthed speaker 3 and a stealthed corpse with a bag 8, where the primary gives 0 for each.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_stealth_is_not_tested() {
-        use crate::{KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
+        use crate::gui::explore_actions::{
+            KIND_ATTACK, KIND_NONE, KIND_TALK, KIND_USE, get_primary_action_kind, get_secondary_action_kind,
+        };
         let (mut w, area) = controlled_world();
         let enemy = foe(&mut w, area);
         let speaker = bystander(&mut w, area);
@@ -1682,7 +1714,7 @@ mod explore_mode_tests {
     /// or is no longer in the world, and 0 with no link, hostile and a talker though it is.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_corpse_is_a_use_while_its_bag_link_is_set() {
-        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
+        use crate::gui::explore_actions::{KIND_NONE, KIND_USE, get_primary_action_kind, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
         let corpse = looted_corpse(&mut w, area);
         let host = Cursors { talkers: vec![corpse] };
@@ -1705,7 +1737,10 @@ mod explore_mode_tests {
     /// any mode.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_hostile_is_an_attack_before_a_talk() {
-        use crate::{GameMode, KIND_ATTACK, get_secondary_action_kind};
+        use crate::gui::{
+            GameMode,
+            explore_actions::{KIND_ATTACK, get_secondary_action_kind},
+        };
         let (mut w, area) = controlled_world();
         let enemy = foe(&mut w, area);
         let host = Cursors { talkers: vec![enemy] };
@@ -1718,7 +1753,10 @@ mod explore_mode_tests {
     /// combat (1); in combat, or with no conversation, 0.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_speaker_is_a_talk_unless_in_combat() {
-        use crate::{GameMode, KIND_NONE, KIND_TALK, get_secondary_action_kind};
+        use crate::gui::{
+            GameMode,
+            explore_actions::{KIND_NONE, KIND_TALK, get_secondary_action_kind},
+        };
         let (mut w, area) = controlled_world();
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
@@ -1735,9 +1773,9 @@ mod explore_mode_tests {
     /// The jump table's case 7: an item gives 7.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_an_item_is_kind_7() {
-        use crate::{KIND_ITEM, get_secondary_action_kind};
+        use crate::gui::explore_actions::{KIND_ITEM, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
-        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
         assert_eq!(get_secondary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
     }
 
@@ -1745,7 +1783,7 @@ mod explore_mode_tests {
     /// gives 4, any other 8; a placeable whose interactive byte is clear gives 0.
     #[test]
     fn get_secondary_action_kind_0x0070cc50_a_placeable_is_read_by_action1() {
-        use crate::{KIND_ATTACK, KIND_NONE, KIND_USE, get_secondary_action_kind};
+        use crate::gui::explore_actions::{KIND_ATTACK, KIND_NONE, KIND_USE, get_secondary_action_kind};
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         for (a0, a1, kind) in [
@@ -1766,11 +1804,11 @@ mod explore_mode_tests {
     }
 
     /// A command of `kind` on `target` (its object 0).
-    fn on(kind: i32, target: u32) -> crate::CommandData {
-        crate::CommandData {
+    fn on(kind: i32, target: u32) -> crate::game::commands::CommandData {
+        crate::game::commands::CommandData {
             kind,
             objects: vec![target],
-            ..crate::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         }
     }
 
@@ -1778,7 +1816,7 @@ mod explore_mode_tests {
     /// queue and the command under way attack a hostile one.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_a_dead_creature_has_none() {
-        use crate::{ATTACK, hostile_target_of_creature};
+        use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let enemy = foe(&mut w, area);
@@ -1793,7 +1831,10 @@ mod explore_mode_tests {
     /// the one at the back is the answer.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_the_queue_is_searched_from_the_back() {
-        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        use crate::{
+            game::commands::{ATTACK, USE_ABILITY},
+            gui::explore_actions::hostile_target_of_creature,
+        };
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let first = foe(&mut w, area);
@@ -1805,7 +1846,7 @@ mod explore_mode_tests {
         w.get_mut(hero)
             .unwrap()
             .commands
-            .push_back(on(crate::MOVE_TO_OBJECT, second));
+            .push_back(on(crate::game::commands::MOVE_TO_OBJECT, second));
         assert_eq!(hostile_target_of_creature(&w, hero), Some(second));
         w.get_mut(hero).unwrap().commands.push_front(on(ATTACK, second));
         w.get_mut(hero).unwrap().commands.remove(2);
@@ -1817,7 +1858,10 @@ mod explore_mode_tests {
     /// with no object are all passed over.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_only_an_attack_or_ability_on_a_hostile_creature_counts() {
-        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        use crate::{
+            game::commands::{ATTACK, USE_ABILITY},
+            gui::explore_actions::hostile_target_of_creature,
+        };
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let enemy = foe(&mut w, area);
@@ -1826,17 +1870,17 @@ mod explore_mode_tests {
         w.get_mut(chest)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, 1);
+            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
         for command in [
-            on(crate::MOVE_TO_OBJECT, enemy),
-            on(crate::START_CONVERSATION, enemy),
+            on(crate::game::commands::MOVE_TO_OBJECT, enemy),
+            on(crate::game::commands::START_CONVERSATION, enemy),
             on(ATTACK, friend),
             on(USE_ABILITY, friend),
             on(ATTACK, chest),
             on(ATTACK, 0x0BAD_0001),
-            crate::CommandData {
+            crate::game::commands::CommandData {
                 kind: ATTACK,
-                ..crate::CommandData::default()
+                ..crate::game::commands::CommandData::default()
             },
         ] {
             w.get_mut(hero).unwrap().commands.push_back(command.clone());
@@ -1853,7 +1897,7 @@ mod explore_mode_tests {
     /// groups' hostility now aside, and nothing else of the target: a dead hostile target is still the answer.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_reads_the_cached_byte_and_not_the_targets_life() {
-        use crate::{ATTACK, hostile_target_of_creature};
+        use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let enemy = foe(&mut w, area);
@@ -1874,7 +1918,7 @@ mod explore_mode_tests {
         w.get_mut(enemy)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, 0);
+            .insert(crate::game::combat::perception::IS_HOSTILE, 0);
         assert_eq!(hostile_target_of_creature(&w, hero), None);
     }
 
@@ -1882,7 +1926,10 @@ mod explore_mode_tests {
     /// wins over it.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_the_command_under_way_comes_after_the_queue() {
-        use crate::{ATTACK, USE_ABILITY, hostile_target_of_creature};
+        use crate::{
+            game::commands::{ATTACK, USE_ABILITY},
+            gui::explore_actions::hostile_target_of_creature,
+        };
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let queued = foe(&mut w, area);
@@ -1903,7 +1950,7 @@ mod explore_mode_tests {
     /// 0x0070F303, 0x0070F3EB: with no command at all, or none matching, the answer is none.
     #[test]
     fn get_hostile_target_of_creature_0x0070f2f0_nothing_matching_is_none() {
-        use crate::{ATTACK, hostile_target_of_creature};
+        use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         assert_eq!(hostile_target_of_creature(&w, hero), None);
@@ -1917,7 +1964,7 @@ mod explore_mode_tests {
     /// or one with no object, gives none.
     #[test]
     fn get_hostile_target_of_creature_id_0x00710b60_no_creature_is_none() {
-        use crate::{OBJECT_INVALID, hostile_target_of_creature};
+        use crate::{gui::explore_actions::hostile_target_of_creature, scripting::value::OBJECT_INVALID};
         let (w, _) = controlled_world();
         assert_eq!(hostile_target_of_creature(&w, OBJECT_INVALID), None);
         assert_eq!(hostile_target_of_creature(&w, 0x0BAD_0001), None);
@@ -1927,7 +1974,7 @@ mod explore_mode_tests {
     /// of two creatures, only the one attacking a hostile has a target, and a dead one has none.
     #[test]
     fn get_hostile_target_of_creature_id_0x00710b60_answers_for_the_creature_the_id_names() {
-        use crate::{ATTACK, hostile_target_of_creature};
+        use crate::{game::commands::ATTACK, gui::explore_actions::hostile_target_of_creature};
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let enemy = foe(&mut w, area);
@@ -1940,7 +1987,7 @@ mod explore_mode_tests {
     }
 
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
-    fn label(w: &crate::World, p: u32) -> Option<String> {
+    fn label(w: &crate::world::World, p: u32) -> Option<String> {
         w.get(p).unwrap().strings.get("action_label").cloned()
     }
 
@@ -1948,7 +1995,7 @@ mod explore_mode_tests {
     /// "standard" takes no "_pressed".
     #[test]
     fn get_object_cursor_name_0x0070cda0_another_object_is_standard() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         for (secondary, act) in [(false, false), (true, false), (false, true), (true, true)] {
             let name = get_object_cursor_name(&mut w, &Cursors::default(), area, secondary, act);
@@ -1961,7 +2008,7 @@ mod explore_mode_tests {
     /// "standard" (the secondary's -1 on a creature in the party).
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_creature_takes_the_secondary_kind_with_the_input_down() {
-        use crate::{CURSOR_CONVERSE, get_object_cursor_name};
+        use crate::gui::explore_actions::{CURSOR_CONVERSE, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
         restore_follower_state(&mut w, member, 1);
@@ -1980,7 +2027,10 @@ mod explore_mode_tests {
     /// creature's effects set bit 4 of the party's common flags.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_hostile_is_attack_until_combat_is_disabled() {
-        use crate::{CURSOR_ATTACK, EffectData, FLAG_DISABLE_COMBAT, get_object_cursor_name};
+        use crate::{
+            game::effects::{EffectData, FLAG_DISABLE_COMBAT},
+            gui::explore_actions::{CURSOR_ATTACK, get_object_cursor_name},
+        };
         let (mut w, area) = controlled_world();
         let enemy = foe(&mut w, area);
         let host = Cursors::default();
@@ -2011,7 +2061,7 @@ mod explore_mode_tests {
     /// statue byte (+0xC94) set.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_speaker_is_converse_and_a_statue_examine() {
-        use crate::{CURSOR_CONVERSE, CURSOR_EXAMINE, get_object_cursor_name};
+        use crate::gui::explore_actions::{CURSOR_CONVERSE, CURSOR_EXAMINE, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let speaker = bystander(&mut w, area);
         let host = Cursors { talkers: vec![speaker] };
@@ -2029,10 +2079,10 @@ mod explore_mode_tests {
     /// 0x0070CE9D-0x0070CEA9 through the click: a corpse with a body bag, whose secondary kind is 8, is "chest".
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_corpse_with_a_bag_is_chest() {
-        use crate::{CURSOR_CHEST, get_object_cursor_name};
+        use crate::gui::explore_actions::{CURSOR_CHEST, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let corpse = bystander(&mut w, area);
-        let bag = w.add(crate::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
+        let bag = w.add(crate::world::ObjectType::Placeable, "bag", "bag", area, Vec3::ZERO);
         w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
         w.set_dead_for_test(corpse, true);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), corpse, true, false);
@@ -2042,7 +2092,7 @@ mod explore_mode_tests {
     /// 0x0070CED3 back to 0x0070CEC2 through the click: a creature with nothing to do (kind 0) is "standard".
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_creature_with_no_action_is_standard() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let idle = bystander(&mut w, area);
         let host = Cursors::default();
@@ -2058,7 +2108,7 @@ mod explore_mode_tests {
     /// controlled creature is not asked, so no label is written.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_not_interactive_is_standard_and_asks_nothing() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let p = offering(&mut w, area, 1, 1);
         w.get_mut(p).unwrap().state.insert("interactive", 0);
@@ -2076,7 +2126,7 @@ mod explore_mode_tests {
     /// not asked: an Unlock it cannot do still reads `CursorID`, and no label is written.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_with_the_input_down_reads_action1_unasked() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         let chest = offering(&mut w, area, 1, 4);
@@ -2091,7 +2141,7 @@ mod explore_mode_tests {
     /// `CanPerformPlaceableAction` (0x006A8860) answers true, as it does for any action but Unlock.
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_reads_action0s_cursor_where_the_creature_can() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let chest = offering(&mut w, area, 1, 4);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), chest, false, false);
@@ -2102,7 +2152,7 @@ mod explore_mode_tests {
     /// nor the key) the cell is `Disabledcursorid`'s at GetAction(0).
     #[test]
     fn get_object_cursor_name_0x0070cda0_a_placeable_reads_the_disabled_cursor_where_the_creature_cannot() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let locked = offering(&mut w, area, 3, 1);
         let name = get_object_cursor_name(&mut w, &Cursors::default(), locked, false, false);
@@ -2113,7 +2163,7 @@ mod explore_mode_tests {
     /// its answer (0x006A88E2): the first label takes the enabled columns where the creature can and the disabled where not.
     #[test]
     fn get_object_cursor_name_0x0070cda0_asking_the_creature_refreshes_the_placeables_labels() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         let chest = offering(&mut w, area, 1, 0);
@@ -2128,7 +2178,7 @@ mod explore_mode_tests {
     /// takes "_pressed" with the act button down.
     #[test]
     fn get_object_cursor_name_0x0070cda0_an_empty_cell_is_the_empty_name() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let p = offering(&mut w, area, 2, 0);
         let host = Cursors::default();
@@ -2140,7 +2190,7 @@ mod explore_mode_tests {
     /// while it is up: a creature's name, a placeable's cell, and a cell differing from "standard" only in case.
     #[test]
     fn get_object_cursor_name_0x0070cda0_puts_pressed_on_a_name_while_the_act_button_is_down() {
-        use crate::{CURSOR_ATTACK, get_object_cursor_name};
+        use crate::gui::explore_actions::{CURSOR_ATTACK, get_object_cursor_name};
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         let enemy = foe(&mut w, area);
@@ -2167,7 +2217,7 @@ mod explore_mode_tests {
     /// 0x0070CFB7-0x0070CFBE: "standard" never takes "_pressed", a table's cell that reads "standard" among them.
     #[test]
     fn get_object_cursor_name_0x0070cda0_never_puts_pressed_on_standard() {
-        use crate::get_object_cursor_name;
+        use crate::gui::explore_actions::get_object_cursor_name;
         let (mut w, area) = controlled_world();
         let host = Cursors::default();
         let p = offering(&mut w, area, 5, 0);
@@ -2183,7 +2233,10 @@ mod explore_mode_tests {
     /// with it: a selected creature with combat disabled, or nobody selected (the flags all ones).
     #[test]
     fn get_object_cursor_name_0x0070cda0_attack_is_standard_while_the_party_cannot_fight() {
-        use crate::{CURSOR_ATTACK, EffectData, FLAG_DISABLE_COMBAT, KIND_ATTACK};
+        use crate::{
+            game::effects::{EffectData, FLAG_DISABLE_COMBAT},
+            gui::explore_actions::{CURSOR_ATTACK, KIND_ATTACK},
+        };
         let (mut w, area) = world();
         let target = creature(&mut w, area, 0, Vec3::ZERO);
         let hero = w.hero();
@@ -2210,7 +2263,7 @@ mod explore_mode_tests {
     /// 0x0070CE6F-0x0070CE93: kind 3 is "converse", or "examine" for a creature whose statue byte (+0xC94) is set.
     #[test]
     fn get_object_cursor_name_0x0070cda0_talk_is_converse_or_examine_for_a_statue() {
-        use crate::{CURSOR_CONVERSE, CURSOR_EXAMINE, KIND_TALK};
+        use crate::gui::explore_actions::{CURSOR_CONVERSE, CURSOR_EXAMINE, KIND_TALK};
         let (mut w, area) = world();
         let speaker = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(creature_cursor_name(&w, None, speaker, KIND_TALK), CURSOR_CONVERSE);
@@ -2221,7 +2274,7 @@ mod explore_mode_tests {
     /// 0x0070CE9D: kind 8 is "chest".
     #[test]
     fn get_object_cursor_name_0x0070cda0_use_is_chest() {
-        use crate::{CURSOR_CHEST, KIND_USE};
+        use crate::gui::explore_actions::{CURSOR_CHEST, KIND_USE};
         let (mut w, area) = world();
         let corpse = creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(creature_cursor_name(&w, None, corpse, KIND_USE), CURSOR_CHEST);
@@ -2230,7 +2283,7 @@ mod explore_mode_tests {
     /// 0x0070CEB3-0x0070CEDF: any kind but 4, 3, 8 and -1 (outside the party) is "standard".
     #[test]
     fn get_object_cursor_name_0x0070cda0_other_kinds_are_standard() {
-        use crate::{KIND_DESELECT, KIND_ITEM, KIND_NONE, KIND_SELECT};
+        use crate::gui::explore_actions::{KIND_DESELECT, KIND_ITEM, KIND_NONE, KIND_SELECT};
         let (mut w, area) = world();
         let someone = creature(&mut w, area, 0, Vec3::ZERO);
         for kind in [KIND_NONE, KIND_SELECT, KIND_DESELECT, KIND_ITEM] {
@@ -2247,7 +2300,7 @@ mod explore_mode_tests {
         let user = creature(&mut w, area, 0, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), user, 0x0BAD_0001, 2);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [0x0BAD_0001]);
         // -1 alone is skipped (0x007F6578).
         let before = w.get(user).unwrap().commands.len();
@@ -2261,10 +2314,10 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_orders_the_user_on_the_object_with_the_action() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), user, chest, 2);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [chest]);
         assert_eq!(queued.ints, [2]);
         assert!(w.get(chest).unwrap().commands.is_empty());
@@ -2276,7 +2329,7 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_a_user_that_is_no_creature_is_ordered_nothing() {
         let (mut w, area) = world();
         let creature_id = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), chest, creature_id, 2);
         assert!(w.get(chest).unwrap().commands.is_empty());
         assert!(w.get(creature_id).unwrap().commands.is_empty());
@@ -2288,10 +2341,10 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_passes_the_actions_low_word() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0002);
         let queued = w.get(user).unwrap().commands.back().cloned().expect("a command queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.ints, [2]);
     }
 
@@ -2301,18 +2354,26 @@ mod explore_mode_tests {
     fn perform_use_object_0x0070bc60_a_low_word_of_4_is_an_attack() {
         let (mut w, area) = world();
         let user = creature(&mut w, area, 0, Vec3::ZERO);
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
+        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
         perform_use_object(&mut Functions::new(&mut w), user, chest, 0x0001_0004);
         let commands = &w.get(user).unwrap().commands;
-        assert!(commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [chest]));
-        assert!(commands.iter().all(|c| c.kind != crate::USE_OBJECT));
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [chest])
+        );
+        assert!(commands.iter().all(|c| c.kind != crate::game::commands::USE_OBJECT));
     }
 
     /// AreaObjectsIterator::CollectCandidates 0x007C5430 (0x007C5440, 0x007C5456): with no controlled creature in an area nothing
     /// is collected; with one, only the objects of its area.
     #[test]
     fn area_objects_iterator_collect_candidates_0x007c5430_takes_only_the_controlled_creatures_area() {
-        use crate::{AreaObjectsIterator, ObjectType, World, set_selection};
+        use crate::{
+            game::party::set_selection,
+            gui::target_cycle::AreaObjectsIterator,
+            world::{ObjectType, World},
+        };
         let mut w = World::default();
         let here = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
         let there = w.add(ObjectType::Area, "there", "there", w.module(), Vec3::ZERO);
@@ -2325,11 +2386,11 @@ mod explore_mode_tests {
     }
 
     /// The primary action under the cursor, through [`Cursors`]' tables.
-    fn primary(w: &mut crate::World, target: u32) {
+    fn primary(w: &mut crate::world::World, target: u32) {
         let host = Cursors::default();
         let mut f = Functions::new(w);
         f.data = Some(&host);
-        crate::perform_primary_action(&mut f, &host, target);
+        crate::gui::explore_actions::perform_primary_action(&mut f, &host, target);
     }
 
     /// GameModeExplore::HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage 0x007132B0 (0x007132CD, 0x007132DB): the
@@ -2343,7 +2404,9 @@ mod explore_mode_tests {
         primary(&mut w, foe);
         let o = w.get(hero).unwrap();
         assert!(
-            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            o.commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
         assert_eq!(o.creature.attack_target, Some(foe));
@@ -2357,7 +2420,7 @@ mod explore_mode_tests {
         let chest = offering(&mut w, area, 3, 5);
         primary(&mut w, chest);
         let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [chest]);
         assert_eq!(queued.ints, [3]);
     }
@@ -2367,7 +2430,7 @@ mod explore_mode_tests {
     fn perform_primary_action_0x007132b0_does_nothing_without_an_object() {
         let (mut w, _) = controlled_world();
         let hero = w.hero();
-        for id in [crate::OBJECT_INVALID, 0x0BAD_0001] {
+        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
@@ -2397,7 +2460,9 @@ mod explore_mode_tests {
         primary(&mut w, foe);
         let o = w.get(hero).unwrap();
         assert!(
-            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            o.commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
         assert_eq!(o.creature.attack_target, Some(foe));
@@ -2411,7 +2476,7 @@ mod explore_mode_tests {
         let chest = offering(&mut w, area, 3, 5);
         primary(&mut w, chest);
         let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [chest]);
         assert_eq!(queued.ints, [3]);
     }
@@ -2434,7 +2499,7 @@ mod explore_mode_tests {
     fn perform_default_action_on_target_0x00713350_does_nothing_without_an_object() {
         let (mut w, _) = controlled_world();
         let hero = w.hero();
-        for id in [crate::OBJECT_INVALID, 0x0BAD_0003] {
+        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0003] {
             primary(&mut w, id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
@@ -2454,10 +2519,10 @@ mod explore_mode_tests {
     }
 
     /// The secondary action under the cursor, through `host`'s tables.
-    fn secondary(w: &mut crate::World, host: &Cursors, target: u32) {
+    fn secondary(w: &mut crate::world::World, host: &Cursors, target: u32) {
         let mut f = Functions::new(w);
         f.data = Some(host);
-        crate::perform_secondary_action(&mut f, host, target);
+        crate::gui::explore_actions::perform_secondary_action(&mut f, host, target);
     }
 
     /// GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetUnderCursorMessage 0x00713300 (0x0071331D, 0x0071332B): the
@@ -2471,7 +2536,9 @@ mod explore_mode_tests {
         secondary(&mut w, &Cursors::default(), foe);
         let o = w.get(hero).unwrap();
         assert!(
-            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            o.commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
         assert_eq!(o.creature.attack_target, Some(foe));
@@ -2485,7 +2552,7 @@ mod explore_mode_tests {
         let chest = offering(&mut w, area, 3, 5);
         secondary(&mut w, &Cursors::default(), chest);
         let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [chest]);
         assert_eq!(queued.ints, [5]);
     }
@@ -2502,10 +2569,13 @@ mod explore_mode_tests {
         assert!(
             o.commands
                 .iter()
-                .any(|c| c.kind == crate::ATTACK && c.objects == [barrel]),
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [barrel]),
             "the hero is ordered to attack"
         );
-        assert!(!o.commands.iter().any(|c| c.kind == crate::USE_OBJECT), "no use");
+        assert!(
+            !o.commands.iter().any(|c| c.kind == crate::game::commands::USE_OBJECT),
+            "no use"
+        );
         assert_eq!(o.creature.attack_target, Some(barrel));
     }
 
@@ -2514,7 +2584,7 @@ mod explore_mode_tests {
     fn perform_secondary_action_0x00713300_does_nothing_without_an_object() {
         let (mut w, _) = controlled_world();
         let hero = w.hero();
-        for id in [crate::OBJECT_INVALID, 0x0BAD_0001] {
+        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
@@ -2532,7 +2602,7 @@ mod explore_mode_tests {
         restore_follower_state(&mut w, member, 1);
         let host = Cursors { talkers: vec![member] };
         let selection = w.party_state.selection.clone();
-        let queued = |w: &crate::World, c: u32| w.get(c).unwrap().commands.len();
+        let queued = |w: &crate::world::World, c: u32| w.get(c).unwrap().commands.len();
         let before = (queued(&w, hero), queued(&w, member));
         for target in [member, hero] {
             secondary(&mut w, &host, target);
@@ -2554,7 +2624,9 @@ mod explore_mode_tests {
         secondary(&mut w, &Cursors::default(), foe);
         let o = w.get(hero).unwrap();
         assert!(
-            o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]),
+            o.commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
             "the hero is ordered to attack"
         );
         assert_eq!(o.creature.attack_target, Some(foe));
@@ -2568,7 +2640,7 @@ mod explore_mode_tests {
         let chest = offering(&mut w, area, 5, 3);
         secondary(&mut w, &Cursors::default(), chest);
         let queued = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::USE_OBJECT);
+        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(queued.objects, [chest]);
         assert_eq!(queued.ints, [3]);
     }
@@ -2588,7 +2660,11 @@ mod explore_mode_tests {
         );
         secondary(&mut w, &Cursors::default(), foe);
         let o = w.get(hero).unwrap();
-        assert!(o.commands.iter().any(|c| c.kind == crate::ATTACK && c.objects == [foe]));
+        assert!(
+            o.commands
+                .iter()
+                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe])
+        );
         assert_eq!(o.creature.attack_target, Some(foe));
     }
 
@@ -2597,7 +2673,7 @@ mod explore_mode_tests {
     fn perform_secondary_action_on_target_0x00713390_does_nothing_without_an_object() {
         let (mut w, _) = controlled_world();
         let hero = w.hero();
-        for id in [crate::OBJECT_INVALID, 0x0BAD_0004] {
+        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0004] {
             secondary(&mut w, &Cursors::default(), id);
             assert!(w.get(hero).unwrap().commands.is_empty());
             assert_eq!(w.get(hero).unwrap().creature.attack_target, None);
@@ -2615,7 +2691,7 @@ mod explore_mode_tests {
         restore_follower_state(&mut w, member, 1);
         let host = Cursors { talkers: vec![member] };
         let selection = w.party_state.selection.clone();
-        let queued = |w: &crate::World, c: u32| w.get(c).unwrap().commands.len();
+        let queued = |w: &crate::world::World, c: u32| w.get(c).unwrap().commands.len();
         let before = (queued(&w, hero), queued(&w, member));
         for target in [member, hero] {
             secondary(&mut w, &host, target);
@@ -2627,19 +2703,25 @@ mod explore_mode_tests {
 
     /// `kind` carried out on `target` (GameModeExplore::PerformActionOnTarget 0x00712830), `secondary` its third argument,
     /// with `data` for the tables.
-    fn perform(w: &mut crate::World, data: &dyn crate::Data, target: u32, kind: i32, secondary: bool) {
+    fn perform(
+        w: &mut crate::world::World,
+        data: &dyn crate::world::game::Data,
+        target: u32,
+        kind: i32,
+        secondary: bool,
+    ) {
         let mut f = Functions::new(w);
         f.data = Some(data);
-        crate::perform_action_on_target(&mut f, target, kind, secondary);
+        crate::gui::explore_actions::perform_action_on_target(&mut f, target, kind, secondary);
     }
 
     /// commands.gda, for the orders of a talk or an attack.
-    fn gda() -> &'static dyn crate::Data {
-        &crate::commands::queue::CommandsGda
+    fn gda() -> &'static dyn crate::world::game::Data {
+        &crate::game::commands::queue::CommandsGda
     }
 
     /// The hero (controlled, first) and a second member, both selected.
-    fn two_selected(w: &mut crate::World, area: u32) -> (u32, u32) {
+    fn two_selected(w: &mut crate::world::World, area: u32) -> (u32, u32) {
         let hero = w.hero();
         let second = bystander(w, area);
         restore_follower_state(w, second, 1);
@@ -2648,14 +2730,17 @@ mod explore_mode_tests {
     }
 
     /// Bars `member`'s orders: an effect with `FLAG_DISABLE_INPUT` (0x80, the filter `PUSH 0x80` at 0x007128D5).
-    fn bar_orders(w: &mut crate::World, member: u32) {
-        w.get_mut(member).unwrap().effects.push(crate::EffectData {
-            flags: crate::effects::FLAG_DISABLE_INPUT,
-            ..crate::EffectData::default()
-        });
+    fn bar_orders(w: &mut crate::world::World, member: u32) {
+        w.get_mut(member)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                flags: crate::game::effects::FLAG_DISABLE_INPUT,
+                ..crate::game::effects::EffectData::default()
+            });
     }
 
-    fn kinds_queued(w: &crate::World, c: u32) -> Vec<i32> {
+    fn kinds_queued(w: &crate::world::World, c: u32) -> Vec<i32> {
         w.get(c).unwrap().commands.iter().map(|q| q.kind).collect()
     }
 
@@ -2665,7 +2750,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let npc = bystander(&mut w, area);
-        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         let q = w
             .get(hero)
             .unwrap()
@@ -2673,7 +2758,7 @@ mod explore_mode_tests {
             .back()
             .cloned()
             .expect("a conversation queued");
-        assert_eq!(q.kind, crate::commands::START_CONVERSATION);
+        assert_eq!(q.kind, crate::game::commands::START_CONVERSATION);
         assert_eq!(q.objects, [npc]);
     }
 
@@ -2684,10 +2769,10 @@ mod explore_mode_tests {
         let hero = w.hero();
         let npc = bystander(&mut w, area);
         bar_orders(&mut w, hero);
-        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         assert!(w.get(hero).unwrap().commands.is_empty());
         w.party_state.selection.clear();
-        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         assert!(w.get(hero).unwrap().commands.is_empty());
     }
 
@@ -2697,14 +2782,14 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let (hero, second) = two_selected(&mut w, area);
         let npc = bystander(&mut w, area);
-        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
-        assert_eq!(kinds_queued(&w, hero), [crate::commands::START_CONVERSATION]);
+        perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
+        assert_eq!(kinds_queued(&w, hero), [crate::game::commands::START_CONVERSATION]);
         assert!(kinds_queued(&w, second).is_empty());
         w.get_mut(hero).unwrap().commands.clear();
         bar_orders(&mut w, hero);
-        perform(&mut w, gda(), npc, crate::KIND_TALK, false);
+        perform(&mut w, gda(), npc, crate::gui::explore_actions::KIND_TALK, false);
         assert!(kinds_queued(&w, hero).is_empty());
-        assert_eq!(kinds_queued(&w, second), [crate::commands::START_CONVERSATION]);
+        assert_eq!(kinds_queued(&w, second), [crate::game::commands::START_CONVERSATION]);
     }
 
     /// 0x00712B70..0x00712C0F: kind 4 orders every filtered member to attack the target (ATTACK, object 0 the target).
@@ -2713,14 +2798,14 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let (hero, second) = two_selected(&mut w, area);
         let enemy = foe(&mut w, area);
-        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        perform(&mut w, gda(), enemy, crate::gui::explore_actions::KIND_ATTACK, false);
         for m in [hero, second] {
             assert!(
                 w.get(m)
                     .unwrap()
                     .commands
                     .iter()
-                    .any(|c| c.kind == crate::ATTACK && c.objects == [enemy]),
+                    .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [enemy]),
                 "{m} ordered to attack"
             );
         }
@@ -2732,7 +2817,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let (hero, second) = two_selected(&mut w, area);
         let enemy = foe(&mut w, area);
-        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        perform(&mut w, gda(), enemy, crate::gui::explore_actions::KIND_ATTACK, false);
         for m in [hero, second] {
             assert_eq!(w.get(m).unwrap().creature.attack_target, Some(enemy));
         }
@@ -2745,7 +2830,7 @@ mod explore_mode_tests {
         let (hero, second) = two_selected(&mut w, area);
         let enemy = foe(&mut w, area);
         bar_orders(&mut w, second);
-        perform(&mut w, gda(), enemy, crate::KIND_ATTACK, false);
+        perform(&mut w, gda(), enemy, crate::gui::explore_actions::KIND_ATTACK, false);
         assert_eq!(w.get(hero).unwrap().creature.attack_target, Some(enemy));
         assert!(w.get(second).unwrap().commands.is_empty());
         assert_eq!(w.get(second).unwrap().creature.attack_target, None);
@@ -2757,7 +2842,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let member = bystander(&mut w, area);
         restore_follower_state(&mut w, member, 1);
-        perform(&mut w, gda(), member, crate::KIND_SELECT, false);
+        perform(&mut w, gda(), member, crate::gui::explore_actions::KIND_SELECT, false);
         assert_eq!(w.party_state.selection, [member]);
     }
 
@@ -2766,7 +2851,7 @@ mod explore_mode_tests {
     fn perform_action_on_target_0x00712830_deselect_takes_the_target_out() {
         let (mut w, area) = controlled_world();
         let (hero, second) = two_selected(&mut w, area);
-        perform(&mut w, gda(), second, crate::KIND_DESELECT, false);
+        perform(&mut w, gda(), second, crate::gui::explore_actions::KIND_DESELECT, false);
         assert_eq!(w.party_state.selection, [hero]);
     }
 
@@ -2780,11 +2865,11 @@ mod explore_mode_tests {
         for (secondary, action) in [(false, 3), (true, 5)] {
             let chest = offering(&mut w, area, 3, 5);
             w.get_mut(hero).unwrap().commands.clear();
-            perform(&mut w, &host, chest, crate::KIND_USE, secondary);
+            perform(&mut w, &host, chest, crate::gui::explore_actions::KIND_USE, secondary);
             let q = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
             assert_eq!(
                 (q.kind, q.objects, q.ints),
-                (crate::USE_OBJECT, vec![chest], vec![action])
+                (crate::game::commands::USE_OBJECT, vec![chest], vec![action])
             );
             assert!(w.get(second).unwrap().commands.is_empty());
         }
@@ -2797,10 +2882,10 @@ mod explore_mode_tests {
         let hero = w.hero();
         let host = Cursors::default();
         let chest = offering(&mut w, area, 3, 0);
-        perform(&mut w, &host, chest, crate::KIND_USE, true);
+        perform(&mut w, &host, chest, crate::gui::explore_actions::KIND_USE, true);
         assert!(w.get(hero).unwrap().commands.is_empty());
         let other = offering(&mut w, area, 0, 5);
-        perform(&mut w, &host, other, crate::KIND_USE, false);
+        perform(&mut w, &host, other, crate::gui::explore_actions::KIND_USE, false);
         assert!(w.get(hero).unwrap().commands.is_empty());
     }
 
@@ -2812,9 +2897,18 @@ mod explore_mode_tests {
         let hero = w.hero();
         let corpse = looted_corpse(&mut w, area);
         let bag = w.get(corpse).unwrap().state["body_bag"] as u32;
-        perform(&mut w, &Cursors::default(), corpse, crate::KIND_USE, false);
+        perform(
+            &mut w,
+            &Cursors::default(),
+            corpse,
+            crate::gui::explore_actions::KIND_USE,
+            false,
+        );
         let q = w.get(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!((q.kind, q.objects, q.ints), (crate::USE_OBJECT, vec![bag], vec![1]));
+        assert_eq!(
+            (q.kind, q.objects, q.ints),
+            (crate::game::commands::USE_OBJECT, vec![bag], vec![1])
+        );
     }
 
     /// 0x00712C3D / 0x00712C4D: a dead creature with no bag link, or a link to an object no longer in the world, stays the
@@ -2829,7 +2923,13 @@ mod explore_mode_tests {
                 None => w.get_mut(corpse).unwrap().state.remove("body_bag"),
                 Some(l) => w.get_mut(corpse).unwrap().state.insert("body_bag", l),
             };
-            perform(&mut w, &Cursors::default(), corpse, crate::KIND_USE, false);
+            perform(
+                &mut w,
+                &Cursors::default(),
+                corpse,
+                crate::gui::explore_actions::KIND_USE,
+                false,
+            );
             assert!(w.get(hero).unwrap().commands.is_empty(), "{link:?}");
         }
     }
@@ -2841,7 +2941,13 @@ mod explore_mode_tests {
         let hero = w.hero();
         let chest = offering(&mut w, area, 3, 5);
         bar_orders(&mut w, hero);
-        perform(&mut w, &Cursors::default(), chest, crate::KIND_USE, false);
+        perform(
+            &mut w,
+            &Cursors::default(),
+            chest,
+            crate::gui::explore_actions::KIND_USE,
+            false,
+        );
         assert!(w.get(hero).unwrap().commands.is_empty());
     }
 
@@ -2854,7 +2960,14 @@ mod explore_mode_tests {
         let enemy = foe(&mut w, area);
         let chest = offering(&mut w, area, 3, 5);
         let host = Cursors::default();
-        for kind in [crate::KIND_NONE, 1, 2, crate::KIND_ITEM, 9, crate::KIND_INVALID] {
+        for kind in [
+            crate::gui::explore_actions::KIND_NONE,
+            1,
+            2,
+            crate::gui::explore_actions::KIND_ITEM,
+            9,
+            crate::gui::explore_actions::KIND_INVALID,
+        ] {
             for target in [enemy, chest, second] {
                 perform(&mut w, &host, target, kind, false);
                 for m in [hero, second] {

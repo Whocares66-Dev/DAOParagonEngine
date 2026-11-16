@@ -11,12 +11,12 @@ use super::sim::{
 use super::splats::{spawn_splat, update_splats};
 use super::{SpawnRates, apply_movement_spread, compute_spawn_count, on_contact, register_physics};
 use crate::math::{Quat, Vec3};
-use crate::mesh_particle::{
+use crate::rendering::mesh_particle::{
     MESH_PARTICLE_EVERYWHERE, MESH_PARTICLE_FALL, MESH_PARTICLE_FALL_ACROSS, MESH_PARTICLE_HALF, MeshParticleTarget,
     mesh_particle_update, mesh_particle_update_carries, mesh_particle_update_spin_and_movement_spread,
 };
-use crate::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
-use crate::particle_pull::{squared_length_x87, target_pull_direction};
+use crate::rendering::particle_orientation::{Axes, Eye, sprite_particle_update_orientation};
+use crate::rendering::particle_pull::{squared_length_x87, target_pull_direction};
 
 /// A sprite emitter's most particles: its index buffer's 256 quads (0x00552AFE).
 /// The fall a physics particle is given: the magnitude `SpriteParticle::Update` (0x0057BF30) applies to its particles
@@ -547,7 +547,7 @@ pub fn step_emitter_over(
             for (i, shape) in sim.shapes.iter().enumerate() {
                 // A carry of exactly 1 waits for the next step (Update 0x00552CF0, 0x00553253).
                 let (carry, whole) =
-                    crate::emitter_update::shape_share(sim.shares[i], count as u32, shape.volume, total);
+                    crate::rendering::emitter_update::shape_share(sim.shares[i], count as u32, shape.volume, total);
                 sim.shares[i] = carry;
                 sources.extend(std::iter::repeat_n(Some(i), whole as usize));
             }
@@ -653,13 +653,13 @@ const SPREAD_FIRST_AXIS: &[SpreadAxis] = &[
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::emitter::test_frames::*;
-    #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::test_frames::*;
 
     /// FillQuadsStandardVertex 0x00551450, SetActorRadius at 0x00551908: the sphere's radius is the larger half-extent
     /// with the object's scale once, though the quad's corners take it twice.
@@ -688,7 +688,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::particle_orientation::WORLD_AXES,
         };
         // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
@@ -721,7 +721,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::particle_orientation::WORLD_AXES,
         };
         // max(2 x 3, 4 x 1), the object's scale of 5 not taken.
         assert_eq!(actor_radius_scale(true, 5.0), 1.0);
@@ -979,7 +979,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::WORLD_AXES,
+            axes: crate::rendering::particle_orientation::WORLD_AXES,
         }
     }
 
@@ -2029,7 +2029,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::Axes::default(),
+            axes: crate::rendering::particle_orientation::Axes::default(),
         }
     }
 
@@ -2395,7 +2395,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::Axes::default(),
+            axes: crate::rendering::particle_orientation::Axes::default(),
         };
         let a = Default::default();
         let run = |alive_count: usize| {
@@ -2453,7 +2453,7 @@ mod tests {
             spin: 0.0,
             angle: 0.0,
             frame: 0.0,
-            axes: crate::particle_orientation::Axes::default(),
+            axes: crate::rendering::particle_orientation::Axes::default(),
         };
         let mut sim = EmitterSim::bare(&emitter);
         sim.armed = true;
@@ -2962,7 +2962,7 @@ mod tests {
         expected.raw();
         let bits = expected.raw();
         emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(4.0), &mut Lcg::default());
-        let u = crate::emitter::random_unit_float(bits);
+        let u = crate::rendering::emitter::random_unit_float(bits);
         assert_eq!(sim.particles[0].position.x, 1.0 + 3.0 * u);
     }
 
@@ -3198,7 +3198,7 @@ mod tests {
             Vec3::new(0.0, 0.6, 0.8),
             Vec3::new(0.8, 0.0, 0.6),
         );
-        p.axes = crate::particle_orientation::Axes { a, b, normal };
+        p.axes = crate::rendering::particle_orientation::Axes { a, b, normal };
         for facing in [0, 1, 2] {
             let (got, expected) = spread_against(&spreading(facing), p, a, b);
             assert_eq!(got, expected, "facing {facing}");
@@ -3219,7 +3219,7 @@ mod tests {
     fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
-        p.axes = crate::particle_orientation::WORLD_AXES;
+        p.axes = crate::rendering::particle_orientation::WORLD_AXES;
         let still = Emitter {
             movement_spread_x: 0.0,
             movement_spread_y: 0.0,
@@ -3391,7 +3391,7 @@ mod tests {
         };
         let mut older = sprite(0.01, 0.0, 0.0);
         older.velocity = Vec3::new(0.0, 0.0, 1.0);
-        older.axes = crate::particle_orientation::WORLD_AXES;
+        older.axes = crate::rendering::particle_orientation::WORLD_AXES;
         let mut younger = older;
         younger.inv_life = 0.02;
         younger.velocity = Vec3::new(1.0, 0.0, 0.0);
@@ -3717,7 +3717,7 @@ mod tests {
         let p = carried(0, 0.5);
         assert_eq!(p.velocity, Vec3::X);
         assert!(p.position.distance(Vec3::new(1.5, 0.0, 0.0)) < 1e-5, "{:?}", p.position);
-        let p = carried(1, crate::mesh_particle::MESH_PARTICLE_CARRY_STEP);
+        let p = carried(1, crate::rendering::mesh_particle::MESH_PARTICLE_CARRY_STEP);
         assert_eq!(p.velocity, Vec3::X);
         assert!(p.position.distance(Vec3::X) < 1e-5, "{:?}", p.position);
     }

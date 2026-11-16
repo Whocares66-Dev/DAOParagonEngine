@@ -396,7 +396,7 @@ pub fn scan_f32(text: &str) -> Option<(f32, &str)> {
 /// A float resource's value as its file's attributes set it, in the file's order (FBFloat32Resource::SetAttribute
 /// 0x0045DDE0): `range` read by `swscanf(.., "%f %f", low, high)` (0x0045DF5B, see [`scan_f32`]), each bound kept where
 /// its number is missing and the second unread when the first is; `value` by `__wtof` 0x008E19CD (the C runtime's string
-/// to double, [`crate::wcstod_f32`]: 0 where no number starts, an `e`, `E`, `d` or `D` exponent, a double made a
+/// to double, [`crate::scripting::strings::wcstod_f32`]: 0 where no number starts, an `e`, `E`, `d` or `D` exponent, a double made a
 /// float), clamped to the range as it stands then unless that is no wider than 1e-6 (or not a number). A range written
 /// after its value, as every shipped file does, clamps nothing. Left: the dirty byte +0x28 (0x0045DE49), which has the
 /// exe upload the value again, where Paragon's instances hold their floats themselves; and `expose` (+0x29 and +0x8,
@@ -413,7 +413,7 @@ pub fn float_default(attributes: &[(String, String)]) -> f32 {
                 }
             }
         } else if name.eq_ignore_ascii_case("value") {
-            let value = crate::wcstod_f32(text);
+            let value = crate::scripting::strings::wcstod_f32(text);
             // 0x0045DE36: no clamp where the width is below, at or unordered with the least.
             result = if (low - high).abs().partial_cmp(&RANGE_LEAST) != Some(std::cmp::Ordering::Greater) {
                 value

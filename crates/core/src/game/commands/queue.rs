@@ -55,7 +55,7 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
         | SHEATHING
         | SWITCH_WEAPON_SETS
         | EXECUTE_EFFECT
-        | crate::drive::DRIVE => !creature,
+        | crate::ai::drive::DRIVE => !creature,
         _ => false,
     }
 }
@@ -111,14 +111,16 @@ fn respects_hold_position(data: Option<&dyn crate::world::game::Data>, kind: i32
 /// respects hold position (commands.gda). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
 pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32) -> bool {
-    if crate::effects::effects_flags(world, data, object) & crate::combat::attack::FLAG_MOVEMENT_DISABLED != 0 {
+    if crate::game::effects::effects_flags(world, data, object) & crate::game::combat::attack::FLAG_MOVEMENT_DISABLED
+        != 0
+    {
         return true;
     }
     let Some(command) = world.get(object).and_then(|o| o.current.as_ref()) else {
         return false;
     };
     !command.player_issued
-        && crate::party::is_active_party_member(world, object)
+        && crate::game::party::is_active_party_member(world, object)
         && world.party_state.hold
         && respects_hold_position(data, command.kind)
 }
@@ -128,7 +130,7 @@ pub fn move_blocked_by_hold_position(world: &World, data: Option<&dyn crate::wor
 /// the others (1 done, the failures) stand.
 pub fn filter_move_result(world: &World, data: Option<&dyn crate::world::game::Data>, object: u32, result: i32) -> i32 {
     if matches!(result, 0 | 2) && move_blocked_by_hold_position(world, data, object) {
-        crate::combat::ability::DISABLED
+        crate::game::combat::ability::DISABLED
     } else {
         result
     }
@@ -220,14 +222,14 @@ impl World {
                 o.creature.attack_target = Some(t);
             }
             o.deactivating |= pending;
-            let execute_effect = next.kind == crate::commands::EXECUTE_EFFECT;
+            let execute_effect = next.kind == crate::game::commands::EXECUTE_EFFECT;
             if next.kind == DRIVE {
-                crate::drive::drive_start(self, object, &mut next);
+                crate::ai::drive::drive_start(self, object, &mut next);
             }
             let o = self.get_mut(object)?;
             o.current = Some(next);
             if execute_effect {
-                crate::effects::death::death_command_started(self, object);
+                crate::game::effects::death::death_command_started(self, object);
             }
         }
         self.get(object)?.current.as_ref()
@@ -395,7 +397,7 @@ impl World {
             .get(user)
             .is_some_and(|o| o.state.get("combat_state").copied().unwrap_or(0) != 1);
         if out_of_combat
-            && crate::creature_update::party_byte(self, user)
+            && crate::game::creature_update::party_byte(self, user)
             && let Some(o) = self.get_mut(user)
         {
             o.creature.attack_target = None;
@@ -573,7 +575,7 @@ impl World {
         if !pending {
             return;
         }
-        let member = crate::party::in_party(self, object);
+        let member = crate::game::party::in_party(self, object);
         let Some(o) = self.get_mut(object) else { return };
         o.deactivating = false;
         if member {
@@ -638,7 +640,7 @@ impl World {
             // The root motion's ease and no-clip bytes (+0xE8..+0xEA) cleared: a swing's lunge is over.
             o.creature.lunging = false;
         }
-        crate::combat::ability::reset_cast_record(self, object);
+        crate::game::combat::ability::reset_cast_record(self, object);
         // The loaded shot let go (0x00745D70): the look-at's byte cleared and what was queued handed to the projectile
         // manager to destroy (0x00745DB0), which is the host's.
         let destroyed = self
@@ -649,9 +651,9 @@ impl World {
             .extend(destroyed.into_iter().map(|id| (object, id)));
         // `Commands::AttackEnd` (0x00746B30) runs `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature,
         // whatever the status, before its `EndShared`: the root motion's end time zeroed with the flags.
-        self.command_ends.push(crate::end_shared::CommandEnd {
+        self.command_ends.push(crate::game::end_shared::CommandEnd {
             object,
-            clear_root_motion_flags: done.kind == crate::commands::ATTACK,
+            clear_root_motion_flags: done.kind == crate::game::commands::ATTACK,
             // `Commands::TurnEnd` (0x00746E10) for an object whose creature cast (slot +0x10, 0x00746E28) is not null: the
             // desired facing zeroed and state 0 before `EndShared` (0x00746E5E).
             turn_end: done.kind == TURN,
@@ -684,7 +686,7 @@ impl World {
         // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
         // end for a creature, whatever the command ([`World::end_shared_creature`]).
         // DeathblowEnd's (0x00747360): the time scale, the camera's follow and the controller given back, the safe place asked.
-        if done.kind == crate::commands::DEATHBLOW {
+        if done.kind == crate::game::commands::DEATHBLOW {
             self.deathblow_end(object, done);
         }
         // PlayAnimationEnd's (0x00746E80): a creature's sync rate still running is turned to a reverse (`SyncAlign::ReverseIfPositive`
@@ -704,12 +706,12 @@ impl World {
         // placement ended (slot +0x178 at 0x0074728E), a sync rate still running turned to a reverse (`ReverseIfPositive`
         // 0x007C1A30 at 0x00747298) and its partner's stopped (`StopPartnerRate` 0x007C1EA0 at 0x0074729F): what
         // `OnSyncEffectApplied` (0x006B9170) took for the effect's clip is given back as the 32 ends.
-        if done.kind == crate::commands::EXECUTE_EFFECT
+        if done.kind == crate::game::commands::EXECUTE_EFFECT
             && self
                 .get(object)
                 .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
         {
-            crate::movement::set_controller_interaction_count(self, object, 1);
+            crate::ai::movement::set_controller_interaction_count(self, object, 1);
             self.end_manual_placement(object);
             crate::animation::sync_align::reverse_if_positive(self, object);
             crate::animation::sync_align::stop_partner_rate(self, object);
@@ -720,11 +722,11 @@ impl World {
         // creature the slot is `CCObject::SetAnimationPaused` (0x00695380), the animation object's pause alone, which is the
         // host's clips and has no state here, and nothing pauses it under a paralysis (the 32's sub-action 51, which
         // pauses, is added for a creature alone: 0x00742B70).
-        if done.kind == crate::commands::EXECUTE_EFFECT
+        if done.kind == crate::game::commands::EXECUTE_EFFECT
             && self.get(object).is_some_and(|o| {
                 o.kind == crate::world::ObjectType::Creature
-                    && crate::effects::animation::top_animation_effect(o)
-                        .is_some_and(|top| top.kind == crate::effects::animation::TYPE_PARALYZE)
+                    && crate::game::effects::animation::top_animation_effect(o)
+                        .is_some_and(|top| top.kind == crate::game::effects::animation::TYPE_PARALYZE)
             })
         {
             crate::world::creature::set_animation_paused(self, object, false);
@@ -733,18 +735,18 @@ impl World {
         // `CCCreature::EnableControllerCollision` (CALL 0x006A0E10 at 0x00747347), its controller counted in again
         // (`SetControllerInteractionCount(1)`, CALL 0x0069EBB0 at 0x006A0E15) and its manual placement ended (slot +0x178,
         // `EndManualPlacement` 0x006BA870, at 0x006A0E25): what the flight's `DisableControllerCollision` took is given back.
-        if done.kind == crate::commands::FLY {
-            crate::movement::enable_controller_collision(self, object);
+        if done.kind == crate::game::commands::FLY {
+            crate::ai::movement::enable_controller_collision(self, object);
         }
         // InteractEnd's (0x007472E0), whatever the status: a creature's controller counted in again and its manual placement
-        // ended ([`crate::interact::interact_end`]).
-        if done.kind == crate::commands::INTERACT {
-            crate::commands::interact::interact_end(self, object);
+        // ended ([`crate::game::commands::interact::interact_end`]).
+        if done.kind == crate::game::commands::INTERACT {
+            crate::game::commands::interact::interact_end(self, object);
         }
         // A death's ExecuteEffect that ends before DEATH leaves the death waiting for the command again
-        // (`crate::effects::death::death_command_ended`).
-        if done.kind == crate::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
-            crate::effects::death::death_command_ended(self, object);
+        // (`crate::game::effects::death::death_command_ended`).
+        if done.kind == crate::game::commands::EXECUTE_EFFECT && status != SUCCESSFUL {
+            crate::game::effects::death::death_command_ended(self, object);
         }
         // UseAbilityEnd's whole body is for an object that is a creature (its slot 0x10, CALL at 0x00746BD8; else the jump at
         // 0x00746BE0 straight to EndShared).
@@ -764,7 +766,7 @@ impl World {
                 // the status test's jump (0x00746BEC).
                 self.failed_uses.push((object, done.ints.first().copied().unwrap_or(0)));
                 let item = self.get(object).map_or(OBJECT_INVALID, |o| o.creature.cast.item);
-                crate::items::can_use::release_for_use(self, object, item);
+                crate::game::items::can_use::release_for_use(self, object, item);
             }
         }
         if let Some(o) = self.get_mut(object) {
@@ -1013,16 +1015,22 @@ pub(crate) fn queue_command(
 /// way a script's or the engine's clear ends, and the COMMAND_COMPLETE (36) the object's script then receives.
 #[cfg(test)]
 mod commands_tests {
-    use crate::Value::{Int as I, Object as O};
     use crate::math::Vec3;
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         ADD_COMMAND, CLEAR_ALL_COMMANDS, CLEAR_CURRENT_COMMAND, COMMAND_WAIT, ENGINE_APPLY_EFFECT_ON_OBJECT,
         GET_REMAINING_COOLDOWN, SET_COOLDOWN, SET_OBJECT_ACTIVE,
     };
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, events, world};
     use crate::{
-        ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, FAILED, SUCCESSFUL, USE_ABILITY, WAIT, World,
-        current_command_type,
+        game::{
+            combat::attack::FAILED,
+            commands::{
+                ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EXECUTE_EFFECT, SUCCESSFUL, USE_ABILITY, WAIT,
+                current_command_type,
+            },
+        },
+        world::World,
     };
 
     /// `GetCurrentCommandType` (0x0073C600) reads the type of the command at the head of the object's list (+0x2DC), which holds
@@ -1053,20 +1061,20 @@ mod commands_tests {
             w.add_command(
                 c,
                 CommandData {
-                    kind: crate::commands::FLY,
+                    kind: crate::game::commands::FLY,
                     ..CommandData::default()
                 },
             );
             w.start_next(c);
-            crate::movement::disable_controller_collision(&mut w, c);
+            crate::ai::movement::disable_controller_collision(&mut w, c);
             if status == CLEARED {
                 w.clear_all_commands(c);
             } else {
                 w.complete(c, status);
             }
             let o = w.get(c).unwrap();
-            assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
-            assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+            assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&1));
+            assert!(!o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT));
             assert!(w.placement_snaps.contains(&c));
         }
     }
@@ -1087,7 +1095,7 @@ mod commands_tests {
         w.start_next(c);
         assert!(!w.finished(c));
         assert_eq!(w.under_way(c).map(|q| q.kind), Some(EXECUTE_EFFECT));
-        assert!(crate::executing_effect(&w, c));
+        assert!(crate::game::effects::animation::executing_effect(&w, c));
     }
 
     /// `Commands::ExecuteEffectStart` (0x00742B70): an object whose creature cast (slot 0x10) is null adds nothing
@@ -1107,7 +1115,7 @@ mod commands_tests {
         assert_eq!(w.get(p).unwrap().current.as_ref().map(|q| q.kind), Some(EXECUTE_EFFECT));
         assert!(w.finished(p));
         assert!(w.under_way(p).is_none());
-        assert!(!crate::executing_effect(&w, p));
+        assert!(!crate::game::effects::animation::executing_effect(&w, p));
     }
 
     /// A creature with a flight under way, its end not yet run.
@@ -1117,7 +1125,7 @@ mod commands_tests {
         w.add_command(
             c,
             CommandData {
-                kind: crate::commands::FLY,
+                kind: crate::game::commands::FLY,
                 ..CommandData::default()
             },
         );
@@ -1131,11 +1139,15 @@ mod commands_tests {
     fn enable_controller_collision_0x006a0e10_sets_the_count_to_one_whatever_it_was() {
         for before in [0, 2] {
             let (mut w, c) = flying();
-            crate::movement::set_controller_interaction_count(&mut w, c, before);
+            crate::ai::movement::set_controller_interaction_count(&mut w, c, before);
             w.complete(c, FAILED);
             let o = w.get(c).unwrap();
-            assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1), "{before}");
-            assert!(crate::movement::controller_included(o), "{before}");
+            assert_eq!(
+                o.state.get(crate::ai::movement::INTERACTION_COUNT),
+                Some(&1),
+                "{before}"
+            );
+            assert!(crate::ai::movement::controller_included(o), "{before}");
         }
     }
 
@@ -1144,10 +1156,20 @@ mod commands_tests {
     #[test]
     fn enable_controller_collision_0x006a0e10_ends_the_manual_placement_with_a_snap() {
         let (mut w, c) = flying();
-        crate::movement::disable_controller_collision(&mut w, c);
-        assert!(w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        crate::ai::movement::disable_controller_collision(&mut w, c);
+        assert!(
+            w.get(c)
+                .unwrap()
+                .state
+                .contains_key(crate::ai::movement::MANUAL_PLACEMENT)
+        );
         w.complete(c, FAILED);
-        assert!(!w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert!(
+            !w.get(c)
+                .unwrap()
+                .state
+                .contains_key(crate::ai::movement::MANUAL_PLACEMENT)
+        );
         assert_eq!(w.placement_snaps, [c]);
     }
 
@@ -1156,12 +1178,17 @@ mod commands_tests {
     #[test]
     fn enable_controller_collision_0x006a0e10_snaps_nothing_without_a_manual_placement() {
         let (mut w, c) = flying();
-        crate::movement::set_controller_interaction_count(&mut w, c, 0);
-        assert!(!w.get(c).unwrap().state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        crate::ai::movement::set_controller_interaction_count(&mut w, c, 0);
+        assert!(
+            !w.get(c)
+                .unwrap()
+                .state
+                .contains_key(crate::ai::movement::MANUAL_PLACEMENT)
+        );
         w.complete(c, FAILED);
         assert!(w.placement_snaps.is_empty());
         assert_eq!(
-            w.get(c).unwrap().state.get(crate::movement::INTERACTION_COUNT),
+            w.get(c).unwrap().state.get(crate::ai::movement::INTERACTION_COUNT),
             Some(&1)
         );
     }
@@ -1171,12 +1198,12 @@ mod commands_tests {
     #[test]
     fn fly_end_0x00747330_gives_the_controller_back_on_an_arrival() {
         let (mut w, c) = flying();
-        crate::movement::disable_controller_collision(&mut w, c);
+        crate::ai::movement::disable_controller_collision(&mut w, c);
         let done = w.get_mut(c).unwrap().current.take().unwrap();
         w.command_ended(c, &done, SUCCESSFUL, false);
         let o = w.get(c).unwrap();
-        assert_eq!(o.state.get(crate::movement::INTERACTION_COUNT), Some(&1));
-        assert!(!o.state.contains_key(crate::movement::MANUAL_PLACEMENT));
+        assert_eq!(o.state.get(crate::ai::movement::INTERACTION_COUNT), Some(&1));
+        assert!(!o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT));
         assert_eq!(w.placement_snaps, [c]);
     }
 
@@ -1190,21 +1217,21 @@ mod commands_tests {
             let (mut w, area) = world();
             let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
             let o = w.get_mut(p).unwrap();
-            o.state.insert(crate::movement::INTERACTION_COUNT, COUNT);
-            o.state.insert(crate::movement::MANUAL_PLACEMENT, 1);
+            o.state.insert(crate::ai::movement::INTERACTION_COUNT, COUNT);
+            o.state.insert(crate::ai::movement::MANUAL_PLACEMENT, 1);
             let done = CommandData {
-                kind: crate::commands::FLY,
+                kind: crate::game::commands::FLY,
                 ..CommandData::default()
             };
             w.command_ended(p, &done, status, false);
             let o = w.get(p).unwrap();
             assert_eq!(
-                o.state.get(crate::movement::INTERACTION_COUNT),
+                o.state.get(crate::ai::movement::INTERACTION_COUNT),
                 Some(&COUNT),
                 "status {status}"
             );
             assert!(
-                o.state.contains_key(crate::movement::MANUAL_PLACEMENT),
+                o.state.contains_key(crate::ai::movement::MANUAL_PLACEMENT),
                 "status {status}"
             );
             assert!(w.placement_snaps.is_empty(), "status {status}");
@@ -1223,7 +1250,11 @@ mod commands_tests {
             for o in [c, p] {
                 w.command_ended(o, &done, status, false);
                 let previous = w.get(o).unwrap().previous.as_ref().map(|d| d.kind);
-                assert_eq!(previous, Some(crate::commands::FLY), "status {status}, object {o}");
+                assert_eq!(
+                    previous,
+                    Some(crate::game::commands::FLY),
+                    "status {status}, object {o}"
+                );
             }
         }
     }
@@ -1340,7 +1371,7 @@ mod commands_tests {
         for (kind, ends) in [
             (WAIT, true),
             (EXECUTE_EFFECT, true),
-            (crate::commands::PLAY_ANIMATION, false),
+            (crate::game::commands::PLAY_ANIMATION, false),
         ] {
             let (mut w, c) = busy(kind, false);
             call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(0)]);
@@ -1372,7 +1403,7 @@ mod commands_tests {
     /// PlayAnimation's that does not give way included: `Commands::End` (0x0073C7A0) with -2, its COMMAND_COMPLETE CLEARED.
     #[test]
     fn clear_current_command_0x0073c730_with_a4_ends_any_plain_command_as_cleared() {
-        let play = crate::commands::PLAY_ANIMATION;
+        let play = crate::game::commands::PLAY_ANIMATION;
         let (mut w, c) = busy(play, false);
         assert!(w.clear_current_command(c, true, false));
         assert!(w.get(c).unwrap().current.is_none());
@@ -1420,7 +1451,7 @@ mod commands_tests {
     /// stays under way and no COMMAND_COMPLETE is sent.
     #[test]
     fn clear_current_command_0x0073c730_soft_keeps_a_step_that_does_not_give_way() {
-        let play = crate::commands::PLAY_ANIMATION;
+        let play = crate::game::commands::PLAY_ANIMATION;
         let (mut w, c) = busy(play, false);
         assert!(!w.clear_current_command(c, false, false));
         assert!(w.get(c).unwrap().current.as_ref().is_some_and(|q| q.kind == play));
@@ -1464,7 +1495,7 @@ mod commands_tests {
     /// way running; it answers 1 for any object that exists, whatever it cleared (0x0065BE50), and 0 for none (0x0065BE3C).
     #[test]
     fn clear_all_commands_is_hard_only_for_1_and_answers_whether_the_object_exists() {
-        let play = crate::commands::PLAY_ANIMATION;
+        let play = crate::game::commands::PLAY_ANIMATION;
         let (mut w, c) = busy(play, false);
         assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(2)]), [I(1)]);
         assert!(w.get(c).unwrap().current.is_some());
@@ -1477,7 +1508,12 @@ mod commands_tests {
             "nothing left to clear"
         );
         assert_eq!(
-            call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(crate::OBJECT_INVALID), I(1)]),
+            call(
+                &mut w,
+                c,
+                CLEAR_ALL_COMMANDS,
+                &[O(crate::scripting::value::OBJECT_INVALID), I(1)]
+            ),
             [I(0)]
         );
     }
@@ -1511,7 +1547,12 @@ mod commands_tests {
         }
         // An id the object array does not hold is no object either.
         assert_eq!(
-            call(&mut w, area, CLEAR_ALL_COMMANDS, &[O(crate::OBJECT_INVALID), I(1)]),
+            call(
+                &mut w,
+                area,
+                CLEAR_ALL_COMMANDS,
+                &[O(crate::scripting::value::OBJECT_INVALID), I(1)]
+            ),
             [I(0)]
         );
     }
@@ -1521,7 +1562,7 @@ mod commands_tests {
     /// byte +4 set, `PlayAnimationStart` 0x00744870) keeps running, and nothing completes.
     #[test]
     fn clearallcommands_0x0065bde0_is_soft_for_0_and_a_negative_int() {
-        let play = crate::commands::PLAY_ANIMATION;
+        let play = crate::game::commands::PLAY_ANIMATION;
         for soft in [0, -1, 2] {
             let (mut w, c) = busy(play, false);
             assert_eq!(call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(soft)]), [I(1)]);
@@ -1554,7 +1595,7 @@ mod commands_tests {
     /// cleared (COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED); nothing is under way after.
     #[test]
     fn clearcurrentcommand_0x0065bf50_ends_a_plain_command_as_cleared_whatever_its_step() {
-        let play = crate::commands::PLAY_ANIMATION;
+        let play = crate::game::commands::PLAY_ANIMATION;
         let (mut w, c) = busy(play, false);
         call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
         assert!(w.get(c).unwrap().current.is_none());
@@ -1612,7 +1653,12 @@ mod commands_tests {
             assert!(completions(&mut w, id).is_empty(), "{id}");
         }
         assert_eq!(
-            call(&mut w, area, CLEAR_CURRENT_COMMAND, &[O(crate::OBJECT_INVALID)]),
+            call(
+                &mut w,
+                area,
+                CLEAR_CURRENT_COMMAND,
+                &[O(crate::scripting::value::OBJECT_INVALID)]
+            ),
             []
         );
     }
@@ -1625,7 +1671,15 @@ mod commands_tests {
         assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]), []);
         let (mut w, c) = busy(WAIT, true);
         assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(c)]), []);
-        assert_eq!(call(&mut w, c, CLEAR_CURRENT_COMMAND, &[O(crate::OBJECT_INVALID)]), []);
+        assert_eq!(
+            call(
+                &mut w,
+                c,
+                CLEAR_CURRENT_COMMAND,
+                &[O(crate::scripting::value::OBJECT_INVALID)]
+            ),
+            []
+        );
     }
 
     /// ClearCurrentCommand (0x0065BF50) on a creature with no command under way (`JZ` at 0x0073C73D): nothing ends, no
@@ -1653,7 +1707,7 @@ mod commands_tests {
     /// `GetRemainingCooldown` (0x0066A280, command 195) with 2 pops none (`0066a2fc CMP argc,3 / JL`): the empty tag.
     #[test]
     fn set_cooldown_0x0066a150_and_get_remaining_cooldown_0x0066a280_take_an_empty_tag_when_short() {
-        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         let (mut w, _) = world();
         let hero = w.hero();
         // The creature's own ability: its entry is the one under the empty tag, which the short calls pass.
@@ -1666,12 +1720,15 @@ mod commands_tests {
     /// `param_3 == 1`); the behaviour is popped for more than 4 arguments alone (`0066e165 CMP argc,4 / JLE`).
     #[test]
     fn add_command_0x0066e0e0_fronts_only_for_one_and_takes_a_default_behaviour() {
-        use crate::Value::{Float as F, Int as I, Object as O};
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let (mut w, _) = world();
         let hero = w.hero();
-        let add = |w: &mut crate::World, seconds: f32, front: i32| {
+        let add = |w: &mut crate::world::World, seconds: f32, front: i32| {
             let ops = vec![
                 Op::Const(I(0)),
                 Op::Const(I(front)),
@@ -1704,8 +1761,8 @@ mod commands_tests {
     /// instance for its tag; an item tag no instance holds, or an ability the creature lacks, keeps no cooldown.
     #[test]
     fn set_cooldown_0x0066a150_writes_only_an_existing_entry() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
-        use crate::{ItemInstance, ObjectType};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::{game::party::item_abilities::ItemInstance, world::ObjectType};
         let (mut w, _) = world();
         let hero = w.hero();
         assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
@@ -1718,7 +1775,7 @@ mod commands_tests {
                 item: 5,
             }],
         );
-        let set = |w: &mut crate::World, ability: i32, tag: &str| {
+        let set = |w: &mut crate::world::World, ability: i32, tag: &str| {
             call(w, hero, SET_COOLDOWN, &[O(hero), I(ability), F(5.0), S(tag.into())]);
             call(w, hero, GET_REMAINING_COOLDOWN, &[O(hero), I(ability), S(tag.into())])
         };
@@ -1732,7 +1789,7 @@ mod commands_tests {
     /// the tag (0x0066A1F3) in that order, and pushes nothing (`XOR EAX,EAX` at 0x0066A25D, no StackPush).
     #[test]
     fn set_cooldown_0x0066a150_pops_object_ability_seconds_tag_and_pushes_nothing() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.add_ability(3);
@@ -1750,10 +1807,10 @@ mod commands_tests {
     /// 0x0066A226) reaches no `CCCreatureStats::SetCooldown`, so it keeps no cooldown even with the ability on it.
     #[test]
     fn set_cooldown_0x0066a150_sets_nothing_on_an_object_that_is_no_creature() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, area) = world();
         let hero = w.hero();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let p = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.get_mut(p).unwrap().abilities.add_ability(1);
         assert_eq!(
             call(&mut w, hero, SET_COOLDOWN, &[O(p), I(1), F(5.0), S("".into())]),
@@ -1766,8 +1823,8 @@ mod commands_tests {
     /// (`CooldownManager::Find` 0x0071C250), so an item ability's instance tagged "ring" is set by "RING".
     #[test]
     fn set_cooldown_0x0066a150_matches_the_tag_without_case() {
-        use crate::ItemInstance;
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::game::party::item_abilities::ItemInstance;
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
         w.party_state.item_abilities.insert(
@@ -1794,7 +1851,7 @@ mod commands_tests {
     /// nothing remains.
     #[test]
     fn set_cooldown_0x0066a150_takes_a_negative_duration_as_0() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.add_ability(1);
@@ -1811,7 +1868,7 @@ mod commands_tests {
     /// from now with the new duration (0x0071D6A9: not put on the cooling list twice), one entry.
     #[test]
     fn set_cooldown_0x0066a150_sets_a_cooling_entry_anew() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.add_ability(1);
@@ -1830,7 +1887,7 @@ mod commands_tests {
     #[test]
     fn set_is_statue_ends_a_static_command_under_way_0x0069f4b3() {
         let (mut w, c) = busy(WAIT, true);
-        crate::set_is_statue(&mut w, c, true);
+        crate::world::creature::set_is_statue(&mut w, c, true);
         assert!(w.get(c).unwrap().current.is_none());
         assert_eq!(completions(&mut w, c), [(WAIT, CLEARED)]);
     }
@@ -1841,18 +1898,18 @@ mod commands_tests {
     /// and is handed to the host.
     #[test]
     fn apply_effect_type_2_0x007a01a0_starts_its_visual_only_with_loot_shimmer_on() {
-        use crate::Value::{Engine as E, Float, Int, Object};
+        use crate::scripting::value::Value::{Engine as E, Float, Int, Object};
         let (mut w, area) = world();
         let hero = w.hero();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let shown = |w: &mut World, on: bool| {
             w.interface.loot_shimmer = on;
-            let id = w.keep(crate::EngineData::Effect(crate::EffectData {
+            let id = w.keep(crate::world::EngineData::Effect(crate::game::effects::EffectData {
                 kind: 2,
                 ints: vec![77],
                 ..Default::default()
             }));
-            let effect = E(crate::Engine { kind: 0x13, id });
+            let effect = E(crate::scripting::value::Engine { kind: 0x13, id });
             call(
                 w,
                 hero,
@@ -1875,7 +1932,7 @@ mod commands_tests {
                 handed == [(c, e.id, TYPE_2_ROW)],
             )
         };
-        use crate::effects::apply::TYPE_2_ROW;
+        use crate::game::effects::apply::TYPE_2_ROW;
         assert_eq!(shown(&mut w, false), (0, false));
         assert_eq!(shown(&mut w, true), (TYPE_2_ROW, true));
     }
@@ -1884,7 +1941,7 @@ mod commands_tests {
     /// other owner fails the sub-action (-1, 0x007A2157).
     #[test]
     fn remove_temporary_trees_0x007a2110_answers_failed_without_a_creature() {
-        use crate::carry_out::{TreeChange, remove_temporary_trees};
+        use crate::game::carry_out::{TreeChange, remove_temporary_trees};
         assert_eq!(remove_temporary_trees(false, 1, "t", true, false), Err(-1));
         assert_eq!(
             remove_temporary_trees(true, 1, "t", true, false),
@@ -1895,7 +1952,7 @@ mod commands_tests {
     /// `CooldownManager::SetCooldown` (0x0071D630): a time under 0 is stored as 0 (`0071D66E JP` keeps what is not under 0).
     #[test]
     fn set_cooldown_0x0071d630_stores_a_negative_time_as_0() {
-        use crate::Value::{Float as F, Int as I, Object as O, String as S};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, _) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.add_ability(7);
@@ -1916,7 +1973,7 @@ mod commands_tests {
     /// queued after it counts 0 and the idle target may evade; one more queued behind it counts 1 and the target may not.
     #[test]
     fn play_miss_evade_reaction_0x006aae20_counts_only_the_waiting_commands() {
-        use crate::performing::{evade_allowed, waiting_commands};
+        use crate::game::performing::{evade_allowed, waiting_commands};
         let (mut w, area) = world();
         let attacker = creature(&mut w, area, 0, Vec3::ZERO);
         let attack = || CommandData {
@@ -1938,13 +1995,13 @@ mod commands_tests {
     /// (`StepCommands` 0x0073D320, `ClearCurrentCommand(1, 1, 1, 0)`): finished, its COMMAND_COMPLETE not sent before that.
     #[test]
     fn deathblow_start_0x00745e10_refused_ends_as_a_finished_success() {
-        use crate::START_REFUSED_END;
+        use crate::game::commands::START_REFUSED_END;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.add_command(
             c,
             CommandData {
-                kind: crate::DEATHBLOW,
+                kind: crate::game::commands::DEATHBLOW,
                 ..CommandData::default()
             },
         );
@@ -1962,7 +2019,7 @@ mod commands_tests {
     /// spot is at (1, 0, 0).
     #[test]
     fn play_miss_evade_reaction_0x006aae20_draws_the_row_by_parity_and_faces_on_the_ground() {
-        use crate::performing::{evade_faces, evade_row};
+        use crate::game::performing::{evade_faces, evade_row};
         /// Fixture: rand() draws, one even and one odd.
         const EVEN: u32 = 4;
         /// Fixture: an odd rand() draw.
@@ -1971,7 +2028,7 @@ mod commands_tests {
         const AHEAD_ABOVE: Vec3 = Vec3::new(0.0, 2.0, 3.0);
         /// Fixture: an attacker 45 degrees off to the side.
         const AT_45: Vec3 = Vec3::new(2.0, 2.0, 0.0);
-        use crate::performing::{EVADE_V1, EVADE_V2};
+        use crate::game::performing::{EVADE_V1, EVADE_V2};
         assert_eq!((evade_row(EVEN), evade_row(ODD)), (EVADE_V2, EVADE_V1));
         let north = Vec3::new(0.0, 1.0, 0.0);
         // Straight ahead and well above: the angle on the ground is 0.
@@ -2023,7 +2080,7 @@ mod commands_tests {
     /// An item in `area` whose reservations (+0x6EC) are `held`.
     fn reserved_item(w: &mut World, area: u32, held: Vec<u32>) -> u32 {
         let item = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
-        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
+        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item: 1,
             stack: 1,
             ..Default::default()
@@ -2244,10 +2301,16 @@ mod commands_tests {
 #[cfg(test)]
 mod filter_move_result_tests {
     use super::{TABLE_COMMANDS, filter_move_result};
-    use crate::combat::ability::DISABLED;
+    use crate::game::combat::ability::DISABLED;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{CommandData, FAILED, MOVE_TO_LOCATION, World};
+    use crate::{
+        game::{
+            combat::attack::FAILED,
+            commands::{CommandData, MOVE_TO_LOCATION},
+        },
+        world::World,
+    };
 
     /// commands.gda with every command type respecting hold position.
     struct Respects;
@@ -2269,7 +2332,7 @@ mod filter_move_result_tests {
     fn mover(hold: bool) -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -2323,12 +2386,15 @@ mod filter_move_result_tests {
 #[cfg(test)]
 mod move_blocked_by_hold_position_tests {
     use super::{TABLE_COMMANDS, move_blocked_by_hold_position};
-    use crate::combat::attack::FLAG_MOVEMENT_DISABLED;
-    use crate::commands::WAIT;
-    use crate::effects::EffectData;
+    use crate::game::combat::attack::FLAG_MOVEMENT_DISABLED;
+    use crate::game::commands::WAIT;
+    use crate::game::effects::EffectData;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{CommandData, MOVE_TO_LOCATION, World};
+    use crate::{
+        game::commands::{CommandData, MOVE_TO_LOCATION},
+        world::World,
+    };
 
     /// commands.gda whose `RespectHoldPosition` is 1 for a move to a location and 0 for a wait.
     struct Rows;
@@ -2356,7 +2422,7 @@ mod move_blocked_by_hold_position_tests {
     fn held() -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -2397,7 +2463,7 @@ mod move_blocked_by_hold_position_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().effects.push(EffectData {
-            flags: crate::effects::FLAG_DISABLE_COMBAT,
+            flags: crate::game::effects::FLAG_DISABLE_COMBAT,
             ..EffectData::default()
         });
         assert!(!blocked(&w, c));
@@ -2424,7 +2490,7 @@ mod move_blocked_by_hold_position_tests {
     #[test]
     fn move_blocked_by_hold_position_0x007a2ae0_is_false_out_of_the_party() {
         let (mut w, c) = held();
-        crate::party::set_follower_state(&mut w, c, crate::party::AVAILABLE);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::AVAILABLE);
         assert!(!blocked(&w, c));
     }
 
@@ -2473,7 +2539,7 @@ mod move_blocked_by_hold_position_tests {
                 assert!(!command.player_issued);
                 assert_eq!(o.effects.len(), usize::from(disabled));
                 assert!(w.party_state.hold);
-                assert!(crate::party::is_active_party_member(&w, c));
+                assert!(crate::game::party::is_active_party_member(&w, c));
             }
         }
     }
@@ -2485,10 +2551,13 @@ mod move_blocked_by_hold_position_tests {
 #[cfg(test)]
 mod respects_hold_position_tests {
     use super::{TABLE_COMMANDS, move_blocked_by_hold_position};
-    use crate::commands::WAIT;
+    use crate::game::commands::WAIT;
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
-    use crate::{CommandData, MOVE_TO_LOCATION, World};
+    use crate::{
+        game::commands::{CommandData, MOVE_TO_LOCATION},
+        world::World,
+    };
 
     /// A command type commands.gda has no row for here.
     const NO_ROW: i32 = 200;
@@ -2520,7 +2589,7 @@ mod respects_hold_position_tests {
     fn held_party_member(kind: i32) -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
         w.add_command(
             c,
             CommandData {
@@ -2562,14 +2631,14 @@ mod respects_hold_position_tests {
 /// 0x00746900), what it carries, and whether it runs inside the end or waits for the queue's drain.
 #[cfg(test)]
 mod send_command_complete_tests {
-    use crate::commands::{CLEARED, COMMAND_COMPLETE, PATH_ACTION_REQUIRED, SUCCESSFUL, USE_ABILITY, WAIT};
+    use crate::game::commands::{CLEARED, COMMAND_COMPLETE, PATH_ACTION_REQUIRED, SUCCESSFUL, USE_ABILITY, WAIT};
     use crate::math::Vec3;
     use crate::scripting::events::{Dispatched, EventData, Scripts, end_finished_command};
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, world};
     use crate::world::{ObjectType, World};
-    use crate::{CommandData, Queued};
+    use crate::{game::commands::CommandData, scripting::events::Queued};
     use std::sync::Arc;
 
     /// A status no end gives but a failure: the command ends at once with it.
@@ -2846,13 +2915,13 @@ mod clear_target_if_gone_tests {
 /// (`CommandData::silent`), and the creature's part.
 #[cfg(test)]
 mod end_shared_tests {
-    use crate::commands::{COMMAND_COMPLETE, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, WAIT};
+    use crate::game::commands::{COMMAND_COMPLETE, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, WAIT};
     use crate::math::Vec3;
     use crate::scripting::events::{Dispatched, Scripts, end_finished_command};
     use crate::scripting::machine::{Op, Script};
     use crate::test_support::{creature, world};
     use crate::world::{ObjectType, World};
-    use crate::{CommandData, Queued};
+    use crate::{game::commands::CommandData, scripting::events::Queued};
     use std::sync::Arc;
 
     /// A status no end gives but a failure: the command ends at once with it.
@@ -2965,13 +3034,13 @@ mod end_shared_tests {
     /// LeaveCombat's (0x006ABB0F, 0x006ABD15): none of them sends COMMAND_COMPLETE.
     #[test]
     fn end_shared_0x00746900_the_engines_idle_commands_send_no_command_complete() {
-        let twitch = crate::idle_twitch::queued_commands(true, crate::idle_twitch::TWITCH_FIRST);
+        let twitch = crate::animation::idle_twitch::queued_commands(true, crate::animation::idle_twitch::TWITCH_FIRST);
         assert_eq!(
             twitch.iter().map(|c| (c.kind, c.silent)).collect::<Vec<_>>(),
             [(PLAY_ANIMATION, true), (PLAY_ANIMATION, true)]
         );
         for fighting in [true, false] {
-            let c = crate::carry_out::sheathing_command(fighting, || 0);
+            let c = crate::game::carry_out::sheathing_command(fighting, || 0);
             assert_eq!((c.kind, c.silent), (SHEATHING, true));
         }
         let (mut w, area) = world();
@@ -3002,7 +3071,7 @@ mod end_shared_tests {
         assert!(w.start_next(c).is_some());
         w.get_mut(c).unwrap().creature.cast.ability = 9;
         w.complete(c, FAILURE);
-        assert_eq!(w.get(c).unwrap().creature.cast, crate::combat::CastRecord::RESET);
+        assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
     }
 
     /// 0x007469EA at the step's head: a finished silent command ends with no event of its own, so an earlier end's
@@ -3083,7 +3152,7 @@ mod end_shared_tests {
     /// 0x00746A85: the combat data's attack and aim loop times zeroed.
     #[test]
     fn end_shared_0x00746900_resets_both_hands_attack_records_and_the_times() {
-        use crate::combat::attack::Hand;
+        use crate::game::combat::attack::Hand;
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let record = &mut w.get_mut(c).unwrap().creature.attack;
@@ -3117,7 +3186,7 @@ mod end_shared_tests {
         assert!(w.start_next(c).is_some());
         w.get_mut(c).unwrap().creature.cast.ability = 9;
         w.clear_all_commands(c);
-        assert_eq!(w.get(c).unwrap().creature.cast, crate::combat::CastRecord::RESET);
+        assert_eq!(w.get(c).unwrap().creature.cast, crate::game::combat::CastRecord::RESET);
     }
 
     /// 0x007469EE under `PlayAnimationEnd` (0x00746E80), which deactivates a marked object after the shared end: a silent
@@ -3144,14 +3213,14 @@ mod end_shared_tests {
 
 #[cfg(test)]
 mod execute_effect_end_tests {
+    use crate::ai::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, set_controller_interaction_count};
     use crate::animation::sync_align::REVERSE_RATE;
-    use crate::commands::{CLEARED, EXECUTE_EFFECT, SUCCESSFUL};
-    use crate::effects::animation::{EFFECT_KNOCKDOWN, PARALYZE_PRIORITY, TYPE_PARALYZE};
+    use crate::game::commands::{CLEARED, EXECUTE_EFFECT, SUCCESSFUL};
+    use crate::game::effects::animation::{EFFECT_KNOCKDOWN, PARALYZE_PRIORITY, TYPE_PARALYZE};
+    use crate::game::{combat::attack::FAILED, commands::CommandData, effects::EffectData};
     use crate::math::Vec3;
-    use crate::movement::{INTERACTION_COUNT, MANUAL_PLACEMENT, set_controller_interaction_count};
     use crate::test_support::{creature, world};
     use crate::world::{ObjectType, World};
-    use crate::{CommandData, EffectData, FAILED};
 
     /// The statuses an end can carry: an arrival, a failure, a clear.
     const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];
@@ -3308,11 +3377,11 @@ mod execute_effect_end_tests {
 #[cfg(test)]
 mod play_animation_end_tests {
     use crate::animation::sync_align::REVERSE_RATE;
-    use crate::commands::{CLEARED, PLAY_ANIMATION, SUCCESSFUL, WAIT};
+    use crate::game::commands::{CLEARED, PLAY_ANIMATION, SUCCESSFUL, WAIT};
+    use crate::game::{combat::attack::FAILED, commands::CommandData};
     use crate::math::Vec3;
     use crate::test_support::{creature, world};
     use crate::world::{ObjectType, World};
-    use crate::{CommandData, FAILED};
 
     /// The statuses an end can carry: an arrival, a failure, a clear.
     const STATUSES: [i32; 3] = [SUCCESSFUL, FAILED, CLEARED];
@@ -3428,7 +3497,7 @@ mod play_animation_end_tests {
         let (mut w, area) = world();
         let c = queued(&mut w, area);
         let o = w.get_mut(c).unwrap();
-        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.state.insert("follower_state", crate::game::party::ACTIVE);
         o.deactivating = true;
         w.command_ended(c, &play(), SUCCESSFUL, false);
         let o = w.get(c).unwrap();
@@ -3441,17 +3510,17 @@ mod play_animation_end_tests {
 /// reaching `Commands::EndShared` (0x00746900); the types `GetMovementMode` (0x00745250) answers; the deathblow table.
 #[cfg(test)]
 mod command_handler_initialize_tests {
+    use crate::ai::movement::{INTERACTION_COUNT, set_controller_interaction_count};
     use crate::animation::sync_align::REVERSE_RATE;
-    use crate::combat::CastRecord;
-    use crate::commands::{
+    use crate::game::combat::CastRecord;
+    use crate::game::commands::{
         COMMAND_COMPLETE, DEATHBLOW, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
         MOVE_TO_POINTS, PLAY_ANIMATION, SUCCESSFUL, TURN, UNEQUIP_ITEM, USE_ABILITY, WAIT,
     };
+    use crate::game::{combat::attack::FAILED, commands::CommandData};
     use crate::math::Vec3;
-    use crate::movement::{INTERACTION_COUNT, set_controller_interaction_count};
     use crate::test_support::{creature, world};
     use crate::world::World;
-    use crate::{CommandData, FAILED};
 
     /// The command types with an end in the table: 1 to 42 but 34 and 35, which `Initialize` leaves 0 (no store at +0x88 or
     /// +0x8C).
@@ -3638,8 +3707,8 @@ mod command_handler_initialize_tests {
             o.state.insert("combat_state", combat);
             o.state.insert(crate::world::creature::TEMPLATE_DRAWN, drawn);
             let mut command = of(DRIVE);
-            crate::drive::drive_start(&w, c, &mut command);
-            command.ints[crate::drive::MOVEMENT_MODE]
+            crate::ai::drive::drive_start(&w, c, &mut command);
+            command.ints[crate::ai::drive::MOVEMENT_MODE]
         };
         assert_eq!(mode(1, 0), 1);
         assert_eq!(mode(0, 1), 1);
@@ -3663,12 +3732,12 @@ mod command_handler_initialize_tests {
                 None
             }
         }
-        assert_eq!(crate::combat::attack::TABLE_SYNC_DEATH, 102);
+        assert_eq!(crate::game::combat::attack::TABLE_SYNC_DEATH, 102);
         static COLUMNS: [&str; 5] = ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"];
         let read = |d: &Deaths| {
-            crate::swing::CombatAnimTable::read_table_row_columns(
+            crate::game::swing::CombatAnimTable::read_table_row_columns(
                 d,
-                crate::combat::attack::TABLE_SYNC_DEATH,
+                crate::game::combat::attack::TABLE_SYNC_DEATH,
                 1,
                 COLUMNS,
             )

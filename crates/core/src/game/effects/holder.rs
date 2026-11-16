@@ -10,7 +10,7 @@ use super::EffectData;
 use crate::scripting::functions::Functions;
 
 impl Functions<'_> {
-    /// `EffectsHolder::RemoveSyncEffects` (0x007A0DC0): the holder's sync effects ([`crate::sync::is_sync`], the
+    /// `EffectsHolder::RemoveSyncEffects` (0x007A0DC0): the holder's sync effects ([`crate::game::sync::is_sync`], the
     /// matcher `IsSync` 0x00A653D0) ended, each with its REMOVE_EFFECT, through `RemoveMatchingEffects` with the
     /// protection on (0x007A0D30's twin with `includeProtected` false): the matchers for duration types 6, 5 and 4 are
     /// added as exclusions, so a sync death (duration type 6), an innate or an equipped effect stays. The exe calls it
@@ -19,7 +19,7 @@ impl Functions<'_> {
     /// 0x007A42AD), so a grab does not outlast the creature's place. No data to say what is sync: nothing is.
     pub fn remove_sync_effects(&mut self, holder: u32) {
         let Some(data) = self.data else { return };
-        self.remove_effects_where(holder, |e| crate::sync::is_sync(data, e));
+        self.remove_effects_where(holder, |e| crate::game::sync::is_sync(data, e));
     }
 }
 
@@ -254,7 +254,8 @@ mod tests {
             None
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            (table == crate::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY).then_some(0.5)
+            (table == crate::game::sync::TABLE_SYNC_ABILITIES && column == "Percentage" && row == SYNC_ABILITY)
+                .then_some(0.5)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -267,7 +268,7 @@ mod tests {
             ability,
             animation: 148,
             priority: 981,
-            ..effect(id, crate::sync::TYPE_GRABBED, duration_type, false)
+            ..effect(id, crate::game::sync::TYPE_GRABBED, duration_type, false)
         }
     }
 
@@ -291,8 +292,8 @@ mod tests {
     #[test]
     fn remove_sync_effects_0x007a0dc0_ends_every_sync_effect() {
         let kept = kept_after_remove_sync(vec![
-            scripted(1, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
-            scripted(2, SYNC_ABILITY, crate::effects::DURATION_PERMANENT),
+            scripted(1, SYNC_ABILITY, crate::game::effects::DURATION_TEMPORARY),
+            scripted(2, SYNC_ABILITY, crate::game::effects::DURATION_PERMANENT),
         ]);
         assert!(kept.is_empty());
     }
@@ -302,8 +303,8 @@ mod tests {
     #[test]
     fn remove_sync_effects_0x007a0dc0_keeps_an_effect_that_is_not_sync() {
         let kept = kept_after_remove_sync(vec![
-            scripted(1, PLAIN_ABILITY, crate::effects::DURATION_TEMPORARY),
-            scripted(2, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
+            scripted(1, PLAIN_ABILITY, crate::game::effects::DURATION_TEMPORARY),
+            scripted(2, SYNC_ABILITY, crate::game::effects::DURATION_TEMPORARY),
         ]);
         assert_eq!(kept, [1]);
     }
@@ -313,10 +314,10 @@ mod tests {
     #[test]
     fn remove_sync_effects_0x007a0dc0_spares_death_innate_and_equipped_durations() {
         let kept = kept_after_remove_sync(vec![
-            scripted(1, SYNC_ABILITY, crate::effects::DURATION_DEATH),
-            scripted(2, SYNC_ABILITY, crate::effects::DURATION_INNATE),
-            scripted(3, SYNC_ABILITY, crate::effects::DURATION_EQUIPPED),
-            scripted(4, SYNC_ABILITY, crate::effects::DURATION_TEMPORARY),
+            scripted(1, SYNC_ABILITY, crate::game::effects::DURATION_DEATH),
+            scripted(2, SYNC_ABILITY, crate::game::effects::DURATION_INNATE),
+            scripted(3, SYNC_ABILITY, crate::game::effects::DURATION_EQUIPPED),
+            scripted(4, SYNC_ABILITY, crate::game::effects::DURATION_TEMPORARY),
         ]);
         assert_eq!(kept, [1, 2, 3]);
     }
@@ -329,8 +330,8 @@ mod tests {
             ints: vec![int0],
             ..effect(
                 id,
-                crate::effects::TYPE_DEATH,
-                crate::effects::DURATION_TEMPORARY,
+                crate::game::effects::TYPE_DEATH,
+                crate::game::effects::DURATION_TEMPORARY,
                 false,
             )
         };
@@ -343,11 +344,11 @@ mod tests {
 /// effects are written and the animation priority each is written with (`CGameEffect::GetAnimationPriority` 0x00A65380).
 #[cfg(test)]
 mod effects_save_game7_tests {
-    use crate::math::Vec3;
-    use crate::{
-        DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT, animation_priority,
-        saved_effects,
+    use crate::game::effects::{
+        DURATION_DEATH, DURATION_INSTANT, DURATION_TEMPORARY, EffectData, TYPE_VISUAL_EFFECT,
+        animation::animation_priority, holder::saved_effects,
     };
+    use crate::math::Vec3;
 
     fn effect(id: i32, kind: i32, duration_type: i32, invalid: bool) -> EffectData {
         EffectData {
@@ -406,7 +407,11 @@ mod effects_save_game7_tests {
     /// once on the show, through the public requests the host drains.
     #[test]
     fn set_visible_0x0069a950_applies_the_effects_again_once_the_host_drains_the_request() {
-        use crate::{Functions, HolderEffects, ObjectType, World, set_visible};
+        use crate::{
+            game::party::set_visible,
+            scripting::functions::Functions,
+            world::{HolderEffects, ObjectType, World},
+        };
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
@@ -417,14 +422,14 @@ mod effects_save_game7_tests {
         set_visible(&mut w, c, false, 0.0, 0.0);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert_eq!(w.effects_requests, [(c, HolderEffects::Apply)]);
-        crate::apply_requested_effects(&mut Functions::new(&mut w));
+        crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
         assert!(w.effects_requests.is_empty());
         assert!(!w.get(c).unwrap().effects[0].visual_stopped);
         assert_eq!(w.applied_visuals, [(c, 1, 77)]);
         // Shown as it is: no second apply, no second visual.
         w.applied_visuals.clear();
         set_visible(&mut w, c, true, 0.0, 0.0);
-        crate::apply_requested_effects(&mut Functions::new(&mut w));
+        crate::game::effects::apply_requested_effects(&mut Functions::new(&mut w));
         assert!(w.applied_visuals.is_empty());
     }
 }

@@ -84,7 +84,7 @@ const LAST_PORTRAIT_SLIDER: u8 = 0x39;
 
 /// The message a set of the Background slider sends the world, with the value: there
 /// `GUIPaperdoll::SetPortraitBackground` (0x007FF450) puts it in the party hero's record
-/// ([`crate::chargen::set_portrait_background`]), the paper creature's being the slider's own value.
+/// ([`crate::game_modes::chargen::set_portrait_background`]), the paper creature's being the slider's own value.
 pub const BACKGROUND_SET: &str = "GUICharGen.PortraitBackground";
 
 /// The value the movie sets at `path` where that is the Background slider's (`GUICharGen.AppearanceSliders.<n>.Value` of
@@ -336,7 +336,7 @@ pub struct Setup {
 /// [`PORTRAIT_CLEAR_COLOR`], in a scene of its own that keeps its alpha ([`PORTRAIT_SCENE_KEEPS_ALPHA`]) with the rig
 /// [`PORTRAIT_LIGHT_RIG`], the probe [`PORTRAIT_LIGHT_PROBE`] and the scene's camera (`SetCamera` 0x00537C60 at
 /// 0x007F4132), the clone in it (its slot +0x104 at 0x007F414C) drawing its level 0 alone
-/// ([`crate::model_node::CLONE_UNAVAILABLE_LEVELS`], 0x007F4009).
+/// ([`crate::rendering::model_node::CLONE_UNAVAILABLE_LEVELS`], 0x007F4009).
 ///
 /// Left: the run-once flag (+0xD44, 0x007F3E4F-0x007F3E5B). The exe sets a creature's renderer up once and renders into
 /// the one target after, which the movie shows live under the one name; the app's picture is a copy of the target the
@@ -612,8 +612,8 @@ pub fn framed_by_record(tag: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn slider(id: u8, value: f32) -> crate::panels::appearance::Slider {
-        crate::panels::appearance::Slider {
+    fn slider(id: u8, value: f32) -> crate::gui::panels::appearance::Slider {
+        crate::gui::panels::appearance::Slider {
             id,
             name: String::new(),
             group: 8,
@@ -1429,7 +1429,7 @@ mod pose_tests {
     #[test]
     fn moving_the_look_up_down_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x32,
             name: String::new(),
             group: 0,
@@ -1529,7 +1529,7 @@ mod pose_tests {
     #[test]
     fn moving_the_turn_left_right_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x33,
             name: String::new(),
             group: 0,
@@ -1630,7 +1630,7 @@ mod pose_tests {
     #[test]
     fn moving_the_camera_distance_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x34,
             name: String::new(),
             group: 0,
@@ -1721,7 +1721,7 @@ mod pose_tests {
     #[test]
     fn moving_the_move_left_right_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x35,
             name: String::new(),
             group: 0,
@@ -1813,7 +1813,7 @@ mod pose_tests {
     #[test]
     fn moving_the_move_up_down_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x36,
             name: String::new(),
             group: 0,
@@ -1914,7 +1914,7 @@ mod pose_tests {
     #[test]
     fn moving_the_expression_slider_has_the_portrait_made_again() {
         let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::panels::appearance::Slider {
+        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
             id: 0x39,
             name: String::new(),
             group: 0,
@@ -1940,8 +1940,8 @@ mod pose_tests {
     }
 
     /// A slider of the appearance page with the id given, standing at `value`.
-    fn slider(id: u8, value: f32) -> crate::panels::appearance::Slider {
-        crate::panels::appearance::Slider {
+    fn slider(id: u8, value: f32) -> crate::gui::panels::appearance::Slider {
+        crate::gui::panels::appearance::Slider {
             id,
             name: String::new(),
             group: 8,

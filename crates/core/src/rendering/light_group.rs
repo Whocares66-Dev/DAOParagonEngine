@@ -475,8 +475,8 @@ mod tests {
     /// (`light_choice::choose`, ChooseForLevel) and a figure's group (ChooseForMoving) hold as many lamps at a detail.
     #[test]
     fn apply_quality_0x00462210_the_levels_and_the_figures_lists_share_a_limit() {
-        use crate::light_choice::{PointLightNode, choose};
         use crate::math::Vec3;
+        use crate::rendering::light_choice::{PointLightNode, choose};
         struct Lamp(f32);
         impl PointLightNode for Lamp {
             fn position(&self) -> Vec3 {
@@ -505,7 +505,7 @@ mod tests {
             let level = choose(&lamps, no_lists, Vec3::ZERO, 0.0, None, limits.statics);
             let mut figure = LightGroup::new(limits.statics);
             figure.choose_for(
-                &crate::light_choice::candidates(&lamps, no_lists, Vec3::ZERO, 0.0, None),
+                &crate::rendering::light_choice::candidates(&lamps, no_lists, Vec3::ZERO, 0.0, None),
                 true,
                 0.0,
             );
@@ -597,7 +597,7 @@ mod tests {
     /// dynamic light once the level is 0, three and two at any other.
     #[test]
     fn set_graphics_detail_level_0x00458eb0_applies_the_light_limits_of_the_level_stored() {
-        let mut maps = crate::shadow_maps::ShadowMaps::at_start(&Default::default());
+        let mut maps = crate::rendering::shadow_maps::ShadowMaps::at_start(&Default::default());
         for level in [3, 0, 1, 2, 0] {
             maps.set_graphics_detail_level(level);
             let limits = apply_quality(maps.detail());

@@ -1,9 +1,9 @@
 //! A sun shadow map's partition (`Renderer::ShadowMaps::Partition`): the sun's frame, the slice's hull in it, the box of
-//! the casters the map's projection is made over, and who casts. The maps' switch, level and reaches are [`crate::shadow_maps`]; the
-//! light camera that tests a caster against a slice is [`crate::light_camera`].
+//! the casters the map's projection is made over, and who casts. The maps' switch, level and reaches are [`crate::rendering::shadow_maps`]; the
+//! light camera that tests a caster against a slice is [`crate::rendering::light_camera`].
 
 use crate::math::Vec3;
-use crate::shadow_maps::ShadowMaps;
+use crate::rendering::shadow_maps::ShadowMaps;
 
 /// The most a sun's way is from straight up before it is held there (`s_lightAngleLimit`, the float at 0x00BF2090), in
 /// radians.
@@ -37,7 +37,7 @@ impl ShadowMaps {
             _ if !self.enabled() => None,
             0 => None,
             detail => Some(Maps {
-                size: if detail == crate::shadow_maps::DETAIL_MOST {
+                size: if detail == crate::rendering::shadow_maps::DETAIL_MOST {
                     SIDE_AT_MOST_DETAIL
                 } else {
                     SIDE
@@ -1312,7 +1312,7 @@ mod tests {
     fn create_0x00455580_makes_1024_at_level_3() {
         let mut maps = ShadowMaps::at_start(&Default::default());
         assert_eq!(
-            side_at(&mut maps, crate::shadow_maps::DETAIL_MOST),
+            side_at(&mut maps, crate::rendering::shadow_maps::DETAIL_MOST),
             Some(SIDE_AT_MOST_DETAIL)
         );
         assert_eq!(SIDE_AT_MOST_DETAIL, 1024);
@@ -1322,7 +1322,7 @@ mod tests {
     /// the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
     #[test]
     fn create_0x00455580_makes_the_maps_with_the_created_reaches() {
-        use crate::shadow_maps::{CREATED_REACHES, FAR_REACH_SQUARED_CREATED};
+        use crate::rendering::shadow_maps::{CREATED_REACHES, FAR_REACH_SQUARED_CREATED};
         assert_eq!(CREATED_REACHES, (10.0, 30.0));
         assert_eq!(FAR_REACH_SQUARED_CREATED.sqrt(), CREATED_REACHES.1);
         let maps = ShadowMaps::at_start(&Default::default());
@@ -1355,7 +1355,7 @@ mod tests {
     #[test]
     fn blur_partition_0x004518e0_blurs_the_near_map_from_detail_2() {
         assert_eq!(near_blurred_at(NEAR_BLUR_FROM), Some(true));
-        assert_eq!(near_blurred_at(crate::shadow_maps::DETAIL_MOST), Some(true));
+        assert_eq!(near_blurred_at(crate::rendering::shadow_maps::DETAIL_MOST), Some(true));
     }
 
     /// BlurPartition 0x004518E0: below detail 2 the `JL` at 0x004518E7 returns, and the near map is left as drawn.
@@ -1370,7 +1370,7 @@ mod tests {
     fn blur_partition_0x004518e0_blurs_partition_0_alone() {
         let Some(Maps { size: _, near_blurred }) = ({
             let mut maps = ShadowMaps::at_start(&Default::default());
-            maps.set_graphics_detail_level(crate::shadow_maps::DETAIL_MOST);
+            maps.set_graphics_detail_level(crate::rendering::shadow_maps::DETAIL_MOST);
             maps.maps()
         }) else {
             panic!("the maps are on at detail 3");
@@ -1383,7 +1383,7 @@ mod tests {
     #[test]
     fn blur_partition_0x004518e0_blurs_nothing_with_the_maps_off() {
         let mut maps = ShadowMaps::at_start(&Default::default());
-        maps.set_graphics_detail_level(crate::shadow_maps::DETAIL_MOST);
+        maps.set_graphics_detail_level(crate::rendering::shadow_maps::DETAIL_MOST);
         maps.set_enabled(false);
         assert_eq!(maps.maps(), None);
     }

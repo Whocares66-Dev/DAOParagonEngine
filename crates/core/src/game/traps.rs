@@ -9,11 +9,11 @@
 
 use std::collections::HashSet;
 
-use crate::OBJECT_INVALID;
-use crate::commands::Location;
+use crate::ai::movement::walkgrid::{WalkGrid, WalkPatch};
+use crate::game::commands::Location;
 use crate::math::Vec3;
-use crate::movement::walkgrid::{WalkGrid, WalkPatch};
 use crate::scripting::events::{EventData, Queued, gated};
+use crate::scripting::value::OBJECT_INVALID;
 use crate::world::doors::facing_direction;
 use crate::world::{ObjectType, World};
 

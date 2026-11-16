@@ -1,6 +1,6 @@
 //! The Chanter's board as the movie reads it (`Journal.ChanterBoard.*`, #153): a path below the board and the list's size. Moved from the app's ui/chanters.rs (#392).
 
-use crate::ChanterBoard;
+use crate::game::chanters::ChanterBoard;
 
 pub const ENTRIES: &str = "Journal.ChanterBoard.ChanterEntries";
 
@@ -31,7 +31,7 @@ pub fn count(board: Option<&ChanterBoard>, path: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ChanterEntry;
+    use crate::game::chanters::ChanterEntry;
 
     #[test]
     fn the_movie_reads_the_board_and_its_accept_is_seen_at_once() {

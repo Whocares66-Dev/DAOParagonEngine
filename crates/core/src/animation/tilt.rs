@@ -207,13 +207,13 @@ impl Tilt {
     /// Answers the tilt when it moved.
     pub fn update(
         &mut self,
-        mode: crate::GameMode,
+        mode: crate::gui::GameMode,
         has_area: bool,
         rate: f32,
         dt: f32,
         target: impl FnOnce() -> (f32, f32),
     ) -> Option<(f32, f32)> {
-        if self.dirty && !matches!(mode, crate::GameMode::Dialog | crate::GameMode::Cutscene) && has_area {
+        if self.dirty && !matches!(mode, crate::gui::GameMode::Dialog | crate::gui::GameMode::Cutscene) && has_area {
             self.wanted = target();
             if !self.at_once {
                 self.weights = (weight(self.wanted.0 - self.pitch), weight(self.wanted.1 - self.roll));
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(limits_of(&p, true), ((60.0, 60.0), 1));
     }
 
-    use crate::GameMode;
+    use crate::gui::GameMode;
     use std::cell::{Cell, RefCell};
 
     /// Limits wide enough to leave any angle as it is.
@@ -400,9 +400,9 @@ mod tests {
             }
             fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
                 match (table, column, row) {
-                    (crate::tables::TABLE_APPEARANCE, "Height", 1) => Some(1.75),
-                    (crate::tables::TABLE_APPEARANCE, "Height_F", 1) => Some(1.5),
-                    (crate::tables::TABLE_APPEARANCE, "PerSpace", 1) => Some(0.25),
+                    (crate::TABLE_APPEARANCE, "Height", 1) => Some(1.75),
+                    (crate::TABLE_APPEARANCE, "Height_F", 1) => Some(1.5),
+                    (crate::TABLE_APPEARANCE, "PerSpace", 1) => Some(0.25),
                     _ => None,
                 }
             }
@@ -415,8 +415,8 @@ mod tests {
         let data: Option<&dyn crate::world::game::Data> = Some(&Rows);
         let probes = |w: &World, id: u32| {
             let p = Params {
-                space: crate::per_space_of(data, w.get(id).unwrap().appearance),
-                height: crate::get_height(w, data, id, true),
+                space: crate::game::combat::attack::per_space_of(data, w.get(id).unwrap().appearance),
+                height: crate::world::objects::get_height(w, data, id, true),
                 ..Params::default()
             };
             let asked = RefCell::new(Vec::new());
@@ -442,7 +442,7 @@ mod tests {
         );
         let bare = w.add(ObjectType::Creature, "bare", "bare", area, Vec3::ZERO);
         w.get_mut(bare).unwrap().appearance = 99;
-        let r = crate::APPEARANCE_RADIUS;
+        let r = crate::game::combat::attack::APPEARANCE_RADIUS;
         assert_eq!(
             probes(&w, bare),
             [Vec3::new(0.0, r, 2.0 + 1.8), Vec3::new(0.0, -r, 2.0 + 1.8)]

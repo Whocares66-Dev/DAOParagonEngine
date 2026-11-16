@@ -14,7 +14,7 @@
 //!
 //! The host supplies the creature's place, the move update, the event, and the paths' contents: see [`Mover`]. The move update
 //! over the controller, its slots and the walk grid is [`MultiMoveWalker`]; the creature's command step
-//! ([`crate::carry_out::step_commands`]) runs it once an update over its [`Points`] and delivers the events.
+//! ([`crate::game::carry_out::step_commands`]) runs it once an update over its [`Points`] and delivers the events.
 //!
 //! Where Paragon already does what the controller's path rows do, they are cited here so the ledger counts them: the path is
 //! `Walker::path` with `Walker::next` (`MovementPath::NextWaypoint` 0x00A625E0, `SetNextWaypoint` 0x00A625F0, `GetWaypoint`
@@ -25,19 +25,19 @@
 //! `PushAnimInput` 0x00A63520 and `UpdateAnimController` 0x00A63CE0, its making `CreateAnimController` 0x00A639F0 and release
 //! `ReleaseAnimController` 0x00A630C0) is Paragon's `Walker` fields read by the walk and transition systems directly, and the
 //! animation events `MovementController::OnAnimEvent` 0x00A631F0 forwards to it (`MovementAnimController::OnAnimEvent` 0x00A6BFA0),
-//! only while the creature is drawn ([`crate::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs,
+//! only while the creature is drawn ([`crate::ai::movement::on_anim_event`]), are handled on the `Walker` (movement/walk.rs,
 //! transition.rs), whenever the creature has a movement tree.
 
-use crate::World;
-use crate::approach::{decides_run_or_walk, fighting};
-use crate::combat::melee_ring::within_band;
-use crate::in_way::Blocked;
+use crate::ai::in_way::Blocked;
+use crate::ai::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
+use crate::ai::movement::movement_controller::MovementController;
+use crate::ai::movement::walkgrid::{Answer, WalkGrid};
+use crate::game::approach::{decides_run_or_walk, fighting};
+use crate::game::combat::melee_ring::within_band;
+use crate::game::performing::runs;
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::move_update::{PathCall, PathContext, mover_of, plain_goal, request_path};
-use crate::movement::movement_controller::MovementController;
-use crate::movement::walkgrid::{Answer, WalkGrid};
-use crate::performing::runs;
+use crate::world::World;
 
 /// The move update's parameter flags of a sub-action's own walk: its walk part (bit 2) with the search (0x007A9BD0 passes 7).
 pub const MOVE_WALK: u32 = 7;
@@ -182,7 +182,7 @@ impl MultiMove {
     /// The sub-action as its command makes it (0x00673280): its places, the first (int 1, Paragon's copy of ints 5 and 6,
     /// which a load's resume sets), flag 15 the loop, floats 0 and 1 the band, which are answered beside it as the command
     /// gives them, for the first run's goals. None for a command with no place.
-    pub fn of_command(command: &crate::CommandData) -> Option<(Self, (f32, f32))> {
+    pub fn of_command(command: &crate::game::commands::CommandData) -> Option<(Self, (f32, f32))> {
         let places = command.locations.iter().map(|l| l.position).collect();
         let first = command.ints.get(1).copied().unwrap_or(0);
         let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
@@ -200,7 +200,7 @@ impl MultiMove {
             return None;
         }
         let first = usize::try_from(first).unwrap_or(0).min(places.len() - 1);
-        let (most, least) = crate::approach::clamp_range(most, least);
+        let (most, least) = crate::game::approach::clamp_range(most, least);
         Some(MultiMove {
             goal: places[first],
             places,
@@ -219,14 +219,14 @@ impl MultiMove {
     /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70), for the command `command` it carries out and the
     /// weapon-state argument `mode` its start asked. `Commands::MoveToPointsStart` (0x007457C0) makes it a copy of the
     /// command's data (`CDataArrays_copy`) with integer 2 the mode (`GetMovementMode` 0x00745250,
-    /// [`crate::drive::creature_movement_mode`]) and adds it as type 0x34 with the core byte (+4) and Length (+0x14) 0
+    /// [`crate::ai::drive::creature_movement_mode`]) and adds it as type 0x34 with the core byte (+4) and Length (+0x14) 0
     /// (`AddSubAction(0x34, data, 0, 0, 0)`, 0x0073D4D0); its runs since have written the rest of its data, which is this
     /// walk's: ints 5 (the place walked to) and 6 (the look-ahead's), flags 0, 3, 4 and 14, float 2 (the arrival radius),
     /// vectors 1 (the goal), 4 (the look-ahead's start) and 5 + i (the places, each its approach goal once begun). Length 0
     /// leaves TimeIndex 0: the runner (0x0073CB60) adds the elapsed ms only where Length > 0. The writer then clears flag 0
     /// (`saved_subaction_flags`), so a load sets the walk up again from its int 5 (DAOLib dev/SAVES.md, "Moves ... always set
     /// up again"). The move update's own scratch beyond these, which that set-up writes afresh, is not modelled.
-    pub fn saved(&self, command: &crate::CommandData, mode: i32) -> crate::commands::Subaction {
+    pub fn saved(&self, command: &crate::game::commands::CommandData, mode: i32) -> crate::game::commands::Subaction {
         fn put<T: Clone + Default>(array: &mut Vec<T>, index: usize, value: T) {
             if array.len() <= index {
                 array.resize(index + 1, T::default());
@@ -252,22 +252,22 @@ impl MultiMove {
         for (i, place) in self.places.iter().enumerate() {
             put(&mut vectors, PLACES_FIRST_VECTOR + i, *place);
         }
-        crate::commands::Subaction {
-            kind: crate::commands::SUBACTION_MOVE_POINTS,
+        crate::game::commands::Subaction {
+            kind: crate::game::commands::SUBACTION_MOVE_POINTS,
             ints,
             flags,
             floats,
             objects: data.objects,
             strings: data.strings,
             vectors,
-            ..crate::commands::Subaction::default()
+            ..crate::game::commands::Subaction::default()
         }
     }
 
     /// The first run (flag 0 clear, 0x007A9C3B..): vector 2 the creature's place ([`Mover::place_stall`]), flags 3, 4 and 14
     /// set, and each place made its approach goal by `goal`
     /// (`PlainApproachGoal` 0x007A31C0 with the band's floats), the arrival radius `most - least` taken from the clamped floats
-    /// ([`crate::approach::clamp_range`], `ClampRangeFloats` 0x007A2270) and the alternate path let go.
+    /// ([`crate::game::approach::clamp_range`], `ClampRangeFloats` 0x007A2270) and the alternate path let go.
     pub fn first_run<M: Mover>(&mut self, mover: &mut M, mut goal: impl FnMut(Vec3) -> Vec3) {
         mover.place_stall();
         self.new_goal = true;
@@ -369,8 +369,8 @@ impl MultiMove {
 
 /// The event 0x4F a walk through places raises at a place (0x007A9BD0: `CCObject::RunEventScript` on the creature, its +4 the
 /// creature, int 0 the place's index and int 1 the count), run at once as the exe does.
-pub fn reached_event(object: u32, index: usize, count: usize) -> crate::EventData {
-    let mut event = crate::EventData::new(EVENT_REACHED);
+pub fn reached_event(object: u32, index: usize, count: usize) -> crate::scripting::events::EventData {
+    let mut event = crate::scripting::events::EventData::new(EVENT_REACHED);
     event.creator = object;
     event.target = object;
     event.ints = vec![index as i32, count as i32];
@@ -379,7 +379,11 @@ pub fn reached_event(object: u32, index: usize, count: usize) -> crate::EventDat
 
 /// Each place reached this update raises its event 0x4F on the creature at once (`RunEventScript`, 0x007A9BD0), one after
 /// another in the order reached, each through `run` as it is made: nothing is queued for a later pass.
-pub fn deliver_reached(reached: Vec<(usize, usize)>, object: u32, mut run: impl FnMut(crate::EventData)) {
+pub fn deliver_reached(
+    reached: Vec<(usize, usize)>,
+    object: u32,
+    mut run: impl FnMut(crate::scripting::events::EventData),
+) {
     for (index, count) in reached {
         run(reached_event(object, index, count));
     }
@@ -399,8 +403,8 @@ const WALK_PART: u32 = 2;
 pub struct SlotPath {
     pub path: Vec<Vec3>,
     pub next: usize,
-    /// The slot's search ([`crate::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
-    pub search: Option<crate::movement::walkgrid::PathSearch>,
+    /// The slot's search ([`crate::ai::movement::walkgrid::PathSearch`]), cleared with its path (`MovementPath::Clear`).
+    pub search: Option<crate::ai::movement::walkgrid::PathSearch>,
     pub blocked: Blocked,
 }
 
@@ -428,7 +432,7 @@ pub struct MultiMoveWalker<'a, N> {
     /// The creature's place (creature +0x120).
     pub here: Vec3,
     pub walker: &'a mut MovementController<N>,
-    pub stall: &'a mut crate::Stall,
+    pub stall: &'a mut crate::game::combat::melee_ring::Stall,
     pub slots: &'a mut PathSlots<SlotPath>,
     /// The update's milliseconds, for the standing count.
     pub ms: f32,
@@ -520,20 +524,20 @@ impl<N> MultiMoveWalker<'_, N> {
                 // 1 at the head: the path found before stands, flag 4 cleared.
                 Answer::Found => walk.searching = false,
                 // 2 and 3 of a path already given: the path as this call leaves it, the slot's next waypoint index kept
-                // (`crate::movement::grown_path_next`).
+                // (`crate::ai::movement::grown_path_next`).
                 Answer::Path { points, done } if growing => {
                     walk.searching = !done;
                     if points.len() > 1 {
                         // The index is kept, so only a controller that is not moving decides run or walk again (0x007A935F).
                         let moving = self.walker.is_moving(
                             self.world.movement_enabled(self.object),
-                            crate::controller_drawn(self.world, self.object),
+                            crate::game::party::controller_drawn(self.world, self.object),
                         );
                         if decides_run_or_walk(false, moving) {
                             self.walker.running =
                                 runs(flag, fighting(self.world, self.object), points[0], goal, &points);
                         }
-                        slot.next = crate::movement::grown_path_next(slot.next, points.len());
+                        slot.next = crate::ai::movement::grown_path_next(slot.next, points.len());
                         slot.path = points;
                     }
                 }
@@ -542,12 +546,12 @@ impl<N> MultiMoveWalker<'_, N> {
                     walk.searching = !done;
                     // `SetMoving` (0x007A935F) where the path's next waypoint index is 0 or the controller is not moving: a path
                     // given afresh has the index 0 (`MovementPath::NextWaypoint` 0x00A625E0 reads the follower's +0x88, which a new
-                    // path starts at), so run or walk is decided on every fresh path (#277, `crate::performing::runs`).
+                    // path starts at), so run or walk is decided on every fresh path (#277, `crate::game::performing::runs`).
                     // `IsLongPath`'s start and goal are the walk's own (`SetStart` 0x00A62990, `SetGoal` 0x00A629C0 in
                     // `RequestPath` 0x0073EA80), the goal the search's.
                     let moving = self.walker.is_moving(
                         self.world.movement_enabled(self.object),
-                        crate::controller_drawn(self.world, self.object),
+                        crate::game::party::controller_drawn(self.world, self.object),
                     );
                     if decides_run_or_walk(true, moving) {
                         self.walker.running = runs(flag, fighting(self.world, self.object), points[0], goal, &points);
@@ -566,7 +570,7 @@ impl<N> MultiMoveWalker<'_, N> {
             return 1;
         }
         // Within the band of vector 1 and float 2 (`WithinBand` 0x007A964C): stopped (`StopMovement(true)`), 1.
-        let band = crate::approach::Band {
+        let band = crate::game::approach::Band {
             goal: walk.goal.xy(),
             float2: walk.radius,
         };
@@ -575,8 +579,8 @@ impl<N> MultiMoveWalker<'_, N> {
             return 1;
         }
         // The standing count (0x007A9785-0x007A9851): stood too long, stopped, -4.
-        let quick = crate::approach::quick_stall(self.world, self.object);
-        let level = crate::ai_level(self.world, self.object);
+        let quick = crate::game::approach::quick_stall(self.world, self.object);
+        let level = crate::game::party::ai_level(self.world, self.object);
         if self.stall.stood(here.xy(), self.ms, quick, level) {
             self.stop_current();
             return -4;
@@ -584,12 +588,12 @@ impl<N> MultiMoveWalker<'_, N> {
         0
     }
 
-    /// The command's flag 1, the run decided on a path found (#277, [`crate::performing::run_flag`]).
+    /// The command's flag 1, the run decided on a path found (#277, [`crate::game::performing::run_flag`]).
     fn run_flag(&self) -> bool {
         self.world
             .get(self.object)
             .and_then(|o| o.current.as_ref())
-            .is_some_and(crate::performing::run_flag)
+            .is_some_and(crate::game::performing::run_flag)
     }
 
     /// `StopMovement(true)`: the current path cleared and the controller's stop asked.
@@ -612,7 +616,7 @@ impl<N> Mover for MultiMoveWalker<'_, N> {
 
     fn move_update(&mut self, walk: &mut MultiMove, flags: u32) -> i32 {
         let answer = self.update(walk, flags);
-        crate::filter_move_result(self.world, self.ctx.data, self.object, answer)
+        crate::game::commands::queue::filter_move_result(self.world, self.ctx.data, self.object, answer)
     }
 
     fn place_stall(&mut self) {
@@ -639,7 +643,7 @@ pub fn first_goals(
     let Some(grid) = grid else {
         return places.to_vec();
     };
-    let mut f = crate::Functions::new(world);
+    let mut f = crate::scripting::functions::Functions::new(world);
     f.data = ctx.data;
     let probe = f.safe_probe(object, false);
     let mover = mover_of(ctx.data, f.world, object);
@@ -664,7 +668,7 @@ pub struct Points {
 impl Points {
     /// The sub-action as the command makes it (0x00673280, [`MultiMove::of_command`]), with the controller's path slots and
     /// `mode`, its int 2. None for a command with no place.
-    pub fn of(command: &crate::CommandData, mode: i32) -> Option<Self> {
+    pub fn of(command: &crate::game::commands::CommandData, mode: i32) -> Option<Self> {
         let (walk, range) = MultiMove::of_command(command)?;
         Some(Points {
             command: command.id,
@@ -677,7 +681,7 @@ impl Points {
 
     /// The sub-action as a save keeps it (`SubAction::Write` 0x00743C70, [`MultiMove::saved`]), where `command` is the one this
     /// walk carries out; none for another.
-    pub fn saved(&self, command: &crate::CommandData) -> Option<crate::commands::Subaction> {
+    pub fn saved(&self, command: &crate::game::commands::CommandData) -> Option<crate::game::commands::Subaction> {
         (command.id == self.command).then(|| self.walk.saved(command, self.mode))
     }
 }
@@ -691,17 +695,17 @@ mod tests {
         let command = |first: i32, looped: bool| {
             let mut flags = vec![false; LOOP_FLAG + 1];
             flags[LOOP_FLAG] = looped;
-            crate::CommandData {
-                kind: crate::MOVE_TO_POINTS,
+            crate::game::commands::CommandData {
+                kind: crate::game::commands::MOVE_TO_POINTS,
                 ints: vec![0, first, 0, 0, 3, first, first],
                 locations: (0..3)
-                    .map(|i| crate::Location {
+                    .map(|i| crate::game::commands::Location {
                         position: Vec3::new(i as f32, 0.0, 0.0),
-                        ..crate::Location::default()
+                        ..crate::game::commands::Location::default()
                     })
                     .collect(),
                 flags,
-                ..crate::CommandData::default()
+                ..crate::game::commands::CommandData::default()
             }
         };
         let p = Points::of(&command(2, true), 2).expect("a walk");
@@ -711,7 +715,7 @@ mod tests {
         let p = Points::of(&command(0, false), 2).expect("a walk");
         assert_eq!(p.walk.current, 0);
         assert!(!p.walk.looped);
-        assert!(Points::of(&crate::CommandData::default(), 2).is_none());
+        assert!(Points::of(&crate::game::commands::CommandData::default(), 2).is_none());
     }
 
     use super::*;
@@ -834,19 +838,19 @@ mod tests {
     /// Length 0; the writer clears flag 0, and a load of it walks on from the place it was walking to (int 5).
     #[test]
     fn a_walk_is_saved_as_its_sub_action_and_resumes_at_its_place() {
-        let command = crate::CommandData {
-            kind: crate::commands::MOVE_TO_POINTS,
+        let command = crate::game::commands::CommandData {
+            kind: crate::game::commands::MOVE_TO_POINTS,
             // CommandMoveToMultiLocations (0x00673280): int 4 the count, ints 5 and 6 the first place (Paragon's int 1 too).
             ints: vec![0, 0, 0, 0, 3, 0, 0],
             locations: [5.0, 10.0, 15.0]
                 .iter()
-                .map(|x| crate::Location {
+                .map(|x| crate::game::commands::Location {
                     position: Vec3::new(*x, 0.0, 0.0),
-                    ..crate::Location::default()
+                    ..crate::game::commands::Location::default()
                 })
                 .collect(),
             flags: vec![false; 16],
-            ..crate::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         };
         let (mut walk, _) = MultiMove::of_command(&command).expect("a walk");
         let mut line = Line::new();
@@ -855,7 +859,7 @@ mod tests {
             assert_eq!(walk.run(&mut line), 0);
         }
         let saved = walk.saved(&command, 1);
-        assert_eq!(saved.kind, crate::commands::SUBACTION_MOVE_POINTS);
+        assert_eq!(saved.kind, crate::game::commands::SUBACTION_MOVE_POINTS);
         assert!(!saved.flag, "AddSubAction's core byte, 0");
         assert_eq!((saved.length_ms, saved.elapsed_ms), (0, 0));
         assert_eq!(saved.ints[2], 1, "int 2: the start's GetMovementMode");
@@ -867,11 +871,11 @@ mod tests {
         assert_eq!(saved.floats[2], walk.radius);
         assert_eq!(saved.vectors[1], walk.goal);
         assert_eq!(saved.vectors[PLACES_FIRST_VECTOR..], walk.places[..]);
-        let flags = crate::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
+        let flags = crate::game::carry_out::saved_subaction_flags(saved.kind, &saved.flags);
         assert_eq!(flags[0], 0, "set up again on a load");
         assert_eq!(
-            crate::carry_out::resume_of(&command, &[saved]),
-            crate::carry_out::Resume::Waypoint { index: 1, mode: 1 }
+            crate::game::carry_out::resume_of(&command, &[saved]),
+            crate::game::carry_out::Resume::Waypoint { index: 1, mode: 1 }
         );
     }
 
@@ -1250,21 +1254,21 @@ mod tests {
     }
 
     /// A MoveToPoints command through three places on the x axis, with an object and a string in its data.
-    fn points_command() -> crate::CommandData {
-        crate::CommandData {
-            kind: crate::commands::MOVE_TO_POINTS,
+    fn points_command() -> crate::game::commands::CommandData {
+        crate::game::commands::CommandData {
+            kind: crate::game::commands::MOVE_TO_POINTS,
             ints: vec![0, 0, 0, 0, 3, 0, 0],
             objects: vec![7],
             strings: vec!["s".into()],
             locations: [5.0, 10.0, 15.0]
                 .iter()
-                .map(|x| crate::Location {
+                .map(|x| crate::game::commands::Location {
                     position: Vec3::new(*x, 0.0, 0.0),
-                    ..crate::Location::default()
+                    ..crate::game::commands::Location::default()
                 })
                 .collect(),
             flags: vec![false; 16],
-            ..crate::CommandData::default()
+            ..crate::game::commands::CommandData::default()
         }
     }
 
@@ -1274,7 +1278,10 @@ mod tests {
     fn add_sub_action_0x0073d4d0_stores_the_type_the_start_passes() {
         let command = points_command();
         let (walk, _) = MultiMove::of_command(&command).expect("a walk");
-        assert_eq!(walk.saved(&command, 0).kind, crate::commands::SUBACTION_MOVE_POINTS);
+        assert_eq!(
+            walk.saved(&command, 0).kind,
+            crate::game::commands::SUBACTION_MOVE_POINTS
+        );
     }
 
     /// `AddSubAction` (0x0073D4D0) stores the data its caller passes at +0x1C as it is: `MoveToPointsStart` passes a copy of
@@ -1635,11 +1642,11 @@ mod tests {
     #[test]
     fn clear_waypoints_0x00a62610_leaves_the_movement_state() {
         let mut walker = MovementController::<()>::default();
-        walker.set_state(crate::movement::Motion::Moving);
+        walker.set_state(crate::ai::movement::Motion::Moving);
         walker.path = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)];
         walker.next = 1;
         walker.clear_path();
-        assert!(matches!(walker.motion, crate::movement::Motion::Moving));
+        assert!(matches!(walker.motion, crate::ai::movement::Motion::Moving));
         assert!(!walker.stop_pending);
     }
 
@@ -1718,7 +1725,8 @@ mod tests {
             ..Default::default()
         };
         let path: Vec<Vec2> = walker.path.iter().map(|p| p.xy()).collect();
-        let advance = crate::movement::aim_along_path(Vec2::ZERO, &path, walker.next, 0.0, 1.0, Vec2::new(1.0, 0.0));
+        let advance =
+            crate::ai::movement::aim_along_path(Vec2::ZERO, &path, walker.next, 0.0, 1.0, Vec2::new(1.0, 0.0));
         assert_eq!(advance.position, Vec2::new(0.0, 1.0));
         assert_eq!(advance.direction, Vec2::new(0.0, 1.0));
         assert!(!advance.passed);
@@ -1778,8 +1786,8 @@ mod tests {
     }
 
     /// An open 20 x 20 walk grid of half-metre cells.
-    fn open_grid() -> crate::movement::walkgrid::WalkGrid {
-        crate::movement::walkgrid::WalkGrid::new(crate::movement::walkgrid::Grid {
+    fn open_grid() -> crate::ai::movement::walkgrid::WalkGrid {
+        crate::ai::movement::walkgrid::WalkGrid::new(crate::ai::movement::walkgrid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,
@@ -1792,16 +1800,16 @@ mod tests {
 
     /// One RequestPath call on `grid` from `from` to `to`, with the search kept in `search`.
     fn request(
-        grid: &crate::movement::walkgrid::WalkGrid,
-        search: &mut Option<crate::movement::walkgrid::PathSearch>,
+        grid: &crate::ai::movement::walkgrid::WalkGrid,
+        search: &mut Option<crate::ai::movement::walkgrid::PathSearch>,
         from: Vec2,
         to: Vec2,
-    ) -> crate::movement::walkgrid::Answer {
+    ) -> crate::ai::movement::walkgrid::Answer {
         grid.request(
             search,
             from,
             to,
-            crate::movement::walkgrid::Mover::default(),
+            crate::ai::movement::walkgrid::Mover::default(),
             Some(0),
             &|_| false,
             None,
@@ -1812,12 +1820,12 @@ mod tests {
     }
 
     /// A walker halfway along a three-point path whose search has answered 1 (found, +0x9D).
-    fn walker_with_found_search(grid: &crate::movement::walkgrid::WalkGrid) -> MovementController<()> {
+    fn walker_with_found_search(grid: &crate::ai::movement::walkgrid::WalkGrid) -> MovementController<()> {
         let mut search = None;
         let (a, b) = (grid.centre(10, 2).xy(), grid.centre(10, 17).xy());
         let answer = request(grid, &mut search, a, b);
         assert!(
-            matches!(answer, crate::movement::walkgrid::Answer::Path { done: true, .. }),
+            matches!(answer, crate::ai::movement::walkgrid::Answer::Path { done: true, .. }),
             "{answer:?}"
         );
         MovementController::<()> {
@@ -1857,14 +1865,14 @@ mod tests {
             walker
                 .search
                 .as_ref()
-                .is_some_and(crate::movement::walkgrid::PathSearch::found)
+                .is_some_and(crate::ai::movement::walkgrid::PathSearch::found)
         );
         walker.stop_movement(false);
         assert!(walker.search.is_none());
         let (a, b) = (grid.centre(4, 4).xy(), grid.centre(15, 15).xy());
         assert_ne!(
             request(&grid, &mut walker.search, a, b),
-            crate::movement::walkgrid::Answer::Found
+            crate::ai::movement::walkgrid::Answer::Found
         );
     }
 
@@ -2024,7 +2032,7 @@ mod tests {
 #[cfg(test)]
 mod walker_tests {
     use super::*;
-    use crate::movement::Motion;
+    use crate::ai::movement::Motion;
 
     /// No safe spot anywhere.
     fn nowhere(
@@ -2032,8 +2040,8 @@ mod walker_tests {
         _: Vec3,
         _: f32,
         _: Option<Vec2>,
-        _: &crate::SafeProbe,
-        _: crate::movement::walkgrid::Mover,
+        _: &crate::world::placement::SafeProbe,
+        _: crate::ai::movement::walkgrid::Mover,
     ) -> Option<Vec3> {
         None
     }
@@ -2047,7 +2055,7 @@ mod walker_tests {
             next: 1,
             ..Default::default()
         };
-        let mut stall = crate::Stall::default();
+        let mut stall = crate::game::combat::melee_ring::Stall::default();
         let mut slots = PathSlots::new(SlotPath::default());
         slots.current().blocked = blocked;
         let mut mover = MultiMoveWalker {
@@ -2078,7 +2086,7 @@ mod walker_tests {
     #[test]
     fn the_first_goals_take_the_floats_before_they_are_clamped() {
         let mut world = World::default();
-        let grid = WalkGrid::new(crate::movement::walkgrid::Grid {
+        let grid = WalkGrid::new(crate::ai::movement::walkgrid::Grid {
             columns: 20,
             rows: 20,
             cell_size: 0.5,
@@ -2124,7 +2132,7 @@ mod walker_tests {
         let here = Vec3::new(2.0, 0.0, 0.0);
         let mut world = World::default();
         let mut walker = MovementController::<()>::default();
-        let mut stall = crate::Stall::default();
+        let mut stall = crate::game::combat::melee_ring::Stall::default();
         stall.placed(Vec2::new(40.0, 0.0));
         let mut slots = PathSlots::new(SlotPath::default());
         let mut mover = MultiMoveWalker {

@@ -11,16 +11,16 @@
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
 //! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. The smoother is kept with
-//! its search between RequestPath's calls (`crate::movement::walkgrid::PathSearch`), and each call first takes the
+//! its search between RequestPath's calls (`crate::ai::movement::walkgrid::PathSearch`), and each call first takes the
 //! walker's next waypoint (the path's +0x88, `MovementPath::NextWaypoint` 0x00A625E0) into W.44 ([`Smoother::follow`]):
 //! the passes work just ahead of the walker and end once it has walked them to the end ([`Smoother::is_settled`]).
 //!
 //! P+0x8C, the far-goal byte (`MovementPath::IsGoalFarFromCameraFocus` 0x007C4B80, stored by `MovementPath::Step` 0x00A62640
-//! before each driver call: `crate::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
+//! before each driver call: `crate::game::approach::goal_far_from_camera_focus`), is each call's `far`: set, the driver skips
 //! the window and corner passes, the leg its corner commit, and a done path is settled at once.
 
+use crate::ai::movement::walkgrid::{Mover, WalkGrid};
 use crate::math::Vec3;
-use crate::movement::walkgrid::{Mover, WalkGrid};
 
 /// The octile run's tolerance in metres (the double at 0x00AE7FE8).
 pub const TOLERANCE: f32 = 0.25;

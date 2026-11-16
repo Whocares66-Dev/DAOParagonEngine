@@ -1,5 +1,5 @@
-//! What the carrier of a command asks of its host, whichever command it is: an attack's ([`crate::swing::carry_out`]) and
-//! a use's ([`crate::cast::use_ability`]) drive the same body through the same sub-actions (the approach's move update,
+//! What the carrier of a command asks of its host, whichever command it is: an attack's ([`crate::game::swing::carry_out`]) and
+//! a use's ([`crate::game::cast::use_ability`]) drive the same body through the same sub-actions (the approach's move update,
 //! the turn to face, the draw, a clip's play), so the questions they share are asked once, here. Each carrier's own
 //! questions are its own trait's, which extends this one.
 //!
@@ -7,10 +7,10 @@
 //! and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's players and the
 //! install.
 
-use crate::approach::Approach;
-use crate::combat::attack::{TURN_NO_WAY_SQUARED, TurnRun, turn_toward_run};
+use crate::ai::movement::walkgrid::WalkGrid;
+use crate::game::approach::Approach;
+use crate::game::combat::attack::{TURN_NO_WAY_SQUARED, TurnRun, turn_toward_run};
 use crate::math::{Vec2, Vec3};
-use crate::movement::walkgrid::WalkGrid;
 use crate::scripting::functions::Functions;
 use crate::world::World;
 
@@ -78,9 +78,9 @@ pub trait CarrierHost {
     fn grid(&mut self) -> Option<&mut WalkGrid>;
     /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where the
     /// level has no collision, not seen with no ray.
-    fn shot_sight(&self, ray: Option<crate::SightRay>, target: u32) -> bool;
+    fn shot_sight(&self, ray: Option<crate::game::combat::attack::SightRay>, target: u32) -> bool;
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
-    fn point_sight(&self, ray: crate::SightRay) -> bool;
+    fn point_sight(&self, ray: crate::game::combat::attack::SightRay) -> bool;
     /// The ranged approach's goal about `place` made safe (0x007A6CA0), from `here`, between `least` and `most` of it.
     fn ranged_goal(
         &mut self,
@@ -122,7 +122,7 @@ pub fn turn_to_face<H: CarrierHost + ?Sized>(
     if wait || *turning {
         *turning = true;
         let (drawn, ms) = (
-            crate::controller_drawn(f.world, object),
+            crate::game::party::controller_drawn(f.world, object),
             f.world.update_ms(object, host.ms()),
         );
         host.turn_toward(way, drawn, ms);
@@ -161,25 +161,25 @@ pub(crate) mod recorded {
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
-        /// The rows played at a speed of their own, with it ([`crate::cast::use_ability::UseHost::play_at_speed`]).
+        /// The rows played at a speed of their own, with it ([`crate::game::cast::use_ability::UseHost::play_at_speed`]).
         pub speeds: Vec<(i32, f32)>,
         /// The row the swing's picker answers; Attack v1 where none is given.
         pub picked: Option<i32>,
-        /// The use's body handed back ([`crate::cast::use_ability::UseHost::hand_back`]).
+        /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
         pub handed_back: Option<(bool, Option<(f32, i32)>)>,
         /// What `AnimationStepLength` answers for the creature's rows, milliseconds.
         pub step_ms: i32,
         /// The swing clips' events, by row.
-        pub swing_events: HashMap<i32, crate::swing::SwingEvents>,
+        pub swing_events: HashMap<i32, crate::game::swing::SwingEvents>,
         pub evaded: Vec<u32>,
         pub lunges: Vec<Vec3>,
-        pub placed: Vec<(i32, f32, crate::sync::Placement)>,
+        pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub held: Vec<u32>,
         /// Where each held arrow hangs in its hold node's frame, and its crust effect
         /// (the attack host's `arrow_held`).
         pub held_at: Vec<(Vec3, i32)>,
         pub launched: Vec<(Vec3, Vec3)>,
-        pub away: Vec<crate::swing::ArrowAway>,
+        pub away: Vec<crate::game::swing::ArrowAway>,
     }
 
     impl CarrierHost for Recorded {
@@ -244,10 +244,10 @@ pub(crate) mod recorded {
         fn grid(&mut self) -> Option<&mut WalkGrid> {
             self.grid.as_mut()
         }
-        fn shot_sight(&self, _ray: Option<crate::SightRay>, _target: u32) -> bool {
+        fn shot_sight(&self, _ray: Option<crate::game::combat::attack::SightRay>, _target: u32) -> bool {
             !self.blind
         }
-        fn point_sight(&self, _ray: crate::SightRay) -> bool {
+        fn point_sight(&self, _ray: crate::game::combat::attack::SightRay) -> bool {
             !self.blind
         }
         fn ranged_goal(
@@ -268,7 +268,7 @@ pub(crate) mod recorded {
 mod tests {
     use super::recorded::Recorded;
     use super::*;
-    use crate::ObjectType;
+    use crate::world::ObjectType;
 
     fn creature(world: &mut World) -> u32 {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -324,10 +324,14 @@ mod tests {
 
     /// A creature whose effects disable its movement (`GetEffectsFlags` bit 2, tested at 0x007A52FA).
     fn disabled(world: &mut World, c: u32) {
-        world.get_mut(c).unwrap().effects.push(crate::EffectData {
-            flags: crate::combat::attack::FLAG_TURN_DISABLED,
-            ..crate::EffectData::default()
-        });
+        world
+            .get_mut(c)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                flags: crate::game::combat::attack::FLAG_TURN_DISABLED,
+                ..crate::game::effects::EffectData::default()
+            });
     }
 
     /// 0x007A5230..0x007A529C: the angle is the level part of the way's bearing (`Normalized` of (x, y, 0)) less the
@@ -354,7 +358,7 @@ mod tests {
         );
     }
 
-    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::combat::attack::TURN_TOWARD_DONE`] or less is done with
+    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::game::combat::attack::TURN_TOWARD_DONE`] or less is done with
     /// nothing asked; one over it sets flag 0 and turns.
     #[test]
     fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
@@ -391,7 +395,7 @@ mod tests {
             );
         }
         assert!(host.asked.is_empty());
-        assert_eq!(crate::combat::attack::TURN_DISABLED, -8);
+        assert_eq!(crate::game::combat::attack::TURN_DISABLED, -8);
     }
 
     /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers 0.

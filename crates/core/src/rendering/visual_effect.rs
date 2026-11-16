@@ -3,8 +3,8 @@
 //! the app's (render/vfx).
 
 use crate::animation::clip_set::Sampling;
-use crate::emitter::tag;
 use crate::math::{Quat, Vec3};
+use crate::rendering::emitter::tag;
 
 /// The cast's phase, in the machine's order (the animation table at 0x00B23D94: vfxcast, vfximpact, vfxduration,
 /// vfxcessation).
@@ -87,17 +87,20 @@ pub fn fitted_duration(seconds: [f32; DONE], duration_type: i32, duration: f32) 
     let only = impact_only(seconds);
     match duration_type {
         INSTANT if only => return None,
-        INSTANT | crate::DURATION_TEMPORARY => {}
+        INSTANT | crate::game::effects::DURATION_TEMPORARY => {}
         _ if !only => return None,
         _ => {}
     }
     let length = |phase: usize| seconds[phase].max(0.0);
     let clips = length(IMPACT) + length(DURATION);
-    if duration_type != crate::DURATION_TEMPORARY {
-        return Some((crate::DURATION_TEMPORARY, clips));
+    if duration_type != crate::game::effects::DURATION_TEMPORARY {
+        return Some((crate::game::effects::DURATION_TEMPORARY, clips));
     }
     let lasting = if only { duration.min(clips) } else { duration };
-    Some((crate::DURATION_TEMPORARY, (lasting - length(CESSATION)).max(0.0)))
+    Some((
+        crate::game::effects::DURATION_TEMPORARY,
+        (lasting - length(CESSATION)).max(0.0),
+    ))
 }
 
 /// The steps a clip's keys quantise its length to: a key's time is a 16-bit share of the length.
@@ -112,7 +115,7 @@ pub struct PhaseClip {
     pub seconds: f32,
     pub channels: Vec<Channel>,
     /// Event 16's bursts: when, and the emitter name the event's text gives (empty: every burst emitter), matched as it
-    /// fires ([`crate::scene_object::trigger_emitter_burst`]).
+    /// fires ([`crate::rendering::scene_object::trigger_emitter_burst`]).
     pub events: Vec<(f32, String)>,
     /// The list its flags put it in (`Sampling::of`, 0x008149D0): the normal tree, the override list or the additive one.
     pub sampling: Sampling,
@@ -326,11 +329,11 @@ pub fn load_from_row_lacks_crust_target(crust_row: bool, crust_target: Option<u3
 }
 
 /// `CCVisualEffect::LoadFromRow` (0x007EA550): the flag bits of the effect's model object after the load, a PauseAnimate row
-/// (the vfx cache entry's +0xD, 0x007EA9CA) setting [`crate::scene_object::PAUSE_ANIMATE`] (the model's slot +0x9C with
+/// (the vfx cache entry's +0xD, 0x007EA9CA) setting [`crate::rendering::scene_object::PAUSE_ANIMATE`] (the model's slot +0x9C with
 /// 0x2000, 0x007EA9ED), so the effect runs on the real clock; any other row leaving them as they are.
 pub fn load_from_row_object_flags(pause_animate_row: bool, flags: u32) -> u32 {
     if pause_animate_row {
-        flags | crate::scene_object::PAUSE_ANIMATE
+        flags | crate::rendering::scene_object::PAUSE_ANIMATE
     } else {
         flags
     }
@@ -374,9 +377,9 @@ pub enum ItemModelObject {
 /// appearance slot of its weapon model: the main hand (`ItemIn(0)` at 0x00753EAC) the main hand's 3 (0x00753EFF), the off hand
 /// (`ItemIn(1)` at 0x00753EBF) and the ranged ammunition (`ItemIn(2)` at 0x00753ED2) the off hand's 4 (0x00753F45).
 const WIELD_SLOTS: [(i32, u8); 3] = [
-    (crate::items::SLOT_MAIN, 3),
-    (crate::items::SLOT_OFFHAND, 4),
-    (crate::items::SLOT_RANGEDAMMO, 4),
+    (crate::game::items::SLOT_MAIN, 3),
+    (crate::game::items::SLOT_OFFHAND, 4),
+    (crate::game::items::SLOT_RANGEDAMMO, 4),
 ];
 
 /// `CCItem::GetModelObject` (0x00753E70): the model an item's effects are made over, given its wearer's equipped items by
@@ -600,7 +603,7 @@ mod tests {
     /// `MISSING_NODE_MS` of a named row no tree has) is no clip.
     #[test]
     fn get_stop_mode_0x007e9ad0_a_negative_length_is_no_clip() {
-        let missing = crate::cast::MISSING_NODE_MS as f32 / 1000.0;
+        let missing = crate::game::cast::MISSING_NODE_MS as f32 / 1000.0;
         assert!(impact_only([0.0, 1.0, missing, 0.0]));
         assert!(!impact_only([0.0, missing, 0.0, 0.0]));
         assert!(!impact_only([0.0, missing, missing, 0.0]));
@@ -658,7 +661,7 @@ mod tests {
         assert!(!e.is_of(WEARER));
     }
 
-    use crate::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
+    use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
     use std::collections::BTreeMap;
 
     /// Fixture: a chest slot (inventory slot 4), no wield slot.
@@ -820,7 +823,7 @@ mod tests {
     fn s_effects_holder_create_visual_0x0067c070_a_crust_row_draws_nothing() {
         let target_scene: Option<Option<u32>> = Some(None);
         assert_eq!(
-            crate::scene_object::add_effect_to_scene(Some(AREA_SCENE), target_scene, None),
+            crate::rendering::scene_object::add_effect_to_scene(Some(AREA_SCENE), target_scene, None),
             None
         );
     }
@@ -830,7 +833,7 @@ mod tests {
     #[test]
     fn s_effects_holder_create_visual_0x0067c070_other_rows_are_in_the_scene_shown() {
         assert_eq!(
-            crate::scene_object::add_effect_to_scene(Some(AREA_SCENE), None, None),
+            crate::rendering::scene_object::add_effect_to_scene(Some(AREA_SCENE), None, None),
             Some(AREA_SCENE)
         );
     }
@@ -1032,7 +1035,7 @@ mod tests {
     /// 0x007EA9CA-0x007EA9ED: a PauseAnimate row sets flag 0x2000 on its model, the other bits kept; any other row sets none.
     #[test]
     fn load_from_row_0x007ea550_pause_animate_sets_the_real_clock_flag() {
-        use crate::scene_object::PAUSE_ANIMATE;
+        use crate::rendering::scene_object::PAUSE_ANIMATE;
         assert_eq!(load_from_row_object_flags(true, 0), PAUSE_ANIMATE);
         assert_eq!(load_from_row_object_flags(true, 0x1), 0x1 | PAUSE_ANIMATE);
         assert_eq!(load_from_row_object_flags(false, 0x1), 0x1);
@@ -1131,23 +1134,23 @@ mod tests {
         assert!(!impact_only(with_duration) && impact_only(impact_alone));
         assert_eq!(
             fitted_duration(with_duration, INSTANT, 0.0),
-            Some((crate::DURATION_TEMPORARY, 3.0))
+            Some((crate::game::effects::DURATION_TEMPORARY, 3.0))
         );
         assert_eq!(fitted_duration(impact_alone, INSTANT, 0.0), None);
         assert_eq!(
-            fitted_duration(with_duration, crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 9.5))
+            fitted_duration(with_duration, crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 9.5))
         );
         assert_eq!(
-            fitted_duration(impact_alone, crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 1.0)),
+            fitted_duration(impact_alone, crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 1.0)),
             "an impact-only one no later than its clips"
         );
         const PERMANENT: i32 = 3;
         assert_eq!(fitted_duration(with_duration, PERMANENT, 0.0), None);
         assert_eq!(
             fitted_duration(impact_alone, PERMANENT, 0.0),
-            Some((crate::DURATION_TEMPORARY, 1.0))
+            Some((crate::game::effects::DURATION_TEMPORARY, 1.0))
         );
     }
 
@@ -1169,11 +1172,11 @@ mod tests {
     fn fit_duration_to_visual_0x0079fa70_makes_an_instant_effect_last_its_impact_and_duration_clips() {
         assert_eq!(
             fitted_duration([4.0, 1.0, 2.0, 8.0], INSTANT, 16.0),
-            Some((crate::DURATION_TEMPORARY, 3.0))
+            Some((crate::game::effects::DURATION_TEMPORARY, 3.0))
         );
         assert_eq!(
             fitted_duration([0.0, 0.0, 2.5, 0.0], INSTANT, 0.0),
-            Some((crate::DURATION_TEMPORARY, 2.5)),
+            Some((crate::game::effects::DURATION_TEMPORARY, 2.5)),
             "a duration clip without an impact"
         );
     }
@@ -1192,7 +1195,7 @@ mod tests {
     fn fit_duration_to_visual_0x0079fa70_makes_an_impact_only_lasting_effect_temporary() {
         assert_eq!(
             fitted_duration([0.0, 1.5, 0.0, 0.5], PERMANENT, 0.0),
-            Some((crate::DURATION_TEMPORARY, 1.5))
+            Some((crate::game::effects::DURATION_TEMPORARY, 1.5))
         );
     }
 
@@ -1203,17 +1206,17 @@ mod tests {
     fn fit_duration_to_visual_0x0079fa70_ends_a_temporary_effect_its_cessation_early() {
         let seconds = [0.0, 1.0, 2.0, 0.5];
         assert_eq!(
-            fitted_duration(seconds, crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 9.5)),
+            fitted_duration(seconds, crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 9.5)),
             "not capped at the clips' 3 s"
         );
         assert_eq!(
-            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.25),
-            Some((crate::DURATION_TEMPORARY, 0.0))
+            fitted_duration(seconds, crate::game::effects::DURATION_TEMPORARY, 0.25),
+            Some((crate::game::effects::DURATION_TEMPORARY, 0.0))
         );
         assert_eq!(
-            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.5),
-            Some((crate::DURATION_TEMPORARY, 0.0))
+            fitted_duration(seconds, crate::game::effects::DURATION_TEMPORARY, 0.5),
+            Some((crate::game::effects::DURATION_TEMPORARY, 0.0))
         );
     }
 
@@ -1224,17 +1227,17 @@ mod tests {
     fn fit_duration_to_visual_0x0079fa70_caps_an_impact_only_temporary_effect_at_its_clips() {
         let seconds = [0.0, 1.0, 0.0, 0.25];
         assert_eq!(
-            fitted_duration(seconds, crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 0.75))
+            fitted_duration(seconds, crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 0.75))
         );
         assert_eq!(
-            fitted_duration(seconds, crate::DURATION_TEMPORARY, 0.5),
-            Some((crate::DURATION_TEMPORARY, 0.25)),
+            fitted_duration(seconds, crate::game::effects::DURATION_TEMPORARY, 0.5),
+            Some((crate::game::effects::DURATION_TEMPORARY, 0.25)),
             "shorter than its clips: its own duration"
         );
         assert_eq!(
-            fitted_duration([0.0, 1.0, 0.0, 2.0], crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 0.0))
+            fitted_duration([0.0, 1.0, 0.0, 2.0], crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 0.0))
         );
     }
 
@@ -1244,11 +1247,11 @@ mod tests {
     fn fit_duration_to_visual_0x0079fa70_counts_a_negative_clip_as_none() {
         assert_eq!(
             fitted_duration([0.0, -1.0, 2.0, 0.0], INSTANT, 0.0),
-            Some((crate::DURATION_TEMPORARY, 2.0))
+            Some((crate::game::effects::DURATION_TEMPORARY, 2.0))
         );
         assert_eq!(
-            fitted_duration([0.0, 1.0, 2.0, -0.5], crate::DURATION_TEMPORARY, 10.0),
-            Some((crate::DURATION_TEMPORARY, 10.0))
+            fitted_duration([0.0, 1.0, 2.0, -0.5], crate::game::effects::DURATION_TEMPORARY, 10.0),
+            Some((crate::game::effects::DURATION_TEMPORARY, 10.0))
         );
     }
 
@@ -1257,18 +1260,18 @@ mod tests {
     /// visual effect, so the fit is made only for a visual effect not held.
     #[test]
     fn fit_duration_to_visual_0x0079fa70_is_made_only_for_a_visual_effect_not_held() {
-        let visual = crate::EffectData {
-            kind: crate::TYPE_VISUAL_EFFECT,
-            ..crate::EffectData::default()
+        let visual = crate::game::effects::EffectData {
+            kind: crate::game::effects::TYPE_VISUAL_EFFECT,
+            ..crate::game::effects::EffectData::default()
         };
         assert!(!visual.is_held_or_non_visual_effect());
         let mut held = visual.clone();
-        held.marks = vec![0; crate::HELD + 1];
-        held.marks[crate::HELD] = 1;
+        held.marks = vec![0; crate::game::effects::HELD + 1];
+        held.marks[crate::game::effects::HELD] = 1;
         assert!(held.is_held_or_non_visual_effect());
-        let other = crate::EffectData {
-            kind: crate::TYPE_VISUAL_EFFECT + 1,
-            ..crate::EffectData::default()
+        let other = crate::game::effects::EffectData {
+            kind: crate::game::effects::TYPE_VISUAL_EFFECT + 1,
+            ..crate::game::effects::EffectData::default()
         };
         assert!(other.is_held_or_non_visual_effect());
     }

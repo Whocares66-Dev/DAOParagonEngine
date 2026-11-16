@@ -422,10 +422,10 @@ impl Functions<'_> {
                 // milliseconds over 1000, which a save writes back as the same int (`to_saved`).
                 let seconds = m.pop_float()?;
                 let seconds = if seconds > 0.0 { seconds } else { 0.0 };
-                let ms = crate::ai_slice::ms_of(seconds);
+                let ms = crate::ai::ai_slice::ms_of(seconds);
                 let v = self.keep_command(CommandData {
                     kind: WAIT,
-                    floats: vec![ms / crate::ai_slice::MS_PER_SECOND],
+                    floats: vec![ms / crate::ai::ai_slice::MS_PER_SECOND],
                     ..CommandData::default()
                 });
                 m.push(v);
@@ -1030,7 +1030,7 @@ impl Functions<'_> {
             flags,
             ..CommandData::default()
         };
-        crate::commands::queue::queue_new_command(self, creature, command, -1, true); // QueueCommand 0x0073CD10
+        crate::game::commands::queue::queue_new_command(self, creature, command, -1, true); // QueueCommand 0x0073CD10
     }
 }
 
@@ -1103,7 +1103,7 @@ pub(super) const ADD_COMMAND_FRONT: i32 = 1;
 /// (`CAmbientDialogManager::Clear(id, 0, 1)`, CALL 0x006B6E81), its movement path cleared (`MovementPath::Clear`, CALL
 /// 0x006B6E93), the hard `ClearAllCommands(1, 0)` (CALL 0x006B6EB6) where it has an area (slot 0xA0, 0x006B6EA6; the area's
 /// creature tree, rebuilt each frame by combat/perception.rs, is not kept), then its areas of effect
-/// ([`crate::combat::aoe::leave_areas_of_effect`]), and its root motion reset (`ResetRootMotion` 0x006A2150, CALL 0x006B6F52: the
+/// ([`crate::game::combat::aoe::leave_areas_of_effect`]), and its root motion reset (`ResetRootMotion` 0x006A2150, CALL 0x006B6F52: the
 /// host lets go the clip it holds). The physics controller's destruction (0x0069EDC0) is the host's own (ledger). Whether a command
 /// was cleared.
 pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
@@ -1118,7 +1118,7 @@ pub(crate) fn remove_from_area(f: &mut Functions<'_>, creature: u32) -> bool {
         .get(creature)
         .is_some_and(|c| f.world.get(c.area).is_some_and(|a| a.kind == ObjectType::Area));
     let cleared = in_area && f.world.clear_all_commands_hard(creature); // CALL 0x006B6EB6
-    crate::combat::aoe::leave_areas_of_effect(f, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
+    crate::game::combat::aoe::leave_areas_of_effect(f, creature); // CALL 0x006B6ED2, the loop at 0x006B6EE0
     // CALL 0x006B6F52: GetAnimation (0x006A2159) non-null, then `RootMotion::Reset`, which is a no-op with no clip held.
     f.world
         .sync_requests
@@ -1151,7 +1151,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
             // (`remove_from_area`), then those taken off (`SetEquippedItemsEffectsActive(false)`, CALL at 0x006B6F44)
             // before `CCObject::RemoveFromArea` queues the EXIT.
             remove_from_area(f, object);
-            crate::effects::set_equipped_items_effects_active(f, object, false);
+            crate::game::effects::set_equipped_items_effects_active(f, object, false);
         }
         // 0x0068B050 (the id compared at 0x0068B115): the controlled creature taken out of the area it leaves queues EXIT.
         if in_area {
@@ -1210,7 +1210,7 @@ pub(crate) fn set_location(f: &mut Functions<'_>, object: u32, area: u32, positi
         f.world.place(object);
         // The object's effects applied again with the events off, the holder's slot 0x14 with 0 (`ApplyAllEffects`;
         // CALL EAX at 0x00697057), whenever the area is given, taken out or not.
-        crate::effects::apply_all_effects(f, object, false);
+        crate::game::effects::apply_all_effects(f, object, false);
     }
     if creature {
         creature_set_location_tail(f, object, area, position, to_area);
@@ -1230,7 +1230,7 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
     f.carry_attached(object);
     // `SetupMovementPath` (0x006A2A40, CALL 0x006B6D22): the movement controller takes the model's level now (0x006A2AB5),
     // the holder's +0x150: none (-1) until a band was handed to it.
-    let level = crate::party::band(f.world, object);
+    let level = crate::game::party::band(f.world, object);
     f.world.movement_path_setups.push((object, level));
     // The physics controller made again (`CreatePhysicsController(-1, -1)`, CALL 0x006B6DC4) where the creature is in an
     // area (slot 0xA0, 0x006B6D88) and has an appearance (the row id at +0x7B0's +0x58, 0x006B6DA9); its own gates are
@@ -1241,7 +1241,7 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
     // OnPositionChanged has the flag 0: the linked objects and the trigger membership follow it there (0x006B610A).
     let has_appearance = f.world.get(object).is_some_and(|o| o.appearance != 0);
     if f.world.area(object).is_some() && has_appearance {
-        let loading = f.world.interface.game_mode == crate::GameMode::Loading;
+        let loading = f.world.interface.game_mode == crate::gui::GameMode::Loading;
         let at = f.world.get(object).map_or(position, |o| o.position);
         let built = if loading {
             at
@@ -1259,14 +1259,14 @@ fn creature_set_location_tail(f: &mut Functions<'_>, object: u32, area: u32, pos
                 o.position = landed;
             }
             f.world.place(object); // kept for the host to move what shows it
-            crate::combat::aoe::position_set(f.world, object, at);
+            crate::game::combat::aoe::position_set(f.world, object, at);
         }
-        crate::combat::aoe::move_linked_objects(f.world, object);
+        crate::game::combat::aoe::move_linked_objects(f.world, object);
     }
     // The selection ring placed again (`SetSelectionVfx(+0xA0C, 1)`, 0x006B6DE3) and the equipped items' effects made
     // active (`SetEquippedItemsEffectsActive(true)`, CALL at 0x006B6DEC).
     f.world.located.push(object);
-    crate::effects::set_equipped_items_effects_active(f, object, true);
+    crate::game::effects::set_equipped_items_effects_active(f, object, true);
     // With the area given and a pool reference (+0xB60, 0x006B6DF7), the creature joins the area's pool of it
     // (`CCArea::AddPooledObject` 0x00687360, CALL 0x006B6E26).
     if to_area {

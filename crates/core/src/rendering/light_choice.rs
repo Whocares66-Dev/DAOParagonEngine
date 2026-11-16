@@ -1,6 +1,6 @@
 //! What chooses a mesh's lights: the scores `LightList::ChooseFor` (0x00463E40) sorts its candidates by, the room test in
 //! front of them, the sun's share a figure eases to, and the colour a held light puts in its register. The group that
-//! holds the chosen lights and fades them is [`crate::light_group::LightGroup`].
+//! holds the chosen lights and fades them is [`crate::rendering::light_group::LightGroup`].
 //!
 //! - **The score.** A point light's (`ObjectNodePointLight::Score`, 0x0053D280; its reach is the getter 0x0053C870): with
 //!   reach its radius plus the body's bounding radius, none past the reach or for a light failing the room test, else by
@@ -13,10 +13,10 @@
 //! - **The sun's share** (`LightState::EaseSun`, 0x0046A520): the share moves toward its target by at most the frame's
 //!   time times the fade rate 4.0, at once the first time and where the layout changed.
 
-use crate::light_group::{
+use crate::math::Vec3;
+use crate::rendering::light_group::{
     Candidate, FADE_RATE, LayoutStamp, LightGroup, LightLimits, LightsStamp, SeenLayout, SeenLights,
 };
-use crate::math::Vec3;
 
 /// The figures' static lights a mesh takes (the state's +0x1F4, set by `LightState::Reset` 0x0046A4E0 at 0x0046A4F9).
 pub const STATIC_LIGHTS: usize = 3;
@@ -133,7 +133,7 @@ pub fn candidates<'a, L: PointLightNode>(
         .collect()
 }
 
-/// The lights a fresh group of `capacity` (the static list's limit, [`crate::light_group::apply_quality`]) chooses
+/// The lights a fresh group of `capacity` (the static list's limit, [`crate::rendering::light_group::apply_quality`]) chooses
 /// (`LightList::ChooseFor`, [`LightGroup::choose_for`]), best first: sorted by `LightBefore` (0x00461EB0, std::sort 0x00463B40), marked first (a cutscene model's lamps; none here),
 /// then the lower Version, then the higher score. Exact ties keep the list's order here; the engine's std::sort leaves
 /// them in an order of its own. The level's props (`ChooseForLevel`) and a figure's mesh (`ChooseForMoving`) choose
@@ -425,7 +425,7 @@ pub const RENDERABLE_CLOTH: u32 = 10;
 pub const LIT_AS_MOVING: u32 = 0x4000;
 /// The owner object's flag (its slot +0xA4) that makes a level renderable a prop (`TEST EAX, 0x10000` at 0x00465533):
 /// the flag a prop-class mesh gives its object.
-pub const OWNER_PROP: u32 = crate::scene_object::KEEPS_SPHERE;
+pub const OWNER_PROP: u32 = crate::rendering::scene_object::KEEPS_SPHERE;
 
 /// Which of the manager's two choices a renderable's lights are made by this frame ([`choose_lights_of`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1113,7 +1113,7 @@ mod tests {
         assert_eq!(out.direction, direction);
     }
 
-    use crate::light_group::{Fade, apply_quality};
+    use crate::rendering::light_group::{Fade, apply_quality};
 
     fn scored(id: usize, score: f32) -> Candidate {
         Candidate {

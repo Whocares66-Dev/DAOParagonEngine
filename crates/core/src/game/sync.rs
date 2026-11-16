@@ -10,8 +10,8 @@
 //! `ability::animation_impact`). An effect's animation and priority are the effects' own (`EffectData::animation`, set
 //! when the effect is made, and `effects::animation_priority`, 0x00A65380).
 
-use crate::effects::EffectData;
-use crate::effects::animation::{animation_priority, top_animation_effect};
+use crate::game::effects::EffectData;
+use crate::game::effects::animation::{animation_priority, top_animation_effect};
 use crate::math::{Quat, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
@@ -126,7 +126,7 @@ fn along_from(to: Vec3, from: Vec3, k: f32) -> Vec3 {
 
 /// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
 /// clip's length in ms)`, at least 101 (0x65), which it hands to `CCCreature::SetRootMotionEndTime` (0x00695780: the animation's +0xE4,
-/// the root motion's end time +0x64, [`crate::RootHold::end_ms`]).
+/// the root motion's end time +0x64, [`crate::game::end_shared::RootHold::end_ms`]).
 pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
@@ -329,7 +329,7 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
             position = p.position + Quat::from_yaw_pitch_roll(turn, 0.0, 0.0).rotate(p.orientation) * distance;
             moved = true;
             // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
-            facing = crate::commands::facing_from((-p.orientation).to_angle() + then);
+            facing = crate::game::commands::facing_from((-p.orientation).to_angle() + then);
         } else {
             facing = (p.position - position).to_angle();
         }
@@ -457,19 +457,19 @@ pub fn dont_interpolate(e: &EffectData) -> bool {
 /// (0x007A6E12 in the placed one-shot's record; 0x006B9279 in `OnSyncEffectApplied`'s unplaced branch) and
 /// `SetDwarfOffsetFromTable` asked of table 0x65, the effect's ability row and the partner's id (0x007A6E1F; 0x006B9291): the
 /// offset is set where the partner is a creature (`GetCreatureById` 0x005D58C0 at 0x007C160E: any other object answers null)
-/// whose appearance row is [`crate::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
+/// whose appearance row is [`crate::game::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
 pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: &EffectData) {
     if let Some(r) = world.sync_aligns.get_mut(&holder).and_then(|s| s.record_mut_if_made()) {
         r.dwarf_offset = 1.0;
     }
     let other = partner(holder, e);
     let kind_three = world.get(other).is_some_and(|o| {
-        o.kind == crate::world::ObjectType::Creature && o.appearance == crate::combat::deathblow::DWARF_APPEARANCE
+        o.kind == crate::world::ObjectType::Creature && o.appearance == crate::game::combat::deathblow::DWARF_APPEARANCE
     });
     let value = data
         .m2da_float(
             TABLE_SYNC_ABILITIES,
-            crate::combat::deathblow::COLUMN_DWARF_OFFSET,
+            crate::game::combat::deathblow::COLUMN_DWARF_OFFSET,
             e.ability,
             "",
         )
@@ -683,14 +683,14 @@ mod tests {
         let a = 1.75f32.to_radians();
         let at = p.position.unwrap();
         assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - a.cos() * 2.33).abs() < 1e-4);
-        assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
+        assert!((p.facing.unwrap() - crate::game::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
         assert_eq!(p.percentage, 0.001);
         // The attacker, were its effect without int 3: turned -AngleTarg from the victim's facing, facing back plus AngleATK.
         let p = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
         let a = 1.9f32.to_radians();
         let at = p.position.unwrap();
         assert!((at.x - -a.sin() * 2.33).abs() < 1e-4 && (at.y - (2.0 + a.cos() * 2.33)).abs() < 1e-4);
-        assert!((p.facing.unwrap() - crate::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
+        assert!((p.facing.unwrap() - crate::game::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
     }
 
     /// 0x007A5A30 turns the partner's orientation vector (+0x130) as it is held, by `RotateVector`: one of length 2 puts the
@@ -916,7 +916,7 @@ mod tests {
         let at = victim.position.unwrap();
         let a = 1.75f32.to_radians();
         assert!(near(at.x, -a.sin() * 2.33) && near(at.y, a.cos() * 2.33), "{at:?}");
-        assert!((victim.facing.unwrap() - crate::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
+        assert!((victim.facing.unwrap() - crate::game::commands::facing_from(180.0 - 1.9)).abs() < 1e-3);
         assert_eq!(victim.percentage, 0.001);
         // The maker, from the same row: -AngleTarg from the victim's facing, facing back plus AngleATK.
         let maker = placement(&w, &Rows, ogre, &effect(TYPE_GRABBING, ogre, 90036, hero)).unwrap();
@@ -926,7 +926,7 @@ mod tests {
             near(at.x, -a.sin() * 2.33) && near(at.y, 2.0 + a.cos() * 2.33),
             "{at:?}"
         );
-        assert!((maker.facing.unwrap() - crate::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
+        assert!((maker.facing.unwrap() - crate::game::commands::facing_from(180.0 + 1.75)).abs() < 1e-3);
         // An ability of another row is placed by that row: the overwhelm's 0.1.
         assert_eq!(
             placement(&w, &Rows, hero, &effect(TYPE_OVERWHELMED, ogre, 90133, hero))
@@ -995,7 +995,7 @@ mod tests {
                 Rows.m2da_int(table, column, row, file)
             }
             fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                (table == TABLE_SYNC_ABILITIES && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET)
+                (table == TABLE_SYNC_ABILITIES && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET)
                     .then_some(TABLE_OFFSET)
             }
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
@@ -1007,7 +1007,7 @@ mod tests {
         let ogre = creature(&mut w, Vec3::ZERO, 0.0);
         let human = creature(&mut w, Vec3::new(1.0, 0.0, 0.0), 0.0);
         let dwarf = creature(&mut w, Vec3::new(2.0, 0.0, 0.0), 0.0);
-        w.get_mut(dwarf).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.get_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         // The maker of a grab on a human: back to 1.0, no table value.
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, human)];
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
@@ -1039,8 +1039,11 @@ mod tests {
         // Int 0 above 0 (a deathblow's) and script int 1 set: a sync death, its engine int 3 clear.
         death.ints = vec![1, 1];
         w.get_mut(victim).unwrap().effects.push(death);
-        assert_eq!(crate::death_shown(&w, victim), Some((DEATH_ROW, true)));
-        let p = crate::death_placement(&w, &Rows, victim).unwrap();
+        assert_eq!(
+            crate::game::effects::death::death_shown(&w, victim),
+            Some((DEATH_ROW, true))
+        );
+        let p = crate::game::effects::death::death_placement(&w, &Rows, victim).unwrap();
         assert!(
             (p.facing.unwrap().abs() - 180.0).abs() < 1e-3,
             "turned to the killer: {p:?}"
@@ -1351,7 +1354,7 @@ mod tests {
                 None
             }
             fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-                (table == TABLE_SYNC_ABILITIES && column == crate::combat::deathblow::COLUMN_DWARF_OFFSET)
+                (table == TABLE_SYNC_ABILITIES && column == crate::game::combat::deathblow::COLUMN_DWARF_OFFSET)
                     .then_some(TABLE_OFFSET)
             }
             fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
@@ -1367,7 +1370,7 @@ mod tests {
             OBJECT_INVALID,
             Vec3::new(1.0, 0.0, 0.0),
         );
-        w.get_mut(thing).unwrap().appearance = crate::combat::deathblow::DWARF_APPEARANCE;
+        w.get_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         w.get_mut(ogre).unwrap().effects = vec![effect(TYPE_GRABBING, ogre, 1, thing)];
         w.sync_align_mut(ogre).set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &DwarfRows, ogre, TYPE_GRABBING);
@@ -1492,7 +1495,7 @@ mod tests {
     }
 
     /// Fixture: the sync placement table and row of the `GetSyncPlacement` tests.
-    const SYNC_TABLE: i32 = crate::commands::interact::TABLE_SYNC_PLACEABLE;
+    const SYNC_TABLE: i32 = crate::game::commands::interact::TABLE_SYNC_PLACEABLE;
     const SYNC_ROW: i32 = 7;
     /// Fixture: the row's AngleATK and AngleTarg, degrees, and its Distance.
     const ATK: f32 = 90.0;
@@ -1561,7 +1564,7 @@ mod tests {
         let mut w = World::default();
         let partner = creature(&mut w, Vec3::ZERO, 0.0);
         let held = w.get(partner).unwrap().orientation;
-        crate::commands::facing_from((-held).to_angle() + then)
+        crate::game::commands::facing_from((-held).to_angle() + then)
     }
 
     /// 0x005CA7CB: `FindTable` answering null returns false with no column read and no output written.
@@ -1660,7 +1663,7 @@ mod tests {
     /// columns each in their own field.
     #[test]
     fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
-        use crate::commands::interact::{SyncPlacement, sync_placement};
+        use crate::game::commands::interact::{SyncPlacement, sync_placement};
         assert_eq!(
             sync_placement(&SyncTable::full(ROW_SHARE), SYNC_ROW),
             Some(SyncPlacement {

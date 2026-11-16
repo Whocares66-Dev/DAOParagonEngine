@@ -30,8 +30,8 @@
 //! glow's mouse-over (+0x42F, `SetHoverObject` 0x0070C040); the object's "in the world" byte (+0x1AC) is its visible byte
 //! (`CCObject::SetVisible` 0x0069A950 at 0x0069A985; `UpdatePlotMarker` 0x006979A0 tests it), its going out the removal
 //! of its floaties (`~CCObject` 0x0069A1C3); a placeable's +0x638 is its BaseType, 1 for a door, which has no marker (0x0074CABA); a placeable's height (+0x6C8, `GetHeight` 0x00750F80) is written by `InitFields`, `OnModelReady`,
-//! `FinishLoad` and the copy (`crate::get_height` says how, and where the model's box is not at hand); the area's
-//! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `crate::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
+//! `FinishLoad` and the copy (`crate::world::objects::get_height` says how, and where the model's box is not at hand); the area's
+//! floaty point (layout +0x550) is the ChunkManager's origin (`World::layout_origin`, `crate::gui::floaty_stats::is_object_near_camera_focus`); `IsInCombat` is
 //! `[[+0xC60]] == 1`, the combat word `GetCombatState` (0x0065DDD0) returns, the creature's `combat_state`; the arrow's
 //! start is the explore controller's focus plus its pivot offset (0x006960C0: slots 0x30 and 0x34). Not
 //! ported: a placeable's room
@@ -39,10 +39,13 @@
 //! read).
 
 use super::tree::Tree;
-use crate::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
-use crate::floaty_stats::{arrow_kind_and_shows, creature_height, distance_scale, is_door, near_alpha, plot_icon};
+use crate::game::cast::{ActionBarSent, SubActionProgress, wants_action_bar};
+use crate::gui::floaty_stats::{arrow_kind_and_shows, creature_height, distance_scale, is_door, near_alpha, plot_icon};
 use crate::math::Vec3;
-use crate::{Data, FloatyRequest, GameMode, Object, ObjectType, World};
+use crate::{
+    gui::{FloatyRequest, GameMode},
+    world::{Object, ObjectType, World, game::Data},
+};
 use std::collections::{BTreeMap, HashMap};
 
 /// A floaty's kind (+0x28): `IsKind`'s number (0x007645D0 1, 0x007645F0 2, 0x00764620 3, 0x00764640 4, 0x00764660 5,
@@ -378,7 +381,7 @@ impl FloatyLayer {
     /// by its id (0x004DB640). An owner whose id (+0x4) is OBJECT_INVALID gets none and 0, the counter left as it was
     /// (0x0063E547).
     fn add_floaty(&mut self, owner: u32, kind: Kind) -> u32 {
-        if owner == crate::OBJECT_INVALID {
+        if owner == crate::scripting::value::OBJECT_INVALID {
             return 0;
         }
         self.next += 1;
@@ -753,7 +756,7 @@ pub trait Frame {
     fn room_level(&self) -> bool;
     /// The room an object stands in (+0x150); none where it has none.
     fn room_of(&self, object: u32) -> Option<i32>;
-    /// A room's state (its +0x100: [`crate::room_rules::NEVER_SEEN`], `IN_VIEW` or `SEEN_BEFORE`); none where the area
+    /// A room's state (its +0x100: [`crate::world::rooms::NEVER_SEEN`], `IN_VIEW` or `SEEN_BEFORE`); none where the area
     /// hides no rooms.
     fn room_state(&self, room: i32) -> Option<u8>;
     /// `World::IsRayClear` (0x00648DA0) with no radius: the ray between two places meets nothing under `mask`; false
@@ -775,9 +778,9 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
     if f.members().is_empty() {
         return false;
     }
-    let rooms = crate::room_rules::gather_member_rooms(f.members(), |m| f.room_of(m));
+    let rooms = crate::world::rooms::gather_member_rooms(f.members(), |m| f.room_of(m));
     let ids = f.world().get(placeable).map_or([None, None], |o| {
-        [crate::room_rules::ROOM_1, crate::room_rules::ROOM_2].map(|k| o.state.get(k).copied())
+        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.state.get(k).copied())
     });
     std::iter::once(f.room_of(placeable))
         .chain(ids)
@@ -789,11 +792,11 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
 /// Height_F for a woman (`CAppearance::SizeFromAprBase` 0x00748A40). Measured in the running game from the message
 /// clips' places and the arrow's: an elf woman 1.55, a human man 1.75, an ogre 3.03 (`SetHeight` 0x007484E0 is the only writer
 /// of +0x64 but the copy 0x0074A610, and `SizeFromAprBase` its only other source). Without a row, 1.8. A placeable's is its +0x6C8 (`CCPlaceable::GetHeight` 0x00750F80), the top height its
-/// model loaded with (`crate::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
+/// model loaded with (`crate::world::objects::get_height`: placeable_types' Height; a type with none reads 0, the model's bounding
 /// box not being at hand here).
 pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
-        return crate::get_height(f.world(), f.data(), o.id, true);
+        return crate::world::objects::get_height(f.world(), f.data(), o.id, true);
     }
     let female = o.state.get("gender").is_some_and(|g| crate::world::area::is_female(*g));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
@@ -815,7 +818,7 @@ pub fn raised(f: &impl Frame, owner: u32) -> Option<Vec3> {
 /// The creature's cached IsHostile (+0x4E8): hostile to the party's group (`OnGroupChanged` 0x006B8250 sets it from the party's
 /// group, party+0x1E4, and the creature's; `QueuePerceivedOfGroup` 0x006B8470's tail from `IsCreatureHostileToGroup`).
 pub fn hostile(f: &impl Frame, id: u32) -> bool {
-    !f.members().contains(&id) && crate::hostile_to_group(f.world(), crate::PARTY_GROUP, id)
+    !f.members().contains(&id) && crate::game::combat::hostile_to_group(f.world(), crate::game::party::PARTY_GROUP, id)
 }
 
 /// [`plot_icon`] of an object as this frame has it: a destination by its tag in the journal's plot destinations, a giver
@@ -869,15 +872,16 @@ impl<F: Frame> Scene for FrameScene<'_, F> {
         let room_in_view = f
             .room_of(owner)
             .and_then(|r| f.room_state(r))
-            .is_none_or(crate::room_rules::is_room_in_view);
+            .is_none_or(crate::world::rooms::is_room_in_view);
         room_in_view && f.ray_clear(f.eye(), at, SIGHT_MASK)
     }
 
     fn stats(&self, owner: u32) -> Stats {
         let w = self.0.world();
         let creature = w.get(owner).is_some_and(|o| o.kind == ObjectType::Creature);
-        let class_has_mana = creature && crate::floaty_stats::class_has_mana(w, self.0.data(), owner);
-        let n = crate::floaty_stats::stats_floaty_numbers(w, owner, self.0.members().contains(&owner), class_has_mana);
+        let class_has_mana = creature && crate::gui::floaty_stats::class_has_mana(w, self.0.data(), owner);
+        let n =
+            crate::gui::floaty_stats::stats_floaty_numbers(w, owner, self.0.members().contains(&owner), class_has_mana);
         Stats {
             flags: n.flags,
             name: self.0.name(owner),
@@ -946,7 +950,7 @@ impl FloatyLayer {
                     let Some(o) = w.get(object) else { continue };
                     // `DisplayFloatyMessage` (0x00662180) asks `IsObjectNearCameraFocus` (0x007C4AE0): the object's visible byte (+0x1AC), a
                     // creature's +0xCFC (0x007C4B14) and its 2-D range from the area layout's point (0x007C4B2F).
-                    if !crate::floaty_stats::is_object_near_camera_focus(w, object) {
+                    if !crate::gui::floaty_stats::is_object_near_camera_focus(w, object) {
                         continue;
                     }
                     let style = match o.kind {
@@ -972,15 +976,15 @@ impl FloatyLayer {
                         continue;
                     };
                     // `ScriptCommand::SIGNALDAMAGE` (0x00662310): the target's in-party byte (+0x4F8, 0x0066237C), the damager's
-                    // cached IsHostile byte (+0x4E8, 0x0066238B: [`crate::is_hostile`], as the layer's `OnSignalDamage` reads
+                    // cached IsHostile byte (+0x4E8, 0x0066238B: [`crate::gui::explore_actions::is_hostile`], as the layer's `OnSignalDamage` reads
                     // it, not the group hostility worked out now), the target on screen (0x006623A1) and the damager not
                     // (0x006623B4).
                     if f.members().contains(&target)
-                        && crate::is_hostile(w, damager)
+                        && crate::gui::explore_actions::is_hostile(w, damager)
                         && f.on_screen(t.position)
                         && !f.on_screen(d.position)
                     {
-                        self.signal_damage(damager, crate::is_hostile(w, damager));
+                        self.signal_damage(damager, crate::gui::explore_actions::is_hostile(w, damager));
                     }
                 }
             }
@@ -991,7 +995,7 @@ impl FloatyLayer {
     /// `HighlightObjects` held: `highlight_key`; the object's highlighted byte, +0x42D, [`crate::world::Object::highlighted`]),
     /// the party's arrows as members join and leave, and the plot icons.
     ///
-    /// - A creature's stats floaty (0x006A52C0, [`crate::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
+    /// - A creature's stats floaty (0x006A52C0, [`crate::gui::floaty_stats`]) while Tab is held, the pointer is over it or the whole selection attacks it (the
     ///   party's target, +0xA10, 0x00712700), and it is active, alive, interactive or in the party, able to glow
     ///   (0x006AD200), in the world, within 60 m of the camera and in floaty range.
     /// - A placeable's (0x0074CA80) while Tab is held or the pointer is over it, and it can glow, is interactive and active, in
@@ -1014,7 +1018,7 @@ impl FloatyLayer {
         // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
         // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
         // with the area loaded and the controlled creature in it.
-        let controlled_area = w.get(crate::party::controlled(w)).map(|c| c.area);
+        let controlled_area = w.get(crate::game::party::controlled(w)).map(|c| c.area);
         let explore = w.interface.game_mode.is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
         let plot_assist = options.plot_assist;
@@ -1036,7 +1040,7 @@ impl FloatyLayer {
                     ObjectType::Creature => {
                         // `CCCreature::UpdateInteractionMarker` (0x006A52C0): its tests, which core holds.
                         let party = f.members().contains(&id);
-                        crate::floaty_stats::creature_stats_floaty(crate::floaty_stats::StatsInputs {
+                        crate::gui::floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
                             target: o.creature.cursor_targeted,
                             hover: o.highlighted,        // +0x42D, 0x006A52D3
@@ -1049,10 +1053,10 @@ impl FloatyLayer {
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,
                             camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
-                            party_present: crate::party::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
-                            seen_by_party: o.creature.seen_by_party, // +0xB80, 0x006A3E9B
+                            party_present: crate::game::party::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
+                            seen_by_party: o.creature.seen_by_party,                   // +0xB80, 0x006A3E9B
                             // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
-                            near_focus: crate::floaty_stats::is_object_near_camera_focus(w, id),
+                            near_focus: crate::gui::floaty_stats::is_object_near_camera_focus(w, id),
                         })
                     }
                     _ => {
@@ -1199,7 +1203,7 @@ pub fn world_to_stage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::floaty_stats::{ARROW_OTHER, ARROW_PARTY};
+    use crate::gui::floaty_stats::{ARROW_OTHER, ARROW_PARTY};
 
     const MODES: [GameMode; 7] = [
         GameMode::Invalid,
@@ -1912,7 +1916,7 @@ mod tests {
     fn add_floaty_0x0063e530_an_invalid_owner_gets_none_and_0() {
         let mut layer = FloatyLayer::default();
         for kind in KINDS {
-            assert_eq!(layer.add_floaty(crate::OBJECT_INVALID, kind), 0);
+            assert_eq!(layer.add_floaty(crate::scripting::value::OBJECT_INVALID, kind), 0);
         }
         assert!(layer.floaties.is_empty());
         assert!(layer.batch.is_empty());
@@ -1923,8 +1927,8 @@ mod tests {
     fn add_floaty_0x0063e530_a_refused_owner_leaves_the_counter() {
         let mut layer = FloatyLayer::default();
         assert_eq!(layer.add_floaty(1, Kind::Icon), 1);
-        layer.add_floaty(crate::OBJECT_INVALID, Kind::Icon);
-        layer.add_floaty(crate::OBJECT_INVALID, Kind::Stats);
+        layer.add_floaty(crate::scripting::value::OBJECT_INVALID, Kind::Icon);
+        layer.add_floaty(crate::scripting::value::OBJECT_INVALID, Kind::Stats);
         assert_eq!(layer.add_floaty(2, Kind::Icon), 2);
     }
 
@@ -1971,10 +1975,10 @@ mod tests {
         let mut layer = FloatyLayer::default();
         assert!(
             layer
-                .add_message_floaty(crate::OBJECT_INVALID, "a", 0, WHITE, 0.5, None)
+                .add_message_floaty(crate::scripting::value::OBJECT_INVALID, "a", 0, WHITE, 0.5, None)
                 .is_none()
         );
-        layer.show_floaty_icon(crate::OBJECT_INVALID, "PlotGiver");
+        layer.show_floaty_icon(crate::scripting::value::OBJECT_INVALID, "PlotGiver");
         assert!(layer.floaties.is_empty());
         assert!(layer.batch.is_empty());
         assert_eq!(layer.add_floaty(1, Kind::Message), 1);
@@ -2627,9 +2631,9 @@ mod tests {
     /// the exe would not have, does not show.
     #[test]
     fn offscreen_indicator_floaty_update_0x00765210_a_hidden_creatures_arrow_still_shows() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
-        crate::set_visible(&mut w, c, false, 0.1, 0.1);
+        crate::game::party::set_visible(&mut w, c, false, 0.1, 0.1);
         let o = w.get(c).unwrap();
         assert!(!o.scene.shown());
         for party in [false, true] {
@@ -3231,7 +3235,7 @@ mod tests {
     }
 
     /// A world with `n` creatures in area 1, their ids.
-    fn area_creatures(w: &mut crate::World, n: usize) -> Vec<u32> {
+    fn area_creatures(w: &mut crate::world::World, n: usize) -> Vec<u32> {
         (0..n)
             .map(|i| w.add(ObjectType::Creature, &format!("c{i}"), "", 1, crate::math::Vec3::ZERO))
             .collect()
@@ -3241,7 +3245,7 @@ mod tests {
     /// hidden and destroyed and a new one under a new id, queued with its name, though the icon is the same.
     #[test]
     fn on_show_0x00725200_an_icon_is_remade_under_a_new_id() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
         let mut layer = FloatyLayer::default();
         layer.show_floaty_icon(c, "PlotGiver");
@@ -3262,7 +3266,7 @@ mod tests {
     /// the icon it had and is given none.
     #[test]
     fn on_show_0x00725200_an_object_without_an_icon_loses_its_own() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
         let mut layer = FloatyLayer::default();
         layer.show_floaty_icon(c, "PlotDestination");
@@ -3405,7 +3409,7 @@ mod tests {
     fn update_interaction_markers_0x0070d340_walks_only_the_controlled_creatures_area() {
         let (mut h, c) = marker_host();
         let other = h.w.add(ObjectType::Creature, "far", "", 2, Vec3::ZERO);
-        crate::party::set_visible(&mut h.w, other, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, other, true, 0.0, 0.0);
         crate::test_support::set_health(&mut h.w, other, 5.0);
         h.w.get_mut(other).unwrap().creature.seen_by_party = true;
         let mut layer = FloatyLayer::default();
@@ -3468,7 +3472,7 @@ mod tests {
     fn update_plot_marker_0x006979a0_a_hidden_object_gets_no_icon() {
         let (mut h, c) = plot_host();
         assert_eq!(icon_now(&h, c, true), "PlotDestination");
-        crate::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
         assert_eq!(icon_now(&h, c, true), "");
     }
 
@@ -3536,7 +3540,7 @@ mod tests {
     /// their icons and are given none.
     #[test]
     fn on_show_0x00725200_other_areas_objects_are_left_alone() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let here = area_creatures(&mut w, 1)[0];
         let there = w.add(ObjectType::Creature, "far", "", 2, crate::math::Vec3::ZERO);
         let mut layer = FloatyLayer::default();
@@ -3551,7 +3555,7 @@ mod tests {
     /// 0x00725250-0x00725289: the walk goes to the list's end, so every object of the area is given its marker at one show.
     #[test]
     fn on_show_0x00725200_every_object_of_the_area_is_given_its_marker() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let all = area_creatures(&mut w, 4);
         let placeable = w.add(ObjectType::Placeable, "chest", "", 1, crate::math::Vec3::ZERO);
         let mut layer = FloatyLayer::default();
@@ -3565,7 +3569,7 @@ mod tests {
     /// it a second time.
     #[test]
     fn on_show_0x00725200_the_markers_record_what_it_gave() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let c = area_creatures(&mut w, 1)[0];
         let mut layer = FloatyLayer::default();
         layer.on_show(&w, Some(1), |_, _| "PlotGiver");
@@ -3935,7 +3939,7 @@ mod tests {
         let mut h = Host::default();
         let ids = area_creatures(&mut h.w, n);
         for &id in &ids {
-            crate::party::set_visible(&mut h.w, id, true, 0.0, 0.0);
+            crate::game::party::set_visible(&mut h.w, id, true, 0.0, 0.0);
         }
         (h, ids)
     }
@@ -3955,7 +3959,7 @@ mod tests {
         h.w.get_mut(hero).unwrap().area = area;
         h.w.layout_origin = Some(Vec3::ZERO);
         let c = h.w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-        crate::party::set_visible(&mut h.w, c, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, c, true, 0.0, 0.0);
         (h, c)
     }
 
@@ -3977,7 +3981,7 @@ mod tests {
             Value::Int(colour),
             Value::Float(duration),
         ];
-        crate::combat::tests::call(
+        crate::game::combat::tests::call(
             &mut h.w,
             hero,
             crate::scripting::commands::DISPLAY_FLOATY_MESSAGE,
@@ -4021,7 +4025,7 @@ mod tests {
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "50 m away");
         h.w.get_mut(c).unwrap().position = Vec3::ZERO;
-        crate::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, c, false, 0.0, 0.0);
         let layer = display_floaty_message(&mut h, c, "Hello", 0, 7, 3.0);
         assert!(layer.find(c, Kind::Message).is_none(), "not shown");
     }
@@ -4032,7 +4036,7 @@ mod tests {
         let hero = h.w.hero();
         let area = h.w.get(hero).unwrap().area;
         let p = h.w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
-        crate::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
         (h, p)
     }
 
@@ -4106,7 +4110,7 @@ mod tests {
     fn signal_damage_host() -> (Host, u32, u32) {
         let (mut h, ids) = host(2);
         let (target, damager) = (ids[0], ids[1]);
-        crate::party::set_follower_state(&mut h.w, target, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut h.w, target, crate::game::party::ACTIVE);
         h.members = vec![target];
         h.w.get_mut(damager).unwrap().position = DAMAGER_AT;
         h.off_screen = vec![DAMAGER_AT];
@@ -4118,7 +4122,7 @@ mod tests {
         h.w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, i32::from(hostile));
+            .insert(crate::game::combat::perception::IS_HOSTILE, i32::from(hostile));
     }
 
     /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's
@@ -4126,7 +4130,7 @@ mod tests {
     fn signal(h: &mut Host, damager: u32, target: u32) -> bool {
         use crate::scripting::value::Value;
         let hero = h.w.hero();
-        crate::combat::tests::call(
+        crate::game::combat::tests::call(
             &mut h.w,
             hero,
             crate::scripting::commands::SIGNAL_DAMAGE,
@@ -4160,11 +4164,22 @@ mod tests {
         let (mut h, target, damager) = signal_damage_host();
         h.w.get_mut(damager).unwrap().state.insert("group", 1);
         set_cached_hostile(&mut h, damager, false);
-        assert!(crate::hostile_to_group(&h.w, crate::PARTY_GROUP, damager));
+        assert!(crate::game::combat::hostile_to_group(
+            &h.w,
+            crate::game::party::PARTY_GROUP,
+            damager
+        ));
         assert!(!signal(&mut h, damager, target), "byte clear");
-        h.w.get_mut(damager).unwrap().state.insert("group", crate::PARTY_GROUP);
+        h.w.get_mut(damager)
+            .unwrap()
+            .state
+            .insert("group", crate::game::party::PARTY_GROUP);
         set_cached_hostile(&mut h, damager, true);
-        assert!(!crate::hostile_to_group(&h.w, crate::PARTY_GROUP, damager));
+        assert!(!crate::game::combat::hostile_to_group(
+            &h.w,
+            crate::game::party::PARTY_GROUP,
+            damager
+        ));
         assert!(signal(&mut h, damager, target), "byte set");
     }
 
@@ -4192,14 +4207,14 @@ mod tests {
         let (mut h, ids) = host(2);
         let (a, b) = (ids[0], ids[1]);
         for o in [a, b] {
-            crate::party::set_follower_state(&mut h.w, o, crate::party::ACTIVE);
+            crate::game::party::set_follower_state(&mut h.w, o, crate::game::party::ACTIVE);
         }
-        h.members = crate::party::members(&h.w);
+        h.members = crate::game::party::members(&h.w);
         let mut layer = FloatyLayer::default();
         layer.markers(&h, false, &Choices::default());
         assert!(layer.find(a, Kind::Offscreen).is_some());
-        crate::party::set_follower_state(&mut h.w, a, crate::party::AVAILABLE);
-        h.members = crate::party::members(&h.w);
+        crate::game::party::set_follower_state(&mut h.w, a, crate::game::party::AVAILABLE);
+        h.members = crate::game::party::members(&h.w);
         layer.markers(&h, false, &Choices::default());
         assert!(layer.find(a, Kind::Offscreen).is_none());
         assert!(layer.find(b, Kind::Offscreen).is_some());
@@ -4209,7 +4224,7 @@ mod tests {
     fn placeable_host() -> (Host, u32, u32, u32) {
         let (mut h, ids) = host(2);
         let p = h.w.add(ObjectType::Placeable, "chest", "", 1, Vec3::ZERO);
-        crate::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, p, true, 0.0, 0.0);
         (h, p, ids[0], ids[1])
     }
 
@@ -4254,7 +4269,7 @@ mod tests {
     /// RoomID1 (+0x6A8) or RoomID2 (+0x6AC) among the members' rooms is in range, its own room none of theirs or none.
     #[test]
     fn is_within_camera_range_0x0074ca20_either_room_id_among_the_members() {
-        use crate::room_rules::{ROOM_1, ROOM_2};
+        use crate::world::rooms::{ROOM_1, ROOM_2};
         let (mut h, p, a, _) = placeable_host();
         h.room_level = true;
         h.members = vec![a];
@@ -4278,7 +4293,7 @@ mod tests {
     /// `GatherMemberRooms` (0x00635FD0) holds no -1, so a RoomID of -1 matches none, though a member stands in no room.
     #[test]
     fn is_within_camera_range_0x0074ca20_a_room_id_of_minus_one_matches_none() {
-        use crate::room_rules::{ROOM_1, ROOM_2};
+        use crate::world::rooms::{ROOM_1, ROOM_2};
         let (mut h, p, a, b) = placeable_host();
         h.room_level = true;
         h.members = vec![a, b];
@@ -4400,7 +4415,7 @@ mod tests {
         h.w.get_mut(p)
             .unwrap()
             .state
-            .insert("base_type", crate::floaty_stats::DOOR_BASE_TYPE);
+            .insert("base_type", crate::gui::floaty_stats::DOOR_BASE_TYPE);
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "a door"
@@ -4433,7 +4448,7 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_placeable_not_in_the_world_has_none() {
         let (mut h, p) = placeable_marker_host();
-        crate::party::set_visible(&mut h.w, p, false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, p, false, 0.0, 0.0);
         assert!(!marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p));
     }
 
@@ -4472,13 +4487,13 @@ mod tests {
     fn update_0x00764820_raises_the_place_by_the_height_and_a_tenth() {
         let (mut h, ids) = host(1);
         let at = |h: &Host| raised(h, ids[0]).unwrap().z;
-        assert_eq!(at(&h), crate::floaty_stats::APPEARANCE_HEIGHT + ABOVE);
+        assert_eq!(at(&h), crate::gui::floaty_stats::APPEARANCE_HEIGHT + ABOVE);
         h.heights.insert(0, 0.0);
         assert_eq!(at(&h), ABOVE, "a found 0 is the height");
         h.heights.insert(0, 3.0);
         assert_eq!(at(&h), 3.0 + ABOVE);
         // Hidden: out of the world, no place.
-        crate::party::set_visible(&mut h.w, ids[0], false, 0.0, 0.0);
+        crate::game::party::set_visible(&mut h.w, ids[0], false, 0.0, 0.0);
         assert_eq!(raised(&h, ids[0]), None);
     }
 
@@ -4664,11 +4679,11 @@ mod tests {
         assert_eq!(layer.pass(0.1, &scene).show_ids, [id]);
     }
 
-    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::room_rules::IN_VIEW`]) is out of sight with no
+    /// 0x0076492F: an owner in a room not in view (+0x100 other than [`crate::world::rooms::IN_VIEW`]) is out of sight with no
     /// ray cast.
     #[test]
     fn update_0x00764820_a_room_not_in_view_gives_no_sight() {
-        use crate::room_rules::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE};
+        use crate::world::rooms::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE};
         let (mut h, ids) = host(1);
         h.rooms.insert(ids[0], 3);
         let at = Vec3::new(1.0, 2.0, 3.0);
@@ -4688,7 +4703,7 @@ mod tests {
     /// 0x3024 decides.
     #[test]
     fn update_0x00764820_the_ray_from_the_camera_decides_sight() {
-        use crate::room_rules::IN_VIEW;
+        use crate::world::rooms::IN_VIEW;
         let (mut h, ids) = host(1);
         let at = Vec3::new(1.0, 2.0, 3.0);
         assert!(FrameScene(&h).in_sight(ids[0], at), "no room, a clear ray");
@@ -5321,7 +5336,7 @@ mod tests {
         layer.pass(0.1, &Still { shows: true });
         layer.show_floaty_icon(5, "");
         assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "already removed");
-        layer.show_floaty_icon(crate::OBJECT_INVALID, "");
+        layer.show_floaty_icon(crate::scripting::value::OBJECT_INVALID, "");
         assert!(layer.pass(0.1, &Still { shows: true }).is_empty(), "an invalid owner's");
     }
 

@@ -401,7 +401,7 @@ mod tests {
     /// A PlayAnimation command of the ints `[animation, nLoops, play next, blend in, explicit next, lead]`.
     fn command(ints: &[i32]) -> CommandData {
         CommandData {
-            kind: crate::PLAY_ANIMATION,
+            kind: crate::game::commands::PLAY_ANIMATION,
             ints: ints.to_vec(),
             ..CommandData::default()
         }
@@ -526,7 +526,7 @@ mod tests {
             Blend::Instant
         );
         let mut block = PlayingAnimation::new(&CommandData {
-            kind: crate::PLAY_ANIMATION,
+            kind: crate::game::commands::PLAY_ANIMATION,
             ints: block_ints(ENTER, 0, BLOCK_BLEND_FOLLOW_ON),
             ..CommandData::default()
         });

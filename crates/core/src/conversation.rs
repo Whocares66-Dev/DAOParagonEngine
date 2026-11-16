@@ -107,7 +107,7 @@ pub trait Scripts {
     /// An event delivered at once (`AIMaster::DeliverNow` 0x0064AD80, which processes it before it returns): the receiver's
     /// event script run inside the call ([`crate::vm::functions::Functions::run_event_script`] with the install's data and
     /// scripts).
-    fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::EventData);
+    fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::scripting::events::EventData);
 }
 
 /// `IsLineAvailable` fails once this many lines were passed over in a row (`Conversation` +0x90, 0x007F0D30).
@@ -279,7 +279,7 @@ pub const PLAYER_TAG: &str = "PLAYER";
 /// listener (0x007F02F0) and its switches (0x007F0620, includeInactive 1), every comparison exact:
 /// - `OWNER`: the conversation's owner; `PLAYER`: the party's leader (party +0x1E8, so the city gates' reserve answers for the
 ///   hero it stands in for, #297);
-/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::party::members_in_order`]):
+/// - ten units or more beginning `HENCH`: through the active party in its order (+0x234, [`crate::game::party::members_in_order`]):
 ///   `HENCH:<tag>` is the first member from index 1 (the leader at 0 passed over) whose tag is `<tag>`; any other (the toolset's
 ///   `HENCHMAN_<n>`) the member at index `<n>` unless it is the owner (none then), the number read from the tenth unit on
 ///   (`ForScript_StringToInt`, 0 for none);
@@ -293,7 +293,7 @@ pub fn resolve_object_tag(world: &World, tag: &str, owner: u32, include_inactive
 }
 
 /// `Conversation::ResolveObjectTag` (0x007F2D80) with its `index` argument (the fourth, `[ESP + 0x58]` at 0x007F2F11), which
-/// a cut's player alone gives ([`crate::cutscene::player::resolve_tag`], 0x007CD0A0): for a tag of ten units or more
+/// a cut's player alone gives ([`crate::conversation::cutscene::player::resolve_tag`], 0x007CD0A0): for a tag of ten units or more
 /// beginning `HENCH` with no `:` after it, a non-zero `index` is the party member's place (`TEST EDI, EDI; JNZ` at 0x007F2F15
 /// jumps past the substr and StringToInt of the tag's digits); 0 parses them. No other branch looks at it.
 pub fn resolve_object_tag_at(
@@ -307,12 +307,12 @@ pub fn resolve_object_tag_at(
         return Some(owner);
     }
     if tag == PLAYER_TAG {
-        return Some(crate::leader(world));
+        return Some(crate::game::party::leader(world));
     }
     let units: Vec<u16> = tag.encode_utf16().collect();
     // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith "HENCH").
     if units.len() > 9 && tag.starts_with("HENCH") {
-        let party = crate::party::members_in_order(world);
+        let party = crate::game::party::members_in_order(world);
         // ResolveObjectTag 0x007F2D80: 0x007F2E38 `push 5` (operator[]), 0x007F2E49 `cmp ax, 0x3a`; 0x007F2E55 `push 6` (substr).
         if units[5] == u16::from(b':') {
             let wanted = String::from_utf16_lossy(&units[6..]);
@@ -349,7 +349,7 @@ pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, i
     let reference = if creature(owner) {
         owner
     } else {
-        let leader = crate::leader(world);
+        let leader = crate::game::party::leader(world);
         if !creature(leader) {
             return None;
         }
@@ -546,7 +546,7 @@ impl BarkClear {
     /// OBJECT_INVALID (the default) ends every bark.
     pub fn script(id: u32) -> Self {
         Self {
-            of: (id != crate::OBJECT_INVALID).then_some(id),
+            of: (id != crate::scripting::value::OBJECT_INVALID).then_some(id),
             cancel_fade: true,
         }
     }
@@ -673,7 +673,7 @@ pub fn speaker_in_dialogue(world: &World, speaker: u32) -> bool {
 /// `GetControlledCreature`, the areas through slot 0xA0 compared, then `|controlled - speaker| <= 35`); a speaker that is not a
 /// creature (vslot 0x18 null, 0x006FF36F) is never near: the line answers true, unarmed.
 pub fn near_hero(world: &World, speaker: u32) -> bool {
-    match (world.get(speaker), world.get(crate::party::controlled(world))) {
+    match (world.get(speaker), world.get(crate::game::party::controlled(world))) {
         (Some(s), Some(h)) if s.kind == crate::world::ObjectType::Creature => {
             let d = [
                 s.position.x - h.position.x,
@@ -800,7 +800,7 @@ pub fn request_bark_line<L: Line>(
 pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
     // 0x0065DA99 `cmp edx, [esp+0x14]; jnz`: initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
     let initiator = if initiator == target {
-        crate::party::controlled(world)
+        crate::game::party::controlled(world)
     } else {
         initiator
     };
@@ -868,10 +868,10 @@ pub const AMBIENT_CONTINUE: i32 = 1026;
 /// Left out: the returns with no application or no AIMaster (0x007F2729, 0x007F2737), which a running game always has.
 /// The update is not run inside this call but at the head of the next world pass, whose hosts hold its parts.
 pub fn send_ambient_continue(f: &mut crate::scripting::functions::Functions<'_>, creature: u32) {
-    if creature == crate::OBJECT_INVALID {
+    if creature == crate::scripting::value::OBJECT_INVALID {
         return;
     }
-    let mut e = crate::EventData::new(AMBIENT_CONTINUE);
+    let mut e = crate::scripting::events::EventData::new(AMBIENT_CONTINUE);
     e.target = creature;
     e.creator = creature;
     e.objects = vec![creature];
@@ -898,7 +898,7 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     }
     let Some(o) = world
         .get_mut(creature)
-        .filter(|o| o.kind == crate::ObjectType::Creature)
+        .filter(|o| o.kind == crate::world::ObjectType::Creature)
     else {
         return false;
     };
@@ -943,7 +943,7 @@ impl crate::scripting::functions::Functions<'_> {
     ///   the party pool is sent AMBIENT_CONTINUE (`SendAmbientContinue` 0x007F26F0); any other has the pause made current
     ///   ([`ReleaseShown::pause`]). The pool test is skipped with no party (`GetParty` null, 0x007F298E), which a game always has.
     /// - The creature's `ObjectTimer` set to now (`ObjectTimer::Update` 0x006FA1D0 at 0x007F2B0B,
-    ///   [`crate::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
+    ///   [`crate::ai::ai_slice::SliceState::object_timer_update`]): the time it was held is not handed to its next update in
     ///   the pass (the update `SendAmbientContinue` calls has read it first, for the creature sent AMBIENT_CONTINUE).
     /// - `ApplySpawnDead` (0x006BF710, at 0x007F2B12), then `ReplayEffectAnimation` with its answer (0x007F2B22).
     ///
@@ -953,7 +953,7 @@ impl crate::scripting::functions::Functions<'_> {
     pub fn release_look_at(&mut self, creature: u32, current: Option<i32>) -> Option<ReleaseShown> {
         // `CCObject::RestoreLodState` first, for any object (0x007F2839, before the creature test).
         self.world.restore_lod_state(creature);
-        if self.world.get(creature)?.kind == crate::ObjectType::Placeable {
+        if self.world.get(creature)?.kind == crate::world::ObjectType::Placeable {
             self.world.slice.object_timer_update(creature); // 0x007F2B50
             self.snap_to_current_state(creature); // 0x007F2B57
             return None;
@@ -961,14 +961,14 @@ impl crate::scripting::functions::Functions<'_> {
         let o = self
             .world
             .get(creature)
-            .filter(|o| o.kind == crate::ObjectType::Creature)?;
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)?;
         let (place, state) = (
             o.position,
             o.locals.ints.get(AMBIENT_SYSTEM_STATE).copied().unwrap_or(0),
         );
         let crate::math::Vec3 { x, y, z } = place;
-        let pooled = crate::party::in_pool(self.world, creature);
-        let area = crate::party::selection::controlled_area(self.world);
+        let pooled = crate::game::party::in_pool(self.world, creature);
+        let area = crate::game::party::selection::controlled_area(self.world);
         if self.world.get(area).is_some() {
             let to = if pooled {
                 self.data
@@ -1206,7 +1206,7 @@ pub fn abort_conversation(world: &mut World, owner: Option<u32>) {
     }) else {
         return;
     };
-    crate::effects::request_resume_effects(world, owner);
+    crate::game::effects::request_resume_effects(world, owner);
 }
 
 pub fn leave_dialogue_mode(entered: &mut bool, end: bool) -> LeaveMode {
@@ -1274,7 +1274,7 @@ impl BarkEntry {
     pub fn ambient_dialog_entry(owner: u32, conversation: String, line_text: u32, now: f64) -> Self {
         Self {
             owner,
-            speaker: crate::OBJECT_INVALID,
+            speaker: crate::scripting::value::OBJECT_INVALID,
             conversation,
             line_text,
             timer: 0.0,
@@ -1480,7 +1480,7 @@ fn is_creature(world: &World, id: u32) -> bool {
 /// AddConversationLine`): the object's current name's strref (core's `name_strref`: the template's LocName as `ReadFields`
 /// 0x0069AAD0 reads it, which `SetLocName` replaces and `SetName`'s `LocString::SetText` 0x004D1BB0 leaves), 0xFFFFFFFF
 /// where it has none.
-pub fn speaker_name_strref(world: &crate::World, speaker: u32) -> u32 {
+pub fn speaker_name_strref(world: &crate::world::World, speaker: u32) -> u32 {
     world
         .get(speaker)
         .and_then(|o| o.state.get("name_strref"))
@@ -1532,7 +1532,7 @@ mod tests {
     fn start_ambient_0x006ff9e0_makes_an_unarmed_entry_of_the_owner_at_now() {
         let e = BarkEntry::ambient_dialog_entry(7, "c".into(), 5, 12.5);
         assert_eq!(e.owner, 7);
-        assert_eq!(e.speaker, crate::OBJECT_INVALID);
+        assert_eq!(e.speaker, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(e.timer, 0.0);
         assert!(!e.pending);
         assert!(!e.revert_animation);
@@ -1627,7 +1627,7 @@ mod tests {
         for revert in [true, false] {
             let mut e = BarkEntry {
                 owner: 1,
-                speaker: crate::OBJECT_INVALID,
+                speaker: crate::scripting::value::OBJECT_INVALID,
                 conversation: "c".into(),
                 line_text: 1,
                 timer: 0.0,
@@ -1667,7 +1667,7 @@ mod tests {
     #[test]
     fn play_line_0x006fe4a0_sets_no_look_at_unless_both_are_creatures() {
         let (mut world, speaker, listener, sign) = bark_pair_world();
-        for other in [sign, crate::OBJECT_INVALID] {
+        for other in [sign, crate::scripting::value::OBJECT_INVALID] {
             play_line_look_ats(&mut world, speaker, other);
             play_line_look_ats(&mut world, other, listener);
             assert!(world.talk_look_ats.is_empty(), "{other}");
@@ -1708,7 +1708,7 @@ mod tests {
     fn play_line_0x006fe4a0_a_conversation_with_no_other_party_sets_no_look_at() {
         let (mut world, speaker, ..) = bark_pair_world();
         let playing = playing::Playing::new(speaker, "speaker", "c", 0, HashSet::new(), false);
-        assert_eq!(playing.other, crate::OBJECT_INVALID);
+        assert_eq!(playing.other, crate::scripting::value::OBJECT_INVALID);
         let listener = listener_of(&world, speaker, "nobody", playing.other);
         play_line_look_ats(&mut world, speaker, listener);
         assert!(world.talk_look_ats.is_empty());
@@ -1739,7 +1739,7 @@ mod tests {
     #[test]
     fn end_entry_0x006ff020_clears_no_look_at_of_what_is_no_creature() {
         let (mut world, speaker, _, sign) = bark_pair_world();
-        end_entry_look_ats(&mut world, sign, crate::OBJECT_INVALID);
+        end_entry_look_ats(&mut world, sign, crate::scripting::value::OBJECT_INVALID);
         assert!(world.talk_look_ats.is_empty());
         end_entry_look_ats(&mut world, sign, speaker);
         assert_eq!(world.talk_look_ats, [(speaker, None)]);
@@ -1788,9 +1788,9 @@ mod tests {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let npc = world.add(ObjectType::Creature, "npc", "npc", area, Vec3::ZERO);
-        end_entry_look_ats(&mut world, crate::OBJECT_INVALID, npc + 1000);
+        end_entry_look_ats(&mut world, crate::scripting::value::OBJECT_INVALID, npc + 1000);
         assert!(world.talk_look_ats.is_empty());
-        end_entry_look_ats(&mut world, crate::OBJECT_INVALID, npc);
+        end_entry_look_ats(&mut world, crate::scripting::value::OBJECT_INVALID, npc);
         assert_eq!(world.talk_look_ats, [(npc, None)]);
     }
 
@@ -1883,7 +1883,7 @@ mod tests {
             .unwrap()
             .locals
             .ints
-            .insert(crate::SPAWN_DEAD.into(), -1);
+            .insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
         let mut told = Vec::new();
         while let Some((to, q)) = world.next_due_to() {
@@ -1915,7 +1915,7 @@ mod tests {
             .unwrap()
             .locals
             .ints
-            .insert(crate::SPAWN_DEAD.into(), -1);
+            .insert(crate::game::effects::death::SPAWN_DEAD.into(), -1);
         assert_eq!(f.release_look_at(npc, None).unwrap().replay, Some(1));
         assert!(!world.sync_rate_runs(npc));
     }
@@ -1938,7 +1938,11 @@ mod tests {
         fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(false)
         }
-        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+        fn controllers_overlap(
+            &self,
+            _: crate::world::placement::Placed,
+            _: crate::world::placement::Placed,
+        ) -> Option<bool> {
             Some(false)
         }
     }
@@ -2003,10 +2007,19 @@ mod tests {
         fn capsule_overlaps(&self, _: Vec3, _: f32, _: f32, _: f32) -> Option<bool> {
             Some(false)
         }
-        fn controllers_overlap(&self, _: crate::Placed, _: crate::Placed) -> Option<bool> {
+        fn controllers_overlap(
+            &self,
+            _: crate::world::placement::Placed,
+            _: crate::world::placement::Placed,
+        ) -> Option<bool> {
             Some(false)
         }
-        fn safe_location(&self, _: Vec3, max_radius: f32, _: &crate::SafeProbe) -> Option<Option<Vec3>> {
+        fn safe_location(
+            &self,
+            _: Vec3,
+            max_radius: f32,
+            _: &crate::world::placement::SafeProbe,
+        ) -> Option<Option<Vec3>> {
             self.radius.set(Some(max_radius));
             Some(self.found)
         }
@@ -2051,7 +2064,7 @@ mod tests {
     fn release_look_at_0x007f2800_places_nothing_without_a_controlled_area() {
         let (mut world, npc) = released(Vec3::new(4.0, 3.0, 9.0), true);
         let hero = world.hero();
-        world.get_mut(hero).unwrap().area = crate::OBJECT_INVALID;
+        world.get_mut(hero).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         let mut f = crate::scripting::functions::Functions::new(&mut world);
         f.data = Some(&Slope);
         f.release_look_at(npc, None).unwrap();
@@ -2100,16 +2113,16 @@ mod tests {
             id
         });
         for _ in 0..2 {
-            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         }
         assert_eq!(world.update_ms(released, 16.0), 16.0);
         world.frozen.extend([released, held]);
         for _ in 0..5 {
-            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         }
         world.frozen.clear();
         crate::scripting::functions::Functions::new(&mut world).release_look_at(released, None);
-        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         assert_eq!(world.update_ms(released, 16.0), 16.0, "counted from the release");
         assert_eq!(world.update_ms(held, 16.0), 96.0, "the held time handed back");
     }
@@ -2128,18 +2141,18 @@ mod tests {
         });
         // Their updates held, so that no pass reads the timers between.
         world.frozen.extend([released, kept]);
-        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         for p in [released, kept] {
             assert_eq!(world.slice.object_timer_update(p), 0.0, "a timer not yet set");
         }
         for _ in 0..3 {
-            crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         }
         assert_eq!(
             crate::scripting::functions::Functions::new(&mut world).release_look_at(released, None),
             None
         );
-        crate::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut world, 16.0, false, &mut |_, _| {});
         assert_eq!(
             world.slice.object_timer_update(released),
             16.0,
@@ -2164,11 +2177,11 @@ mod tests {
         o.active = true;
         o.state.insert("ai_level", 1);
         for _ in 0..2 {
-            crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
         }
         world.frozen.insert(c);
         for _ in 0..HELD_FRAMES {
-            crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+            crate::ai::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
         }
         world.frozen.clear();
         (world, c)
@@ -2181,7 +2194,7 @@ mod tests {
         let before = world.queue_len();
         send_ambient_continue(
             &mut crate::scripting::functions::Functions::new(&mut world),
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
         );
         assert_eq!(world.queue_len(), before);
         assert!(crate::frame::take_owed(&mut world).is_empty());
@@ -2259,7 +2272,7 @@ mod tests {
                 perceives: true,
             }]
         );
-        crate::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
+        crate::ai::ai_slice::run_pass(&mut world, FRAME_MS, false, &mut |_, _| {});
         assert_eq!(world.update_ms(c, FRAME_MS), FRAME_MS, "counted from the call");
     }
 
@@ -2413,7 +2426,7 @@ mod tests {
         fn release_look_at(&mut self, world: &mut World, creature: u32) -> Option<ReleaseShown> {
             crate::scripting::functions::Functions::new(world).release_look_at(creature, None)
         }
-        fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::EventData) {
+        fn deliver_now(&mut self, world: &mut World, receiver: u32, event: crate::scripting::events::EventData) {
             crate::scripting::functions::Functions::new(world).run_event_script(receiver, event);
         }
     }
@@ -2555,7 +2568,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// RunAction 0x007EEDC0: the app's +0x210 (the parameter, 0x007EEDF1) and +0x214 (the ambient flag, 0x007EEE00) are set
@@ -2653,7 +2666,7 @@ mod tests {
             spoken(&mut world, &mut once, i as u32, &line);
         }
         assert_eq!(world.lines_spoken, [30, 10, 20]);
-        assert_eq!(crate::party_write_to_save(&world).seen_lines, [30, 10, 20]);
+        assert_eq!(crate::game::party::write_to_save(&world).seen_lines, [30, 10, 20]);
     }
 
     /// A line shown once is not offered again in its conversation (1) or in the game (2).
@@ -2870,7 +2883,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// A line whose condition runs `script` and tests flag 1 of plot "p" against `test` (no plot where `test` is None).
@@ -3706,7 +3719,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// `Advance` (0x007F1910) applies the current line's switches after it (phase 1, `push 1` at 0x007F1934) before the reply
@@ -4113,7 +4126,7 @@ mod tests {
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, ""), owner);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
-        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
+        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::game::party::leader(&world));
         assert_eq!(speaker_of(&world, owner, "guard"), guard);
         world.get_mut(guard).unwrap().active = false;
         assert_eq!(speaker_of(&world, owner, "guard"), owner);
@@ -4128,7 +4141,7 @@ mod tests {
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::ZERO);
         assert_eq!(speaker_of(&world, owner, "OWNER"), owner);
-        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::leader(&world));
+        assert_eq!(speaker_of(&world, owner, "PLAYER"), crate::game::party::leader(&world));
         assert_eq!(speaker_of(&world, owner, "guard"), guard);
         assert_eq!(
             speaker_of(&world, owner, "guard"),
@@ -4186,7 +4199,10 @@ mod tests {
         let near_owner = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
         let _near_other = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(9.0, 0.0, 0.0));
         assert_eq!(listener_of(&world, owner, "OWNER", other), owner);
-        assert_eq!(listener_of(&world, owner, PLAYER_TAG, other), crate::leader(&world));
+        assert_eq!(
+            listener_of(&world, owner, PLAYER_TAG, other),
+            crate::game::party::leader(&world)
+        );
         assert_eq!(listener_of(&world, owner, "guard", other), near_owner);
     }
 
@@ -4234,8 +4250,8 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         assert_eq!(
-            listener_of(&world, owner, "", crate::OBJECT_INVALID),
-            crate::OBJECT_INVALID
+            listener_of(&world, owner, "", crate::scripting::value::OBJECT_INVALID),
+            crate::scripting::value::OBJECT_INVALID
         );
     }
 
@@ -4265,7 +4281,7 @@ mod tests {
         );
         // A placeable owner: measured from the leader, in the leader's area.
         let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
-        let leader = crate::leader(&world);
+        let leader = crate::game::party::leader(&world);
         if let Some(l) = world.get_mut(leader) {
             l.area = here;
             l.position = Vec3::new(1.5, 0.0, 0.0);
@@ -4286,8 +4302,8 @@ mod tests {
             0,
             Vec3::new(50.0, 0.0, 0.0),
         );
-        crate::party::set_follower_state(&mut world, alistair, crate::party::ACTIVE);
-        let party = crate::party::members_in_order(&world);
+        crate::game::party::set_follower_state(&mut world, alistair, crate::game::party::ACTIVE);
+        let party = crate::game::party::members_in_order(&world);
         assert_eq!(party.len(), 2);
         assert_eq!(speaker_of(&world, owner, "HENCH:gen00fl_alistair"), alistair);
         assert_eq!(speaker_of(&world, owner, "HENCHMAN_1"), party[1]);
@@ -4316,7 +4332,7 @@ mod tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         let follower = world.add(ObjectType::Creature, "follower", "f", area, Vec3::new(50.0, 0.0, 0.0));
-        crate::party::set_follower_state(&mut world, follower, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut world, follower, crate::game::party::ACTIVE);
         let ids = decoys
             .iter()
             .map(|tag| world.add(ObjectType::Creature, tag, "d", area, Vec3::new(1.0, 0.0, 0.0)))
@@ -4329,7 +4345,7 @@ mod tests {
     #[test]
     fn starts_with_0x004c2e50_is_true_for_the_prefix() {
         let (world, owner, follower, decoys) = starts_with_world(&["HENCHMAN_1"]);
-        assert_eq!(crate::party::members_in_order(&world)[1], follower);
+        assert_eq!(crate::game::party::members_in_order(&world)[1], follower);
         let found = resolve_object_tag(&world, "HENCHMAN_1", owner, false);
         assert_eq!(found, Some(follower));
         assert_ne!(found, Some(decoys[0]));
@@ -4423,8 +4439,8 @@ mod tests {
         let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
         assert_eq!(resolve_object_tag(&world, "OWNER", sign, false), Some(sign));
         assert_eq!(
-            resolve_object_tag(&world, "OWNER", crate::OBJECT_INVALID, false),
-            Some(crate::OBJECT_INVALID)
+            resolve_object_tag(&world, "OWNER", crate::scripting::value::OBJECT_INVALID, false),
+            Some(crate::scripting::value::OBJECT_INVALID)
         );
     }
 
@@ -4433,7 +4449,7 @@ mod tests {
     #[test]
     fn resolve_object_tag_0x007f2d80_player_answers_the_leader() {
         let (world, owner, _, decoys) = starts_with_world(&[PLAYER_TAG]);
-        let leader = crate::leader(&world);
+        let leader = crate::game::party::leader(&world);
         assert_ne!(leader, decoys[0]);
         assert_eq!(resolve_object_tag(&world, PLAYER_TAG, owner, false), Some(leader));
     }
@@ -4471,7 +4487,7 @@ mod tests {
         let (mut world, _, _, decoys) = starts_with_world(&["guard"]);
         let area = world.get(decoys[0]).unwrap().area;
         let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
-        let leader = crate::leader(&world);
+        let leader = crate::game::party::leader(&world);
         world.get_mut(leader).unwrap().area = area;
         assert_eq!(resolve_object_tag(&world, "guard", sign, false), Some(decoys[0]));
         world.get_mut(leader).unwrap().kind = ObjectType::Placeable;
@@ -4611,14 +4627,14 @@ mod tests {
             .get_mut(member)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         world
             .get_mut(b)
             .unwrap()
             .commands
-            .push_back(crate::commands::CommandData {
+            .push_back(crate::game::commands::CommandData {
                 is_static: false,
-                ..crate::commands::CommandData::default()
+                ..crate::game::commands::CommandData::default()
             });
         switch(&mut world, owner, &switching(&[("m", 3), ("b", 3)]), true);
         assert_eq!(actives(&world, &[member, b]), [true, false]);
@@ -4657,7 +4673,7 @@ mod tests {
         let (mut world, _, owner, _, b) = switch_world();
         let o = world.get_mut(b).unwrap();
         o.deactivating = true;
-        o.commands.push_back(crate::commands::CommandData::default());
+        o.commands.push_back(crate::game::commands::CommandData::default());
         switch(&mut world, owner, &switching(&[("b", 1)]), true);
         let o = world.get(b).unwrap();
         assert!(o.active && !o.deactivating, "active, the pending deactivation gone");
@@ -4840,7 +4856,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     fn plot_line(plot: &str, flag: i32, test: u8) -> L {
@@ -6237,7 +6253,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// A line whose condition runs `script` with `parameter`.
@@ -6303,7 +6319,7 @@ mod tests {
         fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
             None
         }
-        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::scripting::events::EventData) {}
     }
 
     /// +0x210 is set to the condition's parameter before the script (0x007F0486), so the script sees it; with no script it
@@ -6602,10 +6618,10 @@ mod tests {
     fn begin_conversation_0x0065d9a0_target_as_initiator_is_the_controlled_creature() {
         let mut world = World::default();
         let target = live_target(&mut world);
-        assert_ne!(target, crate::party::controlled(&world));
+        assert_ne!(target, crate::game::party::controlled(&world));
         assert_eq!(
             begin_conversation_initiator(&world, target, target),
-            Some(crate::party::controlled(&world))
+            Some(crate::game::party::controlled(&world))
         );
     }
 
@@ -6855,7 +6871,7 @@ mod tests {
         assert_eq!(world.queue_len(), before + 1);
         send_ambient_continue(
             &mut crate::scripting::functions::Functions::new(&mut world),
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
         );
         assert_eq!(world.queue_len(), before + 1);
     }
@@ -7178,10 +7194,10 @@ mod tests {
     fn write_to_save_0x006fe900_writes_the_speaker_even_unset() {
         let saved = write_barks(&[
             saved_entry(1, 7, "talk", 9),
-            saved_entry(2, crate::OBJECT_INVALID, "talk", 9),
+            saved_entry(2, crate::scripting::value::OBJECT_INVALID, "talk", 9),
         ]);
         assert_eq!(saved[0].speaker, 7);
-        assert_eq!(saved[1].speaker, crate::OBJECT_INVALID);
+        assert_eq!(saved[1].speaker, crate::scripting::value::OBJECT_INVALID);
     }
 
     /// `WriteToSave` (0x006FE900): [`SAVE_AMBIENT_CONVERSATION`] is the name of the entry's conversation (0x006FE9E4).
@@ -7456,7 +7472,7 @@ mod tests {
         );
         let other_area = w.add(ObjectType::Creature, "o", "o", elsewhere, Vec3::new(1.0, 0.0, 0.0));
         let placeable = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(1.0, 0.0, 0.0));
-        let missing = crate::OBJECT_INVALID;
+        let missing = crate::scripting::value::OBJECT_INVALID;
         for speaker in [beyond, other_area, placeable, missing] {
             let near = near_hero(&w, speaker);
             assert!(!near, "{speaker}");
@@ -7735,12 +7751,12 @@ mod tests {
 /// Contracts of the dialogue mode, through core's public API (the exe's address in each name).
 #[cfg(test)]
 mod conversation_tests {
-    use crate::World;
+    use crate::game_modes::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
     use crate::math::Vec2;
     use crate::math::Vec3;
-    use crate::script_commands::CLEAR_AMBIENT_DIALOGS;
-    use crate::staging::{LINE_LEAD, LineTimer, cut_line_length, line_length};
-    use crate::{Functions, GameMode};
+    use crate::scripting::commands::CLEAR_AMBIENT_DIALOGS;
+    use crate::world::World;
+    use crate::{gui::GameMode, scripting::functions::Functions};
 
     /// GameModeDialog::Update 0x0068DDD0, the tail: a timer that is not below 0 (0x0068E1DD) runs down by the frame, and the replies
     /// are offered once it is 0 or less (0x0068E1FD, `JP` not taken on equal): a line whose timer lands on exactly 0 is offered on
@@ -7881,7 +7897,7 @@ mod conversation_tests {
     /// 0x0068D4EE, 0x0068D772, 0x0068D77B, 0x0068D785, 0x0068D7A1) are the host's guards.
     #[test]
     fn game_mode_dialog_place_dialogue_camera_takes_unit_x_for_a_degenerate_direction() {
-        use crate::staging::dialogue_shot;
+        use crate::game_modes::staging::dialogue_shot;
         let swing = 15f32.to_radians();
         let eyes = Some(Vec3::new(0.0, 0.0, 1.7));
         // The partner 0.5 mm off in x: under the threshold, the unit x whatever its direction.
@@ -7953,10 +7969,10 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
-        crate::restore_follower_state(&mut w, hero, 1);
+        crate::game::party::restore_follower_state(&mut w, hero, 1);
         let member = crate::test_support::creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-        crate::restore_follower_state(&mut w, member, 1);
-        let order = crate::members_in_order(&w);
+        crate::game::party::restore_follower_state(&mut w, member, 1);
+        let order = crate::game::party::members_in_order(&w);
         let at = order
             .iter()
             .position(|&m| m == member)
@@ -7973,7 +7989,7 @@ mod conversation_tests {
     /// the squared length of the way at 1e-6 or less (a partner 5e-4 m away) to `Normalized`'s (1, 0, 0), not left standing.
     #[test]
     fn begin_conversation_0x006913e0_faces_plus_x_on_the_partner() {
-        use crate::staging::{EntryStep, entry_steps};
+        use crate::game_modes::staging::{EntryStep, entry_steps};
         let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(2e-3, 0.0, 0.0)));
         assert!(steps.contains(&EntryStep::Face(Vec3::new(1.0, 0.0, 0.0))));
         let steps = entry_steps(false, Some(Vec3::ZERO), Some(Vec3::new(0.0, 5e-4, 0.0)));
@@ -7986,13 +8002,13 @@ mod conversation_tests {
     /// kind is 3; an area transition (kind 7) does.
     #[test]
     fn explore_leave_0x00711480_tutorials_off_for_a_load_but_kind_3() {
-        use crate::World;
+        use crate::world::World;
         let mut world = World::default();
         world.interface.tutorials.enabled = true;
         world.begin_loading(7);
         assert!(!world.interface.tutorials.enabled);
         // The load's kind 3 leaves them as they are (0x007114D1 taken to 0x00711510).
-        world.switch_mode(crate::GameMode::Explore, true);
+        world.switch_mode(crate::gui::GameMode::Explore, true);
         assert!(world.interface.tutorials.enabled);
         world.begin_loading(3);
         assert!(world.interface.tutorials.enabled);
@@ -8003,8 +8019,8 @@ mod conversation_tests {
     /// with its face fade cut.
     #[test]
     fn clear_ambient_dialogs_0x006510f0_clears_one_creatures_barks() {
-        use crate::Value::Object;
         use crate::conversation::BarkClear;
+        use crate::scripting::value::Value::Object;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let other = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
@@ -8020,12 +8036,17 @@ mod conversation_tests {
     /// `SETZ` at 0x0065111B, so every bark ends (0x006FF997), each with its face fade cut.
     #[test]
     fn clear_ambient_dialogs_0x006510f0_clears_every_bark_for_object_invalid() {
-        use crate::Value::Object;
         use crate::conversation::BarkClear;
+        use crate::scripting::value::Value::Object;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let other = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(crate::OBJECT_INVALID)]);
+        crate::test_support::call(
+            &mut w,
+            c,
+            CLEAR_AMBIENT_DIALOGS,
+            &[Object(crate::scripting::value::OBJECT_INVALID)],
+        );
         assert_eq!(
             w.bark_clears,
             [BarkClear {
@@ -8040,7 +8061,7 @@ mod conversation_tests {
     /// cleared.
     #[test]
     fn clear_ambient_dialogs_0x006510f0_answers_1() {
-        use crate::Value::{Int, Object};
+        use crate::scripting::value::Value::{Int, Object};
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         assert_eq!(
@@ -8048,7 +8069,12 @@ mod conversation_tests {
             [Int(1)]
         );
         assert_eq!(
-            crate::test_support::call(&mut w, c, CLEAR_AMBIENT_DIALOGS, &[Object(crate::OBJECT_INVALID)]),
+            crate::test_support::call(
+                &mut w,
+                c,
+                CLEAR_AMBIENT_DIALOGS,
+                &[Object(crate::scripting::value::OBJECT_INVALID)]
+            ),
             [Int(1)]
         );
     }
@@ -8071,7 +8097,7 @@ mod conversation_tests {
     #[test]
     fn ambient_dialog_clear_0x006ff8e0_all_ends_every_entry() {
         use crate::conversation::BarkClear;
-        let all = BarkClear::script(crate::OBJECT_INVALID);
+        let all = BarkClear::script(crate::scripting::value::OBJECT_INVALID);
         let live = [live_entry(3, &[3]), live_entry(5, &[]), live_entry(9, &[9, 4])];
         assert_eq!(all.ended(&live, &made()), [0, 1, 2]);
     }
@@ -8110,7 +8136,7 @@ mod conversation_tests {
         use crate::conversation::BarkClear;
         assert!(BarkClear::of(7, true).cancel_fade);
         assert!(!BarkClear::of(7, false).cancel_fade);
-        assert!(BarkClear::script(crate::OBJECT_INVALID).cancel_fade);
+        assert!(BarkClear::script(crate::scripting::value::OBJECT_INVALID).cancel_fade);
         assert!(BarkClear::script(7).cancel_fade);
     }
 
@@ -8133,7 +8159,7 @@ mod conversation_tests {
         assert_eq!(buckets, made(), "four entries put in: still the one bucket");
         assert_eq!(BarkClear::of(7, false).ended(&live, &buckets), [3, 2, 0]);
         assert_eq!(
-            BarkClear::script(crate::OBJECT_INVALID).ended(&live, &buckets),
+            BarkClear::script(crate::scripting::value::OBJECT_INVALID).ended(&live, &buckets),
             [1, 3, 2, 0]
         );
     }
@@ -8146,7 +8172,7 @@ mod conversation_tests {
     #[test]
     fn ambient_dialog_clear_0x006ff8e0_ends_by_bucket_then_key_once_the_map_has_grown() {
         use crate::conversation::BarkClear;
-        let all = BarkClear::script(crate::OBJECT_INVALID);
+        let all = BarkClear::script(crate::scripting::value::OBJECT_INVALID);
         let live = [
             live_entry(9, &[]),
             live_entry(2, &[]),
@@ -8184,7 +8210,11 @@ mod conversation_tests {
     #[test]
     fn ambient_dialog_clear_0x006ff8e0_with_no_entries_ends_nothing() {
         use crate::conversation::BarkClear;
-        assert!(BarkClear::script(crate::OBJECT_INVALID).ended(&[], &made()).is_empty());
+        assert!(
+            BarkClear::script(crate::scripting::value::OBJECT_INVALID)
+                .ended(&[], &made())
+                .is_empty()
+        );
         assert!(BarkClear::of(7, true).ended(&[], &made()).is_empty());
     }
 
@@ -8200,12 +8230,12 @@ mod conversation_tests {
         w.bark_clears.clear();
         let hero = w.hero();
         struct NoScripts;
-        impl crate::Scripts for NoScripts {
-            fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::Script>> {
+        impl crate::scripting::events::Scripts for NoScripts {
+            fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
                 None
             }
         }
-        crate::controlled_exits_area(&mut w, &mut NoScripts, None);
+        crate::scripting::events::controlled_exits_area(&mut w, &mut NoScripts, None);
         assert!(w.bark_clears.contains(&BarkClear::of(hero, true)));
     }
 
@@ -8219,7 +8249,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let found = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "guard_1",
             "guard",
             area,
@@ -8238,8 +8268,8 @@ mod conversation_tests {
         const PLACE: Vec3 = Vec3::new(3.0, 2.0, 0.0);
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        let first = w.add(crate::ObjectType::Placeable, "chest", "chest", area, PLACE);
-        let second = w.add(crate::ObjectType::Placeable, "chest", "chest", area, PLACE);
+        let first = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, PLACE);
+        let second = w.add(crate::world::ObjectType::Placeable, "chest", "chest", area, PLACE);
         assert_ne!(first, second);
         assert_eq!(find_nearest_by_tag(&w, me, "chest", true), Some(first));
     }
@@ -8251,7 +8281,13 @@ mod conversation_tests {
         use crate::conversation::find_nearest_by_tag;
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        let blank = w.add(crate::ObjectType::Placeable, "", "p", area, Vec3::new(1.0, 0.0, 0.0));
+        let blank = w.add(
+            crate::world::ObjectType::Placeable,
+            "",
+            "p",
+            area,
+            Vec3::new(1.0, 0.0, 0.0),
+        );
         assert_eq!(find_nearest_by_tag(&w, me, "", true), None);
         assert_eq!(
             find_nearest_by_tag(&w, me, "-", true),
@@ -8267,10 +8303,10 @@ mod conversation_tests {
         use crate::conversation::find_nearest_by_tag;
         let (mut w, area) = crate::test_support::world();
         // An area id naming an object that is not an area.
-        let not_an_area = w.add(crate::ObjectType::Placeable, "x", "x", area, Vec3::ZERO);
+        let not_an_area = w.add(crate::world::ObjectType::Placeable, "x", "x", area, Vec3::ZERO);
         let me = crate::test_support::creature(&mut w, not_an_area, 0, Vec3::ZERO);
         let _peer = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "box",
             "box",
             not_an_area,
@@ -8282,7 +8318,7 @@ mod conversation_tests {
         assert!(w.get(gone).is_none());
         let lost = crate::test_support::creature(&mut w, gone, 0, Vec3::ZERO);
         let _peer = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "crate",
             "crate",
             gone,
@@ -8300,14 +8336,14 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let right = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "urn",
             "urn",
             area,
             Vec3::new(3.0, 0.0, 0.0),
         );
         let _left = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "urn",
             "urn",
             area,
@@ -8315,14 +8351,14 @@ mod conversation_tests {
         );
         assert_eq!(find_nearest_by_tag(&w, me, "urn", true), Some(right));
         let _left = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "pot",
             "pot",
             area,
             Vec3::new(-3.0, 0.0, 0.0),
         );
         let right = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "pot",
             "pot",
             area,
@@ -8337,24 +8373,24 @@ mod conversation_tests {
     fn find_nearest_by_tag_0x006973b0_takes_only_the_references_area() {
         use crate::conversation::find_nearest_by_tag;
         let (mut w, area) = crate::test_support::world();
-        let other = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let other = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let _there = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "door",
             "door",
             other,
             Vec3::new(1.0, 0.0, 0.0),
         );
         let here = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "door",
             "door",
             area,
             Vec3::new(8.0, 0.0, 0.0),
         );
         let _only_there = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "gate",
             "gate",
             other,
@@ -8372,7 +8408,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let guard = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "guard",
             "g",
             area,
@@ -8391,7 +8427,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let asleep = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "lamp",
             "l",
             area,
@@ -8399,7 +8435,7 @@ mod conversation_tests {
         );
         w.get_mut(asleep).unwrap().active = false;
         let awake = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "lamp",
             "l",
             area,
@@ -8420,21 +8456,21 @@ mod conversation_tests {
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         // Nearer in x and y alone, farther with its height.
         let _high = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "post",
             "p",
             area,
             Vec3::new(1.0, 0.0, 4.0),
         );
         let low = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "post",
             "p",
             area,
             Vec3::new(3.0, 0.0, 0.0),
         );
         let _far = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "post",
             "p",
             area,
@@ -8442,7 +8478,13 @@ mod conversation_tests {
         );
         assert_eq!(find_nearest_by_tag(&w, me, "post", true), Some(low));
         // The reference's own tag: it is at no distance from itself.
-        let tagged = w.add(crate::ObjectType::Creature, "post", "c", area, Vec3::new(2.0, 2.0, 0.0));
+        let tagged = w.add(
+            crate::world::ObjectType::Creature,
+            "post",
+            "c",
+            area,
+            Vec3::new(2.0, 2.0, 0.0),
+        );
         assert_eq!(find_nearest_by_tag(&w, tagged, "post", true), Some(tagged));
     }
 
@@ -8453,7 +8495,7 @@ mod conversation_tests {
         let (mut w, area) = crate::test_support::world();
         let me = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let _other = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "barrel",
             "b",
             area,

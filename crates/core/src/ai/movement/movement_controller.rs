@@ -98,7 +98,7 @@ pub struct MovementController<N = ()> {
     /// driven and moving: the drive has no path. Dropped with the stop (state 3 steps nothing).
     pub desired: Option<Vec2>,
     /// The creature its controller faces and strafes toward (`MovementController` +0xD0 moveTargetId with +0xF8 hasMoveTarget):
-    /// set and cleared by `IsWithinCombatApproachRange` (`crate::strafe::within_approach_range`) for the drive and a move's
+    /// set and cleared by `IsWithinCombatApproachRange` (`crate::ai::strafe::within_approach_range`) for the drive and a move's
     /// walk, cleared with the controller's idle (`SetState(0)` calls `ClearMoveTarget`, 0x00A63841). Only a creature with the
     /// strafe clips takes one.
     pub move_target: Option<u32>,
@@ -143,14 +143,14 @@ pub struct MovementController<N = ()> {
     /// The model's level of detail when it was last built (`MovementController` +0x2C, the params' +0xC, which
     /// `CCCreature::SetupMovementPath` 0x006A2A40 writes at 0x006A2AB5 from the model holder's level, called at the end of
     /// `CCCreature::BuildModel` 0x006BDC70 and by `CCCreature::SetLocation` 0x006B6BC0): the path search's far-goal byte asks
-    /// it ([`crate::approach::goal_far_from_camera_focus`]). None is the holder's -1 (`AnimBase::AnimBase` 0x00A60C7C), the
+    /// it ([`crate::game::approach::goal_far_from_camera_focus`]). None is the holder's -1 (`AnimBase::AnimBase` 0x00A60C7C), the
     /// level a holder has until a band pass gives it one: a creature's first figure is built with its spawn, before the app's
     /// band pass has run for it. A figure built again takes the level its band draws then.
     pub model_lod: Option<i32>,
     /// A stamp placement asked by [`Self::stop_movement`] (`CCCreature::StopMovement` 0x006A9430 calls
     /// `CCCreature::PlaceObstacle` 0x006A3BC0 at its end) and not yet carried out. Paragon's own: the exe places at once, the
     /// app's stamp system (movement/creature_stamps.rs) once a frame, in the state the stop left
-    /// ([`crate::movement::walkgrid::CreatureStamp::placed_again`]).
+    /// ([`crate::ai::movement::walkgrid::CreatureStamp::placed_again`]).
     pub obstacle_due: bool,
     /// The anim controller's active byte (`MovementAnimController` +0x70): set by its `SetState` (0x00A69C90, at 0x00A69CAA)
     /// for any state but 0, which the controller's `SetState` calls on each change (0x00A63820); cleared once its movement
@@ -254,24 +254,24 @@ impl<N> MovementController<N> {
     }
 
     /// `MovementController::SetMoveTarget` (0x007A3400): the object `target` is the move target (+0xD0, +0xF8 = 1), in place
-    /// of any it had; nothing else of the controller changes. The id -1 ([`crate::OBJECT_INVALID`]) changes nothing: the
+    /// of any it had; nothing else of the controller changes. The id -1 ([`crate::scripting::value::OBJECT_INVALID`]) changes nothing: the
     /// target it had, or none, stays (CMP and JZ at 0x007A3404).
     ///
     /// Not carried: the point it zeroes (+0xC0..+0xC8), which is zero whatever sets the target (`ClearMoveTarget` zeroes it
     /// too) and has no field here; and the aim byte (+0xF7: aim at the target's strike point, not its position), which is 1
     /// from both callers that set a target here (`Drive` pushes 1 at 0x007A8EF4, `MoveUpdate` at 0x007A9427), so
-    /// [`crate::strafe::aim_point`] aims at the strike point. Its third caller, `CSSubActionHandler::TurnToward` (0x007A5345,
+    /// [`crate::ai::strafe::aim_point`] aims at the strike point. Its third caller, `CSSubActionHandler::TurnToward` (0x007A5345,
     /// the one that passes -1 for a turn to a point and 0 for an owner with a ranged weapon), sets no move target in Paragon:
-    /// [`crate::carrier::turn_to_face`] gives the controller the way to that same point each run ([`crate::turn_goal`]
+    /// [`crate::game::carrier::turn_to_face`] gives the controller the way to that same point each run ([`crate::game::combat::attack::turn_goal`]
     /// chooses the strike point or the position by the same ranged test), and its call is that function's to port.
     pub fn set_move_target(&mut self, target: u32) {
-        if target == crate::OBJECT_INVALID {
+        if target == crate::scripting::value::OBJECT_INVALID {
             return;
         }
         self.move_target = Some(target);
     }
 
-    /// The approach range's answer (`IsWithinCombatApproachRange` 0x006A8380, [`crate::strafe::within_approach_range`]) as the
+    /// The approach range's answer (`IsWithinCombatApproachRange` 0x006A8380, [`crate::ai::strafe::within_approach_range`]) as the
     /// drive (0x007A8EEC) and the move update (0x007A941F) carry it out: its target is set as the move target
     /// ([`Self::set_move_target`]), none clears it ([`Self::clear_move_target`]).
     pub fn take_move_target(&mut self, target: Option<u32>) {
@@ -330,7 +330,7 @@ impl<N> MovementController<N> {
     /// left for a new move; the speed is 0 as that update makes it; and the stop clip is asked of the walk system
     /// (`stop_pending`) where no clip is held.
     pub fn stop_moving(&mut self) {
-        use crate::drive::Mover;
+        use crate::ai::drive::Mover;
         if !matches!(self.mover(), Mover::Moving | Mover::Turning) {
             return; // JZ at 0x00763820 (state 0) and at 0x00763825 (state 3)
         }
@@ -469,7 +469,7 @@ impl<N> MovementController<N> {
     /// 1 or 2, walking or running (`CMP [ESI+0xB20], 2` / `1`, 0x006A3BDA), as [`Self::mover`] reads it. Stopping (3), turning
     /// (4) and standing (0) place a hard one.
     pub fn stamps_soft(&self) -> bool {
-        self.mover() == crate::drive::Mover::Moving
+        self.mover() == crate::ai::drive::Mover::Moving
     }
 
     /// Its facing, the engine's bearing in degrees (-180 to 180, 0 along +y, counter-clockwise): `Vector3::ToAngle`
@@ -481,9 +481,11 @@ impl<N> MovementController<N> {
     /// `MovementController::DistanceToEnd` (0x00A63E80): the distance from a creature to its path's last point across the
     /// ground, 0 with no path (0x00A63EA2, 0x00A63EBF). The difference is taken in all four lanes (`SUBPS` at 0x00A63EFD),
     /// but only x and y are squared: the third term is `FLDZ; FMUL ST0` (0x00A63F15), 0. The squares and their sum stay on
-    /// the x87 stack, rounded once to a float (0x00A63F1B) before the root, as [`crate::in_way::length_2d`] does.
+    /// the x87 stack, rounded once to a float (0x00A63F1B) before the root, as [`crate::ai::in_way::length_2d`] does.
     pub fn distance_to_end(&self, at: Vec3) -> f32 {
-        self.path.last().map_or(0.0, |&end| crate::in_way::length_2d(at - end))
+        self.path
+            .last()
+            .map_or(0.0, |&end| crate::ai::in_way::length_2d(at - end))
     }
 
     /// Setting off (`MovementAnimController::UpdateMotion`'s mode 4, `EnterStart` 0x00A6AE30, with the controller's
@@ -738,7 +740,7 @@ impl<N> MovementController<N> {
 
     /// Whether the stop is over (`MovementController::Update` 0x00A644E0, state 3, 0x00A64575..0x00A6458D), after the anim
     /// controller's update: in state 3 with the byte +0x74 clear (`drawn`, 0x00A64580), or the anim controller's mode (+0x54)
-    /// out of its start, stop and turn ([`crate::end_shared::MODE_START_STOP_TURN`], `TEST [EAX+0x54], 0x1C` at 0x00A64589:
+    /// out of its start, stop and turn ([`crate::game::end_shared::MODE_START_STOP_TURN`], `TEST [EAX+0x54], 0x1C` at 0x00A64589:
     /// `transition_held` false, Paragon's anim controller being in those modes exactly while it holds their clip). The caller
     /// then ends it ([`Self::end_stop`]); a creature not drawn ends its stop at once, its stop clip held or not.
     pub fn stop_over(&self, drawn: bool, transition_held: bool) -> bool {
@@ -777,7 +779,7 @@ impl<N> MovementController<N> {
 
     /// `MovementController::IsMoving` (0x00A630E0): false at once for a controller that is off (the byte +0x75 clear,
     /// 0x00A630E4: `enabled` false, a creature a conversation or a cutscene has bound,
-    /// [`crate::World::movement_enabled`]). Else the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D), or,
+    /// [`crate::world::World::movement_enabled`]). Else the state not 0 (the byte +0x76 `SetState` 0x00A63800 keeps, 0x00A6382D), or,
     /// with an anim controller (+0x70) and the byte +0x74 set (`drawn`, `CCCreature::SetVisible`), the anim controller
     /// still active ([`Self::anim_active`], its +0x70, 0x00A630F9): a creature gone idle whose movement tree has not yet
     /// faded. The two bytes ORed hold 0 or 1 alone (`SETNZ` at 0x00A6382D; 1 at 0x00A69CAA, 0 at 0x00A69E1F and
@@ -797,7 +799,7 @@ impl<N> MovementController<N> {
     /// 0x007A8E77): its direction, the gait, and the creature driven. The path of a click or a script the keys cut is dropped
     /// (`StopMovement`, 0x006A9430). The desired facing (`SetDesiredFacing` 0x00A638B0) is the walk's own turn toward its way
     /// (walk.rs): INFERRED (#169), a standing creature's turn to the heading before it sets off is not the controller's.
-    pub fn give_drive(&mut self, apply: &crate::drive::Apply) {
+    pub fn give_drive(&mut self, apply: &crate::ai::drive::Apply) {
         // `SetDesiredDirection` stores `Vector3::Normalized` (0x00451A30, called at 0x007A23D5) of what it is given:
         // (1, 0) for a direction of 1 mm or less.
         let direction = apply.direction.normalized();
@@ -816,8 +818,8 @@ impl<N> MovementController<N> {
 
     /// The controller's state as the drive reads it (the creature's +0xB20): a drive given and not yet stepped (the walk
     /// system takes the controller to its first state next) counts as moving, as `SetMoving` makes it at once.
-    pub fn mover(&self) -> crate::drive::Mover {
-        use crate::drive::Mover;
+    pub fn mover(&self) -> crate::ai::drive::Mover {
+        use crate::ai::drive::Mover;
         match self.motion {
             Motion::Idle if self.is_walking() => Mover::Moving,
             Motion::Idle => Mover::Idle,
@@ -832,7 +834,7 @@ impl<N> MovementController<N> {
     /// (`StopMoving` 0x00763810: [`Self::stop_moving`]). The direction is the one the last update kept, not the keys now:
     /// during a pause none ran.
     pub fn stop_if_no_input(&mut self, kept: Vec3) {
-        if crate::drive::steering::PlayerSteering::ends_drive(kept, self.driven) {
+        if crate::ai::drive::steering::PlayerSteering::ends_drive(kept, self.driven) {
             self.stop_moving();
         }
     }
@@ -887,8 +889,8 @@ mod set_state_tests {
     }
 
     /// The drive's ask (`Drive` 0x007A8C20 calls `SetMoving` at 0x007A8E7E with the drive's run flag).
-    fn drive(run: bool) -> crate::drive::Apply {
-        crate::drive::Apply {
+    fn drive(run: bool) -> crate::ai::drive::Apply {
+        crate::ai::drive::Apply {
             direction: Vec2::new(0.0, 1.0),
             facing: Vec2::new(0.0, 1.0),
             run,
@@ -949,7 +951,7 @@ mod set_state_tests {
             let mut w = MovementController::<()>::default();
             w.give_drive(&drive(run));
             w.set_state(Motion::Moving);
-            assert_eq!(w.mover(), crate::drive::Mover::Moving, "run {run}");
+            assert_eq!(w.mover(), crate::ai::drive::Mover::Moving, "run {run}");
             assert!(w.stamps_soft(), "run {run}");
         }
     }
@@ -1042,10 +1044,10 @@ mod set_state_tests {
     #[test]
     fn set_move_target_0x007a3400_minus_one_changes_nothing() {
         let mut w = walker_in(Motion::Moving);
-        w.set_move_target(crate::OBJECT_INVALID);
+        w.set_move_target(crate::scripting::value::OBJECT_INVALID);
         assert_eq!(w.move_target, Some(TARGET));
         let mut none = MovementController::<()>::default();
-        none.set_move_target(crate::OBJECT_INVALID);
+        none.set_move_target(crate::scripting::value::OBJECT_INVALID);
         assert_eq!(none.move_target, None);
     }
 
@@ -1225,7 +1227,7 @@ mod set_state_tests {
     /// none.
     #[test]
     fn set_state_0x00a63800_tells_the_anim_controller_the_state() {
-        use crate::movement::{MoveFlags, MoveInput, anim_move_flags};
+        use crate::ai::movement::{MoveFlags, MoveInput, anim_move_flags};
         let input = MoveInput {
             move_direction: Vec3::X,
             desired_facing: Vec3::X,
@@ -1351,7 +1353,7 @@ mod turn_end_tests {
     //! `Commands::TurnEnd` (0x00746E10) on a creature's controller: `SetDesiredFacing` (0x00A638B0) of the zero vector, then
     //! `SetState(0)` (0x00A63800), before `EndShared` (0x00746900).
     use super::*;
-    use crate::end_shared::end_controller;
+    use crate::game::end_shared::end_controller;
 
     /// Fixture: an object id a move target names.
     const TARGET: u32 = 7;
@@ -1455,8 +1457,8 @@ mod start_restart_tests {
     //! `UpdateMotion` (0x00A6BD80) in mode 4 begins the start again for a run.
 
     use super::*;
-    use crate::movement::MoveFlags;
-    use crate::movement::transition::restarts_start;
+    use crate::ai::movement::MoveFlags;
+    use crate::ai::movement::transition::restarts_start;
 
     /// Fixture: a walking speed (an appearance's Game_WalkSpeed), metres a second.
     const WALK: f32 = 1.5;
@@ -1547,7 +1549,7 @@ mod start_restart_tests {
         w.stop_row = STOP_ROW;
         w.enter_start_mode();
         assert_eq!(w.stop_row, 0);
-        assert_eq!(crate::movement::transition::stop_row(w.stop_row), None);
+        assert_eq!(crate::ai::movement::transition::stop_row(w.stop_row), None);
     }
 
     /// Setting off from idle (`UpdateMotion` 0x00A6BDA2: mode 1 to 4) enters the start: the phase and the stop row go with
@@ -2066,7 +2068,7 @@ mod steering_tests {
         assert!(walker.stop_pending);
         let mut starting = driven_walker();
         starting.held = Some(Held {
-            kind: crate::movement::transition::Kind::Start,
+            kind: crate::ai::movement::transition::Kind::Start,
             row: 3,
             node: (),
         });
@@ -2145,7 +2147,7 @@ mod steering_tests {
             next: 1,
             ..Default::default()
         };
-        let apply = crate::drive::Apply {
+        let apply = crate::ai::drive::Apply {
             direction: Vec2::Y,
             facing: Vec2::Y,
             run: true,
@@ -2158,13 +2160,13 @@ mod steering_tests {
         assert_eq!(walker.desired_facing, Vec3::Y);
         assert_eq!(
             walker.mover(),
-            crate::drive::Mover::Moving,
+            crate::ai::drive::Mover::Moving,
             "given and not yet stepped counts as moving"
         );
     }
 
-    fn drive_toward(direction: Vec2) -> crate::drive::Apply {
-        crate::drive::Apply {
+    fn drive_toward(direction: Vec2) -> crate::ai::drive::Apply {
+        crate::ai::drive::Apply {
             direction,
             facing: Vec2::Y,
             run: false,
@@ -2211,7 +2213,7 @@ mod steering_tests {
     /// The creature's +0xB20 as the drive reads it: each state its own, an idle controller with a way counted as moving.
     #[test]
     fn the_mover_state_is_the_controllers() {
-        use crate::drive::Mover;
+        use crate::ai::drive::Mover;
         let mut walker = MovementController::<()>::default();
         assert_eq!(walker.mover(), Mover::Idle);
         for (state, mover) in [
@@ -2695,13 +2697,13 @@ mod update_tests {
     }
 
     /// `FollowPath` (0x00A64350) keeps `DistanceToEnd` as the distance left (+0xE8): on a straight path, a frame's step along
-    /// it ([`crate::movement::aim_along_path`]) takes that much off.
+    /// it ([`crate::ai::movement::aim_along_path`]) takes that much off.
     #[test]
     fn the_distance_to_the_end_drops_by_the_step_taken_along_a_straight_path() {
         let walker = walker_on(vec![Vec3::ZERO, Vec3::new(3.0, 4.0, 0.0)]);
         let ground = [Vec2::ZERO, Vec2::new(3.0, 4.0)];
         assert_eq!(walker.distance_to_end(Vec3::ZERO), 5.0);
-        let advance = crate::movement::aim_along_path(Vec2::ZERO, &ground, 1, 0.0, 1.0, Vec2::new(0.6, 0.8));
+        let advance = crate::ai::movement::aim_along_path(Vec2::ZERO, &ground, 1, 0.0, 1.0, Vec2::new(0.6, 0.8));
         let after = walker.distance_to_end(Vec3::new(advance.position.x, advance.position.y, 0.0));
         assert!((after - 4.0).abs() < 1e-6, "{after}");
     }
@@ -2785,7 +2787,7 @@ mod update_tests {
 #[cfg(test)]
 mod move_weight_tests {
     use super::*;
-    use crate::movement::WEIGHT_RATE;
+    use crate::ai::movement::WEIGHT_RATE;
 
     /// Fixture: a frame, seconds.
     const FRAME: f32 = 0.1;
@@ -2840,7 +2842,7 @@ mod move_weight_tests {
 #[cfg(test)]
 mod hard_stop_tests {
     use super::*;
-    use crate::movement::transition::Kind;
+    use crate::ai::movement::transition::Kind;
 
     /// Fixture: an object id a move target names.
     const TARGET: u32 = 7;
@@ -3078,7 +3080,7 @@ mod hard_stop_tests {
 #[cfg(test)]
 mod on_enter_idle_mode_tests {
     use super::*;
-    use crate::movement::transition::Kind;
+    use crate::ai::movement::transition::Kind;
 
     /// Fixture: the row of a held transition clip.
     const ROW: i32 = 3;
@@ -3201,7 +3203,7 @@ mod push_anim_input_tests {
         w.stop_at_end();
         let input = w.push_anim_input(true, 0.0, false).unwrap();
         assert_eq!(input.speed, 0.0);
-        assert!(!crate::movement::compute_move_flags(&input).moves());
+        assert!(!crate::ai::movement::compute_move_flags(&input).moves());
     }
 
     /// `SetInput` keeps the last input's height as the previous one (0x00A6B186..0x00A6B1F6): a second push has the first's.
@@ -3238,7 +3240,7 @@ mod update_anim_controller_tests {
     //! `MovementController::UpdateAnimController` (0x00A63CE0): `PushAnimInput` (0x00A63520), then, with an anim controller,
     //! `MovementAnimController::Update` (0x00A6BF00).
     use super::*;
-    use crate::movement::{MoveFlags, compute_move_flags};
+    use crate::ai::movement::{MoveFlags, compute_move_flags};
 
     /// Fixture: a stop clip's row its clips' event 25 named.
     const STOP_ROW: i32 = 74;
@@ -3346,7 +3348,7 @@ mod is_moving_tests {
     //! `MovementController::IsMoving` (0x00A630E0): off (+0x75 clear) never; on, the state not idle (+0x76), or, drawn (+0x74) with an anim controller
     //! (+0x70), the anim controller still active (its +0x70).
     use super::*;
-    use crate::movement::transition::Kind;
+    use crate::ai::movement::transition::Kind;
 
     const NOT_IDLE: [Motion; 3] = [Motion::Moving, Motion::Stopping, Motion::Turning];
 
@@ -3485,7 +3487,7 @@ mod is_moving_tests {
 #[cfg(test)]
 mod slope_factor_tests {
     use super::*;
-    use crate::movement::SLOPE_CUT;
+    use crate::ai::movement::SLOPE_CUT;
 
     /// Ground sloping up toward +y at 30 degrees: its normal leans back, (0, -sin 30, cos 30).
     const UP_30: Vec3 = Vec3::new(0.0, -0.5, 0.866_025_4);
@@ -3614,8 +3616,8 @@ mod slope_factor_tests {
 #[cfg(test)]
 mod on_anim_event {
     use super::*;
-    use crate::movement::MoveFlags;
-    use crate::movement::transition::{Held, Kind, RUN_LOOP_ROWS, WALK_LOOP_ROWS};
+    use crate::ai::movement::MoveFlags;
+    use crate::ai::movement::transition::{Held, Kind, RUN_LOOP_ROWS, WALK_LOOP_ROWS};
 
     /// A controller moving (mode 2: no transition held) with its tree at `run` (paramWalk the rest), going backward or not.
     fn moving(run: f32, backward: bool) -> MovementController {
@@ -3699,7 +3701,10 @@ mod on_anim_event {
     fn on_anim_event_0x00a6bfa0_a_zeroed_tree_ties_and_stores() {
         let mut c = moving(0.8, false);
         c.weights = None;
-        assert_eq!(c.loop_weights(), crate::movement::transition::LoopWeights::default());
+        assert_eq!(
+            c.loop_weights(),
+            crate::ai::movement::transition::LoopWeights::default()
+        );
         c.on_set_transition(RUN_LOOP_ROWS[0], 75);
         assert_eq!(c.stop_row, 75);
         c.on_set_transition(WALK_LOOP_ROWS[0], 74);

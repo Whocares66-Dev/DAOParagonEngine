@@ -236,9 +236,9 @@ impl crate::world::World {
             o.state.insert("group", group as i32);
         }
         if let Some(level) = r.ai_level {
-            crate::party::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
+            crate::game::party::ccobject_set_ai_level(self, object, level); // CALL [EDX + 0x150] at 0x0069B18B
             if let Some(o) = self.get_mut(object) {
-                o.state.insert(crate::party::AI_LOCK, 1);
+                o.state.insert(crate::game::party::AI_LOCK, 1);
             }
         }
         if let Some(dialog) = r.conversation.as_ref()
@@ -489,7 +489,7 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// (0x0067F1EC) is never taken: that one caller passes the client's player, which the load always has.
 pub fn raise_area_load_special_event(world: &mut World, area: u32, saved: bool) {
     let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
-    let controlled = crate::party::controlled(world);
+    let controlled = crate::game::party::controlled(world);
     if world.get(controlled).is_some() {
         e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
     }
@@ -565,7 +565,7 @@ pub fn area_load_steps(world: &mut World, area: u32, saved: bool) {
     let saved_step = SAVED_LOAD_STEP * i32::from(saved);
     for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
         let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
-        let controlled = crate::party::controlled(world);
+        let controlled = crate::game::party::controlled(world);
         if world.get(controlled).is_some() {
             e.creator = controlled; // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
         }
@@ -778,8 +778,8 @@ mod tests {
     use super::*;
 
     /// A world with one placed creature, the object whose listeners `EventListener::ReadFromGff3` (0x00706290) fills.
-    fn listened() -> (crate::World, u32) {
-        let mut world = crate::World::default();
+    fn listened() -> (crate::world::World, u32) {
+        let mut world = crate::world::World::default();
         let id = world.add(crate::world::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         (world, id)
     }
@@ -885,7 +885,7 @@ mod tests {
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
         w.get_mut(t).unwrap().disabled_events.clear();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        crate::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
+        crate::scripting::functions::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
     }
 
@@ -897,7 +897,7 @@ mod tests {
         let t = trigger_with(&mut w, &InstanceReactions::default());
         assert!(kinds_to(&mut w, t).contains(&SPAWN));
         let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        crate::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
+        crate::scripting::functions::Functions::new(&mut w).set_location(t, other, Vec3::ZERO, None);
         assert!(!kinds_to(&mut w, t).contains(&SPAWN));
     }
 
@@ -915,7 +915,7 @@ mod tests {
             Vec3::ZERO,
         );
         let at = Vec3::new(3.0, 4.0, 0.0);
-        crate::Functions::new(&mut w).set_location(t, area, at, None);
+        crate::scripting::functions::Functions::new(&mut w).set_location(t, area, at, None);
         let o = w.get(t).unwrap();
         assert_eq!((o.area, o.position), (area, at));
         assert!(kinds_to(&mut w, t).contains(&SPAWN), "the first entry's SPAWN queued");
@@ -1153,10 +1153,10 @@ mod tests {
     #[test]
     fn read_fields_0x0069b179_no_ai_level_leaves_it_unlocked() {
         let (mut w, c) = listened();
-        let before = crate::ai_level(&w, c);
+        let before = crate::game::party::ai_level(&w, c);
         w.read_instance_reactions(c, &InstanceReactions::default());
-        assert_eq!(crate::ai_level(&w, c), before);
-        assert!(!w.get(c).unwrap().state.contains_key(crate::party::AI_LOCK));
+        assert_eq!(crate::game::party::ai_level(&w, c), before);
+        assert!(!w.get(c).unwrap().state.contains_key(crate::game::party::AI_LOCK));
     }
 
     /// The instance's AILevel with nothing else written.
@@ -1173,7 +1173,7 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(3));
-        assert_eq!(crate::ai_level(&w, c), 3);
+        assert_eq!(crate::game::party::ai_level(&w, c), 3);
     }
 
     /// 0x00699FC4: the value is stored as given, with none of `AIMaster::SetAILevel`'s 0..=4 guard (0x0064B40C): a level
@@ -1183,11 +1183,11 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(7));
-        assert_eq!(crate::ai_level(&w, c), 7);
+        assert_eq!(crate::game::party::ai_level(&w, c), 7);
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(-1));
-        assert_eq!(crate::ai_level(&w, c), -1);
+        assert_eq!(crate::game::party::ai_level(&w, c), -1);
     }
 
     /// 0x00699FC0 reads no lock (+0x2B4): an object already locked still takes the level, and stays locked (0x0069B18D).
@@ -1197,11 +1197,11 @@ mod tests {
         {
             let o = w.get_mut(c).unwrap();
             o.state.insert("ai_level", 1);
-            o.state.insert(crate::party::AI_LOCK, 1);
+            o.state.insert(crate::game::party::AI_LOCK, 1);
         }
         w.read_instance_reactions(c, &ai_level_only(3));
-        assert_eq!(crate::ai_level(&w, c), 3);
-        assert_eq!(w.get(c).unwrap().state.get(crate::party::AI_LOCK), Some(&1));
+        assert_eq!(crate::game::party::ai_level(&w, c), 3);
+        assert_eq!(w.get(c).unwrap().state.get(crate::game::party::AI_LOCK), Some(&1));
     }
 
     /// 0x00699FC0 has no test of the level held (unlike ForScript_SetAILevel's at 0x0064B491): the same level is stored
@@ -1211,8 +1211,8 @@ mod tests {
         let (mut w, c) = listened();
         w.get_mut(c).unwrap().state.insert("ai_level", 2);
         w.read_instance_reactions(c, &ai_level_only(2));
-        assert_eq!(crate::ai_level(&w, c), 2);
-        assert_eq!(w.get(c).unwrap().state.get(crate::party::AI_LOCK), Some(&1));
+        assert_eq!(crate::game::party::ai_level(&w, c), 2);
+        assert_eq!(w.get(c).unwrap().state.get(crate::game::party::AI_LOCK), Some(&1));
     }
 
     /// The object's instance block with these EventListeners records, in the file's order.
@@ -1725,7 +1725,7 @@ mod tests {
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_is_40_after_a_fresh_load() {
         let (mut w, hero, _, area) = area_with_two();
-        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         raise_area_load_special_event(&mut w, area, false);
         assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, hero)]);
         assert_eq!(AREALOAD_SPECIAL, 40);
@@ -1735,7 +1735,7 @@ mod tests {
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_is_41_after_a_saves_load() {
         let (mut w, hero, _, area) = area_with_two();
-        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         raise_area_load_special_event(&mut w, area, true);
         assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL + 1, hero)]);
     }
@@ -1745,7 +1745,11 @@ mod tests {
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_its_creator_is_the_controlled_creature() {
         let (mut w, hero, a, area) = area_with_two();
-        assert!(crate::set_selection_list(&mut w, &[a, hero], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[a, hero],
+            true
+        ));
         raise_area_load_special_event(&mut w, area, false);
         assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, a)]);
     }
@@ -1759,10 +1763,16 @@ mod tests {
         w.party_state.selection.clear();
         w.party_state.selection.push(0x7fff_0000);
         raise_area_load_special_event(&mut w, area, false);
-        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL, crate::OBJECT_INVALID)]);
+        assert_eq!(
+            drained(&mut w),
+            [(area, AREALOAD_SPECIAL, crate::scripting::value::OBJECT_INVALID)]
+        );
         w.party_state.selection.clear();
         raise_area_load_special_event(&mut w, area, true);
-        assert_eq!(drained(&mut w), [(area, AREALOAD_SPECIAL + 1, crate::OBJECT_INVALID)]);
+        assert_eq!(
+            drained(&mut w),
+            [(area, AREALOAD_SPECIAL + 1, crate::scripting::value::OBJECT_INVALID)]
+        );
     }
 
     /// `CCArea::RaiseAreaLoadSpecialEvent` (0x0067F1C0) writes the event's type (+0x20, 0x0067F252) and creator (+0x24,
@@ -1771,11 +1781,11 @@ mod tests {
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_leaves_the_events_target_unset() {
         let (mut w, hero, _, area) = area_with_two();
-        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         raise_area_load_special_event(&mut w, area, false);
         let (to, q) = w.next_due_to().unwrap();
         assert_eq!(to, area);
-        assert_eq!(q.event.target, crate::OBJECT_INVALID);
+        assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
         assert!(w.next_due_to().is_none());
     }
 
@@ -1784,23 +1794,26 @@ mod tests {
     /// with the type switched off on it, and nothing else runs.
     #[test]
     fn raise_area_load_special_event_0x0067f1c0_runs_the_areas_script_though_switched_off() {
-        struct Table(std::collections::HashMap<String, std::sync::Arc<crate::Script>>);
-        impl crate::Scripts for Table {
-            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::Script>> {
+        struct Table(std::collections::HashMap<String, std::sync::Arc<crate::scripting::machine::Script>>);
+        impl crate::scripting::events::Scripts for Table {
+            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
                 self.0.get(name).cloned()
             }
         }
         let (mut w, hero, a, area) = area_with_two();
-        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         let a_script = w.get_mut(area).unwrap();
         a_script.script = "rec".into();
         a_script.disabled_events.insert(AREALOAD_SPECIAL);
         w.get_mut(a).unwrap().script = "rec".into();
         w.get_mut(hero).unwrap().script = "rec".into();
-        let rec = std::sync::Arc::new(crate::Script::assemble("rec", vec![crate::Op::Retn]));
+        let rec = std::sync::Arc::new(crate::scripting::machine::Script::assemble(
+            "rec",
+            vec![crate::scripting::machine::Op::Retn],
+        ));
         let mut table = Table([("rec".to_owned(), rec)].into_iter().collect());
         raise_area_load_special_event(&mut w, area, false);
-        let done = crate::dispatch(&mut w, &mut table, None);
+        let done = crate::scripting::events::dispatch(&mut w, &mut table, None);
         assert_eq!(
             done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
             [(area, AREALOAD_SPECIAL)]
@@ -1812,7 +1825,7 @@ mod tests {
     fn at_the_load_steps(kind: i32) -> (World, u32, u32, u32) {
         let (mut w, hero, a, area) = area_with_two();
         w.get_mut(hero).unwrap().area = area;
-        assert!(crate::set_selection_list(&mut w, &[hero], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[hero], true));
         w.begin_loading(kind);
         drained(&mut w);
         (w, hero, a, area)
@@ -1864,7 +1877,7 @@ mod tests {
         let module = w.module();
         assert_eq!(
             drained(&mut w).first(),
-            Some(&(module, POST_TRANSITION, crate::OBJECT_INVALID))
+            Some(&(module, POST_TRANSITION, crate::scripting::value::OBJECT_INVALID))
         );
     }
 
@@ -1946,7 +1959,11 @@ mod tests {
     #[test]
     fn area_load_steps_0x006c8ef0_the_load_exits_creator_is_the_controlled_creature() {
         let (mut w, hero, a, area) = at_the_load_steps(7);
-        assert!(crate::set_selection_list(&mut w, &[a, hero], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[a, hero],
+            true
+        ));
         area_load_steps(&mut w, area, false);
         let got: Vec<_> = drained(&mut w).into_iter().filter(|e| matches!(e.1, 38 | 39)).collect();
         assert_eq!(got, [(area, 38, a), (area, 39, a)]);
@@ -1963,7 +1980,7 @@ mod tests {
             if matches!(q.event.kind, 38 | 39) {
                 seen += 1;
                 assert_eq!(to, area);
-                assert_eq!(q.event.target, crate::OBJECT_INVALID);
+                assert_eq!(q.event.target, crate::scripting::value::OBJECT_INVALID);
                 assert!(q.event.ints.is_empty() && q.event.strings.is_empty() && q.event.objects.is_empty());
             }
         }
@@ -1983,7 +2000,7 @@ mod tests {
         assert_eq!(
             drained(&mut w),
             [
-                (module, POST_TRANSITION, crate::OBJECT_INVALID),
+                (module, POST_TRANSITION, crate::scripting::value::OBJECT_INVALID),
                 (area, AREALOAD_SPECIAL, hero),
                 (area, AREALOAD_PRELOADEXIT, hero),
                 (area, AREALOAD_POSTLOADEXIT, hero),
@@ -2010,9 +2027,9 @@ mod tests {
                 vec![(50, "any".into(), "list_script".into())]
             }
         }
-        struct Scripted(std::sync::Arc<crate::Script>);
-        impl crate::Scripts for Scripted {
-            fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::Script>> {
+        struct Scripted(std::sync::Arc<crate::scripting::machine::Script>);
+        impl crate::scripting::events::Scripts for Scripted {
+            fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
                 Some(self.0.clone())
             }
         }
@@ -2021,14 +2038,14 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         w.get_mut(area).unwrap().list = "list_one".into();
         w.get_mut(area).unwrap().script = "area_script".into();
-        crate::party::join_new_game(&mut w);
+        crate::game::party::join_new_game(&mut w);
         enter_area(&mut w, area);
         area_load_steps(&mut w, area, false);
-        let mut scripts = Scripted(std::sync::Arc::new(crate::Script::assemble(
+        let mut scripts = Scripted(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
             "rec",
-            vec![crate::Op::Retn],
+            vec![crate::scripting::machine::Op::Retn],
         )));
-        let done = crate::dispatch(&mut w, &mut scripts, Some(&Table));
+        let done = crate::scripting::events::dispatch(&mut w, &mut scripts, Some(&Table));
         let ran: Vec<(u32, i32)> = done
             .ran
             .iter()
@@ -2245,8 +2262,8 @@ mod tests {
 #[cfg(test)]
 // Contracts of `CCObject::ReadFields` 0x0069AAD0 on an `.are` instance's reaction block, through core's public API.
 mod object_read_fields {
-    use crate::area_rules::{InstanceReactions, LAST_HOSTILE_ACTOR};
     use crate::math::Vec3;
+    use crate::world::area::{InstanceReactions, LAST_HOSTILE_ACTOR};
 
     /// 0x0069B0CB: a field the instance has replaces the object's value; one it lacks leaves it. The override pair is the
     /// `reaction_override` state (present while overridden, its value the hostility).
@@ -2373,7 +2390,7 @@ mod object_read_fields {
         assert_eq!(o.state.get("immortal"), Some(&1));
         assert!(o.disabled_events.contains(&TEMPLATE_OFF) && o.disabled_events.contains(&INSTANCE_OFF));
         assert_eq!(o.state.get("group"), Some(&(INSTANCE_GROUP as i32)));
-        assert_eq!(crate::ai_level(&w, c), INSTANCE_AI_LEVEL);
+        assert_eq!(crate::game::party::ai_level(&w, c), INSTANCE_AI_LEVEL);
         assert_eq!(o.state.get("ai_level_lock"), Some(&1));
         assert_eq!(o.strings.get("dialog").map(String::as_str), Some("instance_dlg"));
         assert_eq!(o.state.get("has_conversation"), Some(&1));

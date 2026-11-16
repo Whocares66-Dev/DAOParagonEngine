@@ -37,7 +37,7 @@ pub(super) fn null_effect() -> Value {
 /// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a
 /// duration type of 1 to 4 or 6 kept, any other made PERMANENT (3); the duration set for a
 /// TEMPORARY one alone, in whole milliseconds (seconds times the double 1000.0 at 0x00AEBC00, `ftol` at 0x0065C79A:
-/// truncated toward zero, a negative one kept, [`crate::ai_slice::ms_of`]); the creator through
+/// truncated toward zero, a negative one kept, [`crate::ai::ai_slice::ms_of`]); the creator through
 /// `SetCreatorFromObjectId` (0x0079F410, called at 0x0065C7B4: an area of effect's own creator in place of the area,
 /// [`creator_of`]); the ability as given.
 fn prepare(world: &World, e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, ability: i32) {
@@ -47,7 +47,7 @@ fn prepare(world: &World, e: &mut EffectData, duration_type: i32, duration: f32,
         DURATION_PERMANENT
     };
     if duration_type == DURATION_TEMPORARY {
-        e.duration = crate::ai_slice::ms_of(duration) / crate::ai_slice::MS_PER_SECOND;
+        e.duration = crate::ai::ai_slice::ms_of(duration) / crate::ai::ai_slice::MS_PER_SECOND;
     }
     e.creator = creator_of(world, creator);
     e.ability = ability;
@@ -515,7 +515,7 @@ impl Functions<'_> {
                 let ability = m.pop_int()?;
                 let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
                 e.duration_type = duration_type;
-                e.duration = crate::ai_slice::ms_of(duration) / crate::ai_slice::MS_PER_SECOND;
+                e.duration = crate::ai::ai_slice::ms_of(duration) / crate::ai::ai_slice::MS_PER_SECOND;
                 e.ability = ability;
                 e.ints = vec![vfx];
                 if self.world.get(target).is_some_and(|o| o.kind.is_object()) {
@@ -727,7 +727,7 @@ impl Functions<'_> {
                 // 0x006722D4, past the members' walk).
                 let Some(mut e) = e else { return Ok(()) };
                 prepare(self.world, &mut e, duration_type, duration, creator, ability);
-                for member in crate::party::members(self.world) {
+                for member in crate::game::party::members(self.world) {
                     if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
                         self.apply_effect_on_object(member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
                     }
@@ -894,14 +894,17 @@ mod tests {
     /// `ScriptCommand::EFFECTDAMAGE` (0x00662870): EffectDamage (fAmount, nType, nFlags, nImpact).
     mod effect_damage {
         use super::super::super::{EffectData, TYPE_DAMAGE};
-        use crate::Value::{Float as F, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::EFFECT_DAMAGE;
+        use crate::scripting::commands::EFFECT_DAMAGE;
         use crate::scripting::functions::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
         use crate::world::EngineData;
-        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
         use std::sync::Arc;
 
         fn made(w: &mut World, caller: u32) -> EffectData {
@@ -965,9 +968,9 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
                 creator: owner,
-                ..crate::AoeData::default()
+                ..crate::game::combat::aoe::AoeData::default()
             });
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
@@ -1010,12 +1013,15 @@ mod tests {
     /// `ScriptCommand::EFFECTIMPACT` (0x00662A00): EffectImpact (fDamage, oWeapon, nImpactVfx, nAbility, nDamageType).
     mod effect_impact {
         use super::super::super::{EffectData, TYPE_IMPACT};
-        use crate::Value::{Float as F, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::EFFECT_IMPACT;
+        use crate::scripting::commands::EFFECT_IMPACT;
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
         use crate::world::EngineData;
-        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
 
         fn made_with(w: &mut World, caller: u32, weapon: u32) -> EffectData {
             let stack = call(w, caller, EFFECT_IMPACT, &[F(7.5), O(weapon), I(8), I(9), I(2)]);
@@ -1091,9 +1097,9 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
                 creator: owner,
-                ..crate::AoeData::default()
+                ..crate::game::combat::aoe::AoeData::default()
             });
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
@@ -1112,12 +1118,15 @@ mod tests {
     /// (nProperty, fChange, nProperty2, fChange2, nProperty3, fChange3).
     mod effect_modify_property {
         use super::super::super::{EffectData, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
-        use crate::Value::{Float as F, Int as I};
         use crate::math::Vec3;
-        use crate::script_commands::{EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE};
+        use crate::scripting::commands::{EFFECT_MODIFY_PROPERTY, EFFECT_MODIFY_PROPERTY_HOSTILE};
+        use crate::scripting::value::Value::{Float as F, Int as I};
         use crate::test_support::{call, world};
         use crate::world::EngineData;
-        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
 
         fn made_with(w: &mut World, caller: u32, command: u16, properties: [i32; 3]) -> EffectData {
             let [a, b, c] = properties;
@@ -1223,9 +1232,9 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
                 creator: owner,
-                ..crate::AoeData::default()
+                ..crate::game::combat::aoe::AoeData::default()
             });
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
@@ -1246,14 +1255,17 @@ mod tests {
         use super::super::super::apply::ALL_ATTRIBUTES;
         use super::super::super::{EFFECT, EffectData, TYPE_DAMAGE, TYPE_DECREASE_PROPERTY, TYPE_MODIFY_PROPERTY};
         use super::super::null_effect;
-        use crate::combat::HEALTH;
+        use crate::game::combat::HEALTH;
         use crate::math::Vec3;
-        use crate::script_commands::{APPLY_EFFECT_MODIFY_PROPERTY, REMOVE_EFFECT_MODIFY_PROPERTY};
+        use crate::scripting::commands::{APPLY_EFFECT_MODIFY_PROPERTY, REMOVE_EFFECT_MODIFY_PROPERTY};
         use crate::scripting::value::Engine;
         use crate::test_support::call;
         use crate::world::EngineData;
         use crate::world::properties::{BASE, CURRENT, Kind, MODIFIER, Row, Rows, property};
-        use crate::{ObjectType, Value, World};
+        use crate::{
+            scripting::value::Value,
+            world::{ObjectType, World},
+        };
         use std::sync::Arc;
 
         /// A creature in an area with the hero.
@@ -1441,7 +1453,7 @@ mod tests {
                 .unwrap()
                 .effects
                 .iter()
-                .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+                .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
                 .count();
             assert_eq!(deaths, 1);
         }
@@ -1463,14 +1475,17 @@ mod tests {
     mod apply_effect_on_party {
         use super::super::super::{DURATION_TEMPORARY, EFFECT, EffectData};
         use super::super::null_effect;
-        use crate::Value::{Float as F, Int as I, Object as O};
+        use crate::game::party::{ACTIVE, AVAILABLE};
         use crate::math::Vec3;
-        use crate::party::{ACTIVE, AVAILABLE};
-        use crate::script_commands::{ENGINE_APPLY_EFFECT_ON_PARTY, SET_FOLLOWER_STATE};
+        use crate::scripting::commands::{ENGINE_APPLY_EFFECT_ON_PARTY, SET_FOLLOWER_STATE};
         use crate::scripting::value::Engine;
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::test_support::call;
         use crate::world::EngineData;
-        use crate::{ObjectType, Value, World};
+        use crate::{
+            scripting::value::Value,
+            world::{ObjectType, World},
+        };
 
         /// Fixture: an effect type with no engine handler of its own.
         const KIND: i32 = 1000;
@@ -1561,9 +1576,9 @@ mod tests {
         fn applyeffectonparty_0x00672200_the_left_out_creator_is_compared_as_given() {
             let (mut w, hero, a, _) = party();
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", w.module(), Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
                 creator: hero,
-                ..crate::AoeData::default()
+                ..crate::game::combat::aoe::AoeData::default()
             });
             let e = handle(&mut w);
             apply(&mut w, hero, e, aoe, 1);
@@ -1612,14 +1627,17 @@ mod tests {
     /// `ScriptCommand::EFFECTAREAOFEFFECT` (0x00662610): EffectAreaOfEffect (nId, rScript, nVfx).
     mod effect_area_of_effect {
         use super::super::super::{EffectData, TYPE_AOE};
-        use crate::Value::{Float as F, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::EFFECT_AREA_OF_EFFECT;
+        use crate::scripting::commands::EFFECT_AREA_OF_EFFECT;
         use crate::scripting::functions::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::test_support::{call, call_counted, world};
         use crate::world::EngineData;
-        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
         use std::sync::Arc;
 
         fn res(s: &str) -> Value {
@@ -1715,9 +1733,9 @@ mod tests {
             let module = w.module();
             let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::AoeData {
+            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
                 creator: other,
-                ..crate::AoeData::default()
+                ..crate::game::combat::aoe::AoeData::default()
             });
             for caller in [hero, area, module, aoe] {
                 assert_eq!(made(&mut w, caller, "s", 0).creator, caller);
@@ -1757,12 +1775,12 @@ mod tests {
 
     /// `ScriptCommand::SIGNALDAMAGE` (0x00662310): SignalDamage (oDamager, oTarget).
     mod signal_damage {
-        use crate::Value::Object as O;
         use crate::gui::FloatyRequest;
         use crate::math::Vec3;
-        use crate::script_commands::SIGNAL_DAMAGE;
+        use crate::scripting::commands::SIGNAL_DAMAGE;
+        use crate::scripting::value::Value::Object as O;
         use crate::test_support::{call, world};
-        use crate::{OBJECT_INVALID, ObjectType};
+        use crate::{scripting::value::OBJECT_INVALID, world::ObjectType};
 
         /// 0x00662327 then 0x00662346: the damager, then the target; nothing pushed (0x006623CE), and the request names
         /// each as popped.
@@ -1799,14 +1817,17 @@ mod tests {
 
     /// `ScriptCommand::SETPROJECTILEIMPACTEVENT` (0x00661E50): SetProjectileImpactEvent.
     mod set_projectile_impact_event {
-        use crate::Value::{Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::SET_PROJECTILE_IMPACT_EVENT;
+        use crate::scripting::commands::SET_PROJECTILE_IMPACT_EVENT;
         use crate::scripting::events::EventData;
         use crate::scripting::functions::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            scripting::value::{OBJECT_INVALID, Value},
+            world::{ObjectType, World},
+        };
         use std::sync::Arc;
 
         fn projectile(w: &mut World, area: u32) -> u32 {
@@ -1902,7 +1923,7 @@ mod tests {
             let e = event(&mut w, sample(1066));
             call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e.clone()]);
             // SetEventType on the script's event leaves the projectile's copy as it was.
-            let changed = call(&mut w, hero, crate::script_commands::SET_EVENT_TYPE, &[e, I(5)]);
+            let changed = call(&mut w, hero, crate::scripting::commands::SET_EVENT_TYPE, &[e, I(5)]);
             assert_eq!(changed.len(), 1);
             assert_eq!(impact(&w, p), Some(sample(1066)));
         }
@@ -1930,15 +1951,19 @@ mod tests {
     /// `ScriptCommand::SetEffectEngineValue` (0x00660650): SetEffectEngineInteger, Vector, Float and Object.
     mod set_effect_engine_value {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_ENGINE_OBJECT, SET_EFFECT_ENGINE_VECTOR,
         };
         use crate::scripting::functions::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, call_counted};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, World},
+        };
         use std::sync::Arc;
 
         fn handle(w: &mut World, e: EffectData) -> Value {
@@ -2139,16 +2164,20 @@ mod tests {
     /// `CGameEffect::Prepare` (0x0065C760), as the `Engine_Apply*` commands run it.
     mod prepare {
         use super::super::{DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
-        use crate::combat::aoe::AoeData;
-        use crate::commands::Location;
+        use crate::game::combat::aoe::AoeData;
+        use crate::game::commands::Location;
         use crate::math::Vec3;
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             ENGINE_APPLY_EFFECT_AT_LOCATION, ENGINE_APPLY_EFFECT_ON_OBJECT, ENGINE_APPLY_EFFECT_ON_PARTY,
         };
         use crate::scripting::functions::Functions;
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         /// Fixture: an effect type with no engine handler of its own.
         const KIND: i32 = 1000;
@@ -2318,12 +2347,20 @@ mod tests {
     /// `ScriptCommand::APPLYEFFECTONOBJECT` (0x0065CA20): Engine_ApplyEffectOnObject.
     mod apply_effect_on_object {
         use super::super::{DURATION_TEMPORARY, EFFECT, TYPE_DEATH, null_effect};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+        use crate::scripting::commands::ENGINE_APPLY_EFFECT_ON_OBJECT;
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, call_counted, creature, world};
         use crate::world::creature::{is_immortal, set_immortal};
-        use crate::{EffectData, Engine, EngineData, Functions, Machine, ObjectType, Op, Script, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+                value::{Engine, Value},
+            },
+            world::{EngineData, ObjectType, World},
+        };
         use std::sync::Arc;
 
         /// Fixture: an effect type with no engine handler of its own.
@@ -2557,13 +2594,17 @@ mod tests {
     /// `ScriptCommand::APPLYEFFECTATLOCATION` (0x0065C830): Engine_ApplyEffectAtLocation.
     mod apply_effect_at_location {
         use super::super::{DURATION_TEMPORARY, EFFECT, null_effect};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
-        use crate::commands::Location;
+        use crate::game::commands::Location;
         use crate::math::Vec3;
-        use crate::script_commands::ENGINE_APPLY_EFFECT_AT_LOCATION;
+        use crate::scripting::commands::ENGINE_APPLY_EFFECT_AT_LOCATION;
         use crate::scripting::functions::Functions;
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         /// Fixture: an effect type with no engine handler of its own.
         const KIND: i32 = 1000;
@@ -2756,12 +2797,16 @@ mod tests {
     /// `ScriptCommand::EFFECTVISUALEFFECT` (0x0065D300): ApplyEffectVisualEffect.
     mod effect_visual_effect {
         use super::super::{DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, TYPE_VISUAL_EFFECT};
-        use crate::Value::{Float as F, Int as I, Object as O};
-        use crate::combat::aoe::AoeData;
+        use crate::game::combat::aoe::AoeData;
         use crate::math::Vec3;
-        use crate::script_commands::APPLY_EFFECT_VISUAL_EFFECT;
+        use crate::scripting::commands::APPLY_EFFECT_VISUAL_EFFECT;
+        use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
         use crate::test_support::{call, set_health, world};
-        use crate::{EffectData, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::Value,
+            world::{ObjectType, World},
+        };
 
         /// ApplyEffectVisualEffect(creator, target, vfx, duration type, duration, ability) from the hero; the stack after.
         fn visual(
@@ -2945,15 +2990,19 @@ mod tests {
     /// `ScriptCommand::GETCURRENTEFFECT` (0x006604D0): GetCurrentEffect.
     mod get_current_effect {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Int as I};
-        use crate::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
+        use crate::game::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
         use crate::math::Vec3;
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_CURRENT_EFFECT, GET_EFFECT_TYPE, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID,
         };
         use crate::scripting::events::EventData;
+        use crate::scripting::value::Value::{Engine as E, Int as I};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         fn applied() -> EffectData {
             EffectData {
@@ -3120,13 +3169,17 @@ mod tests {
     /// `ScriptCommand::SETISCURRENTEFFECTVALID` (0x00660580): SetIsCurrentEffectValid.
     mod set_is_current_effect_valid {
         use super::super::EFFECT;
-        use crate::Value::{Engine as E, Int as I};
-        use crate::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
+        use crate::game::effects::apply::{EVENT_APPLY, EVENT_REMOVE};
         use crate::math::Vec3;
-        use crate::script_commands::{GET_CURRENT_EFFECT, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID};
+        use crate::scripting::commands::{GET_CURRENT_EFFECT, IS_EFFECT_VALID, SET_IS_CURRENT_EFFECT_VALID};
         use crate::scripting::events::EventData;
+        use crate::scripting::value::Value::{Engine as E, Int as I};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, ObjectType, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::Engine,
+            world::{EngineData, ObjectType, World},
+        };
 
         fn applied() -> EffectData {
             EffectData {
@@ -3147,7 +3200,7 @@ mod tests {
             w.get(o)?.current_event.as_ref()?.effects.first().map(|e| e.invalid)
         }
 
-        fn set(w: &mut World, caller: u32, value: i32) -> Vec<crate::Value> {
+        fn set(w: &mut World, caller: u32, value: i32) -> Vec<crate::scripting::value::Value> {
             call(w, caller, SET_IS_CURRENT_EFFECT_VALID, &[I(value)])
         }
 
@@ -3301,10 +3354,14 @@ mod tests {
     /// `ScriptCommand::GETEFFECTVALID` (0x0065D290): IsEffectValid.
     mod get_effect_valid {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Int as I};
-        use crate::script_commands::IS_EFFECT_VALID;
+        use crate::scripting::commands::IS_EFFECT_VALID;
+        use crate::scripting::value::Value::{Engine as E, Int as I};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, Value},
+            world::{EngineData, World},
+        };
 
         fn handle(w: &mut World, e: EffectData) -> Value {
             let id = w.keep(EngineData::Effect(e));
@@ -3405,10 +3462,14 @@ mod tests {
     /// `ScriptCommand::GetEffectValue` (0x00651270): GetEffectInteger, Float, Object and String.
     mod get_effect_value {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
-        use crate::script_commands::{GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT, GET_EFFECT_STRING};
+        use crate::scripting::commands::{GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT, GET_EFFECT_STRING};
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, World},
+        };
 
         /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
         fn effect(w: &mut World) -> Value {
@@ -3561,10 +3622,14 @@ mod tests {
     /// `ScriptCommand::SetEffectValue` (0x00651430): SetEffectInteger, Float, Object and String.
     mod set_effect_value {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Float as F, Int as I, Object as O};
-        use crate::script_commands::{SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING};
+        use crate::scripting::commands::{SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT, SET_EFFECT_STRING};
+        use crate::scripting::value::Value::{Engine as E, Float as F, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, World},
+        };
 
         /// An effect holding ints [5, 6], floats [1.5, 2.5], objects [7, 8] and strings ["a", "b"], kept by the world.
         fn effect(w: &mut World) -> Value {
@@ -3758,13 +3823,17 @@ mod tests {
     /// `ScriptCommand::GETLOCALEFFECT` (0x00657670).
     mod get_local_effect {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_EFFECT_CREATOR, GET_EFFECT_ID, GET_EFFECT_TYPE, GET_LOCAL_EFFECT, IS_EFFECT_VALID, SET_EFFECT_INTEGER,
         };
+        use crate::scripting::value::Value::{Engine as E, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         /// A stored effect: type 1000, id 7, creator 5, ints [3].
         fn stored() -> EffectData {
@@ -3958,13 +4027,17 @@ mod tests {
     /// `ScriptCommand::SETLOCALEFFECT` (0x00657800).
     mod set_local_effect {
         use super::super::EFFECT;
-        use crate::Value::{Engine as E, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::{GET_LOCAL_EFFECT, SET_EFFECT_INTEGER, SET_LOCAL_EFFECT};
+        use crate::scripting::commands::{GET_LOCAL_EFFECT, SET_EFFECT_INTEGER, SET_LOCAL_EFFECT};
         use crate::scripting::functions::Functions;
         use crate::scripting::machine::{Machine, Op, Script};
+        use crate::scripting::value::Value::{Engine as E, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         /// Game data whose objects' locals are declared first (`Data::locals_declared_first`), as the host's are.
         struct Declared;
@@ -4214,7 +4287,7 @@ mod tests {
                 call(
                     &mut w,
                     hero,
-                    crate::script_commands::GET_LOCAL_INT,
+                    crate::scripting::commands::GET_LOCAL_INT,
                     &[O(c), Value::String("E".into())]
                 ),
                 [I(9)]
@@ -4225,13 +4298,17 @@ mod tests {
     /// `ScriptCommand::GetEffectProperty` (0x0065C270), the handler of the seven effect getters.
     mod get_effect_property {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Int as I, Object as O};
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION, GET_EFFECT_CREATOR, GET_EFFECT_DURATION_TYPE,
             GET_EFFECT_FLAGS, GET_EFFECT_ID, GET_EFFECT_TYPE,
         };
+        use crate::scripting::value::Value::{Engine as E, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, OBJECT_INVALID, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, OBJECT_INVALID, Value},
+            world::{EngineData, World},
+        };
 
         /// The seven getters the handler serves.
         const GETTERS: [u16; 7] = [
@@ -4332,12 +4409,16 @@ mod tests {
     /// `ScriptCommand::EFFECT` (0x0065C460).
     mod effect_command {
         use super::super::{EFFECT, EFFECT_COMMAND};
-        use crate::Value::{Engine as E, Int as I, Object as O};
-        use crate::combat::aoe::AoeData;
+        use crate::game::combat::aoe::AoeData;
         use crate::math::Vec3;
-        use crate::script_commands::{GET_EFFECT_CREATOR, IS_EFFECT_VALID};
+        use crate::scripting::commands::{GET_EFFECT_CREATOR, IS_EFFECT_VALID};
+        use crate::scripting::value::Value::{Engine as E, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, ObjectType, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, Value},
+            world::{EngineData, ObjectType, World},
+        };
 
         fn read(w: &World, v: &Value) -> EffectData {
             let E(Engine { kind: EFFECT, id }) = v else {
@@ -4422,12 +4503,16 @@ mod tests {
     /// `ScriptCommand::SetEffectProperty` (0x0065C360), the handler of the four effect setters.
     mod set_effect_property {
         use super::super::{EFFECT, null_effect};
-        use crate::Value::{Engine as E, Int as I, Object as O};
-        use crate::script_commands::{
+        use crate::scripting::commands::{
             GET_EFFECT_CREATOR, SET_EFFECT_ABILITY_ID, SET_EFFECT_ANIMATION, SET_EFFECT_CREATOR, SET_EFFECT_FLAGS,
         };
+        use crate::scripting::value::Value::{Engine as E, Int as I, Object as O};
         use crate::test_support::{call, world};
-        use crate::{EffectData, Engine, EngineData, Value, World};
+        use crate::{
+            game::effects::EffectData,
+            scripting::value::{Engine, Value},
+            world::{EngineData, World},
+        };
 
         /// An effect each of whose fields holds its own value.
         fn effect() -> EffectData {
@@ -4577,10 +4662,10 @@ mod tests {
         use super::super::super::{
             DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
         };
-        use crate::Value::{Int as I, Object as O};
-        use crate::script_commands::REMOVE_EFFECTS_BY_PARAMETERS;
+        use crate::scripting::commands::REMOVE_EFFECTS_BY_PARAMETERS;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::{EffectData, OBJECT_INVALID};
+        use crate::{game::effects::EffectData, scripting::value::OBJECT_INVALID};
 
         fn effect(id: i32, creator: u32) -> EffectData {
             EffectData {
@@ -4592,7 +4677,7 @@ mod tests {
             }
         }
 
-        fn ids(w: &crate::World, o: u32) -> Vec<i32> {
+        fn ids(w: &crate::world::World, o: u32) -> Vec<i32> {
             w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
         }
 
@@ -4795,11 +4880,11 @@ mod tests {
         use super::super::super::{
             DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
         };
-        use crate::Value::{Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::REMOVE_ALL_EFFECTS;
+        use crate::scripting::commands::REMOVE_ALL_EFFECTS;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
-        use crate::{EffectData, OBJECT_INVALID};
+        use crate::{game::effects::EffectData, scripting::value::OBJECT_INVALID};
 
         /// Fixture: an ability inside the injury range (500001..=500099, `AbilityIsInjury` 0x00651850).
         const INJURY: i32 = 500_050;
@@ -4814,7 +4899,7 @@ mod tests {
             }
         }
 
-        fn ids(w: &crate::World, o: u32) -> Vec<i32> {
+        fn ids(w: &crate::world::World, o: u32) -> Vec<i32> {
             w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
         }
 
@@ -4939,13 +5024,13 @@ mod tests {
     }
 
     mod get_effects_or_has_effects {
-        use crate::Value::{self, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::{GET_EFFECTS, GET_HAS_EFFECTS};
+        use crate::scripting::commands::{GET_EFFECTS, GET_HAS_EFFECTS};
         use crate::scripting::value::Engine;
+        use crate::scripting::value::Value::{self, Int as I, Object as O};
         use crate::test_support::{call, creature, world};
         use crate::world::EngineData;
-        use crate::{EffectData, OBJECT_INVALID, World};
+        use crate::{game::effects::EffectData, scripting::value::OBJECT_INVALID, world::World};
 
         /// `ScriptArray::ScriptArray` (0x00A2E689): the array's type word is the element type 3 (an effect) plus 0x50.
         const EFFECT_ARRAY: u8 = 0x53;
@@ -5170,13 +5255,13 @@ mod tests {
 
     mod get_effects_by_creator {
         use super::super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_TEMPORARY};
-        use crate::Value::{self, Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::GET_EFFECTS_BY_CREATOR;
+        use crate::scripting::commands::GET_EFFECTS_BY_CREATOR;
         use crate::scripting::value::Engine;
+        use crate::scripting::value::Value::{self, Int as I, Object as O};
         use crate::test_support::{call, creature, world};
         use crate::world::{EngineData, ObjectType};
-        use crate::{EffectData, OBJECT_INVALID, World};
+        use crate::{game::effects::EffectData, scripting::value::OBJECT_INVALID, world::World};
 
         /// `ScriptArray::ScriptArray(3)` (0x00674161; 0x00A2E689 adds 0x50): an effect array.
         const EFFECT_ARRAY: u8 = 0x53;
@@ -5389,13 +5474,13 @@ mod tests {
             DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EFFECT,
         };
         use super::super::null_effect;
-        use crate::Value::{self, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::REMOVE_EFFECT;
+        use crate::scripting::commands::REMOVE_EFFECT;
         use crate::scripting::value::Engine;
+        use crate::scripting::value::Value::{self, Object as O};
         use crate::test_support::{call, creature, world};
         use crate::world::EngineData;
-        use crate::{EffectData, World};
+        use crate::{game::effects::EffectData, world::World};
 
         fn held(id: i32, duration_type: i32) -> EffectData {
             EffectData {
@@ -5521,12 +5606,12 @@ mod tests {
         use super::super::super::{
             DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY,
         };
-        use crate::Value::{Int as I, Object as O};
         use crate::math::Vec3;
-        use crate::script_commands::REMOVE_EFFECTS_BY_CREATOR;
+        use crate::scripting::commands::REMOVE_EFFECTS_BY_CREATOR;
+        use crate::scripting::value::Value::{Int as I, Object as O};
         use crate::test_support::{call, creature, world};
         use crate::world::ObjectType;
-        use crate::{EffectData, OBJECT_INVALID, World};
+        use crate::{game::effects::EffectData, scripting::value::OBJECT_INVALID, world::World};
 
         fn by(id: i32, creator: u32) -> EffectData {
             EffectData {

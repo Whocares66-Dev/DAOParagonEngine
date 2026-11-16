@@ -1118,7 +1118,7 @@ impl Camera {
     }
 
     /// `CameraControllerExplore::ApplyOrbit` (0x0076EFA0), the explore update's step after the focus: with the rig's orbit
-    /// or look-at gone (`rig_orbit`, [`crate::Interface::rig_orbit`]: a switch of mode cleared them), the orbit is started
+    /// or look-at gone (`rig_orbit`, [`crate::gui::Interface::rig_orbit`]: a switch of mode cleared them), the orbit is started
     /// anew (`CameraRig::StartOrbit` 0x006C4790): the rig's far pitch (+0x50) is its pitch (+0x20, 0x006C49E5), and the
     /// record's turn and tilt lag (+0x80, +0x84) and zoom speed (+0x8C) start at 0. Then each frame `SetOrbit`
     /// (0x006C30D0) and `SetLookAt` (0x006C3130) hand the rig the pivot, the focus plus [`Camera::get_pivot_offset`], which
@@ -1312,7 +1312,7 @@ impl Camera {
 
     /// `CameraControllerBase::UpdateTargetHeight` (0x007EEA70): the pivot's height (+0x2C) eased toward the followed
     /// creature's, `tall` (its slot +0x1B0, `CCCreature::GetHeight`, asked whether it is on the follow list +0x34:
-    /// [`crate::creature_get_height`]). A gap under [`TARGET_HEIGHT_SNAP`] is closed at once (0x007EEB1A); a wider one by
+    /// [`crate::world::objects::creature_get_height`]). A gap under [`TARGET_HEIGHT_SNAP`] is closed at once (0x007EEB1A); a wider one by
     /// the gap over [`TARGET_HEIGHT_EASE_SECONDS`] times the frame, the whole gap at most (0x007EEB2C), down where the
     /// height is over the creature's (the -1.0 at 0x00AF0E48) and up otherwise.
     ///
@@ -1397,7 +1397,7 @@ impl Camera {
     ///
     /// The viewer's point (+0xC0) then copied from the focus and the viewer registered with the current area's
     /// ChunkManager (0x0076FD0B..0x0076FD1F, `SetViewer` 0x005C97F0) keep no state of their own here: the point the
-    /// module's update streams from is the focus ([`crate::performing::ChunkOrigin::copy_focus`]).
+    /// module's update streams from is the focus ([`crate::game::performing::ChunkOrigin::copy_focus`]).
     ///
     /// Left: no creature found (the `JZ` at 0x0076FCEE, the focus kept). The snap is the explore mode's centring
     /// messages' (slot 0x20 from 0x0070C0E0, 0x0070C100 and 0x0070C140), sent while a controlled creature is followed,
@@ -1717,11 +1717,11 @@ pub struct Watched {
 /// fails (0x00770F37, 0x00770F40), and the default element (0x00C313C0, 0x00770F05) read for an index past the list's
 /// end, which the loop's index, kept under the list's size (0x00770F78), never is.
 pub fn collect_active_party_members(world: &crate::world::World) -> Vec<(u32, bool)> {
-    if crate::party::get_party(world).is_none() {
+    if crate::game::party::get_party(world).is_none() {
         return Vec::new();
     }
     let selection = &world.party_state.selection;
-    crate::party::members_in_order(world)
+    crate::game::party::members_in_order(world)
         .into_iter()
         .filter(|&m| {
             world
@@ -2037,7 +2037,7 @@ pub const ROOF_CUTOFF_DEFAULT: f32 = 5.5;
 
 /// `CameraControllerExplore::GetRoofCutoffHeight` (0x0076FD30): in a level of rooms (the controller's +0x9D, `rooms`)
 /// the entry of [`ROOF_CUTOFF_HEIGHTS`] that the current area's ChunkManager's +0x78 names (`cutoff_height`, what
-/// [`area_layout_load_cutoff_height`](crate::room_rules::area_layout_load_cutoff_height) leaves there), compared
+/// [`area_layout_load_cutoff_height`](crate::world::rooms::area_layout_load_cutoff_height) leaves there), compared
 /// unsigned (`JA` at 0x0076FD52), so a value past 2 takes no entry; else [`ROOF_CUTOFF_DEFAULT`].
 ///
 /// Left: the null ChunkManager (`Camera::GetCurrentAreaChunkManager` 0x0076F720, the `JZ` at 0x0076FD4A). The one
@@ -2203,8 +2203,8 @@ pub fn set_env_model_cut_away_override(over: bool, meshes: &mut [Option<bool>], 
 /// [`Camera::scene`]), which is `orbit_zoom` here. With no orbit the camera is given nothing (`None`) and keeps the float it
 /// has. `ShadowMaps::UpdateSplits` (0x00453740) reads it back and moves the sun's maps out as the view zooms out
 /// (`shadow_maps::update_splits_widened`).
-pub fn frame_update_split_blend(mode: crate::GameMode, orbit_zoom: Option<f32>) -> Option<f32> {
-    if matches!(mode, crate::GameMode::Cutscene | crate::GameMode::Dialog) {
+pub fn frame_update_split_blend(mode: crate::gui::GameMode, orbit_zoom: Option<f32>) -> Option<f32> {
+    if matches!(mode, crate::gui::GameMode::Cutscene | crate::gui::GameMode::Dialog) {
         return Some(0.0);
     }
     orbit_zoom.map(|zoom| 1.0 - zoom)
@@ -2249,8 +2249,8 @@ impl CameraShake {
     /// has not, the `FLDZ` at 0x00A5A279) handed in that order to `CameraRig::StartShake` (0x006C2390): the frequencies x and
     /// y, then the amplitudes. Whether the rig took it ([`CameraShake::start`]).
     ///
-    /// [`EffectData::duration`]: crate::effects::EffectData::duration
-    pub fn apply_camera_shake(&mut self, effect: &crate::effects::EffectData) -> bool {
+    /// [`EffectData::duration`]: crate::game::effects::EffectData::duration
+    pub fn apply_camera_shake(&mut self, effect: &crate::game::effects::EffectData) -> bool {
         let float = |i: usize| effect.floats.get(i).copied().unwrap_or(0.0);
         self.start([float(0), float(1)], [float(2), float(3)], effect.duration)
     }
@@ -4019,7 +4019,7 @@ mod tests {
     /// 0x005D775D, before the orbit is asked for: the camera's float is 0 with an orbit at any zoom and with none.
     #[test]
     fn a_cutscene_or_a_conversation_gives_the_camera_zero() {
-        for mode in [crate::GameMode::Cutscene, crate::GameMode::Dialog] {
+        for mode in [crate::gui::GameMode::Cutscene, crate::gui::GameMode::Dialog] {
             for orbit_zoom in [None, Some(0.0), Some(0.25), Some(1.0)] {
                 assert_eq!(
                     super::frame_update_split_blend(mode, orbit_zoom),
@@ -4034,7 +4034,7 @@ mod tests {
     /// float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
     #[test]
     fn an_orbit_gives_the_camera_one_less_its_zoom() {
-        use crate::GameMode::*;
+        use crate::gui::GameMode::*;
         for mode in [
             Invalid,
             Explore,
@@ -4063,7 +4063,7 @@ mod tests {
     /// 0x24, so the camera is given nothing.
     #[test]
     fn no_orbit_gives_the_camera_nothing() {
-        use crate::GameMode::*;
+        use crate::gui::GameMode::*;
         for mode in [
             Invalid,
             Explore,
@@ -4722,8 +4722,8 @@ mod tests {
         let hero = w.hero();
         let a = w.add(ObjectType::Creature, "a", "", w.module(), Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "b", "", w.module(), Vec3::ZERO);
-        crate::party::set_follower_state(&mut w, a, crate::party::ACTIVE);
-        crate::party::set_follower_state(&mut w, b, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, a, crate::game::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, b, crate::game::party::ACTIVE);
         (w, hero, a, b)
     }
 
@@ -4736,7 +4736,7 @@ mod tests {
             collect_active_party_members(w).into_iter().map(|(m, _)| m).collect()
         };
         assert_eq!(ids(&w), vec![hero, a, b]);
-        crate::party::set_leader(&mut w, b);
+        crate::game::party::set_leader(&mut w, b);
         assert_eq!(ids(&w), vec![b, hero, a]);
     }
 
@@ -4750,9 +4750,9 @@ mod tests {
         w.get_mut(p)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         w.party_state.joined.insert(1, p);
-        assert!(crate::party::members_in_order(&w).contains(&p));
+        assert!(crate::game::party::members_in_order(&w).contains(&p));
         let ids: Vec<u32> = collect_active_party_members(&w).into_iter().map(|(m, _)| m).collect();
         assert_eq!(ids, vec![hero, a, b]);
     }
@@ -4779,7 +4779,7 @@ mod tests {
         assert_eq!(collect_active_party_members(&w).len(), 3);
         let party = w.party();
         w.destroy(party);
-        assert!(crate::party::get_party(&w).is_none());
+        assert!(crate::game::party::get_party(&w).is_none());
         assert!(collect_active_party_members(&w).is_empty());
     }
 
@@ -4792,8 +4792,8 @@ mod tests {
         w.get_mut(hero)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::UNAVAILABLE);
-        assert!(crate::party::get_party(&w).is_some());
+            .insert("follower_state", crate::game::party::UNAVAILABLE);
+        assert!(crate::game::party::get_party(&w).is_some());
         assert!(collect_active_party_members(&w).is_empty());
     }
 
@@ -9556,9 +9556,9 @@ mod tests {
     }
 
     /// Fixture: a camera shake effect of `ms` milliseconds (+0x2C) with its own floats.
-    fn shake_effect(ms: i32, floats: &[f32]) -> crate::effects::EffectData {
-        crate::effects::EffectData {
-            duration: ms as f32 / crate::ai_slice::MS_PER_SECOND,
+    fn shake_effect(ms: i32, floats: &[f32]) -> crate::game::effects::EffectData {
+        crate::game::effects::EffectData {
+            duration: ms as f32 / crate::ai::ai_slice::MS_PER_SECOND,
             floats: floats.to_vec(),
             ..Default::default()
         }
@@ -10305,9 +10305,9 @@ mod tests {
         let foe = add(ObjectType::Creature, 1);
         let friend = add(ObjectType::Creature, 0);
         let crate_ = add(ObjectType::Placeable, 1);
-        assert!(crate::combat::hostile_to(&world, leader, foe));
-        assert!(!crate::combat::hostile_to(&world, leader, friend));
-        assert!(!crate::combat::hostile_to(&world, leader, crate_));
+        assert!(crate::game::combat::hostile_to(&world, leader, foe));
+        assert!(!crate::game::combat::hostile_to(&world, leader, friend));
+        assert!(!crate::game::combat::hostile_to(&world, leader, crate_));
     }
 
     use super::{CursorClip, Platform, WindowMessage};
@@ -10805,8 +10805,8 @@ mod tests {
 /// and cites the instruction that sets it.
 #[cfg(test)]
 mod camera_tests {
+    use crate::camera::camera_rig::{LOOK_AT, LOOK_AT_KEY, Rig, sine_ease_lookup};
     use crate::camera::{CameraShake, MANAGER_STEP, SUBSTEP, ease_zoom, lag, substeps};
-    use crate::camera_rig::{LOOK_AT, LOOK_AT_KEY, Rig, sine_ease_lookup};
     use crate::math::Quat;
     use crate::math::Vec2;
     use crate::math::Vec3;
@@ -11039,7 +11039,7 @@ mod camera_tests {
     /// does (an object, not an area or the module) and aims at its place; an id the world has no object for aims at the focus.
     #[test]
     fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
-        use crate::{ObjectType, World};
+        use crate::world::{ObjectType, World};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "area", "", 0, Vec3::ZERO);
         let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, Vec3::new(-10.0, 0.0, 0.0));

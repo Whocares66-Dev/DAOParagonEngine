@@ -575,10 +575,10 @@ impl World {
 
     /// The refresh `SetWorldMapPrimary` and `Secondary` run (0x00700A90): on the primary and then the secondary map, the first pin
     /// whose area is the current one becomes the player's pin; a map with none keeps its old pin. The current area is the module's
-    /// (`CCModule::CurrentArea` 0x005FE470, [`crate::party::selection::current_area`]), its tag (+0x180) compared as `MapObject::SetPlayerLocationByArea`
+    /// (`CCModule::CurrentArea` 0x005FE470, [`crate::game::party::selection::current_area`]), its tag (+0x180) compared as `MapObject::SetPlayerLocationByArea`
     /// (0x007C5D60) compares it with each pin's area string, `std::operator==`: exactly.
     pub fn refresh_player_pins(&mut self) {
-        let area = crate::party::selection::current_area(self)
+        let area = crate::game::party::selection::current_area(self)
             .and_then(|a| self.get(a))
             .map(|a| a.tag.clone());
         let Some(area) = area else { return };
@@ -760,7 +760,7 @@ impl World {
 
     /// Whether the loading mode's scene (`GameModeLoading` +0x14C) is the world map's, 0x10, the test of the area load's step 2
     /// (`CMP dword ptr [EDI + 0x14c], 0x10` at 0x006C8FBA). Only `UseWorldMapAsScreen` (0x006C6060) makes it so, called by
-    /// `SetLoadKind` (0x006C63F0) for the kinds 4, 5 and 7 ([`crate::Interface::loading_world_map_asked`]; the kinds 2, 3 and 8
+    /// `SetLoadKind` (0x006C63F0) for the kinds 4, 5 and 7 ([`crate::gui::Interface::loading_world_map_asked`]; the kinds 2, 3 and 8
     /// set a scene of their own, and the steps' kind 6 leaves it), and only with the travel state (+0xA8) not 0
     /// (0x006C6092). Its other test, the world map's scene up (`GUIWorldMap` +0xBC, 0x006C6077), is the host's screen's:
     /// step 2 goes on only under `WorldMap` +0x100, which that scene's movie sets and every close of the scene clears
@@ -4442,14 +4442,14 @@ mod tests {
             ],
         )]);
         let wm = w.by_tag("wm_wow", 0).unwrap();
-        w.interface.game_mode = crate::GameMode::Gui;
+        w.interface.game_mode = crate::gui::GameMode::Gui;
         w.interface.world_map.primary = wm;
         assert!(w.world_map_travel("camp", 1));
         let sent = crate::test_support::events(&mut w);
         let e = sent.iter().find(|e| e.1 == 91).expect("BEGIN_TRAVEL");
         assert_eq!(
             e.2,
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             "no pin of area \"camp\": no source pin (Camp is another string)"
         );
     }
@@ -5464,12 +5464,12 @@ mod tests {
             ..Default::default()
         };
         w.restore_world_map("nowhere", "", 2, &[], None, &details);
-        assert_eq!(w.interface.world_map.primary, crate::OBJECT_INVALID);
+        assert_eq!(w.interface.world_map.primary, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(w.interface.world_map.last_pin_clicked, 5);
         w.restore_world_map("", "", 2, &[], None, &details);
         assert_eq!(
             w.interface.world_map.primary,
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             "an empty tag names no map either"
         );
     }
@@ -5611,7 +5611,7 @@ mod tests {
                 &mut w,
                 hero,
                 SET_WORLD_MAP_LOCATION_STATUS,
-                &[O(crate::OBJECT_INVALID), I(1)]
+                &[O(crate::scripting::value::OBJECT_INVALID), I(1)]
             ),
             []
         );

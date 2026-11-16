@@ -29,8 +29,8 @@ pub const DRIVE_AHEAD: f32 = 0.1;
 /// its sub-action 4's fresh data (`SetFlag(2, 1)` at 0x007459D3). The move update's walk part reads it each run (`GetFlag(2)`
 /// at 0x007A93F6): set, [`within_approach_range`] is not asked and the move target is cleared (`JNZ 0x007a9482`,
 /// `ClearMoveTarget` 0x00742D30), so a creature walking to use an object in combat does not strafe about its attack target.
-pub fn walk_takes_no_move_target(command: &crate::CommandData) -> bool {
-    command.kind == crate::USE_OBJECT
+pub fn walk_takes_no_move_target(command: &crate::game::commands::CommandData) -> bool {
+    command.kind == crate::game::commands::USE_OBJECT
 }
 
 fn combat_state(world: &World, o: u32) -> i32 {
@@ -71,16 +71,19 @@ pub fn within_approach_range(
     // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other object's
     // 0.0), else, for a creature (its slot 0x10 cast, 0x006A8418), its nearest usable ring from the creature (0x006A842B).
     let ring = match t.kind {
-        crate::world::ObjectType::Creature => crate::combat::melee_ring::nearest_usable_ring(f, target, o.position),
+        crate::world::ObjectType::Creature => {
+            crate::game::combat::melee_ring::nearest_usable_ring(f, target, o.position)
+        }
         _ => None,
     };
-    let (place, radius) = ring.unwrap_or_else(|| (t.position, crate::combat::attack::space_of_target(f, target)));
-    if crate::combat::attack::has_ranged_weapon(f, me) {
+    let (place, radius) = ring.unwrap_or_else(|| (t.position, crate::game::combat::attack::space_of_target(f, target)));
+    if crate::game::combat::attack::has_ranged_weapon(f, me) {
         return None;
     }
     let extra = APPROACH_EXTRA + if has_target { APPROACH_HYSTERESIS } else { 0.0 };
     // The three summed on the x87 stack and stored once as a float (0x006A8494..0x006A84AA), then squared to a float.
-    let reach = (f64::from(extra) + f64::from(radius) + f64::from(crate::combat::attack::per_space(f, me))) as f32;
+    let reach =
+        (f64::from(extra) + f64::from(radius) + f64::from(crate::game::combat::attack::per_space(f, me))) as f32;
     let limit = reach * reach;
     // `FCOMPP`, `TEST AH, 0x41` (0x006A84C4, 0x006A84E4): on only where the limit is greater, a NaN distance failing.
     let within = |p: Vec3| place.distance_squared(p) < limit;
@@ -111,7 +114,7 @@ pub fn aim_point(f: &Functions<'_>, target: u32, from: Vec3) -> Vec3 {
     if f.world.get(target).is_none() {
         return MOVE_TARGET_POINT;
     }
-    crate::combat::melee_ring::striking_point(f, target, from)
+    crate::game::combat::melee_ring::striking_point(f, target, from)
 }
 
 /// The direction a creature with a move target turns toward (`MovementController::DirectionToTarget` 0x00A63770): the 3D delta
@@ -147,7 +150,7 @@ pub const STRAFE_BACK_FULL: f32 = 179.0;
 /// 0x00A6A1C2).
 pub const STRAFE_RIGHT_ANGLE: f64 = 90.0;
 
-/// `ComputeMoveFlags`' strafing branch (0x00A6A14C..0x00A6A21C, [`crate::movement::compute_move_flags`]): `angle` the degrees
+/// `ComputeMoveFlags`' strafing branch (0x00A6A14C..0x00A6A21C, [`crate::ai::movement::compute_move_flags`]): `angle` the degrees
 /// between the move direction and the facing (`Vector3::AngleBetween`), `cross_z` the z of their cross product (move
 /// direction x facing). Every test is the exe's as its `FCOM` falls: an angle that is not under 89 nor over 91 (a NaN too)
 /// is the dead zone, and a side whose z is not under 0 (a NaN too, 0x00A6A209) is the right. The weight's difference and
@@ -441,8 +444,8 @@ mod tests {
         }
         fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
             match (table, column) {
-                (crate::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(0.5),
-                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => self.offset,
+                (crate::game::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(0.5),
+                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => self.offset,
                 _ => None,
             }
         }
@@ -487,7 +490,7 @@ mod tests {
                 None
             }
             fn m2da_string(&self, table: i32, column: &str, _: i32, _: &str) -> Option<String> {
-                (table == crate::combat::attack::TABLE_APPEARANCE && column == "CombatModelTree")
+                (table == crate::game::combat::attack::TABLE_APPEARANCE && column == "CombatModelTree")
                     .then(|| "combat_humanoid".to_string())
             }
         }
@@ -498,13 +501,22 @@ mod tests {
             Some(foe),
             "a humanoid with nothing in hand is melee"
         );
-        let bow = w.add(ObjectType::Item, "bow", "bow", crate::OBJECT_INVALID, Vec3::ZERO);
-        w.get_mut(bow).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+        let bow = w.add(
+            ObjectType::Item,
+            "bow",
+            "bow",
+            crate::scripting::value::OBJECT_INVALID,
+            Vec3::ZERO,
+        );
+        w.get_mut(bow).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             base_item: 9,
             stack: 1,
             ..Default::default()
         }));
-        w.get_mut(hero).unwrap().equipped.insert(crate::items::SLOT_MAIN, bow);
+        w.get_mut(hero)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_MAIN, bow);
         assert_eq!(asked(&mut w, &Bow, hero, point, false), None);
     }
 
@@ -556,7 +568,7 @@ mod tests {
     /// [`APPROACH_HYSTERESIS`] farther while the creature already has a move target (+0xB28, 0x006A8468).
     #[test]
     fn the_range_is_the_extra_and_both_radii_and_the_hysteresis_with_a_target() {
-        let r = crate::combat::attack::APPEARANCE_RADIUS;
+        let r = crate::game::combat::attack::APPEARANCE_RADIUS;
         let (mut w, hero, _) = fight(Vec3::new(1.0, 0.0, 0.0));
         let chest = chest(
             &mut w,
@@ -635,9 +647,9 @@ mod tests {
         }
         fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
             match (table, column) {
-                (crate::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(self.space),
-                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingDisabledEnd") => Some(360.0),
-                (crate::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => Some(0.4),
+                (crate::game::combat::attack::TABLE_APPEARANCE, "PerSpace") => Some(self.space),
+                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingDisabledEnd") => Some(360.0),
+                (crate::game::combat::attack::TABLE_APPEARANCE, "MeleeRingOffset") => Some(0.4),
                 _ => None,
             }
         }

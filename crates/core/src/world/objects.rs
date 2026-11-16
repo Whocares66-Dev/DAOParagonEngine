@@ -7,7 +7,7 @@
 //! An object's and a location's facing is kept as the engine angle, in degrees: its direction in the game's axes (z up,
 //! y north) is (-sin, cos), 0 along +y (`Vector::FromAngle` 0x004EAE30, `ToAngle` 0x004EE570). The script's facing
 //! (script.ldf's DIRECTION_*: south 0, west 90, north 180, east 270) is 180 minus it, which `GetFacing`, `SetFacing`,
-//! `Location` and their kin map at the boundary ([`crate::commands::mirror_facing`], DAOLib
+//! `Location` and their kin map at the boundary ([`crate::game::commands::mirror_facing`], DAOLib
 //! dev/script_commands/posorient.md).
 //!
 //! `CCObject`, the base of every object, is held as [`crate::world::Object`] and these modules; its functions by address:
@@ -94,7 +94,7 @@ pub fn get_height(
         crate::world::ObjectType::Creature => {
             let gender = o.state.get("gender").copied().unwrap_or(0);
             crate::world::area::height_from_apr_base(
-                |column| data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, column, o.appearance, "")),
+                |column| data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, column, o.appearance, "")),
                 gender,
             )
         }
@@ -108,7 +108,7 @@ pub fn get_height(
 }
 
 /// `CCObject::MeleeRingSpot` (0x0069A0E0, slot 0x98): the base answer of where an asker stands at `target`, kept by every
-/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::combat::melee_ring::melee_ring_spot`]) and the
+/// class but the creature (`CCCreature::MeleeRingSpot` 0x006A8EE0, [`crate::game::combat::melee_ring::melee_ring_spot`]) and the
 /// placeable (`CCPlaceable::MeleeRingSpot` 0x0074F240, the use spot): the object's own position, the 16 bytes at +0x120 copied
 /// whole (0x0069A0E9 `MOVAPS`), and always found (0x0069A0F3 `MOV AL, 0x1`), whoever asks and whatever the other arguments.
 /// None for a creature or a placeable, whose own slot answers.
@@ -126,12 +126,12 @@ pub fn melee_ring_spot(target: &crate::world::Object) -> Option<crate::math::Vec
 /// `CCCreature::GetHeight` (0x006A1A30, slot 0x1B0) whole, for a host that has the parts at hand: the appearance object's
 /// height (`[+0x7B0]+0x64`, 0x006A1A6B; `appearance` none where +0x7B0 is null) where it has one and `use_appearance` is
 /// false (0x006A1A63, 0x006A1A69); else the `head` node's z over the model's own (`head`: the node's world place, slot 8 at
-/// 0x006A1B21, less the model's, slot 0x34's +8 at 0x006A1B39), or [`crate::DEFAULT_HEAD`] where there is no model, no
+/// 0x006A1B21, less the model's, slot 0x34's +8 at 0x006A1B39), or [`crate::game::combat::attack::DEFAULT_HEAD`] where there is no model, no
 /// animation base or no such node (0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). [`get_height`] is the argument 0 with
-/// the appearance always made, [`crate::head_height`] the argument 1.
+/// the appearance always made, [`crate::game::combat::attack::head_height`] the argument 1.
 pub fn creature_get_height(appearance: Option<f32>, use_appearance: bool, head: Option<f32>) -> f32 {
     match appearance {
         Some(height) if !use_appearance => height,
-        _ => head.unwrap_or(crate::DEFAULT_HEAD),
+        _ => head.unwrap_or(crate::game::combat::attack::DEFAULT_HEAD),
     }
 }

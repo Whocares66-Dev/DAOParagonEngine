@@ -38,7 +38,7 @@ pub struct SavedItem {
     /// The runes' templates in their slots, empty for an empty slot (`ItemSubitemsResRefs`, 1019).
     pub subitems: Vec<String>,
     /// The item's effect record as saved (SavegameEffectList, #318), put back unapplied.
-    pub effects: Vec<crate::effects::EffectData>,
+    pub effects: Vec<crate::game::effects::EffectData>,
     /// The visual effect each property put on its holder (`ItemPropertyVFXID`, 1018), parallel to the properties.
     pub property_vfx: Vec<i32>,
     /// The on-hit property whose visual is shown and its power (16233, 16234; item +0x6D8, +0x6DC): none where the save lacks
@@ -399,7 +399,7 @@ mod tests {
         assert!(
             w.pending_events()
                 .iter()
-                .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
+                .all(|(_, q)| q.event.kind != crate::game::items::EVENT_INVENTORY_ADDED)
         );
     }
 
@@ -432,7 +432,7 @@ mod tests {
         let added = |w: &World| -> Vec<(u32, u32)> {
             w.pending_events()
                 .iter()
-                .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+                .filter(|(_, q)| q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
                 .filter_map(|(to, q)| q.event.objects.first().map(|&item| (*to, item)))
                 .collect()
         };
@@ -501,14 +501,14 @@ mod tests {
         let mut w = World::default();
         let party = w.party();
         w.set_money(party, 7);
-        assert!(crate::take_money_changed(&mut w, party));
+        assert!(crate::game::party::selection::take_money_changed(&mut w, party));
         let saved = SavedInventory {
             money: 1234,
             ..SavedInventory::default()
         };
         inventory_load(&mut Functions::new(&mut w), party, &saved);
         assert_eq!(w.money(party), 1234);
-        assert!(!crate::take_money_changed(&mut w, party));
+        assert!(!crate::game::party::selection::take_money_changed(&mut w, party));
     }
 
     /// `Inventory::Load` (0x00740790): the backpack's load (`Backpack::Load` 0x0080D160) sets the limit to the saved MaxItems

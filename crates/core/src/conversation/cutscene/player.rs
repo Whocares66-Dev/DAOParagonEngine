@@ -72,7 +72,7 @@ pub fn bind_object_id_to_actor_by_tag(
     let Some(actor) = super::find_actor_by_tag(names, tag).and_then(|i| paired.get_mut(i)) else {
         return false;
     };
-    if object == crate::OBJECT_INVALID {
+    if object == crate::scripting::value::OBJECT_INVALID {
         actor.null_model = true; // 0x007E3379, then 0x007E32F8
         return true;
     }
@@ -222,7 +222,7 @@ pub fn bound_object(world: &World, tag: &str, owner: &[(String, u32)], taken: &m
 /// owner (+0x244), inactive objects passed over (`PUSH 0` at 0x007CD0B5) and `index` (`PUSH EDX` at 0x007CD0B4: the cut's
 /// `HENCHMAN` counter, 0 for any other tag). The owner is the conversation's owner for a line's cut (`MakeLineCutscene`
 /// 0x007F0B07) and -1 for any other (the constructors 0x007E26E0 and 0x007E2A70); here it is the cut's `OWNER`
-/// replacement, [`crate::OBJECT_INVALID`] (that -1) for a cut without one, so `OWNER` in such a cut answers none, not an
+/// replacement, [`crate::scripting::value::OBJECT_INVALID`] (that -1) for a cut without one, so `OWNER` in such a cut answers none, not an
 /// object tagged `OWNER`.
 ///
 /// Left: the resolver's last argument, a byte of this function's own stack zeroed at 0x007CD0B9 for `FindNearestByTag` to
@@ -231,10 +231,10 @@ pub fn resolve_tag(world: &World, tag: &str, replacements: &[(String, u32)], ind
     let owner = replacements
         .iter()
         .find(|(t, _)| t == "OWNER")
-        .map_or(crate::OBJECT_INVALID, |(_, o)| *o);
+        .map_or(crate::scripting::value::OBJECT_INVALID, |(_, o)| *o);
     // The resolver's -1 is none; its `OWNER` branch hands back the owner it was given (0x007F2DC8), -1 with it.
     crate::conversation::resolve_object_tag_at(world, tag, owner, false, index)
-        .filter(|&id| id != crate::OBJECT_INVALID)
+        .filter(|&id| id != crate::scripting::value::OBJECT_INVALID)
 }
 
 /// What a step's times start of a cut's actions ([`starts`]), each by its actor and its action.
@@ -632,7 +632,7 @@ mod tests {
         let hero = world.hero();
         let mut follower = |tag: &str| {
             let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::ZERO);
-            crate::set_follower_state(&mut world, o, 1);
+            crate::game::party::set_follower_state(&mut world, o, 1);
             o
         };
         let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
@@ -675,7 +675,7 @@ mod tests {
         // and no object here has it.
         assert_eq!(
             bound_object(&world, "PLAYER", &owner, &mut Henchmen::default()),
-            Some(crate::leader(&world))
+            Some(crate::game::party::leader(&world))
         );
         assert_eq!(bound_object(&world, "Player", &owner, &mut Henchmen::default()), None);
         // A tag of another case is no party tag: an ordinary one, and no object here has it.
@@ -762,7 +762,7 @@ mod tests {
     fn bind_object_id_to_actor_by_tag_0x007e3390_a_tag_no_actor_has_maps_nothing() {
         let (world, _, a, _) = pair_world();
         let mut paired = [Paired::default(); 1];
-        for object in [a, crate::OBJECT_INVALID] {
+        for object in [a, crate::scripting::value::OBJECT_INVALID] {
             assert!(!bind_object_id_to_actor_by_tag(
                 &world,
                 &["guard"],
@@ -824,7 +824,7 @@ mod tests {
                 &world,
                 &names,
                 tag,
-                crate::OBJECT_INVALID,
+                crate::scripting::value::OBJECT_INVALID,
                 &mut paired
             ));
         }
@@ -916,7 +916,7 @@ mod tests {
             &world,
             &names,
             "nulled",
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             &mut paired
         ));
         assert_eq!(paired[0].object(), Some(b));
@@ -1049,7 +1049,7 @@ mod tests {
             &world,
             &["x"],
             "x",
-            crate::OBJECT_INVALID,
+            crate::scripting::value::OBJECT_INVALID,
             &mut paired
         ));
         assert_eq!(paired[0], kept);
@@ -1177,7 +1177,7 @@ mod tests {
         }
         let mut follower = |tag: &str| {
             let o = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(50.0, 0.0, 0.0));
-            crate::set_follower_state(&mut world, o, 1);
+            crate::game::party::set_follower_state(&mut world, o, 1);
             o
         };
         let (first, second) = (follower("gen00fl_alistair"), follower("gen00fl_wynne"));
@@ -1195,7 +1195,12 @@ mod tests {
         assert_eq!(resolve_tag(&world, "OWNER", &[], 0), None);
         // The nearness branch would have found the decoy: the OWNER compare comes first.
         assert_eq!(
-            crate::conversation::nearest_by_tag_of_owner_or_leader(&world, "OWNER", crate::OBJECT_INVALID, false),
+            crate::conversation::nearest_by_tag_of_owner_or_leader(
+                &world,
+                "OWNER",
+                crate::scripting::value::OBJECT_INVALID,
+                false
+            ),
             Some(decoy)
         );
         assert_eq!(bound_object(&world, "OWNER", &[], &mut Henchmen::default()), None);
@@ -1207,14 +1212,14 @@ mod tests {
         let (mut world, area, _, _) = resolve_world();
         assert_eq!(
             resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
-            Some(crate::leader(&world))
+            Some(crate::game::party::leader(&world))
         );
         assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
         let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
         assert_eq!(
             resolve_tag(&world, crate::conversation::PLAYER_TAG, &[], 0),
-            Some(crate::leader(&world))
+            Some(crate::game::party::leader(&world))
         );
     }
 
@@ -1429,7 +1434,7 @@ mod tests {
             starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
             [Started::Sound(0, 0), Started::Sound(0, 1)]
         );
-        crate::cutscene::action_sound_stop(&mut started, (0, 0));
+        crate::conversation::cutscene::action_sound_stop(&mut started, (0, 0));
         assert!(
             starts(&actors, &[3.0], 3.0, 3.0, false, false, &mut started).is_empty(),
             "the seek's own step"

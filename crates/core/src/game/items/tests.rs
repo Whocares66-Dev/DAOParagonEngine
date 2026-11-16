@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use super::saved::{Holding, SavedItem, restore_item};
 use super::*;
+use crate::game::items::item_props::{EVENT_ITEM_ONHIT, landed_blow};
 use crate::gui::GameMode;
-use crate::items::item_props::{EVENT_ITEM_ONHIT, landed_blow};
 use crate::scripting::functions::{Functions, NO_PERM_DEATH_CLEAR};
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
@@ -80,7 +80,7 @@ fn inventory_size_kept_and_items_none() {
 
 #[test]
 fn stores_keep_their_values() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
     let store = w.add(ObjectType::Store, "store", "store", w.module(), Vec3::ZERO);
@@ -301,7 +301,7 @@ impl Data for Tables {
     /// globals.gda: row 18 (`ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS`) of the `Value` column (hash 0x3FC13DE1) holds 10000,
     /// which `CCItem::IgnoresRequirements` (0x00755E50) reads; no other cell.
     fn m2da_float_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<f32> {
-        use crate::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
+        use crate::game::items::can_use::{GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW};
         ((table, column_hash, row) == (crate::TABLE_GLOBAL, GLOBAL_VALUE_COLUMN, IGNORE_REQUIREMENTS_ROW))
             .then_some(10_000.0)
     }
@@ -373,7 +373,7 @@ fn s(text: &str) -> Value {
 }
 
 fn armour(w: &World, c: u32) -> f32 {
-    crate::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
+    crate::game::combat::property(w.get(c).unwrap(), 11, crate::world::properties::TOTAL)
 }
 
 fn creature(w: &mut World) -> u32 {
@@ -396,14 +396,17 @@ fn get_item_stat_fs_command_0x007152f0_answers_the_items_stat() {
         &[r("boots.uti"), O(c), I(1), s(""), I(0), I(1)],
     );
     let [O(boots)] = boots[..] else { panic!("{boots:?}") };
-    let stat = crate::gui_fs_command_get_item_stat(&w, &data, &format!("{boots} 1"));
+    let stat = crate::gui::system::gui_fs_command_get_item_stat(&w, &data, &format!("{boots} 1"));
     assert_eq!(stat, Some(0.75 * 1.2));
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_STAT, &[O(boots), I(1)]),
         [F(0.75 * 1.2)]
     );
-    assert_eq!(crate::gui_fs_command_get_item_stat(&w, &data, &format!("{c} 1")), None);
-    assert_eq!(crate::gui_fs_command_get_item_stat(&w, &data, "x 1"), None);
+    assert_eq!(
+        crate::gui::system::gui_fs_command_get_item_stat(&w, &data, &format!("{c} 1")),
+        None
+    );
+    assert_eq!(crate::gui::system::gui_fs_command_get_item_stat(&w, &data, "x 1"), None);
 }
 
 /// Creates the item `resref` in `c`'s backpack, as CreateItemOnObject does, and answers it.
@@ -701,10 +704,10 @@ fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_
             CREATE_ITEM_ON_OBJECT,
             &[r("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
         );
-        crate::party::take_items_alert(w)
+        crate::game::party::take_items_alert(w)
     };
     assert!(make(&mut w, hero, 0));
-    assert!(!crate::party::take_items_alert(&mut w), "taken once");
+    assert!(!crate::game::party::take_items_alert(&mut w), "taken once");
     assert!(!make(&mut w, hero, 1));
     assert!(!make(&mut w, stranger, 0));
     w.interface.game_mode = GameMode::Loading;
@@ -788,7 +791,10 @@ fn add_item_visual_effect_0x0065d4a0_makes_a_permanent_visual_effect() {
     let e = &f.world.get(item).unwrap().effects[0];
     assert_eq!(
         (e.kind, e.duration_type),
-        (crate::effects::TYPE_VISUAL_EFFECT, crate::effects::DURATION_PERMANENT)
+        (
+            crate::game::effects::TYPE_VISUAL_EFFECT,
+            crate::game::effects::DURATION_PERMANENT
+        )
     );
 }
 
@@ -835,7 +841,7 @@ fn add_item_visual_effect_0x0065d4a0_makes_the_item_its_creator() {
             .unwrap()
             .effects
             .iter()
-            .all(|e| e.kind != crate::effects::TYPE_VISUAL_EFFECT)
+            .all(|e| e.kind != crate::game::effects::TYPE_VISUAL_EFFECT)
     );
 }
 
@@ -1019,7 +1025,7 @@ fn stacks_hands_and_material() {
     // The shield's defense: 5 × leather's (0, counted as 1); a second set holds the sword.
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(shield), I(1), I(-1)]);
     assert_eq!(w.get(c).unwrap().equipped.get(&0), None);
-    let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    let defense = |w: &World| crate::game::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert_eq!(defense(&w), 5.0);
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(sword), I(0), I(1)]);
     assert_eq!(w.get(c).unwrap().weapon_sets.get(&(1, 0)), Some(&sword));
@@ -1564,7 +1570,7 @@ fn store_party_inventory_0x00638d10_moves_the_backpack_into_the_placeable() {
 /// (0x00638DF5..0x00638DFC); operator[] answers the entry already there, so an old note is overwritten.
 #[test]
 fn store_party_inventory_0x00638d10_notes_each_item_as_the_partys_overwriting_an_old_note() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let (mut w, data, hero, chest) = store_party_fixture();
     let sword = give(&mut w, &data, hero, "sword");
     let shield = give(&mut w, &data, hero, "shield");
@@ -1784,7 +1790,7 @@ fn store_follower_inventory_0x00638eb0_moves_every_sets_equipment_into_the_place
 /// 0x00638FAF) and the slot and set the iterator gives (0x00638FB4..0x00638FC1); an old note for the item is overwritten.
 #[test]
 fn store_follower_inventory_0x00638eb0_notes_each_item_with_the_follower_its_slot_and_set() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, worn, stored, _) = store_follower_fixture(&data);
     let party = w.party();
@@ -1847,7 +1853,7 @@ fn store_follower_inventory_0x00638eb0_makes_the_placeable_interactive_with_noth
 /// The hero's sword stored by StorePartyInventory into the chest, which then also holds an item put in it (no note) and one
 /// noted as a creature's; the ids (sword, added, theirs, owner).
 fn restore_party_fixture(w: &mut World, data: &Tables, chest: u32) -> (u32, u32, u32, u32) {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let hero = w.hero();
     let sword = give(w, data, hero, "sword");
     call(w, data, hero, STORE_PARTY_INVENTORY, &[O(chest)]);
@@ -1880,7 +1886,7 @@ fn restore_party_inventory_0x00639070_does_nothing_for_an_object_not_a_placeable
 /// holds stays in it, its note kept.
 #[test]
 fn restore_party_inventory_0x00665df0_restores_nothing_from_a_store() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let (mut w, data, hero, _) = store_party_fixture();
     let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
     let sword = give(&mut w, &data, shop, "sword");
@@ -2001,7 +2007,7 @@ fn restore_follower_inventory_0x00665e50_pops_the_follower_then_the_chest() {
 /// that a store holds stays in it, its note kept.
 #[test]
 fn restore_follower_inventory_0x00665e50_restores_nothing_from_a_store() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let shop = w.add(ObjectType::Store, "shop", "shop", w.module(), Vec3::ZERO);
@@ -2049,7 +2055,7 @@ fn restore_follower_inventory_0x00639290_puts_each_item_back_in_its_slot_and_set
 /// chest with its note.
 #[test]
 fn restore_follower_inventory_0x00639290_leaves_unnoted_and_other_owners_items() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, _, _) = restore_follower_fixture(&data);
     let added = give(&mut w, &data, chest, "shield");
@@ -2086,7 +2092,7 @@ fn restore_follower_inventory_0x00639290_forgets_each_restored_items_note() {
 /// item whose base item fits no slot still goes back to the slot noted; the flags are then put back (0x006394FB).
 #[test]
 fn restore_follower_inventory_0x00639290_puts_back_an_item_the_slot_would_refuse() {
-    use crate::party::selection::StoredItem;
+    use crate::game::party::selection::StoredItem;
     let data = Tables::new();
     let (mut w, c, chest, worn, _) = restore_follower_fixture(&data);
     let set = w.party_state.stored_items[&worn].weapon_set;
@@ -2097,7 +2103,7 @@ fn restore_follower_inventory_0x00639290_puts_back_an_item_the_slot_would_refuse
         f.data = Some(&data);
         assert_eq!(
             f.can_equip_item_in_slot(c, odd, SLOT_MAIN),
-            crate::items::equipment::EQUIP_NO
+            crate::game::items::equipment::EQUIP_NO
         );
         f.with_flags(NO_WRAPPER_CHECK, |f| f.move_into(odd, chest));
     }
@@ -2382,7 +2388,7 @@ fn count_items_by_tag_0x006a2ea0_leaves_out_copper_and_counts_plot_items() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let copper = packed_item(&mut w, &data, c, crate::items::loot::COPPER, "coin");
+    let copper = packed_item(&mut w, &data, c, crate::game::items::loot::COPPER, "coin");
     w.get_mut(copper).unwrap().item.as_mut().unwrap().stack = 50;
     let plot = packed_item(&mut w, &data, c, 2, "coin");
     w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
@@ -2452,7 +2458,7 @@ fn count_items_by_tag_0x007630d0_leaves_out_the_partys_copper_and_counts_its_plo
     let copper = packed_item(&mut w, &data, party, 2, "coin");
     {
         let d = w.get_mut(copper).unwrap().item.as_mut().unwrap();
-        d.base_item = crate::items::loot::COPPER;
+        d.base_item = crate::game::items::loot::COPPER;
         d.stack = 50;
     }
     let plot = packed_item(&mut w, &data, party, 2, "coin");
@@ -2477,7 +2483,7 @@ fn count_items_by_tag_0x007630d0_counts_a_placeables_and_a_stores_copper() {
         let c = creature(&mut w);
         let holder = w.add(kind, "h", "h", w.module(), Vec3::ZERO);
         let copper = packed_item(&mut w, &data, holder, 2, "coin");
-        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::game::items::loot::COPPER;
         packed_item(&mut w, &data, holder, 2, "coin");
         assert!(
             w.get(holder).unwrap().inventory.contains(&copper),
@@ -2721,7 +2727,7 @@ fn a_saved_games_worn_item_is_restored_unchecked_and_adds_nothing() {
     let mut w = World::default();
     let hero = w.hero();
     let before = (0..16)
-        .map(|p| crate::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
+        .map(|p| crate::game::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
         .collect::<Vec<_>>();
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
@@ -2734,7 +2740,7 @@ fn a_saved_games_worn_item_is_restored_unchecked_and_adds_nothing() {
     let id = restore_item(&mut f, hero, &saved, Holding::Slot { slot: 6, set: 0 }).expect("restored");
     assert_eq!(w.get(hero).unwrap().equipped.get(&6), Some(&id), "worn though unusable");
     let after = (0..16)
-        .map(|p| crate::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
+        .map(|p| crate::game::combat::property(w.get(hero).unwrap(), p, crate::world::properties::TOTAL))
         .collect::<Vec<_>>();
     assert_eq!(before, after);
 }
@@ -2750,10 +2756,10 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-    crate::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
+    crate::game::party::select(&mut crate::scripting::functions::Functions::new(&mut w), hero, false);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    let l = crate::Location {
+    let l = crate::game::commands::Location {
         area,
         position: Vec3::ZERO,
         facing: 0.0,
@@ -2842,7 +2848,7 @@ fn the_weapon_style_and_the_weapons_columns() {
     assert_eq!(record(&w), Some(3));
     // The swing's hand mask follows that live style (`GetSwingResults`): an off-hand-only blow asks for the off hand's rows.
     let live = w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
-    assert_eq!(crate::performing::swing_hand_mask(live, [false, true]), 2);
+    assert_eq!(crate::game::performing::swing_hand_mask(live, [false, true]), 2);
     call(&mut w, &data, c, UNEQUIP_ITEM, &[O(c), O(sword)]);
     assert_eq!(style(&mut w), [I(0)]);
     let great = make(&mut w, "greatsword");
@@ -2985,7 +2991,7 @@ fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
     assert_eq!(ammo_base(&w), Some(27));
     assert_eq!(projectile(&mut w), Some(1));
     // An ability with Flags bit 0 flies the weapon's projectile, another its own.
-    let row = |flags, projectile| crate::combat::ability::AbilityRow {
+    let row = |flags, projectile| crate::game::combat::ability::AbilityRow {
         id: 1,
         ability_type: 1,
         cost: 0.0,
@@ -3036,7 +3042,7 @@ fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
     // Not droppable (0x006A0750): a creature with a launcher it cannot drop has no loot for its body bag (#320).
     assert!(!w.get(made).unwrap().item.as_ref().unwrap().droppable);
     w.get_mut(bow).unwrap().item.as_mut().unwrap().droppable = false;
-    assert!(!crate::combat::body_bag::has_loot(&w, w.get(c).unwrap()));
+    assert!(!crate::game::combat::body_bag::has_loot(&w, w.get(c).unwrap()));
     // Made ammunition raises no inventory event and is not used up by a shot.
     let queued = w.queue_len();
     run(&mut w, &mut |f| f.inventory_event(EVENT_INVENTORY_REMOVED, c, made));
@@ -3389,7 +3395,7 @@ fn for_script_move_all_items_0x00763570_moves_an_inventorys_plot_items_but_not_i
         let plot = packed_item(&mut w, &data, source, 2, "b");
         w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
         let copper = packed_item(&mut w, &data, source, 2, "c");
-        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+        w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::game::items::loot::COPPER;
         assert!(
             w.backpack(source).contains(&copper),
             "fixture: the source holds the copper"
@@ -3417,7 +3423,7 @@ fn for_script_move_all_items_0x00763570_moves_a_placeables_copper() {
     let mut w = World::default();
     let (from, to, sword) = two_chests(&mut w, 5);
     let copper = packed_item(&mut w, &data, from, 2, "c");
-    w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::items::loot::COPPER;
+    w.get_mut(copper).unwrap().item.as_mut().unwrap().base_item = crate::game::items::loot::COPPER;
     call(&mut w, &data, from, MOVE_ALL_ITEMS, &[O(from), O(to)]);
     let moved = w.backpack(to).to_vec();
     assert!(moved.contains(&sword) && moved.contains(&copper), "{moved:?}");
@@ -4551,11 +4557,11 @@ fn apply_item_stats_0x0071b3c0_a_missing_or_non_positive_multiplier_is_1() {
 fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
     use crate::world::properties::{BASE, CURRENT, Kind, Row, Rows};
     let mut data = Tables::new();
-    stat_define(&mut data, 4, crate::combat::HEALTH, "Vitality");
+    stat_define(&mut data, 4, crate::game::combat::HEALTH, "Vitality");
     data.floats.insert((ITEM_STATS, "vitality".into(), 1), -60.0);
     let mut rows = Rows::new();
     rows.insert(
-        crate::combat::HEALTH,
+        crate::game::combat::HEALTH,
         Row {
             kind: Kind::Depletable,
             min: 0.0,
@@ -4569,8 +4575,8 @@ fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
     w.property_rows = Some(Arc::new(rows));
     let c = creature(&mut w);
     let mut f = Functions::new(&mut w);
-    f.set_property(c, crate::combat::HEALTH, BASE, 50.0);
-    f.set_property(c, crate::combat::HEALTH, CURRENT, 50.0);
+    f.set_property(c, crate::game::combat::HEALTH, BASE, 50.0);
+    f.set_property(c, crate::game::combat::HEALTH, CURRENT, 50.0);
     let made = call(
         &mut w,
         &data,
@@ -4585,7 +4591,7 @@ fn apply_item_stats_0x0071b3c0_adds_with_the_flag_1() {
         .unwrap()
         .effects
         .iter()
-        .filter(|e| e.duration_type == crate::effects::DURATION_DEATH)
+        .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
         .count();
     assert_eq!(deaths, 1);
 }
@@ -4671,10 +4677,13 @@ fn set_item_material_type_0x00756540_rechecks_the_weapons_drawn_for_an_appearanc
     let data = Tables::new();
     let mut w = World::default();
     let (c, sword) = built(&mut w, &data);
-    w.get_mut(c).unwrap().state.insert(crate::TEMPLATE_DRAWN, 1);
-    assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
+    assert!(!crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(2)]);
-    assert!(crate::hand_drawn(w.get(c).unwrap(), true));
+    assert!(crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
 }
 
 /// An inventory slot `SlotOfInventorySlot` (0x007480D0) maps to no appearance slot (3) fails the `JNC` at 0x0075660A: no
@@ -4687,12 +4696,15 @@ fn set_item_material_type_0x00756540_a_slot_with_no_appearance_slot_leaves_the_a
     let worn = made(&mut w, 2);
     w.get_mut(worn).unwrap().item.as_mut().unwrap().owner = c;
     w.get_mut(c).unwrap().equipped.insert(3, worn);
-    w.get_mut(c).unwrap().state.insert(crate::TEMPLATE_DRAWN, 1);
+    w.get_mut(c)
+        .unwrap()
+        .state
+        .insert(crate::world::creature::TEMPLATE_DRAWN, 1);
     let looks = w.get(c).unwrap().creature.slot_looks;
     call(&mut w, &data, c, SET_ITEM_MATERIAL_TYPE, &[O(worn), I(5)]);
     assert_eq!(material_of(&mut w, &data, c, worn), 5);
     assert_eq!(w.get(c).unwrap().creature.slot_looks, looks);
-    assert!(!crate::hand_drawn(w.get(c).unwrap(), true));
+    assert!(!crate::world::creature::hand_drawn(w.get(c).unwrap(), true));
 }
 
 /// The rune slots are resized to `GetRuneSlotCount` (0x00753D90) for the new material (0x007566B3): slots added are empty
@@ -4711,7 +4723,7 @@ fn set_item_material_type_0x00756540_grows_the_rune_slots_empty_and_keeps_an_unc
         .unwrap()
         .locals
         .ints
-        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        .insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     assert!(f.item(sword).unwrap().runes.is_empty());
@@ -4983,7 +4995,7 @@ fn script_command_isitemirremovable_0x0066bd70_pops_one_object_and_pushes_one_in
 }
 
 /// The backpack's default most slots, `ListItemLocation`'s 96 (0x007CAAE0).
-const DEFAULT_SLOTS: i32 = crate::items::loot::BACKPACK_MAX as i32;
+const DEFAULT_SLOTS: i32 = crate::game::items::loot::BACKPACK_MAX as i32;
 
 /// `ScriptCommand::GETMAXINVENTORYSIZE` 0x0066C2A0: a creature outside the pool answers its own backpack's most slots
 /// (+0xBF0, +0x8, +0x28, read at 0x0066C309): the default, then what SetMaxInventorySize set, the hero's left as it was.
@@ -5338,7 +5350,7 @@ fn scale_equipped_items_0x006a88f0_a_party_member_is_left_and_not_marked() {
     let data = columned_tables();
     let mut w = World::default();
     let hero = w.hero();
-    assert!(crate::party::in_party(&w, hero));
+    assert!(crate::game::party::in_party(&w, hero));
     let boots = boots_in_slot(&mut w, &data, hero, 6);
     scale(&mut w, &data, hero, 2);
     assert_eq!(material_of(&mut w, &data, hero, boots), BOOTS_MADE_OF);
@@ -5739,12 +5751,12 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     // The sword has no on-hit property yet: AddItemProperty(sword, 4001, 3) gives it one (a worn item's passives
     // are not touched).
     call(&mut w, &data, c, ADD_ITEM_PROPERTY, &[O(sword), I(4001), I(3)]);
-    let hand = |result| crate::combat::attack::Hand {
+    let hand = |result| crate::game::combat::attack::Hand {
         result,
         target: d,
         effect: 1,
     };
-    let swing = |hands: [crate::combat::attack::Hand; 2]| crate::combat::attack::Swing {
+    let swing = |hands: [crate::game::combat::attack::Hand; 2]| crate::game::combat::attack::Swing {
         hands,
         duration: None,
         aim_loop: None,
@@ -5773,7 +5785,7 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
     expected.sort();
     assert_eq!(events, expected);
     // A swing whose animation name has "|Left" strikes with the off hand's weapon, not the main hand's.
-    let dagger = wear(f.world, c, "sword.uti", crate::items::SLOT_OFFHAND);
+    let dagger = wear(f.world, c, "sword.uti", crate::game::items::SLOT_OFFHAND);
     call(f.world, &data, c, ADD_ITEM_PROPERTY, &[O(dagger), I(4001), I(2)]);
     f.world.take_due_events_for_test();
     let mut left = swing([hand(1), hand(0)]);
@@ -5788,7 +5800,7 @@ fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
 fn blow_setup(data: &Tables) -> (World, u32, u32, u32, u32) {
     let mut w = World::default();
     let (c, d) = (creature(&mut w), creature(&mut w));
-    let sword = held_item(&mut w, data, c, "sword.uti", crate::items::SLOT_MAIN, 3);
+    let sword = held_item(&mut w, data, c, "sword.uti", crate::game::items::SLOT_MAIN, 3);
     let robe = call(
         &mut w,
         data,
@@ -5818,15 +5830,15 @@ fn held_item(w: &mut World, data: &Tables, who: u32, resref: &str, slot: i32, po
 }
 
 /// One hand's blow of `result` at `target`, damage effect 7, the main hand's (or the off hand's swing where `left`).
-fn one_blow(result: i32, target: u32, left: bool) -> crate::combat::attack::Swing {
-    crate::combat::attack::Swing {
+fn one_blow(result: i32, target: u32, left: bool) -> crate::game::combat::attack::Swing {
+    crate::game::combat::attack::Swing {
         hands: [
-            crate::combat::attack::Hand {
+            crate::game::combat::attack::Hand {
                 result,
                 target,
                 effect: 7,
             },
-            crate::combat::attack::Hand::default(),
+            crate::game::combat::attack::Hand::default(),
         ],
         duration: None,
         aim_loop: None,
@@ -5834,18 +5846,18 @@ fn one_blow(result: i32, target: u32, left: bool) -> crate::combat::attack::Swin
     }
 }
 
-/// The blow struck as `CCCreature::RaiseAttackImpact` raises it ([`crate::swing::strike`]), and what it queued: the object
+/// The blow struck as `CCCreature::RaiseAttackImpact` raises it ([`crate::game::swing::strike`]), and what it queued: the object
 /// each event is for and the event.
 fn struck(
     w: &mut World,
     data: &Tables,
     c: u32,
     d: u32,
-    blow: &crate::combat::attack::Swing,
+    blow: &crate::game::combat::attack::Swing,
 ) -> Vec<(u32, crate::scripting::events::EventData)> {
     let mut f = Functions::new(w);
     f.data = Some(data);
-    crate::swing::strike(&mut f, c, d, blow, false);
+    crate::game::swing::strike(&mut f, c, d, blow, false);
     f.world.take_due_for_test()
 }
 
@@ -5868,7 +5880,7 @@ fn raise_attack_impact_0x006a6080_queues_attack_impact_to_the_attacker() {
     let events = struck(&mut w, &data, c, d, &one_blow(1, d, false));
     let impacts: Vec<_> = events
         .iter()
-        .filter(|(_, e)| e.kind == crate::combat::attack::ATTACK_IMPACT)
+        .filter(|(_, e)| e.kind == crate::game::combat::attack::ATTACK_IMPACT)
         .collect();
     assert_eq!(impacts.len(), 1, "{events:?}");
     let (to, e) = impacts[0];
@@ -5888,10 +5900,10 @@ fn raise_attack_impact_0x006a6080_a_miss_raises_the_impact_but_no_on_hit_events(
         &data,
         c,
         d,
-        &one_blow(crate::combat::attack::RESULT_MISS, d, false),
+        &one_blow(crate::game::combat::attack::RESULT_MISS, d, false),
     );
     let kinds: Vec<i32> = events.iter().map(|(_, e)| e.kind).collect();
-    assert_eq!(kinds, [crate::combat::attack::ATTACK_IMPACT]);
+    assert_eq!(kinds, [crate::game::combat::attack::ATTACK_IMPACT]);
 }
 
 /// The bite slot's item (`SLOT_BITE`, 0x006A6188) is the blow's weapon when there is one, the attacker its creator; the
@@ -5900,7 +5912,7 @@ fn raise_attack_impact_0x006a6080_a_miss_raises_the_impact_but_no_on_hit_events(
 fn raise_attack_impact_0x006a6080_the_bite_slots_item_is_the_weapon_first() {
     let data = Tables::new();
     let (mut w, c, d, sword, _) = blow_setup(&data);
-    let bite = held_item(&mut w, &data, c, "sword.uti", crate::items::SLOT_BITE, 2);
+    let bite = held_item(&mut w, &data, c, "sword.uti", crate::game::items::SLOT_BITE, 2);
     w.take_due_events_for_test();
     for left in [false, true] {
         let events = struck(&mut w, &data, c, d, &one_blow(1, d, left));
@@ -5933,7 +5945,7 @@ fn raise_attack_impact_0x006a6080_the_hands_weapon_by_the_swings_side() {
     let bare = struck(&mut w, &data, c, d, &one_blow(1, d, true));
     assert!(weapons(&bare).is_empty(), "{bare:?}");
     assert!(bare.iter().any(|(to, _)| *to == robe));
-    let dagger = held_item(&mut w, &data, c, "sword.uti", crate::items::SLOT_OFFHAND, 2);
+    let dagger = held_item(&mut w, &data, c, "sword.uti", crate::game::items::SLOT_OFFHAND, 2);
     w.take_due_events_for_test();
     let off = struck(&mut w, &data, c, d, &one_blow(1, d, true));
     assert_eq!(weapons(&off), [dagger]);
@@ -5992,14 +6004,14 @@ fn a_landed_shot_raises_the_on_hit_events_of_the_ammunition_only() {
     w.get_mut(c).unwrap().equipped.insert(SLOT_RANGEDAMMO, ammo);
     let robe = made(&mut w, d, "wise_robe.uti");
     call(&mut w, &data, d, EQUIP_ITEM, &[O(d), O(robe), I(4), I(-1)]);
-    let shot = |result| crate::combat::attack::Swing {
+    let shot = |result| crate::game::combat::attack::Swing {
         hands: [
-            crate::combat::attack::Hand {
+            crate::game::combat::attack::Hand {
                 result,
                 target: d,
                 effect: 1,
             },
-            crate::combat::attack::Hand::default(),
+            crate::game::combat::attack::Hand::default(),
         ],
         duration: None,
         aim_loop: None,
@@ -6077,7 +6089,7 @@ fn rigged(data: &Tables) -> (World, u32) {
 /// irremovable item; 2 for a heavy one-hander in the off hand of a pool member without the ability 3036; else 1.
 #[test]
 fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
-    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
     let mut data = Tables::new();
     // Base item 200 fits the main hand and the off hand, and is heavy.
     data.ints.insert((BITM_BASE, "equippableslots".into(), 200), 3);
@@ -6100,7 +6112,7 @@ fn a_slot_takes_an_item_by_the_reasons_of_can_equip_item_in_slot() {
         EQUIP_OK,
         "not in the pool"
     );
-    crate::party::set_follower_state(f.world, c, 1);
+    crate::game::party::set_follower_state(f.world, c, 1);
     assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_OFFHAND,), EQUIP_UNUSABLE);
     assert_eq!(f.can_equip_item_in_slot(c, heavy, SLOT_MAIN,), EQUIP_OK);
     // Whatever is in the slot must be removable.
@@ -6128,9 +6140,9 @@ fn slot_tables(talent_type: Option<i32>) -> Tables {
     if let Some(kind) = talent_type {
         data.ints.insert(
             (
-                crate::tables::TABLE_ABILITIES,
+                crate::TABLE_ABILITIES,
                 "abilitytype".into(),
-                crate::items::equipment::HEAVY_OFF_HAND_ABILITY,
+                crate::game::items::equipment::HEAVY_OFF_HAND_ABILITY,
             ),
             kind,
         );
@@ -6161,7 +6173,7 @@ fn mark_damaged(w: &mut World, item: u32) {
 /// cannot use is 0 there and not 2; an emptied slot takes the item.
 #[test]
 fn can_equip_item_in_slot_0x006af630_an_irremovable_occupant_refuses_before_the_use_test() {
-    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let light = made(&mut w, LIGHT_BASE);
@@ -6180,7 +6192,7 @@ fn can_equip_item_in_slot_0x006af630_an_irremovable_occupant_refuses_before_the_
 /// irremovable; a removable one there is no bar, and a one-hander is not asked about the off hand at all.
 #[test]
 fn can_equip_item_in_slot_0x006af630_a_two_hander_is_barred_by_an_irremovable_off_hand() {
-    use crate::items::equipment::{EQUIP_NO, EQUIP_OK};
+    use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK};
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let great = made(&mut w, TWO_HANDED_BASE);
@@ -6196,7 +6208,7 @@ fn can_equip_item_in_slot_0x006af630_a_two_hander_is_barred_by_an_irremovable_of
 /// has, but 0 for a slot outside the mask (the mask is asked first, 0x006AF664).
 #[test]
 fn can_equip_item_in_slot_0x006af630_an_unusable_item_is_2_in_any_slot_it_fits() {
-    use crate::items::equipment::{EQUIP_NO, EQUIP_UNUSABLE};
+    use crate::game::items::equipment::{EQUIP_NO, EQUIP_UNUSABLE};
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let light = made(&mut w, LIGHT_BASE);
@@ -6211,8 +6223,8 @@ fn can_equip_item_in_slot_0x006af630_an_unusable_item_is_2_in_any_slot_it_fits()
 /// outside the pool it is 1, and the main hand takes it either way. A light one-hander is never asked.
 #[test]
 fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_talent_to_refuse() {
-    use crate::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
-    let data = slot_tables(Some(crate::combat::abilities::TALENT));
+    use crate::game::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
+    let data = slot_tables(Some(crate::game::combat::abilities::TALENT));
     let (mut w, c) = rigged(&data);
     let heavy = made(&mut w, HEAVY_BASE);
     let light = made(&mut w, LIGHT_BASE);
@@ -6221,7 +6233,7 @@ fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_tale
         EQUIP_OK,
         "not in the pool"
     );
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_UNUSABLE);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_MAIN), EQUIP_OK);
     assert_eq!(slot_reason(&mut w, &data, c, light, SLOT_OFFHAND), EQUIP_OK);
@@ -6230,11 +6242,11 @@ fn can_equip_item_in_slot_0x006af630_a_heavy_off_hand_needs_the_pool_and_no_tale
 /// 0x006AF73E: a pool member with ability 3036 among its talents takes a heavy one-hander in the off hand.
 #[test]
 fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_off_hand() {
-    use crate::items::equipment::{EQUIP_OK, HEAVY_OFF_HAND_ABILITY};
-    let data = slot_tables(Some(crate::combat::abilities::TALENT));
+    use crate::game::items::equipment::{EQUIP_OK, HEAVY_OFF_HAND_ABILITY};
+    let data = slot_tables(Some(crate::game::combat::abilities::TALENT));
     let (mut w, c) = rigged(&data);
     let heavy = made(&mut w, HEAVY_BASE);
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
     assert_eq!(slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND), EQUIP_OK);
 }
@@ -6244,13 +6256,13 @@ fn can_equip_item_in_slot_0x006af630_the_talent_lets_a_pool_member_hold_a_heavy_
 /// not let a pool member hold a heavy one-hander in the off hand.
 #[test]
 fn can_equip_item_in_slot_0x006af630_only_the_talent_vector_is_searched_for_3036() {
-    use crate::combat::abilities::ITEM;
-    use crate::items::equipment::{EQUIP_UNUSABLE, HEAVY_OFF_HAND_ABILITY};
+    use crate::game::combat::abilities::ITEM;
+    use crate::game::items::equipment::{EQUIP_UNUSABLE, HEAVY_OFF_HAND_ABILITY};
     for kind in [Some(ITEM), None] {
         let data = slot_tables(kind);
         let (mut w, c) = rigged(&data);
         let heavy = made(&mut w, HEAVY_BASE);
-        crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+        crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
         w.get_mut(c).unwrap().abilities.add_ability(HEAVY_OFF_HAND_ABILITY);
         assert_eq!(
             slot_reason(&mut w, &data, c, heavy, SLOT_OFFHAND),
@@ -6284,7 +6296,7 @@ fn heavy_tables() -> Tables {
 /// one-handers for.
 fn pool_member(data: &Tables) -> (World, u32) {
     let (mut w, c) = rigged(data);
-    crate::party::set_follower_state(&mut w, c, crate::party::ACTIVE);
+    crate::game::party::set_follower_state(&mut w, c, crate::game::party::ACTIVE);
     (w, c)
 }
 
@@ -6293,7 +6305,7 @@ fn pool_member(data: &Tables) -> (World, u32) {
 /// takes it.
 #[test]
 fn is_heavy_one_handed_0x00a664e0_both_hands_and_heavy_is_heavy() {
-    use crate::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
+    use crate::game::items::equipment::{EQUIP_OK, EQUIP_UNUSABLE};
     let data = heavy_tables();
     let (mut w, c) = pool_member(&data);
     let heavy = made(&mut w, HEAVY_BASE);
@@ -6305,7 +6317,7 @@ fn is_heavy_one_handed_0x00a664e0_both_hands_and_heavy_is_heavy() {
 /// 0x00A6652C), is not heavy: the pool member's off hand takes the item.
 #[test]
 fn is_heavy_one_handed_0x00a664e0_isheavy_0_or_missing_is_not_heavy() {
-    use crate::items::equipment::EQUIP_OK;
+    use crate::game::items::equipment::EQUIP_OK;
     let data = heavy_tables();
     let (mut w, c) = pool_member(&data);
     let zero = made(&mut w, 210);
@@ -6318,7 +6330,7 @@ fn is_heavy_one_handed_0x00a664e0_isheavy_0_or_missing_is_not_heavy() {
 /// heavy item that also fits RANGEDAMMO (7) is not heavy one-handed, and the pool member's off hand takes it.
 #[test]
 fn is_heavy_one_handed_0x00a664e0_another_mask_is_not_heavy_one_handed() {
-    use crate::items::equipment::EQUIP_OK;
+    use crate::game::items::equipment::EQUIP_OK;
     let data = heavy_tables();
     let (mut w, c) = pool_member(&data);
     let wide = made(&mut w, 212);
@@ -6330,7 +6342,7 @@ fn is_heavy_one_handed_0x00a664e0_another_mask_is_not_heavy_one_handed() {
 /// (reason 0, 0x006AF664), never reaching the heavy test's reason 2.
 #[test]
 fn is_heavy_one_handed_0x00a664e0_no_equippable_slots_is_not_heavy_one_handed() {
-    use crate::items::equipment::EQUIP_NO;
+    use crate::game::items::equipment::EQUIP_NO;
     let data = heavy_tables();
     let (mut w, c) = pool_member(&data);
     let bare = made(&mut w, 213);
@@ -6341,7 +6353,7 @@ fn is_heavy_one_handed_0x00a664e0_no_equippable_slots_is_not_heavy_one_handed() 
 /// refused on reason 2 and on reason 0, the slot left as it was.
 #[test]
 fn can_equip_item_in_slot_0x006af630_only_reason_1_lets_an_equip_through() {
-    use crate::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
+    use crate::game::items::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let light = made(&mut w, LIGHT_BASE);
@@ -6370,7 +6382,7 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
     let heavy = made(&mut w, 200);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    crate::party::set_follower_state(f.world, c, 1);
+    crate::game::party::set_follower_state(f.world, c, 1);
     assert!(
         !f.equip(c, heavy, SLOT_OFFHAND, -1),
         "refused: the pool member lacks the ability"
@@ -6382,7 +6394,7 @@ fn an_equip_asks_the_slot_unless_the_wrappers_are_bypassed() {
 /// 0x007970DB) lets the equip through, the item in that slot.
 #[test]
 fn equipment_can_add_0x007970d0_an_ok_slot_takes_the_item() {
-    use crate::items::equipment::EQUIP_OK;
+    use crate::game::items::equipment::EQUIP_OK;
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let light = made(&mut w, LIGHT_BASE);
@@ -6397,7 +6409,7 @@ fn equipment_can_add_0x007970d0_an_ok_slot_takes_the_item() {
 /// is refused and the slot keeps what it held.
 #[test]
 fn equipment_can_add_0x007970d0_an_unusable_item_is_refused() {
-    use crate::items::equipment::EQUIP_UNUSABLE;
+    use crate::game::items::equipment::EQUIP_UNUSABLE;
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let held = made(&mut w, LIGHT_BASE);
@@ -6415,7 +6427,7 @@ fn equipment_can_add_0x007970d0_an_unusable_item_is_refused() {
 /// irremovable item stays in the slot.
 #[test]
 fn equipment_can_add_0x007970d0_a_slot_answering_no_refuses_the_item() {
-    use crate::items::equipment::EQUIP_NO;
+    use crate::game::items::equipment::EQUIP_NO;
     let data = slot_tables(None);
     let (mut w, c) = rigged(&data);
     let light = made(&mut w, LIGHT_BASE);
@@ -7032,7 +7044,7 @@ fn on_item_equipped_0x006c16e0_sets_the_wearer_and_adds_the_stats() {
     f.data = Some(&data);
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     assert_eq!(f.item(shield).unwrap().owner, c);
-    let defense = crate::combat::property(f.world.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    let defense = crate::game::combat::property(f.world.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert_eq!(defense, 5.0);
 }
 
@@ -7058,7 +7070,7 @@ fn on_item_equipped_0x006c16e0_writes_the_appearance_slot_from_the_item() {
 /// in another slot (0x006C1855 not taken) does not.
 #[test]
 fn on_item_equipped_0x006c16e0_a_ghosts_hand_item_gets_the_ghost_effect_and_other_gear_not() {
-    use crate::effects::GHOST_ABILITY;
+    use crate::game::effects::GHOST_ABILITY;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     w.get_mut(c).unwrap().state.insert("ghost", 1);
@@ -7083,7 +7095,7 @@ fn on_item_equipped_0x006c16e0_a_ghosts_hand_item_gets_the_ghost_effect_and_othe
 /// (`ApplyHandItemStealth`); a stealthed creature outside the party does not.
 #[test]
 fn on_item_equipped_0x006c16e0_a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
-    use crate::effects::STEALTH_ABILITY;
+    use crate::game::effects::STEALTH_ABILITY;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     let hero = w.hero();
@@ -7112,7 +7124,7 @@ fn on_item_equipped_0x006c16e0_a_stealthed_party_members_hand_item_gets_the_stea
 /// added is not there for the rebuild to replay, so its visual starts once.
 #[test]
 fn on_item_equipped_0x006c16e0_adds_the_hand_items_effect_after_the_models_rebuild() {
-    use crate::effects::GHOST_ABILITY;
+    use crate::game::effects::GHOST_ABILITY;
     let mut data = Tables::new();
     // Appearance 1: a combat humanoid whose model kind is not the row 0's.
     data.strings.insert(
@@ -7157,7 +7169,7 @@ fn on_item_equipped_0x006c16e0_adds_the_hand_items_effect_after_the_models_rebui
 /// equipment (0x006BED8A, then 0x006BEF69 of 0x006BE980). A stowed set's item runs no on-equip and gets none.
 #[test]
 fn on_item_equipped_0x006c16e0_a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
-    use crate::effects::GHOST_ABILITY;
+    use crate::game::effects::GHOST_ABILITY;
     let data = Tables::new();
     let (mut w, c) = rigged(&data);
     w.get_mut(c).unwrap().state.insert("ghost", 1);
@@ -7210,7 +7222,7 @@ fn on_item_unequipped_0x006c19f0_takes_the_items_stats_off() {
     w.get_mut(shield).unwrap().item.as_mut().unwrap().material = 60;
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    let defense = |w: &World| crate::game::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
     assert_eq!(defense(f.world), 5.0);
     assert!(f.unequip(c, shield));
@@ -7282,7 +7294,7 @@ fn on_item_unequipped_0x006c19f0_takes_the_created_effects_and_the_stats_off() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let created = |w: &World, item: u32| w.get(c).unwrap().effects.iter().filter(|e| e.creator == item).count();
-    let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
+    let defense = |w: &World| crate::game::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert!(f.equip(c, robe, SLOT_INVALID, -1));
     let robed = defense(f.world);
     assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
@@ -7327,14 +7339,14 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     f.data = Some(&data);
     let draw = |w: &mut World| {
         let o = w.get_mut(c).unwrap();
-        crate::equip_animation_event(o, 3);
+        crate::world::creature::equip_animation_event(o, 3);
         o.creature.tree_orders.clear();
     };
     assert!(f.equip(c, sword, SLOT_MAIN, -1));
     draw(f.world);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(!crate::hand_drawn(o, true));
+    assert!(!crate::world::creature::hand_drawn(o, true));
     assert!(
         o.creature
             .tree_orders
@@ -7349,7 +7361,7 @@ fn on_item_unequipped_0x006c19f0_refreshes_the_wielded_weapons_unless_a_lootable
     f.put_in(bag, loot);
     assert!(f.unequip(c, sword));
     let o = f.world.get(c).unwrap();
-    assert!(crate::hand_drawn(o, true));
+    assert!(crate::world::creature::hand_drawn(o, true));
     assert!(o.creature.tree_orders.is_empty());
 }
 
@@ -7864,27 +7876,28 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
         .unwrap()
         .locals
         .ints
-        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        .insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     f.fit_runes(sword);
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     f.put_in(hero, rune);
     assert!(f.world.backpack(party).contains(&rune));
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
     assert!(!f.world.backpack(party).contains(&rune));
     // A filled slot, or one past the count, takes none.
-    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 1));
-    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, rune, 2));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
     let queued = f.world.queue_len();
-    let acquired_events = |w: &crate::World| w.pending_events().iter().filter(|(_, q)| q.event.kind == 73).count();
+    let acquired_events =
+        |w: &crate::world::World| w.pending_events().iter().filter(|(_, q)| q.event.kind == 73).count();
     let acquired_before = acquired_events(f.world);
-    assert!(crate::runes::detach_rune(&mut f, sword, 1));
+    assert!(crate::game::items::runes::detach_rune(&mut f, sword, 1));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     assert!(f.world.backpack(party).contains(&rune));
     // The add under the flags 0x14 (0x00759C60): no "Items received" alert, the flags put back, INVENTORY_ADDED
     // queued to the party and the controlled creature (0x006313A0 tests 0x2 alone for those).
-    assert!(!crate::party::take_items_alert(f.world), "no items alert");
+    assert!(!crate::game::party::take_items_alert(f.world), "no items alert");
     assert_eq!(f.world.inventory_flags, 0);
     // The rune's own ability, new to the pool again as the item re-enters the pack, is announced too
     // (ABILITY_ACQUIRED, `QueueAbilityAcquiredEvent` 0x0071A450), which is not one of those two.
@@ -7921,7 +7934,7 @@ fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
     Machine::default().run(&script, &mut f).unwrap();
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     // A material with fewer slots destroys the runes past them.
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
     f.set_material(sword, 61);
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID]);
     assert!(f.world.get(rune).is_none());
@@ -7955,13 +7968,13 @@ fn a_cost_is_counted_again_when_the_material_or_a_rune_changes() {
         .unwrap()
         .locals
         .ints
-        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        .insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.set_material(sword, 60);
     assert_eq!(f.item(sword).unwrap().value, 300);
     f.put_in(hero, rune);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 0));
     assert_eq!(f.item(sword).unwrap().value, 350);
     f.set_material(sword, 61);
     assert_eq!(
@@ -7996,8 +8009,8 @@ fn attach_rune_0x00759b00_refuses_a_slot_past_the_end() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.put_in(hero, rune);
-    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
-    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 7));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, rune, 2));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, rune, 7));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     assert!(f.world.backpack(party).contains(&rune));
 }
@@ -8016,9 +8029,9 @@ fn attach_rune_0x00759b00_refuses_a_filled_slot() {
     }));
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, first, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, first, 0));
     f.put_in(hero, second);
-    assert!(!crate::runes::attach_rune(&mut f, sword, second, 0));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, second, 0));
     assert_eq!(f.item(sword).unwrap().runes, [first, OBJECT_INVALID]);
     assert!(f.world.backpack(party).contains(&second));
 }
@@ -8034,7 +8047,7 @@ fn attach_rune_0x00759b00_refuses_an_item_with_no_slots() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.put_in(hero, rune);
-    assert!(!crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, rune, 0));
     assert!(f.item(sword).unwrap().runes.is_empty());
     assert!(f.world.backpack(party).contains(&rune));
 }
@@ -8049,8 +8062,8 @@ fn attach_rune_0x00759b00_refuses_an_id_that_is_no_item() {
     let c = creature(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(!crate::runes::attach_rune(&mut f, sword, c, 0));
-    assert!(!crate::runes::attach_rune(&mut f, sword, 0x7FFF_0000, 0));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, c, 0));
+    assert!(!crate::game::items::runes::attach_rune(&mut f, sword, 0x7FFF_0000, 0));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
 }
 
@@ -8065,7 +8078,7 @@ fn attach_rune_0x00759b00_takes_the_rune_out_of_the_backpack_into_the_slot() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     f.put_in(hero, rune);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
     assert!(!f.world.backpack(party).contains(&rune));
 }
@@ -8078,7 +8091,7 @@ fn attach_rune_0x00759b00_attaches_a_rune_no_one_holds() {
     let (sword, rune) = sword_with_two_slots(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 0));
     assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
 }
 
@@ -8105,7 +8118,7 @@ fn attach_rune_0x00759b00_puts_no_effects_on_for_an_unworn_item() {
     w.get_mut(robe).unwrap().item.as_mut().unwrap().runes = vec![OBJECT_INVALID];
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, robe, rune, 0));
     assert_eq!(f.item(robe).unwrap().runes, [rune]);
     assert!(willpower_effects(f.world, c).is_empty());
 }
@@ -8118,11 +8131,11 @@ fn detach_rune_0x00759c60_refuses_a_slot_past_the_end() {
     let (sword, rune) = sword_with_two_slots(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
-    assert!(!crate::runes::detach_rune(&mut f, sword, 2));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 2));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
     f.item_mut(sword).unwrap().runes.clear();
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
 }
 
 /// 0x00759CE4 `CMP [..],-1 / JZ`: an empty slot detaches nothing, and the party's backpack is unchanged.
@@ -8135,7 +8148,7 @@ fn detach_rune_0x00759c60_refuses_an_empty_slot() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
     let before = f.world.backpack(party).to_vec();
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
     assert_eq!(f.world.backpack(party), before);
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
 }
@@ -8150,8 +8163,8 @@ fn detach_rune_0x00759c60_refuses_an_id_that_is_no_item() {
     w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![0x7FFF_0000, c];
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
-    assert!(!crate::runes::detach_rune(&mut f, sword, 1));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 1));
     assert_eq!(f.item(sword).unwrap().runes, [0x7FFF_0000, c]);
 }
 
@@ -8164,9 +8177,9 @@ fn detach_rune_0x00759c60_refuses_without_a_party() {
     let (sword, rune) = sword_with_two_slots(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 0));
     f.world.destroy(party);
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
     assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
 }
 
@@ -8179,9 +8192,9 @@ fn detach_rune_0x00759c60_puts_the_rune_in_the_partys_backpack() {
     let (sword, rune) = sword_with_two_slots(&mut w);
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 1));
     assert!(!f.world.backpack(party).contains(&rune));
-    assert!(crate::runes::detach_rune(&mut f, sword, 1));
+    assert!(crate::game::items::runes::detach_rune(&mut f, sword, 1));
     assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
     assert!(f.world.backpack(party).contains(&rune));
 }
@@ -8195,13 +8208,13 @@ fn detach_rune_0x00759c60_keeps_the_slot_when_the_add_fails() {
     let (sword, rune) = sword_with_two_slots(&mut w);
     {
         let r = w.get_mut(rune).unwrap().item.as_mut().unwrap();
-        r.base_item = crate::crafting::BASE_ITEM_RECIPE;
+        r.base_item = crate::game::crafting::BASE_ITEM_RECIPE;
         r.props.crafting_recipe = 11;
     }
     w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![rune, OBJECT_INVALID];
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(!crate::game::items::runes::detach_rune(&mut f, sword, 0));
     assert_eq!(f.item(sword).unwrap().runes, [rune, OBJECT_INVALID]);
     assert_eq!(f.world.inventory_flags, 0);
 }
@@ -8222,9 +8235,9 @@ fn detach_rune_0x00759c60_counts_the_value_again_without_the_rune() {
     w.get_mut(rune).unwrap().item.as_mut().unwrap().value = 50;
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, sword, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, rune, 0));
     assert_eq!(f.item(sword).unwrap().value, 350);
-    assert!(crate::runes::detach_rune(&mut f, sword, 0));
+    assert!(crate::game::items::runes::detach_rune(&mut f, sword, 0));
     assert_eq!(f.item(sword).unwrap().value, 300);
 }
 
@@ -8237,8 +8250,8 @@ fn held(w: &World, o: u32, slot: i32) -> Option<u32> {
 fn two_members(data: &Tables) -> (World, u32, u32) {
     let (mut w, c) = rigged(data);
     let d = w.add(ObjectType::Creature, "d", "d", w.get(c).unwrap().area, Vec3::ZERO);
-    crate::party::set_follower_state(&mut w, c, 1);
-    crate::party::set_follower_state(&mut w, d, 1);
+    crate::game::party::set_follower_state(&mut w, c, 1);
+    crate::game::party::set_follower_state(&mut w, d, 1);
     (w, c, d)
 }
 
@@ -8384,7 +8397,7 @@ fn an_item_added_to_the_party_is_newly_acquired_until_the_screen_clears_it() {
     assert!(mark(&f, a) && mark(&f, b) && !mark(&f, c));
     // The adds gave a the group 1 and b, alike, a's (`FindLocationFor` 0x007CA5E0); b is given another to show a different group is not cleared.
     f.world.get_mut(b).unwrap().item.as_mut().unwrap().props.stacking_group = 5.0;
-    crate::items::clear_newly_acquired(f.world, a);
+    crate::game::items::clear_newly_acquired(f.world, a);
     assert!(!mark(&f, a) && mark(&f, b));
 }
 
@@ -8722,7 +8735,7 @@ fn find_location_for_0x00797ec0_an_irremovable_one_hander_skips_only_the_main_ha
 /// 0x00797F3B), and an equip that lets it choose is refused.
 #[test]
 fn find_location_for_0x00797ec0_a_slot_must_answer_ok() {
-    use crate::items::equipment::EQUIP_UNUSABLE;
+    use crate::game::items::equipment::EQUIP_UNUSABLE;
     let data = location_tables();
     let (mut w, c) = rigged(&data);
     let broken = made(&mut w, LIGHT_BASE);
@@ -9029,7 +9042,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
     assert_eq!(willpower_effects(&w, c).len(), 1, "the robe's own");
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, robe, rune, 0));
     let created: Vec<u32> = f
         .world
         .get(c)
@@ -9041,10 +9054,10 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
         .collect();
     assert_eq!(created, [robe, robe], "the rune's effect is the robe's creation");
     // Out again: the rune's effect goes with the rest, the robe's own put on again.
-    assert!(crate::runes::detach_rune(&mut f, robe, 0));
+    assert!(crate::game::items::runes::detach_rune(&mut f, robe, 0));
     assert_eq!(willpower_effects(f.world, c).len(), 1);
     // The wearer's effects of the outer item all come off with it, a rune's included.
-    assert!(crate::runes::attach_rune(&mut f, robe, rune, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, robe, rune, 0));
     call(f.world, &data, c, UNEQUIP_ITEM, &[O(c), O(robe)]);
     assert!(willpower_effects(f.world, c).is_empty());
 }
@@ -9388,8 +9401,8 @@ fn a_restored_player_character_has_every_item_droppable_and_others_do_not() {
         f.put_in(hero, packed);
         f.put_in(other, theirs);
     }
-    crate::party::restore_state(&mut w, hero);
-    crate::party::restore_state(&mut w, other);
+    crate::game::party::restore_state(&mut w, hero);
+    crate::game::party::restore_state(&mut w, other);
     let droppable = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
     assert!(droppable(&w, worn) && droppable(&w, packed));
     assert!(!droppable(&w, theirs));
@@ -9824,7 +9837,7 @@ fn inventory_remove_by_tag_0x00740430_never_takes_the_money() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    let copper = packed_item(&mut w, &data, c, crate::items::loot::COPPER, "x");
+    let copper = packed_item(&mut w, &data, c, crate::game::items::loot::COPPER, "x");
     let plain = packed_item(&mut w, &data, c, 2, "x");
     call(&mut w, &data, c, REMOVE_ITEMS_BY_TAG, &[O(c), s("x"), I(-1)]);
     assert!(gone(&w, plain), "the backpack's match destroyed");
@@ -10042,9 +10055,9 @@ fn attach_rune_0x00759b00_does_not_refuse_the_item_as_its_own_rune() {
         .unwrap()
         .locals
         .ints
-        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        .insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     f.fit_runes(sword);
-    assert!(crate::runes::attach_rune(&mut f, sword, sword, 0));
+    assert!(crate::game::items::runes::attach_rune(&mut f, sword, sword, 0));
     assert_eq!(f.item(sword).unwrap().runes, [sword, OBJECT_INVALID]);
 }
 
@@ -10167,7 +10180,7 @@ fn load_from_struct_0x00758340_sizes_the_slots_by_the_material_before_the_runes(
     data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
     data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
     let mut locals = crate::world::Locals::default();
-    locals.ints.insert(crate::runes::RUNE_ENABLED.into(), 1);
+    locals.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     data.items.insert(
         "blade".into(),
         ItemTemplate {
@@ -10455,7 +10468,7 @@ fn an_add_that_fills_the_partys_pack_marks_it_full_until_the_partys_update() {
     make(&mut w);
     assert!(w.party_state.inventory_full);
     // The update's clock past its half second.
-    crate::party::follow::party_follow(&mut Functions::new(&mut w), 1.0, None);
+    crate::game::party::follow::party_follow(&mut Functions::new(&mut w), 1.0, None);
     assert!(!w.party_state.inventory_full);
 }
 
@@ -10668,8 +10681,8 @@ fn read_entry_fields_0x00753710_serves_a_stores_stock() {
     let data = entry_tables();
     let mut w = World::default();
     let store = w.add(ObjectType::Store, "store", "store", w.module(), Vec3::ZERO);
-    let template = crate::store::StoreTemplate {
-        items: vec![crate::store::StoreStock {
+    let template = crate::game::store::StoreTemplate {
+        items: vec![crate::game::store::StoreStock {
             resref: "quiver".into(),
             stack: None,
             infinite: true,
@@ -10678,7 +10691,7 @@ fn read_entry_fields_0x00753710_serves_a_stores_stock() {
     };
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    crate::store::stock(&mut f, store, &template);
+    crate::game::store::stock(&mut f, store, &template);
     let held = w.get(store).unwrap().inventory.clone();
     assert_eq!(held.len(), 1);
     let i = w.get(held[0]).unwrap().item.as_ref().unwrap();
@@ -10986,7 +10999,7 @@ fn a_template_load_adds_its_properties_but_the_ones_with_a_minus_one_or_a_repeat
 /// is above 0 (0x00757657, 0x0075766D); else none is added for them.
 #[test]
 fn a_template_load_adds_the_on_hit_property_last_where_it_has_an_id_and_a_power_above_zero() {
-    use crate::items::NO_ON_HIT_PROPERTY;
+    use crate::game::items::NO_ON_HIT_PROPERTY;
     let of = |on_hit| {
         let i = ItemData::of(&ItemTemplate {
             properties: vec![(1, 2), (5, 0)],
@@ -11023,7 +11036,7 @@ fn a_template_load_refuses_an_on_hit_property_the_list_gave_and_does_not_test_it
 /// 0x007575EF); any other is kept.
 #[test]
 fn a_template_load_gives_a_negative_ability_the_no_ability_value() {
-    use crate::items::can_use::NO_ITEM_ABILITY;
+    use crate::game::items::can_use::NO_ITEM_ABILITY;
     for (read, kept) in [(-1, NO_ITEM_ABILITY), (-7, NO_ITEM_ABILITY), (0, 0), (300, 300)] {
         let i = ItemData::of(&ItemTemplate {
             ability: read,
@@ -11041,7 +11054,7 @@ fn init_defaults_0x00752e90_a_new_item_shows_no_property_visual() {
         properties: vec![(1, 2)],
         ..ItemTemplate::default()
     });
-    assert_eq!(i.property_vfx.current, crate::effects::NO_PROPERTY_VFX);
+    assert_eq!(i.property_vfx.current, crate::game::effects::NO_PROPERTY_VFX);
     assert_eq!(i.property_vfx.power, 0);
     assert!(i.property_vfx.effects.is_empty());
 }
@@ -11115,7 +11128,7 @@ fn a_template_load_sizes_the_rune_slots_by_the_material() {
         .unwrap()
         .locals
         .ints
-        .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        .insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
     let mut w = World::default();
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
@@ -11397,7 +11410,7 @@ fn load_equip_item_list_adds_a_refused_item_as_backpack_add_item_does() {
     let pack = w.backpack(hero).to_vec();
     assert_eq!(resrefs(&w, &pack), ["boots"]);
     assert!(marked(&w, pack[0]), "newly acquired");
-    assert!(crate::party::take_items_alert(&mut w), "the items alert");
+    assert!(crate::game::party::take_items_alert(&mut w), "the items alert");
     let mut added = 0;
     while let Some((_, q)) = w.next_due_to() {
         if q.event.kind == EVENT_INVENTORY_ADDED && q.event.objects == [pack[0]] {
@@ -11481,7 +11494,7 @@ fn built(w: &mut World, data: &Tables) -> (u32, u32) {
 fn rebuild(w: &mut World, data: &Tables, c: u32, changed: bool) {
     let mut f = Functions::new(w);
     f.data = Some(data);
-    crate::items::equipment::build_model(&mut f, c, changed);
+    crate::game::items::equipment::build_model(&mut f, c, changed);
 }
 
 /// The weapon set record and style a creature holds (`CCCombatData` +0x1C and +0x5C).
@@ -11640,12 +11653,12 @@ fn lod_class(w: &World, c: u32) -> i32 {
 /// A visual effect on `c` whose picture is made (its row in engine int 2, `ApplyVisualEffect` 0x007A00A0): what
 /// `StopAllEffectVisuals` (0x007A0750) stops and an apply makes again.
 fn shown_visual(w: &mut World, c: u32, row: i32) {
-    w.get_mut(c).unwrap().effects.push(crate::effects::EffectData {
+    w.get_mut(c).unwrap().effects.push(crate::game::effects::EffectData {
         id: 1,
-        kind: crate::effects::TYPE_VISUAL_EFFECT,
+        kind: crate::game::effects::TYPE_VISUAL_EFFECT,
         creator: c,
         ints: vec![row],
-        engine: crate::effects::EngineArguments {
+        engine: crate::game::effects::EngineArguments {
             ints: vec![0, 0, row],
             ..Default::default()
         },
@@ -13088,7 +13101,7 @@ fn get_item_sub_items_0x00670be0_pops_one_object_and_pushes_one_array() {
 
 /// An effect of `kind` with `id`, put straight into `o`'s effect record (the exe's +0x158 for an item).
 fn put_effect(w: &mut World, o: u32, id: i32, kind: i32) {
-    w.get_mut(o).unwrap().effects.push(crate::effects::EffectData {
+    w.get_mut(o).unwrap().effects.push(crate::game::effects::EffectData {
         id,
         kind,
         ..Default::default()
@@ -13104,7 +13117,7 @@ fn get_item_vfxs_0x00673be0_lists_the_visual_effect_ids_in_record_order() {
     let c = creature(&mut w);
     let boots = backpack_boots(&mut w, &data, c);
     for id in [30, 10, 20] {
-        put_effect(&mut w, boots, id, crate::effects::TYPE_VISUAL_EFFECT);
+        put_effect(&mut w, boots, id, crate::game::effects::TYPE_VISUAL_EFFECT);
     }
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
@@ -13120,7 +13133,7 @@ fn get_item_vfxs_0x00673be0_leaves_out_effects_of_other_types() {
     let c = creature(&mut w);
     let boots = backpack_boots(&mut w, &data, c);
     put_effect(&mut w, boots, 1, 2);
-    put_effect(&mut w, boots, 2, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, boots, 2, crate::game::effects::TYPE_VISUAL_EFFECT);
     put_effect(&mut w, boots, 3, 5);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
@@ -13141,7 +13154,7 @@ fn get_item_vfxs_0x00673be0_answers_an_empty_int_array_for_no_item() {
     let data = Tables::new();
     let mut w = World::default();
     let c = creature(&mut w);
-    put_effect(&mut w, c, 9, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, c, 9, crate::game::effects::TYPE_VISUAL_EFFECT);
     let area = w.get(c).unwrap().area;
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(
@@ -13159,7 +13172,7 @@ fn get_item_vfxs_0x00673be0_pops_one_object_and_pushes_one_array() {
     let mut w = World::default();
     let c = creature(&mut w);
     let boots = backpack_boots(&mut w, &data, c);
-    put_effect(&mut w, boots, 5, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, boots, 5, crate::game::effects::TYPE_VISUAL_EFFECT);
     assert_eq!(
         call_over(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, Some(I(77)), &[O(boots)]),
         [I(77), Value::Array(0x40, vec![I(5)])]
@@ -13174,7 +13187,7 @@ fn get_item_vfxs_0x00673be0_leaves_the_items_effects_as_they_were() {
     let mut w = World::default();
     let c = creature(&mut w);
     let boots = backpack_boots(&mut w, &data, c);
-    put_effect(&mut w, boots, 5, crate::effects::TYPE_VISUAL_EFFECT);
+    put_effect(&mut w, boots, 5, crate::game::effects::TYPE_VISUAL_EFFECT);
     put_effect(&mut w, boots, 6, 2);
     let before = w.get(boots).unwrap().effects.clone();
     let first = call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]);
@@ -13479,7 +13492,11 @@ fn create_item_on_object_0x00673630_suppresses_the_alert_with_the_flag_0x4() {
             CREATE_ITEM_ON_OBJECT,
             &[r("sword"), O(hero), I(1), s(""), I(suppress), I(1)],
         );
-        assert_eq!(crate::party::take_items_alert(&mut w), alert, "suppress {suppress}");
+        assert_eq!(
+            crate::game::party::take_items_alert(&mut w),
+            alert,
+            "suppress {suppress}"
+        );
     }
 }
 

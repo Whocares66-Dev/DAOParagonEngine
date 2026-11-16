@@ -3,8 +3,11 @@
 //! ui/tactics.rs (#392), whose head says what was taken from where; the app reads the tables from the install and keeps the item
 //! names the world's refresh gives.
 
-use crate::views::Member;
-use crate::{OBJECT_INVALID, Tactic, TacticsData};
+use crate::gui::views::Member;
+use crate::{
+    game::combat::tactics::{Tactic, TacticsData},
+    scripting::value::OBJECT_INVALID,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -155,7 +158,7 @@ fn ability_target_bit(target: i32) -> i32 {
 /// The party's inventory as `PartyTactics::ListItems` (0x007AF6C0) collects it: `ItemLocation::AppendItemsTo` on the party's
 /// +0x20C; here the backpack the combat tactics' check walks (Party.md reads +0x20C as the backpack), each
 /// item's id and its ability.
-pub fn party_items(world: &crate::World) -> Vec<(u32, i32)> {
+pub fn party_items(world: &crate::world::World) -> Vec<(u32, i32)> {
     world
         .backpack(world.party())
         .iter()
@@ -208,24 +211,24 @@ impl Lists<'_> {
     }
 
     /// `GuiFSCommand::ListTacticTargets` 0x00714860, "<creature>": the creature `atoi` reads from the whole argument
-    /// (0x007148AF, [`crate::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned, given to
+    /// (0x007148AF, [`crate::scripting::strings::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned, given to
     /// `ListTargets` (0x007B0A80, [`Self::targets`]); the target types are set as `_root.fsc_retval`'s int array
     /// (0x00714902), their creature ids as `_root.fsc_retval2`'s (0x00714952), each empty list as an empty array.
     pub fn list_tactic_targets(&self, args: &str) -> (Vec<i32>, Vec<i32>) {
-        self.targets(crate::atol(args) as u32)
+        self.targets(crate::scripting::strings::atol(args) as u32)
     }
 
     /// `GuiFSCommand::ListTacticBaseConditions` 0x00714A00, "<target type>": the target type `atoi` reads from the whole
-    /// argument (0x00714A3E, [`crate::atol`]: the leading number only, clamped to a long, 0 for none), given to
+    /// argument (0x00714A3E, [`crate::scripting::strings::atol`]: the leading number only, clamped to a long, 0 for none), given to
     /// `ListBaseConditions` (0x007AF570, [`Self::base_conditions`]); the base conditions are set as `_root.fsc_retval`'s
     /// int array (0x00714A86), an empty list as an empty array.
     pub fn list_tactic_base_conditions(&self, args: &str) -> Vec<i32> {
-        self.base_conditions(crate::atol(args))
+        self.base_conditions(crate::scripting::strings::atol(args))
     }
 
     /// `GuiFSCommand::ListTacticConditions` 0x00714AF0, "<base> <target>": the argument split at its first space
     /// ([`LIST_TACTIC_CONDITIONS_SEPARATOR`], `wstring::find` 0x00714B73): the base is what comes before it, the target
-    /// type what comes after, each read with `ForScript_StringToInt` (0x00714B92, 0x00714BC2, [`crate::wcstol`]: base
+    /// type what comes after, each read with `ForScript_StringToInt` (0x00714B92, 0x00714BC2, [`crate::scripting::strings::wcstol`]: base
     /// from the prefix, the leading number only, clamped to a long, 0 for none). With no space `find` answers npos, so
     /// both are the whole argument (substr(0, npos), substr(npos + 1 = 0)). Given to `ListConditions` (0x007AEB50,
     /// [`Self::conditions`]); the conditions are set as `_root.fsc_retval`'s int array (0x00714C22), their creature ids
@@ -235,7 +238,10 @@ impl Lists<'_> {
             Some(at) => (&args[..at], &args[at + LIST_TACTIC_CONDITIONS_SEPARATOR.len_utf8()..]),
             None => (args, args),
         };
-        self.conditions(crate::wcstol(base), crate::wcstol(target))
+        self.conditions(
+            crate::scripting::strings::wcstol(base),
+            crate::scripting::strings::wcstol(target),
+        )
     }
 
     /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
@@ -301,18 +307,18 @@ impl Lists<'_> {
     /// `GuiFSCommand::ListTacticActions` 0x00714E20, "<creature> <target> <base>": the command types `ListCommands`
     /// (0x007AFE80, [`Self::actions`]) offers, the ids the movie gets as `_root.fsc_retval`'s int array (0x00714F42),
     /// an empty list as an empty array. The three are read in turn from one wide stringstream, the creature as an
-    /// unsigned int (0x00714EA7, [`crate::read_unsigned`]), the target and base as ints (0x00714EBD, 0x00714ED3,
-    /// [`crate::read_int`]); one that finds no number keeps its preset and the stream reads nothing more: the creature
+    /// unsigned int (0x00714EA7, [`crate::game::combat::read_unsigned`]), the target and base as ints (0x00714EBD, 0x00714ED3,
+    /// [`crate::game::combat::read_int`]); one that finds no number keeps its preset and the stream reads nothing more: the creature
     /// [`LIST_TACTIC_ACTIONS_NO_CREATURE`], the target and base 0 (0x00714EB5, 0x00714ECB).
     pub fn list_tactic_actions(&self, args: &str) -> Vec<i32> {
         let mut rest = args;
         let mut creature = LIST_TACTIC_ACTIONS_NO_CREATURE;
         let (mut target, mut base) = (0, 0);
-        if let Some(c) = crate::read_unsigned(&mut rest) {
+        if let Some(c) = crate::game::combat::read_unsigned(&mut rest) {
             creature = c;
-            if let Some(t) = crate::read_int(&mut rest) {
+            if let Some(t) = crate::game::combat::read_int(&mut rest) {
                 target = t;
-                if let Some(b) = crate::read_int(&mut rest) {
+                if let Some(b) = crate::game::combat::read_int(&mut rest) {
                     base = b;
                 }
             }
@@ -344,18 +350,18 @@ impl Lists<'_> {
 
     /// `GuiFSCommand::ListTacticAbilities` 0x00714FD0, "<creature> <target> <base>": the abilities `ListAbilities`
     /// (0x007AED50, [`Self::abilities`]) offers, the ids the movie gets as `_root.fsc_retval`'s int array. The three are
-    /// read in turn from one wide stringstream, the creature as an unsigned int (0x00715057, [`crate::read_unsigned`]),
-    /// the others as ints (0x0071506D, 0x00715083, [`crate::read_int`]); one that finds no number keeps its preset and
+    /// read in turn from one wide stringstream, the creature as an unsigned int (0x00715057, [`crate::game::combat::read_unsigned`]),
+    /// the others as ints (0x0071506D, 0x00715083, [`crate::game::combat::read_int`]); one that finds no number keeps its preset and
     /// the stream reads nothing more: the creature [`LIST_TACTIC_ABILITIES_NO_CREATURE`], the target and base 0.
     pub fn list_tactic_abilities(&self, args: &str) -> Vec<i32> {
         let mut rest = args;
         let mut creature = LIST_TACTIC_ABILITIES_NO_CREATURE;
         let (mut target, mut base) = (0, 0);
-        if let Some(c) = crate::read_unsigned(&mut rest) {
+        if let Some(c) = crate::game::combat::read_unsigned(&mut rest) {
             creature = c;
-            if let Some(t) = crate::read_int(&mut rest) {
+            if let Some(t) = crate::game::combat::read_int(&mut rest) {
                 target = t;
-                if let Some(b) = crate::read_int(&mut rest) {
+                if let Some(b) = crate::game::combat::read_int(&mut rest) {
                     base = b;
                 }
             }
@@ -364,11 +370,11 @@ impl Lists<'_> {
     }
 
     /// `GuiFSCommand::ListTacticModalAbilities` 0x00714D30, "<creature>": the creature `atoi` reads from the whole
-    /// argument (0x00714D6E, [`crate::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned,
+    /// argument (0x00714D6E, [`crate::scripting::strings::atol`]: the leading number only, clamped to a long, 0 for none) taken as unsigned,
     /// given to `ListModalAbilities` (0x007AEF50, [`Self::modal_abilities`]); the modes are set as `_root.fsc_retval`'s
     /// int array (0x00714DB6), an empty list as an empty array.
     pub fn list_tactic_modal_abilities(&self, args: &str) -> Vec<i32> {
-        self.modal_abilities(crate::atol(args) as u32)
+        self.modal_abilities(crate::scripting::strings::atol(args) as u32)
     }
 
     /// 0x007AEF50: the creature's abilities whose UseType is 2 (a mode) and ShowInTactics is set.
@@ -402,7 +408,7 @@ impl Lists<'_> {
     /// else Use Ability (0x007B00B0) with its param among the abilities, or Use Item (0x007B00F4) with an item given
     /// (`item` is not -1, 0x007B00FE) and its param (not the item: 0x007B012B pushes arg 5) among the items' ids.
     pub fn valid(&self, creature: u32, t: &Tactic, item: i32) -> bool {
-        use crate::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
+        use crate::game::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
         let base = self
             .tables
             .conditions
@@ -649,14 +655,14 @@ pub fn load_preset(t: &mut TacticsData, index: i32, kind: i32) -> LoadedPreset {
 }
 
 /// `GuiFSCommand::GetObjectNameByID` 0x007160B0, a movie's "<id>": the id read from a wide stringstream as an unsigned int
-/// ([`crate::read_unsigned`], 0x00716160), left its preset [`crate::OBJECT_INVALID`] (0xFFFFFFFF stored at 0x00716158)
+/// ([`crate::game::combat::read_unsigned`], 0x00716160), left its preset [`crate::scripting::value::OBJECT_INVALID`] (0xFFFFFFFF stored at 0x00716158)
 /// where the stream gives none; the object of that id (`CClientExoApp::GetObjectById` 0x005D5BE0) answers the text of its
 /// name attribute (+0xD4, `LocString::GetText` 0x004D1EB0), no object the empty string (0x00716175, 0x00716192), the movie
 /// getting it as a string (type 5, 0x007161D2).
 /// The host gives the `names` of the objects the screen can ask about (the pool's and those its rows name); an id not among
 /// them is blank.
 pub fn gui_fs_command_get_object_name_by_id(names: &[(u32, String)], args: &str) -> String {
-    let id = crate::read_unsigned(&mut { args }).unwrap_or(crate::OBJECT_INVALID);
+    let id = crate::game::combat::read_unsigned(&mut { args }).unwrap_or(crate::scripting::value::OBJECT_INVALID);
     names
         .iter()
         .find(|(m, _)| *m == id)
@@ -697,7 +703,7 @@ mod tests {
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, ""), "");
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, "abc"), "");
         // The preset is the id asked for: an object of that id would be named.
-        names.push((crate::OBJECT_INVALID, "Preset".to_owned()));
+        names.push((crate::scripting::value::OBJECT_INVALID, "Preset".to_owned()));
         assert_eq!(gui_fs_command_get_object_name_by_id(&names, "abc"), "Preset");
     }
 
@@ -812,7 +818,7 @@ mod tests {
         assert_eq!(t, TacticsData { dirty: true, ..before });
     }
 
-    use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
+    use crate::game::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
 
     /// The creature whose abilities `PartyTactics::ListAbilities` (0x007AED50) walks.
     const CREATURE: u32 = 20;
@@ -1400,7 +1406,7 @@ mod tests {
         }
     }
 
-    use crate::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
+    use crate::game::combat::tactics::{TACTIC_USE_ABILITY, TACTIC_USE_ITEM};
 
     /// 0x007B00A5: a command `ListCommands` offers is valid, its param and item not looked at.
     #[test]
@@ -1800,9 +1806,9 @@ mod tests {
     /// tactics, x2 a mode not shown, x3 a UseType 4 ability shown; none at all (no row) for anything else.
     fn modal_columns(a: i32) -> AbilityColumns {
         let kind = match a / 10 {
-            1 => crate::TALENT_ABILITY,
-            2 => crate::SPELL_ABILITY,
-            3 => crate::SKILL_ABILITY,
+            1 => crate::game::combat::abilities::TALENT,
+            2 => crate::game::combat::abilities::SPELL,
+            3 => crate::game::combat::abilities::SKILL,
             4 => 4,
             _ => return (0, 0, 0, 0, 0),
         };
@@ -2168,7 +2174,7 @@ mod tests {
             hero: 0,
             party_items,
         }
-        .items(crate::atol(argument))
+        .items(crate::scripting::strings::atol(argument))
     }
 
     /// 0x00714770 sets every id `ListItems` collects (count = (end - begin) >> 2, from index 0), in the inventory's order.
@@ -3341,7 +3347,7 @@ mod tests {
             party_items: &party_items,
         };
         let row = |param| Tactic {
-            command: crate::combat::tactics::TACTIC_USE_ITEM,
+            command: crate::game::combat::tactics::TACTIC_USE_ITEM,
             target_type: 1,
             param,
             ..Tactic::default()

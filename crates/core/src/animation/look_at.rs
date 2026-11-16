@@ -7,7 +7,7 @@
 //! Angles are radians from the creature's facing: the yaw toward +x negative as the game measures it (0 straight ahead), the
 //! pitch up positive.
 
-use crate::cutscene::Realign;
+use crate::conversation::cutscene::Realign;
 use crate::math::angle::{RADIANS_PER_DEGREE, degrees_to_radians};
 use crate::math::{Quat, Vec3};
 use crate::random::Randoms;
@@ -183,13 +183,13 @@ pub fn normalized_to_clip_time(sweep_length: f32, u: f32) -> f32 {
 /// The sweep's length `PartLookAtController::StartClips` (0x007F5A20) stores (+0x20) for a part whose centre clip, the row
 /// `center_row`, lasts `center_seconds`. It is the centre clip's length in whole milliseconds (`AnimBase::GetNodeLengthById`
 /// 0x00A5F7A0 at 0x007F5AC8, [`super::get_node_length_by_id`]), in seconds (the double 0.001 at 0x00AE7118,
-/// [`crate::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened).
+/// [`crate::ai::ai_slice::SECONDS_PER_MS`]), less the placeholder frame (the double at 0x00B231B8, [`FRAME_SECONDS`] widened).
 /// It is worked wide and stored as a float once (0x007F5AD7 to 0x007F5AEE). The length is asked only of a clip the creature
 /// has (the JZ at 0x007F5AB9), so it is the clip's own seconds in whole milliseconds by either of `GetNodeLengthById`'s
 /// ways (`AnimClip::GetLengthMs` 0x00A38ED0, or `GetNodeLengthByName` 0x00A5EE50's truncation at 0x00A5EEA6).
 pub fn start_clips_sweep_length(center_row: i32, center_seconds: f32) -> f32 {
     let ms = super::get_node_length_by_id(center_row, Some(center_seconds), true);
-    (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+    (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
 }
 
 /// One part's controller: the exe's `PartLookAtController` (0x44 bytes; `Update` 0x007F53E0). It holds where the part is turned to
@@ -598,7 +598,7 @@ pub struct ModelPose {
 
 impl ModelPose {
     /// The pose the host wrote into a creature's data; a hook with no rotation given is no turn.
-    pub fn of(creature: &crate::combat::CreatureData) -> Self {
+    pub fn of(creature: &crate::game::combat::CreatureData) -> Self {
         Self {
             hooks: creature
                 .crust_nodes
@@ -755,7 +755,7 @@ pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
             slot: o.creature.attack_target,
             aim: AimInfo::default(),
         },
-        Some(p) if p.target != crate::OBJECT_INVALID => AttackSlot {
+        Some(p) if p.target != crate::scripting::value::OBJECT_INVALID => AttackSlot {
             slot: Some(p.target),
             aim: AimInfo {
                 hook: p.hook,
@@ -3137,7 +3137,7 @@ mod tests {
         assert_eq!(parts.switches.alternate, [true, true, false]);
         assert!(!parts.switches.loaded);
         assert_eq!(parts.switches.in_use(), [true, true, false]);
-        let shots = crate::LoadedShots::default();
+        let shots = crate::game::end_shared::LoadedShots::default();
         assert_eq!(shots.look_parts, [true, true, false]);
         assert!(!shots.look_loaded);
     }
@@ -3605,8 +3605,8 @@ mod tests {
     /// 0x006CAD05 tests only -1), with its hook (+0x4A8) in the aim info; else the creature itself with the projectile's point.
     #[test]
     fn the_attack_slot_is_the_attack_target_or_the_loaded_shots() {
-        use crate::combat::attack::Flying;
-        use crate::effects::projectiles::Projectile;
+        use crate::game::combat::attack::Flying;
+        use crate::game::effects::projectiles::Projectile;
         use crate::world::{ObjectType, World};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -4105,7 +4105,11 @@ mod tests {
 mod look_at_tests {
     use crate::math::Quat;
     use crate::math::Vec3;
-    use crate::{Flying, OBJECT_INVALID, ObjectType, Projectile, World, current_area};
+    use crate::{
+        game::{combat::attack::Flying, effects::projectiles::Projectile, party::selection::current_area},
+        scripting::value::OBJECT_INVALID,
+        world::{ObjectType, World},
+    };
 
     use super::tests::{EYE_TARGET, HEAD, placed_at, yaw_degrees};
     use crate::animation::look_at::{
@@ -5347,7 +5351,7 @@ mod look_at_tests {
         );
         assert_eq!(
             start_clips_sweep_length(cfg.rows[0], 6.0),
-            (6000.0 * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+            (6000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
         );
     }
 
@@ -5358,14 +5362,14 @@ mod look_at_tests {
         // 2.0009 s is 2000 ms: the part of a millisecond is dropped.
         assert_eq!(
             start_clips_sweep_length(4, 2.0009),
-            (2000.0 * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
+            (2000.0 * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32
         );
         assert_eq!(start_clips_sweep_length(4, 2.0009), start_clips_sweep_length(4, 2.0));
         for ms in [1000, 1234, 6000, 6667] {
             let seconds = ms as f32 / 1000.0 + 0.0004;
             assert_eq!(
                 start_clips_sweep_length(4, seconds),
-                (f64::from(ms) * crate::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32,
+                (f64::from(ms) * crate::ai::ai_slice::SECONDS_PER_MS - f64::from(FRAME_SECONDS)) as f32,
                 "{ms}"
             );
         }
@@ -5813,10 +5817,10 @@ mod look_at_tests {
     /// `CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, 0x006B72DD: the look-at's +0x0B..+0x0D become 0, 0, 1 and +0x0E 1.
     #[test]
     fn on_anim_event_projectile_load_sets_the_loaded_look_at_parts() {
-        let mut shots = crate::LoadedShots::default();
+        let mut shots = crate::game::end_shared::LoadedShots::default();
         assert_eq!(shots.look_parts, [true, true, false]);
         shots.on_anim_event_projectile_load(1);
-        assert_eq!(shots.look_parts, crate::LOADED_LOOK_PARTS);
+        assert_eq!(shots.look_parts, crate::game::end_shared::LOADED_LOOK_PARTS);
         assert!(shots.look_loaded);
     }
 

@@ -7,7 +7,7 @@ use crate::gui::tree::{PinView, Tree};
 const FADE_MAP: &str = "fade_map.map";
 
 /// The world map's `FadeMap` (+0x88): the map whose resource is `fade_map.map` (0x00701B5D's `==`).
-pub fn map_for_fading(wm: &crate::WorldMap) -> Option<&crate::Map> {
+pub fn map_for_fading(wm: &crate::gui::worldmap::WorldMap) -> Option<&crate::gui::worldmap::Map> {
     wm.maps.values().find(|m| m.name == FADE_MAP)
 }
 
@@ -17,7 +17,7 @@ pub struct FadeMapView {
     pub pins: Vec<PinView>,
     /// Each pin's `LastState` (+0x98), by the pins' order.
     pub last_states: Vec<i32>,
-    /// The Fade map's player pin's area (`PlayerLocation.AreaTag`, [`crate::WorldMap::player_area`]).
+    /// The Fade map's player pin's area (`PlayerLocation.AreaTag`, [`crate::gui::worldmap::WorldMap::player_area`]).
     pub player_area: String,
 }
 
@@ -73,8 +73,8 @@ mod tests {
     /// its tag.
     #[test]
     fn the_fade_map_is_the_map_of_that_resource() {
-        let mut wm = crate::WorldMap::default();
-        let map = |name: &str, tag: &str| crate::Map {
+        let mut wm = crate::gui::worldmap::WorldMap::default();
+        let map = |name: &str, tag: &str| crate::gui::worldmap::Map {
             name: name.into(),
             tag: tag.into(),
             ..Default::default()

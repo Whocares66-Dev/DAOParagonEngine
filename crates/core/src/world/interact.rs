@@ -1,7 +1,7 @@
 //! Using the world's rules as plain data (issue #392), moved out of the app's world/interact.rs: whether an object can be used, the use
 //! order a click or E gives, and a trigger's outline test. Positions are the game's x and y.
 
-use crate::commands::CommandData;
+use crate::game::commands::CommandData;
 use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
@@ -93,8 +93,8 @@ pub fn interactive(o: &Object) -> bool {
 /// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) true, then the interactive byte (+0x42C, [`interactive`]) set.
 /// `shown_in_room` is +0x23C as its owner keeps it: [`Object::shown_in_room`], which a creature's update makes from its room;
 /// a placeable's is made by `CCPlaceable::AIUpdate` (0x0074D8C0, through `SetShownInRoom` 0x0074BDC0,
-/// [`crate::placeable_ai_update`]) from its rooms' state, set for a state in view or seen before. Its glow asks slot 0x1A4
-/// (in view, [`crate::room_rules::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell
+/// [`crate::world::objects::placeables::placeable_ai_update`]) from its rooms' state, set for a state in view or seen before. Its glow asks slot 0x1A4
+/// (in view, [`crate::world::rooms::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell
 /// the two apart.
 pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
     shown_in_room && o.is_active() && interactive(o)
@@ -103,9 +103,9 @@ pub fn can_glow(o: &Object, shown_in_room: bool) -> bool {
 /// `CCCreature::CanGlow` (0x006AD200), a creature's slot 0x19C: [`can_glow`] (0x00695640) of its own shown-in-room byte
 /// (+0x23C, [`Object::shown_in_room`]) first, false where that is. Then a dead one (slot 0x1D0, `CCCreature::IsDead`
 /// 0x006A3660, answering 1 at 0x006AD21A) glows when it has a lootable body bag (the tail jump to
-/// `CCCreature::HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]). A living one glows when it is the controlled
+/// `CCCreature::HasLootableBodyBag` 0x006AB100, [`crate::game::items::loot::lootable_body_bag`]). A living one glows when it is the controlled
 /// creature (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
-/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::party::in_party`]), the game mode
+/// [`crate::interface::explore_actions::is_hostile`]), it is in the party (+0x4F8, [`crate::game::party::in_party`]), the game mode
 /// (`CClientExoApp::GetGameMode` 0x005D5E70) is not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`,
 /// the state `combat_state`) is not 0: in combat a creature out of the fight, not hostile and not of the party, does not.
 /// The two bytes are read a second time at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads
@@ -120,12 +120,12 @@ pub fn creature_can_glow(
         return false;
     }
     if world.creature_dead(creature) {
-        return crate::lootable_body_bag(world, data, creature).is_some();
+        return crate::game::items::loot::lootable_body_bag(world, data, creature).is_some();
     }
-    creature == crate::party::controlled(world)
+    creature == crate::game::party::controlled(world)
         || crate::gui::explore_actions::is_hostile(world, creature)
-        || crate::party::in_party(world, creature)
-        || world.interface.game_mode != crate::GameMode::Combat
+        || crate::game::party::in_party(world, creature)
+        || world.interface.game_mode != crate::gui::GameMode::Combat
         || o.state.get("combat_state").copied().unwrap_or(0) != 0
 }
 
@@ -140,7 +140,7 @@ pub fn creature_can_glow(
 /// cursor object is a creature (`GetCreatureById` 0x005D58C0) and the pointer is not over the interface: the creature
 /// when its shown-in-room byte (+0x23C, [`Object::shown_in_room`]) is set, its +0x70 holder's slot 0x6C
 /// (`CCObject::IsActive` 0x00699FA0, [`Object::is_active`]) answers true, and it is alive (slot 0x1D0, `IsDead`) or has a
-/// lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::lootable_body_bag`]); else none (0x0070D29A), the
+/// lootable body bag (`HasLootableBodyBag` 0x006AB100, [`crate::game::items::loot::lootable_body_bag`]); else none (0x0070D29A), the
 /// placeable test not reached. Its interactive byte (+0x42C) is not asked. Where it is no creature, or the pointer is over
 /// the interface: a placeable (`GetPlaceableById` 0x005D5B40) with the pointer not over the interface, +0x23C set, active,
 /// and its interactive byte (+0x42C, [`interactive`]) set, as [`can_glow`]; else none.
@@ -166,7 +166,7 @@ pub fn update_hover_object(
     match o.kind {
         crate::world::ObjectType::Creature => (o.shown_in_room
             && o.is_active()
-            && (!world.creature_dead(id) || crate::lootable_body_bag(world, data, id).is_some()))
+            && (!world.creature_dead(id) || crate::game::items::loot::lootable_body_bag(world, data, id).is_some()))
         .then_some(id),
         crate::world::ObjectType::Placeable => can_glow(o, o.shown_in_room).then_some(id),
         _ => None,
@@ -221,7 +221,7 @@ pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) 
 /// slot 0x1B4 with 1, the old one's with 0). `CCObject::SetMouseOver` (0x0069A110) sets the hovered object's own byte;
 /// `CCCreature::SetMouseOver` (0x0069FFF0) sets a creature's and passes the same value on to its body bag (+0x790, read by
 /// `GetPlaceableById` 0x005D5B40: a placeable still there) where the bag's body-bag flag (+0x600,
-/// [`crate::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019), whether
+/// [`crate::world::objects::placeables::IS_BODY_BAG`]) is set (`CMP dword ptr [EAX + 0x600], 0x0` at 0x006A0019), whether
 /// the creature is dead or not and whatever the bag holds.
 pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> bool {
     if hovered == id {
@@ -231,9 +231,14 @@ pub fn set_mouse_over(world: &crate::world::World, hovered: u32, id: u32) -> boo
         .get(hovered)
         .is_some_and(|h| h.kind == crate::world::ObjectType::Creature);
     is_creature
-        && crate::combat::body_bag::body_bag(world, hovered) == id
+        && crate::game::combat::body_bag::body_bag(world, hovered) == id
         && world.get(id).is_some_and(|b| {
-            b.kind == crate::world::ObjectType::Placeable && b.state.get(crate::IS_BODY_BAG).copied().unwrap_or(0) != 0
+            b.kind == crate::world::ObjectType::Placeable
+                && b.state
+                    .get(crate::world::objects::placeables::IS_BODY_BAG)
+                    .copied()
+                    .unwrap_or(0)
+                    != 0
         })
 }
 
@@ -317,11 +322,11 @@ pub fn use_order(f: &mut Functions<'_>, object: u32, user: u32, action: i32) {
         return;
     }
     // Override -1: commands.gda's add behaviour of row 31, read through `f.data` (`queue_player_command`).
-    crate::commands::queue::queue_player_command(
+    crate::game::commands::queue::queue_player_command(
         f,
         user,
         CommandData {
-            kind: crate::commands::USE_OBJECT,
+            kind: crate::game::commands::USE_OBJECT,
             ints: vec![action],
             objects: vec![object],
             ..CommandData::default()
@@ -352,7 +357,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.get_mut(c).unwrap().shown_in_room = true;
-        w.interface.game_mode = crate::GameMode::Combat;
+        w.interface.game_mode = crate::gui::GameMode::Combat;
         (w, c)
     }
 
@@ -377,12 +382,12 @@ mod tests {
     /// Every reason a living creature glows at once: controlled, hostile (+0x4E8), in the party (+0x4F8), the combat
     /// word set, outside combat mode.
     fn every_reason(w: &mut World, c: u32) {
-        crate::party::set_selection(w, c, false);
+        crate::game::party::set_selection(w, c, false);
         let o = w.get_mut(c).unwrap();
-        o.state.insert(crate::combat::perception::IS_HOSTILE, 1);
-        o.state.insert("follower_state", crate::party::ACTIVE);
+        o.state.insert(crate::game::combat::perception::IS_HOSTILE, 1);
+        o.state.insert("follower_state", crate::game::party::ACTIVE);
         o.state.insert("combat_state", 1);
-        w.interface.game_mode = crate::GameMode::Explore;
+        w.interface.game_mode = crate::gui::GameMode::Explore;
     }
 
     /// 0x006AD203-0x006AD20D: `CCObject::CanGlow` (0x00695640) false answers false at once, whatever else holds: not shown
@@ -426,7 +431,7 @@ mod tests {
     /// active and interactive (+0x42C), outside combat.
     fn hover_world() -> (World, u32, u32) {
         let (mut w, c) = glow_world();
-        w.interface.game_mode = crate::GameMode::Explore;
+        w.interface.game_mode = crate::gui::GameMode::Explore;
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         for id in [c, p] {
             let o = w.get_mut(id).unwrap();
@@ -626,8 +631,8 @@ mod tests {
     fn creature_can_glow_0x006ad200_the_controlled_creature_glows_in_combat() {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
-        crate::party::set_selection(&mut w, c, false);
-        assert_eq!(crate::party::controlled(&w), c);
+        crate::game::party::set_selection(&mut w, c, false);
+        assert_eq!(crate::game::party::controlled(&w), c);
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -639,7 +644,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert(crate::combat::perception::IS_HOSTILE, 1);
+            .insert(crate::game::combat::perception::IS_HOSTILE, 1);
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -651,7 +656,7 @@ mod tests {
         w.get_mut(c)
             .unwrap()
             .state
-            .insert("follower_state", crate::party::ACTIVE);
+            .insert("follower_state", crate::game::party::ACTIVE);
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -662,12 +667,12 @@ mod tests {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
         for mode in [
-            crate::GameMode::Invalid,
-            crate::GameMode::Explore,
-            crate::GameMode::Dead,
-            crate::GameMode::Gui,
-            crate::GameMode::Dialog,
-            crate::GameMode::Cutscene,
+            crate::gui::GameMode::Invalid,
+            crate::gui::GameMode::Explore,
+            crate::gui::GameMode::Dead,
+            crate::gui::GameMode::Gui,
+            crate::gui::GameMode::Dialog,
+            crate::gui::GameMode::Cutscene,
         ] {
             w.interface.game_mode = mode;
             assert!(creature_can_glow(&w, None, c), "{mode:?}");
@@ -1012,7 +1017,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let bag = world.add(ObjectType::Placeable, "bag", "bag", 0, Vec3::ZERO);
         world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
-        crate::set_is_body_bag(world, bag, flag);
+        crate::world::objects::placeables::set_is_body_bag(world, bag, flag);
         (c, bag)
     }
 
@@ -1083,7 +1088,7 @@ mod tests {
         let (c, bag) = creature_with_bag(&mut world, 0);
         assert!(!set_mouse_over(&world, c, bag));
         // Any non-zero flag passes the CMP with 0.
-        crate::set_is_body_bag(&mut world, bag, 7);
+        crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 7);
         assert!(set_mouse_over(&world, c, bag));
     }
 
@@ -1095,11 +1100,15 @@ mod tests {
         let (c, bag) = creature_with_bag(&mut world, 1);
         let lone = world.add(ObjectType::Creature, "l", "l", 0, Vec3::ZERO);
         let stray = world.add(ObjectType::Placeable, "s", "s", 0, Vec3::ZERO);
-        crate::set_is_body_bag(&mut world, stray, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut world, stray, 1);
         assert!(!set_mouse_over(&world, lone, stray));
         // A creature recorded as the bag: not a placeable.
         let not_bag = world.add(ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
-        world.get_mut(not_bag).unwrap().state.insert(crate::IS_BODY_BAG, 1);
+        world
+            .get_mut(not_bag)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::placeables::IS_BODY_BAG, 1);
         world.get_mut(lone).unwrap().state.insert("body_bag", not_bag as i32);
         assert!(!set_mouse_over(&world, lone, not_bag));
         // The bag destroyed: the recorded id names nothing.
@@ -1115,7 +1124,7 @@ mod tests {
         let (c, bag) = creature_with_bag(&mut world, 1);
         let (_, other_bag) = creature_with_bag(&mut world, 1);
         let flagged = world.add(ObjectType::Placeable, "f", "f", 0, Vec3::ZERO);
-        crate::set_is_body_bag(&mut world, flagged, 1);
+        crate::world::objects::placeables::set_is_body_bag(&mut world, flagged, 1);
         assert!(set_mouse_over(&world, c, bag));
         assert!(!set_mouse_over(&world, c, other_bag));
         assert!(!set_mouse_over(&world, c, flagged));
@@ -1488,17 +1497,17 @@ mod tests {
         world.add_command(
             user,
             CommandData {
-                kind: crate::commands::USE_OBJECT,
+                kind: crate::game::commands::USE_OBJECT,
                 ..CommandData::default()
             },
         );
         let mut f = Functions::new(&mut world);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, door, user, 3);
         let commands = &world.get(user).unwrap().commands;
         assert_eq!(commands.len(), 1);
         let command = commands.back().unwrap();
-        assert_eq!(command.kind, crate::commands::USE_OBJECT);
+        assert_eq!(command.kind, crate::game::commands::USE_OBJECT);
         assert_eq!(command.ints, vec![3]);
         assert_eq!(command.objects, vec![door]);
         // The player's order raises PLAYER_COMMAND_ADDED and the use goes on to ORDER_RECEIVED after its click (0x007F6370).
@@ -1524,7 +1533,7 @@ mod tests {
         let mut world = World::default();
         let user = world.add(ObjectType::Creature, "u", "u", 0, Vec3::ZERO);
         let mut f = Functions::new(&mut world);
-        f.data = Some(&crate::commands::queue::CommandsGda);
+        f.data = Some(&crate::game::commands::queue::CommandsGda);
         use_order(&mut f, crate::scripting::value::OBJECT_INVALID, user, 0);
         assert!(f.world.get(user).unwrap().commands.is_empty());
         /// Fixture: an object id other than -1 (any is ordered, a high one as much as another).
@@ -1675,7 +1684,7 @@ mod tests {
     /// `IsRoomInView` 0x0074CA70) exactly while the latest state is in view, whatever the states before it.
     #[test]
     fn ccplaceable_set_room_seen_state_0x0074bde0_the_latest_state_rules_in_view() {
-        use crate::room_rules::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE, is_room_in_view};
+        use crate::world::rooms::{IN_VIEW, NEVER_SEEN, SEEN_BEFORE, is_room_in_view};
         let mut world = World::default();
         let p = placeable(&mut world, false);
         let o = world.get(p).unwrap();
@@ -1695,7 +1704,7 @@ mod tests {
     /// 0 with every mark set and a detected trap; back in view it is lit by its marks (or 2 by its trap) again.
     #[test]
     fn ccplaceable_set_room_seen_state_0x0074bde0_a_change_works_the_glow_out_again() {
-        use crate::room_rules::{IN_VIEW, SEEN_BEFORE, is_room_in_view};
+        use crate::world::rooms::{IN_VIEW, SEEN_BEFORE, is_room_in_view};
         let mut world = World::default();
         let plain = placeable(&mut world, false);
         let trapped = placeable(&mut world, true);

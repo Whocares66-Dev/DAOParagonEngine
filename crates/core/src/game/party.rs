@@ -10,7 +10,7 @@ pub mod item_abilities;
 pub mod names;
 pub mod selection;
 
-use crate::commands::Location;
+use crate::game::commands::Location;
 use crate::scripting::commands::{
     ADD_CREATURE_MONEY, ADD_NON_PARTY_FOLLOWER, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL, END_HEARTBEAT,
     GET_AUTO_LEVEL_FOLLOWERS, GET_CREATURE_MONEY, GET_FOLLOW_PARTY_LEADER, GET_FOLLOWER_APPROVAL,
@@ -90,9 +90,9 @@ pub struct PartyData {
     /// dev/PARTY.md, "The run/walk toggle ..." 4d425e0; savegame.rs and capture.rs carry it).
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
-    pub follow: crate::party::follow::FollowState,
+    pub follow: crate::game::party::follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
-    pub motion: std::collections::HashMap<u32, crate::party::follow::Motion>,
+    pub motion: std::collections::HashMap<u32, crate::game::party::follow::Motion>,
     /// The follow's catch-up (creature +0xB0C, the movement controller's speed offset +0xDC): the metres a second a follower
     /// runs faster than its run speed, set when the follow gives it a move (`PartyFollow::SetCatchUp` 0x00760460) and cleared
     /// at the start of the next plan (`ResetCatchUp` 0x00760C60); the host adds it to the run speed (`GetSpeed` 0x00A63120).
@@ -264,7 +264,7 @@ fn renew_follower_entry(world: &mut World, o: u32) {
         for key in ["follow_party_leader", "follower_substate", "follower_locked"] {
             c.state.remove(key);
         }
-        crate::combat::tactics::fresh_tactics(&mut c.creature);
+        crate::game::combat::tactics::fresh_tactics(&mut c.creature);
     }
 }
 
@@ -314,12 +314,12 @@ pub fn is_active_party_member(world: &World, o: u32) -> bool {
 
 /// `CCCreature::IsPickable` (0x006BA810, the creature's slot 0x190): its interactive byte (+0x42C) with no stealth (+0x7F0), or
 /// else the cached in-party byte (+0x4F8, [`in_party`]): a stealthed or non-interactive party member is still pickable
-/// (the second test, 0x006BA822 to 0x006BA82F). The rule is [`crate::floaty_stats::is_pickable`]'s; this reads its inputs.
+/// (the second test, 0x006BA822 to 0x006BA82F). The rule is [`crate::gui::floaty_stats::is_pickable`]'s; this reads its inputs.
 pub fn is_pickable(world: &World, o: u32) -> bool {
     let Some(obj) = world.get(o) else { return false };
     let interactive = obj.state.get("interactive").copied().unwrap_or(1) != 0;
     let stealth = obj.state.get("stealth").copied().unwrap_or(0) != 0;
-    crate::floaty_stats::is_pickable(interactive, stealth, in_party(world, o))
+    crate::gui::floaty_stats::is_pickable(interactive, stealth, in_party(world, o))
 }
 
 /// `CCParty::IsNonPartyFollower` (0x00631870): whether the non-party followers' list (party +0x260, `AddNonPartyFollower`)
@@ -945,7 +945,7 @@ pub const BAND_PERIOD: f32 = 1.0 / 3.0;
 /// is under (0x00618B60), or whose [e, e + 0.5) it is in, where a creature already in i or i + 1 keeps its band and any
 /// other takes i. So 0 to 10.5 m is band 0 coming in and going out (band 1 never kept: no creature has it), and band 3
 /// is kept down to 29 m. The band put in may be further out: a full band passes the object on (the cap of 10 objects,
-/// `PutInBand` 0x006184E0, [`crate::performing::LodManager::put_in_band`]); the band compared with is the model's (object +0x70's slot 25, taken to give the stored band [I]).
+/// `PutInBand` 0x006184E0, [`crate::game::performing::LodManager::put_in_band`]); the band compared with is the model's (object +0x70's slot 25, taken to give the stored band [I]).
 pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
     let (near, mid) = band_edges(cutscene);
     if distance > mid + BAND_HYSTERESIS {
@@ -970,7 +970,7 @@ pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
 /// (holder slot 0x60, `GetAnimation` 0x0069A000) is handed the band through its slot 0x44 (`AnimBase::LodLevelFromBand`
 /// 0x00A5D5D0, CALL at 0x00695E53), which stores at +0x150 not the band but the level it draws: the first of the band's row
 /// of g_modelLodOrder that the object's unavailable levels leave free
-/// ([`crate::model_node::lod_level_from_band`]), and answers whether that level is another than the one held
+/// ([`crate::rendering::model_node::lod_level_from_band`]), and answers whether that level is another than the one held
 /// (0x00A5D60A). Only then does the creature run `UpdateAILevel` (0x0069F1AC). So a band whose level is the one held, as
 /// any band of a cut actor pinned to one level, changes nothing. None is the band -1 (a kept [`crate::world::NO_MODEL_LEVEL`]
 /// handed back by [`World::restore_lod_state`]): band 0's row, and the level -1, none stored, where no level of it is free.
@@ -986,7 +986,7 @@ pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
     }
     let Some(c) = world.get_mut(o) else { return };
     // The level the model takes for the band (CALL 0x00A5CB10 at 0x00A5D5D5, the row walked at 0x00A5D5F0).
-    let level = crate::model_node::lod_level_from_band(band, c.unavailable_levels).map(|l| l as i32);
+    let level = crate::rendering::model_node::lod_level_from_band(band, c.unavailable_levels).map(|l| l as i32);
     if c.state.get(AI_BAND).copied() == level {
         return;
     }
@@ -1196,14 +1196,14 @@ pub fn set_visible(world: &mut World, o: u32, shown: bool, dt: f32, game_dt: f32
 /// that depends on being shown, [`update_ai_level`]). `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE) is the
 /// host's: the capsule is posed from the creature's state each frame (input/controls.rs). `SetEquippedItemsEffectsActive`
 /// (0x006A00D0, called at 0x006AA8D6) asks the equipped items' effects applied again on a show and taken off on a hide
-/// ([`crate::effects::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
+/// ([`crate::game::effects::set_equipped_items_effects_active`]), then `RefreshControllerInteraction` (0x0069EBD0, called at
 /// 0x006AA8DD) applies the physics controller's flag with the new visible byte. Last, the argument is stored in the byte
 /// +0xAA4 (0x006AA8E2, the movement controller's +0x74: [`controller_drawn`]).
 fn creature_visible_changed(world: &mut World, o: u32, shown: bool) {
     world.visible_changed.push((o, shown));
     update_ai_level(world, o);
-    crate::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
-    crate::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
+    crate::game::effects::request_equipped_items_effects_active(world, o, shown); // CALL at 0x006AA8D6
+    crate::ai::movement::refresh_controller_interaction(world, o); // RefreshControllerInteraction 0x0069EBD0, CALL at 0x006AA8DD
     if let Some(c) = world.get_mut(o) {
         c.scene.controller_drawn = shown; // MOV byte ptr [ESI + 0xaa4], BL at 0x006AA8E2
     }
@@ -1514,7 +1514,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
     // The training session's step for taking another character (`TutorialControl::SendEvent(0x424, 0)`, CALL at 0x00636B73), when
     // the id is not -1 and not the leader (0x00636B4C-0x00636B6A).
     if o != crate::scripting::value::OBJECT_INVALID && o != leader(world) {
-        crate::tutorials::queue_training_event(world, SELECTED_ANOTHER);
+        crate::gui::tutorials::queue_training_event(world, SELECTED_ANOTHER);
     }
     set_controlled(world, old);
     // The follow's catch-up is reset (`PartyFollow::ResetCatchUp`, at 0x00636B91), whatever the id.
@@ -1532,7 +1532,7 @@ pub fn set_selection(world: &mut World, o: u32, click: bool) -> bool {
 }
 
 /// The creatures `RefreshInputEffectGroups` (0x0069F200) was called on since the host last asked, in order: the host runs
-/// [`crate::refresh_input_effect_groups`] on its input modes for each.
+/// [`crate::game::creature_update::refresh_input_effect_groups`] on its input modes for each.
 pub fn take_input_group_refreshes(world: &mut World) -> Vec<u32> {
     std::mem::take(&mut world.party_state.input_group_refreshes)
 }
@@ -1620,7 +1620,7 @@ pub(crate) fn remove_destroyed(world: &mut World, o: u32) {
             c.lod_class = crate::world::LOD_CLASS_LEFT;
             c.unavailable_levels = 0;
         }
-        crate::combat::perception::refresh_survival(world, None);
+        crate::game::combat::perception::refresh_survival(world, None);
     }
     if was_in_pool {
         world.party_state.pooled.retain(|&p| p != o);
@@ -1775,7 +1775,7 @@ pub struct PartyBar {
 /// bar as its summoner's slot's summon. Not kept: the stored bar the member's selected flag reads (0x00635DDC, see
 /// [`PartyBar::selected`]) and the per-slot flag arrays (+0xE4, +0x11C), which the GUI has from the selection itself.
 pub fn party_bar(world: &World) -> PartyBar {
-    use crate::creature_update::{IS_SUMMONED_CREATURE, SUMMONED_CREATURE_ID};
+    use crate::game::creature_update::{IS_SUMMONED_CREATURE, SUMMONED_CREATURE_ID};
     let selection = selection(world);
     let mut bar = PartyBar::default();
     for id in members_in_order(world) {
@@ -2252,8 +2252,8 @@ pub fn take_level_up_notices(world: &mut World) -> Vec<(u32, bool)> {
     std::mem::take(&mut world.interface.level_up_notices)
 }
 
-/// The alerts the gold, tactics and ability commands raised, taken in order (see [`crate::AlertRequest`]).
-pub fn take_alert_requests(world: &mut World) -> Vec<crate::AlertRequest> {
+/// The alerts the gold, tactics and ability commands raised, taken in order (see [`crate::gui::AlertRequest`]).
+pub fn take_alert_requests(world: &mut World) -> Vec<crate::gui::AlertRequest> {
     std::mem::take(&mut world.interface.alert_requests)
 }
 
@@ -2332,7 +2332,7 @@ pub fn restore_state(world: &mut World, id: u32) {
         }
     }
     update_ai_level(world, id);
-    crate::combat::perception::cache_hostility(world, id);
+    crate::game::combat::perception::cache_hostility(world, id);
 }
 
 impl Functions<'_> {
@@ -2348,14 +2348,14 @@ impl Functions<'_> {
     /// to what the party is hostile to: left in GROUP_FRIENDLY, wolves (group 4, hostile to
     /// GROUP_PC only) were no enemies of his and his AI only waited (#68).
     fn join_party_group(&mut self, o: u32) {
-        let old = crate::combat::perception::group(self.world, o);
+        let old = crate::game::combat::perception::group(self.world, o);
         if old == PARTY_GROUP {
             return;
         }
         if let Some(c) = self.world.get_mut(o) {
             c.state.insert("group", PARTY_GROUP);
         }
-        crate::combat::perception::group_changed(self.world, o, old);
+        crate::game::combat::perception::group_changed(self.world, o, old);
     }
 
     /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md, read again 2026-11-06): INVALID
@@ -2528,7 +2528,7 @@ impl Functions<'_> {
         if let Some(c) = self.world.get_mut(o) {
             c.inventory = items.clone();
         }
-        self.with_flags(crate::items::NO_EVENTS, |f| {
+        self.with_flags(crate::game::items::NO_EVENTS, |f| {
             for item in items {
                 f.move_into(item, party);
             }
@@ -2593,7 +2593,7 @@ impl Functions<'_> {
                         self.world
                             .interface
                             .alert_requests
-                            .push(crate::AlertRequest::Money(change));
+                            .push(crate::gui::AlertRequest::Money(change));
                     }
                 }
             }
@@ -2611,7 +2611,7 @@ impl Functions<'_> {
                         self.world
                             .interface
                             .alert_requests
-                            .push(crate::AlertRequest::Money(coppers));
+                            .push(crate::gui::AlertRequest::Money(coppers));
                     }
                 }
             }
@@ -2884,7 +2884,7 @@ impl Functions<'_> {
                 // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
                 let ground = |spot: Vec3, toward: Vec3| data?.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
                 // CALL 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691).
-                let spot = crate::party::follow::get_follower_would_be_location(self, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
+                let spot = crate::game::party::follow::get_follower_would_be_location(self, o, leader, Some(&ground)); // CALL 0x00632BB0 at 0x006666D5, 0x00632640 at 0x00632BCD, 0x00760810 at 0x00632691, 0x0073E370 at 0x0076092B
                 // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
                 // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
                 let l = match (self.world.get(leader), spot) {
@@ -2974,7 +2974,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use crate::scripting::commands::{
         ADD_CREATURE_MONEY, ADD_NON_PARTY_FOLLOWER, ADD_TACTIC_PRESET_ID, ADD_TO_PARTY, ADJUST_FOLLOWER_APPROVAL,
         END_HEARTBEAT, GET_AI_LEVEL, GET_AUTO_LEVEL_FOLLOWERS, GET_CREATURE_MONEY, GET_FOLLOW_PARTY_LEADER,
@@ -3074,9 +3074,9 @@ mod tests {
     fn get_controlled_creature_0x0069d2e0_is_the_selections_first() {
         let mut w = World::default();
         let (_, a, b, _) = hero_and_two(&mut w);
-        assert!(crate::party::selection::set_selection_list(&mut w, &[b, a], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[b, a], true));
         assert_eq!(controlled(&w), b);
-        assert!(crate::party::selection::set_selection_list(&mut w, &[a, b], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[a, b], true));
         assert_eq!(controlled(&w), a);
     }
 
@@ -3171,7 +3171,7 @@ mod tests {
     fn get_controlled_creature_0x0069d2e0_is_the_controlled_member_not_the_hero() {
         let mut w = World::default();
         let (hero, a, _, area) = hero_and_two(&mut w);
-        assert!(crate::party::selection::set_selection_list(&mut w, &[a], true));
+        assert!(crate::game::party::selection::set_selection_list(&mut w, &[a], true));
         assert_eq!(controlled(&w), a);
         assert!(!crate::scripting::events::queue_exit_of_removed(&mut w, hero, area));
         assert!(crate::scripting::events::queue_exit_of_removed(&mut w, a, area));
@@ -3367,7 +3367,7 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let q = w.add(ObjectType::Placeable, "q", "", here, Vec3::ZERO);
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         let before = w.slice.list(0).to_vec();
         assert!(before.contains(&p) && before.contains(&q));
         for_script_set_ai_level(&mut w, p, 0);
@@ -3394,7 +3394,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert!(w.slice.list(0).contains(&p));
         for_script_set_ai_level(&mut w, p, -1);
         assert_eq!(held_ai_level(&w, p), -1);
@@ -3703,7 +3703,7 @@ mod tests {
         let f = joiner(&mut w, None);
         w.get_mut(f).unwrap().state.insert("group", OTHER_GROUP);
         set_follower_state(&mut w, f, ACTIVE);
-        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+        assert_eq!(crate::game::combat::perception::group(&w, f), PARTY_GROUP);
     }
 
     /// 0x00637560 (`006375e3 CMP AL,0x1 / JZ 0x0063766f`, `InsertAt` 0 at 0x00637678): a creature whose CharType is 1 goes to
@@ -3891,16 +3891,16 @@ mod tests {
         w.get_mut(f).unwrap().abilities.add_ability(SURVIVAL_RANK_2);
         // Alive: the tracking counts no dead member (`perception::refresh_survival`).
         crate::test_support::set_health(&mut w, f, 5.0);
-        assert_eq!(crate::combat::perception::survival(&w).rank, 0);
+        assert_eq!(crate::game::combat::perception::survival(&w).rank, 0);
         assert_eq!(
-            crate::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
+            crate::gui::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
             "PlotDestination"
         );
         set_follower_state(&mut w, f, ACTIVE);
-        assert_eq!(crate::combat::perception::survival(&w).rank, 2);
+        assert_eq!(crate::game::combat::perception::survival(&w).rank, 2);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(
-            crate::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
+            crate::gui::floaty_stats::plot_icon(true, true, in_party(&w, f), true, false),
             ""
         );
     }
@@ -4187,7 +4187,12 @@ mod tests {
         for v in stack {
             m.push(v.clone());
         }
-        let r = crate::scripting::machine::Host::call(&mut crate::Functions::new(w), &mut m, SET_PARTY_LEADER, 1);
+        let r = crate::scripting::machine::Host::call(
+            &mut crate::scripting::functions::Functions::new(w),
+            &mut m,
+            SET_PARTY_LEADER,
+            1,
+        );
         (r, m.stack().to_vec())
     }
 
@@ -4290,8 +4295,12 @@ mod tests {
         for v in stack {
             m.push(v.clone());
         }
-        let r =
-            crate::scripting::machine::Host::call(&mut crate::Functions::new(w), &mut m, GET_AUTO_LEVEL_FOLLOWERS, 0);
+        let r = crate::scripting::machine::Host::call(
+            &mut crate::scripting::functions::Functions::new(w),
+            &mut m,
+            GET_AUTO_LEVEL_FOLLOWERS,
+            0,
+        );
         (r, m.stack().to_vec())
     }
 
@@ -4468,12 +4477,13 @@ mod tests {
         let [plot, first, old, second, old_plot] = {
             let mut f = Functions::new(&mut w);
             ["plot", "first", "old", "second", "old_plot"].map(|resref| {
-                let item = crate::SavedItem {
+                let item = crate::game::items::saved::SavedItem {
                     resref: resref.into(),
                     stack: 1,
                     ..Default::default()
                 };
-                crate::restore_item(&mut f, party, &item, crate::Holding::Pack).unwrap()
+                crate::game::items::saved::restore_item(&mut f, party, &item, crate::game::items::saved::Holding::Pack)
+                    .unwrap()
             })
         };
         for (id, is_plot, new) in [
@@ -4615,14 +4625,19 @@ mod tests {
     #[test]
     fn get_follower_state_0x0065e670_pops_one_object_and_pushes_one_int() {
         let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: GET_FOLLOWER_STATE,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             let result = machine.run(&script, &mut Functions::new(w));
             (result, machine.stack().to_vec())
@@ -4711,14 +4726,19 @@ mod tests {
     #[test]
     fn is_follower_0x00660cf0_pops_one_object_and_pushes_one_int() {
         let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: IS_FOLLOWER,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             let result = machine.run(&script, &mut Functions::new(w));
             (result, machine.stack().to_vec())
@@ -5046,14 +5066,19 @@ mod tests {
         let (mut w, hero, f) = hero_and_follower();
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
         for cells in [vec![], vec![I(f as i32)], vec![Value::Float(1.0)]] {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: IS_FOLLOWER_LOCKED,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
         }
@@ -5067,31 +5092,40 @@ mod tests {
         let (mut w, hero, f) = hero_and_follower();
         call(&mut w, hero, SET_FOLLOWER_LOCKED, &[O(f), I(1)]);
         let ops = vec![
-            crate::Op::Const(I(5)),
-            crate::Op::Const(O(f)),
-            crate::Op::Action {
+            crate::scripting::machine::Op::Const(I(5)),
+            crate::scripting::machine::Op::Const(O(f)),
+            crate::scripting::machine::Op::Action {
                 command: IS_FOLLOWER_LOCKED,
                 args: 1,
             },
-            crate::Op::Retn,
+            crate::scripting::machine::Op::Retn,
         ];
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-        let mut machine = crate::Machine::default();
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
         assert_eq!(machine.stack(), [I(5), I(1)]);
     }
 
     /// SetFollowerLocked's handler (0x0065EB40) over the cells given (the first is the top): its result and the stack left.
-    fn set_follower_locked(w: &mut World, hero: u32, cells: &[Value]) -> (Result<(), crate::Error>, Vec<Value>) {
-        let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-        ops.push(crate::Op::Action {
+    fn set_follower_locked(
+        w: &mut World,
+        hero: u32,
+        cells: &[Value],
+    ) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
+        let mut ops: Vec<crate::scripting::machine::Op> = cells
+            .iter()
+            .rev()
+            .cloned()
+            .map(crate::scripting::machine::Op::Const)
+            .collect();
+        ops.push(crate::scripting::machine::Op::Action {
             command: SET_FOLLOWER_LOCKED,
             args: 2,
         });
-        ops.push(crate::Op::Retn);
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-        let mut machine = crate::Machine::default();
+        ops.push(crate::scripting::machine::Op::Retn);
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
         let result = machine.run(&script, &mut Functions::new(w));
         (result, machine.stack().to_vec())
@@ -5236,14 +5270,19 @@ mod tests {
     fn get_follow_party_leader_0x0065ebc0_fails_the_script_without_an_object() {
         let (mut w, hero, f) = hero_and_follower();
         for cells in [vec![], vec![I(f as i32)], vec![Value::Float(1.0)]] {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: GET_FOLLOW_PARTY_LEADER,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             assert!(machine.run(&script, &mut Functions::new(&mut w)).is_err(), "{cells:?}");
         }
@@ -5257,16 +5296,16 @@ mod tests {
         for (follow, answer) in [(false, 0), (true, 1)] {
             for_script_set_follow_party_leader(&mut w, f, follow);
             let ops = vec![
-                crate::Op::Const(I(5)),
-                crate::Op::Const(O(f)),
-                crate::Op::Action {
+                crate::scripting::machine::Op::Const(I(5)),
+                crate::scripting::machine::Op::Const(O(f)),
+                crate::scripting::machine::Op::Action {
                     command: GET_FOLLOW_PARTY_LEADER,
                     args: 1,
                 },
-                crate::Op::Retn,
+                crate::scripting::machine::Op::Retn,
             ];
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             machine.run(&script, &mut Functions::new(&mut w)).unwrap();
             assert_eq!(machine.stack(), [I(5), I(answer)]);
@@ -5342,15 +5381,24 @@ mod tests {
 
     /// SetFollowPartyLeader's handler (0x0065EC30) over the cells given (the first is the top): its result and the stack
     /// left.
-    fn set_follow_party_leader(w: &mut World, hero: u32, cells: &[Value]) -> (Result<(), crate::Error>, Vec<Value>) {
-        let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-        ops.push(crate::Op::Action {
+    fn set_follow_party_leader(
+        w: &mut World,
+        hero: u32,
+        cells: &[Value],
+    ) -> (Result<(), crate::scripting::machine::Error>, Vec<Value>) {
+        let mut ops: Vec<crate::scripting::machine::Op> = cells
+            .iter()
+            .rev()
+            .cloned()
+            .map(crate::scripting::machine::Op::Const)
+            .collect();
+        ops.push(crate::scripting::machine::Op::Action {
             command: SET_FOLLOW_PARTY_LEADER,
             args: 2,
         });
-        ops.push(crate::Op::Retn);
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-        let mut machine = crate::Machine::default();
+        ops.push(crate::scripting::machine::Op::Retn);
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
         let result = machine.run(&script, &mut Functions::new(w));
         (result, machine.stack().to_vec())
@@ -5432,16 +5480,16 @@ mod tests {
     fn get_controlled_0x00660ae0_pops_nothing_and_pushes_one_object() {
         let (mut w, hero, _) = hero_and_follower();
         let ops = vec![
-            crate::Op::Const(I(5)),
-            crate::Op::Const(I(6)),
-            crate::Op::Action {
+            crate::scripting::machine::Op::Const(I(5)),
+            crate::scripting::machine::Op::Const(I(6)),
+            crate::scripting::machine::Op::Action {
                 command: GET_MAIN_CONTROLLED,
                 args: 0,
             },
-            crate::Op::Retn,
+            crate::scripting::machine::Op::Retn,
         ];
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-        let mut machine = crate::Machine::default();
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
         assert_eq!(machine.stack(), [I(5), I(6), O(hero)]);
@@ -5743,12 +5791,20 @@ mod tests {
     #[test]
     fn remove_0x006377e0_a_selected_member_leaves_the_selection_control_kept() {
         let (mut w, hero, a, _) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
         set_follower_state(&mut w, a, AVAILABLE);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
         set_follower_state(&mut w, a, AVAILABLE);
         assert_eq!(selection(&w), [hero, b]);
     }
@@ -5848,9 +5904,13 @@ mod tests {
     /// 0x00639F02: a plain click makes the creature the whole selection, controlled, with the Click (SetSelection's click 1).
     #[test]
     fn select_0x00639e50_a_click_makes_the_creature_the_selection_with_a_click() {
-        use crate::{SELECTION_CLICK, SoundRequest};
+        use crate::{game::party::SELECTION_CLICK, gui::sound::SoundRequest};
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
         w.interface.sounds.clear();
         select(&mut Functions::new(&mut w), a, false);
         assert_eq!(selection(&w), [a]);
@@ -5884,7 +5944,11 @@ mod tests {
     #[test]
     fn select_party_member_under_cursor_0x0070c0b0_byte_0_selects_the_object_alone() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
         w.truncate_queue(0);
         assert!(handle_message_select_party_member_under_cursor_message(
             &mut Functions::new(&mut w),
@@ -5982,7 +6046,11 @@ mod tests {
     #[test]
     fn center_on_object_under_cursor_0x0070c100_selects_the_hovered_member_alone_and_snaps() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, b],
+            true
+        ));
         let mut cam = crate::camera::Camera {
             pan: crate::math::Vec2::new(3.0, -4.0),
             ..Default::default()
@@ -6038,7 +6106,11 @@ mod tests {
     #[test]
     fn center_on_object_0x0070c140_selects_the_member_alone_and_snaps() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
         let mut cam = crate::camera::Camera {
             pan: crate::math::Vec2::new(3.0, 1.0),
             ..Default::default()
@@ -6096,7 +6168,11 @@ mod tests {
     #[test]
     fn select_character_message_0x00639f90_replaces_the_selection() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
         select(&mut Functions::new(&mut w), b, false);
         assert_eq!(selection(&w), [b]);
         assert_eq!(controlled(&w), b);
@@ -6107,7 +6183,11 @@ mod tests {
     #[test]
     fn select_character_message_0x00639f90_sends_one_on_select() {
         let (mut w, hero, a, _) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
         w.truncate_queue(0);
         select(&mut Functions::new(&mut w), a, false);
         assert_eq!(selection(&w), [a]);
@@ -6140,7 +6220,11 @@ mod tests {
     #[test]
     fn select_party_member_index_message_0x00639fb0_selects_the_slots_member() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a],
+            true
+        ));
         w.truncate_queue(0);
         select_slot(&mut w, 2, false);
         assert_eq!(selection(&w), [b]);
@@ -6165,7 +6249,11 @@ mod tests {
     #[test]
     fn select_party_member_index_message_0x00639fb0_add_on_a_selected_member_takes_it_out() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
         select_slot(&mut w, 1, true);
         assert_eq!(selection(&w), [hero, b]);
         assert_eq!(controlled(&w), hero);
@@ -6179,7 +6267,7 @@ mod tests {
         w.get_mut(a)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
         assert_eq!(members_in_order(&w), [hero, a, b]);
         select_slot(&mut w, 1, false);
         assert_eq!(selection(&w), [b]);
@@ -6199,7 +6287,7 @@ mod tests {
         w.get_mut(a)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
         select_slot(&mut w, 2, false);
         assert_eq!(selection(&w), [hero]);
         assert_eq!(controlled(&w), hero);
@@ -6230,7 +6318,11 @@ mod tests {
     #[test]
     fn restore_selection_0x00638560_a_saved_none_changes_nothing() {
         let (mut w, hero, a, _) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[a, hero], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[a, hero],
+            true
+        ));
         let serial = w.party_state.selection_serial;
         restore_selected(&mut w, OBJECT_INVALID, hero);
         assert_eq!(selection(&w), [a, hero]);
@@ -6529,7 +6621,7 @@ mod tests {
     #[test]
     fn remove_non_party_follower_0x00631e00_clears_the_unavailable_levels() {
         let (mut w, hero, dogs) = non_party_followers(1);
-        w.get_mut(dogs[0]).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        w.get_mut(dogs[0]).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dogs[0])]);
         assert_eq!(w.get(dogs[0]).unwrap().unavailable_levels, 0);
     }
@@ -6571,14 +6663,14 @@ mod tests {
             {
                 let c = w.get_mut(o).unwrap();
                 c.lod_class = crate::world::LOD_CLASS_PARTY;
-                c.unavailable_levels = crate::forced_unavailable_levels(2);
+                c.unavailable_levels = crate::world::forced_unavailable_levels(2);
                 c.state.insert("combat_state", 1);
             }
             let held = ai_level(&w, o);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]);
             let c = w.get(o).unwrap();
             assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
-            assert_eq!(c.unavailable_levels, crate::forced_unavailable_levels(2));
+            assert_eq!(c.unavailable_levels, crate::world::forced_unavailable_levels(2));
             assert_eq!(ai_level(&w, o), held, "no UpdateAILevel");
             assert_eq!(w.party_state.non_party, [other]);
         }
@@ -6599,8 +6691,12 @@ mod tests {
         for v in stack {
             m.push(v.clone());
         }
-        let r =
-            crate::scripting::machine::Host::call(&mut crate::Functions::new(w), &mut m, REMOVE_NON_PARTY_FOLLOWER, 1);
+        let r = crate::scripting::machine::Host::call(
+            &mut crate::scripting::functions::Functions::new(w),
+            &mut m,
+            REMOVE_NON_PARTY_FOLLOWER,
+            1,
+        );
         (r, m.stack().to_vec())
     }
 
@@ -6631,7 +6727,7 @@ mod tests {
     fn remove_non_party_follower_0x006613e0_removes_nothing_with_no_party() {
         let (mut w, _, dogs) = non_party_followers(1);
         let dog = dogs[0];
-        w.get_mut(dog).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        w.get_mut(dog).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
@@ -6641,7 +6737,7 @@ mod tests {
         assert_eq!(w.party_state.non_party, [dog]);
         let c = w.get(dog).unwrap();
         assert_eq!(c.lod_class, crate::world::LOD_CLASS_PARTY);
-        assert_eq!(c.unavailable_levels, crate::forced_unavailable_levels(2));
+        assert_eq!(c.unavailable_levels, crate::world::forced_unavailable_levels(2));
     }
 
     /// 0x00631E19: a pool member, a placeable, OBJECT_INVALID and an id of nothing are not in the list: nothing changes.
@@ -6715,8 +6811,8 @@ mod tests {
     }
 
     /// Tactics unlike a new object's: three rows of their own, off, a preset chosen and dirty, AI off.
-    fn used_tactics() -> crate::combat::tactics::TacticsData {
-        use crate::combat::tactics::{Tactic, TacticsData};
+    fn used_tactics() -> crate::game::combat::tactics::TacticsData {
+        use crate::game::combat::tactics::{Tactic, TacticsData};
         let row = |command| Tactic {
             enabled: false,
             command,
@@ -6740,7 +6836,7 @@ mod tests {
     /// GetNumTactics answers 0.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_out_of_the_pool_has_no_tactics() {
-        use crate::combat::tactics::{restore_tactics, tactics_of};
+        use crate::game::combat::tactics::{restore_tactics, tactics_of};
         let (mut w, _, f) = hero_and_follower();
         assert!(restore_tactics(&mut w, f, used_tactics()));
         set_follower_state(&mut w, f, 0);
@@ -6752,7 +6848,7 @@ mod tests {
     /// 0x007B1120, the same as a creature that never had one, and none of the rows or settings it had before.
     #[test]
     fn destroy_tactics_0x006a3710_a_rejoining_creature_gets_new_tactics() {
-        use crate::combat::tactics::{TACTICS_AT_FIRST, Tactic, restore_tactics, tactics_of};
+        use crate::game::combat::tactics::{TACTICS_AT_FIRST, Tactic, restore_tactics, tactics_of};
         let (mut w, _, f) = hero_and_follower();
         assert!(restore_tactics(&mut w, f, used_tactics()));
         set_follower_state(&mut w, f, 0);
@@ -6771,7 +6867,7 @@ mod tests {
     /// removal from it changes nothing: still no tactics, and a later join gives it new ones.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_without_tactics_is_left_alone() {
-        use crate::combat::tactics::{TACTICS_AT_FIRST, Tactic, tactics_of};
+        use crate::game::combat::tactics::{TACTICS_AT_FIRST, Tactic, tactics_of};
         let (mut w, _, _) = hero_and_follower();
         let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
         set_follower_state(&mut w, g, 0);
@@ -6787,7 +6883,7 @@ mod tests {
     /// (JZ at 0x0063B9C2), keeps its tactics as they were; so does a member parked (AVAILABLE) in the pool.
     #[test]
     fn destroy_tactics_0x006a3710_a_creature_kept_in_the_pool_keeps_its_tactics() {
-        use crate::combat::tactics::{restore_tactics, tactics_of};
+        use crate::game::combat::tactics::{restore_tactics, tactics_of};
         let (mut w, _, f) = sole_follower();
         assert!(restore_tactics(&mut w, f, used_tactics()));
         let before = tactics_of(&w, f);
@@ -6836,7 +6932,7 @@ mod tests {
         assert_eq!(follower_state(&w, f), ACTIVE);
         assert_eq!(members(&w), [hero, f]);
         assert_eq!(pool(&w), [hero, f]);
-        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+        assert_eq!(crate::game::combat::perception::group(&w, f), PARTY_GROUP);
     }
 
     /// 0x0063B9A0 state 7 shares state 1's case (the jump table's entries 1 and 7 both reach 0x0063B9D3): into the pool with
@@ -6851,7 +6947,7 @@ mod tests {
         assert!(in_pool(&w, f));
         assert!(in_party(&w, f));
         assert_eq!(members(&w), [hero, f]);
-        assert_eq!(crate::combat::perception::group(&w, f), PARTY_GROUP);
+        assert_eq!(crate::game::combat::perception::group(&w, f), PARTY_GROUP);
     }
 
     /// 0x0063B9A0 state 1 on a creature new to the pool: `AddToPool` (0x0063A020) puts it in the pool and makes its party
@@ -7017,7 +7113,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::Functions::new(w),
+            &mut crate::scripting::functions::Functions::new(w),
             &mut m,
             ADJUST_FOLLOWER_APPROVAL,
             args,
@@ -7197,7 +7293,7 @@ mod tests {
             w.get_mut(c).unwrap().state.insert("combat_state", 1);
         }
         if band.is_none() {
-            w.get_mut(c).unwrap().unavailable_levels = crate::MODEL_LEVELS;
+            w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
         }
         set_band(&mut w, c, band);
         chosen_ai_level(&w, c)
@@ -7259,7 +7355,7 @@ mod tests {
             assert_eq!(band(&w, c), Some(b));
         }
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
         set_band(&mut w, pinned, Some(0));
         assert_eq!(band(&w, pinned), Some(2));
         // Band 1's row is 1, 0, 2, 3 and level 1 is never free (0x00A5CB10): level 0.
@@ -7273,7 +7369,7 @@ mod tests {
     fn set_model_lod_level_0x00695e00_a_band_of_the_level_held_changes_nothing() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        w.get_mut(c).unwrap().unavailable_levels = crate::forced_unavailable_levels(2);
+        w.get_mut(c).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(2);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 2);
         w.get_mut(c).unwrap().area = OTHER_AREA;
@@ -7300,7 +7396,7 @@ mod tests {
         assert_eq!(ai_level(&w, c), 2);
         set_band(&mut w, c, Some(3));
         assert_eq!(ai_level(&w, c), 1);
-        w.get_mut(c).unwrap().unavailable_levels = crate::forced_unavailable_levels(0);
+        w.get_mut(c).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(0);
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
@@ -7311,7 +7407,7 @@ mod tests {
     fn set_model_lod_level_0x00695e00_no_level_free_stores_the_band() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        w.get_mut(c).unwrap().unavailable_levels = crate::MODEL_LEVELS;
+        w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
         for b in [3, 2, 1, 0] {
             set_band(&mut w, c, Some(b));
             assert_eq!(band(&w, c), Some(b));
@@ -7328,7 +7424,7 @@ mod tests {
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::forced_unavailable_levels(3);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(3);
         set_band(&mut w, pinned, None);
         assert_eq!(band(&w, pinned), Some(3));
         assert_eq!(ai_level(&w, pinned), 1);
@@ -7342,7 +7438,7 @@ mod tests {
         let c = banded_creature(&mut w);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 3);
-        w.get_mut(c).unwrap().unavailable_levels = crate::MODEL_LEVELS;
+        w.get_mut(c).unwrap().unavailable_levels = crate::world::MODEL_LEVELS;
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), None);
         assert_eq!(ai_level(&w, c), 1);
@@ -7360,7 +7456,7 @@ mod tests {
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(3));
         let pinned = banded_creature(&mut w);
-        w.get_mut(pinned).unwrap().unavailable_levels = crate::forced_unavailable_levels(3);
+        w.get_mut(pinned).unwrap().unavailable_levels = crate::world::forced_unavailable_levels(3);
         set_band(&mut w, pinned, Some(0));
         assert_eq!(band(&w, pinned), Some(3));
     }
@@ -7822,10 +7918,10 @@ mod tests {
         set_visible(&mut w, c, false, 0.0, 0.0);
         assert!(drawn(&w, c), "fixture: the fade still runs");
         assert!(!controller_drawn(&w, c));
-        assert!(!crate::movement::on_anim_event(&w, c));
+        assert!(!crate::ai::movement::on_anim_event(&w, c));
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(controller_drawn(&w, c));
-        assert!(crate::movement::on_anim_event(&w, c));
+        assert!(crate::ai::movement::on_anim_event(&w, c));
     }
 
     /// The byte +0xAA4 is `SetVisible`'s alone (0x006AA8E2): `SetVisibilityImmediate` (0x00695C20), which writes the fade's
@@ -8456,7 +8552,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(c).unwrap().creature.decay.fade = Some(0.5);
         set_visibility_target(&mut w, c, true);
-        assert_eq!(crate::corpse_fade(&w, c), Some(0.5));
+        assert_eq!(crate::game::combat::decay::corpse_fade(&w, c), Some(0.5));
         assert_eq!(scene_alpha(&w, c), 1.0);
     }
 
@@ -8522,7 +8618,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
         w.get_mut(c).unwrap().creature.decay.fade = Some(0.0);
         set_visibility_immediate(&mut w, c, true);
-        assert_eq!(crate::corpse_fade(&w, c), None, "drawn whole");
+        assert_eq!(crate::game::combat::decay::corpse_fade(&w, c), None, "drawn whole");
         assert_eq!(scene_alpha(&w, c), 1.0);
     }
 
@@ -8548,14 +8644,18 @@ mod tests {
         set_visibility_immediate(&mut w, c, false);
         assert_eq!(scene_alpha(&w, c), 0.0);
         assert_eq!(
-            crate::corpse_fade(&w, c),
+            crate::game::combat::decay::corpse_fade(&w, c),
             Some(0.0),
             "a hide at 0 writes no fade of the corpse's"
         );
         w.party_state.selection.clear();
         set_visibility_immediate(&mut w, c, false);
         assert_eq!(scene_alpha(&w, c), 1.0, "a creature, nobody controlled");
-        assert_eq!(crate::corpse_fade(&w, c), None, "SetFade(1.0): drawn whole");
+        assert_eq!(
+            crate::game::combat::decay::corpse_fade(&w, c),
+            None,
+            "SetFade(1.0): drawn whole"
+        );
     }
 
     /// `CCPlayer::SetControlled` (0x0069D540) returns at once for a null creature (0x0069D554): a selection left with no
@@ -8794,7 +8894,12 @@ mod tests {
         for v in stack {
             m.push(v.clone());
         }
-        let r = crate::scripting::machine::Host::call(&mut crate::Functions::new(w), &mut m, GET_FOLLOWER_APPROVAL, 1);
+        let r = crate::scripting::machine::Host::call(
+            &mut crate::scripting::functions::Functions::new(w),
+            &mut m,
+            GET_FOLLOWER_APPROVAL,
+            1,
+        );
         (r, m.stack().to_vec())
     }
 
@@ -8840,7 +8945,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::Functions::new(w),
+            &mut crate::scripting::functions::Functions::new(w),
             &mut m,
             SET_FOLLOWER_APPROVAL_ENABLED,
             2,
@@ -9266,7 +9371,7 @@ mod tests {
             m.push(v.clone());
         }
         let r = crate::scripting::machine::Host::call(
-            &mut crate::Functions::new(w),
+            &mut crate::scripting::functions::Functions::new(w),
             &mut m,
             SET_FOLLOWER_APPROVAL_DESCRIPTION,
             2,
@@ -9518,7 +9623,7 @@ mod tests {
     /// change: AddGold's amount (0x0066AC04), SetGold's difference (0x0066AB16); never for a creature outside the party.
     #[test]
     fn money_changes_raise_the_notice_for_the_active_party_only() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         call(&mut w, hero, ADD_CREATURE_MONEY, &[I(150), O(hero), I(1)]);
@@ -9622,14 +9727,19 @@ mod tests {
     #[test]
     fn getgold_0x0066a980_pops_one_object_and_pushes_one_int() {
         let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: GET_CREATURE_MONEY,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             let result = machine.run(&script, &mut Functions::new(w));
             (result, machine.stack().to_vec())
@@ -9733,7 +9843,7 @@ mod tests {
     /// `Notifications::AddMoney(new - old)` (0x0066AB09 to 0x0066AB16): a fall is a negative change.
     #[test]
     fn setgold_0x0066aa00_notifies_the_change_for_an_active_member() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         let member = w.add(ObjectType::Creature, "m", "", w.module(), Vec3::ZERO);
@@ -9775,7 +9885,7 @@ mod tests {
     /// wraps to -1.
     #[test]
     fn setgold_0x0066aa00_change_wraps_in_32_bits() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(i32::MIN), O(hero), I(0)]);
@@ -9860,7 +9970,7 @@ mod tests {
     /// (0x0066ABF9 to 0x0066AC04), the amount as given, a debit's negative; not the change of the total.
     #[test]
     fn addgold_0x0066ab30_notifies_the_amount_for_an_active_member() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         let member = w.add(ObjectType::Creature, "m", "", w.module(), Vec3::ZERO);
@@ -9905,7 +10015,7 @@ mod tests {
     /// ADDGOLD (0x0066AB30) pops the amount (0x0066AB4D), the object (0x0066AB6C), then bNotify (0x0066AB80).
     #[test]
     fn addgold_0x0066ab30_pops_amount_object_then_notify() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(0), O(hero), I(0)]);
@@ -9994,7 +10104,7 @@ mod tests {
     /// SETGOLD (0x0066AA00) pops the amount (0x0066AA1D), the object (0x0066AA3C), then bNotify (0x0066AA50).
     #[test]
     fn setgold_0x0066aa00_pops_amount_object_then_notify() {
-        use crate::AlertRequest::Money;
+        use crate::gui::AlertRequest::Money;
         let mut w = World::default();
         let hero = w.hero();
         call(&mut w, hero, SET_CREATURE_MONEY, &[I(0), O(hero), I(0)]);
@@ -10111,7 +10221,7 @@ mod tests {
         w.get_mut(c).unwrap().creature.heartbeat = Some(1.0);
         w.get_mut(c).unwrap().creature.timers.heartbeat_s = 0.9;
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        crate::creature_update::heartbeat(&mut w, c, 500.0);
+        crate::game::creature_update::heartbeat(&mut w, c, 500.0);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.5);
     }
 
@@ -10143,7 +10253,7 @@ mod tests {
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
         assert!(w.get(c).unwrap().creature.heartbeat.is_none_or(|i| i == 0.0));
-        crate::creature_update::heartbeat(&mut w, c, 5000.0);
+        crate::game::creature_update::heartbeat(&mut w, c, 5000.0);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
     }
 
@@ -10159,7 +10269,7 @@ mod tests {
         call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        crate::creature_update::heartbeat(&mut w, c, 500.0);
+        crate::game::creature_update::heartbeat(&mut w, c, 500.0);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.5);
     }
 
@@ -10188,14 +10298,19 @@ mod tests {
     #[test]
     fn end_heartbeat_0x00666400_pops_one_object_and_pushes_nothing() {
         let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: END_HEARTBEAT,
                 args: 1,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             let result = machine.run(&script, &mut Functions::new(w));
             (result, machine.stack().to_vec())
@@ -10216,14 +10331,19 @@ mod tests {
     #[test]
     fn init_heartbeat_0x00666380_pops_object_then_float_and_pushes_nothing() {
         let run = |w: &mut World, hero: u32, cells: &[Value]| {
-            let mut ops: Vec<crate::Op> = cells.iter().rev().cloned().map(crate::Op::Const).collect();
-            ops.push(crate::Op::Action {
+            let mut ops: Vec<crate::scripting::machine::Op> = cells
+                .iter()
+                .rev()
+                .cloned()
+                .map(crate::scripting::machine::Op::Const)
+                .collect();
+            ops.push(crate::scripting::machine::Op::Action {
                 command: INIT_HEARTBEAT,
                 args: 2,
             });
-            ops.push(crate::Op::Retn);
-            let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-            let mut machine = crate::Machine::default();
+            ops.push(crate::scripting::machine::Op::Retn);
+            let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+            let mut machine = crate::scripting::machine::Machine::default();
             machine.caller = hero;
             let result = machine.run(&script, &mut Functions::new(w));
             (result, machine.stack().to_vec())
@@ -10605,19 +10725,19 @@ mod tests {
         w.set_hostile(0, 4, true);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(AVAILABLE)]);
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
-        assert!(!w.hostile(crate::combat::perception::group(&w, alistair), 4));
+        assert!(!w.hostile(crate::game::combat::perception::group(&w, alistair), 4));
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(ACTIVE)]);
-        assert_eq!(crate::combat::perception::group(&w, alistair), 0);
-        assert!(w.hostile(crate::combat::perception::group(&w, alistair), 4));
+        assert_eq!(crate::game::combat::perception::group(&w, alistair), 0);
+        assert!(w.hostile(crate::game::combat::perception::group(&w, alistair), 4));
         // Already a member: a script's SetGroupId stands through ACTIVE again (the join skips a
         // creature already in the party's lists).
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(5)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(ACTIVE)]);
-        assert_eq!(crate::combat::perception::group(&w, alistair), 5);
+        assert_eq!(crate::game::combat::perception::group(&w, alistair), 5);
         // Out of the party again, the scripts' own group (FRIENDLY) is theirs to set.
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(UNAVAILABLE)]);
-        assert_eq!(crate::combat::perception::group(&w, alistair), 2);
+        assert_eq!(crate::game::combat::perception::group(&w, alistair), 2);
     }
 
     /// Creatures in the hero's area holding no level (+0x2B0 -1) and in no list: placed, they were given one
@@ -10705,7 +10825,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert_eq!(held_ai_level(&w, p), 0);
         assert!(w.slice.list(0).contains(&p), "made at level 0");
         clear_ai_level(&mut w, p);
@@ -10722,14 +10842,14 @@ mod tests {
         let here = w.get(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "t", "", here, Vec3::ZERO);
         let a = w.add(ObjectType::AreaOfEffect, "a", "", here, Vec3::ZERO);
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         for o in [t, a] {
             assert!(w.slice.list(0).contains(&o), "made at level 0");
             clear_ai_level(&mut w, o);
             assert_eq!(held_ai_level(&w, o), -1);
             assert!(!w.slice.list(0).contains(&o));
         }
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert!(!w.slice.list(0).contains(&t) && !w.slice.list(0).contains(&a));
     }
 
@@ -10740,7 +10860,7 @@ mod tests {
         let mut w = World::default();
         let here = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        crate::ai_slice::begin_frame(&mut w, 16.0, false);
+        crate::ai::ai_slice::begin_frame(&mut w, 16.0, false);
         assert!(w.slice.list(0).contains(&p), "made at level 0");
         store_ai_level(&mut w, p, 2);
         assert!(!w.slice.list(0).contains(&p));
@@ -10860,7 +10980,11 @@ mod tests {
     #[test]
     fn deselect_0x00639db0_takes_one_of_several_out() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
         w.party_state.selection_changed = false;
         deselect(&mut w, a);
         assert_eq!(selection(&w), [hero, b]);
@@ -10874,7 +10998,11 @@ mod tests {
     #[test]
     fn deselect_0x00639db0_the_first_taken_out_passes_control_and_the_ai_levels() {
         let (mut w, hero, a, b) = hero_a_b();
-        assert!(crate::party::selection::set_selection_list(&mut w, &[hero, a, b], true));
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[hero, a, b],
+            true
+        ));
         update_all_ai_levels(&mut w);
         assert_eq!(ai_level(&w, hero), AI_CONTROLLED);
         assert_eq!(ai_level(&w, a), AI_MEMBER);
@@ -10922,7 +11050,7 @@ mod tests {
         assert_eq!(controlled(&w), a);
         let area = w.get(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::ZERO);
-        assert!(crate::party::selection::set_selection_list(
+        assert!(crate::game::party::selection::set_selection_list(
             &mut w,
             &[a, stranger],
             true
@@ -10942,7 +11070,7 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);
         // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
-        w.add_command(hero, crate::commands::CommandData::default());
+        w.add_command(hero, crate::game::commands::CommandData::default());
         assert!(select(
             &mut crate::scripting::functions::Functions::new(&mut w),
             a,
@@ -11258,8 +11386,13 @@ mod tests {
     }
 
     /// `get_follower_would_be_location` with a host-less `Functions` over `w`.
-    fn would_be_of(w: &mut World, o: u32, leader: u32, ground: Option<crate::party::follow::Ground>) -> Option<Vec3> {
-        crate::party::follow::get_follower_would_be_location(
+    fn would_be_of(
+        w: &mut World,
+        o: u32,
+        leader: u32,
+        ground: Option<crate::game::party::follow::Ground>,
+    ) -> Option<Vec3> {
+        crate::game::party::follow::get_follower_would_be_location(
             &crate::scripting::functions::Functions::new(w),
             o,
             leader,
@@ -11340,14 +11473,19 @@ mod tests {
     #[test]
     fn get_follower_would_be_location_0x00666650_pops_one_object_and_pushes_one_location() {
         let (mut w, hero, _, a) = hero_and_follower_in_area();
-        let mut ops: Vec<crate::Op> = [O(a), I(5)].iter().rev().cloned().map(crate::Op::Const).collect();
-        ops.push(crate::Op::Action {
+        let mut ops: Vec<crate::scripting::machine::Op> = [O(a), I(5)]
+            .iter()
+            .rev()
+            .cloned()
+            .map(crate::scripting::machine::Op::Const)
+            .collect();
+        ops.push(crate::scripting::machine::Op::Action {
             command: GET_FOLLOWER_WOULD_BE_LOCATION,
             args: 1,
         });
-        ops.push(crate::Op::Retn);
-        let script = std::sync::Arc::new(crate::Script::assemble("test", ops));
-        let mut machine = crate::Machine::default();
+        ops.push(crate::scripting::machine::Op::Retn);
+        let script = std::sync::Arc::new(crate::scripting::machine::Script::assemble("test", ops));
+        let mut machine = crate::scripting::machine::Machine::default();
         machine.caller = hero;
         let result = machine.run(&script, &mut Functions::new(&mut w));
         assert!(result.is_ok());
@@ -11481,10 +11619,10 @@ mod tests {
     /// (0x00636214), so the one it displaced stays at index 1: A then B leaves B, A, the rest, and a later join goes to the end.
     #[test]
     fn set_party_leader_0x00636180_reorders_the_stored_active_list_once() {
-        use crate::script_commands::SET_PARTY_LEADER;
+        use crate::game::party::{members_in_order, restore_follower_state};
+        use crate::scripting::commands::SET_PARTY_LEADER;
         use crate::scripting::value::Value::Object as O;
         use crate::test_support::{call, creature, world};
-        use crate::{members_in_order, restore_follower_state};
         let (mut w, area) = world();
         let hero = w.hero();
         restore_follower_state(&mut w, hero, 1);
@@ -11642,7 +11780,7 @@ mod tests {
 mod add_to_pool_tests {
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::{ObjectType, set_follower_state};
+    use crate::{game::party::set_follower_state, world::ObjectType};
 
     /// A creature tagged gen00fl_dog gives the party's dog name its own name (0x0063A172); another creature does not.
     #[test]
@@ -11724,7 +11862,7 @@ mod add_to_pool_tests {
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO);
         set_follower_state(&mut w, a, super::AVAILABLE);
         let c = w.get(a).unwrap();
-        assert_eq!(c.creature.num_tactics, crate::combat::tactics::TACTICS_AT_FIRST);
+        assert_eq!(c.creature.num_tactics, crate::game::combat::tactics::TACTICS_AT_FIRST);
         assert!(c.creature.tactics.is_empty());
     }
 
@@ -11784,7 +11922,7 @@ mod add_to_pool_tests {
         let potion = w.add(ObjectType::Item, "potion", "potion", area, Vec3::ZERO);
         w.party_state.item_abilities.insert(
             hero,
-            vec![crate::ItemInstance {
+            vec![crate::game::party::item_abilities::ItemInstance {
                 ability: 5,
                 tag: "potion".into(),
                 item: potion,
@@ -11833,7 +11971,10 @@ mod remove_from_party_pool_tests {
     use super::{AVAILABLE, follower_state, in_pool, pool};
     use crate::math::Vec3;
     use crate::test_support::world;
-    use crate::{ObjectType, World, set_follower_state};
+    use crate::{
+        game::party::set_follower_state,
+        world::{ObjectType, World},
+    };
 
     /// A pool member of `area`, AVAILABLE.
     fn pooled(w: &mut World, area: u32, tag: &str) -> u32 {
@@ -11933,7 +12074,7 @@ mod remove_from_party_pool_tests {
         assert!(w.interface.quickbars.contains_key(&a));
         set_follower_state(&mut w, a, 0);
         let c = w.get(a).unwrap();
-        assert_eq!(c.creature.num_tactics, crate::combat::tactics::TACTICS_AT_FIRST);
+        assert_eq!(c.creature.num_tactics, crate::game::combat::tactics::TACTICS_AT_FIRST);
         assert_eq!(c.state.get("follower_substate"), None);
         assert!(c.abilities.contains(&5));
         assert!(!w.interface.quickbars.contains_key(&a));
@@ -11965,9 +12106,9 @@ mod remove_from_party_pool_tests {
 // In Paragon the anim controller's state is the creature's `Walker`, gone with it, and "drawn" is [`super::controller_drawn`].
 mod release_anim_controller_tests {
     use super::{controller_drawn, set_visible};
-    use crate::ObjectType;
     use crate::math::Vec3;
     use crate::test_support::world;
+    use crate::world::ObjectType;
 
     /// A creature shown and released holds nothing any more (+0x70 set to 0 at 0x00A630D2): it is gone from the world.
     #[test]
@@ -11999,10 +12140,13 @@ mod release_anim_controller_tests {
         let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
         set_visible(&mut w, c, true, 0.0, 0.0);
         assert!(controller_drawn(&w, c), "drawn before the release");
-        assert!(crate::movement::on_anim_event(&w, c));
+        assert!(crate::ai::movement::on_anim_event(&w, c));
         w.destroy(c);
         assert!(!controller_drawn(&w, c));
-        assert!(!crate::movement::on_anim_event(&w, c), "its clip events are dropped");
+        assert!(
+            !crate::ai::movement::on_anim_event(&w, c),
+            "its clip events are dropped"
+        );
     }
 }
 
@@ -12011,31 +12155,39 @@ mod release_anim_controller_tests {
 // party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
 // 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
 mod party_tests {
-    use crate::Value::{Int as I, Object as O};
     use crate::math::Vec2;
     use crate::math::Vec3;
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::test_support::{call, creature, world};
 
     use super::{AVAILABLE, add_non_party_follower, in_pool, set_follower_state};
-    use crate::ObjectType;
     use crate::scripting::value::OBJECT_INVALID;
+    use crate::world::ObjectType;
 
-    use crate::script_commands::{
+    use crate::scripting::commands::{
         ADD_NON_PARTY_FOLLOWER, REMOVE_FROM_PARTY, REMOVE_NON_PARTY_FOLLOWER, SET_CONTROLLABLE, SET_LOCAL_INT,
         SET_PARTY_LEADER, SET_PRIMARY_CONTROLLED,
     };
 
     use crate::{
-        CommandData, DEATHBLOW, EffectData, FLAG_DISABLE_INPUT, FLAG_PLAYER, FLAG_REGOAL, Functions, MOVE_DELAY,
-        MOVE_TO_LOCATION, Motion, follow_update, get_follower_would_be_location, group_move, party_bar,
-        restore_follower_state, select_all, selection, should_move, slot_of,
+        game::{
+            commands::{CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, MOVE_TO_LOCATION},
+            effects::{EffectData, FLAG_DISABLE_INPUT},
+            party::{
+                follow::{
+                    MOVE_DELAY, Motion, follow_update, get_follower_would_be_location, group_move, should_move, slot_of,
+                },
+                party_bar, restore_follower_state, select_all, selection,
+            },
+        },
+        scripting::functions::Functions,
     };
 
     /// script.ldf's `EFFECT_FLAG_DISABLE_MOVEMENT`.
     const DISABLE_MOVEMENT: i32 = 1;
 
     /// Gives `o` an effect with these flags (`GetEffectsFlags` 0x00A64740 ORs them in).
-    fn disable(w: &mut crate::World, o: u32, flags: i32) {
+    fn disable(w: &mut crate::world::World, o: u32, flags: i32) {
         w.get_mut(o).unwrap().effects.push(EffectData {
             flags,
             ..EffectData::default()
@@ -12043,7 +12195,7 @@ mod party_tests {
     }
 
     /// The start delay a creature's first queued command keeps, if any (`MoveToLocation`'s int 0).
-    fn ordered_delay(w: &crate::World, o: u32) -> Option<i32> {
+    fn ordered_delay(w: &crate::world::World, o: u32) -> Option<i32> {
         w.get(o).unwrap().commands.front().map(|c| c.ints[MOVE_DELAY])
     }
 
@@ -12191,7 +12343,7 @@ mod party_tests {
     }
 
     /// A hero, active and in the party, at the origin facing +y, and `n` active members at `at`, each perceived by it.
-    fn party_of(n: usize, at: Vec3) -> (crate::World, Vec<u32>) {
+    fn party_of(n: usize, at: Vec3) -> (crate::world::World, Vec<u32>) {
         let (mut w, area) = world();
         let hero = w.hero();
         w.get_mut(hero).unwrap().active = true;
@@ -12335,7 +12487,7 @@ mod party_tests {
             ..CommandData::default()
         });
         follow_update(&mut Functions::new(&mut w), None);
-        let spot = |w: &crate::World| w.get(member).unwrap().current.as_ref().and_then(|c| c.location);
+        let spot = |w: &crate::world::World| w.get(member).unwrap().current.as_ref().and_then(|c| c.location);
         let first = spot(&w).expect("retargeted in place");
         assert!(w.get(member).unwrap().current.as_ref().unwrap().flag(FLAG_REGOAL));
         // The move update takes the flag (0x007A9307); the next plan, for the same spot, sets it again.
@@ -12496,7 +12648,10 @@ mod party_tests {
     }
 
     /// Runs AddNonPartyFollower on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
-    fn add_non_party_on(w: &mut crate::World, stack: &[crate::Value]) -> (Result<(), String>, Vec<crate::Value>) {
+    fn add_non_party_on(
+        w: &mut crate::world::World,
+        stack: &[crate::scripting::value::Value],
+    ) -> (Result<(), String>, Vec<crate::scripting::value::Value>) {
         let mut m = crate::scripting::machine::Machine::default();
         for v in stack {
             m.push(v.clone());
@@ -12539,7 +12694,7 @@ mod party_tests {
         w.get_mut(dog).unwrap().active = false;
         let party = w.party();
         w.destroy(party);
-        assert_eq!(crate::party::get_party(&w), None);
+        assert_eq!(crate::game::party::get_party(&w), None);
         let (r, stack) = add_non_party_on(&mut w, &[O(dog)]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(0)]);
@@ -12591,7 +12746,7 @@ mod party_tests {
         select_all(&mut w);
         assert_eq!(selection(&w).len(), 3);
         crate::test_support::set_health(&mut w, members[0], 0.0);
-        crate::select(&mut Functions::new(&mut w), members[0], true);
+        crate::game::party::select(&mut Functions::new(&mut w), members[0], true);
         assert!(!selection(&w).contains(&members[0]));
         assert_eq!(selection(&w), vec![hero, members[1]]);
     }
@@ -12604,7 +12759,7 @@ mod party_tests {
         let hero = w.hero();
         select_all(&mut w);
         crate::test_support::set_health(&mut w, members[0], 0.0);
-        crate::select_next(&mut w, 1);
+        crate::game::party::select_next(&mut w, 1);
         assert_eq!(selection(&w), vec![hero]);
     }
 
@@ -12618,11 +12773,11 @@ mod party_tests {
         const AT: Vec3 = Vec3::new(0.0, -2.0, 0.0);
         let (mut w, members) = party_of(MEMBERS, AT);
         let hero = w.hero();
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![members[0]]);
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(selection(&w), vec![hero]);
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(
             selection(&w),
             vec![members[1]],
@@ -12636,12 +12791,12 @@ mod party_tests {
     fn select_next_character_message_0x00636e20_steps_forward_along_the_bar_and_wraps() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
-        assert_eq!(crate::CYCLE_NEXT, 1);
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        assert_eq!(crate::game::party::CYCLE_NEXT, 1);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![members[0]]);
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![members[1]]);
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![hero], "the next of the bar's last is its first");
     }
 
@@ -12651,16 +12806,16 @@ mod party_tests {
     fn select_previous_character_message_0x00636e30_steps_backward_along_the_bar_and_wraps() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
-        assert_eq!(crate::CYCLE_PREVIOUS, -1);
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        assert_eq!(crate::game::party::CYCLE_PREVIOUS, -1);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(
             selection(&w),
             vec![members[1]],
             "the previous of the bar's first is its last"
         );
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(selection(&w), vec![members[0]]);
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(selection(&w), vec![hero]);
     }
 
@@ -12668,11 +12823,11 @@ mod party_tests {
     /// the selection alone and the Click (row `SELECTION_CLICK`) plays.
     #[test]
     fn cycle_selection_0x00636cd0_selects_the_next_member_with_a_click() {
-        use crate::{SELECTION_CLICK, SoundRequest};
+        use crate::{game::party::SELECTION_CLICK, gui::sound::SoundRequest};
         let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
-        assert_eq!(crate::controlled(&w), w.hero());
+        assert_eq!(crate::game::party::controlled(&w), w.hero());
         w.interface.sounds.clear();
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![members[0]]);
         assert_eq!(
             w.interface.sounds,
@@ -12691,9 +12846,9 @@ mod party_tests {
         let hero = w.hero();
         crate::test_support::set_health(&mut w, members[0], 0.0);
         w.get_mut(members[1]).unwrap().state.insert("controllable", 0);
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![members[2]]);
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert_eq!(selection(&w), vec![hero], "back past both to the hero");
     }
 
@@ -12707,12 +12862,12 @@ mod party_tests {
         w.party_state.selection = vec![off_bar];
         w.party_state.selection_changed = false;
         w.interface.sounds.clear();
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![off_bar]);
         assert!(!w.party_state.selection_changed);
         assert!(w.interface.sounds.is_empty());
         w.party_state.selection.clear();
-        crate::select_next(&mut w, crate::CYCLE_PREVIOUS);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_PREVIOUS);
         assert!(selection(&w).is_empty());
         assert!(!w.party_state.selection_changed);
     }
@@ -12727,7 +12882,7 @@ mod party_tests {
             crate::test_support::set_health(&mut w, m, 0.0);
         }
         w.party_state.selection = vec![hero, members[3]];
-        crate::select_next(&mut w, crate::CYCLE_NEXT);
+        crate::game::party::select_next(&mut w, crate::game::party::CYCLE_NEXT);
         assert_eq!(selection(&w), vec![hero]);
     }
 
@@ -12741,13 +12896,13 @@ mod party_tests {
         let hero = w.hero();
         w.party_state.catch_up.insert(members[0], 1.0);
         let serial = w.party_state.selection_serial;
-        assert!(crate::set_selection(&mut w, members[0], false));
+        assert!(crate::game::party::set_selection(&mut w, members[0], false));
         assert_eq!(w.party_state.selection_serial, serial + 1);
-        assert!(!crate::set_selection(&mut w, members[0], false));
+        assert!(!crate::game::party::set_selection(&mut w, members[0], false));
         assert_eq!(w.party_state.selection_serial, serial + 1);
         assert!(w.party_state.catch_up.is_empty());
         assert!(
-            !crate::set_selection(&mut w, u32::MAX, false),
+            !crate::game::party::set_selection(&mut w, u32::MAX, false),
             "not a creature: selection cleared, answer 0"
         );
         assert!(selection(&w).is_empty());
@@ -12761,7 +12916,7 @@ mod party_tests {
         let (mut w, area) = world();
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         assert!(!w.interface.quickbars.contains_key(&other));
-        crate::set_follower_state(&mut w, other, 1);
+        crate::game::party::set_follower_state(&mut w, other, 1);
         assert!(w.interface.quickbars.contains_key(&other));
         assert!(w.interface.quickbars.contains_key(&w.hero()));
     }
@@ -12785,7 +12940,7 @@ mod party_tests {
     #[test]
     fn ensure_party_data_0x0071ccd0_a_join_after_a_leave_starts_fresh() {
         // The first heroic property, id 1000 (HeroicStats row 0, `LoadHeroicDefinitions` 0x007966D0).
-        let heroic = |w: &crate::World, f: u32| w.get(f).unwrap().properties.keys().any(|(p, _)| *p == 1000);
+        let heroic = |w: &crate::world::World, f: u32| w.get(f).unwrap().properties.keys().any(|(p, _)| *p == 1000);
         let (mut w, area) = world();
         let f = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         set_follower_state(&mut w, f, super::ACTIVE);
@@ -12812,24 +12967,28 @@ mod party_tests {
     #[test]
     fn set_controlled_0x0069d540_updates_the_ai_levels_of_both_areas_when_the_area_changes() {
         let (mut w, here) = world();
-        let there = w.add(crate::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let away = w.add(crate::ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
+        let there = w.add(crate::world::ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+        let away = w.add(crate::world::ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = away;
         let first = creature(&mut w, here, 0, Vec3::ZERO);
         let near_first = creature(&mut w, here, 0, Vec3::new(5.0, 0.0, 0.0));
         let second = creature(&mut w, there, 0, Vec3::ZERO);
         let near_second = creature(&mut w, there, 0, Vec3::new(5.0, 0.0, 0.0));
-        assert_eq!(crate::ai_level(&w, near_first), -1);
-        crate::set_selection(&mut w, first, false);
+        assert_eq!(crate::game::party::ai_level(&w, near_first), -1);
+        crate::game::party::set_selection(&mut w, first, false);
         assert!(
-            crate::ai_level(&w, near_first) >= 1,
+            crate::game::party::ai_level(&w, near_first) >= 1,
             "the area made current wakes its objects"
         );
-        assert_eq!(crate::ai_level(&w, near_second), -1);
-        crate::set_selection(&mut w, second, false);
-        assert_eq!(crate::ai_level(&w, near_first), -1, "the area left is asked too");
-        assert!(crate::ai_level(&w, near_second) >= 1);
+        assert_eq!(crate::game::party::ai_level(&w, near_second), -1);
+        crate::game::party::set_selection(&mut w, second, false);
+        assert_eq!(
+            crate::game::party::ai_level(&w, near_first),
+            -1,
+            "the area left is asked too"
+        );
+        assert!(crate::game::party::ai_level(&w, near_second) >= 1);
     }
 
     /// `GameModePartyPicker::HandleMessage_ClearPartyPickerMessage` (0x00767230) runs the unselect of slots 0 to 3 (0x00767284), and
@@ -12838,9 +12997,9 @@ mod party_tests {
     #[test]
     fn clear_party_picker_0x00767230_clicks_for_each_slot_left_alone() {
         let (w, _) = world();
-        let (mut chosen, locked) = crate::screens::picker_start(&w);
-        assert_eq!(crate::screens::picker_clear(&w, &mut chosen, &locked, 1), 4);
-        assert_eq!(crate::screens::PICKER_CLICK, 0x40);
+        let (mut chosen, locked) = crate::game_modes::screens::picker_start(&w);
+        assert_eq!(crate::game_modes::screens::picker_clear(&w, &mut chosen, &locked, 1), 4);
+        assert_eq!(crate::game_modes::screens::PICKER_CLICK, 0x40);
     }
 
     /// `CCParty::CatchUpMembers` 0x006326C0 (the call at 0x0063279B, `IsStillPerceived` 0x006A8D60 with its third argument 0): a
@@ -12849,11 +13008,11 @@ mod party_tests {
     /// clear ray stays where it is, and only its position is set (0x006327DA), the area untouched.
     #[test]
     fn catch_up_members_0x006326c0_asks_the_members_own_range_and_the_ray() {
-        let clear = |_: &crate::World, _: u32, _: u32| true;
+        let clear = |_: &crate::world::World, _: u32, _: u32| true;
         let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
         w.get_mut(members[1]).unwrap().position = Vec3::new(0.0, -40.0, 0.0);
         let area = w.get(members[1]).unwrap().area;
-        crate::party_after_conversation(&mut w, None, &clear, &clear);
+        crate::game::party::follow::party_after_conversation(&mut w, None, &clear, &clear);
         assert_eq!(
             w.get(members[0]).unwrap().position,
             Vec3::new(0.0, -20.0, 0.0),
@@ -12867,8 +13026,8 @@ mod party_tests {
         assert_eq!(w.get(members[1]).unwrap().area, area);
         // The same member within its range but with no ray to the controlled creature.
         let (mut w, members) = party_of(1, Vec3::new(0.0, -20.0, 0.0));
-        let blocked = |_: &crate::World, _: u32, _: u32| false;
-        crate::party_after_conversation(&mut w, None, &clear, &blocked);
+        let blocked = |_: &crate::world::World, _: u32, _: u32| false;
+        crate::game::party::follow::party_after_conversation(&mut w, None, &clear, &blocked);
         assert_ne!(w.get(members[0]).unwrap().position, Vec3::new(0.0, -20.0, 0.0));
     }
 
@@ -12880,11 +13039,11 @@ mod party_tests {
         let a = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         let b = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
         let pc = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-        w.get_mut(pc).unwrap().state.insert(crate::CHAR_TYPE, 1);
+        w.get_mut(pc).unwrap().state.insert(crate::world::CHAR_TYPE, 1);
         for o in [a, b, pc] {
-            crate::set_follower_state(&mut w, o, 1);
+            crate::game::party::set_follower_state(&mut w, o, 1);
         }
-        let order = crate::party_members(&w);
+        let order = crate::game::party::members(&w);
         let at = |o: u32| order.iter().position(|&m| m == o).unwrap();
         assert!(at(pc) < at(a) && at(a) < at(b), "{order:?}");
     }
@@ -12895,15 +13054,15 @@ mod party_tests {
     fn set_selection_0x006368f0_sends_the_training_mode_its_select_another_event() {
         let (mut w, area) = world();
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::set_follower_state(&mut w, other, 1);
+        crate::game::party::set_follower_state(&mut w, other, 1);
         w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: 0x424,
             event: None,
         });
         let hero = w.hero();
-        crate::set_selection(&mut w, hero, false);
+        crate::game::party::set_selection(&mut w, hero, false);
         assert_eq!(
             crate::test_support::events(&mut w)
                 .iter()
@@ -12912,7 +13071,7 @@ mod party_tests {
             0,
             "the leader is not another character"
         );
-        crate::set_selection(&mut w, other, false);
+        crate::game::party::set_selection(&mut w, other, false);
         let sent = crate::test_support::events(&mut w);
         assert_eq!(
             sent.iter()
@@ -12931,11 +13090,11 @@ mod party_tests {
         let hero = w.hero();
         crate::test_support::set_health(&mut w, hero, 0.0);
         let module = w.module();
-        crate::raise_entry_events(&mut w, hero);
+        crate::game::party::selection::raise_entry_events(&mut w, hero);
         assert!(w.next_due_to().is_some(), "with the module: ENTER");
         while w.next_due_to().is_some() {}
         w.destroy(module);
-        crate::raise_entry_events(&mut w, hero);
+        crate::game::party::selection::raise_entry_events(&mut w, hero);
         assert!(w.next_due_to().is_none(), "no module, no DEATH");
     }
 
@@ -12946,11 +13105,11 @@ mod party_tests {
         let (mut w, area) = world();
         let hero = w.hero();
         let other = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::select(&mut Functions::new(&mut w), hero, false);
-        let is_controlled = |w: &crate::World, id: u32| id == crate::controlled(w);
+        crate::game::party::select(&mut Functions::new(&mut w), hero, false);
+        let is_controlled = |w: &crate::world::World, id: u32| id == crate::game::party::controlled(w);
         assert!(is_controlled(&w, hero));
         assert!(!is_controlled(&w, other));
-        assert_ne!(crate::controlled(&w), other);
+        assert_ne!(crate::game::party::controlled(&w), other);
     }
 
     /// A move under way retargeted in place (`CCCreature::MoveToLocation`, 0x006ADF70): its sub-action's int 0 takes the new start delay
@@ -12968,13 +13127,13 @@ mod party_tests {
             },
         );
         w.start_next(c);
-        let spot = crate::Location {
+        let spot = crate::game::commands::Location {
             area,
             position: Vec3::new(5.0, 0.0, 0.0),
             facing: 0.0,
             orientation: None,
         };
-        crate::issue_move(&mut Functions::new(&mut w), c, spot, true, true, 900);
+        crate::game::party::follow::issue_move(&mut Functions::new(&mut w), c, spot, true, true, 900);
         let current = w.get(c).unwrap().current.as_ref().unwrap();
         assert_eq!(current.ints[MOVE_DELAY], 900);
         assert_eq!(
@@ -12993,21 +13152,21 @@ mod party_tests {
         let follower = creature(&mut w, area, 1, Vec3::new(1.0, 0.0, 0.0));
         /// Fixture: where both are sent.
         const SPOT: Vec3 = Vec3::new(5.0, 0.0, 0.0);
-        let spot = crate::Location {
+        let spot = crate::game::commands::Location {
             area,
             position: SPOT,
             facing: 0.0,
             orientation: None,
         };
-        crate::issue_move(&mut Functions::new(&mut w), clicked, spot, true, true, 0);
-        crate::issue_move(&mut Functions::new(&mut w), follower, spot, true, false, 0);
-        let move_of = |w: &crate::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
+        crate::game::party::follow::issue_move(&mut Functions::new(&mut w), clicked, spot, true, true, 0);
+        crate::game::party::follow::issue_move(&mut Functions::new(&mut w), follower, spot, true, false, 0);
+        let move_of = |w: &crate::world::World, o: u32| w.get(o).unwrap().commands.front().cloned().unwrap();
         assert!(move_of(&w, clicked).player_issued && move_of(&w, clicked).flag(FLAG_PLAYER));
         assert!(!move_of(&w, follower).player_issued && !move_of(&w, follower).flag(FLAG_PLAYER));
         let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_due())
             .map(|q| (q.event.target, q.event.kind))
             .collect();
-        assert!(raised.contains(&(clicked, crate::PLAYER_COMMAND_ADDED)));
+        assert!(raised.contains(&(clicked, crate::game::commands::PLAYER_COMMAND_ADDED)));
         assert!(!raised.iter().any(|&(o, _)| o == follower));
     }
 
@@ -13042,7 +13201,7 @@ mod party_tests {
     fn rebuild_bar_0x00635b60_fills_the_slots_in_the_partys_order() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -3.0, 0.0));
         let hero = w.hero();
-        assert_eq!(party_bar(&w).members, crate::members_in_order(&w));
+        assert_eq!(party_bar(&w).members, crate::game::party::members_in_order(&w));
         assert_eq!(party_bar(&w).members, vec![hero, members[0], members[1]]);
         super::set_leader(&mut w, members[1]);
         assert_eq!(party_bar(&w).members, vec![members[1], hero, members[0]]);
@@ -13103,8 +13262,8 @@ mod party_tests {
         let hero = w.hero();
         restore_follower_state(&mut w, hero, super::UNAVAILABLE);
         w.party_state.selection = vec![hero];
-        assert!(crate::members_in_order(&w).is_empty());
-        assert_eq!(party_bar(&w), crate::PartyBar::default());
+        assert!(crate::game::party::members_in_order(&w).is_empty());
+        assert_eq!(party_bar(&w), crate::game::party::PartyBar::default());
     }
 
     /// 0x00635D09 (`IsPickable` 0x006BA810): a member of the party is pickable through stealth and a cleared interactive
@@ -13115,7 +13274,7 @@ mod party_tests {
         let state = &mut w.get_mut(members[0]).unwrap().state;
         state.insert("stealth", 1);
         state.insert("interactive", 0);
-        assert!(crate::is_pickable(&w, members[0]));
+        assert!(crate::game::party::is_pickable(&w, members[0]));
         assert_eq!(party_bar(&w).selectable, 2);
     }
 
@@ -13130,7 +13289,7 @@ mod party_tests {
         w.get_mut(summoned)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 1);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 1);
         w.party_state.selection = vec![summoned];
         let bar = party_bar(&w);
         assert_eq!(bar.members, vec![hero, members[1], members[2], members[3]]);
@@ -13141,7 +13300,7 @@ mod party_tests {
         w.get_mut(summoned)
             .unwrap()
             .state
-            .insert(crate::creature_update::IS_SUMMONED_CREATURE, 0);
+            .insert(crate::game::creature_update::IS_SUMMONED_CREATURE, 0);
         let bar = party_bar(&w);
         assert_eq!(bar.members, vec![hero, summoned, members[1], members[2]]);
         assert_eq!((bar.selectable, bar.selected), (4, 1));
@@ -13155,16 +13314,28 @@ mod party_tests {
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
         let pet = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let key = crate::creature_update::SUMMONED_CREATURE_ID;
+        let key = crate::game::creature_update::SUMMONED_CREATURE_ID;
         w.get_mut(members[0]).unwrap().state.insert(key, pet as i32);
         w.get_mut(members[1]).unwrap().state.insert(key, -1);
         let bar = party_bar(&w);
         assert_eq!(bar.members, vec![hero, members[0], members[1]]);
-        assert_eq!(bar.summons, vec![crate::OBJECT_INVALID, pet, crate::OBJECT_INVALID]);
+        assert_eq!(
+            bar.summons,
+            vec![
+                crate::scripting::value::OBJECT_INVALID,
+                pet,
+                crate::scripting::value::OBJECT_INVALID
+            ]
+        );
         // +0x100 as stored (0x00635C27, 0x00635F2E): four entries, the slot past the three members -1 too.
         assert_eq!(
             bar.summon_slots(),
-            [crate::OBJECT_INVALID, pet, crate::OBJECT_INVALID, crate::OBJECT_INVALID]
+            [
+                crate::scripting::value::OBJECT_INVALID,
+                pet,
+                crate::scripting::value::OBJECT_INVALID,
+                crate::scripting::value::OBJECT_INVALID
+            ]
         );
     }
 
@@ -13181,7 +13352,7 @@ mod party_tests {
         w.get_mut(members[0])
             .unwrap()
             .state
-            .insert(crate::creature_update::SUMMONED_CREATURE_ID, pet as i32);
+            .insert(crate::game::creature_update::SUMMONED_CREATURE_ID, pet as i32);
         assert_eq!(party_bar(&w).selected, 1);
         w.party_state.selection = vec![members[0], pet];
         assert_eq!(party_bar(&w).selected, 2);
@@ -13196,9 +13367,9 @@ mod party_tests {
     fn restore_state_0x006a8ac0_leaves_plot_items_and_chooses_the_ai_level() {
         let (mut w, area) = world();
         let hero = w.hero();
-        let item = |w: &mut crate::World, plot: bool| {
-            let id = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
-            let mut data = crate::ItemData::of(&crate::ItemTemplate {
+        let item = |w: &mut crate::world::World, plot: bool| {
+            let id = w.add(crate::world::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+            let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
                 base_item: 1,
                 stack: 1,
                 ..Default::default()
@@ -13212,12 +13383,12 @@ mod party_tests {
             id
         };
         let (packed, plot) = (item(&mut w, false), item(&mut w, true));
-        crate::restore_state(&mut w, hero);
-        let droppable = |w: &crate::World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
+        crate::game::party::restore_state(&mut w, hero);
+        let droppable = |w: &crate::world::World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().droppable;
         assert!(droppable(&w, packed));
         assert!(!droppable(&w, plot), "a plot item is no part of the backpack's sweep");
         assert!(
-            crate::ai_level(&w, hero) >= 0,
+            crate::game::party::ai_level(&w, hero) >= 0,
             "UpdateAILevel ran for the player's character"
         );
     }
@@ -13231,7 +13402,7 @@ mod party_tests {
         let hero = w.hero();
         let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
-        assert!(!crate::party_pool(&w).contains(&dog), "never in the pool");
+        assert!(!crate::game::party::pool(&w).contains(&dog), "never in the pool");
         w.unload(&[dog]);
         assert!(w.party_state.non_party.is_empty(), "unloaded with its area");
     }
@@ -13243,14 +13414,17 @@ mod party_tests {
         let (mut w, area) = world();
         let dog = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
         w.get_mut(dog).unwrap().active = false;
-        assert!(crate::add_non_party_follower(&mut w, dog));
+        assert!(crate::game::party::add_non_party_follower(&mut w, dog));
         assert!(w.party_state.non_party.contains(&dog));
         assert!(w.get(dog).unwrap().is_active());
-        assert!(!crate::add_non_party_follower(&mut w, dog), "already listed");
-        let pooled = crate::party_pool(&w).first().copied();
+        assert!(
+            !crate::game::party::add_non_party_follower(&mut w, dog),
+            "already listed"
+        );
+        let pooled = crate::game::party::pool(&w).first().copied();
         if let Some(m) = pooled {
             assert!(
-                !crate::add_non_party_follower(&mut w, m),
+                !crate::game::party::add_non_party_follower(&mut w, m),
                 "a pool member is refused (0x006342E0)"
             );
         }
@@ -13305,7 +13479,7 @@ mod party_tests {
     fn select_first_controllable_0x00636c00_takes_the_first_member_in_the_partys_order() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
-        assert_eq!(crate::members_in_order(&w)[0], hero);
+        assert_eq!(crate::game::party::members_in_order(&w)[0], hero);
         w.party_state.selection.clear();
         call(&mut w, hero, SET_CONTROLLABLE, &[O(members[1]), I(0)]);
         assert_eq!(selection(&w), vec![hero]);
@@ -13336,7 +13510,7 @@ mod party_tests {
     /// flagged and the Click (row `SELECTION_CLICK`) played.
     #[test]
     fn select_first_controllable_0x00636c00_selects_with_a_click() {
-        use crate::{SELECTION_CLICK, SoundRequest};
+        use crate::{game::party::SELECTION_CLICK, gui::sound::SoundRequest};
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         w.party_state.selection.clear();
@@ -13344,7 +13518,7 @@ mod party_tests {
         w.interface.sounds.clear();
         call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(0)]);
         assert_eq!(selection(&w), vec![hero]);
-        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
         assert!(w.party_state.selection_changed);
         assert_eq!(
             w.interface.sounds,
@@ -13356,7 +13530,10 @@ mod party_tests {
     }
 
     /// Runs SetControllable on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
-    fn set_controllable_on(w: &mut crate::World, stack: &[crate::Value]) -> (Result<(), String>, Vec<crate::Value>) {
+    fn set_controllable_on(
+        w: &mut crate::world::World,
+        stack: &[crate::scripting::value::Value],
+    ) -> (Result<(), String>, Vec<crate::scripting::value::Value>) {
         let mut m = crate::scripting::machine::Machine::default();
         for v in stack {
             m.push(v.clone());
@@ -13419,12 +13596,12 @@ mod party_tests {
         let hero = w.hero();
         w.party_state.selection.clear();
         super::set_selection(&mut w, members[0], true);
-        assert_eq!(crate::controlled(&w), members[0]);
+        assert_eq!(crate::game::party::controlled(&w), members[0]);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(1)]);
         assert_eq!(selection(&w), vec![members[0]], "controllable: the selection stays");
         call(&mut w, hero, SET_CONTROLLABLE, &[O(members[0]), I(0)]);
         assert_eq!(w.get(members[0]).unwrap().state["controllable"], 0);
-        assert_eq!(crate::controlled(&w), hero);
+        assert_eq!(crate::game::party::controlled(&w), hero);
     }
 
     /// 0x00661048 `XOR EAX,EAX`: once both values are popped the command answers 0 and pushes nothing, creature or not.
@@ -13443,9 +13620,9 @@ mod party_tests {
 
     /// Runs SetPrimaryControlled on a machine holding `stack` (its last cell on top), as the exe's handler is entered.
     fn set_primary_controlled_on(
-        w: &mut crate::World,
-        stack: &[crate::Value],
-    ) -> (Result<(), String>, Vec<crate::Value>) {
+        w: &mut crate::world::World,
+        stack: &[crate::scripting::value::Value],
+    ) -> (Result<(), String>, Vec<crate::scripting::value::Value>) {
         let mut m = crate::scripting::machine::Machine::default();
         for v in stack {
             m.push(v.clone());
@@ -13544,10 +13721,10 @@ mod party_tests {
     /// walked; a pass with no write queues none.
     #[test]
     fn update_member_gui_stats_0x0062fd60_announces_the_purse_on_a_write_once_per_pass() {
-        use crate::{PARTY_MONEY_CHANGED, update_quickbars};
+        use crate::{game::party::selection::PARTY_MONEY_CHANGED, gui::quickbar::update_quickbars};
         let (mut w, members) = party_of(2, Vec3::ZERO);
         assert_eq!(members.len(), 2);
-        let money_events = |w: &mut crate::World| {
+        let money_events = |w: &mut crate::world::World| {
             std::iter::from_fn(|| w.next_due_to())
                 .filter(|(_, q)| q.event.kind == PARTY_MONEY_CHANGED)
                 .map(|(_, q)| q.event.ints)
@@ -13567,9 +13744,9 @@ mod party_tests {
     /// it writes is there when select returns, not at the next dispatch.
     #[test]
     fn select_0x00639e50_runs_on_select_inside_the_call() {
-        struct Table(std::sync::Arc<crate::Script>);
-        impl crate::Scripts for Table {
-            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::Script>> {
+        struct Table(std::sync::Arc<crate::scripting::machine::Script>);
+        impl crate::scripting::events::Scripts for Table {
+            fn load(&mut self, name: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
                 (name == "sel").then(|| self.0.clone())
             }
         }
@@ -13577,20 +13754,22 @@ mod party_tests {
         let member = members[0];
         // SetLocalInt(member, "picked", 1): command 64.
         let ops = vec![
-            crate::Op::Const(I(1)),
-            crate::Op::Const(crate::Value::String("picked".into())),
-            crate::Op::Const(O(member)),
-            crate::Op::Action {
+            crate::scripting::machine::Op::Const(I(1)),
+            crate::scripting::machine::Op::Const(crate::scripting::value::Value::String("picked".into())),
+            crate::scripting::machine::Op::Const(O(member)),
+            crate::scripting::machine::Op::Action {
                 command: SET_LOCAL_INT,
                 args: 3,
             },
-            crate::Op::Retn,
+            crate::scripting::machine::Op::Retn,
         ];
-        let mut table = Table(std::sync::Arc::new(crate::Script::assemble("sel", ops)));
+        let mut table = Table(std::sync::Arc::new(crate::scripting::machine::Script::assemble(
+            "sel", ops,
+        )));
         w.get_mut(member).unwrap().script = "sel".into();
         let mut f = Functions::new(&mut w);
         f.scripts = Some(&mut table);
-        assert!(crate::select(&mut f, member, false));
+        assert!(crate::game::party::select(&mut f, member, false));
         assert_eq!(w.get(member).unwrap().locals.ints.get("picked").copied(), Some(1));
     }
 
@@ -13599,25 +13778,37 @@ mod party_tests {
     /// that creature, and a Shift's append (`AppendToSelection`), play none.
     #[test]
     fn set_selection_0x006368f0_clicks_when_the_selection_took_a_creature() {
-        use crate::{SELECTION_CLICK, SoundRequest};
+        use crate::{game::party::SELECTION_CLICK, gui::sound::SoundRequest};
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let click = SoundRequest::Gui {
             row: SELECTION_CLICK,
             column: "Click",
         };
         assert_eq!(SELECTION_CLICK, 0x2B);
-        crate::select(&mut crate::Functions::new(&mut w), members[0], false);
+        crate::game::party::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            false,
+        );
         assert_eq!(w.interface.sounds, vec![click.clone()]);
         // Already just it: no second click.
         w.interface.sounds.clear();
-        crate::select(&mut crate::Functions::new(&mut w), members[0], false);
+        crate::game::party::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            false,
+        );
         assert!(w.interface.sounds.is_empty());
         // The cycle takes the hero: a click.
-        crate::select_next(&mut w, 1);
+        crate::game::party::select_next(&mut w, 1);
         assert_eq!(w.interface.sounds, vec![click]);
         // Shift appends, with no SetSelection.
         w.interface.sounds.clear();
-        crate::select(&mut crate::Functions::new(&mut w), members[0], true);
+        crate::game::party::select(
+            &mut crate::scripting::functions::Functions::new(&mut w),
+            members[0],
+            true,
+        );
         assert!(w.interface.sounds.is_empty());
     }
 
@@ -13627,13 +13818,13 @@ mod party_tests {
     fn set_selection_0x006368f0_of_the_selection_already_made_changes_nothing() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let m = members[0];
-        assert!(crate::set_selection(&mut w, m, false));
+        assert!(crate::game::party::set_selection(&mut w, m, false));
         w.interface.sounds.clear();
         w.party_state.input_group_refreshes.clear();
         w.party_state.selection_changed = false;
         w.party_state.catch_up.insert(m, 1.0);
         let serial = w.party_state.selection_serial;
-        assert!(!crate::set_selection(&mut w, m, true));
+        assert!(!crate::game::party::set_selection(&mut w, m, true));
         assert!(w.interface.sounds.is_empty());
         assert!(w.party_state.input_group_refreshes.is_empty());
         assert!(!w.party_state.selection_changed);
@@ -13649,9 +13840,9 @@ mod party_tests {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         w.party_state.selection = vec![hero, members[0]];
-        assert!(crate::set_selection(&mut w, members[1], false));
+        assert!(crate::game::party::set_selection(&mut w, members[1], false));
         assert_eq!(selection(&w), vec![members[1]]);
-        assert_eq!(crate::controlled(&w), members[1]);
+        assert_eq!(crate::game::party::controlled(&w), members[1]);
         assert!(w.party_state.selection_changed);
     }
 
@@ -13662,23 +13853,26 @@ mod party_tests {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         w.party_state.selection = vec![hero, members[0]];
-        assert!(!crate::set_selection(
+        assert!(!crate::game::party::set_selection(
             &mut w,
             crate::scripting::value::OBJECT_INVALID,
             false
         ));
         assert!(selection(&w).is_empty());
-        assert_eq!(crate::controlled(&w), crate::scripting::value::OBJECT_INVALID);
+        assert_eq!(
+            crate::game::party::controlled(&w),
+            crate::scripting::value::OBJECT_INVALID
+        );
         let area = w.get(hero).unwrap().area;
         let chest = w.add(
-            crate::ObjectType::Placeable,
+            crate::world::ObjectType::Placeable,
             "chest",
             "",
             area,
             Vec3::new(1.0, 0.0, 0.0),
         );
         w.party_state.selection = vec![hero];
-        assert!(!crate::set_selection(&mut w, chest, false));
+        assert!(!crate::game::party::set_selection(&mut w, chest, false));
         assert!(w.party_state.selection.is_empty());
     }
 
@@ -13690,7 +13884,7 @@ mod party_tests {
         let hero = w.hero();
         w.party_state.selection = vec![members[0], hero];
         w.party_state.input_group_refreshes.clear();
-        assert!(crate::set_selection(&mut w, members[0], false));
+        assert!(crate::game::party::set_selection(&mut w, members[0], false));
         assert_eq!(selection(&w), vec![members[0]]);
         assert_eq!(w.party_state.input_group_refreshes, vec![members[0]]);
     }
@@ -13701,11 +13895,14 @@ mod party_tests {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         let hero = w.hero();
         w.party_state.input_group_refreshes.clear();
-        crate::set_selection(&mut w, members[0], false);
-        crate::set_selection(&mut w, hero, false);
-        assert_eq!(crate::take_input_group_refreshes(&mut w), vec![members[0], hero]);
-        crate::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, false);
-        assert!(crate::take_input_group_refreshes(&mut w).is_empty());
+        crate::game::party::set_selection(&mut w, members[0], false);
+        crate::game::party::set_selection(&mut w, hero, false);
+        assert_eq!(
+            crate::game::party::take_input_group_refreshes(&mut w),
+            vec![members[0], hero]
+        );
+        crate::game::party::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, false);
+        assert!(crate::game::party::take_input_group_refreshes(&mut w).is_empty());
     }
 
     /// 0x00636B25-0x00636B73: the training event goes by the party's leader (+0x1E8), not by the hero: with a follower made
@@ -13714,15 +13911,15 @@ mod party_tests {
     fn set_selection_0x006368f0_sends_the_training_event_for_anyone_but_the_leader() {
         let (mut w, area) = world();
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        crate::set_follower_state(&mut w, other, 1);
+        crate::game::party::set_follower_state(&mut w, other, 1);
         super::set_leader(&mut w, other);
         w.interface.training_mode = 2;
-        w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+        w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
             step: 1,
             kind: super::SELECTED_ANOTHER,
             event: None,
         });
-        crate::set_selection(&mut w, other, false);
+        crate::game::party::set_selection(&mut w, other, false);
         assert_eq!(
             crate::test_support::events(&mut w)
                 .iter()
@@ -13732,7 +13929,7 @@ mod party_tests {
             "the leader is not another character"
         );
         let hero = w.hero();
-        crate::set_selection(&mut w, hero, false);
+        crate::game::party::set_selection(&mut w, hero, false);
         let sent: Vec<u32> = crate::test_support::events(&mut w)
             .iter()
             .filter(|e| e.1 == super::SELECTED_ANOTHER)
@@ -13745,15 +13942,15 @@ mod party_tests {
     /// with `click` 1, play nothing.
     #[test]
     fn set_selection_0x006368f0_clicks_only_for_a_found_creature_and_a_click() {
-        use crate::{SELECTION_CLICK, SoundRequest};
+        use crate::{game::party::SELECTION_CLICK, gui::sound::SoundRequest};
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         w.interface.sounds.clear();
-        crate::set_selection(&mut w, members[0], false);
+        crate::game::party::set_selection(&mut w, members[0], false);
         assert!(w.interface.sounds.is_empty());
-        crate::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, true);
+        crate::game::party::set_selection(&mut w, crate::scripting::value::OBJECT_INVALID, true);
         assert!(w.interface.sounds.is_empty());
         let hero = w.hero();
-        assert!(crate::set_selection(&mut w, hero, true));
+        assert!(crate::game::party::set_selection(&mut w, hero, true));
         assert_eq!(
             w.interface.sounds,
             vec![SoundRequest::Gui {
@@ -13768,7 +13965,7 @@ mod party_tests {
     fn set_selection_0x006368f0_resets_the_catch_up_for_any_id() {
         let (mut w, members) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
         w.party_state.catch_up.insert(members[0], 1.0);
-        assert!(!crate::set_selection(
+        assert!(!crate::game::party::set_selection(
             &mut w,
             crate::scripting::value::OBJECT_INVALID,
             false
@@ -13786,18 +13983,30 @@ mod party_tests {
         let foe = creature(&mut w, area, 0, Vec3::new(0.0, 30.0, 0.0));
         let other = creature(&mut w, area, 0, Vec3::new(5.0, 30.0, 0.0));
         select_all(&mut w);
-        assert_eq!(crate::common_attack_target(&w, None), None, "nobody attacks");
+        assert_eq!(
+            crate::game::party::selection::common_attack_target(&w, None),
+            None,
+            "nobody attacks"
+        );
         w.get_mut(hero).unwrap().creature.attack_target = Some(foe);
-        assert_eq!(crate::common_attack_target(&w, None), None, "the other member has none");
+        assert_eq!(
+            crate::game::party::selection::common_attack_target(&w, None),
+            None,
+            "the other member has none"
+        );
         w.get_mut(m).unwrap().creature.attack_target = Some(foe);
-        assert_eq!(crate::common_attack_target(&w, None), Some(foe));
+        assert_eq!(crate::game::party::selection::common_attack_target(&w, None), Some(foe));
         w.get_mut(m).unwrap().creature.attack_target = Some(other);
-        assert_eq!(crate::common_attack_target(&w, None), None, "they differ");
+        assert_eq!(
+            crate::game::party::selection::common_attack_target(&w, None),
+            None,
+            "they differ"
+        );
         // A dead member's target is none, so it breaks the agreement it would have made.
         w.get_mut(m).unwrap().creature.attack_target = Some(foe);
         crate::test_support::set_health(&mut w, m, 0.0);
-        assert_eq!(crate::attack_target(&w, m), None);
-        assert_eq!(crate::common_attack_target(&w, None), None);
+        assert_eq!(crate::game::party::selection::attack_target(&w, m), None);
+        assert_eq!(crate::game::party::selection::common_attack_target(&w, None), None);
     }
 
     /// `CCParty::HandleMessage_ToggleFullPartySelectMessage` 0x00636E40 (0x00636EFE-0x00636F0D): as many selected as there are
@@ -13855,10 +14064,17 @@ mod party_tests {
     fn on_selection_changed_0x00637220_controls_the_selections_first_or_nobody() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
         let hero = w.hero();
-        assert!(crate::set_selection_list(&mut w, &[members[1], hero], true));
-        assert_eq!(crate::controlled(&w), members[1]);
+        assert!(crate::game::party::selection::set_selection_list(
+            &mut w,
+            &[members[1], hero],
+            true
+        ));
+        assert_eq!(crate::game::party::controlled(&w), members[1]);
         w.party_state.selection.clear();
-        assert_eq!(crate::controlled(&w), crate::OBJECT_INVALID);
+        assert_eq!(
+            crate::game::party::controlled(&w),
+            crate::scripting::value::OBJECT_INVALID
+        );
     }
 
     /// `CCParty::OnSelectionChanged` 0x00637220 (+0xB70 slot +0x54: 1 at 0x006372BD for each selected, 0 at 0x00637322 for each
@@ -13870,18 +14086,23 @@ mod party_tests {
         select_all(&mut w);
         for o in [hero, members[0], members[1]] {
             assert_eq!(
-                call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(o)]),
+                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
                 [I(1)]
             );
         }
-        crate::set_selection(&mut w, members[0], false);
+        crate::game::party::set_selection(&mut w, members[0], false);
         assert_eq!(
-            call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(members[0])]),
+            call(
+                &mut w,
+                hero,
+                crate::scripting::commands::IS_CONTROLLED,
+                &[O(members[0])]
+            ),
             [I(1)]
         );
         for o in [hero, members[1]] {
             assert_eq!(
-                call(&mut w, hero, crate::script_commands::IS_CONTROLLED, &[O(o)]),
+                call(&mut w, hero, crate::scripting::commands::IS_CONTROLLED, &[O(o)]),
                 [I(0)]
             );
         }
@@ -13891,7 +14112,7 @@ mod party_tests {
     #[test]
     fn on_selection_changed_0x00637220_rebuilds_the_bars_selected_count() {
         let (mut w, members) = party_of(2, Vec3::new(0.0, -20.0, 0.0));
-        crate::set_selection(&mut w, members[0], false);
+        crate::game::party::set_selection(&mut w, members[0], false);
         assert_eq!(party_bar(&w).selected, 1);
         select_all(&mut w);
         assert_eq!(party_bar(&w).selected, 3);
@@ -13918,19 +14139,19 @@ mod party_tests {
         let foe = creature(&mut w, area, 1, Vec3::ZERO);
         let member = creature(&mut w, area, 0, Vec3::new(1.0, 1.0, 1.0));
         w.get_mut(member).unwrap().state.insert("follower_state", 1);
-        assert!(crate::is_pickable(&w, foe));
+        assert!(crate::game::party::is_pickable(&w, foe));
         for o in [foe, member] {
             w.get_mut(o).unwrap().state.insert("stealth", 1);
         }
-        assert!(!crate::is_pickable(&w, foe));
-        assert!(crate::is_pickable(&w, member));
+        assert!(!crate::game::party::is_pickable(&w, foe));
+        assert!(crate::game::party::is_pickable(&w, member));
         w.get_mut(member).unwrap().state.insert("interactive", 0);
-        assert!(crate::is_pickable(&w, member));
+        assert!(crate::game::party::is_pickable(&w, member));
         // Out of stealth, the interactive byte alone decides an outsider (0x006BA817).
         w.get_mut(foe).unwrap().state.insert("stealth", 0);
-        assert!(crate::is_pickable(&w, foe));
+        assert!(crate::game::party::is_pickable(&w, foe));
         w.get_mut(foe).unwrap().state.insert("interactive", 0);
-        assert!(!crate::is_pickable(&w, foe));
+        assert!(!crate::game::party::is_pickable(&w, foe));
     }
 
     /// `CCParty::Load` (0x00637D50) reads no saved active list: each creature it loads has `SetFollowerState` (0x0063B9A0) called,
@@ -13940,11 +14161,11 @@ mod party_tests {
         let (mut w, area) = world();
         let late = creature(&mut w, area, 0, Vec3::ZERO);
         let early = creature(&mut w, area, 0, Vec3::ZERO);
-        w.get_mut(late).unwrap().state.insert(crate::CHAR_TYPE, 5);
-        w.get_mut(early).unwrap().state.insert(crate::CHAR_TYPE, 2);
+        w.get_mut(late).unwrap().state.insert(crate::world::CHAR_TYPE, 5);
+        w.get_mut(early).unwrap().state.insert(crate::world::CHAR_TYPE, 2);
         restore_follower_state(&mut w, late, 1);
         restore_follower_state(&mut w, early, 1);
-        let members = crate::party_members(&w);
+        let members = crate::game::party::members(&w);
         let at = |o| members.iter().position(|m| *m == o).unwrap();
         assert!(at(early) < at(late));
     }
@@ -13954,11 +14175,11 @@ mod party_tests {
     /// 1 once removed from either (`RemoveNonPartyFollower` 0x00631E80, `CCParty::Remove` 0x0063791A).
     #[test]
     fn lod_class_0x00618a90_follows_the_party_and_follower_lists() {
-        use crate::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
+        use crate::world::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
         let (mut w, members) = party_of(1, Vec3::new(1.0, 0.0, 0.0));
         let hero = w.hero();
         let area = w.get(hero).unwrap().area;
-        let class = |w: &crate::World, o: u32| w.get(o).unwrap().lod_class;
+        let class = |w: &crate::world::World, o: u32| w.get(o).unwrap().lod_class;
         assert_eq!(class(&w, members[0]), LOD_CLASS_PARTY, "CCParty::Add");
         call(&mut w, hero, REMOVE_FROM_PARTY, &[O(members[0])]);
         assert_eq!(class(&w, members[0]), LOD_CLASS_LEFT, "CCParty::Remove");

@@ -70,7 +70,7 @@ pub struct MotionWeights {
 /// - always `paramRun` the run blend ([`run_blend`], 0 while backward), `paramWalk` the rest, and `paramWalkForward` /
 ///   `paramWalkBackward` 1 and 0 by the backward bit.
 pub fn update_motion_weights(
-    flags: &crate::movement::MoveFlags,
+    flags: &crate::ai::movement::MoveFlags,
     combat: bool,
     speed: f32,
     walk_speed: f32,
@@ -126,14 +126,14 @@ pub fn compute_run_lean(
     lean: &mut Lean,
     lean_clips: bool,
     combat: bool,
-    flags: &crate::movement::MoveFlags,
+    flags: &crate::ai::movement::MoveFlags,
     (speed, run_speed): (f32, f32),
     ms: i32,
     heading: Vec2,
 ) -> f32 {
     if combat
         || !lean_clips
-        || !crate::movement::is_run_speed(speed, run_speed)
+        || !crate::ai::movement::is_run_speed(speed, run_speed)
         || flags.strafe_left
         || flags.strafe_right
     {
@@ -254,7 +254,7 @@ impl Lean {
     /// the store rounds the one kept to a float, the grown step kept where it is not over the cap); and the lean (+0x20)
     /// moves toward 0 by the step, stopping at 0 (0x00A6DE26..0x00A6DE6B). Answers the lean.
     /// The exe's +2^32 on a millisecond count below 0 (0x00A6DDE6, 0x00A6DDFF) is not ported: the count is `ftol` of the
-    /// frame's time, never below 0 (`CCCreature::UpdateMovement` 0x006BB8B0, [`crate::movement::controller_ms`]).
+    /// frame's time, never below 0 (`CCCreature::UpdateMovement` 0x006BB8B0, [`crate::ai::movement::controller_ms`]).
     pub fn decay(&mut self, ms: i32) -> f32 {
         if self.value == 0.0 {
             return self.value;
@@ -332,7 +332,7 @@ mod tests {
         assert_eq!(run_blend(2.0, 1.5, 0.004, false, false), 2.0 / 0.004);
     }
 
-    use crate::movement::MoveFlags;
+    use crate::ai::movement::MoveFlags;
 
     fn flags(forward: bool, backward: bool, turn_left: bool, turn_right: bool) -> MoveFlags {
         MoveFlags {
@@ -452,7 +452,7 @@ mod tests {
     /// ([`WEIGHT_RATE`]): the tree moves toward it by at most that a second, each side to its own weight.
     #[test]
     fn set_run_lean_weights_sides_tween_at_the_weight_rate() {
-        use crate::movement::{MoveTweens, WEIGHT_RATE};
+        use crate::ai::movement::{MoveTweens, WEIGHT_RATE};
         let w = set_run_lean_weights(false, true, 1.0);
         let mut tweens = MoveTweens::default();
         tweens.set(w.run, w.run_forward, w.run_lean);
@@ -764,7 +764,7 @@ mod tests {
         assert_eq!(lean.decay(20), 0.5 - 0.02);
         assert_eq!(lean.rate.to_bits(), 0.02f32.to_bits());
         // Not the step length's 20 x 0.001f, an ulp above.
-        assert_ne!(lean.rate, crate::movement::ms_seconds(20));
+        assert_ne!(lean.rate, crate::ai::movement::ms_seconds(20));
     }
 
     /// 0x00A6DE0B..0x00A6DE23: a step grows by half where that is not over the cap, the cap itself included.

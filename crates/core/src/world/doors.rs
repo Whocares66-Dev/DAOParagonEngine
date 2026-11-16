@@ -11,12 +11,12 @@ use crate::world::Object;
 /// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
 /// node's world translation and w, `ObjectNode::UpdateAndGetWorldTranslation` 0x0055DE20: its world matrix's translation
 /// column), that point over its w (`Vector4f::NormalizedW` 0x00452EF0, called at 0x0074D5F1) REPLACES the place, it is not added to it
-/// ([`crate::combat::attack::placeable_strike_point`] finds the node).
+/// ([`crate::game::combat::attack::placeable_strike_point`] finds the node).
 pub fn aim_point(position: Vec3, node: Option<[f32; 4]>) -> Vec3 {
     match node {
-        // `Vector4f::NormalizeW` 0x004D4650 ([`crate::light::normalize_w`]).
+        // `Vector4f::NormalizeW` 0x004D4650 ([`crate::rendering::light::normalize_w`]).
         Some(node) => {
-            let [x, y, z, _] = crate::light::normalize_w(node);
+            let [x, y, z, _] = crate::rendering::light::normalize_w(node);
             Vec3::new(x, y, z)
         }
         None => position,
@@ -141,13 +141,19 @@ pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> 
 pub fn walk_patch_stamp(
     o: &Object,
     removed_when_dead: impl FnOnce() -> bool,
-) -> Option<crate::movement::walkgrid::PlaceableStamp> {
-    let in_area = o.area != crate::OBJECT_INVALID;
-    (in_area && o.active && !patch_lost_dead(o, removed_when_dead)).then(|| crate::movement::walkgrid::PlaceableStamp {
-        appearance: o.appearance,
-        state: o.state.get(crate::PLACEABLE_STATE).copied().unwrap_or(0),
-        at: Vec2::new(o.position.x, o.position.y),
-        facing: facing_direction(o.facing()),
+) -> Option<crate::ai::movement::walkgrid::PlaceableStamp> {
+    let in_area = o.area != crate::scripting::value::OBJECT_INVALID;
+    (in_area && o.active && !patch_lost_dead(o, removed_when_dead)).then(|| {
+        crate::ai::movement::walkgrid::PlaceableStamp {
+            appearance: o.appearance,
+            state: o
+                .state
+                .get(crate::world::objects::PLACEABLE_STATE)
+                .copied()
+                .unwrap_or(0),
+            at: Vec2::new(o.position.x, o.position.y),
+            facing: facing_direction(o.facing()),
+        }
     })
 }
 
@@ -166,7 +172,7 @@ pub const BODY_BAG_APPEARANCE: &str = "body_bag_appearance";
 /// `GetBodyBagModelName(bag, creature)`, 0x00752764), else the one the bag holds (+0x664, `GetCreatureById`, 0x0074CB43); none
 /// gives 0, which is kept too (0x0074CB5E to 0x0074CB67). Asked again, it keeps what it has unless that is 0. One cache for the
 /// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
-pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32, creature: Option<u32>) {
+pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
     let Some(b) = world.get(bag) else { return };
     if b.state.get(BODY_BAG_APPEARANCE).copied().unwrap_or(0) != 0 {
         return;
@@ -174,7 +180,7 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32, creatu
     let appearance = creature
         .or_else(|| b.state.get("body_bag_of").map(|&id| id as u32))
         .and_then(|id| world.get(id))
-        .filter(|c| c.kind == crate::ObjectType::Creature)
+        .filter(|c| c.kind == crate::world::ObjectType::Creature)
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
     if let Some(b) = world.get_mut(bag) {
@@ -185,7 +191,7 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::World, bag: u32, creatu
 /// `CCPlaceable::GetBodyBagModelName` (0x0074CB80): the cache asked with `creature` ([`cache_body_bag_appearance_type`]), then
 /// apr_base's `CorpseModel` of that row (column hash 0xCE39BFCD), or `PLC_BonePile_01_0` where it is empty or there is none.
 pub fn get_body_bag_model_name(
-    world: &mut crate::World,
+    world: &mut crate::world::World,
     data: Option<&dyn crate::world::game::Data>,
     bag: u32,
     creature: Option<u32>,
@@ -195,7 +201,7 @@ pub fn get_body_bag_model_name(
         .get(bag)
         .and_then(|b| b.state.get(BODY_BAG_APPEARANCE).copied())
         .unwrap_or(0);
-    data.and_then(|d| d.m2da_string(crate::tables::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
+    data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| BONE_PILE_MODEL.to_owned())
 }
@@ -208,10 +214,10 @@ const USE_SPOT_EXTRA_RADIUS: f32 = 5.0;
 
 /// `CCPlaceable::GetBodyBagPersonalSpace` (0x0074CC30): the held creature's PerSpace, apr_base's cell (worksheet 2) at the cached
 /// appearance row (`FindTable(2)`, slot 0x24 with the hash 0xB04DB298). The out-float starts at 0.0 (`FLDZ`, 0x0074CC4D) and the
-/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::per_space_of`] falls back to
+/// lookup writes it only on a hit, so a missing row, cell or table gives 0.0, not the 0.6 [`crate::game::combat::attack::per_space_of`] falls back to
 /// for a creature's own personal space.
 pub fn get_body_bag_personal_space(data: Option<&dyn crate::world::game::Data>, appearance: i32) -> f32 {
-    data.and_then(|d| d.m2da_float(crate::tables::TABLE_APPEARANCE, "PerSpace", appearance, ""))
+    data.and_then(|d| d.m2da_float(crate::TABLE_APPEARANCE, "PerSpace", appearance, ""))
         .unwrap_or(0.0)
 }
 
@@ -222,12 +228,12 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 }
 
 /// The radius of the circle `MeleeRingSpot` (0x0074F240) makes about a placeable its patch gives no spot for
-/// (0x0074F2F9..0x0074F324, [`crate::movement::walkgrid::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
+/// (0x0074F2F9..0x0074F324, [`crate::ai::movement::walkgrid::UseRing::circle`]): a body bag holding its creature (+0x664 not -1)
 /// has [`body_bag_radius`] of the creature's PerSpace by the appearance it cached (`GetBodyBagPersonalSpace` 0x0074CC30 at
 /// 0x0074F305), any other placeable [`no_patch_radius`].
 pub fn use_circle_radius(
     data: Option<&dyn crate::world::game::Data>,
-    target: &crate::Object,
+    target: &crate::world::Object,
     personal_space: f32,
 ) -> f32 {
     match target.state.get("body_bag_of") {
@@ -362,7 +368,7 @@ mod tests {
     /// IsRemovedWhenDead); one whose type stays, one alive, and one alive keep it.
     #[test]
     fn a_dead_placeable_removed_when_dead_loses_its_patch() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.state.insert("health", 0);
@@ -402,11 +408,11 @@ mod tests {
     }
 
     /// A placeable at (3, 4) in state 2, alive (health 5), active or not as asked.
-    fn placeable(world: &mut crate::World, active: bool) -> u32 {
+    fn placeable(world: &mut crate::world::World, active: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::new(3.0, 4.0, 1.0));
         let o = world.get_mut(id).unwrap();
         o.appearance = 9;
-        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
         o.state.insert("health", 5);
         world.set_active(id, active);
         id
@@ -416,7 +422,7 @@ mod tests {
     /// pending deactivation cleared, so the placeable answers IsActive as asked, and its patch follows the byte.
     #[test]
     fn set_active_0x0074f200_sets_the_objects_activity_first() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, false);
         world.get_mut(id).unwrap().deactivating = true;
         world.set_active(id, true);
@@ -433,7 +439,7 @@ mod tests {
     /// the placeable's place (+0x120) and facing (+0x130).
     #[test]
     fn set_active_0x0074f200_activating_stamps_the_states_patch_where_it_stands() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         let o = world.get(id).unwrap();
         let stamp = walk_patch_stamp(o, || false).unwrap();
@@ -446,7 +452,7 @@ mod tests {
     /// placeable has none on the grid.
     #[test]
     fn set_active_0x0074f200_deactivating_takes_the_patch_out() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
         world.set_active(id, false);
@@ -457,14 +463,18 @@ mod tests {
     /// changed while it was inactive stamps the new state's patch when activated.
     #[test]
     fn set_active_0x0074f200_stamps_the_state_it_has_now() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         assert_eq!(
             walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
             Some(2)
         );
         world.set_active(id, false);
-        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        world
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 1);
         world.set_active(id, true);
         assert_eq!(
             walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
@@ -476,7 +486,7 @@ mod tests {
     /// (health below 1) of a type removed when dead stamps nothing; one of a type that stays is stamped.
     #[test]
     fn set_active_0x0074f200_stamps_no_dead_placeable_of_a_removed_type() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         world.get_mut(id).unwrap().state.insert("health", 0);
         assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || true), None);
@@ -486,20 +496,20 @@ mod tests {
     }
 
     /// An active, living placeable at (3, 4) in state 2, in an area of its own; the area's id is returned with it.
-    fn placeable_in_area(world: &mut crate::World) -> (u32, u32) {
+    fn placeable_in_area(world: &mut crate::world::World) -> (u32, u32) {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let id = world.add(ObjectType::Placeable, "p", "p", area, Vec3::new(3.0, 4.0, 1.0));
         let o = world.get_mut(id).unwrap();
         o.appearance = 9;
-        o.state.insert(crate::PLACEABLE_STATE, 2);
+        o.state.insert(crate::world::objects::PLACEABLE_STATE, 2);
         o.state.insert("health", 5);
         world.set_active(id, true);
         (id, area)
     }
 
     /// SetLocation (0x00696F90) with `area` and `mode`, which takes the object out of its area through its class's slot 0xFC.
-    fn set_location(world: &mut crate::World, id: u32, area: u32, mode: i32) {
-        crate::commands::functions::set_location(
+    fn set_location(world: &mut crate::world::World, id: u32, area: u32, mode: i32) {
+        crate::game::commands::functions::set_location(
             &mut crate::scripting::functions::Functions::new(world),
             id,
             area,
@@ -512,14 +522,14 @@ mod tests {
     /// area's grid (`ApplyWalkPatch(+0x658, 1)` at 0x00750AB9).
     #[test]
     fn remove_from_area_0x00750a60_takes_the_placeables_patch_out() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
         assert!(walk_patch_stamp(world.get(id).unwrap(), || false).is_some());
         set_location(
             &mut world,
             id,
-            crate::OBJECT_INVALID,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::scripting::value::OBJECT_INVALID,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
     }
@@ -528,9 +538,13 @@ mod tests {
     /// a state set after the placeable was put down included.
     #[test]
     fn remove_from_area_0x00750a60_deals_with_the_current_states_patch() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
-        world.get_mut(id).unwrap().state.insert(crate::PLACEABLE_STATE, 3);
+        world
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 3);
         assert_eq!(
             walk_patch_stamp(world.get(id).unwrap(), || false).map(|s| s.state),
             Some(3)
@@ -538,8 +552,8 @@ mod tests {
         set_location(
             &mut world,
             id,
-            crate::OBJECT_INVALID,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::scripting::value::OBJECT_INVALID,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
         assert_eq!(walk_patch_stamp(world.get(id).unwrap(), || false), None);
     }
@@ -548,13 +562,13 @@ mod tests {
     /// placeable still active and alive, of a type that stays when dead, has no patch once out of its area.
     #[test]
     fn remove_from_area_0x00750a60_lifts_an_active_living_placeables_patch() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
         set_location(
             &mut world,
             id,
-            crate::OBJECT_INVALID,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::scripting::value::OBJECT_INVALID,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
         let o = world.get(id).unwrap();
         assert!(o.active);
@@ -566,32 +580,32 @@ mod tests {
     /// leaves the placeable in no area.
     #[test]
     fn remove_from_area_0x00750a60_leaves_the_placeable_in_no_area() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
         set_location(
             &mut world,
             id,
-            crate::OBJECT_INVALID,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::scripting::value::OBJECT_INVALID,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
-        assert_eq!(world.get(id).unwrap().area, crate::OBJECT_INVALID);
+        assert_eq!(world.get(id).unwrap().area, crate::scripting::value::OBJECT_INVALID);
     }
 
     /// `CCPlaceable::RemoveFromArea` (0x00750A60) with no area (`CCObject::Area` null, `JZ` at 0x00750A6E): nothing of the
     /// area's is done; the placeable stays in none, with no patch.
     #[test]
     fn remove_from_area_0x00750a60_leaves_a_placeable_in_no_area_as_it_is() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, _) = placeable_in_area(&mut world);
-        world.get_mut(id).unwrap().area = crate::OBJECT_INVALID;
+        world.get_mut(id).unwrap().area = crate::scripting::value::OBJECT_INVALID;
         set_location(
             &mut world,
             id,
-            crate::OBJECT_INVALID,
-            crate::commands::functions::SET_LOCATION_MODE_MOVE,
+            crate::scripting::value::OBJECT_INVALID,
+            crate::game::commands::functions::SET_LOCATION_MODE_MOVE,
         );
         let o = world.get(id).unwrap();
-        assert_eq!(o.area, crate::OBJECT_INVALID);
+        assert_eq!(o.area, crate::scripting::value::OBJECT_INVALID);
         assert_eq!(walk_patch_stamp(o, || false), None);
     }
 
@@ -599,13 +613,13 @@ mod tests {
     /// (0x00750B10, `ApplyWalkPatch(+0x658, 0)`) stamps it again, at the place given.
     #[test]
     fn remove_from_area_0x00750a60_then_the_add_stamps_the_patch_again() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let (id, area) = placeable_in_area(&mut world);
         set_location(
             &mut world,
             id,
             area,
-            crate::commands::functions::SET_LOCATION_MODE_READD,
+            crate::game::commands::functions::SET_LOCATION_MODE_READD,
         );
         let o = world.get(id).unwrap();
         assert_eq!(o.area, area);
@@ -635,7 +649,7 @@ mod tests {
     /// any other placeable 4 PersonalSpaces.
     #[test]
     fn use_circle_radius_0x0074f240_a_body_bags_circle_and_any_others() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         assert_eq!(
             use_circle_radius(None, world.get(id).unwrap(), 0.5),
@@ -673,8 +687,8 @@ mod tests {
     const EFFECT_FADE: f32 = 0.25;
 
     /// A door in a world of its own, its fade scale left by an alpha effect.
-    fn door_with_effect() -> (crate::World, u32) {
-        let mut world = crate::World::default();
+    fn door_with_effect() -> (crate::world::World, u32) {
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         world.get_mut(id).unwrap().fade_scale = EFFECT_FADE;
         (world, id)
@@ -737,7 +751,7 @@ mod tests {
     fn add_to_scene_0x0074f7a0_stamps_the_current_states_patch_under_the_mask_taken() {
         /// Fixture: a tripwire post's groups mask, Placeables and Nonwalkable.
         const TAKEN: u32 = 0x8100_0004;
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         let o = world.get(id).unwrap();
         assert!(stamps_with(TAKEN));
@@ -764,8 +778,8 @@ mod tests {
     /// first left them.
     #[test]
     fn add_to_scene_0x0074f7a0_stamps_once_only() {
-        use crate::movement::walkgrid::{WalkGrid, WalkPatch};
-        let mut world = crate::World::default();
+        use crate::ai::movement::walkgrid::{WalkGrid, WalkPatch};
+        let mut world = crate::world::World::default();
         let id = placeable(&mut world, true);
         let patch = WalkPatch {
             columns: 1,
@@ -835,7 +849,7 @@ mod tests {
         // The door's write replaces what an alpha effect left (one field, 0x00699F60), and its draw is the scene's fade times it.
         /// Fixture: a fade an alpha effect left on the door before its write.
         const ALPHA_EFFECT_LEFT: f32 = 0.25;
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         let id = world.add(ObjectType::Placeable, "d", "d", 0, Vec3::ZERO);
         let o = world.get_mut(id).unwrap();
         o.fade_scale = ALPHA_EFFECT_LEFT;
@@ -843,8 +857,8 @@ mod tests {
         assert_eq!(world.get(id).unwrap().fade_scale, OPEN_DOOR_ALPHA);
         set_door_fade_scale(world.get_mut(id).unwrap(), false);
         assert_eq!(
-            crate::party::draw_alpha(&world, id),
-            crate::party::scene_alpha(&world, id)
+            crate::game::party::draw_alpha(&world, id),
+            crate::game::party::scene_alpha(&world, id)
         );
         assert_eq!(world.get(id).unwrap().fade_scale, 1.0);
     }

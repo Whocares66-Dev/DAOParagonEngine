@@ -33,7 +33,8 @@ pub const UNIT_LENGTH: f32 = 1e-6;
 
 /// The effects' flags under which `ReadInput` reads no key (`TEST AL, 0x81` at 0x00763A1D, of `GetEffectsFlags` 0x00A64740):
 /// `EFFECT_FLAG_DISABLE_MOVEMENT` and `EFFECT_FLAG_DISABLE_INPUT`.
-pub const KEYS_DISABLED: i32 = crate::combat::attack::FLAG_MOVEMENT_DISABLED | crate::effects::FLAG_DISABLE_INPUT;
+pub const KEYS_DISABLED: i32 =
+    crate::game::combat::attack::FLAG_MOVEMENT_DISABLED | crate::game::effects::FLAG_DISABLE_INPUT;
 
 /// `PlayerSteering::ReadInput` (0x00763A00): the keys' direction, (right - left, forward - back, 0), each way pressed worth
 /// 1.0 when the party runs (party +0x4A8, `run`), else [`WALK_SCALE`]. `down` is `Input::IsDown` (0x00892340) of a numbered
@@ -679,8 +680,8 @@ mod tests {
     fn read_input_reads_nothing_under_the_disabling_flags() {
         let keys = [MoveCharacterForward, MoveCharacterRight];
         for flags in [
-            crate::combat::attack::FLAG_MOVEMENT_DISABLED,
-            crate::effects::FLAG_DISABLE_INPUT,
+            crate::game::combat::attack::FLAG_MOVEMENT_DISABLED,
+            crate::game::effects::FLAG_DISABLE_INPUT,
             KEYS_DISABLED,
             -1,
         ] {

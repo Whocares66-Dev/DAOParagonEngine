@@ -418,7 +418,7 @@ mod tests {
     /// passes the dword as it is): a count of zero or less gives 0:00:00, a negative one (a corrupt or edited save) no negative parts.
     #[test]
     fn format_elapsed_time_0x0061fdb0_gives_zero_for_a_count_of_zero_or_less() {
-        let dates = crate::panels::datetime::Dates {
+        let dates = crate::gui::panels::datetime::Dates {
             elapsed: "[hh]:[mm]:[ss]".into(),
             ..Default::default()
         };

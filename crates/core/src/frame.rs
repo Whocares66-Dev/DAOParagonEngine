@@ -1,20 +1,20 @@
 //! The creatures' updates of a frame, each creature's whole before the next's (`World_Update` 0x0064B010, issue #435).
 //!
-//! `World_Update` drains the AI events (`AIMaster::Update` 0x0064AF00, the host's [`crate::dispatch_budgeted`]), rebuilds
+//! `World_Update` drains the AI events (`AIMaster::Update` 0x0064AF00, the host's [`crate::scripting::events::dispatch_budgeted`]), rebuilds
 //! perception's creature trees (`CCArea::RebuildCreatureTree` 0x00686C10), then walks the AI levels 4 to 0 and, for each
-//! creature its time slice reaches ([`crate::ai_slice::next_creature`], the budget measured between creatures), runs that
+//! creature its time slice reaches ([`crate::ai::ai_slice::next_creature`], the budget measured between creatures), runs that
 //! creature's `CCCreature::Update` (0x006BE4B0) through to its commands' step before it takes the next. So what one
 //! creature's update does (a COMMAND_COMPLETE run at once, a target killed, a ring refreshed, a creature moved by a step) is
 //! seen by the updates after it in the same frame, as vanilla's are; what it queues (`AIMaster::AddEventDeltaTime`
 //! 0x0064ACE0: one list, due-time order, FIFO among equals) waits for the next frame's drain, as the drain is behind it.
 //!
 //! The update, in the exe's order (audit order-creature-frame.md, V8a to V8h):
-//! - V8a its `ObjectTimer` read: [`crate::ai_slice::next_creature`];
+//! - V8a its `ObjectTimer` read: [`crate::ai::ai_slice::next_creature`];
 //! - V8b the ambient flag, the ambient clock and its AMBIENT_CONTINUE run at once ([`ambient_part`]), then the host's
 //!   twitch where the flag is set;
-//! - V8c the effects' ageing and the death ([`crate::age_effects`]), the pending effect ([`crate::pending_effect`]);
-//! - V8d a hidden corpse's decay ([`crate::decay_corpse_hidden`]);
-//! - V8e perception, in the modes that perceive ([`crate::perceive_one`]);
+//! - V8c the effects' ageing and the death ([`crate::game::effects::age_effects`]), the pending effect ([`crate::game::effects::animation::pending_effect`]);
+//! - V8d a hidden corpse's decay ([`crate::game::combat::decay::decay_corpse_hidden`]);
+//! - V8e perception, in the modes that perceive ([`crate::game::combat::perception::perceive_one`]);
 //! - V8f the statue block: the party byte, the threat table, the roam check, `ClearTargetIfGone`, regeneration, the melee
 //!   rings ([`statue_block`]); then the host's part of it, the party's update for the controlled creature, and the twitch
 //!   where the ambient flag is clear;
@@ -29,10 +29,10 @@
 //! the update's ambient flag ([`Turn`]): the host runs it after [`ambient_part`] where the flag is set, after its part of the
 //! statue block where it is clear.
 //!
-//! The level lists hold the placeables, triggers and areas of effect too, at level 0 ([`crate::ai_slice`]); their turns run
+//! The level lists hold the placeables, triggers and areas of effect too, at level 0 ([`crate::ai::ai_slice`]); their turns run
 //! their own updates ([`object_update`]).
 
-use crate::combat::perception::PerceptionFrame;
+use crate::game::combat::perception::PerceptionFrame;
 use crate::math::Vec2;
 use crate::scripting::events::Dispatched;
 use crate::scripting::functions::Functions;
@@ -44,10 +44,10 @@ pub trait CreatureHost {
     fn views(&self, _world: &World, _a: u32, _b: u32) -> bool {
         true
     }
-    /// The rooms a creature's room sees ([`crate::combat::perception::RoomsSeen`]), which the creature trees' branches
+    /// The rooms a creature's room sees ([`crate::game::combat::perception::RoomsSeen`]), which the creature trees' branches
     /// keep at the rebuild (`KDCreatureBranch::GetNodeMasks` 0x0067E420) and a perceiver's query is made with (0x006B8674).
-    fn rooms_seen(&self, _world: &World, _id: u32) -> crate::RoomMask {
-        crate::RoomMask::ALL
+    fn rooms_seen(&self, _world: &World, _id: u32) -> crate::world::rooms::RoomMask {
+        crate::world::rooms::RoomMask::ALL
     }
     /// Whether the first creature sees the second: the room walk (0x00687EC0) and the eye-to-eye ray (0x0067C530).
     fn sees(&self, _world: &World, _a: u32, _b: u32) -> bool {
@@ -87,8 +87,8 @@ pub struct Frame {
 
 /// The frame's head after the drain (`World_Update` 0x0064B010, from 0x0064B05F): perception's creature trees rebuilt, in
 /// every mode (perception's own frame is made only where `perceives` asks: not in a conversation, whose mode does not
-/// perceive), then the time slice's pass opened ([`crate::ai_slice::begin_frame`]). The host then takes the creatures with
-/// [`crate::ai_slice::next_creature`] and runs each one's update. None where the world does not update this frame (held,
+/// perceive), then the time slice's pass opened ([`crate::ai::ai_slice::begin_frame`]). The host then takes the creatures with
+/// [`crate::ai::ai_slice::next_creature`] and runs each one's update. None where the world does not update this frame (held,
 /// paused, a mode without the world pass): no creature is taken.
 pub fn begin(
     world: &mut World,
@@ -104,12 +104,12 @@ pub fn begin(
     let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
     let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
     let perception = if perceives {
-        crate::combat::perception::begin_perception(world, &view, &rooms)
+        crate::game::combat::perception::begin_perception(world, &view, &rooms)
     } else {
-        crate::combat::perception::rebuild_creature_trees(world, &view, &rooms);
+        crate::game::combat::perception::rebuild_creature_trees(world, &view, &rooms);
         None
     };
-    crate::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
+    crate::ai::ai_slice::begin_frame(world, frame_ms, loading).then_some(Frame { frame_ms, perception })
 }
 
 /// A creature's turn: whose it is, and which parts of `CCCreature::Update` (0x006BE4B0) run for it, decided once at the
@@ -150,9 +150,9 @@ impl Turn {
 
 /// The head of `CCCreature::Update` (0x006BE4B0): `None` where it returns at once and nothing of it runs (0x006BE4D9 the
 /// active byte +0x2C5, 0x006BE4F0 no mode controller, 0x006BE51C a participant of the conversation playing, and a creature
-/// the pass did not take: [`crate::creature_update::updates`]); else its [`Turn`], the blocks decided in the function's order.
+/// the pass did not take: [`crate::game::creature_update::updates`]); else its [`Turn`], the blocks decided in the function's order.
 pub fn turn_of(world: &World, id: u32) -> Option<Turn> {
-    crate::creature_update::updates(world, id).then(|| blocks(world, id))
+    crate::game::creature_update::updates(world, id).then(|| blocks(world, id))
 }
 
 /// The blocks of an update that is past its head, in the function's order.
@@ -161,10 +161,10 @@ fn blocks(world: &World, id: u32) -> Turn {
     let combatant_block = state("combatant") == 0; // 0x006BE77F `CMP [ESI+0xBD4], 0`
     Turn {
         id,
-        ambient: crate::creature_update::ambient_branch(world, id),
+        ambient: crate::game::creature_update::ambient_branch(world, id),
         combatant_block,
         statue_block: combatant_block && state("statue") == 0, // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
-        controlled: crate::party::controlled(world) == id,
+        controlled: crate::game::party::controlled(world) == id,
     }
 }
 
@@ -232,7 +232,7 @@ pub fn owed_part(f: &mut Functions<'_>, frame: &Frame, owed: &Owed, done: &mut D
     if turn.ambient
         && let Some(scripts) = f.scripts.as_deref_mut()
     {
-        crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+        crate::game::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
     }
     Some(turn)
 }
@@ -250,14 +250,14 @@ pub fn end_owed(world: &mut World, owed: &Owed) {
 
 /// The head of a creature's update at its turn (V8b): its [`Turn`] decided ([`turn_of`]; with `None` the update returns and
 /// none of its parts runs, the host's included), then the ambient branch where the flag is set
-/// ([`crate::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
+/// ([`crate::game::creature_update::ambient`], its AMBIENT_CONTINUE run at once, logged in `done`). The host's twitch follows where
 /// the flag is set (0x006BE6D2), before the effects.
 pub fn ambient_part(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) -> Option<Turn> {
     let turn = turn_of(f.world, id)?;
     if turn.ambient
         && let Some(scripts) = f.scripts.as_deref_mut()
     {
-        crate::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
+        crate::game::creature_update::ambient(f.world, scripts, f.data, id, frame.frame_ms, done);
     }
     Some(turn)
 }
@@ -279,12 +279,12 @@ fn statue_block_with(
 ) {
     let id = turn.id;
     // V8c: the effects (0x007A1800, from 0x006BE6F2) and the pending effect (0x006BE6FF-0x006BE76F).
-    crate::effects::age_effects(f, id);
+    crate::game::effects::age_effects(f, id);
     if let Some(data) = f.data {
-        crate::effects::animation::pending_effect(f.world, id, data, host.playing(id));
+        crate::game::effects::animation::pending_effect(f.world, id, data, host.playing(id));
     }
     // V8d: a hidden corpse (0x006BE771).
-    crate::combat::decay::decay_corpse_hidden(f, id, crate::ai_slice::secs_of_ms(ms));
+    crate::game::combat::decay::decay_corpse_hidden(f, id, crate::ai::ai_slice::secs_of_ms(ms));
     // V8e: perception in the Combatant block (0x006BE786, the mode's slot +0x4C).
     if turn.combatant_block
         && let Some(perception) = perception
@@ -292,36 +292,36 @@ fn statue_block_with(
         let view = |w: &World, a: u32, b: u32| host.views(w, a, b);
         let sight = |w: &World, a: u32, b: u32| host.sees(w, a, b);
         let rooms = |w: &World, id: u32| host.rooms_seen(w, id);
-        crate::combat::perception::perceive_one(f.world, perception, id, f.data, &view, &rooms, &sight);
+        crate::game::combat::perception::perceive_one(f.world, perception, id, f.data, &view, &rooms, &sight);
     }
     if !turn.statue_block {
         return;
     }
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
-    crate::creature_update::statue_party_byte(f.world, id);
-    crate::combat::threat::threat_update(f, id, ms);
-    crate::creature_update::check_roam_distance(f.world, id, ms);
+    crate::game::creature_update::statue_party_byte(f.world, id);
+    crate::game::combat::threat::threat_update(f, id, ms);
+    crate::game::creature_update::check_roam_distance(f.world, id, ms);
     f.world.clear_target_if_gone(id);
-    crate::world::properties::regenerate_one(f, id, crate::ai_slice::secs_of_ms(ms));
+    crate::world::properties::regenerate_one(f, id, crate::ai::ai_slice::secs_of_ms(ms));
     let ring_clear = |c: Vec2, r: f32| host.ring_clear(c, r);
     let wedge_clear = |t: [Vec2; 3]| host.wedge_clear(t);
     let cell_height = |at: Vec2| host.cell_height(at);
-    let walls = crate::combat::melee_ring::RingWalls {
+    let walls = crate::game::combat::melee_ring::RingWalls {
         ring_clear: &ring_clear,
         wedge_clear: &wedge_clear,
         cell_height: &cell_height,
     };
-    crate::combat::melee_ring::refresh_melee_ring(f, id, &walls);
+    crate::game::combat::melee_ring::refresh_melee_ring(f, id, &walls);
 }
 
 /// The end of one creature's update after the host's part of the statue block (the party's update, then the twitch where the
 /// ambient flag is clear, 0x006BE884): the heartbeat (V8g, 0x006BE889), then the head of its commands' step (V8h,
 /// `CCObject::StepCommands` 0x0073D320 at 0x006BE958): a command whose sub-actions a past step finished ends in success, its
-/// COMMAND_COMPLETE run at once ([`crate::end_finished_command`]), so the objects after it see what its handler did. The
+/// COMMAND_COMPLETE run at once ([`crate::scripting::events::end_finished_command`]), so the objects after it see what its handler did. The
 /// host's command step follows.
 pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
-    crate::creature_update::heartbeat(f.world, id, frame.frame_ms);
+    crate::game::creature_update::heartbeat(f.world, id, frame.frame_ms);
     crate::scripting::events::end_finished_command(f.world, f.scripts.as_deref_mut(), f.data, id, done);
 }
 
@@ -332,8 +332,8 @@ pub fn after_statue_block(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &
 /// 0x005BDCF0 there), a trigger's
 /// (`CCTrigger::Update` 0x00798DB0: its `ObjectTimer`, then `StepCommands`), an item's a script gave a level
 /// (`CCItem::Update` 0x00752B40: its `ObjectTimer`, its effects holder, then `StepCommands`) or an area of effect's
-/// ([`crate::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
-/// ([`crate::end_finished_command`]); no host runs these objects' sub-actions.
+/// ([`crate::game::combat::aoe::update_area_of_effect`], then `StepCommands`). The step's head ends a finished command
+/// ([`crate::scripting::events::end_finished_command`]); no host runs these objects' sub-actions.
 pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut Dispatched) {
     use crate::world::ObjectType;
     match f.world.get(id).map(|o| o.kind) {
@@ -345,21 +345,21 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
                 f.world,
                 f.data,
                 id,
-                (f64::from(frame.frame_ms) * crate::ai_slice::SECONDS_PER_MS) as f32,
+                (f64::from(frame.frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32,
             );
-            crate::effects::age_effects(f, id)
+            crate::game::effects::age_effects(f, id)
         }
         // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
         // effect whose duration is used up has destroyed itself and returned before it and the step.
         Some(ObjectType::AreaOfEffect) => {
-            if !crate::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
+            if !crate::game::combat::aoe::update_area_of_effect(f, id, frame.frame_ms) {
                 return;
             }
-            crate::effects::age_effects(f, id);
+            crate::game::effects::age_effects(f, id);
         }
         // An item's update (`CCItem::Update` 0x00752B40): its `ObjectTimer` (0x00752B54), its effects holder (+0x70 slot
         // +0x10, `UpdateEffects` 0x007A1800, CALL at 0x00752B62), then `StepCommands` (0x00752B68).
-        Some(ObjectType::Item) => crate::effects::age_effects(f, id),
+        Some(ObjectType::Item) => crate::game::effects::age_effects(f, id),
         // A trigger's update has no effects holder call (`CCTrigger::Update` 0x00798DB0: `ObjectTimer`, `StepCommands`).
         _ => {}
     }
@@ -385,8 +385,8 @@ pub fn update_step(f: &mut Functions<'_>) -> bool {
         f.world.area_cursor = 0; // 0x006FA77D
         return false;
     };
-    if let Some(area) = crate::transition::area_named(f.world, &tag) {
-        crate::effects::update_timer_and_effects(f, area); // CALL 0x006FA76A
+    if let Some(area) = crate::world::transition::area_named(f.world, &tag) {
+        crate::game::effects::update_timer_and_effects(f, area); // CALL 0x006FA76A
     }
     f.world.area_cursor = cursor + 1;
     true
@@ -415,7 +415,7 @@ pub fn update_creatures(
         }
         end_owed(f.world, &owed);
     }
-    while let Some(id) = crate::ai_slice::next_creature(f.world) {
+    while let Some(id) = crate::ai::ai_slice::next_creature(f.world) {
         if f.world
             .get(id)
             .is_some_and(|o| o.kind == crate::world::ObjectType::Creature)
@@ -583,12 +583,15 @@ mod tests {
         let area = w.get(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
         w.get_mut(p).unwrap().active = true;
-        w.get_mut(p).unwrap().commands.push_back(crate::CommandData {
-            kind: crate::WAIT,
-            ..Default::default()
-        });
+        w.get_mut(p)
+            .unwrap()
+            .commands
+            .push_back(crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
+                ..Default::default()
+            });
         w.start_next(p);
-        w.complete(p, crate::SUCCESSFUL);
+        w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = Functions::new(&mut w);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
@@ -642,7 +645,7 @@ mod tests {
         let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
         assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
         // The heartbeat's clock (+0xC9C) counted both updates' seconds (0x006BE89C).
-        let counted = before + crate::ai_slice::secs_of_ms(80.0) + crate::ai_slice::secs_of_ms(16.0);
+        let counted = before + crate::ai::ai_slice::secs_of_ms(80.0) + crate::ai::ai_slice::secs_of_ms(16.0);
         assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, counted);
         assert!(take_owed(&mut w).is_empty(), "run once");
     }
@@ -675,10 +678,10 @@ mod tests {
         w.slice.set_clock(|| 0);
         let p = placeable(&mut w);
         let ends = w.now + 10.0;
-        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+        w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             duration: 10.0,
             ends: Some(ends),
             ..Default::default()
@@ -725,29 +728,29 @@ mod tests {
         let p = placeable(&mut w);
         w.get_mut(p).unwrap().script = "chest_events".into();
         let due = w.now;
-        w.get_mut(p).unwrap().effects.push(crate::effects::EffectData {
+        w.get_mut(p).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             ends: Some(due),
             ..Default::default()
         });
         w.add_command(
             p,
-            crate::CommandData {
-                kind: crate::WAIT,
+            crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
                 ..Default::default()
             },
         );
         assert!(w.start_next(p).is_some());
-        w.complete(p, crate::SUCCESSFUL);
+        w.complete(p, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         let mut f = Functions::new(&mut w);
         f.scripts = Some(&mut scripts);
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(
             f.log.first(),
-            Some(&crate::WAIT.to_string()),
+            Some(&crate::game::commands::WAIT.to_string()),
             "the REMOVE_EFFECT ran with the command still current: {:?}",
             f.log
         );
@@ -788,7 +791,7 @@ mod tests {
         let i = w.add(ObjectType::Item, "gem", "", area, Vec3::ZERO);
         w.get_mut(i).unwrap().active = true;
         if let Some(level) = level {
-            crate::party::set_ai_level(w, i, level);
+            crate::game::party::set_ai_level(w, i, level);
         }
         i
     }
@@ -819,10 +822,10 @@ mod tests {
         let plain = item(&mut w, None);
         let ends = w.now + 10.0;
         for i in [levelled, plain] {
-            w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+            w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
                 id: 1,
                 kind: SCRIPTED_EFFECT,
-                duration_type: crate::effects::DURATION_TEMPORARY,
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
                 duration: 10.0,
                 ends: Some(ends),
                 ..Default::default()
@@ -841,13 +844,13 @@ mod tests {
         let i = item(w, level);
         w.add_command(
             i,
-            crate::CommandData {
-                kind: crate::WAIT,
+            crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
                 ..Default::default()
             },
         );
         w.start_next(i);
-        w.complete(i, crate::SUCCESSFUL);
+        w.complete(i, crate::game::commands::SUCCESSFUL);
         w.step += 1;
         i
     }
@@ -873,13 +876,16 @@ mod tests {
         w.slice.set_clock(|| 0);
         let plain = finished_item(&mut w, None);
         let due = w.now;
-        w.get_mut(plain).unwrap().effects.push(crate::effects::EffectData {
-            id: 1,
-            kind: SCRIPTED_EFFECT,
-            duration_type: crate::effects::DURATION_TEMPORARY,
-            ends: Some(due),
-            ..Default::default()
-        });
+        w.get_mut(plain)
+            .unwrap()
+            .effects
+            .push(crate::game::effects::EffectData {
+                id: 1,
+                kind: SCRIPTED_EFFECT,
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
+                ends: Some(due),
+                ..Default::default()
+            });
         for ms in [16.0, 40.0, 16.0] {
             w.now += 1.0;
             frame(&mut w, ms);
@@ -934,10 +940,10 @@ mod tests {
         let i = finished_item(&mut w, Some(0));
         w.get_mut(i).unwrap().script = "gem_events".into();
         let due = w.now;
-        w.get_mut(i).unwrap().effects.push(crate::effects::EffectData {
+        w.get_mut(i).unwrap().effects.push(crate::game::effects::EffectData {
             id: 1,
             kind: SCRIPTED_EFFECT,
-            duration_type: crate::effects::DURATION_TEMPORARY,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
             ends: Some(due),
             ..Default::default()
         });
@@ -946,7 +952,7 @@ mod tests {
         update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
         assert_eq!(
             f.log.first(),
-            Some(&crate::WAIT.to_string()),
+            Some(&crate::game::commands::WAIT.to_string()),
             "the REMOVE_EFFECT ran with the command still current: {:?}",
             f.log
         );
@@ -961,13 +967,13 @@ mod tests {
         w.get_mut(t).unwrap().active = true;
         w.add_command(
             t,
-            crate::CommandData {
-                kind: crate::WAIT,
+            crate::game::commands::CommandData {
+                kind: crate::game::commands::WAIT,
                 ..Default::default()
             },
         );
         w.start_next(t);
-        w.complete(t, crate::SUCCESSFUL);
+        w.complete(t, crate::game::commands::SUCCESSFUL);
         w.get_mut(t).unwrap().active = active;
         w.step += 1;
         t
@@ -1006,8 +1012,8 @@ mod tests {
             let id = w.add(kind, "o", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;
-            o.effects.push(crate::effects::EffectData {
-                duration_type: crate::effects::DURATION_INSTANT,
+            o.effects.push(crate::game::effects::EffectData {
+                duration_type: crate::game::effects::DURATION_INSTANT,
                 ..Default::default()
             });
             id
@@ -1040,7 +1046,7 @@ mod tests {
             }
             stepped.push(id);
             if id == a {
-                crate::party::store_ai_level(f.world, b, 2);
+                crate::game::party::store_ai_level(f.world, b, 2);
             }
         });
         assert_eq!(stepped, [a, b, c]);
@@ -1058,7 +1064,7 @@ mod tests {
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;
-            o.aoe = Some(crate::combat::aoe::AoeData {
+            o.aoe = Some(crate::game::combat::aoe::AoeData {
                 row: 0,
                 shape: 0,
                 radius: 1.0,
@@ -1066,7 +1072,7 @@ mod tests {
                 length: 0.0,
                 creator: crate::scripting::value::OBJECT_INVALID,
                 duration_ms,
-                duration_type: crate::effects::DURATION_TEMPORARY,
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
                 ability: 0,
                 flags: 0,
                 stationary: true,
@@ -1077,8 +1083,8 @@ mod tests {
                 heartbeat_pending: false,
             });
             // An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
-            o.effects.push(crate::effects::EffectData {
-                duration_type: crate::effects::DURATION_INSTANT,
+            o.effects.push(crate::game::effects::EffectData {
+                duration_type: crate::game::effects::DURATION_INSTANT,
                 ..Default::default()
             });
             id
@@ -1107,22 +1113,22 @@ mod tests {
             let id = w.add(ObjectType::AreaOfEffect, "aoe", "", area, Vec3::ZERO);
             let o = w.get_mut(id).unwrap();
             o.active = true;
-            o.aoe = Some(crate::combat::aoe::AoeData {
+            o.aoe = Some(crate::game::combat::aoe::AoeData {
                 duration_ms,
-                duration_type: crate::effects::DURATION_TEMPORARY,
+                duration_type: crate::game::effects::DURATION_TEMPORARY,
                 heartbeat_pending: false,
                 ..Default::default()
             });
             w.add_command(
                 id,
-                crate::commands::CommandData {
-                    kind: crate::commands::WAIT,
+                crate::game::commands::CommandData {
+                    kind: crate::game::commands::WAIT,
                     floats: vec![1.0],
                     ..Default::default()
                 },
             );
             assert!(w.start_next(id).is_some());
-            w.complete(id, crate::commands::SUCCESSFUL);
+            w.complete(id, crate::game::commands::SUCCESSFUL);
             id
         };
         let mut w = World::default();
@@ -1247,12 +1253,12 @@ mod tests {
         let beats: Vec<_> = w
             .take_due_events_for_test()
             .into_iter()
-            .filter(|e| e.kind == crate::creature_update::HEARTBEAT2)
+            .filter(|e| e.kind == crate::game::creature_update::HEARTBEAT2)
             .collect();
         for c in [statue, idle] {
             let e = beats.iter().find(|e| e.creator == c).expect("beat");
             assert_eq!(e.target, c);
-            assert_eq!(e.floats, [crate::ai_slice::secs_of_ms(100.0)]);
+            assert_eq!(e.floats, [crate::ai::ai_slice::secs_of_ms(100.0)]);
             assert_eq!(w.get(c).unwrap().creature.timers.heartbeat_s, 0.0);
         }
     }
@@ -1265,7 +1271,7 @@ mod tests {
         w.slice.set_clock(|| 0);
         let at = creature(&mut w, "a", 1);
         let off = creature(&mut w, "o", 1);
-        w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai_slice::secs_of_ms(250.0));
+        w.get_mut(at).unwrap().creature.heartbeat = Some(crate::ai::ai_slice::secs_of_ms(250.0));
         w.get_mut(off).unwrap().creature.heartbeat = Some(0.0);
         for ms in [16.0, 250.0] {
             let mut f = Functions::new(&mut w);
@@ -1274,7 +1280,7 @@ mod tests {
         assert!(
             !w.take_due_events_for_test()
                 .iter()
-                .any(|e| e.kind == crate::creature_update::HEARTBEAT2)
+                .any(|e| e.kind == crate::game::creature_update::HEARTBEAT2)
         );
         assert_eq!(w.get(off).unwrap().creature.timers.heartbeat_s, 0.0);
     }
@@ -1296,7 +1302,7 @@ mod tests {
                 }
             });
         }
-        assert_eq!(seen, [0.0, crate::ai_slice::secs_of_ms(100.0)]);
+        assert_eq!(seen, [0.0, crate::ai::ai_slice::secs_of_ms(100.0)]);
     }
 
     /// With no turn nothing of the update runs, its step included: an inactive creature's step is never called

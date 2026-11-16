@@ -251,7 +251,11 @@ impl Functions<'_> {
     /// tag compared as the engine compares one: ordinal and case-sensitive over the whole string (`0x004C0DE0` over
     /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
     pub(super) fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
-        let Some(area) = self.world.get(crate::party::controlled(self.world)).map(|o| o.area) else {
+        let Some(area) = self
+            .world
+            .get(crate::game::party::controlled(self.world))
+            .map(|o| o.area)
+        else {
             return Vec::new();
         };
         self.world
@@ -279,10 +283,10 @@ impl Functions<'_> {
     ///   host's), then by the game mode: explore or combat unpaused (`SetPaused(0, 0)`, 0x00693140); the full-screen GUI mode
     ///   (3) forgets the pause it kept as it was entered (+0x94 cleared, 0x006930E6), and so does character creation (0xB,
     ///   +0x85, 0x00693109), so their leaves unpause; in the party picker's (0xC) its scene does (`GUIPartyPicker` +0xC0,
-    ///   0x0069312F: scene 0x1B of the GUI system, slot +0x60, [`crate::Interface::picker_was_paused`]), so its `Close` puts
+    ///   0x0069312F: scene 0x1B of the GUI system, slot +0x60, [`crate::gui::Interface::picker_was_paused`]), so its `Close` puts
     ///   no pause back.
     ///
-    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::World::set_paused`]): the begin pauses before the
+    /// The pause is the game's (`CClientExoApp::SetPaused` 0x005D6740, [`crate::world::World::set_paused`]): the begin pauses before the
     /// session is kept (0x00692F9B, 0x00692FD0) and the ending unpauses after it is cleared (0x00693064, 0x00693140), so the
     /// training's refusal of an unpause never meets its own ending.
     ///
@@ -333,12 +337,12 @@ impl Functions<'_> {
             self.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
         self.world.interface.training_mode = mode; // 0x00692FD0
-        let controlled = crate::party::controlled(self.world);
+        let controlled = crate::game::party::controlled(self.world);
         if self.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
             event.ints = vec![mode];
             // Delivered to genev_tutorial, as `SendEvent` does (0x0069304D).
-            if let Err(error) = self.deliver(controlled, event, crate::tutorials::TUTORIAL_EVENT_SCRIPT) {
+            if let Err(error) = self.deliver(controlled, event, crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT) {
                 self.log.push(format!("training begin {mode}: {error}"));
             }
         }
@@ -351,7 +355,7 @@ impl Functions<'_> {
     /// by the handlers at 0x00664A52, 0x00664DCA and 0x00664E8D): the controlled creature's, 0 with an empty party list, no
     /// such creature or a creature in no area, and the handlers then do nothing.
     fn set_atmosphere(&mut self, param: i32, value: [f32; 3]) {
-        let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+        let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return;
         }
@@ -374,7 +378,7 @@ impl Functions<'_> {
                 *c = m.pop_float()?;
             }
             // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
-            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
+            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664DCA
             if area.is_none() {
                 return Ok(());
             }
@@ -452,7 +456,7 @@ impl Functions<'_> {
             // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
             // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
             // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
-            if let Some(area) = crate::party::get_controlled_creature_area(self.world)
+            if let Some(area) = crate::game::party::get_controlled_creature_area(self.world)
                 && !self.world.interface.revealed_maps.contains(&area)
             {
                 self.world.interface.revealed_maps.push(area);
@@ -497,7 +501,7 @@ impl Functions<'_> {
                 return Ok(());
             }
             let ui = &mut self.world.interface; // ForScript_BeginTrainingStep, CALL 0x00693190 at 0x006637FD
-            ui.tutorials.waiting = Some(crate::tutorials::Waiting {
+            ui.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
                 step,
                 kind,
                 event: (arg != 0).then_some(arg as u64),
@@ -522,7 +526,7 @@ impl Functions<'_> {
             let param = m.pop_int()?;
             let value = m.pop_float()?;
             // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
-            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
+            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664A52
             if area.is_none() {
                 return Ok(());
             }
@@ -537,7 +541,7 @@ impl Functions<'_> {
         if command == RESET_ATMOSPHERE {
             // ResetAtmosphere (0x00664E80): the live sky restored from the area's own block, undoing every set.
             // Nothing without a controlled area (GetControlledArea's call at 0x00664E8D, JZ at 0x00664E94).
-            let area = crate::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
+            let area = crate::game::party::get_controlled_area(self.world); // GetControlledArea's call, 0x00664E8D
             if area.is_some() {
                 self.world.interface.atmosphere.clear();
             }
@@ -602,7 +606,7 @@ impl Functions<'_> {
             // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
             // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
             // starts and ends at 0). Each vector is emptied from its front by `RemoveAbility(ability, type, 0, 1)` (0x0071EF00,
-            // the call at 0x0071F1D0), the abilities in the order given ([`crate::combat::abilities`]); the creature must
+            // the call at 0x0071F1D0), the abilities in the order given ([`crate::game::combat::abilities`]); the creature must
             // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141). With no tables at hand an ability's vector is not known and it is kept.
             let o = m.pop_object()?;
             let kind = m.pop_int()?;
@@ -615,7 +619,7 @@ impl Functions<'_> {
             };
             let data = self.data;
             let kind_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
-            let vector_of = |a: i32| crate::combat::abilities::list_of(kind_of(a)); // `GetAbilityVector`, CALL 0x0071F190
+            let vector_of = |a: i32| crate::game::combat::abilities::list_of(kind_of(a)); // `GetAbilityVector`, CALL 0x0071F190
             if self.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
                 for &vector in vectors {
                     let held: Vec<i32> = self
@@ -693,7 +697,7 @@ impl Functions<'_> {
                 self.world.create_physics_controller(self.data, o); // CALL 0x006B1ED0 at 0x0066C06D
             }
             // `SetControllerInteractionCount` (0x0069EBB0) with 1 (0x0066C076) or 0 (0x0066C091).
-            crate::movement::set_controller_interaction_count(self.world, o, i32::from(enable));
+            crate::ai::movement::set_controller_interaction_count(self.world, o, i32::from(enable));
             return Ok(());
         }
         if command == SET_SOUND_SET {
@@ -855,7 +859,7 @@ impl Functions<'_> {
                     .is_some_and(|a| *a != 0);
             if auto {
                 let module = self.world.module();
-                let event = crate::chargen::handle_message_auto_level_up_message(module, creature);
+                let event = crate::game_modes::chargen::handle_message_auto_level_up_message(module, creature);
                 self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
                 return Ok(());
             }
@@ -917,7 +921,8 @@ impl Functions<'_> {
                 if kind == Some(ObjectType::Placeable)
                     && let Some(o) = self.world.get_mut(container)
                 {
-                    o.state.insert(crate::items::loot::CANNOT_ADD, i32::from(!can_add));
+                    o.state
+                        .insert(crate::game::items::loot::CANNOT_ADD, i32::from(!can_add));
                 }
                 self.world.interface.open_container = Some(container);
                 self.world.interface.open_container_can_add = can_add;
@@ -1014,7 +1019,7 @@ impl Functions<'_> {
             self.world
                 .interface
                 .alert_requests
-                .push(crate::AlertRequest::UberNotification { kind, text, icon });
+                .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
             return Ok(());
         }
         if command == SHOW_AREA_UNLOCKED_NOTIFICATION {
@@ -1028,7 +1033,7 @@ impl Functions<'_> {
             self.world
                 .interface
                 .alert_requests
-                .push(crate::AlertRequest::UberNotification { kind, text, icon });
+                .push(crate::gui::AlertRequest::UberNotification { kind, text, icon });
             return Ok(());
         }
         if command == SHOW_CHANTERS_GUI {
@@ -1137,7 +1142,7 @@ impl Functions<'_> {
             // 0x005D57C0, `JZ` at 0x00663E1A) or a journal, the module's (`GetJournal` 0x005D5810 null without a
             // module, `JZ` at 0x00663E31).
             let plot = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663DEC
-            let party = crate::party::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
+            let party = crate::game::party::get_party(self.world); // CALL 0x005D57C0 at 0x00663E13
             let journal = self.world.get(self.world.module()).is_some(); // CALL 0x005D5810 at 0x00663E28
             if party.is_none() || !journal {
                 return Ok(());
@@ -1489,7 +1494,7 @@ impl Functions<'_> {
             CREATE_POOL => {
                 let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
                 let size = m.pop_int()?; // StackPopInteger, 0x0065994D
-                let area = crate::party::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
+                let area = crate::game::party::get_controlled_creature_area(self.world); // CALL 0x005D6B30 at 0x0065995C
                 let made = area.is_some_and(|area| self.create_pool(area, &template, size)); // CALL 0x00687410 at 0x00659981
                 m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
             }
@@ -1692,12 +1697,19 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 mod create_pool_tests {
     use std::sync::Arc;
 
-    use crate::Value::{Float as F, Int as I};
     use crate::gui::GameMode;
     use crate::scripting::commands::CREATE_POOL;
+    use crate::scripting::value::Value::{Float as F, Int as I};
     use crate::test_support::world;
     use crate::world::pool::EMPTY_SLOT;
-    use crate::{Functions, Machine, ObjectType, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::{ObjectType, World},
+    };
 
     /// CreatePool run by the hero with `args`: its result and what it leaves on the stack.
     fn run(w: &mut World, args: &[Value]) -> (Result<(), String>, Vec<Value>) {
@@ -1801,12 +1813,19 @@ mod create_pool_tests {
 /// 0x00664E80): the controlled creature's area is looked up before anything else.
 #[cfg(test)]
 mod atmosphere_tests {
-    use crate::script_commands::{RESET_ATMOSPHERE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB};
+    use crate::scripting::commands::{RESET_ATMOSPHERE, SET_ATMOSPHERE, SET_ATMOSPHERE_RGB};
     use std::sync::Arc;
 
-    use crate::Value::{Float as F, Int as I};
+    use crate::scripting::value::Value::{Float as F, Int as I};
     use crate::test_support::world;
-    use crate::{Functions, Machine, Op, Script, Value, World};
+    use crate::{
+        scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+            value::Value,
+        },
+        world::World,
+    };
 
     /// A script command run by the hero, its result kept.
     fn run(w: &mut World, command: u16, args: &[Value]) -> Result<(), String> {
@@ -2113,14 +2132,14 @@ mod atmosphere_tests {
 
 #[cfg(test)]
 mod tests {
-    use crate::Value;
-    use crate::Value::Int as I;
     use crate::gui::GUI_HIGHLIGHTS;
-    use crate::script_commands::{LINK_AREA_MINI_MAPS, SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
     use crate::scripting::commands::{BEGIN_TRAINING_STEP, HIGHLIGHT_GUI_ELEMENT, SET_TRAINING_MODE};
+    use crate::scripting::commands::{LINK_AREA_MINI_MAPS, SET_CHEAT_USED_FLAG, SET_ZOOM_LEVEL};
+    use crate::scripting::value::Value;
+    use crate::scripting::value::Value::Int as I;
 
     /// Fixture: every slot highlighted, slot n with the argument n + 1.
-    fn highlight_every_slot(w: &mut crate::World, hero: u32) {
+    fn highlight_every_slot(w: &mut crate::world::World, hero: u32) {
         for slot in 0..GUI_HIGHLIGHTS {
             let index = i32::try_from(slot).expect("a small index");
             crate::test_support::call(w, hero, HIGHLIGHT_GUI_ELEMENT, &[I(index), I(index + 1)]);
@@ -2128,7 +2147,7 @@ mod tests {
         assert!(w.interface.gui_highlights.iter().all(Option::is_some));
     }
 
-    fn link(w: &mut crate::World, a: &str, b: &str) -> Vec<Value> {
+    fn link(w: &mut crate::world::World, a: &str, b: &str) -> Vec<Value> {
         let args = [Value::String(a.into()), Value::String(b.into())];
         crate::test_support::call(w, 0, LINK_AREA_MINI_MAPS, &args)
     }
@@ -2139,9 +2158,12 @@ mod tests {
 
     /// Runs SetTournamentScoreboardEntry with `cells` as its four arguments (the first on top, as the compiler pushes them):
     /// whether the command succeeded and the stack left.
-    fn set_tournament(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
+    fn set_tournament(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
         use crate::scripting::commands::SET_TOURNAMENT_SCOREBOARD_ENTRY;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_TOURNAMENT_SCOREBOARD_ENTRY,
@@ -2166,7 +2188,7 @@ mod tests {
         Value::String(text.into())
     }
 
-    fn all_empty(w: &crate::World) -> bool {
+    fn all_empty(w: &crate::world::World) -> bool {
         w.interface
             .tournament_scoreboard
             .iter()
@@ -2178,7 +2200,7 @@ mod tests {
     /// `ForScript_SetTournamentScoreboardEntry` (0x0072B690); it answers nothing.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_pops_id_name_flag_then_is_player() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = set_tournament(&mut w, &[I(3), st("Knight"), I(1), I(0)]);
         assert!(ran);
         assert!(stack.is_empty());
@@ -2191,7 +2213,7 @@ mod tests {
     /// Both flags are any non-zero (`SETNZ` at 0x00663590 and 0x00663598): a negative or large int is true, 0 alone false.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_flags_are_any_non_zero() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         for (value, set) in [(0, false), (1, true), (-1, true), (7, true), (i32::MIN, true)] {
             let (ran, _) = set_tournament(&mut w, &[I(0), st("a"), I(value), I(value)]);
             assert!(ran);
@@ -2209,7 +2231,7 @@ mod tests {
     fn set_tournament_scoreboard_entry_0x006634b0_ids_0_to_14_alone_are_slots() {
         use crate::gui::TOURNAMENT_SLOTS;
         let last = i32::try_from(TOURNAMENT_SLOTS).expect("a small count") - 1;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         for id in [last + 1, 1000, -1, i32::MIN] {
             let (ran, stack) = set_tournament(&mut w, &[I(id), st("out"), I(1), I(1)]);
             assert!(ran, "an id of {id} does not fail the command");
@@ -2229,7 +2251,7 @@ mod tests {
     /// An id cell that is no int fails the command (-639: `JZ` at 0x006634F8 to 0x0066352C) before anything is written.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_an_id_that_is_no_int_fails() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_tournament(&mut w, &[st("2"), st("a"), I(1), I(1)]);
         assert!(!ran);
         assert!(all_empty(&w));
@@ -2238,7 +2260,7 @@ mod tests {
     /// A name cell that is no string fails the command (-639: `JNZ` at 0x0066351D not taken), the slot unwritten.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_a_name_that_is_no_string_fails() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_tournament(&mut w, &[I(2), I(5), I(1), I(1)]);
         assert!(!ran);
         assert!(all_empty(&w));
@@ -2248,7 +2270,7 @@ mod tests {
     /// unwritten.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_a_flag_that_is_no_int_fails() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_tournament(&mut w, &[I(2), st("a"), st("x"), I(1)]);
         assert!(!ran);
         assert!(all_empty(&w));
@@ -2261,7 +2283,7 @@ mod tests {
     /// 0x0072B690); the championship bracket is left alone.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_a_second_set_replaces_the_slot() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let championship = w.interface.championship_scoreboard.clone();
         set_tournament(&mut w, &[I(5), st("first"), I(1), I(1)]);
         set_tournament(&mut w, &[I(5), st("second"), I(0), I(0)]);
@@ -2338,7 +2360,10 @@ mod tests {
     #[test]
     fn show_general_scoreboard_gui_0x00663030_always_succeeds_and_the_script_goes_on() {
         use crate::scripting::commands::SHOW_GENERAL_SCOREBOARD_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_GENERAL_SCOREBOARD_GUI,
@@ -2388,7 +2413,10 @@ mod tests {
     #[test]
     fn show_championship_scoreboard_gui_0x006630d0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::SHOW_CHAMPIONSHIP_SCOREBOARD_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_CHAMPIONSHIP_SCOREBOARD_GUI,
@@ -2413,7 +2441,10 @@ mod tests {
     #[test]
     fn show_championship_scoreboard_gui_0x006630d0_requests_the_championship_scoreboard() {
         use crate::scripting::commands::SHOW_CHAMPIONSHIP_SCOREBOARD_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let ops = vec![
             Op::Action {
@@ -2450,7 +2481,10 @@ mod tests {
     #[test]
     fn show_tournament_scoreboard_gui_0x00663170_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::SHOW_TOURNAMENT_SCOREBOARD_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let show = || Op::Action {
             command: SHOW_TOURNAMENT_SCOREBOARD_GUI,
@@ -2475,7 +2509,10 @@ mod tests {
     #[test]
     fn show_tournament_scoreboard_gui_0x00663170_requests_the_tournament_scoreboard() {
         use crate::scripting::commands::SHOW_TOURNAMENT_SCOREBOARD_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let ops = vec![
             Op::Action {
@@ -2493,9 +2530,15 @@ mod tests {
     }
 
     /// Runs `ops` then ShowPartyPickerGUI then `Retn` in `w`: whether the run succeeded, the stack left and the log.
-    fn show_party_picker_gui(w: &mut crate::World, ops: Vec<crate::Op>) -> (bool, Vec<Value>, Vec<String>) {
+    fn show_party_picker_gui(
+        w: &mut crate::world::World,
+        ops: Vec<crate::scripting::machine::Op>,
+    ) -> (bool, Vec<Value>, Vec<String>) {
         use crate::scripting::commands::SHOW_PARTY_PICKER_GUI;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = ops;
         ops.push(Op::Action {
             command: SHOW_PARTY_PICKER_GUI,
@@ -2514,9 +2557,9 @@ mod tests {
     /// StackPop call): the cells under the call stay, and the command's arity is 0.
     #[test]
     fn show_party_picker_gui_0x006635e0_takes_no_argument() {
-        use crate::Op;
         use crate::scripting::commands::SHOW_PARTY_PICKER_GUI;
-        let mut w = crate::World::default();
+        use crate::scripting::machine::Op;
+        let mut w = crate::world::World::default();
         let under = vec![Op::Const(I(5)), Op::Const(Value::String("kept".into()))];
         let (ran, stack, _) = show_party_picker_gui(&mut w, under);
         assert!(ran, "the command does not fail");
@@ -2529,8 +2572,11 @@ mod tests {
     #[test]
     fn show_party_picker_gui_0x006635e0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::SHOW_PARTY_PICKER_GUI;
-        use crate::{Functions, Machine, Op, Script};
-        let mut w = crate::World::default();
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
+        let mut w = crate::world::World::default();
         let show = || Op::Action {
             command: SHOW_PARTY_PICKER_GUI,
             args: 0,
@@ -2553,7 +2599,7 @@ mod tests {
     #[test]
     fn show_party_picker_gui_0x006635e0_files_the_party_picker_unforced() {
         use super::GameMode;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _, log) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
         assert_eq!(w.interface.mode_requests.len(), 1);
@@ -2574,7 +2620,7 @@ mod tests {
     fn show_party_picker_gui_0x006635e0_asks_whatever_the_status_or_mode() {
         use super::GameMode;
         for (status, mode) in [(0, GameMode::Explore), (1, GameMode::Explore), (2, GameMode::Combat)] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             w.switch_mode(mode, true);
             w.interface.mode_requests.clear();
             w.interface.party_picker = status;
@@ -2591,8 +2637,15 @@ mod tests {
 
     /// Runs `cells` pushed in order, then each of `commands` (with its argument count), then `Retn` in `w`: whether the run
     /// succeeded and the stack left.
-    fn run_party_picker_status(w: &mut crate::World, cells: &[Value], commands: &[(u16, u8)]) -> (bool, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+    fn run_party_picker_status(
+        w: &mut crate::world::World,
+        cells: &[Value],
+        commands: &[(u16, u8)],
+    ) -> (bool, Vec<Value>) {
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.extend(commands.iter().map(|&(command, args)| Op::Action { command, args }));
         ops.push(Op::Retn);
@@ -2607,7 +2660,7 @@ mod tests {
     #[test]
     fn set_party_picker_gui_status_0x00663660_pops_one_int() {
         use crate::scripting::commands::SET_PARTY_PICKER_GUI_STATUS;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = run_party_picker_status(
             &mut w,
             &[Value::String("kept".into()), I(2)],
@@ -2625,7 +2678,7 @@ mod tests {
     fn set_party_picker_gui_status_0x00663660_stores_the_int_as_given() {
         use crate::scripting::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
         for status in [0, 1, 2, 3, -5, 1000] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             let (ran, stack) = run_party_picker_status(
                 &mut w,
                 &[I(status)],
@@ -2642,7 +2695,7 @@ mod tests {
     #[test]
     fn set_party_picker_gui_status_0x00663660_a_later_call_replaces_the_status() {
         use crate::scripting::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = run_party_picker_status(
             &mut w,
             &[I(1), I(2)],
@@ -2662,7 +2715,7 @@ mod tests {
     #[test]
     fn set_party_picker_gui_status_0x00663660_returns_zero_and_pushes_nothing() {
         use crate::scripting::commands::SET_PARTY_PICKER_GUI_STATUS;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = run_party_picker_status(&mut w, &[I(2)], &[(SET_PARTY_PICKER_GUI_STATUS, 1)]);
         assert!(ran, "the command does not fail");
         assert!(stack.is_empty(), "{stack:?}");
@@ -2675,7 +2728,7 @@ mod tests {
     fn set_party_picker_gui_status_0x00663660_fails_without_an_int_and_keeps_the_status() {
         use crate::scripting::commands::SET_PARTY_PICKER_GUI_STATUS;
         for cells in [vec![Value::Float(2.0)], vec![Value::String("2".into())], Vec::new()] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             w.interface.party_picker = 2;
             let (ran, _) = run_party_picker_status(&mut w, &cells, &[(SET_PARTY_PICKER_GUI_STATUS, 1)]);
             assert!(!ran, "{cells:?}: the script fails");
@@ -2688,7 +2741,7 @@ mod tests {
     #[test]
     fn get_party_picker_gui_status_0x006636b0_takes_no_argument() {
         use crate::scripting::commands::GET_PARTY_PICKER_GUI_STATUS;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.party_picker = 2;
         let (ran, stack) = run_party_picker_status(
             &mut w,
@@ -2706,7 +2759,7 @@ mod tests {
     fn get_party_picker_gui_status_0x006636b0_pushes_the_stored_status() {
         use crate::scripting::commands::GET_PARTY_PICKER_GUI_STATUS;
         for status in [0, 1, 2, 3, -5, 1000] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             w.interface.party_picker = status;
             let (ran, stack) = run_party_picker_status(&mut w, &[], &[(GET_PARTY_PICKER_GUI_STATUS, 0)]);
             assert!(ran, "status {status}");
@@ -2719,7 +2772,7 @@ mod tests {
     #[test]
     fn get_party_picker_gui_status_0x006636b0_answers_what_set_stored() {
         use crate::scripting::commands::{GET_PARTY_PICKER_GUI_STATUS, SET_PARTY_PICKER_GUI_STATUS};
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = run_party_picker_status(
             &mut w,
             &[I(-3)],
@@ -2734,7 +2787,7 @@ mod tests {
     #[test]
     fn get_party_picker_gui_status_0x006636b0_reading_changes_nothing() {
         use crate::scripting::commands::GET_PARTY_PICKER_GUI_STATUS;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.party_picker = 2;
         let get = (GET_PARTY_PICKER_GUI_STATUS, 0);
         let (ran, stack) = run_party_picker_status(&mut w, &[], &[get, get]);
@@ -2748,8 +2801,11 @@ mod tests {
     #[test]
     fn get_party_picker_gui_status_0x006636b0_returns_zero_and_the_script_goes_on() {
         use crate::scripting::commands::GET_PARTY_PICKER_GUI_STATUS;
-        use crate::{Functions, Machine, Op, Script};
-        let mut w = crate::World::default();
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
+        let mut w = crate::world::World::default();
         w.interface.party_picker = 1;
         let ops = vec![
             Op::Action {
@@ -2775,7 +2831,7 @@ mod tests {
     #[test]
     fn show_party_picker_gui_0x006635e0_switches_nothing_in_the_call() {
         use super::GameMode;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
         assert_eq!(w.interface.game_mode, GameMode::Explore, "filed, not switched");
@@ -2788,7 +2844,7 @@ mod tests {
     #[test]
     fn show_party_picker_message_0x007183a0_queues_behind_an_earlier_request() {
         use super::GameMode;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.set_game_mode(GameMode::Movie, false);
         let (ran, _, _) = show_party_picker_gui(&mut w, Vec::new());
         assert!(ran, "the command does not fail");
@@ -2836,7 +2892,7 @@ mod tests {
     fn show_crafting_gui_message_0x0060b300_takes_the_skill_as_the_scenes() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(5)]);
+        crate::test_support::call(&mut w, hero, crate::scripting::commands::SHOW_CRAFTING_GUI, &[I(5)]);
         assert_eq!(w.interface.crafting, Some(5));
     }
 
@@ -2844,7 +2900,7 @@ mod tests {
     /// earlier one stands.
     #[test]
     fn show_crafting_gui_0x00663ab0_sends_nothing_for_skill_zero() {
-        use crate::script_commands::SHOW_CRAFTING_GUI;
+        use crate::scripting::commands::SHOW_CRAFTING_GUI;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         crate::test_support::call(&mut w, hero, SHOW_CRAFTING_GUI, &[I(0)]);
@@ -2858,8 +2914,8 @@ mod tests {
     /// failing the script, before any message is sent.
     #[test]
     fn show_crafting_gui_0x00663ab0_fails_the_script_without_an_int() {
-        use crate::script_commands::SHOW_CRAFTING_GUI;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::SHOW_CRAFTING_GUI;
+        let mut w = crate::world::World::default();
         assert!(run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[]).0.is_err());
         assert!(
             run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[Value::Float(5.0)])
@@ -2877,8 +2933,8 @@ mod tests {
     /// ShowCraftingGUI (0x00663AB0) answers 0 (`XOR EAX, EAX` at 0x00663B66) and pushes nothing for the script.
     #[test]
     fn show_crafting_gui_0x00663ab0_succeeds_and_pushes_nothing() {
-        use crate::script_commands::SHOW_CRAFTING_GUI;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::SHOW_CRAFTING_GUI;
+        let mut w = crate::world::World::default();
         let (result, stack) = run_one_argument_in(&mut w, SHOW_CRAFTING_GUI, &[I(4)]);
         assert!(result.is_ok());
         assert!(stack.is_empty());
@@ -2893,10 +2949,10 @@ mod tests {
     fn show_crafting_gui_message_0x0060b300_keeps_the_last_skill_sent() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(5)]);
-        crate::test_support::call(&mut w, hero, crate::script_commands::SHOW_CRAFTING_GUI, &[I(9)]);
+        crate::test_support::call(&mut w, hero, crate::scripting::commands::SHOW_CRAFTING_GUI, &[I(5)]);
+        crate::test_support::call(&mut w, hero, crate::scripting::commands::SHOW_CRAFTING_GUI, &[I(9)]);
         assert_eq!(w.interface.crafting, Some(9));
-        let skill = crate::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
+        let skill = crate::game::crafting::handle_message_show_crafting_gui_message(&mut w.interface.crafting, None);
         assert_eq!(skill, Some(9));
     }
 
@@ -2913,12 +2969,15 @@ mod tests {
     /// Runs `cells` (pushed in order, the last on top) then BeginTrainingStep with `args` arguments, then `after`; the
     /// script's result and the stack it leaves.
     fn begin_training_step(
-        w: &mut crate::World,
+        w: &mut crate::world::World,
         cells: &[Value],
         args: u8,
         after: &[Value],
     ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: BEGIN_TRAINING_STEP,
@@ -2999,7 +3058,7 @@ mod tests {
     }
 
     /// The step a BeginTrainingStep(step, kind, arg) leaves the tutorial control waiting on (cells pushed last first).
-    fn step_after(w: &mut crate::World, step: i32, kind: i32, arg: i32) -> crate::tutorials::Waiting {
+    fn step_after(w: &mut crate::world::World, step: i32, kind: i32, arg: i32) -> crate::gui::tutorials::Waiting {
         let (result, _) = begin_training_step(w, &[I(arg), I(kind), I(step)], 3, &[]);
         assert!(result.is_ok());
         w.interface.tutorials.waiting.expect("a step is stored")
@@ -3033,7 +3092,7 @@ mod tests {
         let waiting = step_after(&mut w, 5, 2, 0);
         assert_eq!(
             waiting,
-            crate::tutorials::Waiting {
+            crate::gui::tutorials::Waiting {
                 step: 5,
                 kind: 2,
                 event: None
@@ -3101,12 +3160,15 @@ mod tests {
     /// Runs `HighlightGuiElement` (848) in a script: `cells` pushed in order (the last is the top: the element), the action
     /// called with `args` arguments, then `after` pushed; the script's result and the stack left.
     fn highlight_gui_element(
-        w: &mut crate::World,
+        w: &mut crate::world::World,
         cells: &[Value],
         args: u8,
         after: &[Value],
     ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: HIGHLIGHT_GUI_ELEMENT,
@@ -3190,21 +3252,24 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn plot(&self, plot: &str) -> Option<std::sync::Arc<crate::PlotData>> {
+        fn plot(&self, plot: &str) -> Option<std::sync::Arc<crate::world::plots::PlotData>> {
             (plot == STORY_GUID || plot == STORY_RESREF).then(|| {
-                std::sync::Arc::new(crate::PlotData {
+                std::sync::Arc::new(crate::world::plots::PlotData {
                     guid: STORY_GUID.into(),
                     resref: STORY_RESREF.into(),
-                    ..crate::PlotData::default()
+                    ..crate::world::plots::PlotData::default()
                 })
             })
         }
     }
 
     /// Runs `SetStoryPlot` (750) over `cell` with the plots above, then pushes `after`: the result and the stack left.
-    fn set_story_plot(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+    fn set_story_plot(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::SET_STORY_PLOT;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = vec![
             Op::Const(cell),
             Op::Action {
@@ -3298,18 +3363,26 @@ mod tests {
     }
 
     /// Runs `CloseQuestGroup` (846) over `cell`, then pushes `after`: the result and the stack left.
-    fn close_quest_group(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+    fn close_quest_group(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         quest_command(w, crate::scripting::commands::CLOSE_QUEST_GROUP, cell, after)
     }
 
     /// Runs `RemoveQuest` (850) over `cell`, then pushes `after`: the result and the stack left.
-    fn remove_quest(w: &mut crate::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+    fn remove_quest(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         quest_command(w, crate::scripting::commands::REMOVE_QUEST, cell, after)
     }
 
     /// Runs the one-string journal command `command` over `cell`, then pushes `after`: the result and the stack left.
-    fn quest_command(w: &mut crate::World, command: u16, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+    fn quest_command(
+        w: &mut crate::world::World,
+        command: u16,
+        cell: Value,
+        after: &[Value],
+    ) -> (Result<(), ()>, Vec<Value>) {
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = vec![Op::Const(cell), Op::Action { command, args: 1 }];
         ops.extend(after.iter().cloned().map(Op::Const));
         ops.push(Op::Retn);
@@ -3321,7 +3394,7 @@ mod tests {
     }
 
     /// Fixture: a top-level entry of the journal's active list, filed under `group`.
-    fn listed(w: &mut crate::World, resref: &str, group: &str) {
+    fn listed(w: &mut crate::world::World, resref: &str, group: &str) {
         w.journal.active.push(crate::world::JournalEntry {
             resref: resref.into(),
             group: group.into(),
@@ -3329,11 +3402,11 @@ mod tests {
         });
     }
 
-    fn active(w: &crate::World) -> Vec<&str> {
+    fn active(w: &crate::world::World) -> Vec<&str> {
         w.journal.active.iter().map(|e| e.resref.as_str()).collect()
     }
 
-    fn completed(w: &crate::World) -> Vec<&str> {
+    fn completed(w: &crate::world::World) -> Vec<&str> {
         w.journal.completed.iter().map(|e| e.resref.as_str()).collect()
     }
 
@@ -3503,9 +3576,12 @@ mod tests {
 
     /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`: the
     /// result and the stack left. The loads asked before are cleared first, so `sound_set_loads` holds this call's alone.
-    fn set_sound_set(w: &mut crate::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
+    fn set_sound_set(w: &mut crate::world::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
         use crate::scripting::commands::SET_SOUND_SET;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         w.sound_set_loads.clear();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -3522,7 +3598,7 @@ mod tests {
     }
 
     /// The creature's set and default set, "" for none.
-    fn sound_sets(w: &crate::World, o: u32) -> (String, String) {
+    fn sound_sets(w: &crate::world::World, o: u32) -> (String, String) {
         use crate::world::creature::{DEFAULT_SOUND_SET, SOUND_SET};
         let o = w.get(o).expect("the object");
         let read = |key: &str| o.strings.get(key).cloned().unwrap_or_default();
@@ -3778,7 +3854,10 @@ mod tests {
     /// instruction after it runs, a second call included.
     #[test]
     fn set_cheat_used_flag_0x00665890_always_succeeds_and_the_script_goes_on() {
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let (mut w, _) = crate::test_support::world();
         let set = || Op::Action {
             command: SET_CHEAT_USED_FLAG,
@@ -3817,9 +3896,15 @@ mod tests {
     }
 
     /// ShowSpecUnlockedNotification run once per class, over `Classes`: the alert requests it leaves.
-    fn show_spec_unlocked(classes: &[i32]) -> Vec<crate::AlertRequest> {
+    fn show_spec_unlocked(classes: &[i32]) -> Vec<crate::gui::AlertRequest> {
         use crate::scripting::commands::SHOW_SPEC_UNLOCKED_NOTIFICATION;
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         let mut w = World::default();
         let mut ops = Vec::new();
@@ -3839,8 +3924,8 @@ mod tests {
         w.interface.alert_requests.clone()
     }
 
-    fn spec_alert(text: &str, icon: &str) -> crate::AlertRequest {
-        crate::AlertRequest::UberNotification {
+    fn spec_alert(text: &str, icon: &str) -> crate::gui::AlertRequest {
+        crate::gui::AlertRequest::UberNotification {
             kind: crate::gui::panels::approval::ALERT_SPEC_UNLOCKED,
             text: text.to_owned(),
             icon: icon.to_owned(),
@@ -3861,7 +3946,7 @@ mod tests {
     #[test]
     fn show_spec_unlocked_notification_0x00628e10_text_is_the_rows_name_strref_text() {
         let got = show_spec_unlocked(&[5]);
-        let crate::AlertRequest::UberNotification { text, .. } = &got[0] else {
+        let crate::gui::AlertRequest::UberNotification { text, .. } = &got[0] else {
             panic!("{got:?}")
         };
         assert_eq!(text, "Templar");
@@ -3871,7 +3956,7 @@ mod tests {
     #[test]
     fn show_spec_unlocked_notification_0x00628e10_icon_is_the_rows_icon() {
         let got = show_spec_unlocked(&[5]);
-        let crate::AlertRequest::UberNotification { icon, .. } = &got[0] else {
+        let crate::gui::AlertRequest::UberNotification { icon, .. } = &got[0] else {
             panic!("{got:?}")
         };
         assert_eq!(icon, "ico_spec");
@@ -3879,9 +3964,15 @@ mod tests {
 
     /// ShowAreaUnlockedNotification run once in a world of the mode, its two strings pushed as a script does (the image
     /// first, the name on top): the alert requests it leaves.
-    fn show_area_unlocked(mode: crate::GameMode, name: &str, image: &str) -> Vec<crate::AlertRequest> {
+    fn show_area_unlocked(mode: crate::gui::GameMode, name: &str, image: &str) -> Vec<crate::gui::AlertRequest> {
         use crate::scripting::commands::SHOW_AREA_UNLOCKED_NOTIFICATION;
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         let mut w = World::default();
         w.interface.game_mode = mode;
@@ -3906,10 +3997,10 @@ mod tests {
     /// CustomIcon (0x006293DE), both as given, with no lookup.
     #[test]
     fn show_area_unlocked_notification_0x00629360_name_is_the_text_and_image_the_icon() {
-        let got = show_area_unlocked(crate::GameMode::Explore, "Orzammar", "img");
+        let got = show_area_unlocked(crate::gui::GameMode::Explore, "Orzammar", "img");
         assert_eq!(
             got,
-            [crate::AlertRequest::UberNotification {
+            [crate::gui::AlertRequest::UberNotification {
                 kind: crate::gui::panels::approval::ALERT_AREA_UNLOCKED,
                 text: "Orzammar".to_owned(),
                 icon: "img".to_owned(),
@@ -3920,10 +4011,10 @@ mod tests {
     /// 0x00629360 tests no mode: the alert is raised in the loading mode too.
     #[test]
     fn show_area_unlocked_notification_0x00629360_has_no_mode_test() {
-        let got = show_area_unlocked(crate::GameMode::Loading, "", "");
+        let got = show_area_unlocked(crate::gui::GameMode::Loading, "", "");
         assert_eq!(
             got,
-            [crate::AlertRequest::UberNotification {
+            [crate::gui::AlertRequest::UberNotification {
                 kind: crate::gui::panels::approval::ALERT_AREA_UNLOCKED,
                 text: String::new(),
                 icon: String::new(),
@@ -3973,7 +4064,13 @@ mod tests {
         cell: Value,
     ) -> (Result<(), String>, Vec<Value>) {
         use crate::scripting::commands::GET_STRING_BY_STRING_ID;
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         let mut w = World::default();
         let script = Arc::new(Script::assemble(
@@ -4026,17 +4123,24 @@ mod tests {
 
     /// PlayCutscene run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
     fn play_cutscene(cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        run_one_argument(crate::script_commands::PLAY_CUTSCENE, cells)
+        run_one_argument(crate::scripting::commands::PLAY_CUTSCENE, cells)
     }
 
     /// `command` run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
     fn run_one_argument(command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        run_one_argument_in(&mut crate::World::default(), command, cells)
+        run_one_argument_in(&mut crate::world::World::default(), command, cells)
     }
 
     /// [`run_one_argument`] over the world `w`, with no tables.
-    fn run_one_argument_in(w: &mut crate::World, command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+    fn run_one_argument_in(
+        w: &mut crate::world::World,
+        command: u16,
+        cells: &[Value],
+    ) -> (Result<(), String>, Vec<Value>) {
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args: 1 });
@@ -4051,8 +4155,8 @@ mod tests {
     #[test]
     fn set_game_mode_0x0065e4e0_fails_the_script_without_an_int() {
         use super::GameMode;
-        use crate::script_commands::SET_GAME_MODE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::SET_GAME_MODE;
+        let mut w = crate::world::World::default();
         assert!(run_one_argument_in(&mut w, SET_GAME_MODE, &[]).0.is_err());
         assert!(
             run_one_argument_in(&mut w, SET_GAME_MODE, &[Value::Float(1.0)])
@@ -4075,8 +4179,8 @@ mod tests {
     #[test]
     fn set_game_mode_0x0065e4e0_files_the_mode_unforced() {
         use super::GameMode;
-        use crate::script_commands::SET_GAME_MODE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::SET_GAME_MODE;
+        let mut w = crate::world::World::default();
         assert!(
             run_one_argument_in(&mut w, SET_GAME_MODE, &[I(GameMode::Combat as i32)])
                 .0
@@ -4090,7 +4194,7 @@ mod tests {
         w.tick(1.0);
         assert_eq!(w.interface.game_mode, GameMode::Combat);
 
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         assert!(
             run_one_argument_in(&mut w, SET_GAME_MODE, &[I(GameMode::PartyPicker as i32)])
                 .0
@@ -4106,16 +4210,19 @@ mod tests {
     #[test]
     fn set_game_mode_0x0065e4e0_pops_the_mode_alone() {
         use super::GameMode;
-        use crate::script_commands::SET_GAME_MODE;
+        use crate::scripting::commands::SET_GAME_MODE;
         let (result, stack) = run_one_argument(SET_GAME_MODE, &[I(5), I(GameMode::Combat as i32)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
     }
 
     /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), its result and the stack it leaves.
-    fn enable_weapon_trail(w: &mut crate::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::script_commands::ENABLE_WEAPON_TRAIL;
-        use crate::{Functions, Machine, Op, Script};
+    fn enable_weapon_trail(w: &mut crate::world::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
+        use crate::scripting::commands::ENABLE_WEAPON_TRAIL;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
@@ -4164,12 +4271,12 @@ mod tests {
     fn enable_weapon_trail_0x0065e420_does_nothing_for_no_creature() {
         use crate::math::Vec3;
         let (mut w, area) = crate::test_support::world();
-        let placeable = w.add(crate::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        let placeable = w.add(crate::world::ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let (result, _) = enable_weapon_trail(&mut w, &[Value::Object(placeable), I(1)]);
         assert!(result.is_ok());
         assert!(!w.get(placeable).unwrap().creature.weapon_trail);
         assert!(
-            enable_weapon_trail(&mut w, &[Value::Object(crate::OBJECT_INVALID), I(1)])
+            enable_weapon_trail(&mut w, &[Value::Object(crate::scripting::value::OBJECT_INVALID), I(1)])
                 .0
                 .is_ok()
         );
@@ -4189,8 +4296,14 @@ mod tests {
     /// (0x0065D051) and nothing pushed; the script goes on to the command after it.
     #[test]
     fn play_or_stop_music_0x0065cfd0_pops_the_name_and_goes_on() {
-        use crate::script_commands::{PLAY_MUSIC, SHOW_TUTORIAL, STOP_MUSIC};
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::scripting::commands::{PLAY_MUSIC, SHOW_TUTORIAL, STOP_MUSIC};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         for command in [PLAY_MUSIC, STOP_MUSIC] {
             let mut w = World::default();
@@ -4220,7 +4333,7 @@ mod tests {
     /// 0x60) on top fails the pop, and the command returns -639 (0x0065D034), failing the script.
     #[test]
     fn play_or_stop_music_0x0065cfd0_fails_the_script_without_a_string() {
-        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
+        use crate::scripting::commands::{PLAY_MUSIC, STOP_MUSIC};
         for command in [PLAY_MUSIC, STOP_MUSIC] {
             assert!(run_one_argument(command, &[I(3)]).0.is_err());
             assert!(run_one_argument(command, &[Value::Float(1.0)]).0.is_err());
@@ -4239,7 +4352,7 @@ mod tests {
     /// returns -639 (0x0065D034), failing the script.
     #[test]
     fn play_or_stop_music_0x0065cfd0_fails_the_script_on_an_empty_stack() {
-        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
+        use crate::scripting::commands::{PLAY_MUSIC, STOP_MUSIC};
         for command in [PLAY_MUSIC, STOP_MUSIC] {
             assert!(run_one_argument(command, &[]).0.is_err());
         }
@@ -4249,8 +4362,14 @@ mod tests {
     /// printed, and the end-credits music flag stays as it was.
     #[test]
     fn play_or_stop_music_0x0065cfd0_asks_for_no_sound() {
-        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::scripting::commands::{PLAY_MUSIC, STOP_MUSIC};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         for command in [PLAY_MUSIC, STOP_MUSIC] {
             let mut w = World::default();
@@ -4274,7 +4393,7 @@ mod tests {
     /// One cell popped, the name: the cell beneath it stays.
     #[test]
     fn play_or_stop_music_0x0065cfd0_pops_the_name_alone() {
-        use crate::script_commands::{PLAY_MUSIC, STOP_MUSIC};
+        use crate::scripting::commands::{PLAY_MUSIC, STOP_MUSIC};
         for command in [PLAY_MUSIC, STOP_MUSIC] {
             let (result, stack) = run_one_argument(command, &[I(5), Value::String("mus_a".into())]);
             assert!(result.is_ok());
@@ -4294,7 +4413,7 @@ mod tests {
     /// pushed, the interface as it was.
     #[test]
     fn play_cutscene_0x00651240_changes_nothing() {
-        use crate::script_commands::PLAY_CUTSCENE;
+        use crate::scripting::commands::PLAY_CUTSCENE;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let before = format!("{:?}", w.interface);
@@ -4319,7 +4438,7 @@ mod tests {
     /// `StackPopInteger` (CALL 0x00A2F3C0 at 0x00651793) takes the one int off the top; the cell beneath it stays.
     #[test]
     fn show_tutorial_0x00651780_pops_its_one_int_only() {
-        use crate::script_commands::SHOW_TUTORIAL;
+        use crate::scripting::commands::SHOW_TUTORIAL;
         let (result, stack) = run_one_argument(SHOW_TUTORIAL, &[I(5), I(3)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
@@ -4329,7 +4448,7 @@ mod tests {
     /// pushed, the interface as it was.
     #[test]
     fn show_tutorial_0x00651780_changes_nothing() {
-        use crate::script_commands::SHOW_TUTORIAL;
+        use crate::scripting::commands::SHOW_TUTORIAL;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let before = format!("{:?}", w.interface);
@@ -4341,7 +4460,7 @@ mod tests {
     /// 0x00651798-0x006517A1 the value -0x27F (-639), so the script fails; an int popped gives 0 and the script goes on.
     #[test]
     fn show_tutorial_0x00651780_fails_the_script_when_no_int_is_popped() {
-        use crate::script_commands::SHOW_TUTORIAL;
+        use crate::scripting::commands::SHOW_TUTORIAL;
         assert!(run_one_argument(SHOW_TUTORIAL, &[]).0.is_err());
         assert!(run_one_argument(SHOW_TUTORIAL, &[Value::Float(3.0)]).0.is_err());
         let (result, stack) = run_one_argument(SHOW_TUTORIAL, &[I(3)]);
@@ -4352,18 +4471,18 @@ mod tests {
     /// `PUSH 0x1` at 0x00651AB6 into StackPushInteger (0x00651AB8): the answer is 1, PLATFORM_PC, whatever the world.
     #[test]
     fn get_platform_0x00651ab0_pushes_one() {
-        use crate::script_commands::GET_PLATFORM;
+        use crate::scripting::commands::GET_PLATFORM;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         assert_eq!(crate::test_support::call(&mut w, hero, GET_PLATFORM, &[]), [I(1)]);
-        let mut empty = crate::World::default();
+        let mut empty = crate::world::World::default();
         assert_eq!(crate::test_support::call(&mut empty, 0, GET_PLATFORM, &[]), [I(1)]);
     }
 
     /// No pop is called between 0x00651AB0 and 0x00651ACB: a cell already on the stack stays under the pushed 1.
     #[test]
     fn get_platform_0x00651ab0_pops_nothing() {
-        use crate::script_commands::GET_PLATFORM;
+        use crate::scripting::commands::GET_PLATFORM;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let left = crate::test_support::call_counted(&mut w, hero, GET_PLATFORM, &[I(5)], 0);
@@ -4374,8 +4493,14 @@ mod tests {
     /// the call.
     #[test]
     fn get_platform_0x00651ab0_lets_the_script_go_on() {
-        use crate::script_commands::{GET_PLATFORM, SHOW_TUTORIAL};
-        use crate::{Functions, Machine, Op, Script, World};
+        use crate::scripting::commands::{GET_PLATFORM, SHOW_TUTORIAL};
+        use crate::{
+            scripting::{
+                functions::Functions,
+                machine::{Machine, Op, Script},
+            },
+            world::World,
+        };
         use std::sync::Arc;
         let mut w = World::default();
         let ops = vec![
@@ -4400,7 +4525,7 @@ mod tests {
     /// cells already there, which stay as they were.
     #[test]
     fn get_debug_helpers_enabled_0x00653c30_pushes_zero_and_pops_nothing() {
-        use crate::script_commands::GET_DEBUG_HELPERS_ENABLED;
+        use crate::scripting::commands::GET_DEBUG_HELPERS_ENABLED;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         assert_eq!(
@@ -4415,7 +4540,7 @@ mod tests {
     /// truncates: 12.9 s answers 12, under a second 0.
     #[test]
     fn get_time_0x00653c50_pushes_the_timers_whole_seconds() {
-        use crate::script_commands::GET_TIME;
+        use crate::scripting::commands::GET_TIME;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.tick(0.5);
@@ -4427,7 +4552,7 @@ mod tests {
     /// No pop between 0x00653C50 and 0x00653C8C: a cell already on the stack stays under the pushed seconds.
     #[test]
     fn get_time_0x00653c50_pops_nothing() {
-        use crate::script_commands::GET_TIME;
+        use crate::scripting::commands::GET_TIME;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.tick(3.0);
@@ -4439,7 +4564,7 @@ mod tests {
     /// with the freeze byte +0x58 set, 0x00A358F6): GetTime answers the same seconds through a cutscene, more after it.
     #[test]
     fn get_time_0x00653c50_stands_while_the_world_is_held() {
-        use crate::script_commands::GET_TIME;
+        use crate::scripting::commands::GET_TIME;
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.tick(4.0);
@@ -4457,7 +4582,7 @@ mod tests {
     /// either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
     #[test]
     fn unlock_achievement_0x00651be0_fails_the_script_when_the_pop_fails() {
-        use crate::script_commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
+        use crate::scripting::commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
         let resource = Value::Resource("ACH_A".into());
         assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[]).0.is_err());
         assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[I(7)]).0.is_err());
@@ -4474,7 +4599,7 @@ mod tests {
     /// and the script going on.
     #[test]
     fn unlock_achievement_0x00651be0_takes_its_argument_alone_and_goes_on() {
-        use crate::script_commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
+        use crate::scripting::commands::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
         let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
@@ -4487,8 +4612,8 @@ mod tests {
     /// (BL left 0 from 0x00651D23, pushed at 0x00651DD7).
     #[test]
     fn get_has_achievement_0x00651cf0_answers_0_for_a_name_not_unlocked() {
-        use crate::script_commands::GET_HAS_ACHIEVEMENT;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_HAS_ACHIEVEMENT;
+        let mut w = crate::world::World::default();
         w.interface.unlock_achievement(7, "ACH_A".to_owned());
         let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT, &[Value::String("ACH_B".into())]);
         assert!(result.is_ok());
@@ -4501,8 +4626,8 @@ mod tests {
     /// 0x00651DC2) as 1 or 0.
     #[test]
     fn get_has_achievement_0x00651cf0_by_id_answers_the_records_unlocked_byte() {
-        use crate::script_commands::GET_HAS_ACHIEVEMENT_BY_ID;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_HAS_ACHIEVEMENT_BY_ID;
+        let mut w = crate::world::World::default();
         assert_eq!(
             run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
             [I(0)]
@@ -4521,8 +4646,8 @@ mod tests {
     /// An id with no record, negative or past the records (compared unsigned, `JNC` at 0x0047A5F0), pushes 0.
     #[test]
     fn get_has_achievement_0x00651cf0_by_id_answers_0_for_an_id_without_a_record() {
-        use crate::script_commands::GET_HAS_ACHIEVEMENT_BY_ID;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_HAS_ACHIEVEMENT_BY_ID;
+        let mut w = crate::world::World::default();
         w.interface.unlock_achievement(7, "ACH_A".to_owned());
         for id in [-1, i32::MIN, 400, i32::MAX] {
             let (result, stack) = run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(id)]);
@@ -4536,7 +4661,7 @@ mod tests {
     /// no answer is pushed.
     #[test]
     fn get_has_achievement_0x00651cf0_fails_the_script_when_the_pop_fails() {
-        use crate::script_commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
+        use crate::scripting::commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
         for (command, cells) in [
             (GET_HAS_ACHIEVEMENT, vec![]),
             (GET_HAS_ACHIEVEMENT, vec![I(7)]),
@@ -4557,7 +4682,7 @@ mod tests {
     /// (0x00651DFD): the script goes on.
     #[test]
     fn get_has_achievement_0x00651cf0_pushes_one_int_over_the_stack_beneath() {
-        use crate::script_commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
+        use crate::scripting::commands::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
         let (result, stack) = run_one_argument(GET_HAS_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5), I(0)]);
@@ -4568,8 +4693,15 @@ mod tests {
 
     /// `command` run with no arguments over the cells `cells` (the last on top) in the world `w`: the run's result and
     /// the stack it leaves.
-    fn run_no_arguments_in(w: &mut crate::World, command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+    fn run_no_arguments_in(
+        w: &mut crate::world::World,
+        command: u16,
+        cells: &[Value],
+    ) -> (Result<(), String>, Vec<Value>) {
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args: 0 });
@@ -4584,14 +4716,14 @@ mod tests {
     /// (0x0065E537) and pushed as an int (CALL 0x00A2D650 at 0x0065E53B); nothing popped, the cell beneath untouched.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_pushes_the_option() {
-        use crate::script_commands::GET_AUTO_PAUSE_COMBAT_STATUS;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_AUTO_PAUSE_COMBAT_STATUS;
+        let mut w = crate::world::World::default();
         w.interface.auto_pause_combat = true;
         let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(7), I(1)]);
 
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.auto_pause_combat = false;
         let (result, stack) = run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[I(7)]);
         assert!(result.is_ok());
@@ -4603,8 +4735,8 @@ mod tests {
     #[test]
     fn play_movie_0x0065ecb0_queues_the_name_and_files_the_movie_mode() {
         use super::GameMode;
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         let before = w.interface.game_mode;
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
         assert!(result.is_ok());
@@ -4620,8 +4752,8 @@ mod tests {
     #[test]
     fn play_movie_0x0065ecb0_files_the_mode_for_an_empty_name() {
         use super::GameMode;
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("".into())]);
         assert!(result.is_ok());
         assert!(w.interface.movies.is_empty());
@@ -4634,8 +4766,8 @@ mod tests {
     /// as given, so movies a script queues one after another keep its order.
     #[test]
     fn queue_movie_0x006dc660_appends_each_name_as_given_in_order() {
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         for name in ["Intro.bik", "second", "Third.BIK"] {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
             assert!(result.is_ok());
@@ -4647,8 +4779,8 @@ mod tests {
     /// already queued left as it was, and a later name still goes behind it.
     #[test]
     fn queue_movie_0x006dc660_an_empty_name_leaves_the_list_as_it_was() {
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         for name in ["a", "", "b"] {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
             assert!(result.is_ok());
@@ -4662,8 +4794,8 @@ mod tests {
     #[test]
     fn play_movie_0x006dc680_plays_the_on_movie_event_once_per_call() {
         use crate::gui::sound::SoundRequest;
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         w.interface.sounds.clear();
         for name in ["Intro.bik", ""] {
             let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource(name.into())]);
@@ -4676,7 +4808,7 @@ mod tests {
                 SoundRequest::Engine(crate::audio::ON_MOVIE)
             ]
         );
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.sounds.clear();
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[I(1)]);
         assert!(result.is_err());
@@ -4688,8 +4820,8 @@ mod tests {
     #[test]
     fn play_movie_0x006dc680_sets_the_not_finished_byte() {
         use super::GameMode;
-        use crate::script_commands::PLAY_MOVIE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::PLAY_MOVIE;
+        let mut w = crate::world::World::default();
         assert!(!w.interface.movie.active, "fixture: no movie asked for");
         let (result, _) = run_one_argument_in(&mut w, PLAY_MOVIE, &[Value::Resource("Intro.bik".into())]);
         assert!(result.is_ok());
@@ -4709,7 +4841,7 @@ mod tests {
     fn play_movie_0x006dc680_files_the_mode_then_plays_the_event_then_sets_the_byte() {
         use super::GameMode;
         use crate::gui::sound::SoundRequest;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let earlier = SoundRequest::Stop {
             event: "earlier".into(),
         };
@@ -4731,7 +4863,7 @@ mod tests {
     /// `XOR EAX,EAX` at 0x0065ED68: 0, nothing pushed, the cell beneath the name untouched.
     #[test]
     fn play_movie_0x0065ecb0_pops_the_name_alone() {
-        use crate::script_commands::PLAY_MOVIE;
+        use crate::scripting::commands::PLAY_MOVIE;
         let (result, stack) = run_one_argument(PLAY_MOVIE, &[I(5), Value::Resource("intro".into())]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
@@ -4739,8 +4871,16 @@ mod tests {
 
     /// `command` run with `args` arguments over the cells `cells` (the last on top) in the world `w`: the run's result and
     /// the stack it leaves.
-    fn run_in(w: &mut crate::World, command: u16, args: u8, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::{Functions, Machine, Op, Script};
+    fn run_in(
+        w: &mut crate::world::World,
+        command: u16,
+        args: u8,
+        cells: &[Value],
+    ) -> (Result<(), String>, Vec<Value>) {
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args });
@@ -4753,10 +4893,10 @@ mod tests {
 
     /// A world whose hero (the controlled creature) stands in an area, and a waypoint there with a map note (+0x440) and
     /// MapNoteEnabled (+0x444) as given.
-    fn pin_world(enabled: i32) -> (crate::World, u32) {
-        use crate::ObjectType;
+    fn pin_world(enabled: i32) -> (crate::world::World, u32) {
         use crate::math::Vec3;
-        let mut w = crate::World::default();
+        use crate::world::ObjectType;
+        let mut w = crate::world::World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.get_mut(hero).unwrap().area = area;
@@ -4771,7 +4911,7 @@ mod tests {
     /// -639 (0x0065EDAF) with the waypoint untouched.
     #[test]
     fn set_map_pin_state_0x0065ed90_fails_the_script_on_a_bad_pop() {
-        use crate::script_commands::SET_MAP_PIN_STATE;
+        use crate::scripting::commands::SET_MAP_PIN_STATE;
         let (mut w, pin) = pin_world(0);
         for cells in [
             vec![],
@@ -4789,7 +4929,7 @@ mod tests {
     /// `SETNZ CL` at 0x0065EDE6 into +0x444 (0x007C4934): any non-zero as 1, 0 as 0, so the note turns off as well as on.
     #[test]
     fn set_map_pin_state_0x0065ed90_stores_the_flag_as_a_bool() {
-        use crate::script_commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
+        use crate::scripting::commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
         let (mut w, pin) = pin_world(0);
         for (flag, stored) in [(5, 1), (0, 0), (-1, 1), (1, 1), (0, 0)] {
             assert!(
@@ -4809,8 +4949,8 @@ mod tests {
     /// enabled and leaves it as it is disabled.
     #[test]
     fn set_map_pin_state_0x0065ed90_updates_the_map_note_list() {
-        use crate::panels::map::update_map_note_list;
-        use crate::script_commands::SET_MAP_PIN_STATE;
+        use crate::gui::panels::map::update_map_note_list;
+        use crate::scripting::commands::SET_MAP_PIN_STATE;
         let (mut w, pin) = pin_world(0);
         assert!(!update_map_note_list(&w, pin));
         run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(pin)])
@@ -4827,10 +4967,10 @@ mod tests {
     /// note (+0x440) and the controlled creature's area, so an enabled pin without a note or elsewhere is not listed.
     #[test]
     fn for_script_set_map_pin_state_0x007c4930_lists_only_what_update_map_note_list_admits() {
-        use crate::ObjectType;
+        use crate::gui::panels::map::update_map_note_list;
         use crate::math::Vec3;
-        use crate::panels::map::update_map_note_list;
-        use crate::script_commands::SET_MAP_PIN_STATE;
+        use crate::scripting::commands::SET_MAP_PIN_STATE;
+        use crate::world::ObjectType;
         let (mut w, noteless) = pin_world(0);
         w.get_mut(noteless).unwrap().state.insert("has_map_note", 0);
         let elsewhere_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
@@ -4849,13 +4989,13 @@ mod tests {
     /// or no object, is untouched and the command answers 0.
     #[test]
     fn set_map_pin_state_0x0065ed90_leaves_anything_not_a_waypoint() {
-        use crate::ObjectType;
         use crate::math::Vec3;
-        use crate::script_commands::SET_MAP_PIN_STATE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::SET_MAP_PIN_STATE;
+        use crate::world::ObjectType;
+        let mut w = crate::world::World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
-        for o in [c, p, crate::OBJECT_INVALID] {
+        for o in [c, p, crate::scripting::value::OBJECT_INVALID] {
             assert!(
                 run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(o)])
                     .0
@@ -4870,7 +5010,7 @@ mod tests {
     /// `XOR EAX,EAX` at 0x0065EDF1: 0, nothing pushed, the cell beneath the two arguments untouched.
     #[test]
     fn set_map_pin_state_0x0065ed90_pops_its_two_arguments_alone() {
-        use crate::script_commands::SET_MAP_PIN_STATE;
+        use crate::scripting::commands::SET_MAP_PIN_STATE;
         let (mut w, pin) = pin_world(0);
         let (result, stack) = run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(9), I(1), Value::Object(pin)]);
         assert!(result.is_ok());
@@ -4880,7 +5020,7 @@ mod tests {
     /// GetMapPinState (0x0065EE00): StackPopObject (0x0065EE10) failing returns -639 (0x0065EE19), nothing pushed.
     #[test]
     fn get_map_pin_state_0x0065ee00_fails_the_script_without_an_object() {
-        use crate::script_commands::GET_MAP_PIN_STATE;
+        use crate::scripting::commands::GET_MAP_PIN_STATE;
         let (mut w, _) = pin_world(1);
         for cells in [vec![], vec![I(1)], vec![Value::String("wp".into())]] {
             let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &cells);
@@ -4893,7 +5033,7 @@ mod tests {
     /// (0x0065ED90) leaves it.
     #[test]
     fn get_map_pin_state_0x0065ee00_reads_the_waypoints_map_note_enabled() {
-        use crate::script_commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
+        use crate::scripting::commands::{GET_MAP_PIN_STATE, SET_MAP_PIN_STATE};
         let (mut w, pin) = pin_world(1);
         assert_eq!(run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1, [I(1)]);
         let (mut w, pin) = pin_world(0);
@@ -4911,14 +5051,14 @@ mod tests {
     /// `OR ESI,-1` at 0x0065EE0D, kept by the `JZ` at 0x0065EE35: -1 for anything not a waypoint, or no object.
     #[test]
     fn get_map_pin_state_0x0065ee00_answers_minus_one_for_anything_not_a_waypoint() {
-        use crate::ObjectType;
         use crate::math::Vec3;
-        use crate::script_commands::GET_MAP_PIN_STATE;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_MAP_PIN_STATE;
+        use crate::world::ObjectType;
+        let mut w = crate::world::World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         w.get_mut(p).unwrap().state.insert("map_note_enabled", 1);
-        for o in [c, p, crate::OBJECT_INVALID] {
+        for o in [c, p, crate::scripting::value::OBJECT_INVALID] {
             let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(o)]);
             assert!(result.is_ok());
             assert_eq!(stack, [I(-1)]);
@@ -4928,7 +5068,7 @@ mod tests {
     /// The object alone popped and the one int pushed (0x0065EE44); the waypoint's state untouched.
     #[test]
     fn get_map_pin_state_0x0065ee00_pops_the_object_alone_and_changes_nothing() {
-        use crate::script_commands::GET_MAP_PIN_STATE;
+        use crate::scripting::commands::GET_MAP_PIN_STATE;
         let (mut w, pin) = pin_world(1);
         let before = w.get(pin).unwrap().state.clone();
         let (result, stack) = run_in(&mut w, GET_MAP_PIN_STATE, 1, &[I(9), Value::Object(pin)]);
@@ -4941,7 +5081,7 @@ mod tests {
     /// linked, nothing pushed.
     #[test]
     fn link_area_mini_maps_0x0065f7c0_fails_the_script_on_a_bad_pop() {
-        use crate::script_commands::LINK_AREA_MINI_MAPS;
+        use crate::scripting::commands::LINK_AREA_MINI_MAPS;
         let s = |t: &str| Value::String(t.into());
         for cells in [
             vec![],
@@ -4950,7 +5090,7 @@ mod tests {
             vec![s("b"), I(1)],
             vec![Value::Resource("b".into()), s("a")],
         ] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             assert!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.is_err());
             assert!(w.interface.minimap_links.is_empty());
         }
@@ -4960,8 +5100,8 @@ mod tests {
     /// again on a repeat (0x00602B24, 0x00602B38).
     #[test]
     fn link_area_mini_maps_0x0065f7c0_appends_the_pair_in_the_order_popped() {
-        use crate::script_commands::LINK_AREA_MINI_MAPS;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::world::World::default();
         let cells = [Value::String("lot101AR".into()), Value::String("Lot100ar".into())];
         run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
         run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).0.unwrap();
@@ -4972,8 +5112,8 @@ mod tests {
     /// `MOV AL,1` at 0x00602B4E, pushed at 0x0065F884: TRUE on every success, a repeat included.
     #[test]
     fn link_area_mini_maps_0x0065f7c0_answers_true() {
-        use crate::script_commands::LINK_AREA_MINI_MAPS;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::world::World::default();
         let cells = [Value::String("b".into()), Value::String("a".into())];
         assert_eq!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).1, [I(1)]);
         assert_eq!(run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells).1, [I(1)]);
@@ -4982,8 +5122,8 @@ mod tests {
     /// The two strings alone popped, the one int pushed above the cell beneath.
     #[test]
     fn link_area_mini_maps_0x0065f7c0_pops_its_two_strings_alone() {
-        use crate::script_commands::LINK_AREA_MINI_MAPS;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::LINK_AREA_MINI_MAPS;
+        let mut w = crate::world::World::default();
         let cells = [I(9), Value::String("b".into()), Value::String("a".into())];
         let (result, stack) = run_in(&mut w, LINK_AREA_MINI_MAPS, 2, &cells);
         assert!(result.is_ok());
@@ -4993,8 +5133,8 @@ mod tests {
     /// The option is read afresh at each call (0x0065E52C): a change between two calls shows in the second.
     #[test]
     fn get_auto_pause_combat_status_0x0065e520_follows_the_option() {
-        use crate::script_commands::GET_AUTO_PAUSE_COMBAT_STATUS;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_AUTO_PAUSE_COMBAT_STATUS;
+        let mut w = crate::world::World::default();
         w.interface.auto_pause_combat = false;
         assert_eq!(run_no_arguments_in(&mut w, GET_AUTO_PAUSE_COMBAT_STATUS, &[]).1, [I(0)]);
         w.interface.auto_pause_combat = true;
@@ -5007,8 +5147,8 @@ mod tests {
     /// 0x0066634C), zero-extended (0x00666357) and pushed as the int 1 (CALL 0x00A2D650 at 0x0066635B).
     #[test]
     fn get_show_special_move_floaties_0x00666340_pushes_1_when_on() {
-        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::world::World::default();
         w.interface.show_special_move_floaties = true;
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
         assert!(result.is_ok());
@@ -5018,8 +5158,8 @@ mod tests {
     /// GetShowSpecialMoveFloaties (0x00666340): with the option off, the int 0.
     #[test]
     fn get_show_special_move_floaties_0x00666340_pushes_0_when_off() {
-        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::world::World::default();
         w.interface.show_special_move_floaties = false;
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]);
         assert!(result.is_ok());
@@ -5030,8 +5170,8 @@ mod tests {
     /// script goes on (0 returned once the push succeeds, 0x00666360..0x00666369).
     #[test]
     fn get_show_special_move_floaties_0x00666340_pops_nothing_and_succeeds() {
-        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::world::World::default();
         w.interface.show_special_move_floaties = true;
         let cells = [I(7), Value::Float(2.5)];
         let (result, stack) = run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &cells);
@@ -5042,8 +5182,8 @@ mod tests {
     /// The option is read afresh at each call (0x0066634C): a change between two calls shows in the second.
     #[test]
     fn get_show_special_move_floaties_0x00666340_follows_the_option() {
-        use crate::script_commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
-        let mut w = crate::World::default();
+        use crate::scripting::commands::GET_SHOW_SPECIAL_MOVE_FLOATIES;
+        let mut w = crate::world::World::default();
         w.interface.show_special_move_floaties = false;
         assert_eq!(
             run_no_arguments_in(&mut w, GET_SHOW_SPECIAL_MOVE_FLOATIES, &[]).1,
@@ -5061,7 +5201,7 @@ mod tests {
     #[test]
     fn get_achievement_count_0x00666810_pushes_the_records_count() {
         use crate::scripting::commands::GET_ACHIEVEMENT_COUNT_BY_ID;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.achievement_counts.insert(7, 3);
         w.interface.achievement_counts.insert(8, 11);
         let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(5), I(7)]);
@@ -5100,7 +5240,10 @@ mod tests {
     #[test]
     fn get_achievement_count_0x00666810_reads_the_count_increment_keeps() {
         use crate::scripting::commands::{GET_ACHIEVEMENT_COUNT_BY_ID, INCREMENT_ACHIEVEMENT_COUNT_BY_ID};
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         use std::sync::Arc;
         let mut ops = Vec::new();
         for _ in 0..2 {
@@ -5118,7 +5261,7 @@ mod tests {
         }
         ops.push(Op::Retn);
         let script = Arc::new(Script::assemble("test", ops));
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let mut machine = Machine::default();
         let mut functions = Functions::new(&mut w);
         functions.data = Some(&OneAchievement);
@@ -5132,7 +5275,7 @@ mod tests {
     #[test]
     fn get_achievement_count_0x00666810_answers_0_for_an_id_without_a_count() {
         use crate::scripting::commands::GET_ACHIEVEMENT_COUNT_BY_ID;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.achievement_counts.insert(7, 3);
         for id in [0, 8, -1, 100_000] {
             let (result, stack) = run_one_argument_in(&mut w, GET_ACHIEVEMENT_COUNT_BY_ID, &[I(id)]);
@@ -5156,7 +5299,7 @@ mod tests {
     fn get_game_plot_assist_0x00666b10_pushes_the_option_as_it_is() {
         use crate::scripting::commands::GET_GAME_PLOT_ASSIST;
         for level in [0, 1, 2, 7, -3] {
-            let mut w = crate::World::default();
+            let mut w = crate::world::World::default();
             w.interface.plot_assist = level;
             let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]);
             assert!(result.is_ok());
@@ -5169,7 +5312,7 @@ mod tests {
     #[test]
     fn get_game_plot_assist_0x00666b10_pops_nothing_and_succeeds() {
         use crate::scripting::commands::GET_GAME_PLOT_ASSIST;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.plot_assist = 2;
         let cells = [I(7), Value::String("s".into())];
         let (result, stack) = run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &cells);
@@ -5181,7 +5324,7 @@ mod tests {
     #[test]
     fn get_game_plot_assist_0x00666b10_follows_the_option() {
         use crate::scripting::commands::GET_GAME_PLOT_ASSIST;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.interface.plot_assist = 0;
         assert_eq!(run_no_arguments_in(&mut w, GET_GAME_PLOT_ASSIST, &[]).1, [I(0)]);
         w.interface.plot_assist = 2;
@@ -5193,7 +5336,7 @@ mod tests {
     #[test]
     fn get_time_played_second_0x00666b40_pushes_the_play_time() {
         use crate::scripting::commands::GET_PLAY_TIME;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.tick(5.0);
         w.reset_play_time();
         w.tick(47.0);
@@ -5207,7 +5350,7 @@ mod tests {
     #[test]
     fn get_time_played_second_0x00666b40_counts_whole_seconds_crossed() {
         use crate::scripting::commands::GET_PLAY_TIME;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.tick(10.7);
         w.reset_play_time();
         w.tick(10.9);
@@ -5221,7 +5364,7 @@ mod tests {
     #[test]
     fn get_time_played_second_0x00666b40_reading_does_not_reset_the_count() {
         use crate::scripting::commands::GET_PLAY_TIME;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.reset_play_time();
         w.tick(4.0);
         assert_eq!(run_no_arguments_in(&mut w, GET_PLAY_TIME, &[]).1, [I(4)]);
@@ -5235,7 +5378,7 @@ mod tests {
     #[test]
     fn get_time_played_second_0x00666b40_pops_nothing_and_succeeds() {
         use crate::scripting::commands::GET_PLAY_TIME;
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.reset_play_time();
         w.tick(2.0);
         let cells = [I(9), Value::Float(1.5)];
@@ -5277,9 +5420,12 @@ mod tests {
     }
 
     /// SetLocName run as a script runs it: whether the command succeeded, and the stack it left.
-    fn set_loc_name_run(w: &mut crate::World, args: &[Value]) -> (bool, Vec<Value>) {
-        use crate::script_commands::SET_LOC_NAME;
-        use crate::{Functions, Machine, Op, Script};
+    fn set_loc_name_run(w: &mut crate::world::World, args: &[Value]) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::SET_LOC_NAME;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_LOC_NAME,
@@ -5293,7 +5439,7 @@ mod tests {
         (ran.is_ok(), machine.stack().to_vec())
     }
 
-    fn name_strref(w: &mut crate::World, o: u32) -> Vec<Value> {
+    fn name_strref(w: &mut crate::world::World, o: u32) -> Vec<Value> {
         let hero = w.hero();
         crate::test_support::call(
             w,
@@ -5321,7 +5467,7 @@ mod tests {
     /// 0x00664440: the LocString is built with empty text (`LocString::LocString` 0x004D1C70), so a name SetName gave is gone.
     #[test]
     fn set_loc_name_0x00664440_clears_the_name_set_name_gave() {
-        use crate::script_commands::{GET_NAME, SET_NAME};
+        use crate::scripting::commands::{GET_NAME, SET_NAME};
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
@@ -5338,7 +5484,7 @@ mod tests {
     /// waypoint take the name as a creature does.
     #[test]
     fn set_loc_name_0x00664440_names_any_kind_of_object() {
-        use crate::ObjectType;
+        use crate::world::ObjectType;
         let (mut w, area) = crate::test_support::world();
         for kind in [ObjectType::Placeable, ObjectType::Waypoint, ObjectType::Item] {
             let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
@@ -5366,7 +5512,10 @@ mod tests {
     fn set_loc_name_0x00664440_no_object_does_nothing_and_succeeds() {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
-        let (ok, stack) = set_loc_name_run(&mut w, &[Value::Object(crate::OBJECT_INVALID), I(1234)]);
+        let (ok, stack) = set_loc_name_run(
+            &mut w,
+            &[Value::Object(crate::scripting::value::OBJECT_INVALID), I(1234)],
+        );
         assert!(ok, "the command does not fail");
         assert!(stack.is_empty());
         assert_eq!(name_strref(&mut w, c), [I(-1)], "no other object named");
@@ -5390,9 +5539,9 @@ mod tests {
     /// 104 of type 5 (no vector of its own).
     struct ClearRows;
 
-    impl crate::Data for ClearRows {
+    impl crate::world::game::Data for ClearRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            use crate::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
+            use crate::game::combat::abilities::{ITEM, SKILL, SPELL, TALENT};
             if table != 1 || column != "AbilityType" {
                 return None;
             }
@@ -5415,9 +5564,12 @@ mod tests {
 
     /// CharGen_ClearAbilityList run by the hero over `cells` (after a 5 pushed below them) as an ACTION of `cells.len()`
     /// arguments, with [`ClearRows`]: whether it succeeded, and the stack it left.
-    fn clear_ability_list_run(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::script_commands::CHAR_GEN_CLEAR_ABILITY_LIST;
-        use crate::{Functions, Machine, Op, Script};
+    fn clear_ability_list_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::CHAR_GEN_CLEAR_ABILITY_LIST;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -5435,7 +5587,7 @@ mod tests {
     }
 
     /// An object of `kind` holding abilities 100 to 103 (talent, spell, skill, item).
-    fn holder(w: &mut crate::World, area: u32, kind: crate::ObjectType) -> u32 {
+    fn holder(w: &mut crate::world::World, area: u32, kind: crate::world::ObjectType) -> u32 {
         let o = w.add(kind, "o", "o", area, crate::math::Vec3::ZERO);
         for a in [100, 101, 102, 103] {
             w.get_mut(o).unwrap().abilities.add_ability(a);
@@ -5443,7 +5595,7 @@ mod tests {
         o
     }
 
-    fn held(w: &crate::World, o: u32) -> Vec<i32> {
+    fn held(w: &crate::world::World, o: u32) -> Vec<i32> {
         let mut v: Vec<i32> = w.get(o).unwrap().abilities.iter().copied().collect();
         v.sort_unstable();
         v
@@ -5453,14 +5605,14 @@ mod tests {
     /// 0x0066A141): kind 1 to 3 empties that vector alone (talents, spells, skills), the others kept.
     #[test]
     fn clear_ability_list_0x0066a0d0_kind_1_to_3_empties_that_vector() {
-        use crate::combat::abilities::{SKILL, SPELL, TALENT};
+        use crate::game::combat::abilities::{SKILL, SPELL, TALENT};
         for (kind, left) in [
             (TALENT, [101, 102, 103]),
             (SPELL, [100, 102, 103]),
             (SKILL, [100, 101, 103]),
         ] {
             let (mut w, area) = crate::test_support::world();
-            let c = holder(&mut w, area, crate::ObjectType::Creature);
+            let c = holder(&mut w, area, crate::world::ObjectType::Creature);
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);
             assert_eq!(held(&w, c), left, "kind {kind}");
@@ -5472,12 +5624,12 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_without_a_kind_clears_as_kind_0() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
         let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c)]);
         assert!(ok);
         assert_eq!(stack, [I(5)], "the 5 below is not popped as the kind");
         assert_eq!(held(&w, c), [103]);
-        let d = holder(&mut w, area, crate::ObjectType::Creature);
+        let d = holder(&mut w, area, crate::world::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(d), I(0)]);
         assert!(ok);
         assert_eq!(held(&w, d), [103], "an explicit 0 the same");
@@ -5488,9 +5640,9 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
-        let p = holder(&mut w, area, crate::ObjectType::Placeable);
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
-        for o in [p, crate::OBJECT_INVALID, 0x7FFF_0000] {
+        let p = holder(&mut w, area, crate::world::ObjectType::Placeable);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
+        for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(o), I(0)]);
             assert!(ok, "{o:#x}");
             assert_eq!(stack, [I(5)]);
@@ -5503,7 +5655,7 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_a_first_cell_no_object_fails() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[I(c as i32), I(0)]);
         assert!(!ok);
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
@@ -5513,7 +5665,7 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_a_kind_no_int_fails() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
         assert!(!ok);
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
@@ -5523,10 +5675,10 @@ mod tests {
     /// at 0x0071F17C), leaves the loop's bounds at 0..0: nothing removed, the item abilities' kind 4 included.
     #[test]
     fn clear_ability_list_0x0071f160_a_kind_of_4_or_more_or_negative_clears_nothing() {
-        use crate::combat::abilities::ITEM;
+        use crate::game::combat::abilities::ITEM;
         for kind in [ITEM, 5, -1] {
             let (mut w, area) = crate::test_support::world();
-            let c = holder(&mut w, area, crate::ObjectType::Creature);
+            let c = holder(&mut w, area, crate::world::ObjectType::Creature);
             let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), I(kind)]);
             assert!(ok);
             assert_eq!(held(&w, c), [100, 101, 102, 103], "kind {kind}");
@@ -5537,7 +5689,7 @@ mod tests {
     /// type is outside 1 to 4 is held in the talents' vector, so kind 1 and kind 0 remove it and kind 3 does not.
     #[test]
     fn clear_ability_list_0x0071f160_a_type_past_4_is_in_the_talents_vector() {
-        use crate::combat::abilities::{SKILL, TALENT};
+        use crate::game::combat::abilities::{SKILL, TALENT};
         for (kind, left) in [(TALENT, vec![101]), (0, vec![]), (SKILL, vec![101, 104])] {
             let (mut w, area) = crate::test_support::world();
             let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
@@ -5556,7 +5708,7 @@ mod tests {
     fn clear_ability_list_0x0071f160_empties_the_removed_abilities_quickslots() {
         use crate::gui::quickbar::QuickSlot;
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
         let bar = w.interface.quickbars.entry(c).or_default();
         bar.slots.insert((0, 0), QuickSlot::ability(100));
         bar.slots.insert((0, 1), QuickSlot::ability(103));
@@ -5575,16 +5727,19 @@ mod tests {
     #[test]
     fn clear_ability_list_0x0066a0d0_pushes_nothing() {
         let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::ObjectType::Creature);
+        let c = holder(&mut w, area, crate::world::ObjectType::Creature);
         let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c), I(2)]);
         assert!(ok);
         assert_eq!(stack, [I(5)]);
     }
 
     /// GetCanLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
-    fn get_can_level_up_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::script_commands::GET_CAN_LEVEL_UP;
-        use crate::{Functions, Machine, Op, Script};
+    fn get_can_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::GET_CAN_LEVEL_UP;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -5603,14 +5758,14 @@ mod tests {
 
     /// A creature given `points` attribute points (property 34, base) and run through SetCanLevelUp, which works the flag
     /// out (`UpdateCanLevelUp` 0x006ACA10).
-    fn leveller(w: &mut crate::World, area: u32, points: f32) -> u32 {
+    fn leveller(w: &mut crate::world::World, area: u32, points: f32) -> u32 {
         let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
         set_points(w, c, points);
         c
     }
 
-    fn set_points(w: &mut crate::World, c: u32, points: f32) {
-        use crate::script_commands::SET_CAN_LEVEL_UP;
+    fn set_points(w: &mut crate::world::World, c: u32, points: f32) {
+        use crate::scripting::commands::SET_CAN_LEVEL_UP;
         w.get_mut(c)
             .unwrap()
             .properties
@@ -5658,12 +5813,18 @@ mod tests {
     #[test]
     fn get_can_level_up_0x0066b8a0_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        let p = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         w.interface.can_level_up.insert(p);
         let gone = leveller(&mut w, area, 1.0);
         assert_eq!(get_can_level_up_run(&mut w, Value::Object(gone)).1, [I(5), I(1)]);
         w.destroy(gone);
-        for o in [p, gone, crate::OBJECT_INVALID, 0x7FFF_0000] {
+        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             assert_eq!(
                 get_can_level_up_run(&mut w, Value::Object(o)),
                 (true, vec![I(5), I(0)]),
@@ -5693,9 +5854,12 @@ mod tests {
 
     /// SetCanLevelUp run by the hero over `cells` (the first on top, after a 5 pushed below them) with `args` arguments:
     /// whether it succeeded, and the stack it left.
-    fn set_can_level_up_run(w: &mut crate::World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
-        use crate::script_commands::SET_CAN_LEVEL_UP;
-        use crate::{Functions, Machine, Op, Script};
+    fn set_can_level_up_run(w: &mut crate::world::World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::SET_CAN_LEVEL_UP;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -5711,7 +5875,7 @@ mod tests {
     }
 
     /// A creature with `points` attribute points (base), its flag not yet worked out.
-    fn with_attribute_points(w: &mut crate::World, area: u32, points: f32) -> u32 {
+    fn with_attribute_points(w: &mut crate::world::World, area: u32, points: f32) -> u32 {
         use crate::gui::levelup::ATTRIBUTE_POINTS;
         let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
         w.get_mut(c)
@@ -5756,9 +5920,15 @@ mod tests {
     #[test]
     fn set_can_level_up_0x00662ea0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        let p = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         w.interface.can_level_up.insert(p);
-        for o in [p, crate::OBJECT_INVALID, 0x7FFF_0000] {
+        for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             w.interface.level_up_notices.clear();
             assert_eq!(
                 set_can_level_up_run(&mut w, &[Value::Object(o), I(0)], 2),
@@ -5799,9 +5969,12 @@ mod tests {
     }
 
     /// SetAutoLevelUp run by the hero over `cells` (after a 5 pushed below them): whether it succeeded, and the stack it left.
-    fn set_auto_level_up_run(w: &mut crate::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::script_commands::SET_AUTO_LEVEL_UP;
-        use crate::{Functions, Machine, Op, Script};
+    fn set_auto_level_up_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::SET_AUTO_LEVEL_UP;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops = vec![Op::Const(I(5))];
         ops.extend(cells.iter().rev().cloned().map(Op::Const));
         ops.push(Op::Action {
@@ -5816,13 +5989,18 @@ mod tests {
         (ran.is_ok(), machine.stack().to_vec())
     }
 
-    fn get_auto_level_up(w: &mut crate::World, o: u32) -> Vec<Value> {
+    fn get_auto_level_up(w: &mut crate::world::World, o: u32) -> Vec<Value> {
         let hero = w.hero();
-        crate::test_support::call(w, hero, crate::script_commands::GET_AUTO_LEVEL_UP, &[Value::Object(o)])
+        crate::test_support::call(
+            w,
+            hero,
+            crate::scripting::commands::GET_AUTO_LEVEL_UP,
+            &[Value::Object(o)],
+        )
     }
 
     /// A creature with the party's per-member data (+0x1B4, the quick bars here).
-    fn member(w: &mut crate::World, area: u32) -> u32 {
+    fn member(w: &mut crate::world::World, area: u32) -> u32 {
         let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
         w.interface.quickbars.insert(c, Default::default());
         c
@@ -5857,12 +6035,18 @@ mod tests {
     #[test]
     fn set_auto_level_up_0x0066b900_anything_not_a_creature_changes_nothing() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        let p = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         w.interface.quickbars.insert(p, Default::default());
         let gone = member(&mut w, area);
         w.destroy(gone);
         w.interface.quickbars.insert(gone, Default::default());
-        for o in [p, gone, crate::OBJECT_INVALID, 0x7FFF_0000] {
+        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             let (ok, stack) = set_auto_level_up_run(&mut w, &[Value::Object(o), I(1)]);
             assert!(ok, "{o:#x}");
             assert_eq!(stack, [I(5)]);
@@ -5901,9 +6085,12 @@ mod tests {
     }
 
     /// GetAutoLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
-    fn get_auto_level_up_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::script_commands::GET_AUTO_LEVEL_UP;
-        use crate::{Functions, Machine, Op, Script};
+    fn get_auto_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::GET_AUTO_LEVEL_UP;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -5947,7 +6134,13 @@ mod tests {
     #[test]
     fn get_auto_level_up_0x0066b980_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(crate::ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        let p = w.add(
+            crate::world::ObjectType::Placeable,
+            "p",
+            "p",
+            area,
+            crate::math::Vec3::ZERO,
+        );
         w.interface.quickbars.insert(p, Default::default());
         w.interface.auto_level_up.insert(p, 1);
         let gone = member(&mut w, area);
@@ -5956,7 +6149,7 @@ mod tests {
         w.destroy(gone);
         w.interface.quickbars.insert(gone, Default::default());
         w.interface.auto_level_up.insert(gone, 2);
-        for o in [p, gone, crate::OBJECT_INVALID, 0x7FFF_0000] {
+        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
             assert_eq!(
                 get_auto_level_up_run(&mut w, Value::Object(o)),
                 (true, vec![I(5), I(0)]),
@@ -5986,9 +6179,12 @@ mod tests {
     }
 
     /// Runs 5 then `cell` then OpenStore then `Retn` in `w`: whether the run succeeded, the stack left and the log.
-    fn open_store_run(w: &mut crate::World, cell: Value) -> (bool, Vec<Value>, Vec<String>) {
+    fn open_store_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>, Vec<String>) {
         use crate::scripting::commands::OPEN_STORE;
-        use crate::{Functions, Machine, Op, Script};
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let ops = vec![
             Op::Const(I(5)),
             Op::Const(cell),
@@ -6006,7 +6202,7 @@ mod tests {
         (ran, machine.stack().to_vec(), log)
     }
 
-    fn add_object(w: &mut crate::World, kind: crate::ObjectType) -> u32 {
+    fn add_object(w: &mut crate::world::World, kind: crate::world::ObjectType) -> u32 {
         let module = w.module();
         w.add(kind, "o", "o", module, crate::math::Vec3::ZERO)
     }
@@ -6016,8 +6212,8 @@ mod tests {
     /// full-screen `Store` GUI: the store screen opens over that store.
     #[test]
     fn open_store_0x0065a8b0_opens_the_store_screen_over_a_store() {
-        let mut w = crate::World::default();
-        let store = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let store = add_object(&mut w, crate::world::ObjectType::Store);
         let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
         assert!(ran);
         assert_eq!(w.interface.store, Some(store));
@@ -6028,9 +6224,9 @@ mod tests {
     /// unconditionally (`TokenManager::SetObject` at 0x007EBA41 overwrites), so a second store opened replaces the first.
     #[test]
     fn handle_message_open_store_message_0x007eb9d0_a_later_store_rebinds_the_token() {
-        let mut w = crate::World::default();
-        let first = add_object(&mut w, crate::ObjectType::Store);
-        let second = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let first = add_object(&mut w, crate::world::ObjectType::Store);
+        let second = add_object(&mut w, crate::world::ObjectType::Store);
         open_store_run(&mut w, Value::Object(first));
         assert_eq!(w.interface.store, Some(first));
         let (ran, _, log) = open_store_run(&mut w, Value::Object(second));
@@ -6046,8 +6242,8 @@ mod tests {
     /// 0x007EBA9F, no test before it): opening the store already bound asks again, still over that store.
     #[test]
     fn handle_message_open_store_message_0x007eb9d0_asks_for_the_screen_each_time() {
-        let mut w = crate::World::default();
-        let store = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let store = add_object(&mut w, crate::world::ObjectType::Store);
         for _ in 0..2 {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(store));
             assert!(ran);
@@ -6060,10 +6256,10 @@ mod tests {
     /// opened, and a store opened before is kept.
     #[test]
     fn open_store_0x0065a8b0_an_object_that_is_no_store_opens_nothing() {
-        let mut w = crate::World::default();
-        let store = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let store = add_object(&mut w, crate::world::ObjectType::Store);
         let hero = w.hero();
-        let chest = add_object(&mut w, crate::ObjectType::Placeable);
+        let chest = add_object(&mut w, crate::world::ObjectType::Placeable);
         for o in [hero, chest] {
             let (ran, _, log) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x} does not fail the command");
@@ -6079,10 +6275,10 @@ mod tests {
     /// store open nothing, and the command succeeds.
     #[test]
     fn open_store_0x0065a8b0_an_id_with_no_object_opens_nothing() {
-        let mut w = crate::World::default();
-        let gone = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let gone = add_object(&mut w, crate::world::ObjectType::Store);
         w.destroy(gone);
-        for o in [crate::OBJECT_INVALID, 0x7FFF_0000, gone] {
+        for o in [crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000, gone] {
             let (ran, _, _) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x}");
             assert_eq!(w.interface.store, None, "{o:#x}");
@@ -6093,7 +6289,7 @@ mod tests {
     /// (0x0065A8E8), before anything is looked up: nothing opens.
     #[test]
     fn open_store_0x0065a8b0_a_cell_that_is_no_object_fails() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         for cell in [I(1), Value::Float(1.0), Value::String("store".into())] {
             let (ran, _, _) = open_store_run(&mut w, cell);
             assert!(!ran);
@@ -6105,10 +6301,10 @@ mod tests {
     /// argument is all that is left, whether the object was a store or not.
     #[test]
     fn open_store_0x0065a8b0_pops_its_object_and_pushes_nothing() {
-        let mut w = crate::World::default();
-        let store = add_object(&mut w, crate::ObjectType::Store);
+        let mut w = crate::world::World::default();
+        let store = add_object(&mut w, crate::world::ObjectType::Store);
         let hero = w.hero();
-        for o in [store, hero, crate::OBJECT_INVALID] {
+        for o in [store, hero, crate::scripting::value::OBJECT_INVALID] {
             let (ran, stack, _) = open_store_run(&mut w, Value::Object(o));
             assert!(ran, "{o:#x}");
             assert_eq!(stack, [I(5)], "{o:#x}");
@@ -6119,7 +6315,7 @@ mod tests {
     /// row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
     struct Hints;
 
-    impl crate::Data for Hints {
+    impl crate::world::game::Data for Hints {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -6143,9 +6339,12 @@ mod tests {
     }
 
     /// Runs SetDeathHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
-    fn set_death_hint_with(w: &mut crate::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
-        use crate::script_commands::SET_DEATH_HINT;
-        use crate::{Functions, Machine, Op, Script};
+    fn set_death_hint_with(w: &mut crate::world::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::SET_DEATH_HINT;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_DEATH_HINT,
@@ -6173,7 +6372,7 @@ mod tests {
     /// One argument: the table stays 205, deathhints (0x00660E1D), the second pop skipped (`JL` at 0x00660E25).
     #[test]
     fn set_death_hint_0x00660dc0_takes_table_205_with_one_argument() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_death_hint_with(&mut w, &[I(2)], true);
         assert!(ran);
         assert_eq!(w.interface.death_hint, Some(20502));
@@ -6182,7 +6381,7 @@ mod tests {
     /// Two arguments: the second is popped (0x00660E32) and is the table.
     #[test]
     fn set_death_hint_0x00660dc0_takes_the_second_argument_as_the_table() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_death_hint_with(&mut w, &[I(2), I(272)], true);
         assert!(ran);
         assert_eq!(w.interface.death_hint, Some(27202));
@@ -6191,7 +6390,7 @@ mod tests {
     /// The StrRef read is made a LocString as it is (0x00660E88-0x00660E91): 0 and a negative one are set too.
     #[test]
     fn set_death_hint_0x00660dc0_sets_a_strref_of_0_or_below() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(1)], true);
         set_death_hint_with(&mut w, &[I(5)], true);
         assert_eq!(w.interface.death_hint, Some(0));
@@ -6202,7 +6401,7 @@ mod tests {
     /// A row the table has not: the getter answers false (`JZ` at 0x00660E86) and the earlier hint stays.
     #[test]
     fn set_death_hint_0x00660dc0_keeps_the_hint_for_a_row_not_found() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(3)], true);
         let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
@@ -6213,7 +6412,7 @@ mod tests {
     /// tables at all.
     #[test]
     fn set_death_hint_0x00660dc0_keeps_the_hint_for_a_table_not_found() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(3), I(272)], true);
         let (ran, _) = set_death_hint_with(&mut w, &[I(3), I(17)], true);
         assert!(ran);
@@ -6227,9 +6426,9 @@ mod tests {
     /// hint, not the one from before the close; a row found sets its own.
     #[test]
     fn set_death_hint_0x00660dc0_after_gui_death_close_0x0072e250_keeps_the_emptied_hint() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_death_hint_with(&mut w, &[I(3)], true);
-        crate::screens::gui_death_close(&mut w.interface);
+        crate::game_modes::screens::gui_death_close(&mut w.interface);
         let (ran, _) = set_death_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
         assert_eq!(w.interface.death_hint, None);
@@ -6241,7 +6440,7 @@ mod tests {
     /// or a table that is not an int.
     #[test]
     fn set_death_hint_0x00660dc0_pushes_nothing_and_fails_a_failed_pop() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = set_death_hint_with(&mut w, &[I(1), I(205)], true);
         assert!(ran);
         assert!(stack.is_empty());
@@ -6253,9 +6452,12 @@ mod tests {
     }
 
     /// Runs SetLoadHint with `cells` (the first on top) and the [`Hints`] host, or none: whether it ran and the stack left.
-    fn set_load_hint_with(w: &mut crate::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
-        use crate::script_commands::SET_LOAD_HINT;
-        use crate::{Functions, Machine, Op, Script};
+    fn set_load_hint_with(w: &mut crate::world::World, cells: &[Value], host: bool) -> (bool, Vec<Value>) {
+        use crate::scripting::commands::SET_LOAD_HINT;
+        use crate::scripting::{
+            functions::Functions,
+            machine::{Machine, Op, Script},
+        };
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: SET_LOAD_HINT,
@@ -6278,7 +6480,7 @@ mod tests {
     fn set_load_hint_0x00660ee0_reads_the_rows_strref_by_its_hash() {
         assert_eq!(super::set_load_hint(&Hints, 272, 3), Some(27203));
         assert_eq!(super::set_load_hint(&Hints, 206, 1), Some(20601));
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_load_hint_with(&mut w, &[I(2), I(272)], true);
         assert!(ran);
         assert_eq!(w.interface.load_hint, Some(27202));
@@ -6287,7 +6489,7 @@ mod tests {
     /// One argument: the table stays 206, loadhints (0x00660F3D), the second pop skipped (`JL` at 0x00660F45).
     #[test]
     fn set_load_hint_0x00660ee0_takes_table_206_with_one_argument() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, _) = set_load_hint_with(&mut w, &[I(2)], true);
         assert!(ran);
         assert_eq!(w.interface.load_hint, Some(20602));
@@ -6296,7 +6498,7 @@ mod tests {
     /// The StrRef read is made a LocString as it is (0x00660FA8-0x00660FB1): 0 and a negative one are set too.
     #[test]
     fn set_load_hint_0x00660ee0_sets_a_strref_of_0_or_below() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_load_hint_with(&mut w, &[I(1)], true);
         set_load_hint_with(&mut w, &[I(5)], true);
         assert_eq!(w.interface.load_hint, Some(0));
@@ -6308,7 +6510,7 @@ mod tests {
     /// all: the command succeeds and the earlier hint stays.
     #[test]
     fn set_load_hint_0x00660ee0_keeps_the_hint_for_a_row_or_table_not_found() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_load_hint_with(&mut w, &[I(3)], true);
         let (ran, _) = set_load_hint_with(&mut w, &[I(99)], true);
         assert!(ran);
@@ -6324,7 +6526,7 @@ mod tests {
     /// Each found row replaces the hint whole: the last found is kept, and the death hint's command leaves it.
     #[test]
     fn set_load_hint_0x00660ee0_the_last_found_row_wins() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         set_load_hint_with(&mut w, &[I(3)], true);
         set_load_hint_with(&mut w, &[I(4), I(272)], true);
         assert_eq!(w.interface.load_hint, Some(27204));
@@ -6337,7 +6539,7 @@ mod tests {
     /// The command pushes nothing (0x00660FD7); a failed pop of either int fails it (-639, 0x00660F20) and sets nothing.
     #[test]
     fn set_load_hint_0x00660ee0_pushes_nothing_and_fails_a_failed_pop() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let (ran, stack) = set_load_hint_with(&mut w, &[I(1), I(206)], true);
         assert!(ran);
         assert!(stack.is_empty());

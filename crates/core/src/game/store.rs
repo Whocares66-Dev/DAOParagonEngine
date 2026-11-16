@@ -184,11 +184,11 @@ pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
         // own as the default, which is 0 (the template load 0x007572D0 reads Droppable and Stealable with 0, and no `.uti`
         // of the install has either), so a stocked item is neither. Its Infinite is read there too, the item's own (0) the
         // default, so an entry without it is not infinite.
-        let entry = crate::items::TemplateItem {
+        let entry = crate::game::items::TemplateItem {
             resref: it.resref.clone(),
             stack: it.stack,
             infinite: Some(it.infinite),
-            ..crate::items::TemplateItem::default()
+            ..crate::game::items::TemplateItem::default()
         };
         f.add_listed(store, &entry);
     }
@@ -215,14 +215,14 @@ pub struct SavedStoreState<'a> {
     /// The item list's MaxItems (16226), none where the record lacks it.
     pub max_items: Option<i32>,
     /// The stock as left (SavegameStoreItemList 0x3F1C, 16156).
-    pub items: &'a [crate::SavedItem],
+    pub items: &'a [crate::game::items::saved::SavedItem],
 }
 
 /// `Store::LoadFromStruct` (0x007EC0B0): a store's saved state over its template's. The object's fields
 /// (`CCObject::LoadFromStruct` 0x00698ED0), then MarkDown, MarkUp, StoreGold and MaxBuyPrice, each read with the current
 /// value as its default (`GetRawDword` 0x0047C8E0), then WillNotBuy's and WillOnlyBuy's rows appended to the template's,
 /// then the item list through the location's load (slot 0x18 at 0x007EC293: MaxItems into the limit, then every item into
-/// the store's pack), and last the limit set to [`NO_ITEM_LIMIT`](crate::items::NO_ITEM_LIMIT) (`PUSH -0x1` at 0x007EC297,
+/// the store's pack), and last the limit set to [`NO_ITEM_LIMIT`](crate::game::items::NO_ITEM_LIMIT) (`PUSH -0x1` at 0x007EC297,
 /// `SetMaxInventorySize` at 0x007EC299), whatever MaxItems said.
 ///
 /// The engine appends the rows without a test (`push_back` 0x007EC1A9, the store at 0x007EC238 or the insert at
@@ -259,9 +259,9 @@ pub fn store_load_from_struct(f: &mut Functions<'_>, store: u32, saved: &SavedSt
         f.world.set_max_slots(store, slots);
     }
     for item in saved.items {
-        crate::restore_item(f, store, item, crate::Holding::Pack);
+        crate::game::items::saved::restore_item(f, store, item, crate::game::items::saved::Holding::Pack);
     }
-    f.world.set_max_slots(store, crate::items::NO_ITEM_LIMIT); // CALL 0x007CA4F0
+    f.world.set_max_slots(store, crate::game::items::NO_ITEM_LIMIT); // CALL 0x007CA4F0
 }
 
 /// The creature `seller` sells `n` of an item to the store (SellItemMessage's creature, `Store::SellItem` 0x007EC2C0): the
@@ -300,14 +300,14 @@ pub fn sell(f: &mut Functions<'_>, store: u32, seller: u32, item: u32, n: i32) -
     // at state 1 becomes 0 and merges into the store's stock.
     let was = trade_of(f.world, sold);
     set_trade(f.world, sold, if was == 1 { 0 } else { 2 });
-    if crate::items::loot::container_acquire_item(f, store, sold)
+    if crate::game::items::loot::container_acquire_item(f, store, sold)
         .moved
         .is_empty()
     {
         set_trade(f.world, sold, was);
         // Back where it was: a part merged into its stack again.
         if sold != item {
-            crate::items::destroy_item(f, sold);
+            crate::game::items::destroy_item(f, sold);
             if let Some(i) = f.item_mut(item) {
                 i.stack += n;
             }
@@ -386,7 +386,7 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
 
 /// The global item flags a purchase runs under, from the removal to the last move: the events delivered at once and no
 /// "Items received" alert, `g_inventoryFlags |= 0x404` (0x007ECFA2), put back after (0x007ED1D4).
-const BUY_ITEM_FLAGS: u32 = crate::items::DELIVER_NOW | crate::items::NO_ALERT;
+const BUY_ITEM_FLAGS: u32 = crate::game::items::DELIVER_NOW | crate::game::items::NO_ALERT;
 
 /// The items of `holder` in the same stacking group (the item's `StackingGroupID`, +0x600) as `item`, in list order, the item
 /// itself among them: what the store handlers walk for a count of items that do not stack.
@@ -593,7 +593,9 @@ pub fn close(f: &mut Functions<'_>, store: u32) {
                 f.take_item(item);
             }
             for &item in &items {
-                f.with_flags(crate::items::NO_CAN_ADD, |f| crate::items::add_item_to(f, item, to));
+                f.with_flags(crate::game::items::NO_CAN_ADD, |f| {
+                    crate::game::items::add_item_to(f, item, to)
+                });
             }
         }
     });
@@ -610,12 +612,12 @@ pub fn gui_store_close(f: &mut Functions<'_>) {
 
 /// The global item flags the store's close runs under: no inventory events and no "Items received" alert, `g_inventoryFlags |= 6`
 /// (0x007ECB09).
-const CLOSE_FLAGS: u32 = crate::items::NO_EVENTS | crate::items::NO_ALERT;
+const CLOSE_FLAGS: u32 = crate::game::items::NO_EVENTS | crate::game::items::NO_ALERT;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::math::Vec3;
     use crate::world::game::Data;
 
@@ -719,12 +721,12 @@ mod tests {
     fn a_store_with_ninety_six_items_still_takes_a_sale() {
         let mut s = scene(stock_of(&[], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::items::loot::BACKPACK_MAX {
+        for _ in 0..crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", store, 1, "", true));
         }
         let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
         assert!(s.with(|f| sell(f, store, hero, sword, 1)).is_ok());
-        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 1);
+        assert_eq!(s.held(store).len(), crate::game::items::loot::BACKPACK_MAX + 1);
     }
 
     #[test]
@@ -816,7 +818,11 @@ mod tests {
 
     /// A separate stack made in `to`, under the no-merge flag, so it joins no stack already there.
     fn make(s: &mut Scene, resref: &str, to: u32, n: i32) -> u32 {
-        s.with(|f| f.with_flags(crate::items::NO_MERGE, |f| f.create_items(resref, to, n, "", true)))
+        s.with(|f| {
+            f.with_flags(crate::game::items::NO_MERGE, |f| {
+                f.create_items(resref, to, n, "", true)
+            })
+        })
     }
 
     fn state(s: &Scene, item: u32) -> i32 {
@@ -1158,7 +1164,7 @@ mod tests {
     fn buy_item_restores_a_whole_stack_the_backpack_refused() {
         let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::items::loot::BACKPACK_MAX {
+        for _ in 0..crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", hero, 1, "", true));
         }
         let sword = s.world.get(store).unwrap().inventory[0];
@@ -1169,7 +1175,7 @@ mod tests {
         assert_eq!(s.world.backpack(store), [sword]);
         assert_eq!(s.world.get(sword).unwrap().item.as_ref().unwrap().owner, store);
         assert_eq!(s.purse(), 1000);
-        assert_eq!(s.held(hero).len(), crate::items::loot::BACKPACK_MAX);
+        assert_eq!(s.held(hero).len(), crate::game::items::loot::BACKPACK_MAX);
     }
 
     /// The store's stock given stacking groups (+0x600), in list order.
@@ -1420,7 +1426,7 @@ mod tests {
     fn buy_item_destroys_an_infinite_items_copy_the_backpack_refused() {
         let mut s = scene(stock_of(&[("potion", 1, true)], |d| d.gold = 500));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::items::loot::BACKPACK_MAX {
+        for _ in 0..crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", hero, 1, "", true));
         }
         let potion = s.world_first(store);
@@ -1443,7 +1449,7 @@ mod tests {
     fn buy_item_merges_a_refused_part_back_onto_its_stack() {
         let mut s = scene(stock_of(&[("arrows", 20, false)], |d| d.gold = 500));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::items::loot::BACKPACK_MAX {
+        for _ in 0..crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", hero, 1, "", true));
         }
         let arrows = s.world_first(store);
@@ -1459,9 +1465,9 @@ mod tests {
         let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
         let (store, hero) = (s.store, s.hero);
         let sword = s.world_first(store);
-        s.world.inventory_flags = crate::items::NO_MERGE;
+        s.world.inventory_flags = crate::game::items::NO_MERGE;
         assert!(s.with(|f| buy(f, store, hero, sword, 1)).is_ok());
-        assert_eq!(s.world.inventory_flags, crate::items::NO_MERGE);
+        assert_eq!(s.world.inventory_flags, crate::game::items::NO_MERGE);
         assert_eq!(BUY_ITEM_FLAGS, 0x404);
     }
 
@@ -1471,7 +1477,7 @@ mod tests {
     fn buy_item_puts_the_inventory_flags_back_after_a_refused_move() {
         let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
         let (store, hero) = (s.store, s.hero);
-        for _ in 0..crate::items::loot::BACKPACK_MAX {
+        for _ in 0..crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", hero, 1, "", true));
         }
         let sword = s.world_first(store);
@@ -2160,10 +2166,10 @@ mod tests {
         let mut s = scene(stock_of(&[], |_| {}));
         let store = s.store;
         assert_eq!(s.world.max_slots(store), -1);
-        for _ in 0..=crate::items::loot::BACKPACK_MAX {
+        for _ in 0..=crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", store, 1, "", true));
         }
-        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 1);
+        assert_eq!(s.held(store).len(), crate::game::items::loot::BACKPACK_MAX + 1);
     }
 
     #[test]
@@ -2185,7 +2191,7 @@ mod tests {
 
     /// Runs one script command over the cells pushed in order (the last on top) and gives its result and the stack left.
     fn run(w: &mut World, command: u16, args: u8, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::{Op, Script};
+        use crate::scripting::machine::{Op, Script};
         use std::sync::Arc;
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
         ops.push(Op::Action { command, args });
@@ -2607,12 +2613,12 @@ mod tests {
         }
     }
 
-    fn saved_item(resref: &str) -> crate::SavedItem {
-        crate::SavedItem {
+    fn saved_item(resref: &str) -> crate::game::items::saved::SavedItem {
+        crate::game::items::saved::SavedItem {
             resref: resref.into(),
             tag: resref.into(),
             stack: 1,
-            ..crate::SavedItem::default()
+            ..crate::game::items::saved::SavedItem::default()
         }
     }
 
@@ -2632,16 +2638,16 @@ mod tests {
             ..SavedStoreState::default()
         };
         s.with(|f| store_load_from_struct(f, store, &saved));
-        assert_eq!(s.world.max_slots(store), crate::items::NO_ITEM_LIMIT);
+        assert_eq!(s.world.max_slots(store), crate::game::items::NO_ITEM_LIMIT);
         assert_eq!(
             s.held(store).len(),
             3,
             "every saved item is in, the limit set after them"
         );
-        for _ in 0..=crate::items::loot::BACKPACK_MAX {
+        for _ in 0..=crate::game::items::loot::BACKPACK_MAX {
             s.with(|f| f.create_items("sword", store, 1, "", true));
         }
-        assert_eq!(s.held(store).len(), crate::items::loot::BACKPACK_MAX + 4);
+        assert_eq!(s.held(store).len(), crate::game::items::loot::BACKPACK_MAX + 4);
     }
 
     /// 0x007EC0D5-0x007EC16D: each value read with the current one as its default: the save's where it has one.

@@ -1,7 +1,7 @@
 //! Projectiles: fired by the scripts, flown and landed on their event's target.
 
-use crate::combat::ability::{Flight, PROJECTILES_TABLE};
-use crate::combat::attack::{Flying, Struck};
+use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
+use crate::game::combat::attack::{Flying, Struck};
 use crate::math::Vec3;
 use crate::scripting::events::EventData;
 use crate::scripting::functions::Functions;
@@ -58,7 +58,7 @@ impl Functions<'_> {
     /// `source`. Its area is the one `CProjectile::Start` (0x007E8700, from `StartProjectile` 0x00679B10 at its load's end) writes
     /// at +0x254 (0x007E8728): `area` where it is one, else the controlled creature's (`GetControlledCreatureArea` 0x005D6B30 at
     /// 0x007E8717), else none, the constructor's. The start writes the id alone: the projectile joins no area's object list
-    /// ([`crate::area_by_x`]).
+    /// ([`crate::world::creature::area_by_x`]).
     ///
     /// Left of the start, with the reason. Its model's part is the host's: into the area's scene (`AddModelToArea` 0x007E69B0
     /// at 0x007E8731, [`drawn_projectile`]), HideLaunch's fade to 0 (0x007E875E..0x007E8799), the weapon trails off
@@ -81,7 +81,7 @@ impl Functions<'_> {
         let marked_for_removal = self.data.and_then(|d| d.projectile_model_loads(kind)) == Some(false);
         let last = self.world.now;
         let is_area = |id: u32| self.world.get(id).is_some_and(|a| a.kind == ObjectType::Area);
-        let controlled = crate::controlled_area(self.world);
+        let controlled = crate::game::party::selection::controlled_area(self.world);
         let area = if is_area(area) {
             area
         } else if is_area(controlled) {
@@ -220,7 +220,7 @@ pub struct ProjectileArrival {
 ///
 /// In the function's order:
 /// - the impact is raised with no hit list (`RaiseImpact` 0x007E89F0 at 0x007E90B7): an arrow's strike
-///   ([`crate::swing::fly_arrows`]), an ability's [`crate::queue_ability_cast_impact`], a script's `land_projectiles`;
+///   ([`crate::game::swing::fly_arrows`]), an ability's [`crate::game::combat::ability::queue_ability_cast_impact`], a script's `land_projectiles`;
 /// - its weapon trails go off (0x007E7FC0 with 0) and the effect placed on it (+0x480, its crust) is stopped, not at
 ///   once, so it plays its cessation (`StopAttachedEffect` 0x007E6860: `VfxManager::Remove` 0x0079EAE0 with 0): the
 ///   host's, on its drawing;
@@ -322,7 +322,7 @@ pub fn fly_projectiles(
             continue;
         }
         let mut hook = p.hook;
-        let aim = crate::cast::get_destination(world, p.target, &mut hook, p.point);
+        let aim = crate::game::cast::get_destination(world, p.target, &mut hook, p.point);
         let from = world.get(id).map_or(p.flying.at, |o| o.position);
         let mut flying = p.flying;
         let dt = (now - p.last).max(0.0) as f32;
@@ -475,13 +475,13 @@ fn impact_event(id: u32, p: &Projectile, area: u32, at: Vec3, struck: Option<&[u
     // 0x007E6D80): the flight's direction.
     let heading = p.flying.heading();
     e.locations = vec![
-        crate::commands::Location {
+        crate::game::commands::Location {
             area,
             position: at,
             facing: 0.0,
             orientation: None,
         },
-        crate::commands::Location {
+        crate::game::commands::Location {
             area,
             orientation: Some(heading),
             ..Default::default()
@@ -551,7 +551,7 @@ const ATTACK_IMPACT: i32 = 29;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::combat::attack::LONGEST_FLIGHT;
+    use crate::game::combat::attack::LONGEST_FLIGHT;
     use crate::math::Quat;
     use std::f32::consts::FRAC_PI_2;
 
@@ -804,7 +804,10 @@ mod tests {
     /// (0x00661E22), is not 0 and stays flying (the JNZ at 0x007E70C0).
     #[test]
     fn a_scripts_projectile_sits_at_its_source_with_its_crust_and_stays_flying() {
-        use crate::{Machine, Op, Script, Value};
+        use crate::scripting::{
+            machine::{Machine, Op, Script},
+            value::Value,
+        };
         /// Fixture: the prj_base row and the crust effect the script asks for.
         const ROW: i32 = 3;
         const CRUST: i32 = 1043;
@@ -823,7 +826,7 @@ mod tests {
         ops.extend([
             Op::Const(Value::Int(ROW)),
             Op::Action {
-                command: crate::script_commands::FIRE_PROJECTILE,
+                command: crate::scripting::commands::FIRE_PROJECTILE,
                 args: 6,
             },
             Op::Retn,
@@ -1231,7 +1234,7 @@ mod tests {
             },
             &mut |_, _, _, _| panic!("a wall's step casts no object ray"),
         );
-        assert_eq!(masks, [crate::combat::attack::ARROW_MASK]);
+        assert_eq!(masks, [crate::game::combat::attack::ARROW_MASK]);
         let (at, p) = flown_projectile(&world, id);
         assert!(p.landed);
         assert!(near(at, Vec3::new(0.5, 0.0, 0.0)), "{at:?}");

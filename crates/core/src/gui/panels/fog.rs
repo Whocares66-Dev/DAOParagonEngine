@@ -193,7 +193,7 @@ impl Grid {
     /// `ExploredAreaMap::UpdateMapNoteVisible` (0x007C9BF0): an object's `MapNoteVisible`, which is true exactly when an
     /// explored cell is near its place (`!NoExploredCellNear` of its x and y, +0x120, at 0x007C9C0A-0x007C9C1A). An id that
     /// names no object gives none (`GetObjectById` 0x005D5BE0 null, the JZ at 0x007C9C08).
-    pub fn update_map_note_visible(&self, world: &crate::World, id: u32) -> Option<bool> {
+    pub fn update_map_note_visible(&self, world: &crate::world::World, id: u32) -> Option<bool> {
         let o = world.get(id)?;
         Some(!self.no_explored_cell_near(o.position.x, o.position.y))
     }
@@ -206,7 +206,7 @@ impl Grid {
     /// `GetObjectById` 0x005D5BE0, nothing for an id naming no object). An object on more than one list keeps the last word.
     pub fn update_map_note_visibility(
         &self,
-        world: &crate::World,
+        world: &crate::world::World,
         notes: &[u32],
         givers: &[u32],
         destinations: &[u32],
@@ -1397,10 +1397,10 @@ mod tests {
     }
 
     /// A world with one waypoint at `at` and a 60 by 30 m grid whose cell (5, 2), corner (30, 12), is explored.
-    fn noted(at: Vec3) -> (crate::World, u32, Grid) {
-        let mut w = crate::World::default();
-        let area = w.add(crate::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let note = w.add(crate::ObjectType::Waypoint, "n", "n", area, at);
+    fn noted(at: Vec3) -> (crate::world::World, u32, Grid) {
+        let mut w = crate::world::World::default();
+        let area = w.add(crate::world::ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let note = w.add(crate::world::ObjectType::Waypoint, "n", "n", area, at);
         let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert!(g.mark_position(30.0, 12.0));
         (w, note, g)
@@ -1448,14 +1448,23 @@ mod tests {
     #[test]
     fn an_id_naming_no_object_gives_nothing() {
         let (w, _, g) = noted(Vec3::new(30.0, 12.0, 0.0));
-        assert_eq!(g.update_map_note_visible(&w, crate::OBJECT_INVALID), None);
+        assert_eq!(
+            g.update_map_note_visible(&w, crate::scripting::value::OBJECT_INVALID),
+            None
+        );
     }
 
     /// The world of [`noted`] with a second object, far (40 m above the explored corner, past SEEN): (world, near, far, grid).
-    fn near_and_far() -> (crate::World, u32, u32, Grid) {
+    fn near_and_far() -> (crate::world::World, u32, u32, Grid) {
         let (mut w, near, g) = noted(Vec3::new(31.0, 13.0, 0.0));
         let area = w.get(near).unwrap().area;
-        let far = w.add(crate::ObjectType::Placeable, "f", "f", area, Vec3::new(30.0, 52.0, 0.0));
+        let far = w.add(
+            crate::world::ObjectType::Placeable,
+            "f",
+            "f",
+            area,
+            Vec3::new(30.0, 52.0, 0.0),
+        );
         (w, near, far, g)
     }
 
@@ -1517,7 +1526,7 @@ mod tests {
     #[test]
     fn ids_naming_no_object_get_no_flag() {
         let (w, near, _, g) = near_and_far();
-        let none = crate::OBJECT_INVALID;
+        let none = crate::scripting::value::OBJECT_INVALID;
         for level in [0, PLOT_ASSIST_DESTINATIONS_SHOWN + 1] {
             let v = g.update_map_note_visibility(&w, &[none], &[none], &[none, near], level);
             assert_eq!(v.get(&none), None);

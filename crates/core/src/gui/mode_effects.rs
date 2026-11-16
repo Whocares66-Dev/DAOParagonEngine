@@ -420,10 +420,10 @@ pub fn accepts_load_request(request: LoadRequest, current_mode: GameMode, reques
 
 /// `GameModeLoading::Worker` (0x006C6520), state 10: whether a save of the proxy's kind `save_kind` has its picture
 /// (`SaveLoadProxy::ScreenshotPath` 0x006CB7A0 and the graphics' slot 0x8C, 0x006C6B14 to 0x006C6BE8). The post-campaign save
-/// ([`crate::screens::SAVE_KIND_POST_CAMPAIGN`]) has none (`CMP EDI, 0x3` / `JZ` at 0x006C6B0B): its slot folder, emptied in
+/// ([`crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN`]) has none (`CMP EDI, 0x3` / `JZ` at 0x006C6B0B): its slot folder, emptied in
 /// state 9 (`ECFileAccess::DeleteTree` 0x006C6A61), keeps no picture.
 pub fn game_mode_loading_worker_takes_picture(save_kind: i32) -> bool {
-    save_kind != crate::screens::SAVE_KIND_POST_CAMPAIGN
+    save_kind != crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN
 }
 
 /// The kind `UpdateAreaTransition` (0x006C7380) sets where `ReadArrivalPoint` (0x006C7080) set none (`PUSH 0x1` at 0x006C73AE,
@@ -506,13 +506,17 @@ impl CharGenMode {
 /// lives as long as the app and which `StartCharGen` (0x0066B0E0), the mode's one way in, has itself just asked for scene
 /// 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and `GetParty`
 /// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
-pub fn game_mode_char_gen_enter(world: &mut crate::World, tree: &mut super::tree::Tree, paused: bool) -> CharGenEnter {
+pub fn game_mode_char_gen_enter(
+    world: &mut crate::world::World,
+    tree: &mut super::tree::Tree,
+    paused: bool,
+) -> CharGenEnter {
     let enter = world.interface.chargen.enter(paused);
     world.set_world_clocks_stopped(true);
     if enter.unpause_animations {
         world.interface.animation_pause.set_paused(false);
     }
-    tree.set_selected_char(Some(crate::controlled(world)));
+    tree.set_selected_char(Some(crate::game::party::controlled(world)));
     enter
 }
 
@@ -730,7 +734,7 @@ pub fn fly_cam_clip_change(previous: Option<GameMode>, mode: GameMode) -> Option
 /// The distance in the plane from a position to the camera rig's focus point (`GameModes::DistanceToFocus2D` 0x007C4A10): 0
 /// where there is no controller or rig. `focus` is the rig's focus (its vtable +0x30), none for no rig.
 pub fn distance_to_focus_2d(position: Vec3, focus: Option<Vec3>) -> f32 {
-    focus.map_or(0.0, |f| crate::combat::perception::distance_2d(position, f)) // CALL 0x0067A000 at 0x007C4A4C
+    focus.map_or(0.0, |f| crate::game::combat::perception::distance_2d(position, f)) // CALL 0x0067A000 at 0x007C4A4C
 }
 
 /// The screen a `GameModeGUI::SetScreen` (0x007183C0) shows: it keeps the screen asked for whatever the mode, and shows it only
@@ -742,7 +746,7 @@ pub fn gui_screen_to_show(current: GameMode, screen: i32) -> Option<i32> {
 /// Whether leaving the mode asks the explore camera to reset (`GameModeController::RequestCameraReset` 0x006949C0, called by the
 /// movie mode's leave 0x006DBE20, the cutscene mode's leave and the area load's steps 0x006C8EF0). The area load is no mode's
 /// leave: its reset is the loading mode's fade (`BeginFade` 0x006C60F0, [`LoadKind::begins_fade`]), which
-/// [`crate::World::begin_area_load_steps`] answers for.
+/// [`crate::world::World::begin_area_load_steps`] answers for.
 pub fn leave_resets_camera(mode: GameMode) -> bool {
     matches!(mode, GameMode::Movie | GameMode::Cutscene)
 }
@@ -1343,10 +1347,10 @@ mod tests {
     fn accept_data_takes_a_save_in_explore_alone_with_an_empty_stack() {
         for mode in ALL_MODES {
             for save_kind in [
-                crate::screens::SAVE_KIND_MANUAL,
+                crate::game_modes::screens::SAVE_KIND_MANUAL,
                 SAVE_KIND_AUTO,
-                crate::screens::SAVE_KIND_QUICK,
-                crate::screens::SAVE_KIND_POST_CAMPAIGN,
+                crate::game_modes::screens::SAVE_KIND_QUICK,
+                crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN,
             ] {
                 assert_eq!(
                     accepts_load_request(save(save_kind), mode, false),
@@ -1362,9 +1366,9 @@ mod tests {
     #[test]
     fn accept_data_refuses_a_save_while_requests_wait() {
         for save_kind in [
-            crate::screens::SAVE_KIND_MANUAL,
+            crate::game_modes::screens::SAVE_KIND_MANUAL,
             SAVE_KIND_AUTO,
-            crate::screens::SAVE_KIND_QUICK,
+            crate::game_modes::screens::SAVE_KIND_QUICK,
         ] {
             assert!(
                 !accepts_load_request(save(save_kind), GameMode::Explore, true),
@@ -1381,7 +1385,7 @@ mod tests {
     /// still meets the mode's (0x006C6DFE).
     #[test]
     fn accept_data_takes_the_post_campaign_save_over_waiting_requests_but_not_in_a_mode_without_saving() {
-        let post = save(crate::screens::SAVE_KIND_POST_CAMPAIGN);
+        let post = save(crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN);
         assert!(accepts_load_request(post, GameMode::Explore, true));
         for mode in [GameMode::Dead, GameMode::Combat, GameMode::Gui, GameMode::Movie] {
             assert!(!accepts_load_request(post, mode, true), "{mode:?}");
@@ -1392,19 +1396,19 @@ mod tests {
     /// standing over explore is refused, and one asked in explore taken.
     #[test]
     fn accept_data_judges_a_save_by_the_current_mode_not_the_base() {
-        let mut world = crate::World::default();
+        let mut world = crate::world::World::default();
         world.switch_mode(GameMode::Explore, true);
         world.switch_mode(GameMode::Gui, true);
         assert_eq!(world.interface.game_mode, GameMode::Gui);
         assert_eq!(world.interface.base_mode, GameMode::Explore);
         let current = world.interface.game_mode;
         assert!(!accepts_load_request(
-            save(crate::screens::SAVE_KIND_MANUAL),
+            save(crate::game_modes::screens::SAVE_KIND_MANUAL),
             current,
             false
         ));
         assert!(accepts_load_request(
-            save(crate::screens::SAVE_KIND_MANUAL),
+            save(crate::game_modes::screens::SAVE_KIND_MANUAL),
             world.interface.base_mode,
             false
         ));
@@ -1422,9 +1426,9 @@ mod tests {
             LoadKind::AreaTransition,
             LoadKind::NewGame,
         ] {
-            let mut world = crate::World::default();
+            let mut world = crate::world::World::default();
             world.switch_mode(GameMode::Explore, true);
-            let request = LoadRequest::for_kind(kind as i32, crate::screens::SAVE_KIND_MANUAL);
+            let request = LoadRequest::for_kind(kind as i32, crate::game_modes::screens::SAVE_KIND_MANUAL);
             assert!(
                 accepts_load_request(request, world.interface.game_mode, false),
                 "{kind:?}"
@@ -1509,7 +1513,7 @@ mod tests {
     }
 
     /// A world whose controlled creature is its hero, and a tree whose screens' creature is another.
-    fn char_gen_world(level_up: bool) -> (crate::World, super::super::tree::Tree, u32) {
+    fn char_gen_world(level_up: bool) -> (crate::world::World, super::super::tree::Tree, u32) {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
@@ -1821,7 +1825,7 @@ mod tests {
     /// The event the opening sends the module is 0x68 (`MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
     #[test]
     fn update_0x0076c720_opening_sends_the_module_event_0x68() {
-        assert_eq!(crate::screens::PARTYPICKER_INIT, 0x68);
+        assert_eq!(crate::game_modes::screens::PARTYPICKER_INIT, 0x68);
     }
 
     /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.
@@ -2241,12 +2245,12 @@ mod tests {
     #[test]
     fn game_mode_loading_worker_0x006c6b0b_a_post_campaign_save_takes_no_picture() {
         assert!(!game_mode_loading_worker_takes_picture(
-            crate::screens::SAVE_KIND_POST_CAMPAIGN
+            crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN
         ));
         for kind in [
-            crate::screens::SAVE_KIND_MANUAL,
+            crate::game_modes::screens::SAVE_KIND_MANUAL,
             SAVE_KIND_AUTO,
-            crate::screens::SAVE_KIND_QUICK,
+            crate::game_modes::screens::SAVE_KIND_QUICK,
         ] {
             assert!(game_mode_loading_worker_takes_picture(kind), "kind {kind}");
         }

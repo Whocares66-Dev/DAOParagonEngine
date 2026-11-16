@@ -3,8 +3,8 @@
 //! loads the area, reads the walk grid and the ground and moves the camera; what it finds of them comes in as values or as the
 //! `safe` closure of [`place_party`].
 
+use crate::game_modes::screens::SAVE_KIND_POST_CAMPAIGN;
 use crate::math::Vec3;
-use crate::screens::SAVE_KIND_POST_CAMPAIGN;
 use crate::world::{World, add_to_object_lists};
 
 /// A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds the target's id
@@ -150,7 +150,7 @@ pub fn area_named(world: &World, tag: &str) -> Option<u32> {
         .filter(|id| {
             world
                 .get(*id)
-                .is_some_and(|o| o.kind == crate::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Area && o.tag.eq_ignore_ascii_case(tag))
         })
         .collect();
     found.sort_unstable();
@@ -225,13 +225,13 @@ pub fn areas_to_let_go(world: &World, target: &str) -> Vec<u32> {
             .filter(|id| {
                 world
                     .get(*id)
-                    .is_some_and(|o| o.kind == crate::ObjectType::Area && o.list == list)
+                    .is_some_and(|o| o.kind == crate::world::ObjectType::Area && o.list == list)
             })
             .collect(),
         None => world
             .get(world.hero())
             .map(|h| h.area)
-            .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::ObjectType::Area))
+            .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
             .into_iter()
             .collect(),
     };
@@ -278,7 +278,7 @@ pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
 /// - 0x006C753E, the loading state's byte +0x68 (each creature kept at its own place and facing, no safe search):
 ///   `UpdateGameLoad`'s path alone, and a game load's party is placed from the save tree, not through here.
 /// - 0x006C75BF, `SlotLocation`'s free-ground step and its walk test to the leader (0x00760708): this fn holds the world and
-///   the host's GetSafeLocation, no walk grid (`crate::party::follow::arrival_reach`'s `Left`). A slot counted negative
+///   the host's GetSafeLocation, no walk grid (`crate::game::party::follow::arrival_reach`'s `Left`). A slot counted negative
 ///   (nobody controlled, or the controlled creature outside the party) takes the table's last here.
 /// - 0x006C76D0, the module's ArrivalPoint copied from the request: read only by `CCModule::WriteToSave`'s other branch
 ///   ([`module_write_to_save_entry`]'s `Left`).
@@ -305,18 +305,18 @@ pub fn place_party(
     let Some(area) = world.get(hero).map(|h| h.area) else {
         return Vec::new();
     };
-    let plays: Vec<u32> = crate::party::members(world)
+    let plays: Vec<u32> = crate::game::party::members(world)
         .into_iter()
         .filter(|m| world.get(*m).is_some())
         .collect();
-    let controlled = crate::party::controlled(world);
+    let controlled = crate::game::party::controlled(world);
     // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point (its id
     // against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot (0x006C75BF), the hero
     // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
     // (0x006C762F, the CALL at 0x006C7636's fall-through). The app has put the hero on the point already (`put_hero`), so a
     // controlled hero is moved only where the search finds another spot.
     let members = plays.clone();
-    let pool = crate::party::pool(world);
+    let pool = crate::game::party::pool(world);
     // Every creature of the pool, in the party or out of it, is stopped before it is placed: its movement controller hard
     // (`MovementController::HardStop` 0x00A63AF0 at 0x006C74C9) and its path cleared (`MovementPath::Clear` 0x00A62F30 at
     // 0x006C74D7); the host does both on the creature's walker.
@@ -336,12 +336,13 @@ pub fn place_party(
     for member in members {
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
         // slot past it does.
-        let slot = crate::party::follow::slot_of(world, member, controlled).unwrap_or(crate::party::follow::SLOTS);
+        let slot =
+            crate::game::party::follow::slot_of(world, member, controlled).unwrap_or(crate::game::party::follow::SLOTS);
         // The controlled creature is put at the arrival point itself (0x006C75D9).
         let (x, y) = if member == controlled {
             (0.0, 0.0)
         } else {
-            crate::party::follow::slot_offset(slot, true, swapped)
+            crate::game::party::follow::slot_offset(slot, true, swapped)
         };
         let mut spot = arrival.at + arrival.right * x + arrival.ahead * y;
         // `GetSafeLocation` is run for a creature that `IsActive` (slot 0x6C, 0x006C762F).
@@ -370,7 +371,7 @@ pub fn place_party(
         }
     }
     // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
-    crate::party::update_all_ai_levels(world);
+    crate::game::party::update_all_ai_levels(world);
     plays
 }
 
@@ -412,9 +413,13 @@ pub struct SavedEntry {
 /// creature. The test that the game is in the loading mode (`GameModeController::IsLoading` 0x00640070 at 0x005FED51) and
 /// of that mode's data (0x005FED6C, 0x005FED76), which always hold in that worker. The creature's game object (its slot
 /// 0x10, 0x005FECBC), which every creature has.
-pub fn module_write_to_save_entry(world: &World, save_kind: i32, data: Option<&dyn crate::Data>) -> Option<SavedEntry> {
+pub fn module_write_to_save_entry(
+    world: &World,
+    save_kind: i32,
+    data: Option<&dyn crate::world::game::Data>,
+) -> Option<SavedEntry> {
     let area_list = world.current_list()?.to_owned();
-    let creature = crate::party::controlled(world);
+    let creature = crate::game::party::controlled(world);
     let area = world
         .get(world.get(creature)?.area)
         .filter(|a| a.kind == crate::world::ObjectType::Area)?
@@ -465,7 +470,7 @@ pub const POST_CAMPAIGN_ORIENTATION_HASHES: [u32; 3] = [0x256D_749B, 0x3C76_45DA
 /// and the post-campaign save that finds no hero creature (`JZ` at 0x006C6719), which writes no player at all: the party
 /// of a game in play has its hero.
 pub fn game_mode_loading_worker_hero_place(
-    f: &mut crate::Functions<'_>,
+    f: &mut crate::scripting::functions::Functions<'_>,
     save_kind: i32,
 ) -> Option<([f32; 3], [f32; 4])> {
     if save_kind != SAVE_KIND_POST_CAMPAIGN {
@@ -725,7 +730,7 @@ mod tests {
             o.state.insert("immortal", 1);
             o.state.insert("plot", 1);
             o.locals.ints.insert("MY_LOCAL".into(), 7);
-            crate::party::set_follower_state(&mut world, id, state);
+            crate::game::party::set_follower_state(&mut world, id, state);
             ids.push(id);
         }
         world.get_mut(hero).unwrap().area = new;
@@ -752,7 +757,7 @@ mod tests {
         let new = world.add(ObjectType::Area, "new", "new", world.module(), Vec3::ZERO);
         world.get_mut(hero).unwrap().area = old;
         let ally = world.add(ObjectType::Creature, "ally", "ally", old, Vec3::new(5.0, 5.0, 0.0));
-        crate::party::set_follower_state(&mut world, ally, 1);
+        crate::game::party::set_follower_state(&mut world, ally, 1);
         world.get_mut(hero).unwrap().area = new;
         (world, hero, ally)
     }
@@ -773,10 +778,10 @@ mod tests {
         let (mut world, hero, ally) = world_with_party();
         let area = world.get(hero).unwrap().area;
         let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
-        crate::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::set_follower_state(&mut world, away, 3);
         let mut plays = place_party(&mut world, arrival(), |_, _, spot| Some(spot));
         plays.sort_unstable();
-        let mut expected = crate::party::members(&world);
+        let mut expected = crate::game::party::members(&world);
         expected.sort_unstable();
         assert!(expected.contains(&hero) && expected.contains(&ally));
         assert_eq!(plays, expected);
@@ -836,7 +841,7 @@ mod tests {
 
     /// The spot of `member`'s arrival slot behind `leader` about [`arrival`] (the arrival table, the sides not swapped).
     fn slot_spot(world: &World, member: u32, leader: u32) -> Vec3 {
-        use crate::party::follow::{SLOTS, slot_of, slot_offset};
+        use crate::game::party::follow::{SLOTS, slot_of, slot_offset};
         let a = arrival();
         let (x, y) = slot_offset(slot_of(world, member, leader).unwrap_or(SLOTS), true, false);
         a.at + a.right * x + a.ahead * y
@@ -866,8 +871,8 @@ mod tests {
     #[test]
     fn place_party_0x006c7588_puts_the_hero_at_its_slot_when_another_is_controlled() {
         let (mut world, hero, ally) = world_with_party();
-        crate::party::set_selection(&mut world, ally, false);
-        assert_eq!(crate::party::controlled(&world), ally);
+        crate::game::party::set_selection(&mut world, ally, false);
+        assert_eq!(crate::game::party::controlled(&world), ally);
         let hero_at = slot_spot(&world, hero, ally);
         assert_ne!(hero_at, arrival().at);
         let mut asked = Vec::new();
@@ -889,7 +894,7 @@ mod tests {
         let area = world.get(hero).unwrap().area;
         let old = world.add(ObjectType::Area, "old3", "old3", world.module(), Vec3::ZERO);
         let away = world.add(ObjectType::Creature, "away", "away", old, Vec3::new(1.0, 2.0, 0.0));
-        crate::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::set_follower_state(&mut world, away, 3);
         world.get_mut(away).unwrap().set_facing(45.0);
         let mut asked = Vec::new();
         place_party(&mut world, arrival(), |_, member, spot| {
@@ -930,7 +935,7 @@ mod tests {
         let (mut world, hero, ally) = world_with_party();
         let area = world.get(hero).unwrap().area;
         let away = world.add(ObjectType::Creature, "away", "away", area, Vec3::new(1.0, 1.0, 0.0));
-        crate::party::set_follower_state(&mut world, away, 3);
+        crate::game::party::set_follower_state(&mut world, away, 3);
         let follower = world.add(ObjectType::Creature, "f", "f", area, Vec3::new(3.0, 4.0, 0.0));
         world.party_state.non_party.push(follower);
         world.hard_stops.clear();
@@ -1019,7 +1024,7 @@ mod tests {
     #[derive(Default)]
     struct Cells(std::collections::HashMap<(i32, u32, i32), String>);
 
-    impl crate::Data for Cells {
+    impl crate::world::game::Data for Cells {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1183,7 +1188,7 @@ mod tests {
     #[derive(Default)]
     struct Floats(std::collections::HashMap<u32, f32>);
 
-    impl crate::Data for Floats {
+    impl crate::world::game::Data for Floats {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1218,7 +1223,7 @@ mod tests {
     /// A world in the loading mode (the worker's) whose hero stands in an area at (1, 2, 0) facing `facing`.
     fn hero_world(facing: Vec3) -> World {
         let (mut w, _) = crate::test_support::world();
-        w.interface.game_mode = crate::GameMode::Loading;
+        w.interface.game_mode = crate::gui::GameMode::Loading;
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
         h.position = Vec3::new(1.0, 2.0, 0.0);
@@ -1228,8 +1233,8 @@ mod tests {
 
     /// The worker's state 5 for a save of `kind`, over `cells` as the install's tables.
     fn hero_place(w: &mut World, kind: i32, cells: Option<&Floats>) -> Option<([f32; 3], [f32; 4])> {
-        let mut f = crate::Functions::new(w);
-        f.data = cells.map(|c| c as &dyn crate::Data);
+        let mut f = crate::scripting::functions::Functions::new(w);
+        f.data = cells.map(|c| c as &dyn crate::world::game::Data);
         game_mode_loading_worker_hero_place(&mut f, kind)
     }
 
@@ -1319,7 +1324,7 @@ mod tests {
     /// hero's regions (0x006B610A): out of the trigger it stood in (EXIT) and into it again (ENTER), listed in it as before.
     #[test]
     fn game_mode_loading_worker_0x006c67d7_the_move_and_the_move_back_refresh_the_heros_regions() {
-        use crate::combat::aoe::{ENTER, EXIT};
+        use crate::game::combat::aoe::{ENTER, EXIT};
         let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
         let (position, _) = hero_place(&mut w, SAVE_KIND_POST_CAMPAIGN, Some(&cells)).unwrap();
@@ -1366,7 +1371,11 @@ mod tests {
     fn game_mode_loading_worker_0x006c66e6_another_kind_writes_the_heros_own_place() {
         let (mut w, trigger) = hero_on_plate(Vec3::new(0.5, 0.0, 0.0));
         let cells = place_cells([10.0, 20.0, 3.0], [0.0, 1.0, 0.0]);
-        for kind in [crate::screens::SAVE_KIND_MANUAL, 1, crate::screens::SAVE_KIND_QUICK] {
+        for kind in [
+            crate::game_modes::screens::SAVE_KIND_MANUAL,
+            1,
+            crate::game_modes::screens::SAVE_KIND_QUICK,
+        ] {
             assert_eq!(hero_place(&mut w, kind, Some(&cells)), None, "kind {kind}");
         }
         assert!(waiting(&w, trigger).is_empty());
@@ -1389,7 +1398,12 @@ mod tests {
 #[cfg(test)]
 mod area_list_step_tests {
     use crate::math::Vec3;
-    use crate::{EffectData, Functions, ObjectType, World, frame::update_step};
+    use crate::{
+        frame::update_step,
+        game::effects::EffectData,
+        scripting::functions::Functions,
+        world::{ObjectType, World},
+    };
 
     /// A world with two areas of the list "l", the party in the first, the second holding a timed effect that is due.
     fn two_areas() -> (World, u32, u32) {
@@ -1403,10 +1417,10 @@ mod area_list_step_tests {
 
     /// The list "l" of these areas, in this read order.
     fn list_of(w: &mut World, areas: &[&str]) {
-        w.list_order = crate::transition::ListOrder(
+        w.list_order = crate::world::transition::ListOrder(
             areas
                 .iter()
-                .map(|a| crate::transition::ListEntry::read(a, "l", None))
+                .map(|a| crate::world::transition::ListEntry::read(a, "l", None))
                 .collect(),
         );
         w.set_area_lists(areas.iter().map(|a| (a.to_string(), "l".to_string())));
@@ -1544,10 +1558,10 @@ mod area_list_step_tests {
     fn two_lists() -> (World, [u32; 4]) {
         let mut w = World::default();
         let areas = [("a", "l"), ("b", "l"), ("c", "m"), ("d", "m")];
-        w.list_order = crate::transition::ListOrder(
+        w.list_order = crate::world::transition::ListOrder(
             areas
                 .iter()
-                .map(|(a, l)| crate::transition::ListEntry::read(a, l, None))
+                .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
                 .collect(),
         );
         w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
@@ -1593,25 +1607,25 @@ mod area_list_step_tests {
     fn campaign() -> (World, u32) {
         let mut w = World::default();
         let areas = [("a", "l"), ("b", "l"), ("c", "l"), ("d", "m")];
-        w.list_order = crate::transition::ListOrder(
+        w.list_order = crate::world::transition::ListOrder(
             areas
                 .iter()
-                .map(|(a, l)| crate::transition::ListEntry::read(a, l, None))
+                .map(|(a, l)| crate::world::transition::ListEntry::read(a, l, None))
                 .collect(),
         );
         w.set_area_lists(areas.iter().map(|(a, l)| (a.to_string(), l.to_string())));
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        crate::area_rules::enter_area(&mut w, a);
+        crate::world::area::enter_area(&mut w, a);
         (w, a)
     }
 
     /// The list "l" of these areas in this read order, each entry with the Area_ID its file gave it; none is built.
     fn listed(entries: &[(&str, Option<u32>)]) -> World {
         let mut w = World {
-            list_order: crate::transition::ListOrder(
+            list_order: crate::world::transition::ListOrder(
                 entries
                     .iter()
-                    .map(|(a, id)| crate::transition::ListEntry::read(a, "l", *id))
+                    .map(|(a, id)| crate::world::transition::ListEntry::read(a, "l", *id))
                     .collect(),
             ),
             ..Default::default()
@@ -1622,8 +1636,8 @@ mod area_list_step_tests {
 
     /// The area of the list made as `CSAreaList::LoadAreas` makes it: under the id asked for it.
     fn make(w: &mut World, tag: &str, saved: Option<u32>) -> u32 {
-        let asked = crate::transition::area_id_asked(w, tag, saved);
-        crate::area_rules::add_area_object(w, asked, tag, "", crate::Locals::default(), None)
+        let asked = crate::world::transition::area_id_asked(w, tag, saved);
+        crate::world::area::add_area_object(w, asked, tag, "", crate::world::Locals::default(), None)
     }
 
     /// One entry a call from the cursor, which moves on by one (0x006FADB6): the areas are loaded in the entries' read
@@ -1632,8 +1646,8 @@ mod area_list_step_tests {
     fn csarealist_load_areas_0x006fadb6_loads_the_entries_in_read_order_the_arrival_in_its_turn() {
         let mut w = listed(&[("b", None), ("a", None), ("c", None)]);
         let a = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        crate::area_rules::enter_area(&mut w, a);
-        assert_eq!(crate::transition::areas_to_build(&w, a), ["b", "a", "c"]);
+        crate::world::area::enter_area(&mut w, a);
+        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["b", "a", "c"]);
     }
 
     /// 0x006FAC12 not taken: with every entry's area loaded nothing more is made. Of a list whose other areas are built
@@ -1641,22 +1655,22 @@ mod area_list_step_tests {
     #[test]
     fn csarealist_load_areas_0x006fac14_makes_nothing_once_the_list_is_loaded() {
         let (mut w, a) = campaign();
-        assert_eq!(crate::transition::areas_to_build(&w, a), ["a", "b", "c"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a", "b", "c"]);
         w.add(ObjectType::Area, "B", "b", w.module(), Vec3::ZERO);
-        assert_eq!(crate::transition::areas_to_build(&w, a), ["a", "c"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a", "c"]);
         w.add(ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
-        assert_eq!(crate::transition::areas_to_build(&w, a), ["a"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a"]);
     }
 
     /// The loads are the current list's alone: another list's areas are not built, and an area of no list is loaded alone.
     #[test]
     fn csarealist_load_areas_0x006fabb0_loads_the_current_lists_areas_only() {
         let (w, a) = campaign();
-        assert!(!crate::transition::areas_to_build(&w, a).contains(&"d".to_string()));
+        assert!(!crate::world::transition::areas_to_build(&w, a).contains(&"d".to_string()));
         let mut alone = World::default();
         let level = alone.add(ObjectType::Area, "level", "level", alone.module(), Vec3::ZERO);
-        crate::area_rules::enter_area(&mut alone, level);
-        assert_eq!(crate::transition::areas_to_build(&alone, level), ["level"]);
+        crate::world::area::enter_area(&mut alone, level);
+        assert_eq!(crate::world::transition::areas_to_build(&alone, level), ["level"]);
     }
 
     /// 0x006FACC4 taken (no struct in the save tree): the area is made under the id its entry holds, the entry's first
@@ -1665,7 +1679,7 @@ mod area_list_step_tests {
     fn csarealist_load_areas_0x006fac4f_an_unsaved_area_is_made_under_its_entrys_id() {
         let mut w = listed(&[("a", Some(700)), ("b", Some(650))]);
         assert_eq!(
-            crate::transition::area_id_asked(&w, "B", None),
+            crate::world::transition::area_id_asked(&w, "B", None),
             Some(650),
             "the entry is found without case"
         );
@@ -1677,7 +1691,7 @@ mod area_list_step_tests {
     #[test]
     fn csarealist_load_areas_0x006facd1_the_saves_id_replaces_the_entrys() {
         let mut w = listed(&[("a", Some(700))]);
-        assert_eq!(crate::transition::area_id_asked(&w, "a", Some(900)), Some(900));
+        assert_eq!(crate::world::transition::area_id_asked(&w, "a", Some(900)), Some(900));
         assert_eq!(make(&mut w, "a", Some(900)), 900);
     }
 
@@ -1685,9 +1699,9 @@ mod area_list_step_tests {
     /// == -1): the area takes the world's next free id, the one any new object would.
     #[test]
     fn csarealist_load_areas_0x006fad52_an_entry_of_no_id_takes_the_next_free_id() {
-        let mut w = listed(&[("a", Some(crate::transition::NO_AREA_ID)), ("b", None)]);
-        assert_eq!(crate::transition::area_id_asked(&w, "a", None), None);
-        assert_eq!(crate::transition::area_id_asked(&w, "b", None), None);
+        let mut w = listed(&[("a", Some(crate::world::transition::NO_AREA_ID)), ("b", None)]);
+        assert_eq!(crate::world::transition::area_id_asked(&w, "a", None), None);
+        assert_eq!(crate::world::transition::area_id_asked(&w, "b", None), None);
         let before = w.add(ObjectType::Waypoint, "wp", "wp", w.module(), Vec3::ZERO);
         let a = make(&mut w, "a", None);
         let b = make(&mut w, "b", None);
@@ -1700,9 +1714,10 @@ mod area_list_step_tests {
     fn csarealist_load_areas_0x006fad72_an_id_already_taken_gives_the_next_free_one() {
         let mut w = World::default();
         let taken = w.add(ObjectType::Waypoint, "wp", "wp", w.module(), Vec3::ZERO);
-        w.list_order = crate::transition::ListOrder(vec![crate::transition::ListEntry::read("a", "l", Some(taken))]);
+        w.list_order =
+            crate::world::transition::ListOrder(vec![crate::world::transition::ListEntry::read("a", "l", Some(taken))]);
         w.set_area_lists([("a".to_string(), "l".to_string())]);
-        assert_eq!(crate::transition::area_id_asked(&w, "a", None), Some(taken));
+        assert_eq!(crate::world::transition::area_id_asked(&w, "a", None), Some(taken));
         let a = make(&mut w, "a", None);
         assert_eq!(a, taken + 1);
         assert_eq!(w.get(a).unwrap().kind, ObjectType::Area);
@@ -1718,18 +1733,18 @@ mod area_list_step_tests {
     fn csarealist_load_areas_0x006fadb4_the_entry_names_the_area_made_whatever_its_id() {
         let mut w = World::default();
         let taken = w.add(ObjectType::Waypoint, "wp", "wp", w.module(), Vec3::ZERO);
-        w.list_order = crate::transition::ListOrder(vec![
-            crate::transition::ListEntry::read("a", "l", None),
-            crate::transition::ListEntry::read("b", "l", Some(taken)),
+        w.list_order = crate::world::transition::ListOrder(vec![
+            crate::world::transition::ListEntry::read("a", "l", None),
+            crate::world::transition::ListEntry::read("b", "l", Some(taken)),
         ]);
         w.set_area_lists([("a", "l"), ("b", "l")].map(|(a, l)| (a.to_string(), l.to_string())));
         let a = make(&mut w, "a", None);
-        crate::area_rules::enter_area(&mut w, a);
+        crate::world::area::enter_area(&mut w, a);
         let b = make(&mut w, "b", None);
         assert_ne!(b, taken);
-        assert_eq!(crate::transition::area_named(&w, "b"), Some(b));
+        assert_eq!(crate::world::transition::area_named(&w, "b"), Some(b));
         assert_eq!(w.current_list_entries(), ["a", "b"]);
-        assert_eq!(crate::transition::areas_to_build(&w, a), ["a"]);
+        assert_eq!(crate::world::transition::areas_to_build(&w, a), ["a"]);
     }
 
     /// With every area of the list built, GetObjectByTag finds an object of an area the party has not entered: the tag index
@@ -1750,7 +1765,7 @@ mod area_list_step_tests {
     fn a_transition_within_the_list_lets_no_area_go_0x006c7080() {
         let (mut w, _) = campaign();
         w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        assert!(crate::transition::areas_to_let_go(&w, "b").is_empty());
+        assert!(crate::world::transition::areas_to_let_go(&w, "b").is_empty());
     }
 
     /// A swap to another list drops the list (`CCModule::DropAreaList`), whose destructor destroys every area of it
@@ -1759,7 +1774,7 @@ mod area_list_step_tests {
     fn a_swap_lets_go_every_area_of_the_list_0x006fbee0() {
         let (mut w, a) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        assert_eq!(crate::transition::areas_to_let_go(&w, "d"), [a, b]);
+        assert_eq!(crate::world::transition::areas_to_let_go(&w, "d"), [a, b]);
     }
 
     /// Every area let go goes with its contents (`CCArea::DestroyContents` 0x00684760 at 0x006FBF92, then the area's delete
@@ -1770,7 +1785,7 @@ mod area_list_step_tests {
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let in_a = w.add(ObjectType::Placeable, "chest", "chest", a, Vec3::ZERO);
         let in_b = w.add(ObjectType::Creature, "keeper", "keeper", b, Vec3::ZERO);
-        let areas = crate::transition::areas_to_let_go(&w, "d");
+        let areas = crate::world::transition::areas_to_let_go(&w, "d");
         let mut gone: Vec<u32> = w
             .ids()
             .into_iter()
@@ -1790,8 +1805,8 @@ mod area_list_step_tests {
     fn cs_area_list_drop_0x006fbee0_skips_an_entry_naming_no_area() {
         let (mut w, a) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        assert_eq!(crate::transition::area_named(&w, "c"), None);
-        let areas = crate::transition::areas_to_let_go(&w, "d");
+        assert_eq!(crate::world::transition::area_named(&w, "c"), None);
+        let areas = crate::world::transition::areas_to_let_go(&w, "d");
         assert_eq!(areas, [a, b]);
         assert!(
             areas
@@ -1806,10 +1821,14 @@ mod area_list_step_tests {
     fn cs_area_list_drop_0x006fbee0_leaves_none_of_the_list_built() {
         let (mut w, a) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-        let areas = crate::transition::areas_to_let_go(&w, "d");
+        let areas = crate::world::transition::areas_to_let_go(&w, "d");
         w.unload(&areas);
         for tag in ["a", "b", "c"] {
-            assert_eq!(crate::transition::area_named(&w, tag), None, "{tag} is not built");
+            assert_eq!(
+                crate::world::transition::area_named(&w, tag),
+                None,
+                "{tag} is not built"
+            );
         }
         assert!(w.get(a).is_none() && w.get(b).is_none());
     }
@@ -1822,7 +1841,7 @@ mod area_list_step_tests {
     /// `CSAreaList::ReadAreas` 0x006FBFF0 pushes the elements in the file's order (the loop 0x006FC0D0-0x006FC165).
     #[test]
     fn read_areas_0x006fbff0_keeps_the_file_order() {
-        let entries = crate::transition::read_areas(
+        let entries = crate::world::transition::read_areas(
             "l",
             &[
                 element(Some("c"), None),
@@ -1839,7 +1858,7 @@ mod area_list_step_tests {
     /// An element with no Area_Name is passed over (the found flag at 0x006FC14A), the ones after it still read.
     #[test]
     fn read_areas_0x006fbff0_skips_an_element_with_no_area_name() {
-        let entries = crate::transition::read_areas(
+        let entries = crate::world::transition::read_areas(
             "l",
             &[
                 element(Some("a"), Some(1)),
@@ -1855,12 +1874,12 @@ mod area_list_step_tests {
     /// Each entry holds its element's Area_ID; with none, the default pushed at 0x006FC0E5 (`NO_AREA_ID`) names no id.
     #[test]
     fn read_areas_0x006fbff0_an_element_with_no_area_id_names_none() {
-        let entries = crate::transition::read_areas(
+        let entries = crate::world::transition::read_areas(
             "l",
             &[
                 element(Some("a"), Some(7)),
                 element(Some("b"), None),
-                element(Some("c"), Some(crate::transition::NO_AREA_ID)),
+                element(Some("c"), Some(crate::world::transition::NO_AREA_ID)),
             ],
             |_| None,
         );
@@ -1872,7 +1891,7 @@ mod area_list_step_tests {
     /// name, names the entry where the tree has one.
     #[test]
     fn read_areas_0x006fbff0_lowers_the_area_name() {
-        let entries = crate::transition::read_areas(
+        let entries = crate::world::transition::read_areas(
             "l",
             &[element(Some("Den100AR"), None), element(Some("LOT100AR"), None)],
             |name| (name == "lot100ar").then(|| "lot100ar_lothering".to_owned()),
@@ -1886,7 +1905,9 @@ mod area_list_step_tests {
     #[test]
     fn read_areas_0x006fbff0_an_empty_area_list_gives_no_entries() {
         let mut w = World {
-            list_order: crate::transition::ListOrder(crate::transition::read_areas("l", &[], |_| Some("a".to_owned()))),
+            list_order: crate::world::transition::ListOrder(crate::world::transition::read_areas("l", &[], |_| {
+                Some("a".to_owned())
+            })),
             ..Default::default()
         };
         assert!(w.list_order.0.is_empty());
@@ -1900,14 +1921,14 @@ mod area_list_step_tests {
     #[test]
     fn read_areas_0x006fbff0_replaces_the_entries_held_before() {
         let mut w = World {
-            list_order: crate::transition::ListOrder(crate::transition::read_areas(
+            list_order: crate::world::transition::ListOrder(crate::world::transition::read_areas(
                 "l",
                 &[element(Some("old"), None)],
                 |_| None,
             )),
             ..Default::default()
         };
-        w.list_order = crate::transition::ListOrder(crate::transition::read_areas(
+        w.list_order = crate::world::transition::ListOrder(crate::world::transition::read_areas(
             "l",
             &[element(Some("b"), None), element(Some("a"), None)],
             |_| None,
@@ -1935,7 +1956,7 @@ mod area_list_step_tests {
     fn cs_area_list_drop_0x006fbee0_leaves_other_lists_and_the_module() {
         let (mut w, a) = campaign();
         let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
-        let areas = crate::transition::areas_to_let_go(&w, "d");
+        let areas = crate::world::transition::areas_to_let_go(&w, "d");
         assert_eq!(areas, [a]);
         w.unload(&areas);
         assert!(w.get(d).is_some(), "the other list's area stays");
@@ -1949,7 +1970,7 @@ mod area_list_step_tests {
         let (mut w, a) = campaign();
         let b = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Area, "c", "c", w.module(), Vec3::ZERO);
-        let written = crate::transition::areas_to_let_go(&w, "d");
+        let written = crate::world::transition::areas_to_let_go(&w, "d");
         assert_eq!(written, [a, b, c]);
         let mut once = written.clone();
         once.dedup();
@@ -1963,7 +1984,7 @@ mod area_list_step_tests {
         let (mut w, a) = campaign();
         let d = w.add(ObjectType::Area, "d", "d", w.module(), Vec3::ZERO);
         assert_eq!(w.get(d).unwrap().list, "m");
-        let written = crate::transition::areas_to_let_go(&w, "d");
+        let written = crate::world::transition::areas_to_let_go(&w, "d");
         assert_eq!(written, [a]);
         assert!(!written.contains(&d));
     }
@@ -1972,6 +1993,6 @@ mod area_list_step_tests {
     #[test]
     fn csarealist_write_next_area_to_save_0x006fa5c0_an_empty_list_writes_nothing() {
         let w = World::default();
-        assert!(crate::transition::areas_to_let_go(&w, "d").is_empty());
+        assert!(crate::world::transition::areas_to_let_go(&w, "d").is_empty());
     }
 }

@@ -60,7 +60,7 @@ impl Vec3 {
     /// Each product and each sum is a float's, though they stay on the x87 stack: the exe's device is created without
     /// D3DCREATE_FPU_PRESERVE (`D3DDriver::ChooseBehaviorFlags` 0x00865610, `CreateDevice` at 0x00865D67), so Direct3D
     /// leaves the game thread's x87 rounding every result to 24 bits, and the exe never sets the precision back (see
-    /// [`crate::display_gamma::apply_brightness_contrast_gamma`]). So 2^24 + 1 + 1 is 2^24, each 1 lost in turn.
+    /// [`crate::rendering::display_gamma::apply_brightness_contrast_gamma`]). So 2^24 + 1 + 1 is 2^24, each 1 lost in turn.
     ///
     /// Left: the x87's wider exponent, which holds a product past a float's range that the float here makes infinite;
     /// it takes components near 1e19, which no place or direction in the game is.

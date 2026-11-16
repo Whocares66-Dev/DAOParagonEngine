@@ -11,7 +11,7 @@
 //! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
 //! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
 
-use crate::items::{DELIVER_NOW, NO_ALERT};
+use crate::game::items::{DELIVER_NOW, NO_ALERT};
 use crate::scripting::functions::Functions;
 use crate::world::ObjectType;
 
@@ -207,12 +207,12 @@ pub fn lootable_body_bag(
     if !world.creature_dead(creature) {
         return None;
     }
-    let bag = crate::combat::body_bag::body_bag(world, creature);
+    let bag = crate::game::combat::body_bag::body_bag(world, creature);
     let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
     if crate::world::objects::placeables::placeable_action(world, data, bag, 0) == 0 {
         return None;
     }
-    (crate::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
+    (crate::game::combat::body_bag::has_loot(world, c) || !b.inventory.is_empty()).then_some(bag)
 }
 
 impl Functions<'_> {
@@ -221,15 +221,15 @@ impl Functions<'_> {
     /// coin bag its link to the bag (+0x790) set to -1, then, where it may decay (`CanCorpseDecay` 0x006A3AD0),
     /// `SetDecayDelay(0)` (0x0069F360).
     fn handle_emptied_body_bag(&mut self, creature: u32, coin_bag: bool) {
-        crate::combat::remove_innate_type_2_effects(self, creature);
+        crate::game::combat::remove_innate_type_2_effects(self, creature);
         if let Some(c) = self.world.get_mut(creature) {
             c.state.insert("interactive", 0);
             if coin_bag {
                 c.state.remove("body_bag");
             }
         }
-        if crate::combat::decay::decayable(self, creature) {
-            crate::combat::decay::set_decay_delay(self.world, creature, 0.0);
+        if crate::game::combat::decay::decayable(self, creature) {
+            crate::game::combat::decay::set_decay_delay(self.world, creature, 0.0);
         }
     }
 
@@ -247,7 +247,7 @@ impl Functions<'_> {
         // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
         // `RemoveInnateType2Effects`, 0x0074E81C the count test).
         if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 {
-            crate::combat::remove_innate_type_2_effects(self, container);
+            crate::game::combat::remove_innate_type_2_effects(self, container);
             return;
         }
         // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
@@ -255,7 +255,7 @@ impl Functions<'_> {
         // bag here.
         let creature = o.state.get("body_bag_of").map(|&c| c as u32);
         let coin_bag = creature.is_some_and(|c| {
-            let model = crate::doors::get_body_bag_model_name(self.world, self.data, container, Some(c));
+            let model = crate::world::doors::get_body_bag_model_name(self.world, self.data, container, Some(c));
             model.eq_ignore_ascii_case(COIN_BAG_MODEL)
         });
         let Some(o) = self.world.get(container) else { return };
@@ -268,7 +268,7 @@ impl Functions<'_> {
         }
         // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
         // removes it at once, so the effects are removed first.
-        crate::combat::remove_innate_type_2_effects(self, container);
+        crate::game::combat::remove_innate_type_2_effects(self, container);
         if destroy {
             self.world.destroy(container);
         }
@@ -282,7 +282,7 @@ mod tests {
         COUNT_ITEMS_BY_TAG, GET_CURRENT_EVENT, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
     };
     use crate::test_support::{creature, world};
-    use crate::{Functions, ObjectType};
+    use crate::{scripting::functions::Functions, world::ObjectType};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -292,7 +292,7 @@ mod tests {
     const COIN_BAG_APPEARANCE: i32 = 77;
     /// Fixture: an appearance whose CorpseModel is no coin bag.
     const OTHER_APPEARANCE: i32 = 5;
-    use crate::items::ItemTemplate;
+    use crate::game::items::ItemTemplate;
     use crate::scripting::events::Scripts;
     use crate::scripting::machine::{Op, Script};
     use crate::scripting::value::Value;
@@ -315,7 +315,7 @@ mod tests {
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             // apr_base row 77's CorpseModel is a coin bag.
-            (table == crate::items::TABLE_APPEARANCE && column == "CorpseModel" && row == COIN_BAG_APPEARANCE)
+            (table == crate::game::items::TABLE_APPEARANCE && column == "CorpseModel" && row == COIN_BAG_APPEARANCE)
                 .then(|| COIN_BAG_MODEL.to_owned())
         }
         /// A body bag's controller: state 0 offers Action0 (a use), state 1 none.
@@ -662,7 +662,7 @@ mod tests {
             s.world
                 .pending_events()
                 .iter()
-                .any(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+                .any(|(_, q)| q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
         );
         assert!(
             s.world
@@ -680,7 +680,7 @@ mod tests {
             s.world
                 .pending_events()
                 .iter()
-                .all(|(_, q)| q.event.kind != crate::items::EVENT_INVENTORY_ADDED)
+                .all(|(_, q)| q.event.kind != crate::game::items::EVENT_INVENTORY_ADDED)
         );
         assert_eq!(s.world.get(s.world.pack_of(hero)).unwrap().state["money"], 4);
     }
@@ -847,7 +847,8 @@ mod tests {
         c.state.insert("body_bag_of", corpse as i32);
         // The name tested is the bag's corpse model (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5), the test data's
         // coin bag for this appearance, not a model of its own.
-        c.state.insert(crate::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
+        c.state
+            .insert(crate::world::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
         s.give(linked, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, linked));
         assert!(s.world.get(linked).is_none());
@@ -874,7 +875,8 @@ mod tests {
         let bag = s.world.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
         let o = s.world.get_mut(bag).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
+        o.state
+            .insert(crate::world::doors::BODY_BAG_APPEARANCE, COIN_BAG_APPEARANCE);
         o.state.insert(CANNOT_ADD, 1);
         s.give(bag, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, bag));
@@ -883,7 +885,8 @@ mod tests {
         let other = s.world.add(ObjectType::Placeable, "bag2", "bag2", module, Vec3::ZERO);
         let o = s.world.get_mut(other).unwrap();
         o.state.insert("body_bag_of", corpse as i32);
-        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, OTHER_APPEARANCE);
+        o.state
+            .insert(crate::world::doors::BODY_BAG_APPEARANCE, OTHER_APPEARANCE);
         o.state.insert(CANNOT_ADD, 1);
         s.give(other, "arrows", 3);
         s.with(|f| acquire_all_items(f, hero, other));
@@ -900,7 +903,7 @@ mod tests {
         o.state.insert("body_bag_of", corpse as i32);
         o.state.insert(CANNOT_ADD, 1);
         let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
-        o.state.insert(crate::doors::BODY_BAG_APPEARANCE, appearance);
+        o.state.insert(crate::world::doors::BODY_BAG_APPEARANCE, appearance);
         s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
         (corpse, bag)
     }
@@ -910,15 +913,15 @@ mod tests {
     fn an_emptied_body_bags_creature_loses_its_innate_type_2_effects() {
         let mut s = scene();
         let (corpse, bag) = emptied_bag(&mut s, false);
-        let innate = |id: i32, kind: i32| crate::effects::EffectData {
+        let innate = |id: i32, kind: i32| crate::game::effects::EffectData {
             id,
             kind,
-            duration_type: crate::effects::DURATION_INNATE,
+            duration_type: crate::game::effects::DURATION_INNATE,
             ..Default::default()
         };
         s.world.get_mut(corpse).unwrap().effects = vec![
-            innate(1, crate::combat::INTERACTIVE_EFFECT_TYPE),
-            innate(2, crate::combat::INTERACTIVE_EFFECT_TYPE + 1),
+            innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
+            innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
         ];
         s.with(|f| f.emptied(bag));
         let left: Vec<i32> = s.world.get(corpse).unwrap().effects.iter().map(|e| e.id).collect();
@@ -1071,10 +1074,10 @@ mod tests {
         let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
         s.world.set_money(corpse, 250);
-        assert!(crate::take_money_changed(&mut s.world, corpse));
+        assert!(crate::game::party::selection::take_money_changed(&mut s.world, corpse));
         s.with(|f| fill_body_bag(f, bag));
         assert_eq!(s.world.money(corpse), 0);
-        assert!(crate::take_money_changed(&mut s.world, corpse));
+        assert!(crate::game::party::selection::take_money_changed(&mut s.world, corpse));
         let copper = *s.world.get(bag).unwrap().inventory.last().unwrap();
         assert_eq!(s.stack(copper), 250);
     }
@@ -1126,8 +1129,8 @@ mod tests {
     fn move_loot_to_bag_destroys_every_weapon_sets_made_ammunition_first() {
         let mut s = scene();
         let (corpse, bag) = corpse_and_bag(&mut s);
-        let active = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, None);
-        let other = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, Some(1));
+        let active = wear(&mut s, corpse, "arrows", crate::game::items::SLOT_RANGEDAMMO, None);
+        let other = wear(&mut s, corpse, "arrows", crate::game::items::SLOT_RANGEDAMMO, Some(1));
         for ammo in [active, other] {
             s.world.get_mut(ammo).unwrap().item.as_mut().unwrap().made = true;
         }
@@ -1239,9 +1242,9 @@ mod tests {
     fn move_loot_to_bag_moves_droppable_worn_items_of_every_set() {
         let mut s = scene();
         let (corpse, bag) = corpse_and_bag(&mut s);
-        let worn = wear(&mut s, corpse, "sword", crate::items::SLOT_MAIN, None);
-        let other_set = wear(&mut s, corpse, "arrows", crate::items::SLOT_RANGEDAMMO, Some(1));
-        let kept = wear(&mut s, corpse, "sword", crate::items::SLOT_MAIN, Some(1));
+        let worn = wear(&mut s, corpse, "sword", crate::game::items::SLOT_MAIN, None);
+        let other_set = wear(&mut s, corpse, "arrows", crate::game::items::SLOT_RANGEDAMMO, Some(1));
+        let kept = wear(&mut s, corpse, "sword", crate::game::items::SLOT_MAIN, Some(1));
         s.world.get_mut(kept).unwrap().item.as_mut().unwrap().droppable = false;
         s.with(|f| fill_body_bag(f, bag));
         let held = s.world.backpack(bag);
@@ -1309,7 +1312,7 @@ mod tests {
             .world
             .pending_events()
             .iter()
-            .filter(|(_, q)| q.event.kind == crate::items::EVENT_INVENTORY_ADDED)
+            .filter(|(_, q)| q.event.kind == crate::game::items::EVENT_INVENTORY_ADDED)
             .map(|(_, q)| (q.event.target, q.event.objects.clone(), q.event.ints.clone()))
             .collect();
         assert_eq!(added, [(bag, vec![sword], vec![0])]);
@@ -1346,10 +1349,18 @@ mod tests {
         s.world.get_mut(bag).unwrap().state.insert("interactive", 0);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
         // A state with no primary action offers nothing, whatever the bag holds.
-        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        s.world
+            .get_mut(bag)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 1);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
         // No state tables, no action.
-        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        s.world
+            .get_mut(bag)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 0);
         assert_eq!(lootable_body_bag(&s.world, None, corpse), None);
         // Not a creature: none.
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), bag), None);
@@ -1410,9 +1421,17 @@ mod tests {
         s.world.set_money(corpse, 5);
         s.give(bag, "sword", 1);
         // The test controller's state 1 has no Action0.
-        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 1);
+        s.world
+            .get_mut(bag)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 1);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), None);
-        s.world.get_mut(bag).unwrap().state.insert(crate::PLACEABLE_STATE, 0);
+        s.world
+            .get_mut(bag)
+            .unwrap()
+            .state
+            .insert(crate::world::objects::PLACEABLE_STATE, 0);
         assert_eq!(lootable_body_bag(&s.world, Some(&Tables), corpse), Some(bag));
     }
 
@@ -1752,13 +1771,13 @@ mod tests {
         s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
         // Without the flags, an item added to the member raises the alert.
         s.give(hero, "vial", 1);
-        assert!(crate::party::take_items_alert(&mut s.world));
+        assert!(crate::game::party::take_items_alert(&mut s.world));
         let sword = s.give(chest, "sword", 1);
         s.world.inventory_flags = super::super::NO_MERGE;
         let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
         assert_eq!(loot.moved, [sword]);
         assert!(s.world.backpack(s.world.pack_of(hero)).contains(&sword));
-        assert!(!crate::party::take_items_alert(&mut s.world));
+        assert!(!crate::game::party::take_items_alert(&mut s.world));
         assert_eq!(s.world.inventory_flags, super::super::NO_MERGE);
     }
 }

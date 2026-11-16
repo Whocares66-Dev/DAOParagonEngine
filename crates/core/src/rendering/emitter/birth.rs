@@ -5,14 +5,16 @@ use super::blueprint::{Emitter, ShapeKind, SpawnVolume};
 use super::sim::{Lcg, Live, NodeFrame, Particle, WorldShape};
 use super::{box_axis_of, box_face_of};
 use crate::math::{Quat, Vec3};
-use crate::particle_orientation::{Axes, Eye};
+use crate::rendering::particle_orientation::{Axes, Eye};
 
 /// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
 /// the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
 /// (0x0081CE60), with no normal. Both draw on the emitters' stream; the direction is a draw of the engine's 162-vertex
 /// table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own generator shared by all samplers), not the emitter's stream.
 pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
-    use crate::physics_actor::{WorldShape as Inside, get_random_point_and_normal_in_shape, get_random_point_in_shape};
+    use crate::physics::physics_actor::{
+        WorldShape as Inside, get_random_point_and_normal_in_shape, get_random_point_in_shape,
+    };
     let inside = match shape.kind {
         ShapeKind::Capsule => Inside::Capsule {
             p0: shape.a,
@@ -31,10 +33,11 @@ pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec
         ShapeKind::Other => Inside::Other,
     };
     if !surface {
-        let p = get_random_point_in_shape(&inside, || random.raw(), crate::geodesic::random_direction);
+        let p = get_random_point_in_shape(&inside, || random.raw(), crate::rendering::geodesic::random_direction);
         return (p, Vec3::ZERO);
     }
-    let (p, n) = get_random_point_and_normal_in_shape(&inside, || random.raw(), crate::geodesic::random_direction);
+    let (p, n) =
+        get_random_point_and_normal_in_shape(&inside, || random.raw(), crate::rendering::geodesic::random_direction);
     (p, n)
 }
 
@@ -458,7 +461,7 @@ fn object_node_emitter_sprite_spawn_particle(
     // node's matrix `now` turning each, made unit, as the birth's x and y are.
     let z_axis = now.orientation.z_axis();
     let mut axes = Axes::default();
-    crate::particle_orientation::sprite_particle_init_orientation(
+    crate::rendering::particle_orientation::sprite_particle_init_orientation(
         emitter.orientation_behavior,
         eye,
         position,
@@ -487,7 +490,7 @@ fn object_node_emitter_sprite_spawn_particle(
 /// (0x0057C550-0x0057C578). The blueprint's, not the live values: the caller pushes +0x310's floats (0x00552CAB-0x00552CD7).
 ///
 /// Its axes A (+0x40), B (+0x50) and normal (+0x60) by the facing (+0x334, OrientationBehavior), turned about the normal by
-/// the angle unless it is exactly 0, are [`crate::particle_orientation::sprite_particle_init_orientation`]'s, which
+/// the angle unless it is exactly 0, are [`crate::rendering::particle_orientation::sprite_particle_init_orientation`]'s, which
 /// the spawn calls with this angle.
 fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 {
     (f64::from(birth_signed(random)) * f64::from(emitter.initial_rotation_range) + f64::from(emitter.initial_rotation))
@@ -498,13 +501,13 @@ fn sprite_particle_init_orientation(emitter: &Emitter, random: &mut Lcg) -> f32 
 mod tests {
     use super::*;
     #[allow(unused_imports)]
-    use crate::emitter::blueprint::*;
-    #[allow(unused_imports)]
-    use crate::emitter::sim::*;
-    #[allow(unused_imports)]
-    use crate::emitter::test_frames::*;
-    #[allow(unused_imports)]
     use crate::math::{Quat, Vec2, Vec3};
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::blueprint::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::sim::*;
+    #[allow(unused_imports)]
+    use crate::rendering::emitter::test_frames::*;
 
     #[test]
     fn a_capsules_surface_points_lie_on_it() {

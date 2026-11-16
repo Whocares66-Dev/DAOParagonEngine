@@ -164,7 +164,7 @@ pub fn gui_fs_command_get_num_2da_rows(args: &str, rows: impl FnOnce(i32) -> Opt
 
 /// `GuiFSCommand::StopMovie` 0x0051CBF0, a movie's "<movie name>": the name the posted `StopMovieMessage` carries
 /// (`StopMovieMessage::StopMovieMessage` 0x0051B130 copies it, 0x0051CC68), which the manager's handler finds the movie
-/// by, exactly ([`handle_message_stop_movie_message`](crate::views::handle_message_stop_movie_message)). The whole
+/// by, exactly ([`handle_message_stop_movie_message`](crate::gui::views::handle_message_stop_movie_message)). The whole
 /// argument is made a wide string (0x0051CC2C), not trimmed, its case and any extension kept; where it is empty (its
 /// length 0, `CMP` at 0x0051CC31) the sending movie's own name (`movie`, the first argument) is assigned over it
 /// (0x0051CC45). The message is always posted (`Messages::Post` to the Scaleform manager, 0x0051CC7E).
@@ -250,9 +250,9 @@ pub fn gui_external_get_value(
 /// `GuiExternal::GetCurrentModuleName` 0x0051EE10 (registered by `GuiCommands` 0x005228E0; its arguments unread): with
 /// the app (`g_clientExoApp` 0x00C327EC, 0x0051EE39; always there in Paragon) and a module
 /// (`CClientExoApp::GetModule` 0x005D4FC0, `TEST EAX,EAX` 0x0051EE46), the module's name
-/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::World::module_name`]) as a wide string to the movie
+/// (`CCModule::ForScript_GetName` 0x0051B370, module +0x230, [`crate::world::World::module_name`]) as a wide string to the movie
 /// (GFx type 5, 0x0051EE84), even an empty one; with no module, null (GFx type 1, 0x0051EEEC). `None` answered is null.
-pub fn gui_external_get_current_module_name(world: &crate::World) -> Option<String> {
+pub fn gui_external_get_current_module_name(world: &crate::world::World) -> Option<String> {
     world.get(world.module())?;
     Some(world.module_name.clone())
 }
@@ -286,13 +286,16 @@ const FS_COMMAND_NO_OBJECT: u32 = u32::MAX;
 const FS_COMMAND_NO_NUMBER: u32 = 0;
 
 /// A movie's "<object> <number>" as `IsModalAbilityActive` (0x00716250), `HasAbility` (0x00715CA0) and `GetItemStat`
-/// (0x007152F0) read it: both in turn from one wide stringstream as unsigned ints ([`crate::read_unsigned`]: 0x007162FD
+/// (0x007152F0) read it: both in turn from one wide stringstream as unsigned ints ([`crate::game::combat::read_unsigned`]: 0x007162FD
 /// and 0x0071630F, 0x00715D4F and 0x00715D65, 0x0071539F and 0x007153B5), each left as preset where the stream gives
 /// none ([`FS_COMMAND_NO_OBJECT`], [`FS_COMMAND_NO_NUMBER`]); after a failed first read the stream reads nothing more.
 fn object_and_number(args: &str) -> (u32, u32) {
     let mut rest = args;
-    match crate::read_unsigned(&mut rest) {
-        Some(object) => (object, crate::read_unsigned(&mut rest).unwrap_or(FS_COMMAND_NO_NUMBER)),
+    match crate::game::combat::read_unsigned(&mut rest) {
+        Some(object) => (
+            object,
+            crate::game::combat::read_unsigned(&mut rest).unwrap_or(FS_COMMAND_NO_NUMBER),
+        ),
         None => (FS_COMMAND_NO_OBJECT, FS_COMMAND_NO_NUMBER),
     }
 }
@@ -323,12 +326,16 @@ pub fn gui_fs_command_has_ability(args: &str, has: impl FnOnce(u32, u32) -> Opti
 
 /// `GuiFSCommand::GetItemStat` 0x007152F0, a movie's "<item> <stat>" ([`object_and_number`]): the item looked up
 /// (`CClientExoApp::GetItemById` 0x005D5870) answers its `GetItemStat` of the stat (`ForScript_GetItemStat` 0x00753CE0,
-/// called on the item at 0x007153D5; [`crate::items::stat_of`]), the movie getting the number (type 3, 0x007153E5); no
+/// called on the item at 0x007153D5; [`crate::game::items::stat_of`]), the movie getting the number (type 3, 0x007153E5); no
 /// such item sets no value (0x007153CC).
-pub fn gui_fs_command_get_item_stat(world: &crate::world::World, data: &dyn crate::Data, args: &str) -> Option<f32> {
+pub fn gui_fs_command_get_item_stat(
+    world: &crate::world::World,
+    data: &dyn crate::world::game::Data,
+    args: &str,
+) -> Option<f32> {
     let (item, stat) = object_and_number(args);
     let i = world.get(item)?.item.as_ref()?;
-    Some(crate::items::stat_of(data, i.base_item, i.material, stat as i32))
+    Some(crate::game::items::stat_of(data, i.base_item, i.material, stat as i32))
 }
 
 /// A data table's column as a 2DA fscommand names it: a name the host hashes as the table's columns are hashed (the name
@@ -380,7 +387,7 @@ fn read_word<'a>(rest: &mut &'a str) -> &'a str {
 }
 
 /// A 2DA fscommand's argument read as the exe reads it, from one wide stringstream in turn (each value left as preset
-/// where the stream gives none, [`crate::read_int`] and [`crate::read_unsigned`]; after a failed read the stream gives
+/// where the stream gives none, [`crate::game::combat::read_int`] and [`crate::game::combat::read_unsigned`]; after a failed read the stream gives
 /// nothing more):
 /// - `Get2DAValueByColumnName` 0x00521320, "<table> <row ID> <column name>": two ints (0x005213BA, 0x005213CC), then
 ///   the next word (0x005213F1), hashed (0x00521422); the cell by the row's ID (the table's slot +0x50, 0x00521474).
@@ -418,7 +425,7 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
     };
     let mut rest = args;
     let mut failed = false;
-    let mut int = |rest: &mut &str| match (!failed).then(|| crate::read_int(rest)).flatten() {
+    let mut int = |rest: &mut &str| match (!failed).then(|| crate::game::combat::read_int(rest)).flatten() {
         Some(v) => v,
         None => {
             failed = true;
@@ -429,7 +436,7 @@ pub fn gui_fs_command_cell_ask<'a>(command: &str, args: &'a str) -> Option<CellA
     let row = int(&mut rest);
     let unsigned = |rest: &mut &str| {
         (!failed)
-            .then(|| crate::read_unsigned(rest))
+            .then(|| crate::game::combat::read_unsigned(rest))
             .flatten()
             .unwrap_or(CELL_ASK_NO_HASH)
     };
@@ -550,7 +557,7 @@ pub fn gui_item_examine(name: &str) -> Option<String> {
 /// container's view. The panel gets the message's own canAdd byte (+8, copied to +0xC at 0x0060C6BC, which 0x0060C530
 /// hands scene 8's +0x24C) for any container, a creature or a store as well as a placeable, and not the placeable's
 /// +0x618. Here: the container OpenInventory opened, while it is still there, with that byte.
-pub fn handle_message_show_container_gui_message(w: &crate::World) -> Option<(u32, bool)> {
+pub fn handle_message_show_container_gui_message(w: &crate::world::World) -> Option<(u32, bool)> {
     w.interface
         .open_container
         .filter(|c| w.get(*c).is_some())
@@ -561,12 +568,12 @@ pub fn handle_message_show_container_gui_message(w: &crate::World) -> Option<(u3
 pub const FIRST_PREREQ_OF_STEPS: i32 = 20;
 
 /// `GuiFSCommand::FirstPrereqOf` 0x00715F70, "<ability>": the base of the ability's line,
-/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`crate::prereq_root`]), the unsigned id the movie gets
+/// `GuiAbilityRecords::FindPrereqRoot(id, 20)` 0x0062CD20 ([`crate::game::combat::prereq_root`]), the unsigned id the movie gets
 /// back as a number (0x0071603A..0x00716040). The id comes from a stream's `operator>>` as an unsigned int (0x00716020),
 /// which leaves its preset 0 (0x00716018) when it finds no number, so it answers 0's line.
-pub fn first_prereq_of(data: &dyn crate::Data, args: &str) -> u32 {
-    let id = crate::read_unsigned(&mut { args }).unwrap_or(0);
-    crate::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
+pub fn first_prereq_of(data: &dyn crate::world::game::Data, args: &str) -> u32 {
+    let id = crate::game::combat::read_unsigned(&mut { args }).unwrap_or(0);
+    crate::game::combat::prereq_root(data, id, FIRST_PREREQ_OF_STEPS)
 }
 
 /// ActionScript's `escape` undone: `%XX` and `%uXXXX`.
@@ -641,11 +648,11 @@ pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u
 
 /// A bar's current value, its total and how full it is: the current over the total (a total that is not above 0 gives an
 /// empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own answer.
-pub fn bar_value(world: &crate::World, id: u32, property: i32) -> (f32, f32) {
+pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f32) {
     // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
-    let now = crate::property_current(world, id, property);
-    let total = crate::property_total(world, id, property);
-    (now, crate::views::fill_of(now, total))
+    let now = crate::world::properties::property_current(world, id, property);
+    let total = crate::world::properties::property_total(world, id, property);
+    (now, crate::gui::views::fill_of(now, total))
 }
 
 /// The creature the pick passes over (`GameModeExplore::PickUnderCursor` 0x0070EAA0): a creature that is the one selected
@@ -653,11 +660,11 @@ pub fn bar_value(world: &crate::World, id: u32, property: i32) -> (f32, f32) {
 /// not the tactical one (slot 0x3C, `IsTacticalCamera` 0x0076EF50, 0x0070EC76) and nothing is aimed (`aiming`: the
 /// targeting attribute `g_abilityTargeting` 0x00C35F60 reads 0, 0x0070EC81); no creature at all (`OBJECT_INVALID`)
 /// otherwise.
-pub fn pick_skips(world: &crate::World, tactical: bool, aiming: bool) -> u32 {
-    let alone = crate::selection(world);
+pub fn pick_skips(world: &crate::world::World, tactical: bool, aiming: bool) -> u32 {
+    let alone = crate::game::party::selection(world);
     match alone.as_slice() {
         [only] if !tactical && !aiming => *only,
-        _ => crate::OBJECT_INVALID,
+        _ => crate::scripting::value::OBJECT_INVALID,
     }
 }
 
@@ -788,18 +795,18 @@ mod tests {
     /// the tactical camera, an aim, or a selection of any other size, nothing is.
     #[test]
     fn pick_skips_the_one_selected_member_only_outside_the_tactical_camera_and_an_aim() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         let hero = w.hero();
         w.party_state.selection = vec![hero];
         assert_eq!(pick_skips(&w, false, false), hero);
-        assert_eq!(pick_skips(&w, true, false), crate::OBJECT_INVALID);
-        assert_eq!(pick_skips(&w, false, true), crate::OBJECT_INVALID);
-        assert_eq!(pick_skips(&w, true, true), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, true, false), crate::scripting::value::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, true), crate::scripting::value::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, true, true), crate::scripting::value::OBJECT_INVALID);
         let other = w.add(crate::world::ObjectType::Creature, "m", "m", 1, Vec3::ZERO);
         w.party_state.selection = vec![hero, other];
-        assert_eq!(pick_skips(&w, false, false), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
         w.party_state.selection = Vec::new();
-        assert_eq!(pick_skips(&w, false, false), crate::OBJECT_INVALID);
+        assert_eq!(pick_skips(&w, false, false), crate::scripting::value::OBJECT_INVALID);
     }
 
     /// `UpdateCursor` (0x0070F2A7, 0x0070F2AB): GUITargetedPlayer at 0 or -1 is no portrait's creature, so the pick decides;
@@ -868,7 +875,7 @@ mod tests {
     /// a string (type 5, 0x0051EE84).
     #[test]
     fn get_current_module_name_answers_the_modules_name() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.module_name = "single player".into();
         assert_eq!(
             gui_external_get_current_module_name(&w),
@@ -880,7 +887,7 @@ mod tests {
     /// store at 0x0051EE84.
     #[test]
     fn get_current_module_name_answers_an_empty_name_as_a_string() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.module_name = String::new();
         assert_eq!(gui_external_get_current_module_name(&w), Some(String::new()));
     }
@@ -889,7 +896,7 @@ mod tests {
     /// 0x0051EEEC), whatever name the world still holds.
     #[test]
     fn get_current_module_name_without_a_module_is_null() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.module_name = "single player".into();
         let module = w.module();
         w.destroy(module);
@@ -900,7 +907,7 @@ mod tests {
     /// case and spaces kept; nothing folds or trims it.
     #[test]
     fn get_current_module_name_keeps_the_names_text() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.module_name = " Single Player ".into();
         assert_eq!(
             gui_external_get_current_module_name(&w),
@@ -923,7 +930,7 @@ mod tests {
             };
             use crate::scripting::machine::{Op, Script};
             use crate::scripting::value::Value;
-            if name != MODULE_SCRIPT && name != crate::tutorials::TUTORIAL_EVENT_SCRIPT {
+            if name != MODULE_SCRIPT && name != crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT {
                 return None;
             }
             let action = |command, args| Op::Action { command, args };
@@ -957,15 +964,15 @@ mod tests {
 
     /// A world whose module runs [`MODULE_SCRIPT`], the hero controlled, in a training mode whose step waits for `training`
     /// where one is given.
-    fn scene_world(training: Option<i32>) -> crate::World {
-        let mut w = crate::World::default();
+    fn scene_world(training: Option<i32>) -> crate::world::World {
+        let mut w = crate::world::World::default();
         let module = w.module();
         w.get_mut(module).unwrap().script = MODULE_SCRIPT.into();
         let hero = w.hero();
-        crate::set_selection(&mut w, hero, false);
+        crate::game::party::set_selection(&mut w, hero, false);
         if let Some(kind) = training {
             w.interface.training_mode = 2;
-            w.interface.tutorials.waiting = Some(crate::tutorials::Waiting {
+            w.interface.tutorials.waiting = Some(crate::gui::tutorials::Waiting {
                 step: 1,
                 kind,
                 event: None,
@@ -975,7 +982,7 @@ mod tests {
     }
 
     /// `ShowScene(scene)` with the inventory a container's view or not: the lines the scripts printed.
-    fn show_scene(w: &mut crate::World, scene: i32, container: bool) -> Vec<String> {
+    fn show_scene(w: &mut crate::world::World, scene: i32, container: bool) -> Vec<String> {
         let mut scripts = Recorder;
         let mut f = Functions::new(w);
         f.scripts = Some(&mut scripts);
@@ -984,7 +991,7 @@ mod tests {
     }
 
     /// GUI_OPENED's lines as the recorder prints them: its type, its int 0, the module as creator and target.
-    fn opened_lines(w: &crate::World, int0: i32) -> Vec<String> {
+    fn opened_lines(w: &crate::world::World, int0: i32) -> Vec<String> {
         let module = w.module().to_string();
         vec![GUI_OPENED.to_string(), int0.to_string(), module.clone(), module]
     }
@@ -1089,7 +1096,7 @@ mod tests {
     /// shown, or a state of 0, answers 0 (0x006C60DE).
     #[test]
     fn use_world_map_as_screen_wants_the_scene_shown_and_any_travel_state() {
-        for state in [1, crate::TRAVEL_STATE_EVENT, 3, u8::MAX] {
+        for state in [1, crate::gui::worldmap::TRAVEL_STATE_EVENT, 3, u8::MAX] {
             assert!(keeps_world_map_up(true, true, state), "state {state}");
             assert!(
                 !keeps_world_map_up(true, false, state),
@@ -1107,9 +1114,9 @@ mod tests {
     fn use_world_map_as_screen_keeps_the_map_up_through_the_leave_only_when_it_answers_1() {
         use crate::gui::tree::{Screen, Tree};
         for (shown, state, kept) in [
-            (true, crate::TRAVEL_STATE_EVENT, true),
+            (true, crate::gui::worldmap::TRAVEL_STATE_EVENT, true),
             (true, 0, false),
-            (false, crate::TRAVEL_STATE_EVENT, false),
+            (false, crate::gui::worldmap::TRAVEL_STATE_EVENT, false),
         ] {
             let mut t = Tree {
                 screen: Screen::WorldMap,
@@ -1127,11 +1134,11 @@ mod tests {
     /// with a travel state that is not 0, and only for a kind that calls it. A state of 0 leaves the load its own screen.
     #[test]
     fn use_world_map_as_screen_makes_the_map_the_loads_screen_only_with_a_travel() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.set_load_kind(7);
         w.interface.world_map.travel.state = 0;
         assert!(!w.loading_screen_is_world_map(), "no travel: the load's own screen");
-        w.interface.world_map.travel.state = crate::TRAVEL_STATE_EVENT;
+        w.interface.world_map.travel.state = crate::gui::worldmap::TRAVEL_STATE_EVENT;
         assert!(w.loading_screen_is_world_map());
         w.interface.world_map.travel.state = 1;
         assert!(w.loading_screen_is_world_map(), "any state but 0");
@@ -1176,13 +1183,13 @@ mod tests {
             let asked = matches!(kind, 4 | 5 | 7);
             assert_eq!(LoadKind::uses_world_map_as_screen(kind), asked, "kind {kind}");
             assert_eq!(
-                keeps_world_map_up(asked, true, crate::TRAVEL_STATE_EVENT),
+                keeps_world_map_up(asked, true, crate::gui::worldmap::TRAVEL_STATE_EVENT),
                 asked,
                 "kind {kind}"
             );
         }
-        let mut w = crate::World::default();
-        w.interface.world_map.travel.state = crate::TRAVEL_STATE_EVENT;
+        let mut w = crate::world::World::default();
+        w.interface.world_map.travel.state = crate::gui::worldmap::TRAVEL_STATE_EVENT;
         for kind in [2, 3, 8] {
             w.set_load_kind(kind);
             assert!(!w.loading_screen_is_world_map(), "kind {kind}");
@@ -1193,7 +1200,7 @@ mod tests {
     /// module's name as it was, and a later rename does not reach an answer already taken.
     #[test]
     fn get_current_module_name_answers_a_copy() {
-        let mut w = crate::World::default();
+        let mut w = crate::world::World::default();
         w.module_name = "single player".into();
         let first = gui_external_get_current_module_name(&w);
         assert_eq!(w.module_name, "single player");
@@ -2082,13 +2089,13 @@ mod tests {
         for args in ["nothing_loaded", "", "load_town"] {
             let name = gui_fs_command_stop_movie("sender", args);
             assert!(
-                crate::views::handle_message_stop_movie_message(name, &loaded).1,
+                crate::gui::views::handle_message_stop_movie_message(name, &loaded).1,
                 "{args:?}"
             );
         }
         let unknown = gui_fs_command_stop_movie("sender", "nothing_loaded");
         assert_eq!(
-            crate::views::handle_message_stop_movie_message(unknown, &loaded).0,
+            crate::gui::views::handle_message_stop_movie_message(unknown, &loaded).0,
             None
         );
     }
@@ -2099,7 +2106,7 @@ mod tests {
     fn stop_movie_reaches_only_the_exactly_named_movie() {
         let loaded = ["tooltips", "load_town"];
         let stop = |sender, args| {
-            crate::views::handle_message_stop_movie_message(gui_fs_command_stop_movie(sender, args), &loaded).0
+            crate::gui::views::handle_message_stop_movie_message(gui_fs_command_stop_movie(sender, args), &loaded).0
         };
         assert_eq!(stop("load_town", ""), Some(1));
         assert_eq!(stop("tooltips", "load_town"), Some(1));
@@ -2274,7 +2281,7 @@ mod tests {
     /// a load of any other kind, or with no travel, is popped by the leave.
     #[test]
     fn a_load_keeps_the_world_map_up_only_with_a_travel() {
-        use crate::TRAVEL_STATE_EVENT;
+        use crate::gui::worldmap::TRAVEL_STATE_EVENT;
         assert!(keeps_world_map_up(true, true, TRAVEL_STATE_EVENT));
         assert!(!keeps_world_map_up(true, true, 0), "no travel: popped");
         assert!(!keeps_world_map_up(true, false, TRAVEL_STATE_EVENT), "map not shown");
@@ -2338,11 +2345,11 @@ mod tests {
     }
 
     /// A world with the hero, a chest (placeable) and a store, none of them opened.
-    fn containers() -> (crate::World, u32, u32, u32) {
-        let mut w = crate::World::default();
+    fn containers() -> (crate::world::World, u32, u32, u32) {
+        let mut w = crate::world::World::default();
         let hero = w.hero();
-        let chest = w.add(crate::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
-        let store = w.add(crate::ObjectType::Store, "store", "", 0, Vec3::ZERO);
+        let chest = w.add(crate::world::ObjectType::Placeable, "chest", "", 0, Vec3::ZERO);
+        let store = w.add(crate::world::ObjectType::Store, "store", "", 0, Vec3::ZERO);
         (w, hero, chest, store)
     }
 
@@ -2353,7 +2360,7 @@ mod tests {
         to: i32,
     }
 
-    impl crate::Data for Line {
+    impl crate::world::game::Data for Line {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             let held = (self.from..=self.to).contains(&row);
             match (table, column) {

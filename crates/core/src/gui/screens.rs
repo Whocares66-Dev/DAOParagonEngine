@@ -7,7 +7,7 @@ use super::tree::{Hud, Screen, Tree};
 use super::{GameMode, Interface, scenes};
 
 /// The scenes the engine hides and shows rather than closes (`ShowScene`/`HideScene`, slots 0x34 and 0x3C): the main
-/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::views::hud_closed_on_mode`]) and the
+/// interface's (`ShowHud`/`HideHud` below; but `CloseHud` 0x00606CF0 closes its seven by slot 0x38, [`crate::gui::views::hud_closed_on_mode`]) and the
 /// slideshow's (0x30, 0x00610880). Not the conversation's: GameModeCutscene's leave closes it (`CloseConversation`
 /// 0x00610870, `CloseScene(4)` by slot 0x38), its movie dropped. The tooltips' layer (0x2D) is up the whole game, never closed: no function of the
 /// exe calls a scene's show, hide or close with 0x2D (every decompile searched).
@@ -135,7 +135,7 @@ impl Tree {
             "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
             // The Saving scene, from the save's mode's enter until its movie's outro has ended.
             "savescreen" => tree.saving_up,
-            // The HUD's scenes as the last mode change left them ([`crate::views::hud_on_mode`]), and in GM_DEAD not at all
+            // The HUD's scenes as the last mode change left them ([`crate::gui::views::hud_on_mode`]), and in GM_DEAD not at all
             // (the running game's scene list in the mode: Tooltips, PopupLayer and DeathScreen alone).
             // The alerts (an approval's change among them) are not shown in a conversation (the running game's scene list
             // in dialogue mode: Tooltips, PopupLayer and Conversation alone), and an approval noticed there is shown,
@@ -375,10 +375,10 @@ impl Tree {
     /// `GUI::GUIBookback::RegisterHandler_ShowBookContentsMessage` (0x007172A0) is this routing for its message: the class
     /// `ShowBookContentsMessage` (its name, `GetName` 0x00716C90) is registered to GUIBookback's `HandleMessage`
     /// (0x00716A40). `RegisterHandler_ShowBookFrontMessage` (0x00717320) is the same for `ShowBookFrontMessage`
-    /// (0x007170C0, [`crate::views::BookBack::show_book_front`]), `RegisterHandler_HideBookFrontMessage` (0x007173A0) for
-    /// `HideBookFrontMessage` (0x00717100, [`crate::views::BookBack::hide_book_front`]) and
+    /// (0x007170C0, [`crate::gui::views::BookBack::show_book_front`]), `RegisterHandler_HideBookFrontMessage` (0x007173A0) for
+    /// `HideBookFrontMessage` (0x00717100, [`crate::gui::views::BookBack::hide_book_front`]) and
     /// `RegisterHandler_HideBookBackMessage` (0x00717420) for `HideBookBackMessage` (0x00717120,
-    /// [`crate::views::BookBack::hide_book_back`]).
+    /// [`crate::gui::views::BookBack::hide_book_back`]).
     pub fn book_message(&mut self, message: &str, travel_state: u8) -> bool {
         let name = message.trim();
         let name = name.strip_prefix("GUIBookback.").unwrap_or(name);
@@ -501,13 +501,13 @@ impl Tree {
     pub const SAVE_NAME: &str = "SaveLoad.SaveName";
 
     /// `SaveLoadProxy::HandleMessage_SaveGameMessage` (0x006D1C60) once its save is begun
-    /// ([`crate::screens::handle_message_save_game_message`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
+    /// ([`crate::game_modes::screens::handle_message_save_game_message`] gave the slot, `BeginSave` 0x005D7FC0 called at 0x006D1E0C):
     /// the description (+0x10C, [`Tree::SAVE_NAME`]) set to the empty string (slot 0x54 at 0x006D1E1D), then
     /// `SetMode(0)` (0x006D1A50, the CALL at 0x006D1E23: the mode 0 and the saves cleared). A kind other than 0 also empties
     /// the description before the save (0x006D1DEC), which is why only a manual save is begun with one.
     pub fn save_game_begun(&mut self) {
         self.written.insert(Self::SAVE_NAME.to_owned(), String::new());
-        self.saves.set_mode(crate::panels::saves::MODE_NONE, None, |_| {});
+        self.saves.set_mode(crate::gui::panels::saves::MODE_NONE, None, |_| {});
     }
 
     /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the
@@ -552,7 +552,7 @@ impl Tree {
     /// `GameModePregame::Enter` (0x0064CB50) on the tree, the start menu shown: the scene the pregame data holds (+0x84) is
     /// pushed when it is not -1 (`CMP -1` at 0x0064CCCF, `ShowAndPushScene` 0x00610CE0 at 0x0064CCD7), and taken, so the menu
     /// shown again pushes nothing. The data's scene is the credits' (62) or -1 and no other: `ReturnToStartMenu` (0x005DD310,
-    /// [`crate::World::return_to_start_menu`]) and a failed load ([`crate::World::fail_load`]) are all that make the data, and a
+    /// [`crate::world::World::return_to_start_menu`]) and a failed load ([`crate::world::World::fail_load`]) are all that make the data, and a
     /// tree no enter was filed on holds 0, which is none too. The credits are shown with the file `ReturnToStartMenu` names
     /// (0x005DD403 to 0x005DD4CF, [`return_to_start_menu_credits_name`] over the module's name it kept,
     /// `pregame_credits_module`, the options' `language` and the resource manager's `has_resource`): the base game's `dao`
@@ -561,7 +561,7 @@ impl Tree {
     ///
     /// The rest of the enter is where its state is: the base enter, the box of the data (+0x88, `ShowPopup` at 0x0064CCC4)
     /// and the cleared requests in `World::switch_taken`; the input group in [`crate::input::contexts::mode_group`];
-    /// `ResetForPregame` (0x006D0720 at 0x0064CC20) in [`crate::views::SaveView::reset_for_pregame`]; `[Movies] FirstRun`
+    /// `ResetForPregame` (0x006D0720 at 0x0064CC20) in [`crate::gui::views::SaveView::reset_for_pregame`]; `[Movies] FirstRun`
     /// cleared and saved (0x0064CCE2) in the options' `end_first_run`; the start menu's
     /// scene shown (the GUI system's slot 0x78, `ShowStartMenu` 0x00610820, at 0x0064CC0F) is the tree's `front_end` 0.
     ///
@@ -594,9 +594,9 @@ pub const PREGAME_THEME: &str = "music/_menu";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::World;
+    use crate::gui::mode_effects::{BASE_CREDITS_ENTRY, credits_file_name};
     use crate::gui::tree::{BookBack, ItemView, StoreView};
-    use crate::mode_effects::{BASE_CREDITS_ENTRY, credits_file_name};
+    use crate::world::World;
 
     /// A tree with a book screen (the skills) up in game: `book_up` holds.
     fn book_tree() -> Tree {
@@ -1217,7 +1217,7 @@ mod tests {
         let hud = |mode| Tree {
             front_end: 2,
             game_mode: mode,
-            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(mode, false, false, 0),
             ..Tree::default()
         };
         for mode in [GameMode::Cutscene, GameMode::Dialog] {
@@ -1236,7 +1236,7 @@ mod tests {
         let t = Tree {
             front_end: IN_GAME,
             game_mode: GameMode::Cutscene,
-            hud: crate::views::hud_on_mode(GameMode::Cutscene, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(GameMode::Cutscene, false, false, 0),
             ..Tree::default()
         };
         assert!(t.screen_open("conversation"));
@@ -1251,8 +1251,8 @@ mod tests {
         Tree {
             front_end: IN_GAME,
             game_mode: GameMode::Dialog,
-            hud: crate::views::hud_on_mode(GameMode::Dialog, false, false, 0),
-            conversation: Some(crate::views::ConversationView {
+            hud: crate::gui::views::hud_on_mode(GameMode::Dialog, false, false, 0),
+            conversation: Some(crate::gui::views::ConversationView {
                 slideshow,
                 ..Default::default()
             }),
@@ -1268,7 +1268,7 @@ mod tests {
         let left = Tree {
             front_end: IN_GAME,
             game_mode: GameMode::Explore,
-            hud: crate::views::hud_on_mode(GameMode::Explore, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(GameMode::Explore, false, false, 0),
             ..Tree::default()
         };
         assert!(!left.screen_open("conversation"));
@@ -1547,7 +1547,7 @@ mod tests {
     /// 0x0060BCB8..0x0060BCDE: the loading mode keeps the HUD for a load of kind 3 (a save's) and closes it for any other.
     #[test]
     fn on_game_mode_changed_0x0060bc60_a_saves_load_keeps_the_hud() {
-        let kept = crate::views::LOADING_KIND_HUD_KEPT;
+        let kept = crate::gui::views::LOADING_KIND_HUD_KEPT;
         let (ui, tree) = switched(GameMode::Loading, false, false, kept, false);
         assert_kept(&ui, &tree, "a save's load");
         for kind in [0, 1, 2, 4, 7] {
@@ -1614,7 +1614,7 @@ mod tests {
         let tree = |mode| Tree {
             front_end: IN_GAME,
             game_mode: mode,
-            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(mode, false, false, 0),
             ..Tree::default()
         };
         for mode in [
@@ -1626,13 +1626,13 @@ mod tests {
         ] {
             let t = tree(mode);
             assert_eq!(t.hud, Hud::Down, "{mode:?}");
-            assert!(crate::views::hud_closed_on_mode(mode, t.hud), "{mode:?}");
+            assert!(crate::gui::views::hud_closed_on_mode(mode, t.hud), "{mode:?}");
             for name in MAIN_INTERFACE {
                 assert!(!t.screen_open(name), "{name} up in {mode:?}");
             }
         }
         let t = tree(GameMode::Explore);
-        assert!(!crate::views::hud_closed_on_mode(GameMode::Explore, t.hud));
+        assert!(!crate::gui::views::hud_closed_on_mode(GameMode::Explore, t.hud));
         for name in MAIN_INTERFACE {
             assert!(t.screen_open(name), "{name} down in explore");
         }
@@ -1646,7 +1646,7 @@ mod tests {
         let tree = |mode| Tree {
             front_end: 2,
             game_mode: mode,
-            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(mode, false, false, 0),
             ..Tree::default()
         };
         assert!(tree(GameMode::Cutscene).screen_open("conversation"));
@@ -1660,7 +1660,7 @@ mod tests {
         let tree = |mode| Tree {
             front_end: 2,
             game_mode: mode,
-            hud: crate::views::hud_on_mode(mode, false, false, 0),
+            hud: crate::gui::views::hud_on_mode(mode, false, false, 0),
             ..Tree::default()
         };
         assert!(!tree(GameMode::Explore).screen_open("conversation"));
@@ -1717,7 +1717,7 @@ mod tests {
     /// travels to an event.
     #[test]
     fn register_message_handlers_0x00717530_show_book_front_is_taken_while_travelling() {
-        use crate::TRAVEL_STATE_EVENT;
+        use crate::gui::worldmap::TRAVEL_STATE_EVENT;
         let mut tree = Tree::default();
         let mut world = World::default();
         world.interface.world_map.travel.state = TRAVEL_STATE_EVENT;
@@ -2084,7 +2084,7 @@ mod tests {
     #[test]
     fn handle_message_select_hero_message_0x006d1790_takes_the_listed_name_over_the_party_heros() {
         let mut tree = two_heroes();
-        tree.saves.choose_hero(Some(crate::views::PartyHero {
+        tree.saves.choose_hero(Some(crate::gui::views::PartyHero {
             folder: "Tabris_".into(),
             name: "Tabris!".into(),
         }));
@@ -2187,15 +2187,15 @@ mod tests {
         let mut t = Tree::default();
         t.written
             .insert(Tree::SAVE_NAME.to_owned(), "Before the Landsmeet".to_owned());
-        t.saves.mode = crate::panels::saves::MODE_SAVE;
+        t.saves.mode = crate::gui::panels::saves::MODE_SAVE;
         t.saves.open_slot = 4;
         t.saves.hero = "Surana".to_owned();
-        t.saves.files.push(crate::views::SaveEntry::default());
+        t.saves.files.push(crate::gui::views::SaveEntry::default());
         t.save_game_begun();
         assert_eq!(t.written.get(Tree::SAVE_NAME).map(String::as_str), Some(""));
-        assert_eq!(t.saves.mode, crate::panels::saves::MODE_NONE);
+        assert_eq!(t.saves.mode, crate::gui::panels::saves::MODE_NONE);
         assert!(t.saves.files.is_empty());
-        assert_eq!(t.saves.open_slot, crate::views::SaveView::CLEARED_SLOT);
+        assert_eq!(t.saves.open_slot, crate::gui::views::SaveView::CLEARED_SLOT);
         assert_eq!(t.saves.hero, "Surana");
     }
 

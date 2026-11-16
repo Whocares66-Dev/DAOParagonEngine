@@ -896,7 +896,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
             OBJECT_INVALID,
             Vec3::ZERO,
         );
-        let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
+        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
             stack: 1,
             ..Default::default()
         });
@@ -906,7 +906,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         let pack = w.pack_of(hero);
         w.get_mut(pack).unwrap().inventory.push(item);
         // The party's OnItemAdded gives the pool the item's ability (a quickbar slot is usable only with it).
-        crate::party::item_abilities::on_item_added(w, item);
+        crate::game::party::item_abilities::on_item_added(w, item);
         item
     };
     let item = potion(&mut world);
@@ -939,7 +939,10 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
     );
     assert_eq!(bar.slots[&(0, 7)].tag, "GEN_IM_POTION", "the copies stay");
     // The item gone, its instance with it: no source of the ability for the slot's tag (`HasAbilitySource` 0x0071C0A0).
-    assert_eq!(usable(&mut world, 7), Err(Some(crate::combat::ability::REASON_NO_ITEM)));
+    assert_eq!(
+        usable(&mut world, 7),
+        Err(Some(crate::game::combat::ability::REASON_NO_ITEM))
+    );
     // Another of the tag in the pack gives the pool its instance again; the slot is asked by its tag (the record's, pushed
     // by 0x0071D1B0), not its item id, so it is usable.
     potion(&mut world);
@@ -1085,12 +1088,12 @@ fn autosave_0x00660b20_pops_and_pushes_nothing() {
 #[test]
 fn autosave_0x00660b20_asks_the_host_once_per_call() {
     let mut world = World::default();
-    assert!(!crate::take_autosave(&mut world));
+    assert!(!crate::game::party::take_autosave(&mut world));
     do_auto_save(&mut world, vec![]);
-    assert!(crate::take_autosave(&mut world));
-    assert!(!crate::take_autosave(&mut world));
+    assert!(crate::game::party::take_autosave(&mut world));
+    assert!(!crate::game::party::take_autosave(&mut world));
     do_auto_save(&mut world, vec![]);
-    assert!(crate::take_autosave(&mut world));
+    assert!(crate::game::party::take_autosave(&mut world));
 }
 
 /// The proxy asks the mode controller at once (0x006CB740), which refuses no mode but loading's states 2 and 3: combat,
@@ -1101,11 +1104,11 @@ fn autosave_0x00660b20_is_taken_in_every_mode_away_from_a_load() {
     for mode in [GameMode::Combat, GameMode::Dead, GameMode::Dialog, GameMode::Cutscene] {
         world.switch_mode(mode, true);
         do_auto_save(&mut world, vec![]);
-        assert!(crate::take_autosave(&mut world), "mode {mode:?}");
+        assert!(crate::game::party::take_autosave(&mut world), "mode {mode:?}");
     }
     world.begin_loading(7);
     do_auto_save(&mut world, vec![]);
-    assert!(crate::take_autosave(&mut world));
+    assert!(crate::game::party::take_autosave(&mut world));
 }
 
 /// DisplayPortraitMessage (`ScriptCommand::DISPLAYPORTRAITMESSAGE` 0x00661F40) over the given cells (pushed in order, so the
@@ -1316,12 +1319,12 @@ fn autosave_0x00660b20_is_refused_around_a_load() {
     for kind in [2, 3] {
         world.begin_loading(kind);
         do_auto_save(&mut world, vec![]);
-        assert!(!crate::take_autosave(&mut world), "loading state {kind}");
+        assert!(!crate::game::party::take_autosave(&mut world), "loading state {kind}");
     }
     world.switch_mode(GameMode::Explore, true);
     world.area_transition = Some(("a".into(), "w".into()));
     do_auto_save(&mut world, vec![]);
-    assert!(!crate::take_autosave(&mut world));
+    assert!(!crate::game::party::take_autosave(&mut world));
 }
 
 #[test]
@@ -1810,8 +1813,11 @@ fn game_mode_loading_state_begin_keeps_the_fields_of_a_load_under_way() {
 /// the camera's re-target at the controlled creature is due, for a saved game's load and an area transition alike.
 #[test]
 fn the_area_load_steps_kind_runs_the_fade_after_every_load() {
-    let area_load_steps = crate::LoadKind::AreaLoadSteps as i32;
-    for begun in [crate::LoadKind::GameLoad, crate::LoadKind::AreaTransition] {
+    let area_load_steps = crate::gui::mode_effects::LoadKind::AreaLoadSteps as i32;
+    for begun in [
+        crate::gui::mode_effects::LoadKind::GameLoad,
+        crate::gui::mode_effects::LoadKind::AreaTransition,
+    ] {
         let mut world = World::default();
         world.begin_loading(begun as i32);
         assert!(world.begin_area_load_steps(), "{begun:?}");
@@ -1843,11 +1849,11 @@ fn no_fade_without_a_load() {
 #[test]
 fn the_area_load_steps_keep_the_screen_the_load_chose() {
     let mut world = World::default();
-    world.begin_loading(crate::LoadKind::AreaTransition as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
     assert!(world.interface.loading_world_map_asked);
     world.begin_area_load_steps();
     assert!(world.interface.loading_world_map_asked, "kind 6 leaves the screen");
-    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
     assert!(!world.interface.loading_world_map_asked);
     world.begin_area_load_steps();
     assert!(!world.interface.loading_world_map_asked);
@@ -1858,7 +1864,7 @@ fn the_area_load_steps_keep_the_screen_the_load_chose() {
 #[test]
 fn an_autosave_is_taken_in_a_saved_games_load_steps() {
     let mut world = World::default();
-    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
     assert!(!crate::gui::may_autosave(&world));
     world.begin_area_load_steps();
     assert!(crate::gui::may_autosave(&world));
@@ -1922,7 +1928,7 @@ fn can_save_or_load_0x006cb740_is_open_in_every_mode_away_from_loading() {
 #[test]
 fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load() {
     let mut world = World::default();
-    world.begin_loading(crate::LoadKind::GameLoad as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
     assert!(!crate::gui::may_autosave(&world));
 }
 
@@ -1930,7 +1936,7 @@ fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load() {
 #[test]
 fn can_save_or_load_0x006cb740_is_shut_while_saving() {
     let mut world = World::default();
-    world.begin_loading(crate::LoadKind::Save as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::Save as i32);
     assert!(!crate::gui::may_autosave(&world));
 }
 
@@ -1938,7 +1944,7 @@ fn can_save_or_load_0x006cb740_is_shut_while_saving() {
 /// area load steps, an area transition and a new game.
 #[test]
 fn can_save_or_load_0x006cb740_is_open_in_loading_of_any_other_kind() {
-    use crate::LoadKind;
+    use crate::gui::mode_effects::LoadKind;
     for kind in [
         LoadKind::AreaListSwap,
         LoadKind::LightLoading,
@@ -1958,7 +1964,7 @@ fn can_save_or_load_0x006cb740_is_open_in_loading_of_any_other_kind() {
 #[test]
 fn can_save_or_load_0x006cb740_a_loading_request_shuts_it_in_an_open_loading_kind() {
     let mut world = World::default();
-    world.begin_loading(crate::LoadKind::AreaTransition as i32);
+    world.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
     assert!(crate::gui::may_autosave(&world));
     world.interface.set_game_mode(GameMode::Loading, false);
     assert!(!crate::gui::may_autosave(&world));
@@ -1968,7 +1974,7 @@ fn can_save_or_load_0x006cb740_a_loading_request_shuts_it_in_an_open_loading_kin
 /// nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
 #[test]
 fn get_load_kind_0x006c58d0_answers_the_kind_last_set_and_changes_nothing() {
-    use crate::LoadKind;
+    use crate::gui::mode_effects::LoadKind;
     for kind in [
         LoadKind::GameLoad,
         LoadKind::Save,
@@ -2204,7 +2210,7 @@ fn conversations_and_modes_share_one_stack() {
 /// was popped as a string.
 #[test]
 fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The fourth and fifth arguments are arrays (StackPopArray at 0x0066D336 and 0x0066D34A), here empty.
@@ -2238,7 +2244,7 @@ fn load_cutscene_args(
             tags.iter().map(|t| Value::String(Arc::from(*t))).collect(),
         ),
         Value::Array(
-            crate::combat::OBJECTS,
+            crate::game::combat::OBJECTS,
             objects.iter().map(|&o| Value::Object(o)).collect(),
         ),
         Value::Int(weapons),
@@ -2271,7 +2277,7 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
 /// 0x0066D493-0x0066D4EA, BindObjectIdToActorByTag 0x007E3390), in the tags' order.
 #[test]
 fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
@@ -2299,7 +2305,7 @@ fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
 /// its bindings are the same whatever they hold.
 #[test]
 fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
@@ -2593,15 +2599,15 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "here", "here", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
-    let sound = |id, active| crate::area_rules::SoundObject {
+    let sound = |id, active| crate::world::area::SoundObject {
         id: Some(id),
         tag: "amb_fire",
         at: Vec3::new(4.0, 5.0, 0.5),
         turn: crate::math::Quat::IDENTITY,
         active,
     };
-    let lit = crate::area_rules::add_sound(&mut world, area, sound(FILE_ID, true));
-    let off = crate::area_rules::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
+    let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
+    let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
     assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
     let state = |w: &World, id: u32, key| w.get(id).unwrap().state.get(key).copied();
     assert_eq!(
@@ -3128,13 +3134,13 @@ fn quickslots_map_patches_and_counts_are_kept() {
 
 #[test]
 fn atmosphere_colours_clear_abilities_completion() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Float as F, Int as I, Object as O};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let controlled = crate::party::controlled(&w);
+    let controlled = crate::game::party::controlled(&w);
     crate::world::add_to_object_lists(&mut w, controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
@@ -3173,7 +3179,7 @@ fn atmosphere_colours_clear_abilities_completion() {
 /// script that asks for creation with it on shows the button, and the level-up, whatever it is given, leaves it as it was.
 #[test]
 fn start_chargen_import_flag_belongs_to_creation() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
     let hero = w.hero();
@@ -3353,7 +3359,7 @@ fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
     assert_eq!(
         log,
         [
-            crate::CHARGEN_AUTOLEVEL.to_string(),
+            crate::gui::levelup::CHARGEN_AUTOLEVEL.to_string(),
             format!("{hero:x}"),
             "after".to_owned()
         ]
@@ -3407,7 +3413,7 @@ fn start_char_gen_0x0066b0e0_asks_for_the_mode_for_any_other_mode() {
 /// ends at its message (the jump to 0x0066B394) and asks for no mode.
 #[test]
 fn start_chargen_asks_for_character_creations_mode_and_the_controller_takes_it() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
     w.switch_mode(GameMode::Explore, true);
@@ -3521,7 +3527,7 @@ fn finish_full_screen_gui_for_mode_0x0060b200_finishes_the_gui_mode() {
 /// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
 #[test]
 fn map_pins_are_waypoints_and_patches_abort() {
-    use crate::combat::tests::call;
+    use crate::game::combat::tests::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), Vec3::ZERO);
@@ -3573,7 +3579,13 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     let mut world = World::default();
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let flag = |w: &World, o: u32| w.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD).copied();
+    let flag = |w: &World, o: u32| {
+        w.get(o)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD)
+            .copied()
+    };
     assert_eq!(flag(&world, chest), Some(1));
     open_inventory(&mut world, chest, hero, 1);
     assert_eq!(flag(&world, chest), Some(0));
@@ -3598,21 +3610,33 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     assert_eq!(world.interface.open_container, Some(chest));
     assert!(world.interface.open_container_can_add);
     assert_eq!(
-        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        world
+            .get(chest)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD),
         Some(&0)
     );
     // Read-only: the flag set, the message's byte clear.
     open_inventory(&mut world, chest, hero, 0);
     assert!(!world.interface.open_container_can_add);
     assert_eq!(
-        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        world
+            .get(chest)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD),
         Some(&1)
     );
     // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
     open_inventory(&mut world, store, hero, 0);
     assert_eq!(world.interface.open_container, Some(store));
     assert_eq!(
-        world.get(store).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        world
+            .get(store)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD),
         None
     );
     open_inventory(&mut world, hero, hero, 1);
@@ -3624,7 +3648,11 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     open_inventory(&mut world, 9999, hero, 1);
     assert_eq!(world.interface.open_container, None);
     assert_eq!(
-        world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        world
+            .get(chest)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD),
         Some(&1)
     );
 }
@@ -3683,7 +3711,11 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
     for (given, cannot) in [(5, 0), (0, 1), (-3, 0), (0, 1), (1, 0)] {
         open_inventory(&mut world, chest, hero, given);
         assert_eq!(
-            world.get(chest).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+            world
+                .get(chest)
+                .unwrap()
+                .state
+                .get(crate::game::items::loot::CANNOT_ADD),
             Some(&cannot),
             "bCanAddItems {given}"
         );
@@ -3703,7 +3735,11 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     assert_eq!(world.interface.open_container, Some(other));
     assert!(!world.interface.open_container_can_add);
     assert_eq!(
-        world.get(other).unwrap().state.get(crate::items::loot::CANNOT_ADD),
+        world
+            .get(other)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD),
         None
     );
 }
@@ -3719,7 +3755,10 @@ fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
     for o in [item, waypoint] {
         open_inventory(&mut world, o, hero, 1);
         assert_eq!(world.interface.open_container, None);
-        assert_eq!(world.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD), None);
+        assert_eq!(
+            world.get(o).unwrap().state.get(crate::game::items::loot::CANNOT_ADD),
+            None
+        );
     }
 }
 
@@ -3731,7 +3770,13 @@ fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
     let hero = world.hero();
     let a = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let b = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
-    let mark = |w: &World, o: u32| w.get(o).unwrap().state.get(crate::items::loot::CANNOT_ADD).copied();
+    let mark = |w: &World, o: u32| {
+        w.get(o)
+            .unwrap()
+            .state
+            .get(crate::game::items::loot::CANNOT_ADD)
+            .copied()
+    };
     open_inventory(&mut world, a, hero, 1);
     assert_eq!(world.interface.open_container, Some(a));
     assert_eq!((mark(&world, a), mark(&world, b)), (Some(0), Some(1)));
@@ -3764,7 +3809,7 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
         .get(chest)
         .unwrap()
         .state
-        .get(crate::items::loot::CANNOT_ADD)
+        .get(crate::game::items::loot::CANNOT_ADD)
         .copied();
     for player in [store, chest, OBJECT_INVALID] {
         open_inventory(&mut world, chest, player, 1);
@@ -3775,7 +3820,7 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
             .get(chest)
             .unwrap()
             .state
-            .get(crate::items::loot::CANNOT_ADD)
+            .get(crate::game::items::loot::CANNOT_ADD)
             .copied(),
         before
     );
@@ -3867,8 +3912,8 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     let theirs = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = heros;
     let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
-    crate::party::set_selection(&mut world, alf, false);
-    assert_eq!(crate::party::controlled(&world), alf);
+    crate::game::party::set_selection(&mut world, alf, false);
+    assert_eq!(crate::game::party::controlled(&world), alf);
     reveal_current_map(&mut world);
     assert_eq!(world.interface.revealed_maps, [theirs]);
 }
@@ -3889,7 +3934,7 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.get_mut(hero).unwrap().area = area;
     world.party_state.selection.clear();
-    assert_eq!(crate::party::controlled(&world), OBJECT_INVALID);
+    assert_eq!(crate::game::party::controlled(&world), OBJECT_INVALID);
     reveal_current_map(&mut world);
     assert!(world.interface.revealed_maps.is_empty());
 }
@@ -5235,7 +5280,7 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
     let mut world = training_world();
     set_training(&mut world, 3, None);
     world.interface.gui_highlights[3] = Some(7);
-    let waiting = crate::tutorials::Waiting {
+    let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
         event: None,
@@ -5258,7 +5303,7 @@ fn set_training_mode_0x00692e90_the_same_session_changes_nothing() {
 fn set_training_mode_0x00692e90_a_change_resets_the_step_waited_for() {
     let mut world = training_world();
     set_training(&mut world, 3, None);
-    let waiting = crate::tutorials::Waiting {
+    let waiting = crate::gui::tutorials::Waiting {
         step: 1,
         kind: 2,
         event: Some(5),
@@ -5317,7 +5362,7 @@ impl crate::scripting::events::Scripts for TutorialScript {
             GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_TYPE, INT_TO_STRING, PRINT_STRING,
         };
         let action = |command, args| Op::Action { command, args };
-        (name == crate::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| {
+        (name == crate::gui::tutorials::TUTORIAL_EVENT_SCRIPT).then(|| {
             Arc::new(Script::assemble(
                 name,
                 vec![
@@ -5453,11 +5498,11 @@ fn set_training_mode_0x00692e90_the_ending_forgets_the_picker_kept_pause() {
 fn set_training_mode_0x00692e90_saving_is_off_while_a_session_runs() {
     let mut world = training_world();
     world.interface.saving_flag = true;
-    assert!(crate::screens::saving_enabled(&world));
+    assert!(crate::game_modes::screens::saving_enabled(&world));
     set_training(&mut world, 3, None);
-    assert!(!crate::screens::saving_enabled(&world));
+    assert!(!crate::game_modes::screens::saving_enabled(&world));
     set_training(&mut world, 0, None);
-    assert!(crate::screens::saving_enabled(&world));
+    assert!(crate::game_modes::screens::saving_enabled(&world));
 }
 
 /// SETTRAININGMODE (0x006636F0): a top cell that is no int fails the command (-639, `JNZ` at 0x0066370A), and no session
@@ -5645,7 +5690,7 @@ fn the_sky_commands_do_nothing_without_a_controlled_area() {
     w.party_state.selection = vec![controlled];
     let module = w.module();
     w.get_mut(controlled).unwrap().area = module;
-    assert_eq!(crate::party::get_controlled_area(&w), None);
+    assert_eq!(crate::game::party::get_controlled_area(&w), None);
     w.interface.atmosphere.push((3, [0.25, 0.0, 0.0]));
     let before = w.interface.atmosphere.clone();
     run(
@@ -5698,7 +5743,7 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
     w.party_state.selection.push(hero);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
-    let controlled = crate::party::controlled(&w);
+    let controlled = crate::game::party::controlled(&w);
     crate::world::add_to_object_lists(&mut w, controlled, area);
     let set = |param: i32| {
         vec![
@@ -6396,7 +6441,7 @@ fn get_has_achievement_answers_has_achievement_by_name() {
 /// 0x00629360); neither is dropped as "nothing yet".
 #[test]
 fn unlock_notifications_reach_the_hosts_alerts() {
-    use crate::AlertRequest::UberNotification;
+    use crate::gui::AlertRequest::UberNotification;
     struct Classes;
     impl crate::world::game::Data for Classes {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
@@ -6534,7 +6579,7 @@ fn show_area_unlocked_notification_fails_on_an_image_that_is_no_string() {
 /// notification has the name and an empty icon, and the cell under the name stays.
 #[test]
 fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
-    use crate::AlertRequest::UberNotification;
+    use crate::gui::AlertRequest::UberNotification;
     let mut world = World::default();
     let (result, stack) = show_area_unlocked(&mut world, vec![s("under"), s("Orzammar")], 1);
     result.unwrap();
@@ -6554,7 +6599,7 @@ fn show_area_unlocked_notification_of_one_argument_has_an_empty_image() {
 /// (0x00663C67) its icon, as given, in a type 10 notification (`PUSH 0xa` at 0x006293B2 of 0x00629360, called at 0x00663C8B).
 #[test]
 fn show_area_unlocked_notification_queues_the_name_and_the_image_as_type_10() {
-    use crate::AlertRequest::UberNotification;
+    use crate::gui::AlertRequest::UberNotification;
     let mut world = World::default();
     let (result, _) = show_area_unlocked(&mut world, vec![s("img"), s("Orzammar")], 2);
     result.unwrap();
@@ -6683,7 +6728,7 @@ fn set_game_completion_percentage_pushes_nothing() {
 /// class is left as it was, and one notification is queued for one call, even with no tables.
 #[test]
 fn show_spec_unlocked_notification_pushes_nothing() {
-    use crate::AlertRequest::UberNotification;
+    use crate::gui::AlertRequest::UberNotification;
     let mut world = World::default();
     let (_, stack) = run(
         &mut world,
@@ -6839,7 +6884,7 @@ fn a_movie_holds_no_clock_waits_out_requests_and_ends_into_the_stack_then_the_ba
 /// go at the leave, its wait running out into a search of its way again.
 #[test]
 fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
-    use crate::in_way::Blocked;
+    use crate::ai::in_way::Blocked;
     let mut world = World::default();
     world.switch_mode(GameMode::Explore, true);
     world.switch_mode(GameMode::Dialog, true);
@@ -7013,7 +7058,7 @@ fn game_mode_loading_enter_clears_the_interruptible_byte() {
 fn floaty_message(world: &mut World, args: &[Value]) -> crate::gui::FloatyRequest {
     let hero = world.hero();
     world.interface.floaties.clear();
-    crate::combat::tests::call(world, hero, DISPLAY_FLOATY_MESSAGE, args);
+    crate::game::combat::tests::call(world, hero, DISPLAY_FLOATY_MESSAGE, args);
     assert_eq!(world.interface.floaties.len(), 1, "one message per call");
     world.interface.floaties.pop().unwrap()
 }
@@ -8130,14 +8175,14 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     let mut world = World::default();
     let c = physics_creature(&mut world);
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
-    assert_eq!(crate::movement::interaction_count(world.get(c).unwrap()), 0);
+    assert_eq!(crate::ai::movement::interaction_count(world.get(c).unwrap()), 0);
     assert_eq!(
         world.get(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
         None,
         "never created"
     );
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(7)]);
-    assert_eq!(crate::movement::interaction_count(world.get(c).unwrap()), 1);
+    assert_eq!(crate::ai::movement::interaction_count(world.get(c).unwrap()), 1);
 }
 
 /// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a creature
@@ -8175,7 +8220,7 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
     crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
     let o = world.get(p).unwrap();
     assert_eq!(o.locals.ints.get(PHYSICS_DISABLED), Some(&0));
-    assert_eq!(o.state.get(crate::movement::CONTROLLER_INCLUDED), None);
+    assert_eq!(o.state.get(crate::ai::movement::CONTROLLER_INCLUDED), None);
 }
 
 /// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.

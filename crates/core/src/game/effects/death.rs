@@ -24,8 +24,8 @@ pub(crate) fn on_death(world: &mut World, creature: u32) {
     }
     world.death_notices.push(creature);
     // `refresh_trigger_membership` itself returns for a creature with no area (slot 0xA0).
-    crate::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
-    crate::party::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
+    crate::game::combat::aoe::refresh_trigger_membership(world, creature); // CALL 0x006B367D
+    crate::game::party::update_ai_level(world, creature); // JMP EDX at 0x006B368E, slot 0x154
 }
 
 /// A creature's revive hook, the holder's slot 0x7C (`CCCreature::SEffectsHolder_OnRevive` 0x006B3690), from both its callers
@@ -40,7 +40,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
         return;
     }
     world.look_at_switches.push((creature, true)); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
-    crate::party::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
+    crate::game::party::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 
 /// A death's animation begun by the host, `seconds` long: the death is finished
@@ -62,7 +62,7 @@ pub(crate) const DEATH_RAISED_MARK: usize = 3;
 
 /// The creature's ExecuteEffect (32) ended before its step was out (any end but success: a clear that takes static commands,
 /// `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for the command again,
-/// which the creature's update queues for the death effect still on top (0x006BE6FF, `crate::update_execute_effect`).
+/// which the creature's update queues for the death effect still on top (0x006BE6FF, `crate::game::effects::animation::update_execute_effect`).
 pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
     if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
         d.due = None;
@@ -90,7 +90,7 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 /// `World::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
 /// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
 /// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
-/// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::party::on_death`]: control passes on where it was the only one
+/// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::on_death`]: control passes on where it was the only one
 /// selected), so a dying hero stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics
 /// controller is destroyed (`DestroyPhysicsController`: its id is put in `World::physics_released` for the host to take its
 /// collision body away, which from here on stops blocking rays and the projectiles' mask).
@@ -120,8 +120,8 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
         .get(creature)
         .is_some_and(|o| o.kind == ObjectType::Creature)
     {
-        crate::party::on_death(functions.world, creature);
-        if crate::combat::decay::behaviour(functions, creature) != 2 {
+        crate::game::party::on_death(functions.world, creature);
+        if crate::game::combat::decay::behaviour(functions, creature) != 2 {
             functions.world.physics_released.push(creature);
         }
     }
@@ -143,7 +143,7 @@ const CAST_COLUMN: &str = "CastAnim";
 /// negative one too, is the answer. With no tables at all (`g_rules` null, the early return at 0x005CA751) it is 0.
 ///
 /// The row is read as it is given. `Commands::DeathblowStart` asks for any row but 0 (`TEST EBP, EBP` / `JZ` at 0x007462FE and
-/// 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there (`crate::deathblow_start`,
+/// 0x00746308, as at its kill, 0x007461F7), and so do Paragon's two gates there (`crate::game::combat::deathblow::deathblow_start`,
 /// [`Functions::deathblow_death`]); -1, Paragon's own `DEATHBLOW_REFUSED`, reaches neither.
 pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32, unsync: bool, cast: bool) -> i32 {
     let Some(data) = data else {
@@ -151,7 +151,7 @@ pub fn get_death_animation(data: Option<&dyn crate::world::game::Data>, row: i32
     };
     // 102 `SyncDeathAnimations` (`ADD EAX, 0x66` at 0x005CA75F) plus the unsync byte (`SETNZ` at 0x005CA75C): 103
     // `UnsyncDeathAnimations`.
-    let table = crate::combat::attack::TABLE_SYNC_DEATH + i32::from(unsync);
+    let table = crate::game::combat::attack::TABLE_SYNC_DEATH + i32::from(unsync);
     let column = if cast { CAST_COLUMN } else { REACT_COLUMN };
     match data.m2da_int(table, column, row, "").unwrap_or(0) {
         0 => DIE_ANIMATION,
@@ -181,19 +181,19 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
 
 /// Where a sync death puts its creature as its clip begins: `PlayEffectOneShotPlaced` (0x007A7290) fills the record through
 /// `SyncEffectPlacement` (0x007A6DA0) and plays the clip with it (`PlayClipTimed` 0x007A4D50, `ApplyAnimationPlacement`
-/// 0x007A3370), the placement of [`crate::sync::placement`] for the first valid death effect the creature holds. None for a
+/// 0x007A3370), the placement of [`crate::game::sync::placement`] for the first valid death effect the creature holds. None for a
 /// creature with none, or one the effect's int 3 leaves unplaced (a death `Play` plays through slot 0xB0).
 pub fn death_placement(
     world: &World,
     data: &dyn crate::world::game::Data,
     creature: u32,
-) -> Option<crate::sync::Placement> {
+) -> Option<crate::game::sync::Placement> {
     let e = world
         .get(creature)?
         .effects
         .iter()
         .find(|e| e.kind == TYPE_DEATH && !e.invalid)?;
-    crate::sync::placement(world, data, creature, e)
+    crate::game::sync::placement(world, data, creature, e)
 }
 
 /// What `AnimationStepLength`'s event branch (0x006957A0, at 0x006957EC) adds for a creature: its own deathblow attack row
@@ -325,7 +325,7 @@ fn death_step_of(
         // -1 where the row has no State (`GetAnimState`), as `SkipToStateLoop` (0x00696080) compares it.
         state: &|r| crate::animation::rows::get_anim_state(data, r),
         loops: &loops,
-        transition_to: &|r| crate::performing::row_transition(data, r),
+        transition_to: &|r| crate::game::performing::row_transition(data, r),
     };
     let mut row = if held {
         animation
@@ -336,7 +336,7 @@ fn death_step_of(
     // or combat and whose next animation is of state 1 (0x005CA710) shows Dead (3) at once (0x007AB09F): `test al, 0x5` at
     // 0x007AB086 and `cmp eax, 0x1` at 0x007AB09A in `CSSubActionHandler::ExecuteEffect` (0x007AAC10).
     let disabled = super::effects_flags(world, Some(data), creature) & 5 != 0;
-    if !crate::sync::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
+    if !crate::game::sync::is_sync(data, e) && disabled && (rows.state)(current) == 1 {
         row = DEAD;
     }
     let play = if loops(row) {
@@ -389,7 +389,7 @@ pub(super) fn stop_innate_visuals(world: &mut World, holder: u32) {
         // The callback 0x007A0C50's type-4 handler, RemoveVisualEffect 0x007A0150 (CALL 0x007A0C5F).
         super::apply::remove_visual_effect(world, holder, id);
         // Its answer 1 (0x007A018C) has the callback run the holder's slot 0x34 (CALL EDX at 0x007A0C70).
-        crate::creature_update::mark_effects_dirty(world, holder);
+        crate::game::creature_update::mark_effects_dirty(world, holder);
     }
 }
 
@@ -431,7 +431,7 @@ impl Functions<'_> {
             1 => {
                 // Slot 0x124 (`SetCurrentHealth` 0x006A7DD0) with 0 and the flag 1: the health handler's death branch applies
                 // the death effect unless the creature is immortal (combat.rs `health_changed`).
-                self.set_property(o, crate::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
+                self.set_property(o, crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
             }
             2 => {
                 // `HasSimulateDeath(1)` (CALL 0x0079FD80 at 0x006BF7A6): a SimulateDeath with the spawn's flag.
@@ -550,7 +550,7 @@ impl Functions<'_> {
                 && let Some(o) = self.world.get_mut(creature)
             {
                 o.properties
-                    .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
+                    .insert((crate::game::combat::HEALTH, crate::game::combat::CURRENT), 0.0);
                 o.state.insert("health", 0);
             }
             return;
@@ -560,7 +560,7 @@ impl Functions<'_> {
         }
         if let Some(o) = self.world.get_mut(creature) {
             o.properties
-                .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
+                .insert((crate::game::combat::HEALTH, crate::game::combat::CURRENT), 0.0);
         }
         self.health_changed(creature, false, false);
     }
@@ -569,7 +569,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::{DIE_ANIMATION, get_death_animation};
-    use crate::combat::attack::TABLE_SYNC_DEATH;
+    use crate::game::combat::attack::TABLE_SYNC_DEATH;
     use crate::world::game::Data;
 
     /// Int cells by (table, column, row); any other reads none.
@@ -661,13 +661,13 @@ mod tests {
     use super::{
         DURATION_DEATH, DURATION_INNATE, DURATION_PERMANENT, SPAWN_DEAD, SPAWNED_DEAD_MARK, TYPE_SIMULATE_DEATH,
     };
-    use crate::combat::aoe::{ENTER, EXIT, refresh_trigger_membership};
-    use crate::effects::{DURATION_EQUIPPED, EffectData};
+    use crate::game::combat::aoe::{ENTER, EXIT, refresh_trigger_membership};
+    use crate::game::effects::{DURATION_EQUIPPED, EffectData};
     use crate::math::{Vec2, Vec3};
     use crate::scripting::functions::Functions;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::test_support::{creature, events, world};
-    use crate::{ObjectType, World};
+    use crate::world::{ObjectType, World};
 
     /// A living creature in the world's area with CREATURE_SPAWN_DEAD set to `value`.
     fn spawned(value: i32) -> (World, u32) {
@@ -788,7 +788,7 @@ mod tests {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.kind == crate::effects::TYPE_DEATH)
+            .filter(|e| e.kind == crate::game::effects::TYPE_DEATH)
             .cloned()
             .collect()
     }
@@ -820,7 +820,7 @@ mod tests {
         let (mut w, c) = spawned(0);
         let e = &applied_deaths(&mut w, c)[0];
         assert!(!e.invalid);
-        assert_eq!(e.priority, crate::effects::animation::DEATH_PRIORITY);
+        assert_eq!(e.priority, crate::game::effects::animation::DEATH_PRIORITY);
         let dying: Vec<_> = w.dying.iter().map(|d| (d.creature, d.killer)).collect();
         assert_eq!(dying, [(c, c)]);
     }
@@ -869,9 +869,9 @@ mod tests {
         let (mut w, c) = spawned(0);
         Functions::new(&mut w).apply_death_effect(c);
         w.start_next(c);
-        assert!(crate::executing_effect(&w, c));
+        assert!(crate::game::effects::animation::executing_effect(&w, c));
         if !shown {
-            w.get_mut(c).unwrap().scene = crate::party::Scene::gone();
+            w.get_mut(c).unwrap().scene = crate::game::party::Scene::gone();
         }
         (w, c)
     }
@@ -918,7 +918,7 @@ mod tests {
     fn execute_effect_holds_dead_only_under_a_top_effect_of_the_death_duration() {
         let (mut w, c) = spawned(0);
         w.get_mut(c).unwrap().effects.push(EffectData {
-            kind: crate::effects::LAST_NATIVE + 1,
+            kind: crate::game::effects::LAST_NATIVE + 1,
             duration_type: DURATION_PERMANENT,
             priority: 5,
             animation: 20,
@@ -926,15 +926,15 @@ mod tests {
         });
         w.add_command(
             c,
-            crate::commands::CommandData {
-                kind: crate::commands::EXECUTE_EFFECT,
+            crate::game::commands::CommandData {
+                kind: crate::game::commands::EXECUTE_EFFECT,
                 is_static: true,
                 ..Default::default()
             },
         );
         w.start_next(c);
-        w.get_mut(c).unwrap().scene = crate::party::Scene::gone();
-        assert!(crate::executing_effect(&w, c));
+        w.get_mut(c).unwrap().scene = crate::game::party::Scene::gone();
+        assert!(crate::game::effects::animation::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
 
         let (mut w, c) = dying(true);
@@ -951,7 +951,7 @@ mod tests {
         let (mut w, c) = dying(false);
         assert!(super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
         w.clear_all_commands(c);
-        assert!(!crate::executing_effect(&w, c));
+        assert!(!crate::game::effects::animation::executing_effect(&w, c));
         assert!(!super::execute_effect_holds_dead(&mut w, &HoldRows, c, 20));
     }
 
@@ -961,10 +961,10 @@ mod tests {
     fn execute_effect_writes_the_health_of_a_dying_creature_to_0_each_tick() {
         let (mut w, c) = dying(true);
         assert!(!w.creature_dead(c), "the apply writes no health");
-        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
         assert!(w.creature_dead(c));
         w.set_dead_for_test(c, false);
-        crate::effects::expire_effects(&mut Functions::new(&mut w));
+        crate::game::effects::expire_effects(&mut Functions::new(&mut w));
         assert!(w.creature_dead(c));
     }
 
@@ -1047,7 +1047,7 @@ mod tests {
         use super::DeathPlay;
         let (mut w, c) = spawned(0);
         let mut death = EffectData {
-            kind: crate::effects::TYPE_DEATH,
+            kind: crate::game::effects::TYPE_DEATH,
             duration_type: DURATION_DEATH,
             animation: 30,
             ..EffectData::default()
@@ -1205,7 +1205,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::new(0.5, 0.0, 0.0));
         w.set_dead_for_test(c, false);
         refresh_trigger_membership(&mut w, c);
-        crate::party::update_ai_level(&mut w, c);
+        crate::game::party::update_ai_level(&mut w, c);
         assert_eq!(w.get(c).unwrap().creature.regions, [trigger]);
         events(&mut w);
         (w, c, trigger)
@@ -1213,7 +1213,7 @@ mod tests {
 
     /// The creature's health written to 0 by a notifying writer: the health handler's death, which runs slot 0x78.
     fn kill(w: &mut World, c: u32) {
-        Functions::new(w).set_property(c, crate::combat::HEALTH, crate::combat::CURRENT, 0.0);
+        Functions::new(w).set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
         assert!(w.creature_dead(c));
     }
 
@@ -1256,9 +1256,9 @@ mod tests {
     #[test]
     fn on_death_chooses_the_ai_level_again() {
         let (mut w, c, _) = standing_in_a_trigger();
-        assert_eq!(crate::party::ai_level(&w, c), 1);
+        assert_eq!(crate::game::party::ai_level(&w, c), 1);
         kill(&mut w, c);
-        assert_eq!(crate::party::ai_level(&w, c), 0);
+        assert_eq!(crate::game::party::ai_level(&w, c), 0);
     }
 
     /// 0x006B3682 is reached from both sides of the area test: a creature with no area has its level chosen again too,
@@ -1267,14 +1267,14 @@ mod tests {
     fn on_death_with_no_area_still_chooses_the_ai_level() {
         let (mut w, c, _) = standing_in_a_trigger();
         w.get_mut(c).unwrap().area = OBJECT_INVALID;
-        assert_eq!(crate::party::ai_level(&w, c), 1);
+        assert_eq!(crate::game::party::ai_level(&w, c), 1);
         kill(&mut w, c);
-        assert_eq!(crate::party::ai_level(&w, c), -1);
+        assert_eq!(crate::game::party::ai_level(&w, c), -1);
     }
 
     /// The creature's health written above 0 by a notifying writer: the health handler's revive (0x006BC586).
     fn revive(w: &mut World, c: u32) {
-        Functions::new(w).set_property(c, crate::combat::HEALTH, crate::combat::CURRENT, 10.0);
+        Functions::new(w).set_property(c, crate::game::combat::HEALTH, crate::game::combat::CURRENT, 10.0);
         assert!(!w.creature_dead(c));
     }
 
@@ -1295,9 +1295,9 @@ mod tests {
     fn on_revive_0x006b3690_chooses_the_ai_level_again() {
         let (mut w, c, _) = standing_in_a_trigger();
         kill(&mut w, c);
-        assert_eq!(crate::party::ai_level(&w, c), 0);
+        assert_eq!(crate::game::party::ai_level(&w, c), 0);
         revive(&mut w, c);
-        assert_eq!(crate::party::ai_level(&w, c), 1);
+        assert_eq!(crate::game::party::ai_level(&w, c), 1);
     }
 
     /// The health handler's revive calls slot 0x7C only when no SimulateDeath is held (`HasSimulateDeath` 0x0079FD80 on
@@ -1310,7 +1310,7 @@ mod tests {
         w.look_at_switches.clear();
         revive(&mut w, c);
         assert!(w.look_at_switches.is_empty(), "no look-at enable");
-        assert_eq!(crate::party::ai_level(&w, c), 0, "the AI level not chosen again");
+        assert_eq!(crate::game::party::ai_level(&w, c), 0, "the AI level not chosen again");
     }
 
     /// `EffectsManager::RemoveEffect` (0x007A08E0) of a SimulateDeath, with no top death effect and no other SimulateDeath left,

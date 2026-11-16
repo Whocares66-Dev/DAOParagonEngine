@@ -8,7 +8,7 @@ use crate::math::{Quat, Vec3};
 /// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
 /// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
 pub fn stop_row(named: i32) -> Option<i32> {
-    let id = crate::movement::get_transition_clip_id(true, false, true, 0, 0, named);
+    let id = crate::ai::movement::get_transition_clip_id(true, false, true, 0, 0, named);
     (id != 0).then_some(id)
 }
 
@@ -77,16 +77,16 @@ pub const START_RESTART_MS: i32 = 250;
 /// [`crate::animation::animation_time_ms`]) and the target speed the anim controller's input holds has become a run
 /// speed: last frame's (+0xD8, which `SetInput` 0x00A6B180 keeps of +0x138 as the next input comes, 0x00A6B1DB) not one
 /// (0x00A6BDDC) and this frame's (+0x138) one (0x00A6BDEF), each by `IsRunSpeed` (0x00A69C70,
-/// [`crate::movement::is_run_speed`]) against the run speed (+0x34).
+/// [`crate::ai::movement::is_run_speed`]) against the run speed (+0x34).
 pub fn restarts_start(played_ms: i32, previous_target: f32, target: f32, run_speed: f32) -> bool {
     played_ms < START_RESTART_MS
-        && !crate::movement::is_run_speed(previous_target, run_speed)
-        && crate::movement::is_run_speed(target, run_speed)
+        && !crate::ai::movement::is_run_speed(previous_target, run_speed)
+        && crate::ai::movement::is_run_speed(target, run_speed)
 }
 
 /// `MovementAnimController::UpdateMotion`'s head (0x00A6BD88..0x00A6BD98), in every mode: the stop clip named (+0x60) is
 /// forgotten where the move flags' backward bit (2) differs from the flags `Update` (0x00A6BF00) kept last frame (+0x44).
-pub fn forgets_stop_row(flags: &crate::movement::MoveFlags, kept: &crate::movement::MoveFlags) -> bool {
+pub fn forgets_stop_row(flags: &crate::ai::movement::MoveFlags, kept: &crate::ai::movement::MoveFlags) -> bool {
     flags.backward != kept.backward
 }
 
@@ -182,8 +182,8 @@ pub struct IdlePause {
 /// 0x88 at 0x00A6ACD5) and `DeactivateWhenFaded` (0x00A69DF0, `MovementController::set_move_weights`).
 pub fn enter_idle(current: i32) -> Option<IdlePause> {
     (current == MOVEMENT_ANIMATION).then_some(IdlePause {
-        row: crate::performing::PAUSE_ROW,
-        next: crate::performing::PAUSE_ROW,
+        row: crate::game::performing::PAUSE_ROW,
+        next: crate::game::performing::PAUSE_ROW,
     })
 }
 
@@ -341,7 +341,7 @@ pub enum AnimMode {
 }
 
 /// What `UpdateNoMotion` (0x00A6BCC0) does in a frame whose move flags have no motion bit
-/// ([`crate::movement::MoveFlags::moves`]).
+/// ([`crate::ai::movement::MoveFlags::moves`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoMotion {
     /// Nothing.
@@ -403,11 +403,11 @@ pub struct Held<N = ()> {
 /// creature's `orientation` (its frame's +0x10) turned toward the desired facing `toward`. A zero `toward` turns nothing
 /// (0x00A63B6A..0x00A63B9C). The angle is `Angle::Wrap` (0x004EDD70, to -180 and 180) of the two's `Vector3::ToAngle`
 /// (0x004EE570) bearings' difference; at or under 1e-6 (the float at 0x00B596B8) nothing turns. Else the turn is at most dt x
-/// 180 degrees / (0.4 - 0.28 |angle| / 180) seconds ([`crate::staging::turn_step`]), never past the angle, made by
+/// 180 degrees / (0.4 - 0.28 |angle| / 180) seconds ([`crate::game_modes::staging::turn_step`]), never past the angle, made by
 /// `Quaternion::FromYawPitchRoll` (0x004EE200) of it, `RotateVector` (0x004CB6D0) of the orientation and `Vector3::Normalized`
 /// (0x00451A30), which the frame keeps (0x00A63CC3..0x00A63CD1). `ms` is the frame's whole milliseconds (the frame's +0x30,
 /// `FILD` at 0x00A63C1D), made seconds by the double 0.001 (0x00AE7118) and stored as a float (0x00A63C26):
-/// [`crate::movement::ms_seconds`].
+/// [`crate::ai::movement::ms_seconds`].
 pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
     if toward == Vec3::ZERO {
         return orientation;
@@ -416,7 +416,7 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
     if angle.abs() <= EPSILON {
         return orientation;
     }
-    let step = crate::staging::turn_step(angle, crate::movement::ms_seconds(ms));
+    let step = crate::game_modes::staging::turn_step(angle, crate::ai::movement::ms_seconds(ms));
     Quat::from_yaw_pitch_roll(step, 0.0, 0.0)
         .rotate(orientation)
         .normalized()
@@ -472,7 +472,7 @@ mod tests {
     /// (+0x5C), else the one event 25 named (+0x60); the pause is none, so the guard is 0.
     #[test]
     fn stop_trigger_guard_0x00a6acf0_measures_the_clip_the_chooser_names() {
-        use crate::movement::{ANIM_MODE_STOP, PAUSE_CLIP_ID, get_transition_clip_id};
+        use crate::ai::movement::{ANIM_MODE_STOP, PAUSE_CLIP_ID, get_transition_clip_id};
         assert_eq!(
             get_transition_clip_id(true, false, false, ANIM_MODE_STOP, 101, 102),
             101
@@ -575,11 +575,11 @@ mod tests {
 
     /// 0x00A6AE90..0x00A6AEA4: run or walk is `IsRunSpeed` (0x00A69C70) of the input's target speed (+0x138), so a walk's
     /// pace a follower's catch-up lifts to the run speed takes the run's start, and one under the run speed less
-    /// [`crate::movement::RUN_SPEED_EPSILON`] the walk's.
+    /// [`crate::ai::movement::RUN_SPEED_EPSILON`] the walk's.
     #[test]
     fn enter_start_0x00a6ae30_runs_by_the_target_speed() {
         let (walk, run, catch_up) = (2.0, 4.5, 3.0);
-        let start = |target: f32| start_row(0.0, false, crate::movement::is_run_speed(target, run)).0;
+        let start = |target: f32| start_row(0.0, false, crate::ai::movement::is_run_speed(target, run)).0;
         assert_eq!(start(walk), 85);
         assert_eq!(start(walk + catch_up), 84);
         assert_eq!(start(run), 84);
@@ -659,7 +659,7 @@ mod tests {
         rotation: Option<Quat>,
     }
 
-    impl crate::movement::root_motion::GobClip for TurnFixture {
+    impl crate::ai::movement::root_motion::GobClip for TurnFixture {
         fn length(&self) -> f32 {
             self.seconds
         }
@@ -778,7 +778,7 @@ mod tests {
     /// A clip whose gob yaw grows by 100 degrees a second.
     struct Winding(f32);
 
-    impl crate::movement::root_motion::GobClip for Winding {
+    impl crate::ai::movement::root_motion::GobClip for Winding {
         fn length(&self) -> f32 {
             self.0
         }
@@ -806,7 +806,7 @@ mod tests {
         let ms = FIXTURE_FRAME_MS;
         // 90 degrees to the left: 692 degrees a second at first (0x00A63C04..0x00A63C81).
         let after = fast_turn(Vec3::Y, Vec3::from_angle(90.0), ms);
-        let dt = crate::movement::ms_seconds(ms);
+        let dt = crate::ai::movement::ms_seconds(ms);
         assert!((after.to_angle() - 692.3 * dt).abs() < 0.1, "{}", after.to_angle());
         let target = Vec3::from_angle(57.0);
         let mut o = Vec3::Y;
@@ -843,7 +843,7 @@ mod tests {
     /// and an angle under that is turned whole: a quarter turn over 16 ms is 0.016 x 180 / 0.26 degrees, either way.
     #[test]
     fn turn_toward_movement_0x00a63b20_turns_at_most_the_frames_step_in_the_angles_sign() {
-        let dt = crate::movement::ms_seconds(FIXTURE_FRAME_MS);
+        let dt = crate::ai::movement::ms_seconds(FIXTURE_FRAME_MS);
         let most = dt * 180.0 / (0.4 - 0.28 * 90.0 / 180.0);
         let left = fast_turn(Vec3::Y, Vec3::from_angle(90.0), FIXTURE_FRAME_MS);
         assert!((left.to_angle() - most).abs() < 1e-3, "{}", left.to_angle());
@@ -873,7 +873,7 @@ mod tests {
     fn turn_toward_movement_0x00a63b20_takes_the_frames_whole_milliseconds() {
         let target = Vec3::from_angle(90.0);
         let turned = fast_turn(Vec3::Y, target, FIXTURE_FRAME_MS);
-        let step = crate::staging::turn_step(90.0, crate::movement::ms_seconds(FIXTURE_FRAME_MS));
+        let step = crate::game_modes::staging::turn_step(90.0, crate::ai::movement::ms_seconds(FIXTURE_FRAME_MS));
         assert!(
             (turned.to_angle() - step).abs() < 1e-3,
             "{} against {step}",
@@ -926,7 +926,7 @@ mod tests {
     /// 0x00A6BD88..0x00A6BD98: only the backward bit (2) is compared; the forward, turn, strafe and height bits are not.
     #[test]
     fn update_motion_0x00a6bd80_forgets_the_stop_row_on_the_backward_bit_alone() {
-        let none = crate::movement::MoveFlags::NONE;
+        let none = crate::ai::movement::MoveFlags::NONE;
         let mut backward = none;
         backward.backward = true;
         assert!(forgets_stop_row(&backward, &none));
@@ -1002,7 +1002,7 @@ mod tests {
     fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
         let idle = enter_idle(MOVEMENT_ANIMATION).expect("the pause is played over the movement tree");
         assert_eq!(idle.row, 1);
-        assert_eq!(idle.row, crate::performing::PAUSE_ROW);
+        assert_eq!(idle.row, crate::game::performing::PAUSE_ROW);
     }
 
     /// 0x00A6ACA8: after the play the next animation (+0x140) is stored as 1, the pause.
@@ -1153,8 +1153,8 @@ mod tests {
         assert!(takes_set_transition(0x37, true, weights(0.2, 0.8, 1.0, 0.0)));
     }
 
-    use crate::movement::movement_controller::MovementController;
-    use crate::movement::{Motion, MoveFlags};
+    use crate::ai::movement::movement_controller::MovementController;
+    use crate::ai::movement::{Motion, MoveFlags};
 
     const STATES: [Motion; 4] = [Motion::Idle, Motion::Moving, Motion::Stopping, Motion::Turning];
 

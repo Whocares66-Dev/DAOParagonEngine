@@ -180,12 +180,12 @@ pub struct Tree {
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<super::panels::party::PickerView>,
     pub picker_status: i32,
-    /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`crate::mode_effects::PartyPickerPhase`]) and the cover's byte
+    /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`crate::gui::mode_effects::PartyPickerPhase`]) and the cover's byte
     /// (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
-    pub picker_phase: crate::mode_effects::PartyPickerPhase,
+    pub picker_phase: crate::gui::mode_effects::PartyPickerPhase,
     pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
-    pub chanters: Option<crate::ChanterBoard>,
+    pub chanters: Option<crate::game::chanters::ChanterBoard>,
     /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).
     pub crafting: Option<super::panels::crafting::CraftingView>,
     /// The item upgrade's backpack and other weapon sets while it is up (gui_upgrade.rs).
@@ -250,7 +250,7 @@ pub struct Tree {
     /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the start menu's
     /// enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
     /// `CreditsNewlines`).
-    pub credit_entries: Vec<crate::mode_effects::CreditEntry>,
+    pub credit_entries: Vec<crate::gui::mode_effects::CreditEntry>,
     pub credits_name: String,
     pub credits_text: Option<(String, usize)>,
     /// A pre-rendered movie plays or waits to (video.rs): the start menu waits on the start-up list.
@@ -272,7 +272,7 @@ pub struct Tree {
     /// `gui_external_get_current_module_name`).
     pub module_name: Option<String>,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
-    pub game_mode: crate::GameMode,
+    pub game_mode: crate::gui::GameMode,
     /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `screens::saving_enabled`): the main menu greys Save without it.
     pub saving_enabled: bool,
     /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
@@ -295,7 +295,7 @@ pub struct Tree {
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,
     pub members: Vec<Member>,
-    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `crate::PartyBar`).
+    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `crate::game::party::PartyBar`).
     pub selectable_members: usize,
     pub selected_count: usize,
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
@@ -312,7 +312,7 @@ pub struct Tree {
     pub legend_visible: bool,
     pub hero: u32,
     /// The party's names (`CCParty` +0x454, +0x470, +0x48C, set by `SetHero` 0x00630240), for the name tokens.
-    pub names: crate::PartyNames,
+    pub names: crate::game::party::names::PartyNames,
     /// The world has no party (`CClientExoApp::GetParty` 0x005D57C0 null): `ExpandDesignerTag` (0x0051D620) then gives
     /// every tag back as it is (0x0051D667).
     pub partyless: bool,
@@ -364,7 +364,7 @@ pub struct Tree {
     pub outsider: Option<Member>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
-    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`crate::in_camp`).
+    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`crate::game::party::in_camp`).
     pub in_camp: bool,
     /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
     /// 0x0060C890 as the mode enters).
@@ -385,7 +385,7 @@ pub struct Tree {
     pub pool: Vec<(u32, String)>,
     /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
     pub object_names: Vec<(u32, String)>,
-    /// The party's inventory for the tactics screen's item list (`crate::panels::tactics::party_items`).
+    /// The party's inventory for the tactics screen's item list (`crate::gui::panels::tactics::party_items`).
     pub party_items: Vec<(u32, i32)>,
     /// The item refresh's `ItemName` and `ItemIcon` of each Use Item row of the tactics (0x007ACDF0), by the row's resref in
     /// lower case: what the host last found for it in the item's template.
@@ -431,8 +431,8 @@ impl Tree {
 
     /// A tactics row's `ItemName` (or `ItemIcon`) as the refresh last set it ([`Tree::tactic_items`]): blank but for a Use
     /// Item row with an item's resref.
-    fn tactic_item(&self, e: &crate::Tactic, name: bool) -> String {
-        if e.command != crate::TACTIC_USE_ITEM || e.item_resref.is_empty() {
+    fn tactic_item(&self, e: &crate::game::combat::tactics::Tactic, name: bool) -> String {
+        if e.command != crate::game::combat::tactics::TACTIC_USE_ITEM || e.item_resref.is_empty() {
             return String::new();
         }
         self.tactic_items
@@ -555,7 +555,7 @@ impl Tree {
     /// `GUI::DragonAgeGUISystem::SelectDefaultCharacter` (0x0060C890), from the GUI mode's enter (0x007188A3) and the explore
     /// mode's (0x0070E959, the combat mode's too): the follower asked for ([`Self::gui_follower`], +0x1F4) selected and taken
     /// (0x0060C8A4), else the controlled creature or, where it is a summon in the GUI mode, `redirect`
-    /// ([`crate::summon_redirect`], 0x0060C906).
+    /// ([`crate::game::effects::holder::summon_redirect`], 0x0060C906).
     pub fn select_default_character(&mut self, redirect: Option<u32>) {
         let follower = self.gui_follower.take();
         self.set_selected_char(follower.or(redirect));
@@ -697,7 +697,7 @@ impl Tree {
                     }
                 }
                 // `DragData::DragData` (0x0060DD80): the fields as the constructor leaves them.
-                ["DragData", field] => crate::views::drag_data_default(field).map(Into::into),
+                ["DragData", field] => crate::gui::views::drag_data_default(field).map(Into::into),
                 // The book the screens are read in, drawn behind and over them while one is up.
                 ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
                 // Clear, until a movie writes them: the constructor (0x00613B40) builds `ShowRawFormattingTags` (+0x238)
@@ -1477,9 +1477,9 @@ impl Tree {
             }
             ["Money", "Total"] => Some(self.money.to_string()),
             // The coins `Money::UpdateDenominations` (0x007C9F50) keeps of the total.
-            ["Money", "Gold"] => Some(crate::update_denominations(self.money).gold.to_string()),
-            ["Money", "Silver"] => Some(crate::update_denominations(self.money).silver.to_string()),
-            ["Money", "Copper"] => Some(crate::update_denominations(self.money).copper.to_string()),
+            ["Money", "Gold"] => Some(crate::world::update_denominations(self.money).gold.to_string()),
+            ["Money", "Silver"] => Some(crate::world::update_denominations(self.money).silver.to_string()),
+            ["Money", "Copper"] => Some(crate::world::update_denominations(self.money).copper.to_string()),
             ["BackpackSize"] => Some(self.backpack.0.to_string()),
             ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.selectable_members.to_string()),
@@ -1886,7 +1886,7 @@ mod tests {
     fn the_credit_entry_names_are_the_entries_titles() {
         let mut tree = Tree::default();
         assert_eq!(tree.count("GameModePregame.CreditEntryNames"), 0);
-        tree.credit_entries = vec![crate::mode_effects::CreditEntry {
+        tree.credit_entries = vec![crate::gui::mode_effects::CreditEntry {
             title: FIXTURE_CREDIT_TITLE.into(),
             file_name: String::new(),
         }];
@@ -1905,7 +1905,7 @@ mod tests {
     /// nothing.
     #[test]
     fn the_journals_conversation_history_is_what_the_journal_keeps() {
-        let mut journal = crate::Journal::default();
+        let mut journal = crate::world::Journal::default();
         journal.begin_conversation();
         journal.add_conversation_line(100_912, 12_194);
         journal.begin_conversation();
@@ -2025,7 +2025,7 @@ mod tests {
     }
 
     use super::*;
-    use crate::panels::item_list::{ItemFilter, refresh};
+    use crate::gui::panels::item_list::{ItemFilter, refresh};
 
     /// The backpack list `Refresh` (0x007FB570) makes of `items`, each entry built by `Entry::Entry` (0x007F8800).
     /// Only GUIInventory's backpack view has a creature (`SetCreatureId` 0x007FBBF0 from 0x007319E0), so only its entries
@@ -2251,7 +2251,7 @@ mod tests {
         let shown = |has_plot_items, plot| Tree {
             front_end: 2,
             container: Some(ContainerView {
-                items: vec![crate::views::ItemView {
+                items: vec![crate::gui::views::ItemView {
                     plot,
                     ..Default::default()
                 }],
@@ -3237,10 +3237,10 @@ mod tests {
         let mut t = tree();
         t.screen = Screen::Skills;
         let chain = |id: i32, state: i32| ChainView {
-            entry: crate::ChainEntry {
+            entry: crate::gui::chains::ChainEntry {
                 id,
                 state,
-                ..crate::ChainEntry::default()
+                ..crate::gui::chains::ChainEntry::default()
             },
             name: format!("a{id}"),
             ..ChainView::default()
@@ -3273,7 +3273,7 @@ mod tests {
     /// pulls the count and each icon's ability, hostility and what is left of it.
     #[test]
     fn the_effect_list_notices_a_mode_and_gives_its_icon() {
-        use crate::views::EffectIcon;
+        use crate::gui::views::EffectIcon;
         let mut t = tree();
         assert_eq!(t.get("GUI.SelectedChar.EffectList").as_deref(), Some(""));
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 0);
@@ -3302,16 +3302,16 @@ mod tests {
     /// list's value changes when an icon goes, and the members read are the new list's.
     #[test]
     fn refresh_effect_list_0x006b9470_notices_an_icon_that_goes() {
-        let effect = |ability| crate::effects::EffectData {
+        let effect = |ability| crate::game::effects::EffectData {
             ability,
             duration_type: 3,
             ..Default::default()
         };
         let mut t = tree();
-        t.members[0].effects = crate::views::effect_icons(&[effect(704), effect(705)], 0.0, |_| false);
+        t.members[0].effects = crate::gui::views::effect_icons(&[effect(704), effect(705)], 0.0, |_| false);
         let both = t.get("GUI.SelectedChar.EffectList");
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 2);
-        t.members[0].effects = crate::views::effect_icons(&[effect(705)], 0.0, |_| false);
+        t.members[0].effects = crate::gui::views::effect_icons(&[effect(705)], 0.0, |_| false);
         assert_ne!(t.get("GUI.SelectedChar.EffectList"), both);
         assert_eq!(t.count("GUI.SelectedChar.EffectList"), 1);
         assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("705"));
@@ -3322,7 +3322,7 @@ mod tests {
     #[test]
     fn the_popup_layers_attributes_answer_under_its_token() {
         let t = tree();
-        for (name, value) in crate::panels::popup::ATTRIBUTES {
+        for (name, value) in crate::gui::panels::popup::ATTRIBUTES {
             assert_eq!(
                 t.get(&format!("GUIPopupLayer.{name}")).as_deref(),
                 Some(value),
@@ -3369,7 +3369,7 @@ mod tests {
     #[test]
     fn reset_for_pregame_0x006d0720_current_hero_reads_the_name_and_dir_the_folder() {
         let mut t = tree();
-        t.saves.heroes = vec![crate::views::HeroEntry {
+        t.saves.heroes = vec![crate::gui::views::HeroEntry {
             name: "Lyna: the Dalish".into(),
             folder: "Lyna_ the Dalish".into(),
             ..Default::default()
