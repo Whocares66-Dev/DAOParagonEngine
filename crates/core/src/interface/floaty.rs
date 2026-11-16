@@ -1140,6 +1140,28 @@ pub fn stage_size(tree: &mut Tree, message: &str) {
     tree.floaty_stage = Some((w, h));
 }
 
+/// `GUI::GUIFloatyLayer::WorldToStage` (0x0063C0A0) past the camera's projection (slot 0x4C at 0x0063C0FB, which gives
+/// `pixel` and `in_front`): once the movie has told a stage whose width and height are both above 0 (0x0063C0FD,
+/// 0x0063C103), the pixel is divided by the screen's size (`GUIManager::GetScreenRect` 0x00522BB0: the back buffer;
+/// 0x0063C11C, 0x0063C127) and multiplied by the stage's (0x0063C120, 0x0063C12E), in front or not; otherwise it stays
+/// the picture's pixel. The in-front flag goes back as the projection gave it.
+pub fn world_to_stage(
+    pixel: (f32, f32),
+    in_front: bool,
+    stage: Option<(f32, f32)>,
+    screen: (f32, f32),
+) -> (f32, f32, bool) {
+    let (mut x, mut y) = pixel;
+    if let Some((w, h)) = stage
+        && w > 0.0
+        && h > 0.0
+    {
+        x = x / screen.0 * w;
+        y = y / screen.1 * h;
+    }
+    (x, y, in_front)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4072,5 +4094,119 @@ mod tests {
         assert_eq!(layer.stats_owners().count(), 0);
         assert!(layer.pass(0.1, &Plate::new(true)).is_empty(), "nothing queued");
         assert_eq!(layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 2.0, None), Some(1));
+    }
+
+    /// 0x0063C11A-0x0063C12E: with a stage told, the pixel is over the screen's size and times the stage's.
+    #[test]
+    fn world_to_stage_0x0063c0a0_scales_the_pixel_from_the_screen_to_the_stage() {
+        let screen = (1920.0, 1080.0);
+        let stage = Some((1024.0, 768.0));
+        assert_eq!(
+            world_to_stage((960.0, 540.0), true, stage, screen),
+            (512.0, 384.0, true)
+        );
+        assert_eq!(
+            world_to_stage((1920.0, 1080.0), true, stage, screen),
+            (1024.0, 768.0, true)
+        );
+        assert_eq!(world_to_stage((0.0, 0.0), true, stage, screen), (0.0, 0.0, true));
+    }
+
+    /// 0x0063C0FD: the scaling follows the projection with no test of its flag: a place behind the camera is scaled too,
+    /// and the flag goes back as the projection gave it.
+    #[test]
+    fn world_to_stage_0x0063c0a0_scales_behind_the_camera_and_keeps_the_flag() {
+        let screen = (1920.0, 1080.0);
+        let stage = Some((1024.0, 768.0));
+        assert_eq!(
+            world_to_stage((960.0, 540.0), false, stage, screen),
+            (512.0, 384.0, false)
+        );
+        assert_eq!(world_to_stage((960.0, 540.0), true, None, screen), (960.0, 540.0, true));
+        assert_eq!(
+            world_to_stage((960.0, 540.0), false, None, screen),
+            (960.0, 540.0, false)
+        );
+    }
+
+    /// 0x0063C0FD, 0x0063C103: no stage told, or a width or a height at 0 or below, each on its own, leaves the pixel.
+    #[test]
+    fn world_to_stage_0x0063c0a0_no_stage_or_a_side_not_above_0_leaves_the_pixel() {
+        let screen = (1920.0, 1080.0);
+        let px = (960.0, 540.0);
+        assert_eq!(world_to_stage(px, true, None, screen), (960.0, 540.0, true));
+        for stage in [
+            (0.0, 768.0),
+            (1024.0, 0.0),
+            (-1024.0, 768.0),
+            (1024.0, -768.0),
+            (0.0, 0.0),
+        ] {
+            assert_eq!(
+                world_to_stage(px, true, Some(stage), screen),
+                (960.0, 540.0, true),
+                "stage {stage:?}"
+            );
+        }
+    }
+
+    /// FIDIV (0x0063C11C, 0x0063C127) before FIMUL (0x0063C120, 0x0063C12E): a pixel at the screen's edge divides to
+    /// exactly 1, so it lands exactly on the stage's edge for every size; a ratio taken first would round off it.
+    #[test]
+    fn world_to_stage_0x0063c0a0_divides_before_it_multiplies() {
+        for screen in 1..=2000 {
+            let s = screen as f32;
+            for stage in [7.0, 640.0, 1000.0, 1023.0] {
+                assert_eq!(
+                    world_to_stage((s, s), true, Some((stage, stage)), (s, s)),
+                    (stage, stage, true),
+                    "screen {screen}, stage {stage}"
+                );
+            }
+        }
+    }
+
+    /// A scene with no camera: every place without a stage position, the rest as [`Still`]'s.
+    struct Blind(Still);
+
+    impl Scene for Blind {
+        fn place(&self, owner: u32) -> Option<Vec3> {
+            self.0.place(owner)
+        }
+        fn world_to_stage(&self, _at: Vec3) -> Option<(f32, f32, bool)> {
+            None
+        }
+        fn distance(&self, at: Vec3) -> f32 {
+            self.0.distance(at)
+        }
+        fn mode_shows(&self) -> bool {
+            true
+        }
+        fn stats(&self, owner: u32) -> Stats {
+            self.0.stats(owner)
+        }
+        fn arrow(&self, owner: u32) -> Option<(i32, bool, (i32, i32))> {
+            self.0.arrow(owner)
+        }
+        fn progress(&self, owner: u32) -> Option<SubActionProgress> {
+            self.0.progress(owner)
+        }
+    }
+
+    /// 0x0063C0C4: with no camera nothing is written, so the floaty has no place and is not shown, where the same floaty
+    /// with a camera is.
+    #[test]
+    fn world_to_stage_0x0063c0a0_no_camera_gives_no_place() {
+        let mut layer = FloatyLayer::default();
+        let id = layer.add_message_floaty(4, "Hello", 0, 0xFFFFFF, 5.0, None).unwrap();
+        let blind = Blind(Still { shows: true });
+        layer.pass(0.1, &blind);
+        assert!(layer.pass(0.1, &blind).show_ids.is_empty());
+        assert!(layer.pass(0.1, &blind).show_ids.is_empty());
+        assert_eq!(
+            layer.pass(0.1, &Still { shows: true }).show_ids,
+            [id],
+            "with a camera it shows"
+        );
     }
 }

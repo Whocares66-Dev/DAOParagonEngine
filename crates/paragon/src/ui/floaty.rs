@@ -187,15 +187,12 @@ impl paragon_core::floaty_layer::Frame for Frame<'_> {
 
     fn world_to_stage(&self, at: paragon_core::math::Vec3) -> Option<(f32, f32, bool)> {
         let (px, on) = self.view.pixel(self.view.bevy(at.glam()))?;
-        // 0x0063C115: x and y are divided by the GUIManager's screen rect (the back buffer) and multiplied by the
-        // stage's size, in front or not.
-        let (sx, sy) = match self.view.stage {
-            Some((w, h)) if w > 0.0 && h > 0.0 => (w / self.view.back_buffer.x, h / self.view.back_buffer.y),
-            _ => (1.0, 1.0),
-        };
-        // The pixel over the back buffer's size (0x0063C11C, 0x0063C127), times the stage's (0x0063C120, 0x0063C12E);
-        // the on-screen flag goes back with it (0x0063C115).
-        Some((px.x * sx, px.y * sy, on))
+        Some(paragon_core::floaty_layer::world_to_stage(
+            (px.x, px.y),
+            on,
+            self.view.stage,
+            (self.view.back_buffer.x, self.view.back_buffer.y),
+        ))
     }
 
     fn distance(&self, at: paragon_core::math::Vec3) -> f32 {
