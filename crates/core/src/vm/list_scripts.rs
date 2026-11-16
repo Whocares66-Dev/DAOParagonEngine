@@ -285,6 +285,16 @@ mod tests {
         assert!(!taken("x[", "x{"));
     }
 
+    /// WideEqualNoCase 0x004C0350: one unit differing after the fold, first, middle or last, makes the names unequal
+    /// (0x004C0397); all matching, they are equal (0x004C03A6).
+    #[test]
+    fn wide_equal_no_case_0x004c0350_one_unit_differing_anywhere_makes_names_unequal() {
+        assert!(taken("abcde", "ABCDE"));
+        assert!(!taken("xbcde", "ABCDE"));
+        assert!(!taken("abxde", "ABCDE"));
+        assert!(!taken("abcdx", "ABCDE"));
+    }
+
     #[test]
     fn an_empty_name_equals_no_non_empty_one() {
         assert!(!taken("cam100ar", ""));
