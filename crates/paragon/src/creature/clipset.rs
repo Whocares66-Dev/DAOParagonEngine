@@ -192,14 +192,20 @@ impl ClipSet {
     }
 
     /// `MovementAnimController::EnterIdle` (0x00A6ABF0): where the current animation is the movement tree (+0x13C 0, the test
-    /// before the call at 0x00A6AC81), the pause (row 1) is played; any other animation the creature plays is left as it is.
+    /// before the call at 0x00A6AC81), the pause (row 1) is played and made the next animation too (+0x140 = 1, 0x00A6ACA8,
+    /// whatever the play's own `SetCurrentAnimation` read for it); any other animation the creature plays is left as it is.
     pub fn enter_idle<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
         pause: AnimationNodeIndex,
         blend: Duration,
     ) -> Option<&'p mut ActiveAnimation> {
-        (self.row == MOVEMENT_ANIMATION).then(|| self.play(player, PAUSE_ROW, pause, blend))
+        if self.row != MOVEMENT_ANIMATION {
+            return None;
+        }
+        let active = self.play(player, PAUSE_ROW, pause, blend);
+        self.next_animation = Some(PAUSE_ROW);
+        Some(active)
     }
 
     /// The clip itself: the main one replaced, the one before faded out over `blend`.
@@ -659,20 +665,96 @@ mod tests {
         assert_eq!(set.previous_row(), ROW_A);
     }
 
-    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) plays the pause only over the movement tree (+0x13C 0, 0x00A6AC81),
-    /// which a base that has played nothing is over too (`AnimBase::AnimBase` 0x00A60C66).
+    /// `MovementAnimController::EnterIdle` (0x00A6ABF0) over the movement tree (+0x13C 0, 0x00A6AC25) plays the pause
+    /// (row 1, `SetCurrentAnimation` at 0x00A6AC81): the current animation becomes the pause and the previous the movement
+    /// tree. A base that has played nothing is over the movement tree too (`AnimBase::AnimBase` 0x00A60C66).
     #[test]
-    fn enter_idle_0x00a6abf0_plays_the_pause_only_over_the_movement_tree() {
+    fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
         let (pause, b) = nodes();
         let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
         assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
-        assert_eq!(set.row(), PAUSE_ROW);
+        assert_eq!((set.row(), set.previous_row()), (PAUSE_ROW, MOVEMENT_ANIMATION));
         set.play(&mut player, ROW_B, b, Duration::ZERO);
-        assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_none());
-        assert_eq!(set.row(), ROW_B);
         set.play_movement(&mut player, b, Duration::ZERO);
         assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
-        assert_eq!((set.row(), set.main()), (PAUSE_ROW, Some(pause)));
+        assert_eq!(
+            (set.row(), set.previous_row(), set.main()),
+            (PAUSE_ROW, MOVEMENT_ANIMATION, Some(pause))
+        );
+    }
+
+    /// The animation table of the pause test: the pause row hands to [`ROW_C`], so the play's own `SetCurrentAnimation`
+    /// would make that the next animation.
+    struct PauseHandsOn;
+
+    impl paragon_core::Data for PauseHandsOn {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (crate::scripting::performer::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// 0x00A6ACA8: after the pause's play `EnterIdle` stores 1 in the next animation (+0x140), whatever the table's
+    /// TransitionTo made of it, and with no table as well.
+    #[test]
+    fn enter_idle_0x00a6abf0_makes_the_pause_the_next_animation() {
+        let (pause, _) = nodes();
+        let mut player = AnimationPlayer::default();
+        let mut set = ClipSet::with_table(std::sync::Arc::new(PauseHandsOn));
+        set.enter_idle(&mut player, pause, Duration::ZERO);
+        assert_eq!(set.next_animation(), Some(PAUSE_ROW));
+        let mut bare = ClipSet::new();
+        bare.enter_idle(&mut player, pause, Duration::ZERO);
+        assert_eq!(bare.next_animation(), Some(PAUSE_ROW));
+    }
+
+    /// 0x00A6AC2C: over any animation but the movement tree (a scripted one, a cast) no pause is played, and the current,
+    /// previous and next animations stay as they were.
+    #[test]
+    fn enter_idle_0x00a6abf0_leaves_another_animation_playing() {
+        let (pause, b) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play(&mut player, ROW_A, b, Duration::ZERO);
+        set.play(&mut player, ROW_B, b, Duration::ZERO);
+        let before = (
+            set.row(),
+            set.previous_row(),
+            set.next_animation(),
+            set.main(),
+            set.plays(),
+        );
+        assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_none());
+        assert_eq!(
+            (
+                set.row(),
+                set.previous_row(),
+                set.next_animation(),
+                set.main(),
+                set.plays()
+            ),
+            before
+        );
+    }
+
+    /// 0x00A6ACD5: the movement tree's clip fades to 0 over the controller's blend +0x50 as the pause takes over (it is let
+    /// go, stopped once out), and the pause is taken up.
+    #[test]
+    fn enter_idle_0x00a6abf0_fades_the_movement_tree_out() {
+        let (pause, cycle) = nodes();
+        let (mut set, mut player) = (ClipSet::new(), AnimationPlayer::default());
+        set.play_movement(&mut player, cycle, crate::scripting::performer::MOVE_BLEND);
+        set.enter_idle(&mut player, pause, crate::scripting::performer::MOVE_BLEND);
+        assert!(set.is_releasing(cycle));
+        assert!(!set.is_releasing(pause));
+        assert_eq!(set.main(), Some(pause));
     }
 
     /// The animation table's rows the next-animation test plays: [`ROW_A`] loops, [`ROW_B`] hands to [`ROW_C`].
