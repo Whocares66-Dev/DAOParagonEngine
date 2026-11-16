@@ -755,6 +755,22 @@ mod tests {
         assert!(!modes.allows_text(""));
     }
 
+    /// `Allow` (0x0088F810) writes only the group's allowed map (+0x30): allowing a text the group already bars by name
+    /// (+0x5C) leaves it barred, and another group, on alone, does not take the text.
+    #[test]
+    fn allow_text_after_a_bar_leaves_the_bar_and_other_groups() {
+        let mut modes = InputModes::default();
+        let group = modes.create("SomeContext");
+        let other = modes.create("OtherContext");
+        modes.bar_text(group, "SomeMessage");
+        modes.allow_text(group, "SomeMessage");
+        modes.push(group);
+        assert!(!modes.allows_text("SomeMessage"));
+        modes.pop(group);
+        modes.push(other);
+        assert!(!modes.allows_text("SomeMessage"));
+    }
+
     /// The walk (0x0088F430) asks the three slots (+0xB0, +0xB4, +0xB8; 0x0088F450-0x0088F48E) and then the set (+0xBC;
     /// 0x0088F4C0-0x0088F58B): a group allowing the text lets it through from any of the four places, alone.
     #[test]
