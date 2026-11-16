@@ -880,31 +880,133 @@ mod tests {
         }
     }
 
-    /// `QueryMouseState` 0x0087E0E0 #1: a button is down only when the word's modifiers equal the held ones.
+    /// `QueryMouseState` 0x0087E0E0: the code 0x14 answers the frame's x movement as an int (+0x14, 0x0087E110,
+    /// `FUN_00897430`), whatever modifiers are held or on the word.
     #[test]
-    fn query_mouse_state_counts_a_button_down_only_under_the_held_modifiers() {
+    fn query_mouse_state_answers_move_x_with_the_x_movement() {
+        let held = Held::default();
+        for modifiers in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
+            let moving = Devices {
+                motion: (3, -2),
+                ..devices(&held, modifiers)
+            };
+            assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(3)));
+            assert_eq!(
+                moving.state(InputWord::mouse(mouse::MOVE_X).with(Modifiers::CTRL)),
+                Some(Answer::Int(3))
+            );
+            assert_eq!(moving.value(InputWord::mouse(mouse::MOVE_X)), 3);
+        }
+    }
+
+    /// `QueryMouseState` 0x0087E0E0: the code 0x15 answers the frame's y movement as an int (+0x18, 0x0087E122,
+    /// `FUN_00897430`), whatever modifiers are held or on the word.
+    #[test]
+    fn query_mouse_state_answers_move_y_with_the_y_movement() {
+        let held = Held::default();
+        for modifiers in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
+            let moving = Devices {
+                motion: (3, -2),
+                ..devices(&held, modifiers)
+            };
+            assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(-2)));
+            assert_eq!(
+                moving.state(InputWord::mouse(mouse::MOVE_Y).with(Modifiers::SHIFT)),
+                Some(Answer::Int(-2))
+            );
+            assert_eq!(moving.value(InputWord::mouse(mouse::MOVE_Y)), -2);
+        }
+    }
+
+    /// `QueryMouseState` 0x0087E0E0: each button code 0x0C to 0x13 answers a bool (`FUN_00897420`): true with its
+    /// button down (bytes +0x188 to +0x18F) and the word's modifiers the held ones; an up button false, not none.
+    #[test]
+    fn query_mouse_state_answers_each_button_down_under_the_held_modifiers() {
+        for code in 0x0C..=0x13u16 {
+            let held = Held {
+                buttons: vec![code],
+                ..Held::default()
+            };
+            let word = InputWord::mouse(code);
+            assert_eq!(
+                devices(&held, Modifiers::NONE).state(word),
+                Some(Answer::Bool(true)),
+                "{code:#x}"
+            );
+            let shift_ctrl = Modifiers::SHIFT | Modifiers::CTRL;
+            assert_eq!(
+                devices(&held, shift_ctrl).state(word.with(shift_ctrl)),
+                Some(Answer::Bool(true)),
+                "{code:#x} under Shift+Ctrl"
+            );
+            let none = Held::default();
+            assert_eq!(
+                devices(&none, Modifiers::NONE).state(word),
+                Some(Answer::Bool(false)),
+                "{code:#x} up"
+            );
+            assert_eq!(devices(&none, Modifiers::NONE).value(word), 0);
+        }
+        // Only the asked button counts: another one down leaves it false.
+        let held = Held {
+            buttons: vec![mouse::MIDDLE],
+            ..Held::default()
+        };
+        assert_eq!(
+            devices(&held, Modifiers::NONE).state(InputWord::mouse(mouse::LEFT)),
+            Some(Answer::Bool(false))
+        );
+    }
+
+    /// `QueryMouseState` 0x0087E0E0: a button down under other modifiers than the word's (more, fewer or different)
+    /// answers false (the compares at 0x0087E165, 0x0087E1B1 and on).
+    #[test]
+    fn query_mouse_state_answers_false_for_a_button_down_under_other_modifiers() {
         let held = Held {
             buttons: vec![mouse::LEFT],
             ..Held::default()
         };
         let left = InputWord::mouse(mouse::LEFT);
-        assert_eq!(devices(&held, Modifiers::NONE).state(left), Some(Answer::Bool(true)));
-        assert_eq!(devices(&held, Modifiers::SHIFT).state(left), Some(Answer::Bool(false)));
+        let shift_left = left.with(Modifiers::SHIFT);
         assert_eq!(
-            devices(&held, Modifiers::SHIFT).state(left.with(Modifiers::SHIFT)),
-            Some(Answer::Bool(true))
+            devices(&held, Modifiers::SHIFT).state(left),
+            Some(Answer::Bool(false)),
+            "more held"
         );
         assert_eq!(
-            devices(&held, Modifiers::NONE).state(left.with(Modifiers::CTRL)),
-            Some(Answer::Bool(false))
+            devices(&held, Modifiers::NONE).state(shift_left),
+            Some(Answer::Bool(false)),
+            "fewer held"
         );
-        // The movement codes answer ints, whatever is held.
-        let moving = Devices {
-            motion: (3, -2),
-            ..devices(&held, Modifiers::ALT)
+        assert_eq!(
+            devices(&held, Modifiers::CTRL).state(shift_left),
+            Some(Answer::Bool(false)),
+            "others held"
+        );
+        assert_eq!(
+            devices(&held, Modifiers::SHIFT | Modifiers::ALT).state(shift_left),
+            Some(Answer::Bool(false)),
+            "a superset held"
+        );
+    }
+
+    /// `QueryMouseState` 0x0087E0E0: a mouse code past the buttons and the movement, the wheel's among them, gets no
+    /// answer (the fall-through to 0x0087E2EE writes nothing), so it reads 0 and is not down.
+    #[test]
+    fn query_mouse_state_leaves_other_codes_unanswered() {
+        let held = Held {
+            buttons: (0..=0x20).collect(),
+            ..Held::default()
         };
-        assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(3)));
-        assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(-2)));
+        let devices = Devices {
+            motion: (3, -2),
+            ..devices(&held, Modifiers::NONE)
+        };
+        for code in [0x00, 0x0B, mouse::WHEEL_UP, mouse::WHEEL_DOWN, 0x18] {
+            let word = InputWord::mouse(code);
+            assert_eq!(devices.state(word), None, "{code:#x}");
+            assert_eq!(devices.value(word), 0, "{code:#x}");
+        }
     }
 
     /// `IsKeyDownWithModifiers` 0x0087E080: a key with a code that is up gives no answer at all (the return at
@@ -992,7 +1094,9 @@ mod tests {
         assert_eq!(swapped_mouse_code(mouse::RIGHT, false), mouse::RIGHT);
         assert_eq!(swapped_mouse_code(mouse::LEFT, true), mouse::RIGHT);
         assert_eq!(swapped_mouse_code(mouse::RIGHT, true), mouse::LEFT);
-        assert_eq!(swapped_mouse_code(mouse::MIDDLE, true), mouse::MIDDLE);
+        for code in 0x0E..=0x13u16 {
+            assert_eq!(swapped_mouse_code(code, true), code);
+        }
     }
 
     /// `Input::AxisPair` 0x00892670: the first binding's two keys as ints.
