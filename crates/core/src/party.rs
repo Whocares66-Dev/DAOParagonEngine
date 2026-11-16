@@ -3119,6 +3119,52 @@ mod tests {
         assert_eq!(controlled(&w), OBJECT_INVALID);
     }
 
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): the area named by the controlled creature's +0x254
+    /// (`GetControlledCreatureAreaId` 0x005D5CD0), that of the controlled member and not the hero's.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_the_controlled_creatures_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, a, _, area) = hero_and_two(&mut w);
+        w.party_state.selection = vec![hero];
+        assert_eq!(get_controlled_creature_area(&w), Some(area));
+        let other = w.add(ObjectType::Area, "y", "y", w.module(), Vec3::ZERO);
+        w.get_mut(a).unwrap().area = other;
+        w.party_state.selection = vec![a, hero];
+        assert_eq!(get_controlled_creature_area(&w), Some(other));
+    }
+
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): with none controlled, the id is -1 (`OR ESI, -1` at
+    /// 0x005D5CD1) and `GetAreaById` (0x005D5960) finds no object for it: none, though the hero stands in an area.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_none_with_none_controlled() {
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection.clear();
+        assert_eq!(w.get(hero).unwrap().area, area);
+        assert_eq!(get_controlled_creature_area(&w), None);
+    }
+
+    /// `CClientExoApp::GetControlledCreatureArea` (0x005D6B30): `GetAreaById` (0x005D5960) answers 0 where the
+    /// creature's area id names no object (0x005D598A) or an object of another type (+0x14 against the area type at
+    /// 0x005D598F): none for an invalid id, an id never made and a placeable's.
+    #[test]
+    fn get_controlled_creature_area_0x005d6b30_is_none_where_the_id_names_no_area() {
+        use crate::math::Vec3;
+        let mut w = World::default();
+        let (hero, _, _, area) = hero_and_two(&mut w);
+        w.party_state.selection = vec![hero];
+        w.get_mut(hero).unwrap().area = OBJECT_INVALID;
+        assert_eq!(get_controlled_creature_area(&w), None);
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
+        w.get_mut(hero).unwrap().area = placeable;
+        assert_eq!(get_controlled_creature_area(&w), None);
+        let unmade = placeable + 1000;
+        assert!(w.get(unmade).is_none());
+        w.get_mut(hero).unwrap().area = unmade;
+        assert_eq!(get_controlled_creature_area(&w), None);
+    }
+
     /// `CCPlayer::GetControlledCreature` (0x0069D2E0) answers the controlled creature, not the hero: with another member
     /// selected first, `CCArea::RemoveObject` (0x0068B050) queues EXIT for that member's leaving (the id compared at
     /// 0x0068B115) and none for the hero's.
