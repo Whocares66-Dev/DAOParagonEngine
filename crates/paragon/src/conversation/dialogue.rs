@@ -267,19 +267,21 @@ impl Dialogue {
         self.0.as_ref().map(|p| p.owner)
     }
 
-    /// Whether Skip is ignored now: within the second after the update took a lone continue (`+0x258`, 0x0068DC3A).
-    pub fn skip_locked(&self) -> bool {
-        self.0.as_ref().is_some_and(|p| p.lockout.locked())
-    }
-
-    /// A Skip that a line's cut took (cutscene.rs, which holds the replies while the cut plays; `HandleMessage_SkipDialogMessage`
-    /// 0x0068DC10, core's `playing::skip_in_cut`).
-    pub fn cut_skipped(&mut self, talks: Option<&Talks>, sought: bool) {
-        let first_empty = self
-            .0
-            .as_ref()
-            .is_some_and(|p| talks.is_some_and(|talks| p.first_reply_empty(talks)));
-        rules::playing::skip_in_cut(self.0.as_mut().map(|p| &mut p.state), &mut self.1, sought, first_empty);
+    /// A Skip while a line's cut plays (cutscene.rs, whose player `seek` asks for its next skip marker;
+    /// `HandleMessage_SkipDialogMessage` 0x0068DC10, core's `Playing::handle_message_skip_dialog_message`). None without a
+    /// conversation.
+    pub fn cut_skipped(
+        &mut self,
+        talks: Option<&Talks>,
+        seek: &mut dyn FnMut() -> bool,
+    ) -> Option<rules::playing::SkipDialog> {
+        let playing = self.0.as_mut()?;
+        let first_empty = talks.is_some_and(|talks| playing.first_reply_empty(talks));
+        Some(
+            playing
+                .state
+                .handle_message_skip_dialog_message(&mut self.1, Some(seek), first_empty),
+        )
     }
 
     /// Whether the line's cut holds its replies back (core's `Playing::cut_holds_replies`).
@@ -1711,6 +1713,17 @@ fn choose(
             tree.0.lock().unwrap().invokes.push(call);
         }
     }
+    // `SkipDialogMessage` (0x0068DC10), handled as the message is, before the update and its lockout's tick: while a line's
+    // cut plays it is cutscene.rs's `skip`, which asks the cut for its next marker; else core's
+    // `Playing::handle_message_skip_dialog_message` with no cut, which queues the empty continue it takes.
+    let cut_up = cutscenes
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .is_some_and(|p| p.is_line_cut());
+    if !cut_up && (skipped || given == Some(0)) {
+        let first_empty = playing.first_reply_empty(&talks);
+        playing.handle_message_skip_dialog_message(&mut dialogue.1, None, first_empty);
+    }
     // The post-skip lockout runs down with the frame (0x0068DE0C).
     playing.lockout.tick(dt);
     let owner = playing.owner;
@@ -1730,19 +1743,6 @@ fn choose(
     let first_empty = playing.first_reply_empty(&talks);
     // The update begins by taking the reply the last one queued (`Update` 0x0068DDD0, 0x0068DDF7: `TakeReply`).
     let mut take = playing.queued.take();
-    // `SkipDialogMessage` (0x0068DC10): ignored for a second after the update took a lone continue (0x0068DC3A). Otherwise it
-    // sets the cancel-fade flag (0x0068DC67), offers the replies now where the timer has not (0x0068DCE6), and takes a first
-    // reply that is empty (`TakeReply(0)`, 0x0068DD20); with none to take it clears the flag again (0x0068DDA3).
-    let skip = !playing.lockout.locked() && (skipped || given == Some(0));
-    if skip {
-        dialogue.1.skip();
-        playing.timer.offer();
-        if !playing.replies.is_empty() && first_empty {
-            take = take.or(Some(0));
-        } else {
-            dialogue.1.skip_took_nothing();
-        }
-    }
     // What the update does of a voice that has ended, a line with no cut (0x0068DDD0): the lone continue of a speaker that has a
     // voice is queued, with the lockout started; with other replies the movie is told, each such frame. The offered replies are
     // those of the last offer (the vector, 0x0068DE0C's test), so before the offer there is none.

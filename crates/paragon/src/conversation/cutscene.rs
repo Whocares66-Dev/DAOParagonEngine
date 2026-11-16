@@ -2736,7 +2736,7 @@ fn prepare(
 
 /// The skip (or the remote control's): a script's cutscene to its next skip marker, else to its end, on
 /// `SkipCutsceneMessage` (Escape, the cutscene mode's); a line's cut to its next skip marker, else its replies offered
-/// at once, on `SkipDialogMessage` (Escape, the conversation mode's), while it holds them.
+/// at once, on `SkipDialogMessage` (Escape, the conversation mode's), for as long as the line's cut plays.
 fn skip(
     mut keys: MessageReader<crate::input::KeyMessage>,
     mut input: ResMut<crate::conversation::dialogue::DialogueInput>,
@@ -2756,30 +2756,46 @@ fn skip(
         return;
     };
     let line = playing.line.is_some();
-    if line && !dialogue.as_ref().is_some_and(|d| d.cut_holds_replies()) {
-        return;
-    }
-    // A line's Skip is ignored for a second after the update took a lone continue (`HandleMessage_SkipDialogMessage` 0x0068DC3A).
-    if line && dialogue.as_ref().is_some_and(|d| d.skip_locked()) {
+    // A line's cut is played by the conversation, whose Skip it is: with none there is no Skip to take.
+    if line && dialogue.is_none() {
         return;
     }
     let pressed = if line { dialog } else { cut };
-    // While a line cut holds its replies a choice given from outside skips, as the key does.
-    let given = line && input.0.take().is_some();
+    // A line's cut plays (state 3) from its start to the next line, holding its last frame: the conversation's Skip asks it
+    // for its next marker all that while, after the replies are offered too (0x0068DC9F). The remote control's skip (a given
+    // 0) is the key's; while the cut holds the replies any choice given skips, as there is none to choose.
+    let given = line
+        && match input.0 {
+            Some(0) => true,
+            Some(_) => dialogue.as_ref().is_some_and(|d| d.cut_holds_replies()),
+            None => false,
+        };
+    if given {
+        input.0 = None;
+    }
     if !(asked || pressed || given) {
         return;
     }
-    // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60): with no marker left it also sets the
-    // player's +0x1B4 and skips it to its end.
-    let sought = if line {
-        playing.seek_marker()
-    } else {
-        playing.skip_cutscene()
+    let sought = match dialogue.as_mut().filter(|_| line) {
+        // `HandleMessage_SkipDialogMessage` 0x0068DC10 (core's `Playing::handle_message_skip_dialog_message`): ignored within
+        // the lockout, the cut never asked; a cut with no marker left has its player's +0x1B4 set (0x0068DCCE), the byte a
+        // script cutscene's skip to its end sets too.
+        Some(dialogue) => {
+            use paragon_core::conversation::playing::SkipDialog;
+            let skip = dialogue.cut_skipped(talks.as_deref(), &mut || playing.seek_marker());
+            match skip {
+                None | Some(SkipDialog::Ignored) => return,
+                Some(SkipDialog::Sought) => true,
+                Some(SkipDialog::Passed { cut_skipped, .. }) => {
+                    playing.stop_on_release |= cut_skipped;
+                    false
+                }
+            }
+        }
+        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60): with no marker left it also sets the
+        // player's +0x1B4 and skips it to its end.
+        None => playing.skip_cutscene(),
     };
-    if line && let Some(dialogue) = dialogue.as_mut() {
-        // The conversation's cancel-fade flag is the Skip's too (0x0068DC67; kept by a seek, 0x0068DDA3 clears it otherwise).
-        dialogue.cut_skipped(talks.as_deref(), sought);
-    }
     if sought {
         // The clock's next update goes to the marker and resets the actors (`update`).
         info!("cutscene {}: seeking to its next skip marker", playing.name);
