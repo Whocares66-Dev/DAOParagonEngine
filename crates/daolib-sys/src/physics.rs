@@ -695,6 +695,45 @@ mod tests {
         assert!(near(capsule.position, [1.0, 1.0, 3.0]), "{:?}", capsule.position);
     }
 
+    /// `ShapePrototype::GetLocalPose` 0x0081B420: the file's position is the outer matrix's translation
+    /// (`FromQuaternionTranslation` 0x004D3D00 at 0x0081B4D5), so the file's turn moves the inner offset but never the
+    /// file's position: under a turn of +pi/2 about y, which takes z to +x, a capsule's lift of 1 goes to +x, and a
+    /// sphere, which has no offset, stays at the file's position.
+    #[test]
+    fn get_local_pose_turns_the_inner_offset_and_not_the_files_position() {
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let pose = || {
+            vec![
+                (POSITION, V::Floats(T_VECTOR4, vec![1.0, 2.0, 3.0, 1.0])),
+                (ROTATION, V::Floats(T_QUATERNION, vec![0.0, half, 0.0, half])),
+            ]
+        };
+        let capsule = capsule_with(pose(), vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))]);
+        assert!(near(capsule.position, [2.0, 2.0, 3.0]), "{:?}", capsule.position);
+        let sphere = sphere_with(pose());
+        assert!(near(sphere.position, [1.0, 2.0, 3.0]), "{:?}", sphere.position);
+    }
+
+    /// `ShapePrototype::GetLocalPose` 0x0081B420, 0x0081B497-0x0081B4D1: the file's position is divided by its w
+    /// before it becomes the translation, so (2, 4, 6, 2) stands a sphere at (1, 2, 3) and a capsule lifted 1 at
+    /// (1, 2, 4).
+    #[test]
+    fn get_local_pose_divides_the_files_position_by_its_w() {
+        let position = || (POSITION, V::Floats(T_VECTOR4, vec![2.0, 4.0, 6.0, 2.0]));
+        let sphere = sphere_with(vec![position()]);
+        assert!(near(sphere.position, [1.0, 2.0, 3.0]), "{:?}", sphere.position);
+        let capsule = capsule_with(vec![position()], vec![(RADIUS, V::F32(0.25)), (HEIGHT, V::F32(1.5))]);
+        assert!(near(capsule.position, [1.0, 2.0, 4.0]), "{:?}", capsule.position);
+    }
+
+    /// `ShapePrototype::GetLocalPose` 0x0081B420, 0x0081B488-0x0081B4A0: a w of 0 gives the scale 1 (FLD1), not a
+    /// division by 0, so (2, 4, 6, 0) stands a sphere at (2, 4, 6).
+    #[test]
+    fn get_local_pose_takes_a_position_of_w_0_as_it_is() {
+        let sphere = sphere_with(vec![(POSITION, V::Floats(T_VECTOR4, vec![2.0, 4.0, 6.0, 0.0]))]);
+        assert!(near(sphere.position, [2.0, 4.0, 6.0]), "{:?}", sphere.position);
+    }
+
     /// `SetShapeRadius` 0x005AF750, 0x005AF7C6-0x005AF7C9: a sphere's prototype takes the radius and nothing else of
     /// it is touched, so the sphere stays at the file's position under the file's turn whatever its radius.
     #[test]
