@@ -2750,7 +2750,7 @@ mod tests {
     /// so a face plays on through a cut's pause; and a line with a face leaves its sound alone too (`ActionSpeakLine::SetPaused`).
     #[test]
     fn action_animate_face_set_paused_0x007ce990_never_pauses_the_face() {
-        assert!(!ANIMATE_FACE_PAUSES);
+        const { assert!(!ANIMATE_FACE_PAUSES) };
         for paused in [true, false] {
             assert_eq!(speak_line_pause(true, true, paused), None, "paused {paused}");
         }
