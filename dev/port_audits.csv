@@ -3305,10 +3305,15 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x0080E120,ItemFilterBuybackSellback::Accept,changed,False,True,b4-1112-212052-10424,0.56,2.7
 0x00810E30,Animation::AccumulateWeightedFloat,changed,False,,b5-1114-220510-44076,0.36,1.2
 0x00813740,Animation::ModelAnimationTree::SetWeight,changed,True,True,b5-1112-173450-48472,1.23,4.5
+0x00813860,Animation::ModelAnimationTree::SetWeightCurve,changed,True,,b6-1115-172807-7880,1.6,2.9
 0x00813CA0,Animation::ModelAnimationTree::IsLooping,changed,True,,b6-1115-065148-49640,1.06,2.9
+0x00813D70,Animation::ModelAnimationTree::PlayNode,same,False,,b6-1115-172807-7880,2.83,6.5
 0x00813E60,Animation::ModelAnimationTree::GetClipLength,changed,True,,b4-1115-075628-49640,1.37,4.0
 0x00814340,Animation::ModelAnimationTree::UpdateWeights,changed,False,,b3-1115-034355-33612,0.6,2.3
+0x008149D0,Animation::ModelAnimationTree::CollectActiveClips,changed,True,,b6-1115-172807-7880,2.24,4.7
 0x008150F0,Animation::WeightTween::WeightTween,changed,False,,b9-1115-001113-44076,0.35,1.0
+0x00815100,Animation::WeightTween::SetImmediate,changed,False,,b6-1115-172807-7880,0.24,0.6
+0x00815110,Animation::WeightTween::SetCurve,changed,False,,b6-1115-172807-7880,0.29,0.8
 0x008164C0,Animation::ModelAnimation::BindTracks,changed,False,,b2-1115-171405-7880,0.4,1.5
 0x008187E0,Physics::GetGeodesicSphere,changed,True,True,b5-1112-194432-21452,2.65,4.5
 0x0081C4F0,Physics::GetActorSoundMaterial,changed,False,False,b6-1113-000457-10424,2.97,4.9

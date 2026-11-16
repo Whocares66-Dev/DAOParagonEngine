@@ -496,20 +496,31 @@ mod tests {
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
 
-    /// 0x00814B15 and 0x00814B99: an additive or override clip of weight 0 or less is in no list, so it plays at nothing;
-    /// above 0 it is added.
+    /// 0x00814B15: an additive clip of weight 0 or less is in no list, so it plays at nothing.
     #[test]
-    fn collect_active_clips_0x008149d0_an_additive_or_override_clip_of_no_weight_adds_nothing() {
-        for sampling in [Sampling::Additive, Sampling::Override] {
-            assert_eq!(sampling.layer_weight(0.0), 0.0, "{sampling:?}");
-            assert_eq!(sampling.layer_weight(-0.5), 0.0, "{sampling:?}");
-            assert!(sampling.layer_weight(0.25) > 0.0, "{sampling:?}");
-        }
-        assert_eq!(
-            Sampling::Additive.layer_weight(0.25),
-            0.25,
-            "an additive clip at its weight"
-        );
+    fn collect_active_clips_0x008149d0_an_additive_clip_of_no_weight_adds_nothing() {
+        assert_eq!(Sampling::Additive.layer_weight(0.0), 0.0);
+        assert_eq!(Sampling::Additive.layer_weight(-0.5), 0.0);
+    }
+
+    /// 0x00814B4B: an additive clip above 0 is recorded at its entry weight as it is.
+    #[test]
+    fn collect_active_clips_0x008149d0_an_additive_clip_above_zero_is_at_its_weight() {
+        assert_eq!(Sampling::Additive.layer_weight(0.25), 0.25);
+        assert_eq!(Sampling::Additive.layer_weight(1.0), 1.0);
+        assert_eq!(Sampling::Additive.layer_weight(1.5), 1.5);
+    }
+
+    /// 0x00814B99: an override clip of weight 0 or less is in no list, so it plays at nothing; above 0 it is added, at the
+    /// entry weight (0x00814BCF), which is its share of the pose over the normal layer.
+    #[test]
+    fn collect_active_clips_0x008149d0_an_override_clip_of_no_weight_adds_nothing() {
+        assert_eq!(Sampling::Override.layer_weight(0.0), 0.0);
+        assert_eq!(Sampling::Override.layer_weight(-0.5), 0.0);
+        let played = Sampling::Override.layer_weight(0.25);
+        assert!(played > 0.0);
+        let share = played / (NORMAL_LAYER_WEIGHT + played);
+        assert!((share - 0.25).abs() < 1e-5, "{share}");
     }
 
     /// 0x00814C43: a normal clip counts only while its weight is above 0, and is added at its own weight (+0x24 from the
