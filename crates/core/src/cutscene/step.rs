@@ -397,12 +397,22 @@ pub fn jump_to_place_pose(
 
 /// `Actor::Advance` (0x007DA1E0) at one time: every action in the actor's list in the file's order, each entered from the
 /// category of the one before it (`UpdateBetweenCategories` 0x007D8610, called at 0x007DA354 before the liveness test, so
-/// a live action or not), the live ones (start - 1e-4 <= t <= stop + 1e-4) updated with their local time (slot 1), and
-/// one last crossing to 0x7FFFFFFF after the list (0x007DA314). `play_all` is the step's flag: clear (a seek), it leaves
+/// a live action or not), the live ones ([`super::live`], the tests at 0x007DA382..0x007DA3D5) updated with their local
+/// time (`t - start`, 0x007DA468, slot 1), and one last crossing to 0x7FFFFFFF after the list (0x007DA4DC). `play_all` is the step's flag: clear (a seek), it leaves
 /// out the actions that answer true to slot 0x18 (the flag's nonzero test at 0x007DA3DF, the slot's call at 0x007DA40F,
 /// [`super::skips_when_seeking`]). Only the actions that set an actor's place, turn, look, camera, visibility or weapons
 /// are updated here: sounds, voices and their subtitles, movies and faces are begun by the host, and an animation's clips
 /// are the host's. `positions` are every actor's place as the step has it (for a camera target).
+///
+/// Not ported, of `Advance`:
+/// - the crust's attach and show (0x007DA263..0x007DA2FD: the parent's model slots 0xDC and 0xD4 with the crust's model,
+///   the crust's id pushed on the parent's +0x4F8, the crust's model shown through slot 0x9C): Paragon makes a crust no
+///   model of its own (`player::bind_own_model`), the host draws it by its effects;
+/// - the animation weight sum's zeroing (+0x4E4, 0x007DA1EF): the host sums its live clips' weights from zero each frame;
+/// - the `dt` handed to each update (0x007DA481): no update here reads it, and the starts that do (a face, a movie) take
+///   theirs from the step's times (`player::starts`);
+/// - the first-update byte's store through the array's default entry (0x007DA4B6): the index is below the list's length
+///   there, as it was at 0x007DA31C.
 pub fn advance(
     ctx: &Ctx,
     a: usize,
@@ -424,7 +434,7 @@ pub fn advance(
         from = to;
         if super::live(x.start, x.stop, time) && (play_all || !super::skips_when_seeking(x.kind_type)) {
             update_action(ctx, a, n, time, state, player);
-            // The update done, the action is no longer on its first (`Advance` stores 0 at +0x14, 0x007DA4A5).
+            // The update done, the action is no longer on its first (`Advance` stores 0 at +0x14, 0x007DA4AA).
             state.updated.insert(n);
         }
     }

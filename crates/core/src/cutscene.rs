@@ -3250,10 +3250,11 @@ mod tests {
         assert!(live(0.0, 1.0, 1.000_09), "inside the margin past it");
         assert!(!live(0.0, 1.0, 1.0001), "the float 1.0001 less 1e-4 is past 1.0");
         assert!(!live(0.0, 1.0, 1.01));
-        // Equality counts: a stop exactly the time less the margin, where both are exact.
-        let t = 0.5f32;
-        let stop = (f64::from(t) - SEEK_NEAR) as f32;
-        assert_eq!(f64::from(stop) <= f64::from(t) - SEEK_NEAR, live(0.0, stop, t));
+        // Equality counts (C3 alone set, the JP at 0x007DA3D5 not taken): at 1e30 the margin is lost in the double's
+        // rounding, so the time less it is the stop itself.
+        let far = 1e30f32;
+        assert_eq!(f64::from(far) - SEEK_NEAR, f64::from(far));
+        assert!(live(0.0, far, far), "the time less the margin equal to the stop");
     }
 
     /// `Actor::Advance` 0x007DA392 and 0x007DA3D5: a NaN anywhere makes both compares unordered, and the action is not live.
@@ -5805,9 +5806,9 @@ pub const CROSS_GAD_CATEGORY: i32 = 0x14;
 /// The category the camera target's and the conversation offset's crossing is made at (`UpdateBetweenCategories` 0x007D8610, `CMP EDI, 0x32` at 0x007D8724 and
 /// `CMP [EBP + 0xC], 0x32` at 0x007D872D): from below 50 to 50 or over.
 pub const CROSS_OFFSET_CATEGORY: i32 = 0x32;
-/// The `from` the first action is entered from (`local_2c = 0xffffffff`, 0x007DA2FF).
+/// The `from` the first action is entered from (`local_2c = 0xffffffff`, the store at 0x007DA222).
 pub const BEFORE_FIRST: i32 = -1;
-/// The `to` the last is left to (`Advance` 0x007DA1E0, 0x007DA314: the largest int).
+/// The `to` the last is left to (`Advance` 0x007DA1E0, `PUSH 0x7fffffff` at 0x007DA4D4: the largest int).
 pub const AFTER_LAST: i32 = i32::MAX;
 
 /// Which crossings `UpdateBetweenCategories` makes between one action's category and the next's: (the gads' at 20, the offset's at
