@@ -1584,6 +1584,64 @@ mod tests {
         }
     }
 
+    /// `GameModeGUI::RegisterHandler_AreaTransitionMessage` 0x00718A60 registers 0x007180E0 on GameModeGUI's class info
+    /// (0x00C085C8) for the message's type (0x00C0859C): in the GUI mode the message is taken and the travel begins.
+    #[test]
+    fn register_handler_area_transition_message_0x00718a60_the_gui_mode_takes_the_message() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        w.interface.game_mode = GameMode::Gui;
+        w.take_due_events_for_test();
+        assert!(w.world_map_travel("camp", index));
+        assert_eq!(w.interface.world_map.travel.destination, lothering);
+        assert_eq!(w.interface.world_map.last_pin_clicked, index as u32);
+        let sent = w.take_due_events_for_test();
+        assert_eq!(sent.iter().filter(|e| e.kind == BEGIN_TRAVEL).count(), 1);
+    }
+
+    /// 0x00718A60 is the message's only registration, on GameModeGUI alone: every other mode has no handler, and the
+    /// message is dropped with nothing begun and nothing set.
+    #[test]
+    fn register_handler_area_transition_message_0x00718a60_no_other_mode_takes_the_message() {
+        for mode in [
+            GameMode::Invalid,
+            GameMode::Explore,
+            GameMode::Combat,
+            GameMode::Dead,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::FlyCam,
+            GameMode::Fixed,
+            GameMode::Pregame,
+            GameMode::Loading,
+            GameMode::Movie,
+            GameMode::CharGen,
+            GameMode::PartyPicker,
+        ] {
+            let (mut w, map, _, lothering) = world();
+            w.interface.world_map.primary = map;
+            let index = w.interface.world_map.maps[&map]
+                .pins
+                .iter()
+                .position(|p| *p == lothering)
+                .unwrap();
+            w.interface.game_mode = mode;
+            w.take_due_events_for_test();
+            assert!(!w.world_map_travel("camp", index), "{mode:?}");
+            assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{mode:?}");
+            assert_eq!(w.interface.world_map.last_pin_clicked, 0, "{mode:?}");
+            assert!(
+                w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL),
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn leaving_an_encounter_opens_the_map_to_travel_on() {
         let (mut w, ..) = world();
