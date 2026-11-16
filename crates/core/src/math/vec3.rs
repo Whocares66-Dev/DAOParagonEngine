@@ -480,6 +480,52 @@ mod tests {
         }
     }
 
+    /// 0x004EE570: the bearing is atan2(-x, y) in degrees: +y is 0, -x is 90, +x is -90, -y is a half turn. The negation
+    /// (FCHS 0x004EE576) makes an x of +0 a -0, so (0, -1) is -180 and (-0, -1) is 180.
+    #[test]
+    fn to_angle_is_the_bearing_atan2_of_minus_x_over_y() {
+        assert_eq!(Vec3::Y.to_angle(), 0.0);
+        assert!((Vec3::new(-1.0, 0.0, 0.0).to_angle() - 90.0).abs() < 1e-4);
+        assert!((Vec3::X.to_angle() + 90.0).abs() < 1e-4);
+        assert!((Vec3::new(0.0, -1.0, 0.0).to_angle() + 180.0).abs() < 1e-4);
+        assert!((Vec3::new(-0.0, -1.0, 0.0).to_angle() - 180.0).abs() < 1e-4);
+        assert!((Vec3::new(-1.0, 1.0, 0.0).to_angle() - 45.0).abs() < 1e-4);
+    }
+
+    /// 0x004EE580-0x004EE596: atan2's range in degrees, no wrapping after it, so the result stays in -180..180.
+    #[test]
+    fn to_angle_stays_within_a_half_turn_either_way() {
+        for i in 0..72 {
+            let a = (i as f32 * 5.0).to_radians();
+            let bearing = Vec3::new(a.cos(), a.sin(), 0.0).to_angle();
+            assert!((-180.001..=180.001).contains(&bearing), "{bearing}");
+        }
+        // Just past -y on the +x side is near -180, not 180.
+        assert!(Vec3::new(0.01, -1.0, 0.0).to_angle() < -179.0);
+        assert!(Vec3::new(-0.01, -1.0, 0.0).to_angle() > 179.0);
+    }
+
+    /// 0x004EE574/0x004EE578: only x and y are read, so z and the length do not change the bearing.
+    #[test]
+    fn to_angle_ignores_z_and_length() {
+        let v = Vec3::new(-1.0, 2.0, 0.0);
+        assert_eq!(Vec3::new(-1.0, 2.0, 7.0).to_angle(), v.to_angle());
+        assert_eq!(Vec3::new(-1.0, 2.0, -3.0).to_angle(), v.to_angle());
+        assert_eq!(Vec3::new(-4.0, 8.0, 0.0).to_angle(), v.to_angle());
+    }
+
+    /// 0x004EE580/0x004EE58E: the radians rounded to a float, times the double at 0x00AF0E50, rounded again.
+    #[test]
+    fn to_angle_rounds_the_radians_then_scales_by_the_exes_factor() {
+        for (x, y) in [(-1.0f32, 0.0f32), (0.3, 0.7), (-2.0, -5.0), (4.0, 1.0)] {
+            let radians = f64::from(-x).atan2(f64::from(y)) as f32;
+            assert_eq!(
+                Vec3::new(x, y, 0.0).to_angle(),
+                (f64::from(radians) * DEGREES_PER_RADIAN) as f32
+            );
+        }
+    }
+
     /// The inlined operations: component by component in single precision.
     #[test]
     fn add_sub_scale_and_negate_work_by_component() {
@@ -573,10 +619,6 @@ mod array_forms {
 
     pub(super) fn elevation(v: [f32; 3]) -> f32 {
         Vec3::from_array(v).elevation()
-    }
-
-    pub(super) fn to_angle(v: [f32; 3]) -> f32 {
-        Vec3::from_array(v).to_angle()
     }
 }
 
@@ -1049,14 +1091,6 @@ mod maths_tests {
         assert!((elevation([0.0, 3.0, -3.0]) + 45.0).abs() < 1e-4);
         let up = (f64::from(std::f64::consts::FRAC_PI_2 as f32) * DEGREES_PER_RADIAN) as f32;
         assert_eq!(elevation([0.0, 0.0, 1.0]), up);
-    }
-
-    /// Vector3::ToAngle 0x004EE570: the bearing atan2(-x, y) in degrees, 0 along +y, 90 along -x.
-    #[test]
-    fn vector3_to_angle_0x004ee570_is_the_bearing_in_degrees() {
-        assert_eq!(to_angle([0.0, 1.0, 0.0]), 0.0);
-        assert!((to_angle([-1.0, 0.0, 0.0]) - 90.0).abs() < 1e-4);
-        assert!((to_angle([1.0, 0.0, 0.0]) + 90.0).abs() < 1e-4);
     }
 
     /// Quaternion::FromYawPitchRoll 0x004EE200: the degrees go to radians by the double at 0x00AF14C0, not pi / 180.
