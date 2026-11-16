@@ -655,11 +655,15 @@ pub fn cross_fifty(
 /// A shake's update (`ActionShake::Update` 0x007D0ED0): only while tLocal <= stop - start, for a type 1 (a turn: the
 /// noise's three values as yaw, pitch and roll in degrees, multiplied onto the actor's orientation) or a type 2 (a move:
 /// added to its place in the stage's frame), with three tables, the one at `trunc(tLocal / 0.01)`. On top of what the
-/// tracks left, not touching a stored base pose, so a type 1 over no track accumulates. The turn is applied as `old x q`
-/// and the move as `S.q x v`: the order within `SetOrientationInStage` and `SetPositionInStage` is not shown by
-/// 0x007D0ED0 itself (#169, dev/inferences.csv).
+/// tracks left, not touching a stored base pose (storeBase 0, `PUSH 0x0` at 0x007D0FDB and 0x007D107B), so a shake over
+/// no track accumulates. Both start from where the actor stands ([`standing`]: the model's turn and place as
+/// `GetStageLocalOrientation` CALL 0x007D1009 and `GetStageLocalPosition` CALL 0x007D106B read them), so one no track has
+/// placed yet shakes from its bound or drawn pose. The turn is the stage-local turn times `FromYawPitchRoll(v)`
+/// (`Multiply` CALL 0x007D1014, the local turn first) set back stage-local (`SetStageLocalOrientation` CALL 0x007D1020);
+/// the move is `v` added to the stage-local place (`ADDPS` at 0x007D1081) set back by `SetStagePlace` (CALL 0x007D108A).
 pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, player: &mut PlayerState) {
     let x = &ctx.actors[a].actions[n];
+    let (s, q) = ctx.stage;
     let tables = state.shakes.entry(n).or_insert_with(|| ctx.host.shake_tables(a, n));
     let local = t - x.start;
     if local > x.stop - x.start {
@@ -670,9 +674,9 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
     };
     match x.shake_type {
         SHAKE_TURNS => {
-            if let Some(o) = state.orientation {
-                state.orientation = Some(o * super::euler(v.x, v.y, v.z));
-            }
+            let (_, turn) = standing(ctx, a, state);
+            let local_turn = super::get_stage_local_orientation(turn, q) * super::euler(v.x, v.y, v.z);
+            state.orientation = Some(q * local_turn);
             // The active camera actor of a line's cut also adds the turn to the conversation's offset
             // (0x007D1025..0x007D104F), which the crossing of category 50 has just reset where the shake's category is
             // below 50.
@@ -681,10 +685,10 @@ pub fn shake(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, play
             }
         }
         SHAKE_MOVES => {
-            if let Some(p) = state.position {
-                state.position = Some(p + ctx.stage.1.rotate(v));
-                set_model_place(ctx, a, state); // SetStagePlace CALL 0x007D108A, then SetModelPlace
-            }
+            let (place, _) = standing(ctx, a, state);
+            let local_place = super::get_stage_local_position(place, s, q);
+            state.position = Some(super::set_stage_place(local_place + v, s, q));
+            set_model_place(ctx, a, state); // SetStagePlace CALL 0x007D108A, then SetModelPlace
         }
         _ => {}
     }
@@ -1118,6 +1122,287 @@ mod tests {
         let (mut state, mut player) = (ActorState::default(), PlayerState::default());
         advance(&ctx, 0, 1.0, true, &[None], &mut state, &mut player);
         assert_eq!(state.position, Some(Vec3::new(4.0, 5.0, 6.25)));
+    }
+
+    /// A host whose shakes have the given noise tables.
+    struct Noisy(Vec<Vec<f32>>);
+
+    impl Host for Noisy {
+        fn value(&self, _: usize, _: usize, _: usize, _: f32) -> f32 {
+            0.0
+        }
+        fn travel_at(&self, _: usize, _: usize, _: f32) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn travel_last_keys(&self, _: usize, _: usize) -> (Option<Vec3>, Option<Quat>) {
+            (None, None)
+        }
+        fn shake_tables(&self, _: usize, _: usize) -> Vec<Vec<f32>> {
+            self.0.clone()
+        }
+        fn trace_ground_height(&self, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+        fn has_stage_file(&self) -> bool {
+            false
+        }
+        fn stage_place(&self, _: &str) -> Option<(Vec3, Quat)> {
+            None
+        }
+        fn stage_camera(&self, _: usize, _: usize) -> Option<JumpPose> {
+            None
+        }
+        fn clip_is_overlay(&self, _: usize, _: usize) -> bool {
+            false
+        }
+    }
+
+    /// Fixture: the shaking actor's id.
+    const SHAKER: u32 = 7;
+
+    /// A shake of `kind` from 0 to 1 s on actor [`SHAKER`], its origin at `origin`.
+    fn shaker(kind: u8, origin: Vec3) -> Actor {
+        let mut x = action(ActionKind::Shake, 60, 0.0, 1.0);
+        x.shake_type = kind;
+        let mut a = actor(SHAKER, vec![x]);
+        a.origin_position = origin;
+        a
+    }
+
+    /// Tables that hold the same three values all along.
+    fn steady(v: Vec3) -> Noisy {
+        Noisy(vec![vec![v.x; 200], vec![v.y; 200], vec![v.z; 200]])
+    }
+
+    /// `ActionShake::Update` (0x007D0ED0) of the one actor at `t`, on `stage`, bound where `bound` says.
+    #[allow(clippy::too_many_arguments)]
+    fn shake_at(
+        actor: &Actor,
+        host: &Noisy,
+        stage: (Vec3, Quat),
+        bound: Option<(Vec3, Quat)>,
+        conversation: bool,
+        t: f32,
+        state: &mut ActorState,
+        player: &mut PlayerState,
+    ) {
+        let actors = std::slice::from_ref(actor);
+        let ctx = Ctx {
+            actors,
+            stage,
+            henchman: None,
+            auto_lift: 0.0,
+            conversation,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[bound.is_some()],
+            pose_clip: &[None],
+            bound_at: &[bound],
+            host,
+        };
+        shake(&ctx, 0, 0, t, state, player);
+    }
+
+    /// A placed and turned actor's state.
+    fn placed(position: Vec3, orientation: Quat) -> ActorState {
+        ActorState {
+            position: Some(position),
+            orientation: Some(orientation),
+            ..ActorState::default()
+        }
+    }
+
+    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
+
+    /// 0x007D0EEF..0x007D0EF6: live while tLocal <= stop - start, the end included; past it nothing.
+    #[test]
+    fn a_shake_acts_up_to_and_at_its_length() {
+        let a = shaker(SHAKE_MOVES, Vec3::ZERO);
+        let host = steady(Vec3::new(1.0, 0.0, 0.0));
+        let mut player = PlayerState::default();
+        let mut at_end = placed(Vec3::ZERO, Quat::IDENTITY);
+        shake_at(&a, &host, UNTURNED, None, false, 1.0, &mut at_end, &mut player);
+        assert_eq!(at_end.position, Some(Vec3::new(1.0, 0.0, 0.0)));
+        let mut past = placed(Vec3::ZERO, Quat::IDENTITY);
+        shake_at(&a, &host, UNTURNED, None, false, 1.001, &mut past, &mut player);
+        assert_eq!(past.position, Some(Vec3::ZERO));
+    }
+
+    /// 0x007D0F35..0x007D0FC5: each table read at trunc(tLocal / 0.01), the first x, the second y, the third z.
+    #[test]
+    fn a_shake_reads_each_table_at_the_truncated_hundredth() {
+        let a = shaker(SHAKE_MOVES, Vec3::ZERO);
+        let ramp = |k: f32| (0..200).map(|i| i as f32 * k).collect::<Vec<_>>();
+        let host = Noisy(vec![ramp(1.0), ramp(10.0), ramp(100.0)]);
+        let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, UNTURNED, None, false, 0.257, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(25.0, 250.0, 2500.0)));
+    }
+
+    /// 0x007D0FF8..0x007D1020: a type 1 turn is the stage-local turn times FromYawPitchRoll of the values, set back
+    /// through the stage: the old world turn times the shake's, on the right.
+    #[test]
+    fn a_turning_shake_multiplies_its_turn_on_the_right() {
+        let a = shaker(SHAKE_TURNS, Vec3::ZERO);
+        let host = steady(Vec3::new(10.0, 20.0, 5.0));
+        let stage = (Vec3::new(3.0, 1.0, 0.0), Quat::from_yaw_pitch_roll(30.0, 10.0, 0.0));
+        let old = Quat::from_yaw_pitch_roll(-40.0, 0.0, 15.0);
+        let mut state = placed(Vec3::ZERO, old);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, stage, None, false, 0.5, &mut state, &mut player);
+        let turn = state.orientation.unwrap();
+        let shaken = crate::cutscene::euler(10.0, 20.0, 5.0);
+        assert!(same_turn(turn, old * shaken), "{turn:?}");
+        assert!(!same_turn(turn, shaken * old), "{turn:?}");
+        assert_eq!(state.position, Some(Vec3::ZERO), "a turn leaves the place");
+    }
+
+    /// 0x007D1063..0x007D108A: a type 2 move adds the values to the stage-local place, so the world move is them turned
+    /// by the stage.
+    #[test]
+    fn a_moving_shake_moves_in_the_stages_frame() {
+        let a = shaker(SHAKE_MOVES, Vec3::ZERO);
+        let host = steady(Vec3::new(1.0, 0.0, 0.0));
+        let stage = (
+            Vec3::new(5.0, 0.0, 0.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+        );
+        let mut state = placed(Vec3::new(2.0, 3.0, 4.0), Quat::IDENTITY);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, stage, None, false, 0.5, &mut state, &mut player);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(2.0, 4.0, 4.0)),
+            "{:?}",
+            state.position
+        );
+        assert_eq!(state.orientation, Some(Quat::IDENTITY), "a move leaves the turn");
+    }
+
+    /// 0x007D1009 and 0x007D106B read the model: an actor no track has placed shakes from its bound pose, else from its
+    /// origin drawn on the stage.
+    #[test]
+    fn a_shake_starts_from_where_the_actor_stands() {
+        let host = steady(Vec3::new(1.0, 0.0, 0.0));
+        let mut player = PlayerState::default();
+        let moves = shaker(SHAKE_MOVES, Vec3::new(2.0, 0.0, 0.0));
+        let bound = Some((Vec3::new(4.0, 5.0, 6.0), Quat::from_rotation_z(0.5)));
+        let mut state = ActorState::default();
+        shake_at(&moves, &host, UNTURNED, bound, false, 0.5, &mut state, &mut player);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(5.0, 5.0, 6.0)),
+            "{:?}",
+            state.position
+        );
+        let mut drawn = ActorState::default();
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::IDENTITY);
+        shake_at(&moves, &host, stage, None, false, 0.5, &mut drawn, &mut player);
+        assert!(
+            near(drawn.position.unwrap(), Vec3::new(13.0, 0.0, 0.0)),
+            "{:?}",
+            drawn.position
+        );
+        let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
+        let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
+        let mut turned = ActorState::default();
+        shake_at(&turns, &yaw, UNTURNED, bound, false, 0.5, &mut turned, &mut player);
+        let expect = Quat::from_rotation_z(0.5) * crate::cutscene::euler(10.0, 0.0, 0.0);
+        assert!(
+            same_turn(turned.orientation.unwrap(), expect),
+            "{:?}",
+            turned.orientation
+        );
+    }
+
+    /// storeBase 0 (0x007D0FDB, 0x007D107B): with nothing setting the pose afresh, each update shakes from the last.
+    #[test]
+    fn a_shake_over_no_track_accumulates() {
+        let host = steady(Vec3::new(1.0, 2.0, 0.0));
+        let mut player = PlayerState::default();
+        let moves = shaker(SHAKE_MOVES, Vec3::ZERO);
+        let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
+        shake_at(&moves, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
+        shake_at(&moves, &host, UNTURNED, None, false, 0.6, &mut state, &mut player);
+        assert!(
+            near(state.position.unwrap(), Vec3::new(2.0, 4.0, 0.0)),
+            "{:?}",
+            state.position
+        );
+        let turns = shaker(SHAKE_TURNS, Vec3::ZERO);
+        let yaw = steady(Vec3::new(10.0, 0.0, 0.0));
+        let mut turned = placed(Vec3::ZERO, Quat::IDENTITY);
+        shake_at(&turns, &yaw, UNTURNED, None, false, 0.5, &mut turned, &mut player);
+        shake_at(&turns, &yaw, UNTURNED, None, false, 0.6, &mut turned, &mut player);
+        let twice = crate::cutscene::euler(10.0, 0.0, 0.0) * crate::cutscene::euler(10.0, 0.0, 0.0);
+        assert!(
+            same_turn(turned.orientation.unwrap(), twice),
+            "{:?}",
+            turned.orientation
+        );
+    }
+
+    /// 0x007D1025..0x007D104F: only the active camera actor of a line's cut adds a turning shake's values to the
+    /// conversation's offset.
+    #[test]
+    fn a_turning_shake_adds_to_the_offset_only_on_the_conversations_camera() {
+        let a = shaker(SHAKE_TURNS, Vec3::ZERO);
+        let v = Vec3::new(10.0, 20.0, 5.0);
+        let host = steady(v);
+        let camera = |id: u32| PlayerState {
+            camera_id: Some(id),
+            offset: Vec3::new(1.0, 1.0, 1.0),
+            ..PlayerState::default()
+        };
+        let mut player = camera(SHAKER);
+        let mut state = placed(Vec3::ZERO, Quat::IDENTITY);
+        shake_at(&a, &host, UNTURNED, None, true, 0.5, &mut state, &mut player);
+        assert_eq!(player.offset, Vec3::new(11.0, 21.0, 6.0));
+        let mut other = camera(SHAKER + 1);
+        shake_at(&a, &host, UNTURNED, None, true, 0.5, &mut state, &mut other);
+        assert_eq!(other.offset, Vec3::new(1.0, 1.0, 1.0));
+        let mut outside = camera(SHAKER);
+        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut outside);
+        assert_eq!(outside.offset, Vec3::new(1.0, 1.0, 1.0));
+        // A moving shake never touches it.
+        let mut moved = camera(SHAKER);
+        shake_at(
+            &shaker(SHAKE_MOVES, Vec3::ZERO),
+            &host,
+            UNTURNED,
+            None,
+            true,
+            0.5,
+            &mut state,
+            &mut moved,
+        );
+        assert_eq!(moved.offset, Vec3::new(1.0, 1.0, 1.0));
+    }
+
+    /// 0x007D0EFF..0x007D0F05: a type other than 1 or 2 does nothing.
+    #[test]
+    fn a_shake_of_another_type_does_nothing() {
+        let a = shaker(SHAKE_MOVES + 1, Vec3::ZERO);
+        let host = steady(Vec3::new(1.0, 2.0, 3.0));
+        let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
+        assert_eq!(state.orientation, Some(Quat::IDENTITY));
+    }
+
+    /// 0x007D0F2C: fewer than three tables, nothing.
+    #[test]
+    fn a_shake_with_fewer_than_three_tables_does_nothing() {
+        let a = shaker(SHAKE_MOVES, Vec3::ZERO);
+        let host = Noisy(vec![vec![1.0; 200], vec![2.0; 200]]);
+        let mut state = placed(Vec3::new(1.0, 1.0, 1.0), Quat::IDENTITY);
+        let mut player = PlayerState::default();
+        shake_at(&a, &host, UNTURNED, None, false, 0.5, &mut state, &mut player);
+        assert_eq!(state.position, Some(Vec3::new(1.0, 1.0, 1.0)));
     }
 
     /// One actor's step at `t` on a stage, with a lift for AutoAdjustHeight and the place already set.
