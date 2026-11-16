@@ -4526,6 +4526,69 @@ mod tests {
         }
     }
 
+    /// A parent `base.map` of pins `p_b1`, `p_b2` and trail p_b1–p_b2, and its child `add.map` of pins `p_c2`, `p_c1` and
+    /// trails p_c2–p_c1, p_c1–p_b1.
+    fn parent_and_child() -> Vec<MapDef> {
+        let mut base = fixture_map("wm_base", vec![fixture_pin("p_b1", "b1"), fixture_pin("p_b2", "b2")]);
+        base.name = "base.map".into();
+        base.trails = vec![trail("p_b1", "p_b2")];
+        let mut add = fixture_map("wm_add", vec![fixture_pin("p_c2", "c2"), fixture_pin("p_c1", "c1")]);
+        (add.name, add.parent) = ("add.map".into(), "base".into());
+        add.trails = vec![trail("p_c2", "p_c1"), trail("p_c1", "p_b1")];
+        vec![base, add]
+    }
+
+    /// `MapObject::CopyPinsFrom` 0x007C9440 (0x007C9484..0x007C94D2): the child's pins go after the parent's own, in the
+    /// child's order.
+    #[test]
+    fn copy_pins_from_0x007c9440_appends_the_pins_in_order() {
+        let got = merge_loaded_maps(parent_and_child());
+        let pins: Vec<_> = got[0].pins.iter().map(|p| p.tag.as_str()).collect();
+        assert_eq!(pins, ["p_b1", "p_b2", "p_c2", "p_c1"]);
+    }
+
+    /// 0x007C94BE: each moved pin's owner (+0x70) becomes the parent map's id.
+    #[test]
+    fn copy_pins_from_0x007c9440_the_moved_pins_are_the_parents() {
+        let mut w = World::default();
+        w.add_world_maps(parent_and_child());
+        let wm = &w.interface.world_map;
+        let base = wm.map_tagged("wm_base").unwrap();
+        for tag in ["p_c2", "p_c1"] {
+            let pin = w.by_tag(tag, 0).unwrap();
+            assert_eq!(wm.pins[&pin].map, base, "{tag}");
+            assert!(wm.maps[&base].pins.contains(&pin), "{tag}");
+        }
+    }
+
+    /// 0x007C9520..0x007C9564: the child's trails go after the parent's own, in the child's order.
+    #[test]
+    fn copy_pins_from_0x007c9440_appends_the_trails_in_order() {
+        let got = merge_loaded_maps(parent_and_child());
+        let trails: Vec<_> = got[0]
+            .trails
+            .iter()
+            .map(|t| (t.pins.0.as_str(), t.pins.1.as_str()))
+            .collect();
+        assert_eq!(trails, [("p_b1", "p_b2"), ("p_c2", "p_c1"), ("p_c1", "p_b1")]);
+    }
+
+    /// 0x007C94DC and 0x007C956A empty the child's lists: its pins and trails are the parent's alone, none left with it, so
+    /// each moved pin is made once.
+    #[test]
+    fn copy_pins_from_0x007c9440_leaves_the_child_nothing() {
+        let got = merge_loaded_maps(parent_and_child());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].pins.len(), 4);
+        assert_eq!(got[0].trails.len(), 3);
+        let mut w = World::default();
+        w.add_world_maps(parent_and_child());
+        let wm = &w.interface.world_map;
+        assert_eq!(wm.maps.len(), 1);
+        assert_eq!(wm.pins.len(), 4);
+        assert_eq!(wm.pins.values().filter(|p| p.def.tag == "p_c1").count(), 1);
+    }
+
     /// `WorldMap::MergeLoadedMaps` 0x00701550: a map whose parent names a loaded map is taken out of the list (0x007015EC);
     /// the lookup (0x00700F50) runs over the whole list, so a child listed before its parent, of another case, merges too.
     #[test]
