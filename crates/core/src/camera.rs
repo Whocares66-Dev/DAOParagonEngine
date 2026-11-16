@@ -7445,6 +7445,24 @@ mod tests {
         assert_eq!(at(1.0), 0.25);
     }
 
+    /// `Zoom` (0x007EE7E0): the eased zoom is the scene's s mapped onto -1..1, (1 - s) x -1 + 1 x s, so the scene's s is
+    /// its inverse: the tactical end -1 is s = 0, the close end 1 is s = 1, the middle 0 a half; the setting does not count.
+    #[test]
+    fn zoom_0x007ee7e0_maps_the_scene_zoom_onto_minus_one_to_one() {
+        let s = |zoom: f32| {
+            Camera {
+                zoom,
+                setting: 1.0,
+                ..Camera::default()
+            }
+            .scene()
+        };
+        assert_eq!(s(-1.0), 0.0);
+        assert_eq!(s(1.0), 1.0);
+        assert_eq!(s(0.0), 0.5);
+        assert_eq!(s(0.5), 0.75);
+    }
+
     /// `CameraControllerBase::OnZoomChanged` (0x007EE680, 0x007EE684..0x007EE6D3): the setting is clamped to its ends
     /// (+0x64 = -1, +0x68 = 1, set by the constructor 0x007EE9B0); one inside them is kept as it is.
     #[test]
