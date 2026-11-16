@@ -176,7 +176,10 @@ pub(crate) fn pointer(
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
-    clones: Query<(&crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
+    clones: Query<(Entity, &crate::ui::picker_stage::PickerClone, &GlobalTransform)>,
+    figures: Query<&crate::creature::figure::HasFigure>,
+    shapes: Query<&crate::creature::body_shapes::BodyShapes>,
+    globals: Query<&GlobalTransform>,
 ) {
     let mut t = tree.0.lock().unwrap();
     t.picker_status = world.0.interface.party_picker;
@@ -215,27 +218,40 @@ pub(crate) fn pointer(
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
         camera.viewport_to_world(eye, c / scale).ok()
     });
-    // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): the clones' coarse selection
-    // actors the ray meets (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living creature's capsule), nearest
-    // first, matched to the entries.
+    // The stage's pick (`PickEntryUnderCursor` 0x007675B0, core's `pick_entry_under_cursor`): what the ray meets under its
+    // mask, Creatures with the selection group (0x007676A4, 0x007676A6), nearest first, matched to the entries. Of each
+    // clone that is its coarse selection actor (`CreateCoarseSelectionActor` 0x006A1730 at 0x0076644E, a living creature's
+    // capsule) and its model's body shapes, of which `World::Raycast` keeps one for an object (0x006498B1..0x006498D4:
+    // two hits of one id are one unless either is a selection actor's), taken as the nearest as the cursor's pick does
+    // (controls.rs `creature_bodies`).
     let over = ray
         .and_then(|ray| {
+            use crate::input::controls::{body_hit, body_size, selection_capsule};
             use paragon_core::panels::party::{StageHit, pick_entry_under_cursor};
-            let mut met: Vec<(f32, StageHit)> = clones
-                .iter()
-                .filter_map(|(o, at)| {
-                    let (ps, height) = crate::input::controls::body_size(&install.0, w.get(o.0)?);
-                    let (a, b, r) = crate::input::controls::selection_capsule(at.translation(), ps, height);
-                    let t = crate::input::controls::body_hit(ray, a, b, r)?;
-                    Some((
-                        t,
-                        StageHit {
-                            owner: Some(o.0),
-                            groups: paragon_core::input::pick::SELECTION,
-                        },
-                    ))
-                })
-                .collect();
+            let mut met: Vec<(f32, StageHit)> = Vec::new();
+            for (clone, o, at) in &clones {
+                let owner = Some(o.0);
+                if let Some(c) = w.get(o.0) {
+                    let (ps, height) = body_size(&install.0, c);
+                    let (a, b, r) = selection_capsule(at.translation(), ps, height);
+                    if let Some(t) = body_hit(ray, a, b, r) {
+                        let groups = paragon_core::input::pick::SELECTION;
+                        met.push((t, StageHit { owner, groups }));
+                    }
+                }
+                let body = figures
+                    .get(clone)
+                    .ok()
+                    .and_then(|f| shapes.get(f.entity()).ok())
+                    .map_or_else(Vec::new, |s| s.capsules(&globals))
+                    .into_iter()
+                    .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
+                    .min_by(f32::total_cmp);
+                if let Some(t) = body {
+                    let groups = crate::creature::body_shapes::BODY_MASK;
+                    met.push((t, StageHit { owner, groups }));
+                }
+            }
             met.sort_by(|a, b| a.0.total_cmp(&b.0));
             let hits: Vec<StageHit> = met.into_iter().map(|(_, hit)| hit).collect();
             pick_entry_under_cursor(&hits, &picker.entries).map(|i| picker.entries[i].creature)
