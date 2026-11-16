@@ -1016,4 +1016,89 @@ mod tests {
         assert!(modes.is_pushed(a));
         assert!(modes.allows_text("AMessage"));
     }
+
+    /// `Input::AllowModes` (0x006DC880): the text allowed (0x0088F810) in each group the array names, each found by
+    /// its name (0x00890C60); every one of them, alone on, lets it through.
+    #[test]
+    fn allow_modes_lets_the_text_through_in_every_group_named() {
+        let mut modes = InputModes::default();
+        let named: Vec<GroupId> = ["A", "B", "C"].iter().map(|n| modes.create(n)).collect();
+        for g in &named {
+            modes.allow_text(*g, "Text");
+        }
+        for g in named {
+            modes.push(g);
+            assert!(modes.allows_text("Text"));
+            modes.pop(g);
+        }
+    }
+
+    /// `Input::AllowModes` (0x006DC880) touches only the groups the array names.
+    #[test]
+    fn allow_modes_leaves_a_group_not_named_without_the_text() {
+        let mut modes = InputModes::default();
+        let a = modes.create("A");
+        let other = modes.create("Other");
+        modes.allow_text(a, "Text");
+        modes.push(other);
+        assert!(!modes.allows_text("Text"));
+        modes.pop(other);
+        modes.push(a);
+        assert!(modes.allows_text("Text"));
+    }
+
+    /// Allowing (0x0088F810) puts the text in a set: the same text allowed twice, and texts allowed in another order,
+    /// leave the same answers.
+    #[test]
+    fn allow_modes_twice_or_in_another_order_leaves_the_same_rules() {
+        let mut once = InputModes::default();
+        let a = once.create("A");
+        once.allow_text(a, "X");
+        once.allow_text(a, "Y");
+        let mut twice = InputModes::default();
+        let b = twice.create("A");
+        twice.allow_text(b, "Y");
+        twice.allow_text(b, "X");
+        twice.allow_text(b, "X");
+        once.push(a);
+        twice.push(b);
+        for text in ["X", "Y", "Z"] {
+            assert_eq!(once.allows_text(text), twice.allows_text(text));
+        }
+        assert!(twice.allows_text("X"));
+        assert!(!twice.allows_text("Z"));
+    }
+
+    /// `RegisterInputMessages` (0x006DC900) hands `AllowModes` (0x006DC880) its array of groups for
+    /// `CursorMovedMessage`: each of them, alone on, lets it through, and a group not in the array does not.
+    #[test]
+    fn the_engines_cursor_moved_array_lets_it_through_in_each_group() {
+        let mut modes = InputModes::default();
+        for group in [
+            Group::GameModeCombat,
+            Group::GameModeCutscene,
+            Group::GameModeDead,
+            Group::GameModeDialog,
+            Group::GameModeExplore,
+            Group::GameModeFixed,
+            Group::GameModeFlyCam,
+            Group::GameModeGUI,
+            Group::GameModeMovie,
+            Group::GameModePregame,
+            Group::GameModeCharGen,
+            Group::GameModeCharGenLevelUp,
+            Group::GameModePartyPicker,
+        ] {
+            modes.activate(Slot::GameMode, group);
+            assert!(modes.allows_text("CursorMovedMessage"), "{group:?}");
+        }
+        for group in [Group::GUITextInput, Group::GUIPopup] {
+            modes.deactivate(Slot::GameMode, Group::GameModePartyPicker);
+            modes.push(group);
+            assert!(modes.allows_text("CursorMovedMessage"), "{group:?}");
+            modes.pop(group);
+        }
+        modes.push(Group::Console);
+        assert!(!modes.allows_text("CursorMovedMessage"));
+    }
 }
