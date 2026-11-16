@@ -8278,7 +8278,10 @@ extern "C"
         bool back = false;
         while (n < capacity && NearestHit(*c, a, unit, mask, least, length, hits[n], &back))
         {
-            least = hits[n].distance + 1e-3F;
+            // The next search begins past this hit: 1e-3 beyond it, and at least the next float up, which far out is more
+            // than 1e-3 (past 16384 the step is lost to rounding, the same hit was found again and a back face, not
+            // counted, kept the loop turning: a 100 km ray hung).
+            least = std::max(hits[n].distance + 1e-3F, std::nextafter(hits[n].distance, std::numeric_limits<float>::infinity()));
             if (frontOnly && back)
                 continue;
             ++n;

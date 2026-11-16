@@ -375,6 +375,15 @@ fn rays_inside_solids_keep_exits_but_cursor_rays_reject_them() {
     assert_eq!(scene.cast_all_front([-4.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 1);
 }
 
+/// A ray from 50 km off meets the box's front and back faces and ends: the search steps past each hit by at least the
+/// next float, where a fixed 1e-3 is lost to rounding (the back face, not counted, was found again and again).
+#[test]
+fn a_ray_from_far_off_steps_past_each_hit() {
+    let scene = level("", BOX, IDENTITY);
+    assert_eq!(scene.cast_all([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 2);
+    assert_eq!(scene.cast_all_front([-50_000.0, 0.0, 0.0], [4.0, 0.0, 0.0], 32, 8).len(), 1);
+}
+
 #[test]
 fn primitive_overlaps_are_solid_and_filtered() {
     let scene = level("", BOX, IDENTITY);
