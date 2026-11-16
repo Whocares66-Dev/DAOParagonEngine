@@ -2263,4 +2263,33 @@ mod tests {
         w.get_mut(attacker).unwrap().creature.attack_target = None;
         assert_eq!(attack_target(&w, attacker), None);
     }
+
+    /// `GameModeExplore::AttackTarget` 0x0070B980: a living creature (slot 0x1D0 answering 0, the JZ at 0x0070B993) answers
+    /// its combat data's +4 (0x0070B99C-0x0070B9A2), and none where that holds none.
+    #[test]
+    fn attack_target_0x0070b980_answers_a_living_creatures_combat_target() {
+        let (mut w, attacker, foe) = attacker_and_foe();
+        assert_eq!(attack_target(&w, attacker), Some(foe));
+        w.get_mut(attacker).unwrap().creature.attack_target = None;
+        assert_eq!(attack_target(&w, attacker), None);
+    }
+
+    /// 0x0070B980: a dead creature (slot 0x1D0 answering nonzero) answers -1 (`OR EAX,-1` at 0x0070B995) though its combat
+    /// data still holds a target, and that target is its answer again once it lives.
+    #[test]
+    fn attack_target_0x0070b980_answers_none_for_a_dead_creature() {
+        let (mut w, attacker, foe) = attacker_and_foe();
+        w.set_dead_for_test(attacker, true);
+        assert_eq!(attack_target(&w, attacker), None);
+        w.set_dead_for_test(attacker, false);
+        assert_eq!(attack_target(&w, attacker), Some(foe));
+    }
+
+    /// 0x0070B980 tests only the creature asked about: a dead target is still answered, as the combat data holds it.
+    #[test]
+    fn attack_target_0x0070b980_does_not_judge_the_target() {
+        let (mut w, attacker, foe) = attacker_and_foe();
+        w.set_dead_for_test(foe, true);
+        assert_eq!(attack_target(&w, attacker), Some(foe));
+    }
 }
