@@ -3441,30 +3441,80 @@ fn start_chargen_asks_for_character_creations_mode_and_the_controller_takes_it()
     assert_eq!(w.interface.game_mode, GameMode::Explore);
 }
 
-/// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte (`SetFinished`
-/// 0x00719290): `IsFinished` (0x00719250) answers true, so the controller's next update takes the standing base slot
-/// (`TakeRequest` 0x00640C60) and creation is left. Without the folder (the JZ at 0x0060B235), or in another mode, nothing is
-/// finished and creation stays.
-#[test]
-fn the_full_screens_finish_ends_character_creation_for_the_base_mode() {
+/// A world in character creation (mode 11) entered from `base`.
+fn in_chargen_from(base: GameMode) -> World {
     let mut w = World::default();
-    w.switch_mode(GameMode::Explore, true);
-    w.interface.set_game_mode(GameMode::CharGen, false);
-    w.tick(0.0);
-    assert_eq!(w.interface.game_mode, GameMode::CharGen);
-    assert!(!w.interface.finish_chargen(false));
-    w.tick(0.0);
-    assert_eq!(w.interface.game_mode, GameMode::CharGen, "no folder: not finished");
-    assert!(w.interface.finish_chargen(true));
-    assert!(!w.interface.chargen.is_interruptible());
-    w.tick(0.0);
-    assert_eq!(w.interface.game_mode, GameMode::Explore);
-    assert!(!w.interface.finish_chargen(true), "explore has no creation to finish");
-    // Entered again, the mode is not finished (0x0071956A).
+    w.switch_mode(base, true);
     w.interface.set_game_mode(GameMode::CharGen, false);
     w.tick(0.0);
     assert_eq!(w.interface.game_mode, GameMode::CharGen);
     assert!(w.interface.chargen.is_interruptible());
+    w
+}
+
+/// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte (`SetFinished`
+/// 0x00719290, the JMP at 0x0060B241): `IsInterruptible` (0x00719260) answers false, and the controller's next update takes
+/// the standing base slot (`TakeRequest` 0x00640C60), so creation is left for explore.
+#[test]
+fn finish_full_screen_gui_for_mode_0x0060b200_finishes_character_creation_with_its_folder() {
+    let mut w = in_chargen_from(GameMode::Explore);
+    assert!(w.interface.finish_chargen(true));
+    assert!(!w.interface.chargen.is_interruptible());
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+}
+
+/// The finish takes no base of its own: creation entered from combat is left for combat, the standing base slot.
+#[test]
+fn finish_full_screen_gui_for_mode_0x0060b200_leaves_character_creation_for_the_standing_base() {
+    let mut w = in_chargen_from(GameMode::Combat);
+    assert!(w.interface.finish_chargen(true));
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::Combat);
+}
+
+/// Without the hero's folder made (`CreateCharacterFolder` 0x00645FC0 false, the JZ at 0x0060B235) nothing is finished:
+/// creation stays interruptible and stays through the next update.
+#[test]
+fn finish_full_screen_gui_for_mode_0x0060b200_without_the_folder_finishes_nothing() {
+    let mut w = in_chargen_from(GameMode::Explore);
+    assert!(!w.interface.finish_chargen(false));
+    assert!(w.interface.chargen.is_interruptible());
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+    assert!(w.interface.chargen.is_interruptible());
+}
+
+/// In a mode neither 3 nor 11 (the JNZ at 0x0060B217) nothing is finished: the mode stays, and creation entered after it
+/// starts unfinished.
+#[test]
+fn finish_full_screen_gui_for_mode_0x0060b200_in_another_mode_finishes_nothing() {
+    let mut w = World::default();
+    w.switch_mode(GameMode::Explore, true);
+    assert!(!w.interface.finish_chargen(true));
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::Explore);
+    w.interface.set_game_mode(GameMode::CharGen, false);
+    w.tick(0.0);
+    assert_eq!(w.interface.game_mode, GameMode::CharGen);
+    assert!(w.interface.chargen.is_interruptible());
+}
+
+/// In the GUI mode (3, the JZ at 0x0060B212) the finish is the GUI mode's (`GameModeGUI::SetFinished` 0x00717BA0, the JMP
+/// at 0x0060B250): the game goes back to the standing base, and the host is told to unpause only where the game was not
+/// paused as the mode was entered. Creation's finish does nothing there.
+#[test]
+fn finish_full_screen_gui_for_mode_0x0060b200_finishes_the_gui_mode() {
+    for (base, paused) in [(GameMode::Explore, false), (GameMode::Combat, true)] {
+        let mut w = World::default();
+        w.switch_mode(base, true);
+        w.enter_gui_mode(paused);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert!(!w.interface.finish_chargen(true), "the GUI mode is not creation");
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(w.leave_gui_mode(), !paused);
+        assert_eq!(w.interface.game_mode, base);
+    }
 }
 
 /// SetMapPinState sets a waypoint's alone, any non-zero as 1; GetMapPinState is -1 for anything
