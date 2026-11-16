@@ -878,6 +878,83 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
 mod tests {
     use super::*;
 
+    /// Where the turn of `ActionOrientationFollowsCurve::Update` (0x007CFD60) for `velocity` on `stage` points the actor's
+    /// forward (+y) and up (+z).
+    fn follows(velocity: Vec3, stage: (Vec3, Quat)) -> (Vec3, Vec3) {
+        let turn = heading_turn(velocity, stage);
+        (
+            turn.rotate(Vec3::new(0.0, 1.0, 0.0)),
+            turn.rotate(Vec3::new(0.0, 0.0, 1.0)),
+        )
+    }
+
+    fn near(a: Vec3, b: Vec3) -> bool {
+        (a - b).length() < 1e-5
+    }
+
+    const UNTURNED: (Vec3, Quat) = (Vec3::ZERO, Quat::IDENTITY);
+
+    /// 0x007CFD60 faces its actor along `ToAngle` (0x004EE570) of the stored velocity: atan2(-x, y) degrees, 0 along +y and
+    /// counter-clockwise, so a velocity along +x is -90 degrees and the actor faces +x, one along -x +90, a diagonal 45.
+    #[test]
+    fn action_orientation_follows_curve_update_0x007cfd60_faces_the_actor_along_its_velocity() {
+        assert!(near(
+            follows(Vec3::new(1.0, 0.0, 0.0), UNTURNED).0,
+            Vec3::new(1.0, 0.0, 0.0)
+        ));
+        assert!(near(
+            follows(Vec3::new(-1.0, 0.0, 0.0), UNTURNED).0,
+            Vec3::new(-1.0, 0.0, 0.0)
+        ));
+        assert!(near(
+            follows(Vec3::new(0.0, -2.0, 0.0), UNTURNED).0,
+            Vec3::new(0.0, -1.0, 0.0)
+        ));
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(near(
+            follows(Vec3::new(-1.0, 1.0, 0.0), UNTURNED).0,
+            Vec3::new(-h, h, 0.0)
+        ));
+        let yaw_of_x = heading_turn(Vec3::new(1.0, 0.0, 0.0), UNTURNED);
+        assert!(
+            yaw_of_x.dot(super::super::euler(-90.0, 0.0, 0.0)).abs() > 1.0 - 1e-5,
+            "a yaw of -90 degrees"
+        );
+    }
+
+    /// 0x007CFD60 makes a yaw alone (`FromYawPitchRoll(yaw, 0, 0)` at 0x007CFD94), from the velocity's x and y: its z and its
+    /// length change nothing, and the actor stays upright.
+    #[test]
+    fn action_orientation_follows_curve_update_0x007cfd60_turns_by_a_yaw_alone() {
+        let (flat, up) = follows(Vec3::new(1.0, 0.0, 0.0), UNTURNED);
+        let (climbing, climbing_up) = follows(Vec3::new(3.0, 0.0, 5.0), UNTURNED);
+        assert!(near(flat, climbing), "z and length ignored");
+        assert!(near(up, Vec3::new(0.0, 0.0, 1.0)));
+        assert!(near(climbing_up, Vec3::new(0.0, 0.0, 1.0)), "no pitch, no roll");
+    }
+
+    /// 0x007CFD60 sets its turn through `SetStageLocalOrientation` (0x007CF6B0): the stage's orientation times it, so the
+    /// heading is the stage's.
+    #[test]
+    fn action_orientation_follows_curve_update_0x007cfd60_turns_in_the_stages_frame() {
+        let q = Quat::from_rotation_z(0.5);
+        let stage = (Vec3::new(10.0, 20.0, 0.0), q);
+        let (forward, up) = follows(Vec3::new(1.0, 0.0, 0.0), stage);
+        assert!(near(forward, q.rotate(Vec3::new(1.0, 0.0, 0.0))));
+        assert!(near(up, Vec3::new(0.0, 0.0, 1.0)));
+    }
+
+    /// A zero velocity (no position track has stored one) is `ToAngle` 0: the actor faces the stage's +y.
+    #[test]
+    fn action_orientation_follows_curve_update_0x007cfd60_a_zero_velocity_faces_the_stages_y() {
+        assert!(near(follows(Vec3::ZERO, UNTURNED).0, Vec3::new(0.0, 1.0, 0.0)));
+        let q = Quat::from_rotation_z(-1.2);
+        assert!(near(
+            follows(Vec3::ZERO, (Vec3::ZERO, q)).0,
+            q.rotate(Vec3::new(0.0, 1.0, 0.0))
+        ));
+    }
+
     /// A host with no files and no scene, whose curves all read `value`.
     struct Flat {
         value: f32,
