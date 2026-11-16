@@ -326,6 +326,21 @@ impl Platform {
         (!held).then_some(CursorClip::None)
     }
 
+    /// `Eclipse::PlatformWin32::HoldCursor` (0x00414630, the platform's vtable +0x34): the orbit's hold (+0x5E) taken.
+    /// Already held, nothing (0x00414636-0x0041463A). Else the cursor is clipped to the 1 x 1 rect at its place
+    /// (`ClipCursor`, 0x004146A8-0x004146C3), the raw input device's point is written -1, -1 (`SetHeldCursorPoint`
+    /// 0x0087DF00, 0x004146C9-0x004146E7: [`crate::input::bindings::held_cursor_point`] answers that from `held`), the
+    /// cursor is hidden (`ShowCursor(FALSE)`, 0x004146EC) and the hold marked (0x004146F4). Whether the hold was taken
+    /// here: the cursor is to be hidden and clipped where it is exactly then.
+    ///
+    /// Left to the window: the rect's place (0x00414640-0x004146A6, the device's client point moved to the screen by the
+    /// window's rect, half its width's border and the client's height) is the cursor's own, which the window's lock
+    /// keeps without the arithmetic; and the clip read into +0x34 (`GetClipCursor`, 0x00414663) is only read back by
+    /// [`Self::release_cursor`] under the platform's own clip (+0x5D), where it is the client area.
+    pub fn hold_cursor(&self, held: &mut bool) -> bool {
+        !std::mem::replace(held, true)
+    }
+
     /// `Eclipse::PlatformWin32::ReleaseCursor` (0x00414700, the platform's vtable +0x38): the orbit's hold (+0x5E) let go.
     /// With the platform's own clip set (+0x5D) the clip kept for the hold (+0x34: the client area, which `HoldCursor`
     /// 0x00414630 read with GetClipCursor or `ClipCursorToWindow` wrote while held) is given back, else none
@@ -10354,6 +10369,72 @@ mod tests {
         p.full_screen = false;
         assert_eq!(p.pump_cursor(false), Some(CursorClip::None));
         assert_eq!(p.pump_cursor(false), None);
+    }
+
+    /// `HoldCursor` 0x00414630 with +0x5E already set jumps to the end (0x00414636-0x0041463A): no clip, no
+    /// ShowCursor, nothing written; no hold is taken and the byte stays set.
+    #[test]
+    fn holding_a_held_cursor_takes_no_hold() {
+        for (full_screen, clipped) in [(false, false), (false, true), (true, false), (true, true)] {
+            let p = platform(full_screen, clipped);
+            let mut held = true;
+            assert!(!p.hold_cursor(&mut held));
+            assert!(held);
+            assert_eq!(p, platform(full_screen, clipped));
+        }
+    }
+
+    /// Not held: the clip, the hidden cursor and +0x5E = 1 (0x004146C3-0x004146F4), whatever the platform's own clip
+    /// (+0x5D) and full screen (+0x5F), which the function reads nowhere and leaves as they are.
+    #[test]
+    fn holding_marks_the_hold_whatever_the_platforms_clip() {
+        for (full_screen, clipped) in [(false, false), (false, true), (true, false), (true, true)] {
+            let p = platform(full_screen, clipped);
+            let mut held = false;
+            assert!(p.hold_cursor(&mut held));
+            assert!(held);
+            assert_eq!(p, platform(full_screen, clipped));
+        }
+    }
+
+    /// The gate reads the byte the hold wrote: a second call takes nothing, and after `ReleaseCursor` (0x00414700)
+    /// clears +0x5E the hold is taken again.
+    #[test]
+    fn a_hold_is_taken_once_until_its_release() {
+        let p = platform(false, false);
+        let mut held = false;
+        assert!(p.hold_cursor(&mut held));
+        assert!(!p.hold_cursor(&mut held));
+        assert!(!p.hold_cursor(&mut held));
+        assert_eq!(p.release_cursor(&mut held), Some(CursorClip::None));
+        assert!(p.hold_cursor(&mut held));
+        assert!(held);
+    }
+
+    /// `SetHeldCursorPoint` (0x0087DF00) given -1, -1 (0x004146C9-0x004146E7): the device's point, the client's before
+    /// the hold, reads -1, -1 once it is taken, whatever the window's cursor (`held_cursor_point`, which reads the
+    /// hold).
+    #[test]
+    fn holding_writes_the_devices_point_minus_one() {
+        use crate::input::bindings::{NO_CURSOR_POINT, held_cursor_point};
+        let mut held = false;
+        assert_eq!(held_cursor_point(held, Some((640, 360))), (640, 360));
+        platform(false, false).hold_cursor(&mut held);
+        assert_eq!(held_cursor_point(held, Some((640, 360))), NO_CURSOR_POINT);
+        assert_eq!(held_cursor_point(held, Some((3, 4))), NO_CURSOR_POINT);
+        assert_eq!(NO_CURSOR_POINT, (-1, -1));
+    }
+
+    /// A clip the platform makes while the hold lasts (`ClipCursorToWindow` 0x00413900, +0x5E set at 0x0041395B) is not
+    /// applied over the hold's 1 x 1 clip, only marked (+0x5D) for the release.
+    #[test]
+    fn the_platforms_clip_does_not_replace_the_holds() {
+        let mut p = platform(true, false);
+        let mut held = false;
+        assert!(p.hold_cursor(&mut held));
+        assert_eq!(p.pump_cursor(held), None);
+        assert!(p.clipped);
+        assert!(!p.hold_cursor(&mut held));
     }
 
     /// `ReleaseCursor` 0x00414700 with +0x5E clear jumps to the end (0x00414703-0x00414707): no clip, no ShowCursor,

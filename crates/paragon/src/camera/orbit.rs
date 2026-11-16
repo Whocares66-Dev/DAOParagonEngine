@@ -41,7 +41,8 @@ pub(crate) fn release_cursor(
 
 /// The window's cursor hidden and clipped where it is while the orbit lasts (`hold`), and given back after: `HoldCursor`
 /// (PlatformWin32 slot 13, 0x00414630; winit's Locked is the same 1 x 1 clip at the cursor's place), nothing when it is
-/// already held (+0x5E, 0x00414636), and [`release_cursor`] (slot 14, 0x00414700).
+/// already held (+0x5E, 0x00414636: [`paragon_core::camera::Platform::hold_cursor`]), and [`release_cursor`] (slot 14,
+/// 0x00414700).
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,
@@ -52,10 +53,9 @@ pub(super) fn hold_cursor(
         release_cursor(game, platform, cursor);
         return;
     }
-    if game.cursor_held {
+    if !platform.hold_cursor(&mut game.cursor_held) {
         return;
     }
-    game.cursor_held = true;
     for mut options in cursor.iter_mut() {
         options.visible = false;
         options.grab_mode = CursorGrabMode::Locked;
