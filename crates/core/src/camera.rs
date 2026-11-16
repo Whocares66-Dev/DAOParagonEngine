@@ -8481,6 +8481,126 @@ mod tests {
         );
     }
 
+    /// The flat test camera of [`screen_view`] (at the origin looking along y, the creature at the screen's middle) with a
+    /// client of `size`.
+    fn centre_view(size: [f32; 2]) -> View {
+        let mut view = screen_view().0;
+        view.size = size;
+        view.at = pixel_point(&view, size[0] / 2.0, size[1] / 2.0);
+        view
+    }
+
+    /// The point a metre ahead that `view`'s camera puts at the pixel (`px`, `py`) of its client.
+    fn pixel_point(view: &View, px: f32, py: f32) -> Vec3 {
+        let half = (view.fov / 2.0).tan();
+        let aspect = view.size[0] / view.size[1];
+        Vec3::new(
+            (px / view.size[0] * 2.0 - 1.0) * half * aspect,
+            1.0,
+            (1.0 - py / view.size[1] * 2.0) * half,
+        )
+    }
+
+    /// `KeepInView` (0x00770BB0) with only `hostile_targets` and no members: as the creature is on the screen, it holds
+    /// still exactly when `IsHostileTargetInCentre` answers true.
+    fn hostile_in_centre(view: &View, hostile_targets: Vec<Vec3>) -> bool {
+        let watched = Watched {
+            hostile_targets,
+            ..Watched::default()
+        };
+        view.keeps_in_view(Vec2::ZERO, Vec2::ZERO, &watched)
+    }
+
+    /// `IsHostileTargetInCentre` 0x00770A10: a hostile target inside the margins answers true (0x00770B78), and with no
+    /// selected member `KeepInView` holds the view still though the creature is on the screen.
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_a_target_in_the_margins_holds() {
+        let view = centre_view([800.0, 400.0]);
+        assert!(hostile_in_centre(&view, vec![pixel_point(&view, 400.0, 200.0)]));
+        assert!(hostile_in_centre(&view, vec![pixel_point(&view, 300.0, 150.0)]));
+    }
+
+    /// `IsHostileTargetInCentre` 0x00770A10: a target on the screen in the outer band of the width or of the height
+    /// (`IsObjectOnScreen` with the margins, 0x00770B67) does not count.
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_the_outer_band_does_not_count() {
+        let view = centre_view([800.0, 400.0]);
+        let frame = view.camera(Vec2::ZERO);
+        for (px, py) in [(100.5, 200.5), (700.5, 200.5), (400.5, 50.5), (400.5, 350.5)] {
+            let p = pixel_point(&view, px, py);
+            assert!(view.on_screen(&frame, p, NO_MARGIN), "({px}, {py}) on the screen");
+            assert!(!hostile_in_centre(&view, vec![p]), "({px}, {py})");
+        }
+    }
+
+    /// `IsHostileTargetInCentre` 0x00770A10: the margins are the width and height times `HOSTILE_MARGIN`, each cut to a
+    /// whole pixel (`_ftol2_sse`, 0x00770B00 and 0x00770B0B): on a client of 801 by 401 they are 264 and 132, so pixel
+    /// 264 across and 132 down are inside and 263 and 131 are not.
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_the_margins_are_whole_pixels() {
+        let view = centre_view([801.0, 401.0]);
+        assert_eq!(
+            [(801.0 * HOSTILE_MARGIN).trunc(), (401.0 * HOSTILE_MARGIN).trunc()],
+            [264.0, 132.0]
+        );
+        assert!(
+            hostile_in_centre(&view, vec![pixel_point(&view, 264.25, 200.5)]),
+            "x 264"
+        );
+        assert!(
+            !hostile_in_centre(&view, vec![pixel_point(&view, 263.75, 200.5)]),
+            "x 263"
+        );
+        assert!(
+            hostile_in_centre(&view, vec![pixel_point(&view, 400.5, 132.25)]),
+            "y 132"
+        );
+        assert!(
+            !hostile_in_centre(&view, vec![pixel_point(&view, 400.5, 131.75)]),
+            "y 131"
+        );
+    }
+
+    /// `IsHostileTargetInCentre` 0x00770A10: no target, or none in the margins, answers false (0x00770B7C), and
+    /// `KeepInView` follows the creature on the screen.
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_none_in_the_margins_follows() {
+        let view = centre_view([800.0, 400.0]);
+        assert!(!hostile_in_centre(&view, vec![]));
+        let off = vec![Vec3::new(0.0, -5.0, 0.0), pixel_point(&view, 10.5, 10.5)];
+        assert!(!hostile_in_centre(&view, off));
+    }
+
+    /// `IsHostileTargetInCentre` 0x00770A10: one target in the margins is enough, wherever it is in the list (the loop
+    /// leaves at the first, 0x00770B71).
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_one_target_is_enough() {
+        let view = centre_view([800.0, 400.0]);
+        let (behind, centre) = (Vec3::new(0.0, -5.0, 0.0), pixel_point(&view, 400.0, 200.0));
+        assert!(hostile_in_centre(&view, vec![behind, centre]));
+        assert!(hostile_in_centre(&view, vec![centre, behind]));
+    }
+
+    /// `IsCreatureHostile` (0x0064B900), the test each target passes: a creature of a hostile group counts, one of the
+    /// leader's own group does not, and an object that is not a creature never does.
+    #[test]
+    fn is_hostile_target_in_centre_0x00770a10_only_hostile_creatures_count() {
+        use crate::world::{ObjectType, World};
+        let mut world = World::default();
+        let mut add = |kind, group: i32| {
+            let o = world.add(kind, "o", "o", world.module(), Vec3::ZERO);
+            world.get_mut(o).unwrap().state.insert("group", group);
+            o
+        };
+        let leader = add(ObjectType::Creature, 0);
+        let foe = add(ObjectType::Creature, 1);
+        let friend = add(ObjectType::Creature, 0);
+        let crate_ = add(ObjectType::Placeable, 1);
+        assert!(crate::combat::hostile_to(&world, leader, foe));
+        assert!(!crate::combat::hostile_to(&world, leader, friend));
+        assert!(!crate::combat::hostile_to(&world, leader, crate_));
+    }
+
     use super::{CursorClip, Platform, WindowMessage};
 
     fn platform(full_screen: bool, clipped: bool) -> Platform {
