@@ -1267,6 +1267,157 @@ mod explore_mode_tests {
         p
     }
 
+    /// GameModeExplore::GetPrimaryActionKind 0x0070CAD0 (0x0070CAD9, 0x0070CAE9): an id with no object, or an object whose type
+    /// byte is none of 6, 7 and 10 (an area), gives 0.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_no_object_or_another_type_is_none() {
+        use crate::{KIND_NONE, OBJECT_INVALID, get_primary_action_kind};
+        let (w, area) = controlled_world();
+        let host = Cursors::default();
+        assert_eq!(get_primary_action_kind(&w, &host, OBJECT_INVALID), KIND_NONE);
+        assert_eq!(get_primary_action_kind(&w, &host, 0x0BAD_0001), KIND_NONE);
+        assert_eq!(get_primary_action_kind(&w, &host, area), KIND_NONE);
+    }
+
+    /// 0x0070CB0E: the controlled creature itself gives 0, even with a conversation.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_the_controlled_creature_is_none() {
+        use crate::{KIND_NONE, get_primary_action_kind};
+        let (w, _) = controlled_world();
+        let hero = w.hero();
+        let host = Cursors { talkers: vec![hero] };
+        assert_eq!(get_primary_action_kind(&w, &host, hero), KIND_NONE);
+    }
+
+    /// 0x0070CB39..0x0070CB50: a member of the party the controlled creature is not gives 3 while the controlled creature's
+    /// combat word is 0.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_member_is_a_talk_while_out_of_combat() {
+        use crate::{KIND_TALK, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let member = bystander(&mut w, area);
+        restore_follower_state(&mut w, member, 1);
+        assert_eq!(get_primary_action_kind(&w, &Cursors::default(), member), KIND_TALK);
+    }
+
+    /// 0x0070CB43..0x0070CB54: a member gives -1 when the controlled creature's combat word is not 0, or when there is no
+    /// controlled creature, whether the member is hostile, stealthed or dead: the party test comes first.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_member_is_invalid_in_combat_or_with_no_controlled_creature() {
+        use crate::{KIND_INVALID, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let member = foe(&mut w, area);
+        restore_follower_state(&mut w, member, 1);
+        w.get_mut(member).unwrap().state.insert("stealth", 1);
+        w.set_dead_for_test(member, true);
+        let host = Cursors { talkers: vec![member] };
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
+        w.get_mut(hero).unwrap().state.insert("combat_state", 0);
+        w.party_state.selection.clear();
+        assert_eq!(get_primary_action_kind(&w, &host, member), KIND_INVALID);
+    }
+
+    /// 0x0070CB79: a stealthed creature outside the party gives 0 before the dead test: a stealthed corpse with loot, a
+    /// stealthed hostile and a stealthed speaker all give 0.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_stealthed_creature_is_none_before_anything_else() {
+        use crate::{KIND_NONE, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let corpse = looted_corpse(&mut w, area);
+        let enemy = foe(&mut w, area);
+        let speaker = bystander(&mut w, area);
+        let host = Cursors { talkers: vec![speaker] };
+        for c in [corpse, enemy, speaker] {
+            w.get_mut(c).unwrap().state.insert("stealth", 1);
+            assert_eq!(get_primary_action_kind(&w, &host, c), KIND_NONE, "{c}");
+        }
+    }
+
+    /// A dead creature of a group hostile to the hero's, its body bag (a placeable offering Action0 1) and 10 coppers on it.
+    fn looted_corpse(w: &mut crate::World, area: u32) -> u32 {
+        let corpse = foe(w, area);
+        w.set_dead_for_test(corpse, true);
+        let bag = offering(w, area, 1, 0);
+        w.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        w.set_money(corpse, 10);
+        corpse
+    }
+
+    /// 0x0070CB94..0x0070CBAA: a dead creature gives 8 where `HasLootableBodyBag` (0x006AB100) answers true and 0 where not,
+    /// though its hostile byte is set and it has a conversation: the dead test comes before both.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_corpse_is_a_use_only_with_a_lootable_bag() {
+        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let corpse = looted_corpse(&mut w, area);
+        let host = Cursors { talkers: vec![corpse] };
+        assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_USE);
+        // Nothing to take: not lootable, and not an attack or a talk either.
+        w.set_money(corpse, 0);
+        assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
+        // No bag at all.
+        w.set_money(corpse, 10);
+        w.get_mut(corpse).unwrap().state.remove("body_bag");
+        assert_eq!(get_primary_action_kind(&w, &host, corpse), KIND_NONE);
+    }
+
+    /// 0x0070CBAB..0x0070CBC2: a living creature whose cached hostile byte is set gives 4, before the conversation test.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_hostile_is_an_attack_before_a_talk() {
+        use crate::{KIND_ATTACK, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let enemy = foe(&mut w, area);
+        let host = Cursors { talkers: vec![enemy] };
+        assert_eq!(get_primary_action_kind(&w, &host, enemy), KIND_ATTACK);
+        w.interface.game_mode = crate::GameMode::Combat;
+        assert_eq!(get_primary_action_kind(&w, &host, enemy), KIND_ATTACK);
+    }
+
+    /// 0x0070CBC3..0x0070CBCF: a living creature that is not hostile gives 3 where it has a conversation (+0x860) and the game
+    /// mode is not combat (1): any other mode talks, combat gives 0, and with no conversation it is 0.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_speaker_is_a_talk_unless_in_combat() {
+        use crate::{GameMode, KIND_NONE, KIND_TALK, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let speaker = bystander(&mut w, area);
+        let host = Cursors { talkers: vec![speaker] };
+        for mode in [GameMode::Explore, GameMode::Gui, GameMode::Dialog] {
+            w.interface.game_mode = mode;
+            assert_eq!(get_primary_action_kind(&w, &host, speaker), KIND_TALK, "{mode:?}");
+        }
+        w.interface.game_mode = GameMode::Combat;
+        assert_eq!(get_primary_action_kind(&w, &host, speaker), KIND_NONE);
+        w.interface.game_mode = GameMode::Explore;
+        assert_eq!(get_primary_action_kind(&w, &Cursors::default(), speaker), KIND_NONE);
+    }
+
+    /// 0x0070CBDC: an item (type 7) gives 7.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_an_item_is_kind_7() {
+        use crate::{KIND_ITEM, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let item = w.add(crate::ObjectType::Item, "i", "i", area, Vec3::ZERO);
+        assert_eq!(get_primary_action_kind(&w, &Cursors::default(), item), KIND_ITEM);
+    }
+
+    /// 0x0070CBF2..0x0070CC29: an interactive placeable gives 8 where Action0 or Action1 is not 0, and 0 where both are 0 or its
+    /// interactive byte (+0x42C) is clear.
+    #[test]
+    fn get_primary_action_kind_0x0070cad0_a_placeable_is_a_use_when_interactive_with_an_action() {
+        use crate::{KIND_NONE, KIND_USE, get_primary_action_kind};
+        let (mut w, area) = controlled_world();
+        let host = Cursors::default();
+        for (a0, a1, kind) in [(1, 0, KIND_USE), (0, 1, KIND_USE), (3, 4, KIND_USE), (0, 0, KIND_NONE)] {
+            let p = offering(&mut w, area, a0, a1);
+            assert_eq!(get_primary_action_kind(&w, &host, p), kind, "{a0} {a1}");
+        }
+        let shut = offering(&mut w, area, 1, 1);
+        w.get_mut(shut).unwrap().state.insert("interactive", 0);
+        assert_eq!(get_primary_action_kind(&w, &host, shut), KIND_NONE);
+    }
+
     /// The placeable's first action label, none where `RefreshActionLabels` never wrote it.
     fn label(w: &crate::World, p: u32) -> Option<String> {
         w.get(p).unwrap().strings.get("action_label").cloned()
