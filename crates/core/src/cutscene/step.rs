@@ -2885,6 +2885,114 @@ mod tests {
         assert_eq!(flat, Vec3::new(11.0, 3.0, 2.0));
     }
 
+    /// A linear curve through `(time, value)` vertices.
+    fn linear(points: &[(f32, f32)]) -> Vec<Vertex> {
+        points
+            .iter()
+            .map(|&(time, value)| Vertex {
+                time,
+                value,
+                transition: 1,
+                ..Vertex::default()
+            })
+            .collect()
+    }
+
+    /// A MoveSpline from 1 to 5 whose curve 0 rises 1 a second to 2 and 4 a second after, curve 1 2 a second, curve 2
+    /// falling 1 a second.
+    fn sloped_track() -> Action {
+        let mut x = action(ActionKind::MoveSpline, 10, 1.0, 5.0);
+        x.curves = vec![
+            linear(&[(0.0, 0.0), (2.0, 2.0), (4.0, 10.0)]),
+            linear(&[(0.0, 0.0), (4.0, 8.0)]),
+            linear(&[(0.0, 0.0), (4.0, -4.0)]),
+        ];
+        x
+    }
+
+    /// 0x007D33F1..0x007D3452: the velocity stored on the actor (+0x70) is the slopes of curves 0, 1 and 2 (`SlopeAt`
+    /// 0x007D2760), each at tLocal plus the start (`FADD [ESI+4]`), so at the cut's time: an action from 1 updated at the
+    /// cut's 3 takes curve 0's second segment (4), not the first's at the local 2 (1). The slopes are stored as they are,
+    /// not turned by the origin or the stage.
+    #[test]
+    fn action_move_spline_update_0x007d32f0_stores_the_curves_slopes_at_the_cuts_time() {
+        let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let mut a = actor(7, vec![sloped_track()]);
+        a.origin_orientation = quarter;
+        let actors = [a];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::new(1.0, 2.0, 3.0), quarter),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: None,
+            light_occlusion: false,
+            has_look_at: &[false],
+            mapped: &[false],
+            pose_clip: &[None],
+            bound_at: &[None],
+            host: &host,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        update_action(&ctx, 0, 0, 3.0, &mut state, &mut player);
+        assert_eq!(state.velocity, Vec3::new(4.0, 2.0, -1.0));
+        assert_eq!(track_velocity(&actors[0].actions[0], 3.0), Vec3::new(4.0, 2.0, -1.0));
+        assert_eq!(
+            track_velocity(&actors[0].actions[0], 2.0).x,
+            1.0,
+            "the local time reads the first segment"
+        );
+    }
+
+    /// 0x007D3307..0x007D3388: the place is the curves' values at the cut's time put through the origin and the stage,
+    /// whatever the actor stood at before: one already placed elsewhere is put on the track's place.
+    #[test]
+    fn action_move_spline_update_0x007d32f0_sets_the_place_whatever_it_was() {
+        let actors = [actor(7, vec![action(ActionKind::MoveSpline, 10, 0.0, 4.0)])];
+        let host = Flat {
+            value: 2.0,
+            ground: None,
+        };
+        let state = step_placed(
+            &actors,
+            &host,
+            (Vec3::new(1.0, 0.0, 0.0), Quat::IDENTITY),
+            0.0,
+            Vec3::splat(50.0),
+        );
+        assert_eq!(state.position, Some(Vec3::new(3.0, 2.0, 2.0)));
+    }
+
+    /// The slopes are stored after the place (the `SlopeAt` CALLs follow 0x007D3388), and an OrientationFollowsCurve after
+    /// the track in the file's order (0x007CFD60) turns the actor by this update's velocity: curve 0 rising, the actor faces
+    /// +x, not the +y a zero velocity gives.
+    #[test]
+    fn action_move_spline_update_0x007d32f0_a_following_turn_reads_this_updates_velocity() {
+        let mut track = action(ActionKind::MoveSpline, 10, 0.0, 4.0);
+        track.curves = vec![linear(&[(0.0, 0.0), (4.0, 4.0)]), linear(&[(0.0, 0.0), (4.0, 0.0)])];
+        let actors = [actor(
+            7,
+            vec![track, action(ActionKind::OrientationFollowsCurve, 20, 0.0, 4.0)],
+        )];
+        let host = Flat {
+            value: 0.0,
+            ground: None,
+        };
+        let (mut state, mut player) = (ActorState::default(), PlayerState::default());
+        run(&actors, &host, 1.0, &mut state, &mut player);
+        assert_eq!(state.velocity, Vec3::new(1.0, 0.0, 0.0));
+        let turn = state.orientation.expect("the follow turns the actor");
+        assert!(near(turn.rotate(Vec3::Y), Vec3::X), "{:?}", turn.rotate(Vec3::Y));
+    }
+
     /// Fixture: the id of a link's target actor.
     const TARGET: i32 = 5;
     /// Fixture: a link's `weaponparts.gda` row.
