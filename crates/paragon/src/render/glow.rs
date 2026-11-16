@@ -356,4 +356,93 @@ mod tests {
         glow.leave_explore();
         assert!(!glow.key && glow.hover.is_none());
     }
+
+    /// A world with a placeable in area 1 (trapped or not) and one in area 2: their ids.
+    fn placeables(trapped: bool) -> (paragon_core::World, u32, u32) {
+        let mut w = paragon_core::World::default();
+        let zero = paragon_core::math::Vec3::ZERO;
+        let here = w.add(paragon_core::ObjectType::Placeable, "p", "p", 1, zero);
+        let there = w.add(paragon_core::ObjectType::Placeable, "q", "q", 2, zero);
+        if trapped {
+            w.get_mut(here).unwrap().state.insert("trap_detected", 1);
+        }
+        (w, here, there)
+    }
+
+    /// The colour a placeable that can glow, its rooms in view, is drawn in from the glow's state (as [`colour_of`] reads
+    /// it: the key's byte, the hover's mouse-over byte), with the drag box's byte given.
+    fn drawn(w: &paragon_core::World, glow: &ObjectGlow, id: u32, drag_select: bool) -> [f32; 3] {
+        use paragon_core::use_rules::{GlowMarks, placeable_set_glow, update_glow};
+        let marks = GlowMarks {
+            key: glow.key,
+            mouse_over: glow
+                .hover
+                .is_some_and(|h| paragon_core::use_rules::set_mouse_over(w, h, id)),
+            drag_select,
+            aimed_area: false,
+        };
+        placeable_set_glow(update_glow(w.get(id).unwrap(), true, true, marks))
+    }
+
+    /// `ClearAllGlow` (0x0070D410) gives every object of the area slot 0x1B8 with 0 (0x0070D47D), and the leave's
+    /// `DisableObjectGlowMessage` handler (0x00711608 → 0x0070D6C0) clears the key's byte before `RefreshObjectGlow`
+    /// draws them again: an object lit by the key alone is black after the leave.
+    #[test]
+    fn clear_all_glow_0x0070d410_puts_out_what_the_key_lit() {
+        let (w, here, _) = placeables(false);
+        let mut glow = ObjectGlow { key: true, hover: None };
+        assert_eq!(
+            drawn(&w, &glow, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+        );
+        glow.leave_explore();
+        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+    }
+
+    /// The hovered object is put out (0x0070D47D) and `SetHoverObject(-1)` (0x007115A8) clears its mouse-over byte, so the
+    /// refresh after it does not light it again.
+    #[test]
+    fn clear_all_glow_0x0070d410_puts_out_the_hovered_object() {
+        let (w, here, _) = placeables(false);
+        let mut glow = ObjectGlow {
+            key: false,
+            hover: Some(here),
+        };
+        assert_eq!(
+            drawn(&w, &glow, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+        );
+        glow.leave_explore();
+        assert_eq!(drawn(&w, &glow, here, false), [0.0; 3]);
+    }
+
+    /// A detected trap is drawn red again after the leave: the black of 0x0070D47D is followed in the same `Leave` by
+    /// `RefreshObjectGlow` (0x0070D2B0, from 0x00711608), whose `UpdateGlow` gives level 2 with no key nor hover.
+    #[test]
+    fn clear_all_glow_0x0070d410_is_followed_by_the_refresh_so_a_detected_trap_stays_red() {
+        let (w, here, _) = placeables(true);
+        let mut glow = ObjectGlow {
+            key: true,
+            hover: Some(here),
+        };
+        glow.leave_explore();
+        assert_eq!(
+            drawn(&w, &glow, here, false),
+            paragon_core::use_rules::PLACEABLE_GLOW_TRAPPED
+        );
+    }
+
+    /// Only the controlled creature's area is cleared (its list, +0x690): an object of another area lit by its own mark (the
+    /// drag box's byte here) keeps its glow, while the key's light goes out everywhere with the byte.
+    #[test]
+    fn clear_all_glow_0x0070d410_leaves_another_areas_marks_alone() {
+        let (w, _, there) = placeables(false);
+        let mut glow = ObjectGlow { key: true, hover: None };
+        glow.leave_explore();
+        assert_eq!(
+            drawn(&w, &glow, there, true),
+            paragon_core::use_rules::PLACEABLE_GLOW_LIT
+        );
+        assert_eq!(drawn(&w, &glow, there, false), [0.0; 3]);
+    }
 }
