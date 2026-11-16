@@ -1271,4 +1271,71 @@ mod tests {
         assert_eq!(*w.sync_align_mut(5), SyncAlign::new(5));
         assert_eq!(w.sync_align(5).map(|s| s.owner), Some(5));
     }
+
+    /// `GetRecord` (0x007C1570): with no record (+0xC null, 0x007C1576) one is made and stored at +0xC (0x007C15A1).
+    #[test]
+    fn get_record_makes_and_stores_a_record_on_the_first_ask() {
+        let mut s = SyncAlign::new(1);
+        assert!(s.record().is_none());
+        s.record_mut();
+        assert!(s.record().is_some());
+    }
+
+    /// `GetRecord` (0x007C1570): the new record's +0, +4 and +8 are zero (0x007C158B, 0x007C1590, 0x007C1595): no creature,
+    /// no a, no b.
+    #[test]
+    fn get_record_new_record_has_no_creature_a_or_b() {
+        let mut s = SyncAlign::new(1);
+        let r = s.record_mut();
+        assert_eq!(r.creature, None);
+        assert_eq!(r.a, None);
+        assert_eq!(r.b, None);
+    }
+
+    /// `GetRecord` (0x007C1570): the new record's rate (+0xC) is 0.0 (FLDZ at 0x007C1589, FSTP at 0x007C158D).
+    #[test]
+    fn get_record_new_record_rate_is_zero() {
+        let mut s = SyncAlign::new(1);
+        assert_eq!(s.record_mut().rate, 0.0);
+    }
+
+    /// `GetRecord` (0x007C1570): the new record's bytes +0x10 and +0x11 are zero (0x007C1598, 0x007C159E): not reached, not
+    /// the attacker.
+    #[test]
+    fn get_record_new_record_is_not_reached_and_not_the_attacker() {
+        let mut s = SyncAlign::new(1);
+        let r = s.record_mut();
+        assert!(!r.reached);
+        assert!(!r.attacker);
+    }
+
+    /// `GetRecord` (0x007C1570): the new record's dwarf offset (+0x14) is 1.0 (FLD1 at 0x007C1593, FSTP at 0x007C159B).
+    #[test]
+    fn get_record_new_record_dwarf_offset_is_one() {
+        let mut s = SyncAlign::new(1);
+        assert_eq!(s.record_mut().dwarf_offset, 1.0);
+    }
+
+    /// `GetRecord` (0x007C1570): with a record there (JNZ at 0x007C1579 to 0x007C15AC) that record is returned as it is; no
+    /// field is reset to the defaults.
+    #[test]
+    fn get_record_returns_the_existing_record_unchanged() {
+        let mut s = SyncAlign::new(1);
+        {
+            let r = s.record_mut();
+            r.creature = Some(2);
+            r.a = Some(3);
+            r.b = Some(4);
+            r.rate = 2.5;
+            r.reached = true;
+            r.attacker = true;
+            r.dwarf_offset = 0.5;
+        }
+        let before = s.record().cloned();
+        let r = s.record_mut().clone();
+        assert_eq!(Some(r), before);
+        assert_eq!(s.record_mut().creature, Some(2));
+        assert_eq!(s.record_mut().rate, 2.5);
+        assert_eq!(s.record_mut().dwarf_offset, 0.5);
+    }
 }
