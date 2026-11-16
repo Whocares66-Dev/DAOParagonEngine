@@ -1091,6 +1091,124 @@ mod tests {
         assert!(e.last[0].enabled, "no fall of the back: no second close");
     }
 
+    /// SetBlurState 0x0064C420 with no blur effect (this+0 null, 0x0064C42C): the mode is only stored.
+    #[test]
+    fn set_blur_state_with_no_effect_only_stores_the_mode() {
+        let mut e = Effects::default();
+        e.set_blur_state(0);
+        assert_eq!(e.book_state, 0);
+        e.set_blur_state(1);
+        assert_eq!(e.book_state, 1);
+        e.set_blur_state(BLUR_OFF);
+        assert_eq!(e.book_state, BLUR_OFF);
+    }
+
+    /// Mode 0 from another state: SetEnabled(true) (0x0064C441), the rising edge's Start event putting the time to 0.
+    #[test]
+    fn set_blur_state_mode_0_enables_the_blur_from_time_0() {
+        let mut e = book_effects();
+        e.last[0].time = 7.0;
+        e.set_blur_state(0);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.last[0].time, 0.0);
+        assert_eq!(e.book_state, 0);
+    }
+
+    /// Mode 0 from another state: FadeDirection (+0xc) set to 0 by SetValue (0x0064C475): at once, its ramp stopped.
+    #[test]
+    fn set_blur_state_mode_0_puts_the_direction_to_0_at_once() {
+        let mut e = book_effects();
+        e.book_state = 1;
+        e.last[0].enabled = true;
+        let at = e.last[0].float_at("FadeDirection").expect("direction");
+        e.last[0].floats[at] = Float {
+            value: 1.0,
+            ramp: Some(ramp(0.5, 2.0, 1.0)),
+        };
+        e.set_blur_state(0);
+        assert_eq!(e.last[0].floats[at].value, 0.0);
+        assert!(e.last[0].floats[at].ramp.is_none());
+        assert_eq!(e.last[0].get("FadeDirection"), 0.0);
+        assert_eq!(e.book_state, 0);
+    }
+
+    /// Mode 0 while the state is 0 (0x0064C439): neither enabled nor the direction touched.
+    #[test]
+    fn set_blur_state_mode_0_again_changes_nothing() {
+        let mut e = book_effects();
+        e.book_state = 0;
+        e.last[0].set_value("FadeDirection", 1.0);
+        e.set_blur_state(0);
+        assert!(!e.last[0].enabled);
+        assert_eq!(e.last[0].get("FadeDirection"), 1.0);
+        assert_eq!(e.book_state, 0);
+    }
+
+    /// Mode 0 on a blur still enabled (fading out): SetEnabled(true) has no edge, so the time goes on; only the
+    /// direction is put to 0.
+    #[test]
+    fn set_blur_state_mode_0_while_fading_out_keeps_the_time() {
+        let mut e = book_effects();
+        e.set_blur_state(0);
+        e.last[0].time = 0.25;
+        e.set_blur_state(1);
+        e.set_blur_state(0);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.last[0].time, 0.25);
+        assert_eq!(e.last[0].get("FadeDirection"), 0.0);
+    }
+
+    /// Mode 1 from another state: Time (+4) into FadeOutStart (+8), FadeDirection (+0xc) to 1 (0x0064C494-0x0064C517);
+    /// enabled not touched.
+    #[test]
+    fn set_blur_state_mode_1_fades_out_from_the_time_now() {
+        let mut e = book_effects();
+        e.set_blur_state(0);
+        e.last[0].time = 0.75;
+        e.set_blur_state(1);
+        assert_eq!(e.last[0].get("FadeOutStart"), 0.75);
+        assert_eq!(e.last[0].get("FadeDirection"), 1.0);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.book_state, 1);
+        // From off, mode 1 does not enable it either.
+        let mut off = book_effects();
+        off.last[0].time = 2.0;
+        off.set_blur_state(1);
+        assert!(!off.last[0].enabled);
+        assert_eq!(off.last[0].get("FadeOutStart"), 2.0);
+        assert_eq!(off.last[0].get("FadeDirection"), 1.0);
+    }
+
+    /// Mode 1 while the state is 1 (0x0064C48E): the start of the fade out is kept.
+    #[test]
+    fn set_blur_state_mode_1_again_keeps_the_fade_out() {
+        let mut e = book_effects();
+        e.set_blur_state(0);
+        e.last[0].time = 0.5;
+        e.set_blur_state(1);
+        e.last[0].time = 1.5;
+        e.last[0].set_value("FadeDirection", 0.0);
+        e.set_blur_state(1);
+        assert_eq!(e.last[0].get("FadeOutStart"), 0.5);
+        assert_eq!(e.last[0].get("FadeDirection"), 0.0);
+        assert_eq!(e.book_state, 1);
+    }
+
+    /// Mode 2 from another state: SetEnabled(false) (0x0064C526); a second off is only stored (0x0064C522).
+    #[test]
+    fn set_blur_state_mode_2_turns_the_blur_off_once() {
+        let mut e = book_effects();
+        e.set_blur_state(0);
+        e.set_blur_state(1);
+        e.set_blur_state(BLUR_OFF);
+        assert!(!e.last[0].enabled);
+        assert_eq!(e.book_state, BLUR_OFF);
+        e.last[0].enabled = true;
+        e.set_blur_state(BLUR_OFF);
+        assert!(e.last[0].enabled);
+        assert_eq!(e.book_state, BLUR_OFF);
+    }
+
     /// SetEnabled 0x0045FA10: the Start event (effect_time to 0) on a rising edge only, and only where the effect runs.
     #[test]
     fn enabling_restarts_the_time_on_the_edge() {
