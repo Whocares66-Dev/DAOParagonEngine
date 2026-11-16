@@ -5069,16 +5069,21 @@ fn screen_pause(
     mut ours: Local<bool>,
     mut was_up: Local<bool>,
     mut entered: Local<bool>,
+    mut over_death: Local<bool>,
 ) {
     let up = {
         let tree = tree.0.lock().unwrap();
+        // The load screen the death screen pushed over itself asks no GUI mode (core's `pushed_over_death`): the dead mode
+        // stays under it, and its leave (0x0076E2D0) is what pops it.
+        *over_death =
+            paragon_core::screens::pushed_over_death(*over_death, world.0.interface.game_mode, tree.any_screen());
         // The party picker is its own mode (12, gui_party.rs), not GameModeGUI, and the level-up screen is character
         // creation's (11), shown by its enter (`ShowOnlyFullScreen(0x2E)` at 0x00719652, `chargen_mode`), which asks for no
         // GUI mode. A script's box switches to this mode to be shown (`ShowPendingDialogBox` 0x0060BA80).
         tree.front_end == 2
             && (tree.popup_gui
                 || (!matches!(tree.screen, Screen::PartyPicker | Screen::LevelUp)
-                    && (tree.any_screen() || tree.container.is_some())))
+                    && ((tree.any_screen() && !*over_death) || tree.container.is_some())))
     };
     // The screens as they stand now, which the switch the enter or the leave below makes asks of them (`OnGameModeChanged`
     // runs after the scene is shown: the exe's show comes first, its mode request is taken at the controller's next update).

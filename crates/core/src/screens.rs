@@ -670,6 +670,16 @@ pub fn game_mode_dead_leave(interface: &mut Interface, tree: &mut crate::interfa
     tree.pop_all_full_screens();
 }
 
+/// Whether the full-screen screens up are the death screen's own, which ask no GUI mode: the death movie's Load game
+/// sends `PushGUIScreenMessage` (0x00610D20), whose `ShowAndPushScene` (0x00610CE0) shows the scene and pushes its id and
+/// no more, where `SetFullScreenGUIMessage` (0x0060B260) asks `SetGameMode(3)`. So the mode stays `GameModeDead` under the
+/// load screen, and its leave ([`game_mode_dead_leave`], 0x0076E2D0) runs only when the game goes on (a load, the party
+/// raised), popping that screen. `kept` is the last answer: screens that came up under the dead mode stay its own until
+/// none is up, through the close the leave gives them in the mode that follows.
+pub fn pushed_over_death(kept: bool, mode: GameMode, any_screen: bool) -> bool {
+    any_screen && (kept || mode == GameMode::Dead)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2563,6 +2573,37 @@ mod tests {
         modes.activate(Slot::GameMode, Group::GameModeExplore);
         modes.deactivate(Slot::GameMode, group);
         assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+    }
+
+    /// `PushGUIScreenMessage` (0x00610D20 → `ShowAndPushScene` 0x00610CE0) asks no mode: a screen pushed under the dead
+    /// mode is the death screen's own and stays so through the leave's close of it (0x0076E31C) in the mode that follows,
+    /// until none is up. A screen up in another mode is not.
+    #[test]
+    fn game_mode_dead_leave_0x0076e2d0_alone_pops_the_screen_pushed_over_the_death_screen() {
+        // Pushed in the dead mode.
+        assert!(pushed_over_death(false, GameMode::Dead, true));
+        // Still up while the load's mode closes it.
+        assert!(pushed_over_death(true, GameMode::Loading, true));
+        // Gone: no longer kept, in any mode.
+        assert!(!pushed_over_death(true, GameMode::Loading, false));
+        assert!(!pushed_over_death(true, GameMode::Dead, false));
+        assert!(!pushed_over_death(false, GameMode::Dead, false));
+        // A screen that came up in another mode asks its GUI mode as ever.
+        assert!(!pushed_over_death(false, GameMode::Explore, true));
+        assert!(!pushed_over_death(false, GameMode::Gui, true));
+
+        // The pushed screen stays up, the mode dead, until the leave: then it is closed as the top.
+        let mut ui = Interface {
+            game_mode: GameMode::Dead,
+            ..Interface::default()
+        };
+        let mut t = Tree::default();
+        t.handle_message_push_gui_screen_message(Screen::SaveLoad);
+        assert!(pushed_over_death(false, ui.game_mode, t.any_screen()));
+        assert!(!t.closing);
+        assert_eq!(t.top(), Screen::SaveLoad);
+        game_mode_dead_leave(&mut ui, &mut t);
+        assert!(t.closing);
     }
 
     use crate::mode_effects::PartyPickerPhase;
