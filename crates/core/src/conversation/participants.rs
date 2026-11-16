@@ -212,24 +212,37 @@ pub fn bind_object(
     bind_effects(world, scripts, object)
 }
 
-/// What binding a creature does to the world (`BindLookAt` 0x007F2460, as far as the world holds it): the module told
-/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) at once, so its handler runs before the clear (0x007F25A7), then its commands
-/// cleared as `ClearAllCommands(1, 0)` clears them (0x007F25F3 `push 0`, 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so
-/// a static command (a death's ExecuteEffect) stays, and held from its own update. Whether it was frozen by this, for the
-/// release.
+/// What binding an object does to the world (`Conversation::BindLookAt` 0x007F2460, as far as the world holds it): the object
+/// made active (its class's `SetActive(1)`, slot 0x140 at 0x007F24B7) and shown (`SetVisible(1)`, slot 0x13C at 0x007F24C5),
+/// whatever its class, its model's levels kept (`SaveLodState`); then, for a creature (its creature cast, slot 0x10 at
+/// 0x007F24D5, not null), the module told EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) at once, so its handler runs before the
+/// clear (0x007F25A7), its movement controller turned off, and its commands cleared as `ClearAllCommands(1, 0)` clears them
+/// (0x007F25F3 `push 0`, 0x007F25F5 `push 1`, 0x007F25F9 `call 0x0073c930`), so a static command (a death's ExecuteEffect)
+/// stays; for a placeable (its cast, slot 0x24 at 0x007F24E0, not null) the same clear (0x007F26C2). Held from its own update
+/// whatever it is. Whether it was frozen by this, for the release.
 pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Scripts, object: u32) -> bool {
+    // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90, `CCPlaceable::SetActive`
+    // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
+    // activation did with the scene: the bound object is drawn at once. No frame's step is given (as `party::active_changed`).
+    world.set_active(object, true);
+    crate::party::set_visible(world, object, true, 0.0, 0.0);
     // `CCObject::SaveLodState` (CALL 0x006952A0 at 0x007F24C9), before the module is told.
     let model_level = world.get_model_lod_level(object);
     if let Some(o) = world.get_mut(object) {
         o.save_lod_state(model_level);
     }
-    enters_dialogue(world, scripts, object);
-    // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
-    // `IsMoving` (0x00A630E0) answers false until the release.
-    if world.get(object).is_some_and(|o| o.kind == crate::ObjectType::Creature) {
+    let kind = world.get(object).map(|o| o.kind);
+    if kind == Some(crate::ObjectType::Creature) {
+        enters_dialogue(world, scripts, object);
+        // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
+        // `IsMoving` (0x00A630E0) answers false until the release.
         world.movement_off.insert(object);
     }
-    world.clear_all_commands_hard(object);
+    // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither class has
+    // none.
+    if matches!(kind, Some(crate::ObjectType::Creature | crate::ObjectType::Placeable)) {
+        world.clear_all_commands_hard(object);
+    }
     world.frozen.insert(object)
 }
 
@@ -346,6 +359,168 @@ mod tests {
         release_effects(&mut world, &mut Bare, &list.release_all(false));
         assert!(world.movement_enabled(c));
         assert!(walker.is_moving(world.movement_enabled(c), true));
+    }
+
+    /// `BindLookAt` (0x007F2460) makes the object active through its class's `SetActive(1)` (slot 0x140, CALL at 0x007F24B7):
+    /// an inactive creature bound is active after the bind.
+    #[test]
+    fn bind_look_at_0x007f2460_makes_the_object_active() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().active = false;
+        bind_effects(&mut world, &mut Bare, c);
+        assert!(world.get(c).unwrap().active);
+    }
+
+    /// `BindLookAt` (0x007F2460) shows the object (`SetVisible(1)`, slot 0x13C at 0x007F24C5) after `SetActive(1)`, which
+    /// leaves a scene-controlled creature to the band pass in explore: the bound creature's visible byte is set and its model
+    /// is in the scene's list at once.
+    #[test]
+    fn bind_look_at_0x007f2460_shows_what_set_active_leaves_to_the_band_pass() {
+        let inactive = || {
+            let mut world = crate::World::default();
+            world.interface.game_mode = crate::interface::GameMode::Cutscene;
+            let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+            // Deactivated outside the fading modes: hidden at once and out of the scene's list.
+            world.set_active(c, false);
+            assert!(!world.get(c).unwrap().scene.listed(), "fixture: out of the scene");
+            world.interface.game_mode = crate::interface::GameMode::Explore;
+            (world, c)
+        };
+        // What `SetActive(1)` alone does here: the band pass asked, nothing shown.
+        let (mut alone, c) = inactive();
+        alone.set_active(c, true);
+        assert!(
+            !alone.get(c).unwrap().scene.shown(),
+            "fixture: SetActive alone shows nothing"
+        );
+        let (mut world, c) = inactive();
+        bind_effects(&mut world, &mut Bare, c);
+        let scene = &world.get(c).unwrap().scene;
+        assert!(scene.shown());
+        assert!(scene.listed());
+    }
+
+    /// A placeable bound is shown too: `SetActive` and `SetVisible` are called on the object whatever its class
+    /// (0x007F24B7, 0x007F24C5, before the creature cast at 0x007F24D5).
+    #[test]
+    fn bind_look_at_0x007f2460_shows_a_placeable_too() {
+        let mut world = crate::World::default();
+        world.interface.game_mode = crate::interface::GameMode::Cutscene;
+        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        world.set_active(chest, false);
+        assert!(!world.get(chest).unwrap().scene.shown(), "fixture: hidden");
+        world.interface.game_mode = crate::interface::GameMode::Explore;
+        bind_effects(&mut world, &mut Bare, chest);
+        let o = world.get(chest).unwrap();
+        assert!(o.active);
+        assert!(o.scene.shown());
+    }
+
+    /// For a creature, EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86, `MOV dword ptr [EDI+0x20], 0x56` at 0x007F254D) goes to the
+    /// module at once (DeliverNow at 0x007F25A7) from the creature, with the creature as object 0 (SetObject(0, ..) at
+    /// 0x007F2568), before its commands are cleared (0x007F25F9): the handler sees them still queued.
+    #[test]
+    fn bind_look_at_0x007f2460_tells_the_module_before_the_clear() {
+        let mut world = crate::World::default();
+        let c = queued_creature(&mut world);
+        let mut hears = Hears::default();
+        bind_effects(&mut world, &mut hears, c);
+        let module = world.module();
+        assert_eq!(hears.0.len(), 1);
+        let (receiver, event, queued) = &hears.0[0];
+        assert_eq!(*receiver, module);
+        assert_eq!(event.kind, crate::staging::EVENT_CREATURE_ENTERS_DIALOGUE);
+        assert_eq!(event.creator, c);
+        assert_eq!(event.target, module);
+        assert_eq!(event.objects, [c]);
+        assert_eq!(*queued, 1, "the commands are cleared after the handler");
+        assert!(world.get(c).unwrap().commands.is_empty());
+    }
+
+    /// The event, the movement controller's byte and the creature's clear are behind the creature cast (slot 0x10, `JZ` at
+    /// 0x007F24EA): a placeable bound tells the module nothing.
+    #[test]
+    fn bind_look_at_0x007f2460_tells_nothing_for_a_placeable() {
+        let mut world = crate::World::default();
+        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let mut hears = Hears::default();
+        bind_effects(&mut world, &mut hears, chest);
+        assert!(hears.0.is_empty());
+        assert!(world.movement_enabled(chest));
+    }
+
+    /// A placeable (slot 0x24 cast not null, `JZ` at 0x007F26A1) has its commands cleared as `ClearAllCommands(1, 0)` clears
+    /// them (0x007F26BC `push 0`, 0x007F26BE `push 1`, CALL 0x0073C930 at 0x007F26C2): the static queued one stays.
+    #[test]
+    fn bind_look_at_0x007f2460_clears_a_placeables_commands() {
+        let mut world = crate::World::default();
+        let chest = world.add(crate::ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
+        let command = |is_static| crate::CommandData {
+            is_static,
+            ..Default::default()
+        };
+        world
+            .get_mut(chest)
+            .unwrap()
+            .commands
+            .extend([command(false), command(true)]);
+        bind_effects(&mut world, &mut Bare, chest);
+        let o = world.get(chest).unwrap();
+        assert!(o.commands.len() == 1 && o.commands[0].is_static);
+    }
+
+    /// An object that is neither a creature (slot 0x10) nor a placeable (slot 0x24) gets no event and no clear: both casts are
+    /// null, so 0x007F24EA and 0x007F26A1 jump past them.
+    #[test]
+    fn bind_look_at_0x007f2460_clears_nothing_of_another_class() {
+        let mut world = crate::World::default();
+        let item = world.add(crate::ObjectType::Item, "i", "i", 0, Vec3::ZERO);
+        world
+            .get_mut(item)
+            .unwrap()
+            .commands
+            .push_back(crate::CommandData::default());
+        let mut hears = Hears::default();
+        bind_effects(&mut world, &mut hears, item);
+        assert!(hears.0.is_empty());
+        assert_eq!(world.get(item).unwrap().commands.len(), 1);
+    }
+
+    /// Through `CutscenePlayer::BindObject` with a conversation, a participant bound again is not bound again
+    /// (`BindParticipant` 0x007F1E90 skips `BindLookAt`): one deactivated since stays inactive.
+    #[test]
+    fn bind_object_with_a_conversation_activates_on_the_first_bind_only() {
+        let mut world = crate::World::default();
+        let c = world.add(crate::ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
+        world.get_mut(c).unwrap().active = false;
+        let mut list = Participants::default();
+        assert!(bind_object(&mut world, &mut Bare, Some(&mut list), c));
+        assert!(world.get(c).unwrap().active);
+        world.set_active(c, false);
+        assert!(!bind_object(&mut world, &mut Bare, Some(&mut list), c));
+        assert!(!world.get(c).unwrap().active, "not activated again");
+    }
+
+    /// Scripts that note each event delivered: the receiver, the event, and how many commands its creator held then.
+    #[derive(Default)]
+    struct Hears(Vec<(u32, crate::EventData, usize)>);
+
+    impl crate::conversation::Scripts for Hears {
+        fn run(&mut self, _: &mut crate::World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Ok(None)
+        }
+        fn plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut crate::World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut crate::World, _: u32) -> Option<crate::conversation::ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, world: &mut crate::World, receiver: u32, event: crate::EventData) {
+            let queued = world.get(event.creator).map_or(0, |o| o.commands.len());
+            self.0.push((receiver, event, queued));
+        }
     }
 
     /// Scripts with no install: the release made through core's rule alone.

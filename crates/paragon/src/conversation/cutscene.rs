@@ -1597,10 +1597,6 @@ fn bind(
                 o.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees());
             }
             acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing()));
-            paragon_core::set_object_active(&mut world.0, object, true); // CCObject::SetActive 0x00698CD0
-            // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL at 0x007D4358,
-            // 0x007D4363), so a creature still out of it is so here too.
-            acted.out_of_scene = !world.0.get(object).is_some_and(|o| o.scene.listed());
             if let Some(o) = world.0.get_mut(object) {
                 // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29; character::CUT_WORN).
                 o.state
@@ -1630,6 +1626,10 @@ fn bind(
             if bind_object(&mut world.0, scripts, participants.as_deref_mut(), object) && script_cut {
                 playing.froze.push(object);
             }
+            // Whether its model is in the scene as bound: `Actor::SetVisible` tests the scene's list itself (its CALL at 0x007D4358,
+            // 0x007D4363), so a creature still out of it is so here too. Read after the bind, whose `BindLookAt` shows it
+            // (0x007F24C5); a participant bound again is not shown again.
+            acted.out_of_scene = !world.0.get(object).is_some_and(|o| o.scene.listed());
             // The end of Actor::Bind (UpdatePoseTransition 0x007CE490, called at 0x007E3CF4, once per actor): the creature's
             // record takes the actor's ambient pattern for the release to restore (0x007F0790).
             if let Some(p) = participants.as_deref_mut() {
