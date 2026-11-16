@@ -1666,6 +1666,56 @@ mod tests {
         assert!(rebuild(&w, true).is_empty());
     }
 
+    use super::{GameMode, Leg, Screen, Tree, travel};
+
+    /// A world map whose movie is played, the load's screen of a leg whose area loads (`Leg::Loading`), with `screen` up.
+    fn loading_leg(screen: Screen, leg: Leg) -> (Tree, World) {
+        let t = Tree {
+            map_movie: true,
+            map_leg: leg,
+            screen,
+            ..Default::default()
+        };
+        let mut w = World::default();
+        w.interface.game_mode = GameMode::Loading;
+        (t, w)
+    }
+
+    fn poll_travel(t: &mut Tree, w: &mut World) {
+        let (mut leg, mut area, mut log) = (Leg::None, 0, Vec::new());
+        travel(t, w, &mut leg, &mut area, &mut log);
+    }
+
+    /// `GameModeLoading::Leave` (0x006C5A00, the CloseScene through GUI slot 0x38 at 0x006C5A3E): the loading mode's leave
+    /// closes the scene it kept. With the world map the load's screen and up, it stays while the mode is the loading one and
+    /// is taken down once the mode is left.
+    #[test]
+    fn game_mode_loading_leave_0x006c5a00_closes_the_world_map_it_kept() {
+        let (mut t, mut w) = loading_leg(Screen::WorldMap, Leg::Loading);
+        poll_travel(&mut t, &mut w);
+        assert!(!t.closing, "still loading: the scene stays");
+        assert_eq!(t.map_leg, Leg::Loading);
+        w.interface.game_mode = GameMode::Explore;
+        poll_travel(&mut t, &mut w);
+        assert!(t.closing);
+        assert_eq!(t.map_leg, Leg::None);
+    }
+
+    /// 0x006C5A2A: a loading mode that kept no scene (+0x14C == -1) closes nothing: a world map up that is not the load's
+    /// screen (no leg loading) stays, and `CloseScene` (0x00606650) closes only a scene that is up.
+    #[test]
+    fn game_mode_loading_leave_0x006c5a00_with_no_scene_kept_closes_nothing() {
+        let (mut t, mut w) = loading_leg(Screen::WorldMap, Leg::None);
+        w.interface.game_mode = GameMode::Explore;
+        poll_travel(&mut t, &mut w);
+        assert!(!t.closing);
+        let (mut t, mut w) = loading_leg(Screen::None, Leg::Loading);
+        w.interface.game_mode = GameMode::Explore;
+        poll_travel(&mut t, &mut w);
+        assert!(!t.closing);
+        assert_eq!(t.map_leg, Leg::None, "the leg's load is over all the same");
+    }
+
     use super::{
         AreaMap, MAP_ON_SHOW_DT, MINIMAP_INSIDE, MINIMAP_PERIOD, MINIMAP_RADIUS, clamp_to_map_radius,
         shared_map_batch_due, update_shared_map_creatures,
