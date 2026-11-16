@@ -1645,6 +1645,118 @@ mod tests {
         );
     }
 
+    /// What an action's script and plot step saw, in order: a script run (its name, OBJECT_SELF, the globals then), a flag
+    /// set (plot, flag, value, owner).
+    #[derive(Debug, PartialEq)]
+    enum Step {
+        Ran(String, u32, ConversationGlobals),
+        Set(String, i32, bool, u32),
+    }
+
+    /// Scripts that log each step; "zero" returns 0, "missing" cannot be run.
+    #[derive(Default)]
+    struct Log(Vec<Step>);
+    impl Scripts for Log {
+        fn run(&mut self, world: &mut World, name: &str, owner: u32) -> Result<Option<i32>, String> {
+            self.0.push(Step::Ran(name.into(), owner, world.conversation_globals));
+            match name {
+                "missing" => Err("no such script".into()),
+                "zero" => Ok(Some(0)),
+                _ => Ok(Some(1)),
+            }
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, plot: &str, flag: i32, value: bool, owner: u32) {
+            self.0.push(Step::Set(plot.into(), flag, value, owner));
+        }
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// RunAction 0x007EEDC0: the app's +0x210 (the parameter, 0x007EEDF1) and +0x214 (the ambient flag, 0x007EEE00) are set
+    /// before the script runs, so it reads them, and are left so after.
+    #[test]
+    fn run_action_0x007eedc0_sets_the_globals_before_its_script_and_leaves_them() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        let action = C {
+            script: "s".into(),
+            parameter: 7,
+            ..C::default()
+        };
+        let globals = ConversationGlobals {
+            parameter: 7,
+            ambient: true,
+        };
+        run_action(&mut world, &mut log, 3, &action, true);
+        assert_eq!(log.0, [Step::Ran("s".into(), 3, globals)]);
+        assert_eq!(world.conversation_globals, globals, "not restored");
+        // An action with neither script nor plot still sets them (0x007EEDF1 precedes every test).
+        run_action(&mut world, &mut log, 3, &C::default(), false);
+        assert_eq!(world.conversation_globals, ConversationGlobals::default());
+    }
+
+    /// RunAction 0x007EEDC0: no script (0x007EEE0A) runs none and answers true (BL = 1, 0x007EEE0E).
+    #[test]
+    fn run_action_0x007eedc0_with_no_script_runs_none_and_answers_true() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        assert!(run_action(&mut world, &mut log, 3, &C::default(), false));
+        assert!(log.0.is_empty());
+    }
+
+    /// RunAction 0x007EEDC0: a script is run with the owner (+0x28) as OBJECT_SELF; the answer is RunScript's (`setnz` at
+    /// 0x007EEE3E), not the script's own return: one returning 0 answers true, a missing one false.
+    #[test]
+    fn run_action_0x007eedc0_answers_whether_its_script_could_run() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        assert!(run_action(&mut world, &mut log, 3, &scripted("zero"), false));
+        assert!(!run_action(&mut world, &mut log, 3, &scripted("missing"), false));
+        assert!(matches!(&log.0[0], Step::Ran(n, 3, _) if n == "zero"));
+        assert!(matches!(&log.0[1], Step::Ran(n, 3, _) if n == "missing"));
+    }
+
+    /// RunAction 0x007EEDC0: the test is written as a bool (`setnz` at 0x007EEE96), the flag and the owner passed on as they
+    /// are, after the script (0x007EEE55 follows it).
+    #[test]
+    fn run_action_0x007eedc0_writes_its_test_as_the_flags_value_after_the_script() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        for (test, value) in [(0, false), (1, true), (255, true)] {
+            let action = C {
+                script: "s".into(),
+                plot: "p".into(),
+                flag: 130,
+                test,
+                ..C::default()
+            };
+            assert!(run_action(&mut world, &mut log, 3, &action, false));
+            let steps = std::mem::take(&mut log.0);
+            assert!(matches!(&steps[0], Step::Ran(n, 3, _) if n == "s"), "the script first");
+            assert_eq!(steps[1], Step::Set("p".into(), 130, value, 3), "test {test}");
+        }
+    }
+
+    /// RunAction 0x007EEDC0: an action with no plot (empty GUID, 0x007EEE59 `jz`) sets no flag.
+    #[test]
+    fn run_action_0x007eedc0_with_no_plot_sets_no_flag() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        let action = C {
+            script: "s".into(),
+            flag: 2,
+            test: 1,
+            ..C::default()
+        };
+        assert!(run_action(&mut world, &mut log, 3, &action, false));
+        assert!(!log.0.iter().any(|s| matches!(s, Step::Set(..))));
+    }
+
     /// `MarkLineSeenInGame` (0x007F1700) pushes a Visibility 2 line's text onto the party's vector unless it is there
     /// already, so the vector `CCParty::WriteToSave` (0x006343A0) writes holds each line once, in the order first spoken.
     #[test]
