@@ -8,6 +8,7 @@ use crate::render::vfx::start::BoundShape;
 use bevy::prelude::*;
 use paragon_core::effect_light::{LightSim, drive_lights};
 use paragon_core::emitter::tag;
+use paragon_core::object_node::{ExportValue, NodeField, get_export_value};
 use paragon_core::visual_effect::{PhaseClip, channel_value};
 use std::sync::Arc;
 
@@ -493,35 +494,44 @@ pub(crate) fn advance_effects(
         // not outlast it (#237).
         for at in 0..effect.bound.len() {
             let (item, parameter) = effect.bound[at];
+            // The field the item's node answers for the tag (`ObjectNode::GetExportValue` 0x0055DBE0), where the tag is
+            // none of its kind's own.
+            let field = get_export_value(parameter);
+            // A GOB or box tag is the effect object's field, not the node's (0x0055DC14 to 0x0055DC51): no node moves by
+            // it. The object's place and turn are its attachment's, which sets both again at each update before the
+            // nodes are made (`ObjectAttachDependency::Update` 0x00568ECB, 0x00568EDE), as the root's parent places it
+            // here; its scale and box are not driven (left: core's `get_export_value`).
+            if matches!(field, Some(ExportValue::Object(_))) {
+                continue;
+            }
             let rest = rest_value(&effect, item, parameter);
             let keyed: Vec<_> = active
                 .iter()
                 .map(|&(clip, t, w)| (clip.value(item, parameter, t), w, clip.sampling))
                 .collect();
             let value = channel_value(parameter, rest, &keyed);
-            match parameter {
-                tag::ROTATION | tag::GOB_ROTATION | tag::TRANSLATION | tag::GOB_TRANSLATION | tag::SCALE => {
-                    let Some(&first) = effect.nodes.get(item) else {
-                        continue;
-                    };
-                    let rest = effect.rest[item];
-                    let copies = effect.extra_nodes.iter().filter(|n| n.0 == item).map(|n| n.2);
-                    for node in std::iter::once(first).chain(copies) {
-                        if let Ok(mut transform) = transforms.get_mut(node) {
-                            match parameter {
-                                tag::ROTATION | tag::GOB_ROTATION => {
-                                    transform.rotation = Quat::from_array(value).normalize();
-                                }
-                                // A key is the node's scale (+0x110).
-                                tag::SCALE => transform.scale = Vec3::new(value[0], value[1], value[2]),
-                                // A translation key is an offset from the node's rest (core's Clip.h).
-                                _ => {
-                                    transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
-                                }
+            if let Some(ExportValue::Node(field)) = field {
+                let Some(&first) = effect.nodes.get(item) else {
+                    continue;
+                };
+                let rest = effect.rest[item];
+                let copies = effect.extra_nodes.iter().filter(|n| n.0 == item).map(|n| n.2);
+                for node in std::iter::once(first).chain(copies) {
+                    if let Ok(mut transform) = transforms.get_mut(node) {
+                        match field {
+                            NodeField::Rotation => transform.rotation = Quat::from_array(value).normalize(),
+                            // A key is the node's scale (+0x110).
+                            NodeField::Scale => transform.scale = Vec3::new(value[0], value[1], value[2]),
+                            // A translation key is an offset from the node's rest (core's Clip.h).
+                            NodeField::Translation => {
+                                transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
                             }
                         }
                     }
                 }
+                continue;
+            }
+            match parameter {
                 tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
                     use paragon_core::remote_material::{RemoteMaterialField, get_remote_material_field};
                     if let Some((r, field)) = get_remote_material_field(effect.remote.as_mut(), parameter) {
@@ -556,12 +566,13 @@ pub(crate) fn advance_effects(
 }
 
 /// A channel's rest (the first word of its entry, 0x00544410): what it drives as the model gives it. A translation's
-/// is no offset.
+/// is no offset. A tag of the effect object's (`ObjectNode::GetExportValue` 0x0055DBE0: GOB and box tags) has none here:
+/// it is not a node's, and [`advance_effects`] drives nothing by it.
 fn rest_value(effect: &VisualEffect, item: usize, parameter: u32) -> [f32; 4] {
     let model = &effect.asset.effect;
     match parameter {
-        tag::ROTATION | tag::GOB_ROTATION => effect.rest[item].rotation.to_array(),
-        tag::TRANSLATION | tag::GOB_TRANSLATION => [0.0; 4],
+        tag::ROTATION => effect.rest[item].rotation.to_array(),
+        tag::TRANSLATION => [0.0; 4],
         tag::SCALE => effect.rest[item].scale.extend(0.0).to_array(),
         tag::REMOTE_TINT => model.remote_material.map_or([0.0; 4], |r| r.tint),
         tag::REMOTE_FALLOFF => [model.remote_material.map_or(1.0, |r| r.falloff), 0.0, 0.0, 0.0],
@@ -1678,5 +1689,39 @@ mod tests {
         let e = advanced(phases(), CAST);
         assert!(e.leaving.is_none());
         assert_eq!(e.phase, CESSATION);
+    }
+
+    /// `ObjectNode::GetExportValue` (0x0055DBE0): a channel of a node tag (0, 1, 27) is bound to the node's own field
+    /// (0x0055DBFC to 0x0055DC0C) and moves it; one of an object tag (2, 3, 4, 5, 26) is bound to a field of the node's
+    /// object (the pointer read from node +0x154, 0x0055DC14 to 0x0055DC4C), so the node that exports it stays as it is.
+    #[test]
+    fn a_node_tag_moves_its_node_and_an_object_tag_moves_none() {
+        let channels = [
+            (0, tag::TRANSLATION),
+            (1, tag::GOB_TRANSLATION),
+            (2, tag::GOB_ROTATION),
+            (3, tag::GOB_SCALE),
+            (4, tag::MIN_BBOX),
+            (5, tag::MAX_BBOX),
+            (6, tag::SCALE),
+        ];
+        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 1.0);
+        let nodes: Vec<Entity> = (0..channels.len())
+            .map(|_| world.spawn(Transform::IDENTITY).id())
+            .collect();
+        {
+            let mut effect = world.get_mut::<VisualEffect>(entity).unwrap();
+            effect.nodes.clone_from(&nodes);
+            effect.rest = vec![Transform::IDENTITY; nodes.len()];
+        }
+        frame(&mut world);
+        assert_eq!(bound(&world, entity), channels, "each is bound all the same");
+        let at = |item: usize| *world.get::<Transform>(nodes[item]).expect("the node");
+        // The clip's one key, (1, 2, 3, 0): the node's translation from its rest, and its scale.
+        assert_eq!(at(0).translation, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(at(6).scale, Vec3::new(1.0, 2.0, 3.0));
+        for item in 1..=5 {
+            assert_eq!(at(item), Transform::IDENTITY, "item {item}'s node is not the object");
+        }
     }
 }

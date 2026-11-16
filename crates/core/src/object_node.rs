@@ -14,6 +14,9 @@
 //!
 //! And the value an emitter node's material is given from its object's user parameters
 //! (`ObjectNodeEmitter::SetUserParameters`, 0x005413E0).
+//!
+//! And the field of a node, or of its object, a clip's channel writes by its tag (`ObjectNode::GetExportValue`,
+//! 0x0055DBE0).
 
 /// `PhysicsActor` +0x40.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,9 +90,211 @@ pub fn set_user_parameters<'a, V>(
         .map(|(_, value)| value)
 }
 
+/// A node's own field, as a clip's channel is bound to it (`ObjectNode::GetExportValue` 0x0055DBE0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NodeField {
+    /// The node's rotation, its +0xE0 (0x0055DBFC).
+    Rotation,
+    /// The node's translation, its +0x120 (0x0055DC04).
+    Translation,
+    /// The node's scale, its +0x110 (0x0055DC0C).
+    Scale,
+}
+
+/// A field of the object a node belongs to (the object at the node's +0x154), as a clip's channel is bound to it
+/// (`ObjectNode::GetExportValue` 0x0055DBE0). The offsets are from the object itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectField {
+    /// The least corner of the object's box, its +0x140 (0x0055DC39).
+    MinBBox,
+    /// The greatest corner of the object's box, its +0x150 (0x0055DC46).
+    MaxBBox,
+    /// The object's turn, its +0x120 (0x0055DC14): [`crate::scene_object::ObjectPlacement::orientation`].
+    Rotation,
+    /// The object's place, its +0x100 (0x0055DC21): [`crate::scene_object::ObjectPlacement::place`].
+    Translation,
+    /// The object's uniform scale, its +0x5C (0x0055DC2E): [`crate::scene_object::ObjectPlacement::scale`].
+    Scale,
+}
+
+/// What `ObjectNode::GetExportValue` (0x0055DBE0) answers for a tag: the field, and by its owner the byte the function
+/// writes beside it (0 for the node's own, 0x0055DBE7; 1 for its object's, 0x0055DC51).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportValue {
+    Node(NodeField),
+    Object(ObjectField),
+}
+
+impl ExportValue {
+    /// The byte written through the function's second argument (0x0055DC5C): whether the field is the object's, not
+    /// the node's.
+    pub fn owner_value(self) -> bool {
+        matches!(self, Self::Object(_))
+    }
+}
+
+/// `GraphicsStructures::ObjectNode::GetExportValue` (0x0055DBE0, slot +0x38 of a node, as
+/// `ObjectNodeBlueprint::BindExportValues` 0x00571F90 calls it for each of the node's exports): the field a clip's
+/// channel of tag `parameter` writes, which the object's animation then writes through as it stands, with no setter run.
+///
+/// Tags 0, 1 and 27 (Rotation, Translation, Scale) are the node's own rotation, translation and scale. Tags 4, 5 and 26
+/// (GOBRotation, GOBTranslation, GOBScale) are not the node's at all: they are the turn, place and uniform scale of
+/// the object the node belongs to, and tags 2 and 3 (MinBBox, MaxBBox) the corners of that object's box, whichever of
+/// the object's nodes exports them. Any other tag names no field (the null of 0x0055DBE5: a tag above 27 by the test
+/// at 0x0055DBE9, the tags 6 to 25 by the table at 0x0055DC88); those are the node kinds' own, each asked before this
+/// (`ObjectNodeEmitter::GetExportValue` 0x0053DAD0, `ObjectNodeVFXMesh::GetExportValue` 0x00559FC0,
+/// `ObjectNodePointLight::GetExportValue` 0x0053C890).
+///
+/// The owner byte ([`ExportValue::owner_value`]) has no reader: the binder hands every call the same stack byte
+/// (0x005720C1) and never reads it back, and binds an object's field exactly as a node's.
+///
+/// Left: the null test of the byte's pointer (0x0055DC57), which the binder never passes null. Left to the object: what a
+/// key written to its fields then does. Its place and turn are set again by its attachment at each owed update, before
+/// its nodes are made (`ObjectAttachDependency::Update` 0x00568DB0, the two calls at 0x00568ECB and 0x00568EDE inside
+/// `Object::UpdateTransforms` 0x00548ED0), so on an attached effect a GOBRotation or GOBTranslation key does not show,
+/// and Paragon's effects, each placed by its parent, drive nothing by them; one on an object with no attachment would
+/// place it in the world, which no effect here does. A GOBScale key is the object's scale as `UpdateTransforms` reads
+/// it (0x00548FC4) and a box key the corners `UpdateBoundsBoxAndExports` 0x005476A0 copies to the node it holds at +0x250: neither is
+/// driven, Paragon holding no keyed scale or box for an effect's object.
+pub fn get_export_value(parameter: u32) -> Option<ExportValue> {
+    use crate::emitter::tag;
+    Some(match parameter {
+        tag::ROTATION => ExportValue::Node(NodeField::Rotation),
+        tag::TRANSLATION => ExportValue::Node(NodeField::Translation),
+        tag::SCALE => ExportValue::Node(NodeField::Scale),
+        tag::MIN_BBOX => ExportValue::Object(ObjectField::MinBBox),
+        tag::MAX_BBOX => ExportValue::Object(ObjectField::MaxBBox),
+        tag::GOB_ROTATION => ExportValue::Object(ObjectField::Rotation),
+        tag::GOB_TRANSLATION => ExportValue::Object(ObjectField::Translation),
+        tag::GOB_SCALE => ExportValue::Object(ObjectField::Scale),
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emitter::tag;
+
+    /// ObjectNode::GetExportValue 0x0055DBE0: tag 0 is the node's own rotation (LEA of +0xE0 at 0x0055DBFC), the owner
+    /// byte left 0 (0x0055DBE7).
+    #[test]
+    fn get_export_value_0x0055dbe0_rotation_is_the_nodes_own() {
+        let field = get_export_value(tag::ROTATION).expect("a field");
+        assert_eq!(field, ExportValue::Node(NodeField::Rotation));
+        assert!(!field.owner_value());
+        assert_eq!(get_export_value(0), Some(field));
+    }
+
+    /// 0x0055DBE0: tag 1 is the node's own translation (LEA of +0x120 at 0x0055DC04), the owner byte left 0.
+    #[test]
+    fn get_export_value_0x0055dbe0_translation_is_the_nodes_own() {
+        let field = get_export_value(tag::TRANSLATION).expect("a field");
+        assert_eq!(field, ExportValue::Node(NodeField::Translation));
+        assert!(!field.owner_value());
+        assert_eq!(get_export_value(1), Some(field));
+    }
+
+    /// 0x0055DBE0: tag 27 is the node's own scale (LEA of +0x110 at 0x0055DC0C), the owner byte left 0.
+    #[test]
+    fn get_export_value_0x0055dbe0_scale_is_the_nodes_own() {
+        let field = get_export_value(tag::SCALE).expect("a field");
+        assert_eq!(field, ExportValue::Node(NodeField::Scale));
+        assert!(!field.owner_value());
+        assert_eq!(get_export_value(27), Some(field));
+    }
+
+    /// 0x0055DBE0: tag 4 is the turn of the node's object (the object read at 0x0055DC14, +0x120 of it at 0x0055DC1A),
+    /// not the node's rotation, and the owner byte is 1 (0x0055DC51).
+    #[test]
+    fn get_export_value_0x0055dbe0_gob_rotation_is_the_objects_turn() {
+        let field = get_export_value(tag::GOB_ROTATION).expect("a field");
+        assert_eq!(field, ExportValue::Object(ObjectField::Rotation));
+        assert_ne!(Some(field), get_export_value(tag::ROTATION));
+        assert!(field.owner_value());
+        assert_eq!(get_export_value(4), Some(field));
+    }
+
+    /// 0x0055DBE0: tag 5 is the place of the node's object (+0x100 of it, 0x0055DC27), not the node's translation, and
+    /// the owner byte is 1.
+    #[test]
+    fn get_export_value_0x0055dbe0_gob_translation_is_the_objects_place() {
+        let field = get_export_value(tag::GOB_TRANSLATION).expect("a field");
+        assert_eq!(field, ExportValue::Object(ObjectField::Translation));
+        assert_ne!(Some(field), get_export_value(tag::TRANSLATION));
+        assert!(field.owner_value());
+        assert_eq!(get_export_value(5), Some(field));
+    }
+
+    /// 0x0055DBE0: tag 26 is the uniform scale of the node's object (+0x5C of it, 0x0055DC34), not the node's scale,
+    /// and the owner byte is 1.
+    #[test]
+    fn get_export_value_0x0055dbe0_gob_scale_is_the_objects_scale() {
+        let field = get_export_value(tag::GOB_SCALE).expect("a field");
+        assert_eq!(field, ExportValue::Object(ObjectField::Scale));
+        assert_ne!(Some(field), get_export_value(tag::SCALE));
+        assert!(field.owner_value());
+        assert_eq!(get_export_value(26), Some(field));
+    }
+
+    /// 0x0055DBE0: tags 2 and 3 are the least and greatest corners of the object's box (+0x140 at 0x0055DC3F, +0x150 at
+    /// 0x0055DC4C), each with the owner byte 1.
+    #[test]
+    fn get_export_value_0x0055dbe0_the_box_tags_are_the_objects_corners() {
+        let least = get_export_value(tag::MIN_BBOX).expect("a field");
+        let greatest = get_export_value(tag::MAX_BBOX).expect("a field");
+        assert_eq!(least, ExportValue::Object(ObjectField::MinBBox));
+        assert_eq!(greatest, ExportValue::Object(ObjectField::MaxBBox));
+        assert!(least.owner_value() && greatest.owner_value());
+        assert_eq!(
+            (get_export_value(2), get_export_value(3)),
+            (Some(least), Some(greatest))
+        );
+    }
+
+    /// 0x0055DBE0: any other tag names no field (EAX stays the null of 0x0055DBE5): a tag above 27 by the `JA` at
+    /// 0x0055DBEC, the tags 6 to 25 by the table at 0x0055DC88. Those are the node kinds' own (an emitter's, a light's,
+    /// a VFX mesh's, a remote material's).
+    #[test]
+    fn get_export_value_0x0055dbe0_any_other_tag_names_no_field() {
+        for parameter in 6..=25 {
+            assert_eq!(get_export_value(parameter), None, "tag {parameter}");
+        }
+        for parameter in [
+            28,
+            tag::COLOUR_MULTIPLIER,
+            tag::REMOTE_TINT,
+            tag::MATERIAL_COLOUR,
+            tag::SPLAT_COLOUR_MULTIPLIER,
+            38,
+            u32::MAX,
+        ] {
+            assert_eq!(get_export_value(parameter), None, "tag {parameter}");
+        }
+    }
+
+    /// 0x0055DBE0: of the tags 0 to 27 exactly eight name a field, and the owner byte is 1 for exactly the five that
+    /// go by the object (the `MOV DL, 0x1` at 0x0055DC51, reached only from the five reads of node +0x154) and 0 for
+    /// the three LEAs of the node itself.
+    #[test]
+    fn get_export_value_0x0055dbe0_the_owner_byte_is_set_for_the_objects_fields_alone() {
+        let named: Vec<(u32, bool)> = (0..=27)
+            .filter_map(|parameter| get_export_value(parameter).map(|field| (parameter, field.owner_value())))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                (0, false),
+                (1, false),
+                (2, true),
+                (3, true),
+                (4, true),
+                (5, true),
+                (26, true),
+                (27, false)
+            ]
+        );
+    }
 
     fn params() -> Vec<(String, [f32; 4])> {
         vec![
