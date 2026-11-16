@@ -5621,7 +5621,7 @@ fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
         .unwrap()
         .effects
         .iter()
-        .filter(|e| e.kind == 1012)
+        .filter(|e| e.kind == 1012 && !e.invalid)
         .map(|e| (e.duration_type, e.ints.clone(), e.floats.clone()))
         .collect()
 }
@@ -7293,7 +7293,10 @@ fn on_item_unequipped_0x006c19f0_takes_the_created_effects_and_the_stats_off() {
     w.get_mut(shield).unwrap().item.as_mut().unwrap().material = 60;
     let mut f = Functions::new(&mut w);
     f.data = Some(&data);
-    let created = |w: &World, item: u32| w.get(c).unwrap().effects.iter().filter(|e| e.creator == item).count();
+    let created = |w: &World, item: u32| {
+        let listed = &w.get(c).unwrap().effects;
+        listed.iter().filter(|e| e.creator == item && !e.invalid).count()
+    };
     let defense = |w: &World| crate::game::combat::property(w.get(c).unwrap(), 10, crate::world::properties::MODIFIER);
     assert!(f.equip(c, robe, SLOT_INVALID, -1));
     let robed = defense(f.world);
@@ -9049,7 +9052,7 @@ fn a_runes_effects_belong_to_the_item_it_is_in() {
         .unwrap()
         .effects
         .iter()
-        .filter(|e| e.kind == 1012)
+        .filter(|e| e.kind == 1012 && !e.invalid)
         .map(|e| e.creator)
         .collect();
     assert_eq!(created, [robe, robe], "the rune's effect is the robe's creation");

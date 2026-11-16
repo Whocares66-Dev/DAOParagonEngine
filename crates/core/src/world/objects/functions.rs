@@ -5804,7 +5804,10 @@ mod set_active_tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.get_mut(c).unwrap().effects = vec![grab(1, SYNC_ABILITY), grab(2, PLAIN_ABILITY)];
-        let held = |w: &World| w.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>();
+        let held = |w: &World| {
+            let listed = &w.get(c).unwrap().effects;
+            listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect::<Vec<_>>()
+        };
         let rows = SyncRows;
         let set = |w: &mut World, active: bool| {
             let mut f = crate::scripting::functions::Functions::new(w);

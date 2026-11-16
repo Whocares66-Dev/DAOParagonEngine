@@ -272,7 +272,8 @@ mod tests {
         }
     }
 
-    /// The ids left on a creature after `RemoveSyncEffects` over the effects given.
+    /// The ids left valid on a creature after `RemoveSyncEffects` over the effects given (an ended one stays listed, invalid,
+    /// until the creature's update).
     fn kept_after_remove_sync(effects: Vec<EffectData>) -> Vec<i32> {
         use crate::math::Vec3;
         use crate::world::{ObjectType, World};
@@ -284,7 +285,8 @@ mod tests {
         let mut f = Functions::new(&mut w);
         f.data = Some(&rows);
         f.remove_sync_effects(c);
-        w.get(c).unwrap().effects.iter().map(|e| e.id).collect()
+        let listed = &w.get(c).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     }
 
     /// 0x007A0DEA: the filter's one matcher is `EffectMatcher::IsSync` 0x0079F2C0, true exactly where

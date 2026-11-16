@@ -5766,7 +5766,7 @@ mod abilities_tests {
             );
             e.ints[0] = 99;
         }
-        let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id);
+        let listed = |w: &World| w.get(c).unwrap().effects.iter().any(|e| e.id == id && !e.invalid);
         let mut f = Functions::new(&mut w);
         f.data = Some(&Rows);
         remove_visual_effects(&mut f, c, 99, SPELL);

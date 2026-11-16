@@ -3,10 +3,10 @@
 //! remove effects with, and the native handlers of the types it has no script for that change a holder's numbers: movement
 //! rate (9 and 11), alpha (10) and camera shake (6).
 //!
-//! Paragon's one model of an ended effect differs from the exe's in one place, on purpose: `EndEffect` (0x007A0A90) marks the
-//! effect invalid and runs its remove handler, and the effect then stays listed, invalid, until the next update pass drops it
-//! (`AgeEffect` 0x007A0B10 answers 1 for an invalid one); here [`Functions::remove_effect`] takes it out of the list at once.
-//! Every query passes over an invalid effect, so nothing can tell the two apart but a walk taken between.
+//! An ended effect is the exe's: `EndEffect` (0x007A0A90, [`Functions::end_effect`]) marks the effect invalid and runs its
+//! remove handler, and the effect then stays listed, invalid, until its holder's next update drops it (`AgeEffect` 0x007A0B10
+//! answers 1 for an invalid one), or goes at once where the holder's immediate byte (+5) is set or the walk's callback drops
+//! it. Every query passes over an invalid effect; the list's top animation effect does not, until the list drops it.
 
 use super::{DURATION_TEMPORARY, EffectData};
 use crate::scripting::functions::Functions;
@@ -122,25 +122,41 @@ impl Functions<'_> {
             .get(holder)
             .map_or_else(Vec::new, |o| o.effects.iter().map(|e| e.id).collect());
         let mut dropped = false;
-        for id in ids {
+        // The ids this walk took off the list: an id can be listed twice (an effect ended and waiting for the holder's
+        // update, and a copy of it applied since: a copy keeps the id), and the exe's copy of the list holds each entry
+        // once, so an entry is found by its place among those of its id.
+        let mut dropped_ids: Vec<i32> = Vec::new();
+        for (n, &id) in ids.iter().enumerate() {
+            let before = ids[..n].iter().filter(|&&x| x == id).count();
+            let nth = before.saturating_sub(dropped_ids.iter().filter(|&&x| x == id).count());
+            let place = |world: &World| {
+                world.get(holder).and_then(|o| {
+                    o.effects
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, e)| e.id == id)
+                        .nth(nth)
+                        .map(|(at, _)| at)
+                })
+            };
             // An effect gone from the list is the exe's dangling pointer, which its walk is not safe against: not given.
             // One still listed is tested as it stands now (0x0079F659).
+            let Some(at) = place(self.world) else { continue };
             if !self
                 .world
                 .get(holder)
-                .and_then(|o| o.effects.iter().find(|e| e.id == id))
-                .is_some_and(|e| filter.matches_all(e))
+                .is_some_and(|o| filter.matches_all(&o.effects[at]))
             {
                 continue;
             }
-            if self.run_callback(holder, id, callback, events) != Walked::Drop {
+            if self.run_callback(holder, id, at, callback, events) != Walked::Drop {
                 continue; // JNZ 0x0079F673
             }
-            // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681): an effect its end took off the list already
-            // (`end_effect`, the module's one model of an ended effect) was dropped all the same.
+            // The answer alone sets the mark (MOV BL, 0x1 at 0x0079F681).
             dropped = true;
-            if let Some(o) = self.world.get_mut(holder)
-                && let Some(p) = o.effects.iter().position(|e| e.id == id)
+            dropped_ids.push(id);
+            if let Some(p) = place(self.world)
+                && let Some(o) = self.world.get_mut(holder)
             {
                 let pictured = super::apply::had_picture(&o.effects[p]);
                 super::animation::remove_effect(o, p); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
@@ -154,25 +170,25 @@ impl Functions<'_> {
         }
     }
 
-    fn run_callback(&mut self, holder: u32, id: i32, callback: Callback, events: bool) -> Walked {
+    /// The walk's callback on the entry at `at`, the holder's effect `id`.
+    fn run_callback(&mut self, holder: u32, id: i32, at: usize, callback: Callback, events: bool) -> Walked {
         let Some(invalid) = self
             .world
             .get(holder)
-            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .and_then(|o| o.effects.get(at))
+            .filter(|e| e.id == id)
             .map(|e| e.invalid)
         else {
             return Walked::Keep;
         };
         match callback {
-            Callback::End => {
-                if !invalid {
-                    self.end_effect(holder, id, events);
-                }
-                // `EndEffect` answers 1 (drop) only for a holder whose keep byte (+5) is set (0x007A0AC7; the item visual
-                // removals set it): the effect is out of the list already (`end_effect`), so there is nothing for the walk to drop.
-                Walked::Keep
-            }
+            // `EndEffect` (0x007A0A90) does nothing to an effect already invalid and answers 3 (0x007A0A9E); for a valid
+            // one its answer is 1 (drop) only on a holder whose immediate byte (+5) is set (0x007A0AC1; the item visual
+            // removals and `RemoveAllEffects` set it), else the effect stays listed, invalid, until the holder's update.
+            Callback::End if invalid => Walked::Keep,
+            Callback::End => self.end_effect(holder, id, events),
             Callback::RemoveAndDrop => {
+                // `RemoveEffectAndDrop` (0x007A0C20): `EndEffect`, then the answer 1 whatever it answered.
                 if !invalid {
                     self.end_effect(holder, id, events);
                 }
@@ -180,12 +196,12 @@ impl Functions<'_> {
             }
             Callback::Apply => {
                 // The callback `ApplyAllEffects` pushes for the walk.
-                super::apply::apply_listed_effect(self, holder, id, events); // PUSH 0x7A0E30 at 0x007A1699
+                super::apply::apply_listed_effect(self, holder, id, at, events); // PUSH 0x7A0E30 at 0x007A1699
                 Walked::Keep
             }
             Callback::RemoveKeep => {
                 // 0x007A0C50: the handler alone, not the invalid mark; a scripted type's REMOVE_EFFECT is raised still.
-                self.run_remove_handlers(holder, id, events);
+                self.run_remove_handlers(holder, id, at, events);
                 // `RemoveEffect` answers 1 on every path a listed effect takes (its native path at 0x007A0A6E; each handler
                 // of the table, 0x007A0150, 0x007A05F0, 0x007A0520, 0x007A0690, 0x0079FA30, 0x007A1410, answers 1), so
                 // the holder's slot 0x34 runs (CMP at 0x007A0C64, CALL EDX at 0x007A0C70) before the answer 3.
@@ -199,12 +215,9 @@ impl Functions<'_> {
     /// scripted type, the native handler (movement rate, alpha without the effect, an area of effect asked to end, the death
     /// effect's innate visuals started again), and the upkeep sum without it; the effect is not marked invalid and not
     /// taken from the list.
-    fn run_remove_handlers(&mut self, holder: u32, id: i32, events: bool) {
-        let Some(e) = self
-            .world
-            .get(holder)
-            .and_then(|o| o.effects.iter().find(|e| e.id == id))
-            .cloned()
+    fn run_remove_handlers(&mut self, holder: u32, id: i32, at: usize, events: bool) {
+        let Some(e) =
+            place_of(self.world, holder, id, at).and_then(|p| self.world.get(holder).map(|o| o.effects[p].clone()))
         else {
             return;
         };
@@ -214,12 +227,10 @@ impl Functions<'_> {
         let mut e = e;
         if !super::apply::has_handler(e.kind) {
             super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
-            if let Some(listed) = self
-                .world
-                .get_mut(holder)
-                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+            if let Some(p) = place_of(self.world, holder, id, at)
+                && let Some(o) = self.world.get_mut(holder)
             {
-                listed.marks.clone_from(&e.marks);
+                o.effects[p].marks.clone_from(&e.marks);
             }
         }
         self.world.remove_native_numbers(holder, &e);
@@ -241,12 +252,10 @@ impl Functions<'_> {
         // `RemoveAreaOfEffect` (0x007A0520): its area of effect ended and the kept effect's object 0 put back to -1.
         if e.kind == super::TYPE_AOE {
             self.remove_area_of_effect(&mut e);
-            if let Some(listed) = self
-                .world
-                .get_mut(holder)
-                .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+            if let Some(p) = place_of(self.world, holder, id, at)
+                && let Some(o) = self.world.get_mut(holder)
             {
-                listed.objects.clone_from(&e.objects);
+                o.effects[p].objects.clone_from(&e.objects);
             }
         }
     }
@@ -284,6 +293,17 @@ impl Functions<'_> {
             f.for_each_matching_effect(holder, &EffectFilter::default(), Callback::RemoveKeep, false);
         });
     }
+}
+
+/// Where the holder lists the effect `id` a walk or an end is at: `at` while that entry still has the id (nothing before it
+/// left the list meanwhile), else the first entry of the id. An id can be listed twice: an effect ended and waiting for the
+/// holder's update, and a copy of it applied since.
+pub(super) fn place_of(world: &World, holder: u32, id: i32, at: usize) -> Option<usize> {
+    let o = world.get(holder)?;
+    if o.effects.get(at).is_some_and(|e| e.id == id) {
+        return Some(at);
+    }
+    o.effects.iter().position(|e| e.id == id)
 }
 
 /// The product of float 1 of the engine arguments of a holder's valid effects of a type, times `initial`, the effect whose id
@@ -605,8 +625,9 @@ mod tests {
     }
 
     /// With includeProtected 0, every matching effect of another duration type goes through `EndMatchingEffects`
-    /// (CALL 0x007A0AF0 at 0x007A0D15): instant, temporary and permanent effects are ended and gone. Their remove handler
-    /// runs, so the alpha is the product without them, 1.0. The protected effects beside them stay.
+    /// (CALL 0x007A0AF0 at 0x007A0D15): instant, temporary and permanent effects are ended, listed invalid until the holder's
+    /// update (`EndEffect` 0x007A0A90 answers 3). Their remove handler runs, so the alpha is the product without them, 1.0.
+    /// The protected effects beside them stay valid.
     #[test]
     fn remove_matching_effects_ends_every_unprotected_effect() {
         use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT};
@@ -619,7 +640,10 @@ mod tests {
             DURATION_DEATH,
         ]);
         Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert_eq!(listed(&w, c), [(4, true), (5, true), (6, true)]);
+        assert_eq!(
+            listed(&w, c),
+            [(1, false), (2, false), (3, false), (4, true), (5, true), (6, true)]
+        );
         assert_eq!(w.get(c).unwrap().fade_scale, 0.5 * 0.5 * 0.5);
     }
 
@@ -628,7 +652,7 @@ mod tests {
     fn remove_matching_effects_runs_the_remove_handler_of_an_ended_effect() {
         let (mut w, c) = holder_with(&[DURATION_TEMPORARY]);
         Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), false);
-        assert!(listed(&w, c).is_empty());
+        assert_eq!(listed(&w, c), [(1, false)]);
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
 
@@ -639,7 +663,7 @@ mod tests {
         use super::super::{DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE};
         let (mut w, c) = holder_with(&[DURATION_EQUIPPED, DURATION_INNATE, DURATION_DEATH, DURATION_TEMPORARY]);
         Functions::new(&mut w).remove_matching_effects(c, EffectFilter::default(), true);
-        assert!(listed(&w, c).is_empty());
+        assert!(listed(&w, c).iter().all(|&(_, valid)| !valid));
         assert_eq!(w.get(c).unwrap().fade_scale, 1.0);
     }
 
@@ -655,7 +679,7 @@ mod tests {
             Functions::new(&mut w).remove_matching_effects(c, filter, include_protected);
             assert_eq!(
                 listed(&w, c),
-                [(1, true), (3, true)],
+                [(1, true), (2, false), (3, true)],
                 "includeProtected {include_protected}"
             );
         }

@@ -2197,7 +2197,10 @@ mod removal_tests {
             innate(1, crate::game::combat::INTERACTIVE_EFFECT_TYPE),
             innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
         ];
-        let ids = |w: &World| w.get(chest).unwrap().effects.iter().map(|e| e.id).collect::<Vec<i32>>();
+        let ids = |w: &World| {
+            let listed = &w.get(chest).unwrap().effects;
+            listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect::<Vec<i32>>()
+        };
         Functions::new(&mut w).take_item(a);
         Functions::new(&mut w).take_item(b);
         assert_eq!(ids(&w), [1, 2], "still holding an item: nothing done");

@@ -227,8 +227,17 @@ fn remove_innate_type_2_effects_leaves_an_invalid_one() {
         innate(3, INTERACTIVE_EFFECT_TYPE + 1, false),
     ];
     remove_innate_type_2_effects(&mut Functions::new(&mut w), c);
-    let left: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
-    assert_eq!(left, [2, 3]);
+    // The ended one is listed invalid until the holder's update, beside the one that was invalid before.
+    let valid: Vec<i32> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| !e.invalid)
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(valid, [3]);
+    assert_eq!(w.effect_poses, [(c, 1, false)], "the end ran for the valid one alone");
 }
 
 /// `SEffectsHolder::RemoveDeathEffects` (0x007A0D30) matches with `DurationTypeIs` (0x00695400) asked 6: the death-duration
@@ -252,7 +261,14 @@ fn remove_death_effects_takes_only_the_death_duration() {
         lasting(5, 3),
     ];
     Functions::new(&mut w).remove_death_effects(c);
-    let left: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    let left: Vec<i32> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| !e.invalid)
+        .map(|e| e.id)
+        .collect();
     assert_eq!(left, [2, 3, 5]);
 }
 
@@ -1390,7 +1406,7 @@ fn appearance_gender_race_gore_and_death_effect() {
     );
     assert!(!w.creature_dead(c));
     assert_eq!(call(&mut w, c, HAS_DEATH_EFFECT, &[O(c), I(1)]), [I(0)]);
-    assert!(w.get(c).unwrap().effects.is_empty());
+    assert!(w.get(c).unwrap().effects.iter().all(|e| e.invalid));
 }
 
 #[test]
@@ -8002,7 +8018,7 @@ fn death_effects(w: &World, o: u32) -> usize {
         .unwrap()
         .effects
         .iter()
-        .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
+        .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
         .count()
 }
 
@@ -8894,7 +8910,14 @@ fn on_health_changed_0x006bc4b0_removes_the_innate_type_2_effects_at_a_revive() 
         effect(3, 4, DURATION_INNATE),
     ];
     write_health(&mut w, c, 20.0, false);
-    let ids: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+    let ids: Vec<i32> = w
+        .get(c)
+        .unwrap()
+        .effects
+        .iter()
+        .filter(|e| !e.invalid)
+        .map(|e| e.id)
+        .collect();
     assert_eq!(ids, [2, 3]);
 }
 

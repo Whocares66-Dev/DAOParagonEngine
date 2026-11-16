@@ -621,7 +621,10 @@ fn age_listed(functions: &mut Functions<'_>, holder: u32) {
         crate::game::creature_update::mark_effects_dirty(functions.world, holder); // the holder's slot 0x34 (0x0069EB30)
     }
     for id in due {
-        functions.remove_effect(holder, id);
+        // `AgeEffect` ends it (`EndEffect`, CALL at 0x007A0BAC) and answers 1 for an effect invalid by now (0x007A0BF6): it
+        // leaves the list in this same update.
+        functions.end_effect(holder, id, true);
+        functions.drop_ended_effect(holder, id);
     }
     apply::age_type_2_visuals(functions.world, holder); // AgeEffect's type 2 step, 0x007A0BB1
 }

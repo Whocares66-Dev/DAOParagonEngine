@@ -269,8 +269,10 @@ mod tests {
         (creature, id)
     }
 
+    /// The abilities of the item's valid effects (an ended one stays listed, invalid, until the item's update).
     fn shown(w: &World, item: u32) -> Vec<i32> {
-        w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+        let listed = &w.get(item).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.ability).collect()
     }
 
     /// Only one on-hit property is shown at a time, the stronger one, and a weaker one is not shown after it (0x00758FD0); the
@@ -526,9 +528,10 @@ mod tests {
         let mut f = with_tables(&mut w, &data);
         f.apply_property_vfx(item, item, 0, 10, 3);
         f.apply_property_vfx(item, item, 1, 11, 4);
-        let effects = &f.world.get(item).unwrap().effects;
+        let listed = &f.world.get(item).unwrap().effects;
+        let effects: Vec<_> = listed.iter().filter(|e| !e.invalid).collect();
         assert_eq!(effects.len(), 1, "the old visual is taken off");
-        let e = &effects[0];
+        let e = effects[0];
         assert_eq!(e.kind, TYPE_VISUAL_EFFECT);
         assert_eq!(e.duration_type, DURATION_EQUIPPED);
         assert_eq!(e.ints, vec![5001]);
@@ -580,8 +583,10 @@ mod tests {
         (hero, item)
     }
 
+    /// The ids of the holder's valid effects (an ended one stays listed, invalid, until the holder's update).
     fn ids(w: &World, holder: u32) -> Vec<i32> {
-        w.get(holder).unwrap().effects.iter().map(|e| e.id).collect()
+        let listed = &w.get(holder).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     }
 
     /// The effect kept at the index (+0x6BC) comes off the creature by its id (`IdIs`, 0x00757D6E), the protected ones

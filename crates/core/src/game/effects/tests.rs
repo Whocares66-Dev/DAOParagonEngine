@@ -456,14 +456,17 @@ fn applied_on_the_party() {
     );
     let on = &world.get(hero).unwrap().effects;
     assert_eq!((on.len(), on[0].kind, on[0].creator, on[0].id), (1, 1013, c, 1));
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
 }
 
 use crate::game::combat::tests::call;
 use Value::{Float as F, Int as I, Object as O};
 
+/// The effects a script sees on an object: those not invalid (`CollectMatchingEffects` 0x00A64950, includeInvalid 0). An
+/// ended one stays listed, invalid, until its holder's next update (`EndEffect` 0x007A0A90 answers 3).
 fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
-    world.get(o).unwrap().effects.clone()
+    let listed = &world.get(o).unwrap().effects;
+    listed.iter().filter(|e| !e.invalid).cloned().collect()
 }
 
 #[test]
@@ -1665,7 +1668,7 @@ fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
             .iter()
             .all(|e| e.kind != 1042 || e.invalid)
     );
-    assert!(world.get(spider).unwrap().effects.is_empty());
+    assert!(effect_on(&world, spider).is_empty());
     // Standing, within Distance and a metre, the prey is overwhelmed.
     world.get_mut(hero).unwrap().effects.clear();
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
@@ -2252,6 +2255,9 @@ fn removed_and_expired_through_the_holders_script() {
         ],
     );
     assert_eq!(log, ["34", "1013", "42", "1", "0"]);
+    assert!(effect_on(&world, keeper).is_empty());
+    // The keeper's update drops the ended effect from its list, silently.
+    assert!(expire(&mut world).is_empty());
     assert!(world.get(keeper).unwrap().effects.is_empty());
     // Temporary, 5 s: kept until its time is up, then REMOVE_EFFECT and gone.
     world.now = 10.0;
@@ -2336,7 +2342,7 @@ fn remove_effect_leaves_an_equipped_items_effect() {
             ],
         );
     }
-    let left: Vec<i32> = world.get(keeper).unwrap().effects.iter().map(|e| e.id).collect();
+    let left: Vec<i32> = effect_on(&world, keeper).iter().map(|e| e.id).collect();
     assert_eq!(left, [equipped]);
 }
 
@@ -2593,7 +2599,7 @@ fn creatures_placed_dead_or_playing_dead() {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.kind == TYPE_SIMULATE_DEATH && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1))
+            .filter(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1))
             .count()
     };
     assert_eq!(simulated(&world), 1);
@@ -3746,7 +3752,7 @@ fn raise_remove_effect_0x007a0840_an_ended_effects_visual_is_stopped_once() {
     f.remove_effect(c, FIRST_ID);
     assert_eq!(f.log.first(), Some(&EVENT_REMOVE.to_string()));
     assert_eq!(world.pictures.stops, [(c, FIRST_ID, false)]);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
 }
 
 /// `CCObject::RunEventScript`adjustor{112}'` (0x0069A130, the holder's slot 0x28): an effect event raised through an object's
@@ -4149,7 +4155,10 @@ fn the_deaths_removal_restarts_the_valid_innate_visual_effects() {
     world.get_mut(c).unwrap().effects = vec![vfx, stale, other, shimmer, death];
     Functions::new(&mut world).remove_effect(c, 4);
     let o = world.get(c).unwrap();
-    let state: Vec<_> = o.effects.iter().map(|e| (e.id, e.visual_stopped)).collect();
+    // The others, the ended death (listed invalid until the creature's update) left out.
+    const DEATH_ID: i32 = 4;
+    let others = o.effects.iter().filter(|e| e.id != DEATH_ID);
+    let state: Vec<_> = others.map(|e| (e.id, e.visual_stopped)).collect();
     assert_eq!(state, [(1, false), (2, true), (3, true), (5, true)]);
     assert_eq!(o.effects[0].engine.ints.get(2), Some(&77));
     assert_eq!(world.applied_visuals, [(c, 1, 77)]);
@@ -4179,7 +4188,7 @@ fn the_deaths_removal_raises_its_remove_effect_then_restarts_the_crust() {
             "0"
         )
     );
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
     // With the crust held, the same removal makes its visual again after the event.
     let mut crust = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1);
     crust.ints = vec![77];
@@ -4207,7 +4216,7 @@ fn a_quiet_removal_of_a_death_raises_no_remove_effect() {
     f.scripts = Some(&mut scripts);
     f.remove_all_effects_and_drop_quiet(c);
     assert!(f.log.is_empty());
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
 }
 
 /// The handler's walk applies the crust with the holder's events byte as it stands (0x007A0E30 reads +4): in a quiet removal
@@ -4629,7 +4638,7 @@ fn a_revive_clears_commands_and_resets_the_dead_time() {
     assert!(!world.creature_dead(c));
     assert!(o.current.as_ref().is_some_and(|c| c.is_static) && o.commands.is_empty());
     assert_eq!(o.creature.decay.dead_ms, 0.0);
-    let ids: Vec<_> = o.effects.iter().map(|e| e.id).collect();
+    let ids: Vec<_> = o.effects.iter().filter(|e| !e.invalid).map(|e| e.id).collect();
     assert_eq!(ids, [2, 3]);
     assert_ne!(o.state["ai_level"], 7);
     let (world, c) = revive(true);
@@ -4657,6 +4666,9 @@ fn the_upkeep_cost_is_the_sum_of_the_held_upkeep_effects() {
     assert_eq!(cost(&world), -50.0);
     Functions::new(&mut world).remove_effect(c, 1);
     assert_eq!(cost(&world), -30.0);
+    // The removal's sum (0x007A09B2) leaves out the removed effect's id alone and tests no validity, and the first ended
+    // effect is listed until the holder's update: after that update the second removal's sum is over nothing.
+    expire(&mut world);
     Functions::new(&mut world).remove_effect(c, 2);
     assert_eq!(cost(&world), 0.0);
 }
@@ -4732,7 +4744,7 @@ fn a_sync_effect_refused_for_distance_ends_its_partners_effect_of_the_ability() 
     assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
     world.get_mut(hero).unwrap().position = Vec3::new(0.0, 3.2, 0.0);
     apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
-    assert!(world.get(hero).unwrap().effects.is_empty());
+    assert!(effect_on(&world, hero).is_empty());
     // The refused OVERWHELMING does not hold: listed invalid until the spider's next age.
     assert!(world.get(spider).unwrap().effects.iter().all(|e| e.invalid));
 }
@@ -4779,7 +4791,7 @@ fn init_handler_tables_0x007a1820_handled_types_raise_no_event() {
         assert!(log.is_empty(), "type {kind} applied: {log:?}");
         let log = remove_logged(&mut world, c, 1);
         assert!(log.is_empty(), "type {kind} removed: {log:?}");
-        assert!(world.get(c).unwrap().effects.is_empty(), "type {kind}");
+        assert!(effect_on(&world, c).is_empty(), "type {kind}");
     }
 }
 
@@ -4796,7 +4808,7 @@ fn init_handler_tables_0x007a1820_type_1_is_held_and_removed_with_nothing_done()
     assert!(o.current.is_none() && o.commands.is_empty());
     assert!(world.applied_visuals.is_empty());
     remove_logged(&mut world, c, 1);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
     assert!(world.pictures.stops.is_empty());
 }
 
@@ -5313,7 +5325,7 @@ fn apply_effect_0x007a0e30_a_listed_top_sync_effect_applied_again_outranks_itsel
     let log = functions.log;
     assert!(log.iter().all(|l| l != &EVENT_APPLY.to_string()), "{log:?}");
     assert!(world.get(hero).unwrap().effects[0].invalid);
-    assert!(world.get(spider).unwrap().effects.iter().all(|e| e.kind != 1043));
+    assert!(effect_on(&world, spider).iter().all(|e| e.kind != 1043));
 }
 
 /// A TEMPORARY effect's clip lengthens it unless the clip loops, which the clip node's own flag in the creature's tree says
@@ -6325,7 +6337,7 @@ fn is_visual_unstarted_0x0079f330_a_visual_not_found_does_not_hold_the_effect_ba
     e.engine.ints = vec![0, 0, 3006];
     world.get_mut(c).unwrap().effects = vec![e];
     expire(&mut world);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
 }
 
 /// A creature holding a temporary effect of 4 s (ability 7) applied at time 0: its end on the world clock, as the apply sets
@@ -6377,7 +6389,7 @@ fn add_elapsed_0x0079f2a0_an_effect_ends_when_the_elapsed_time_reaches_the_durat
     assert_eq!(world.get(c).unwrap().effects.len(), 1);
     world.now = 4.0;
     expire(&mut world);
-    assert!(world.get(c).unwrap().effects.is_empty());
+    assert!(effect_on(&world, c).is_empty());
     let past = timed_holder(&mut world);
     world.now = 9.0;
     expire(&mut world);
@@ -8537,4 +8549,68 @@ fn s_effects_holder_create_visual_0x00697830_makes_the_object_the_owner() {
     assert_eq!(e.owner, Some(c));
     assert!(e.is_of(c));
     assert!(!e.is_of(area));
+}
+
+/// `EffectsManager::EndEffect` (0x007A0A90) answers 3 on a holder whose immediate byte (+5) is clear (the test at 0x007A0AC1),
+/// so the walk of `RemoveMatchingEffects` (0x007A0C90) takes nothing off the list: an effect a script removes outside its
+/// holder's update is invalid from then on and stays listed until that holder's next update drops it (`AgeEffect` 0x007A0B10,
+/// the answer 1 for +0x48 == 1). Meanwhile the scripts' queries pass over it (`CollectMatchingEffects` 0x00A64950 with
+/// includeInvalid 0, `EffectList::GetEffectFlags` 0x00A646E0), and the list's top animation effect, which only the list's
+/// own removal finds again (`EffectList::RemoveEffect` 0x00A64840), is still the ended one.
+#[test]
+fn end_effect_0x007a0a90_an_effect_a_script_removes_owns_the_animation_until_the_holders_next_update() {
+    use crate::scripting::commands::GET_EFFECTS_FLAGS;
+    const LOW: i32 = 1;
+    const TOP: i32 = 2;
+    let mut world = World::default();
+    let keeper = creature(&mut world, "keeper");
+    let animated = |id: i32, priority: i32, flags: i32| EffectData {
+        animation: 148,
+        priority,
+        flags,
+        ..held(TYPE_DAMAGE, DURATION_PERMANENT, 0, keeper, id)
+    };
+    world.get_mut(keeper).unwrap().effects = vec![
+        animated(LOW, 5, FLAG_DISABLE_SKILLS),
+        animated(TOP, 9, FLAG_DISABLE_COMBAT),
+    ];
+    let owner = |w: &World| animation::top_animation_effect(w.get(keeper).unwrap()).map(|e| e.id);
+    let seen = |w: &mut World| collected(w, keeper, 0, 0, OBJECT_INVALID, 0, -1);
+    let flags = |w: &mut World| call(w, keeper, GET_EFFECTS_FLAGS, &[O(keeper)]);
+    assert_eq!(owner(&world), Some(TOP));
+    assert_eq!(seen(&mut world), [LOW, TOP]);
+    // RemoveEffect(keeper, the top effect), from a script: its REMOVE_EFFECT runs.
+    let handle = Value::Engine(Engine {
+        kind: EFFECT,
+        id: world.keep(EngineData::Effect(EffectData {
+            id: TOP,
+            ..EffectData::default()
+        })),
+    });
+    let log = run_with(
+        &mut world,
+        keeper,
+        vec![
+            Op::Const(handle),
+            Op::Const(Value::Object(keeper)),
+            Op::Action {
+                command: REMOVE_EFFECT,
+                args: 2,
+            },
+            Op::Retn,
+        ],
+    );
+    assert_eq!(log[0], EVENT_REMOVE.to_string());
+    // Between the removal and the holder's update: no script sees it, and it still owns the animation.
+    assert_eq!(seen(&mut world), [LOW]);
+    assert_eq!(flags(&mut world), [I(FLAG_DISABLE_SKILLS)]);
+    assert_eq!(
+        owner(&world),
+        Some(TOP),
+        "the top is found again only when the list drops the effect"
+    );
+    // The holder's update drops it, silently, and the top is found again.
+    assert!(expire(&mut world).is_empty(), "no second REMOVE_EFFECT");
+    assert_eq!(listed_ids(&world, keeper), [LOW]);
+    assert_eq!(owner(&world), Some(LOW));
 }

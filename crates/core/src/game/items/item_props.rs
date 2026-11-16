@@ -469,13 +469,17 @@ mod tests {
         (hero, item)
     }
 
+    /// The ids of the wearer's valid effects (an ended one stays listed, invalid, until the wearer's update).
     fn on_hero(w: &World, hero: u32) -> Vec<i32> {
-        w.get(hero).unwrap().effects.iter().map(|e| e.id).collect()
+        let listed = &w.get(hero).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect()
     }
 
-    /// The properties whose visuals are on the item.
+    /// The properties whose visuals are on the item: its valid effects (an ended one stays listed, invalid, until the item's
+    /// update).
     fn shown(w: &World, item: u32) -> Vec<i32> {
-        w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+        let listed = &w.get(item).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.ability).collect()
     }
 
     /// An id the item does not have: IndexOf is -1 (0x006B35B9) and nothing is touched.

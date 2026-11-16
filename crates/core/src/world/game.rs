@@ -1661,7 +1661,7 @@ mod tests {
             .unwrap()
             .effects
             .iter()
-            .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH)
+            .filter(|e| e.duration_type == crate::game::effects::DURATION_DEATH && !e.invalid)
             .count()
     }
 

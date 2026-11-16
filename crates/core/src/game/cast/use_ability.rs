@@ -1499,7 +1499,7 @@ mod tests {
         }
         let listed = |w: &World| -> Vec<bool> {
             ids.iter()
-                .map(|id| w.get(c).unwrap().effects.iter().any(|e| e.id == *id))
+                .map(|id| w.get(c).unwrap().effects.iter().any(|e| e.id == *id && !e.invalid))
                 .collect()
         };
         let ends = |w: &mut World, ability: i32| {

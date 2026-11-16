@@ -3,7 +3,7 @@
 
 use super::animation::{DEATH_PRIORITY, PARALYZE_FLAGS, PARALYZE_PRIORITY, TYPE_PARALYZE};
 use super::death::{TYPE_SIMULATE_DEATH, get_death_animation};
-use super::manager::{EffectFilter, Test};
+use super::manager::{EffectFilter, Test, Walked};
 use super::{
     DURATION_DEATH, DURATION_INNATE, DURATION_INSTANT, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData, LAST_NATIVE,
     TABLE_EFFECTS, TYPE_AOE, TYPE_DEATH, TYPE_UPKEEP, TYPE_VISUAL_EFFECT, VALUE_MODIFIER, put,
@@ -50,10 +50,10 @@ fn visual_started(e: &EffectData) -> bool {
 /// (`RemoveVisualEffectKeep` 0x007A0210) replace by 3. `SelectTopEffectVisual` (0x0079F7A0, CALL at 0x007A0185) is
 /// [`select_top_effect_visual`], which the host runs as it sees the visual taken off (render/vfx/remote.rs).
 pub(crate) fn remove_visual_effect(world: &mut World, holder: u32, id: i32) {
+    // The holder's effect of the id whose visual is made: an ended twin of the id still listed has none.
     let Some(e) = world
         .get_mut(holder)
-        .and_then(|o| o.effects.iter_mut().find(|e| e.id == id))
-        .filter(|e| visual_started(e))
+        .and_then(|o| o.effects.iter_mut().find(|e| e.id == id && visual_started(e)))
     else {
         return;
     };
@@ -314,7 +314,7 @@ pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
         }
         let Some(mut e) = world
             .get(holder)
-            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .and_then(|o| o.effects.iter().find(|e| e.id == id && !e.invalid))
             .cloned()
         else {
             continue;
@@ -322,7 +322,7 @@ pub(super) fn age_type_2_visuals(world: &mut World, holder: u32) {
         make_type_2_visual(world, holder, &mut e);
         if let Some(listed) = world
             .get_mut(holder)
-            .and_then(|o| o.effects.iter_mut().find(|x| x.id == id))
+            .and_then(|o| o.effects.iter_mut().find(|x| x.id == id && !x.invalid))
         {
             *listed = e;
         }
@@ -428,12 +428,9 @@ pub fn apply_requested_effects(f: &mut Functions<'_>) {
 /// them. An area of effect made already is only attached ([`Functions::apply_area_of_effect`]).
 ///
 /// Left: the holder's slot 0x6C (the exe calls the handler only where it answers true; the class overrides are the host's).
-pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, events: bool) {
-    let Some(mut e) = f
-        .world
-        .get(holder)
-        .and_then(|o| o.effects.iter().find(|e| e.id == id))
-        .cloned()
+pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, at: usize, events: bool) {
+    let Some(mut e) = super::manager::place_of(f.world, holder, id, at)
+        .and_then(|p| f.world.get(holder).map(|o| o.effects[p].clone()))
     else {
         return;
     };
@@ -441,10 +438,10 @@ pub(super) fn apply_listed_effect(f: &mut Functions<'_>, holder: u32, id: i32, e
         return;
     }
     f.apply_effect(holder, &mut e, events, true);
-    if let Some(o) = f.world.get_mut(holder)
-        && let Some(listed) = o.effects.iter_mut().find(|x| x.id == id)
+    if let Some(p) = super::manager::place_of(f.world, holder, id, at)
+        && let Some(o) = f.world.get_mut(holder)
     {
-        *listed = e;
+        o.effects[p] = e;
     }
 }
 
@@ -883,35 +880,55 @@ impl Functions<'_> {
         o.creature.ability_upkeep_cost = sum;
     }
 
-    /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's
-    /// script; one not there, or whose REMOVE_EFFECT is already running, is left alone.
+    /// Ends a holder's valid effect of an id as a removal by filter ends one (`EffectsManager::EndEffect` 0x007A0A90 from the
+    /// walk of `RemoveMatchingEffects` 0x007A0C90), its REMOVE_EFFECT run on the holder's script: the effect is invalid from
+    /// then on and stays listed until its holder's next update, or is dropped at once on a holder whose immediate byte (+5) is
+    /// set. One not there, already invalid, or whose REMOVE_EFFECT is already running, is left alone.
     pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
-        self.end_effect(holder, id, true);
+        if self.end_effect(holder, id, true) == Walked::Drop {
+            self.drop_ended_effect(holder, id);
+        }
     }
 
-    /// `EffectsManager::EndEffect` (0x007A0A90) with the holder's events byte given: `events` off (a holder being destroyed,
-    /// 0x007A16F0) raises no REMOVE_EFFECT, the native handler still running.
-    pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) {
-        if self.world.effect_events.removing.contains(&(holder, id)) {
-            return;
-        }
-        let Some(e) = self
-            .world
-            .get(holder)
-            .and_then(|o| o.effects.iter().find(|e| e.id == id))
-            .cloned()
-        else {
+    /// The list's removal of an ended effect its `EndEffect` answered 1 for (`EffectList::RemoveEffect` 0x00A64840, the walk's
+    /// CALL at 0x0079F67C), then the holder's slot 0x34 (0x0079F694).
+    pub(crate) fn drop_ended_effect(&mut self, holder: u32, id: i32) {
+        let Some(o) = self.world.get_mut(holder) else { return };
+        let Some(at) = o.effects.iter().position(|x| x.id == id && x.invalid) else {
             return;
         };
-        // Its invalid word set as its removal begins (0x007A0A90, effect_access.md): in its
-        // REMOVE_EFFECT it reads invalid, and GetHasEffects passes over it.
-        let mut e = e;
-        e.invalid = true;
-        if let Some(o) = self.world.get_mut(holder) {
-            for x in o.effects.iter_mut().filter(|x| x.id == id) {
-                x.invalid = true;
-            }
+        super::animation::remove_effect(o, at);
+        crate::game::creature_update::mark_effects_dirty(self.world, holder);
+    }
+
+    /// `EffectsManager::EndEffect` (0x007A0A90) on the holder's valid effect of the id (the first listed: an invalid one is left
+    /// alone, the test of +0x48 at 0x007A0A9E), with the holder's events byte given: `events` off (a holder being destroyed,
+    /// 0x007A16F0) raises no REMOVE_EFFECT, the native handler still running. The effect is marked invalid (0x007A0AA6) and
+    /// its remove run (`RemoveEffect` 0x007A08E0), then the holder's slot 0x34 (0x007A0ABE). It stays listed: the answer is
+    /// [`Walked::Drop`] (1) only on a holder whose immediate byte (+5) is set (0x007A0AC1), and the caller's walk drops it
+    /// then; else [`Walked::Keep`] (3), and the holder's next update drops it (`AgeEffect` 0x007A0B10, +0x48 == 1).
+    ///
+    /// Not ported: the undo (a remove answering other than 1 puts the invalid word back to 0, 0x007A0AD8), since every remove
+    /// handler of the table (0x007A1820) and the path of a type without one answer 1.
+    pub(super) fn end_effect(&mut self, holder: u32, id: i32, events: bool) -> Walked {
+        if self.world.effect_events.removing.contains(&(holder, id)) {
+            return Walked::Keep;
         }
+        let Some(at) = self
+            .world
+            .get(holder)
+            .and_then(|o| o.effects.iter().position(|e| e.id == id && !e.invalid))
+        else {
+            return Walked::Keep;
+        };
+        // Its invalid word set as its removal begins (0x007A0AA6, effect_access.md): in its
+        // REMOVE_EFFECT it reads invalid, and GetHasEffects passes over it.
+        let Some(o) = self.world.get_mut(holder) else {
+            return Walked::Keep;
+        };
+        o.effects[at].invalid = true;
+        let mut e = o.effects[at].clone();
+        let place_of = super::manager::place_of;
         // RemoveEffect (0x007A08E0, at 0x007A0950-0x007A096C): a type with a handler in the manager's table (1, 2, 4 to 11) is
         // removed by that handler alone and raises nothing (the stubs of 1 and 6 answer 1; 2, 4, 5 and 8 stop the visual,
         // 0x007A0150; 5 also asks its area of effect to end, below; 9 to 11 recompute the movement rate or the alpha without
@@ -923,22 +940,25 @@ impl Functions<'_> {
         // `SEffectsHolder_OnSyncEffectRemoved` (0x006B9330) on a creature.
         if !has_handler(e.kind) {
             super::animation::s_effects_holder_on_sync_effect_removed(self.world, self.data, holder, &mut e);
-        }
-        self.world.remove_native_numbers(holder, &e);
-        // The handle (+0x74) as the handler or the raise left it: a visual `RaiseRemoveEffect` stopped (0x007A08C0) is -1 now.
-        let mut pictured = false;
-        if let Some(o) = self.world.get_mut(holder) {
-            pictured = o.effects.iter().any(|x| x.id == id && had_picture(x));
-            while let Some(at) = o.effects.iter().position(|x| x.id == id) {
-                super::animation::remove_effect(o, at); // CALL 0x0079F67C (`EffectList::RemoveEffect`)
+            // The flags the slot cleared are the listed effect's (the engine set's +0xC).
+            if let Some(p) = place_of(self.world, holder, id, at)
+                && let Some(o) = self.world.get_mut(holder)
+            {
+                o.effects[p].marks.clone_from(&e.marks);
             }
         }
-        if pictured {
-            stop_picture(self.world, holder, id); // the removal's stop of the picture (EndEffect's RemoveEffect, CALL 0x007A0AB4)
+        self.world.remove_native_numbers(holder, &e);
+        // The remove handlers of types 2, 4, 5 and 8 stop the visual made (`RemoveVisualEffect` 0x007A0150, [`VISUAL_REMOVE_HANDLER_TYPES`]);
+        // `RaiseRemoveEffect` stopped that of a type without a handler and of the death (0x007A08C0), above.
+        if VISUAL_REMOVE_HANDLER_TYPES.contains(&e.kind) {
+            remove_visual_effect(self.world, holder, id);
         }
-        crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30)
+        crate::game::creature_update::mark_effects_dirty(self.world, holder); // the holder's slot 0x34 (0x0069EB30), CALL 0x007A0ABE
         self.world.effect_poses.push((holder, id, false));
-        self.upkeep_sum(holder, e.kind, None);
+        // The upkeep sum over the list without the ended effect, which is still listed (0x007A09B2: its id left out).
+        if e.kind == TYPE_UPKEEP {
+            self.upkeep_sum_without(holder, id);
+        }
         remove_effect_tail(self.world, holder, &e);
         // The death effect's remove handler (0x007A1410, table entry 7) walks the three matchers (duration type 5, type 4,
         // not invalid) with the apply 0x007A0E30 as callback: each innate visual effect applied again, its start
@@ -952,6 +972,18 @@ impl Functions<'_> {
         // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
         if e.kind == TYPE_AOE {
             self.remove_area_of_effect(&mut e);
+            // Its object 0 put back to -1 on the listed effect (0x007A0588).
+            if let Some(p) = place_of(self.world, holder, id, at)
+                && let Some(o) = self.world.get_mut(holder)
+            {
+                o.effects[p].objects.clone_from(&e.objects);
+            }
+        }
+        // 0x007A0AC1: the holder's immediate byte (+5) set, the answer is 1 and the caller's walk drops the effect.
+        if self.world.effect_events.keeping.contains(&holder) {
+            Walked::Drop
+        } else {
+            Walked::Keep
         }
     }
 
@@ -1347,13 +1379,14 @@ mod tests {
             .collect()
     }
 
-    /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended and off the list.
+    /// `IdIs` (0x006517B0) with `EndEffect` (0x007A0A90): a timed effect of the id is ended, listed invalid until the holder's
+    /// update.
     #[test]
     fn remove_effect_by_id_0x007a1740_ends_an_effect_of_the_id() {
         let (mut w, a, _) = two();
         let id = add(&mut w, a, SCRIPTED, crate::game::effects::DURATION_TEMPORARY);
         remove_by_id(&mut w, a, id);
-        assert!(listed(&w, a).is_empty());
+        assert_eq!(listed(&w, a), [(id, true)]);
     }
 
     /// One matcher, the id: the holder's other effects stay listed and valid.
@@ -1363,7 +1396,7 @@ mod tests {
         let gone = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
         let kept = add(&mut w, a, SCRIPTED, DURATION_PERMANENT);
         remove_by_id(&mut w, a, gone);
-        assert_eq!(listed(&w, a), [(kept, false)]);
+        assert_eq!(listed(&w, a), [(gone, true), (kept, false)]);
     }
 
     /// The walk's `EndEffect` with the holder's events on raises REMOVE_EFFECT (34): seen here by its refusal at the raise's

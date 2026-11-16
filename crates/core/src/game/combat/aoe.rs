@@ -2647,7 +2647,7 @@ mod tests {
         let aoe = the_aoe(&w).unwrap();
         let id = w.get(plate).unwrap().effects[0].id;
         Functions::new(&mut w).remove_effect(plate, id);
-        assert!(w.get(plate).unwrap().effects.is_empty());
+        assert!(w.get(plate).unwrap().effects.iter().all(|e| e.invalid));
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
         frame(&mut w, 16);
         assert!(w.get(aoe).is_none());
@@ -2665,7 +2665,7 @@ mod tests {
         let aoe = the_aoe(&w).unwrap();
         let id = w.get(plate).unwrap().effects[0].id;
         crate::game::effects::apply::remove_effect_by_id(&mut Functions::new(&mut w), plate, id);
-        assert!(w.get(plate).unwrap().effects.is_empty());
+        assert!(w.get(plate).unwrap().effects.iter().all(|e| e.invalid));
         assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().effect, -1);
         frame(&mut w, 16);
         assert!(w.get(aoe).is_none());
@@ -3214,7 +3214,7 @@ mod tests {
         crate::world::destroy::queue(&mut w, aoe, 0.0);
         frame(&mut w, 16);
         assert!(
-            w.get(plate).unwrap().effects.is_empty(),
+            w.get(plate).unwrap().effects.iter().all(|e| e.invalid),
             "the effect removed from its owner"
         );
         frame(&mut w, 16);
@@ -3343,10 +3343,11 @@ mod tests {
         // whose event sends the EXIT at once.
         call(&mut w, inside, DESTROY_OBJECT, &[O(aoe), I(0)]);
         assert!(frame(&mut w, 16).is_empty());
-        assert!(w.get(area).unwrap().effects.is_empty() && w.get(aoe).is_some());
+        assert!(w.get(area).unwrap().effects.iter().all(|e| e.invalid) && w.get(aoe).is_some());
         let log = frame(&mut w, 16);
         assert_eq!(log, printed(EXIT, OBJECT_INVALID, inside, 7, aoe, false));
-        assert!(w.get(aoe).is_none() && w.get(area).unwrap().effects.is_empty());
+        // The area's ended effect leaves its list at the area's own update, which is not part of this frame.
+        assert!(w.get(aoe).is_none() && w.get(area).unwrap().effects.iter().all(|e| e.invalid));
         assert_eq!(listed_now(&w), [false; 4]);
     }
 

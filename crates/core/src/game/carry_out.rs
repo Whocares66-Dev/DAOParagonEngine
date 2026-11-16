@@ -5655,7 +5655,14 @@ mod tests {
         };
         step_commands(&mut cx, &mut Bare::default());
         assert_eq!(jump_status(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
-        let kept: Vec<i32> = w.get(c).unwrap().effects.iter().map(|e| e.id).collect();
+        let kept: Vec<i32> = w
+            .get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| !e.invalid)
+            .map(|e| e.id)
+            .collect();
         assert_eq!(kept, [2]);
     }
 

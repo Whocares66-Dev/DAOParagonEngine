@@ -924,7 +924,8 @@ mod tests {
             innate(2, crate::game::combat::INTERACTIVE_EFFECT_TYPE + 1),
         ];
         s.with(|f| f.emptied(bag));
-        let left: Vec<i32> = s.world.get(corpse).unwrap().effects.iter().map(|e| e.id).collect();
+        let listed = &s.world.get(corpse).unwrap().effects;
+        let left: Vec<i32> = listed.iter().filter(|e| !e.invalid).map(|e| e.id).collect();
         assert_eq!(left, [2]);
     }
 

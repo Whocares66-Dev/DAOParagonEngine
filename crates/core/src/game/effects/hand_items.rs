@@ -198,8 +198,10 @@ mod tests {
         (w, creature, item)
     }
 
+    /// The abilities of the item's valid effects (an ended one stays listed, invalid, until the item's update).
     fn marks(w: &World, item: u32) -> Vec<i32> {
-        w.get(item).unwrap().effects.iter().map(|e| e.ability).collect()
+        let listed = &w.get(item).unwrap().effects;
+        listed.iter().filter(|e| !e.invalid).map(|e| e.ability).collect()
     }
 
     /// A ghost's hand items carry the ghost visual while it is a ghost and lose it when it is not (SetGhost 0x006BBFC0).

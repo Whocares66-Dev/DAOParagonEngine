@@ -5369,7 +5369,7 @@ mod tests {
                 ..Default::default()
             }];
             call(&mut w, c, SET_OBJECT_INTERACTIVE, &[O(c), I(on)]);
-            assert!(w.get(c).unwrap().effects.is_empty(), "{on}");
+            assert!(w.get(c).unwrap().effects.iter().all(|e| e.invalid), "{on}");
         }
     }
 
@@ -5389,6 +5389,7 @@ mod tests {
                 .filter(|e| {
                     e.kind == crate::game::combat::INTERACTIVE_EFFECT_TYPE
                         && e.duration_type == crate::game::effects::DURATION_INNATE
+                        && !e.invalid
                 })
                 .count()
         };

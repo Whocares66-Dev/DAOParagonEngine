@@ -4677,8 +4677,15 @@ mod tests {
             }
         }
 
+        /// The object's valid effects, what a script sees: an ended one stays listed, invalid, until the holder's update.
         fn ids(w: &crate::world::World, o: u32) -> Vec<i32> {
-            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| !e.invalid)
+                .map(|e| e.id)
+                .collect()
         }
 
         /// 0x00673A5C: a creator of -1 matches any effect, and OBJECT_INVALID is -1 (0x00A301B0 case 4: CONST 1 pushes -1), which the
@@ -4840,7 +4847,12 @@ mod tests {
                 REMOVE_EFFECTS_BY_PARAMETERS,
                 &[O(c), I(1013), I(0), O(NO_CREATOR)],
             );
-            assert_eq!(ids(&w, c), [1]);
+            assert!(ids(&w, c).is_empty());
+            assert_eq!(
+                w.effect_poses,
+                [(c, 2, false)],
+                "the end ran for the valid effect alone"
+            );
         }
 
         /// The target's own holder alone (slot 0x3C at 0x006739EF): another object's matching effects stay.
@@ -4899,8 +4911,15 @@ mod tests {
             }
         }
 
+        /// The object's valid effects, what a script sees: an ended one stays listed, invalid, until the holder's update.
         fn ids(w: &crate::world::World, o: u32) -> Vec<i32> {
-            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| !e.invalid)
+                .map(|e| e.id)
+                .collect()
         }
 
         /// The object popped first (0x00673ADF), bIgnoreInjuries second (0x00673B13), bDeath third (0x00673B2F); nothing
@@ -5019,7 +5038,12 @@ mod tests {
             };
             w.get_mut(c).unwrap().effects = vec![ended, with(2, 7, DURATION_PERMANENT)];
             call(&mut w, c, REMOVE_ALL_EFFECTS, &[O(c), I(0), I(0)]);
-            assert_eq!(ids(&w, c), [1]);
+            assert!(ids(&w, c).is_empty());
+            assert_eq!(
+                w.effect_poses,
+                [(c, 2, false)],
+                "the end ran for the valid effect alone"
+            );
         }
     }
 
@@ -5501,8 +5525,15 @@ mod tests {
             })
         }
 
+        /// The object's valid effects, what a script sees: an ended one stays listed, invalid, until the holder's update.
         fn ids(w: &World, o: u32) -> Vec<i32> {
-            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| !e.invalid)
+                .map(|e| e.id)
+                .collect()
         }
 
         /// The object popped first (0x006745C7), the effect second (0x006745F5); nothing pushed.
@@ -5587,7 +5618,12 @@ mod tests {
                 let h = handle(&mut w, held(id, DURATION_TEMPORARY));
                 call(&mut w, c, REMOVE_EFFECT, &[O(c), h]);
             }
-            assert_eq!(ids(&w, c), [1]);
+            assert!(ids(&w, c).is_empty());
+            assert_eq!(
+                w.effect_poses,
+                [(c, 2, false)],
+                "the end ran for the valid effect alone"
+            );
         }
 
         /// Slot +0x3C at 0x00674615: the target's own holder alone; another object's effect of that id stays.
@@ -5629,8 +5665,15 @@ mod tests {
             w.get_mut(o).unwrap().effects = effects;
         }
 
+        /// The object's valid effects, what a script sees: an ended one stays listed, invalid, until the holder's update.
         fn ids(w: &World, o: u32) -> Vec<i32> {
-            w.get(o).unwrap().effects.iter().map(|e| e.id).collect()
+            w.get(o)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| !e.invalid)
+                .map(|e| e.id)
+                .collect()
         }
 
         /// The creator popped first (0x006746C2), the ability second (0x006746E6); nothing pushed.
@@ -5750,7 +5793,12 @@ mod tests {
                 ],
             );
             call(&mut w, c, REMOVE_EFFECTS_BY_CREATOR, &[O(c), I(0)]);
-            assert_eq!(ids(&w, c), [1]);
+            assert!(ids(&w, c).is_empty());
+            assert_eq!(
+                w.effect_poses,
+                [(c, 2, false)],
+                "the end ran for the valid effect alone"
+            );
         }
 
         /// `JZ` at 0x00674701: a creator `GetObjectById` does not answer (no object, an area, the module, the party)
