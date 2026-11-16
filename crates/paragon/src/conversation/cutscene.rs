@@ -1420,20 +1420,22 @@ impl StageView<'_> {
     /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
     /// (the out vector is zeroed first).
     fn get_stage_place_position(&self, tag: &str) -> Vec3 {
-        let local = self
-            .file
-            .and_then(|f| f.place(tag))
-            .map_or(Vec3::ZERO, |p| Vec3::from_array(p.position));
-        self.stage.0 + self.stage.1 * local
+        self.stage.0 + self.stage.1 * self.stage_local_place(tag)
     }
 
-    /// `Action::GetGroundDelta` (0x007DC890): how far `SnapToWalkmesh` moves the place's world position in z, 0 where it finds no
-    /// ground.
+    /// The stage file's place of a tag, in the stage's frame; the origin where the stage lacks it.
+    fn stage_local_place(&self, tag: &str) -> Vec3 {
+        self.file
+            .and_then(|f| f.place(tag))
+            .map_or(Vec3::ZERO, |p| Vec3::from_array(p.position))
+    }
+
+    /// `Action::GetGroundDelta` (0x007DC890), core's [`step::get_ground_delta`] over the area's ground (none meets nothing).
     fn get_ground_delta(&self, tag: &str) -> f32 {
-        let at = self.get_stage_place_position(tag);
-        self.ground
-            .and_then(|g| step::snap_to_walkmesh(at.core(), |p, range| g.trace_ground_height(p.to_array(), range)))
-            .map_or(0.0, |snapped| snapped.z - at.z)
+        let stage = (self.stage.0.core(), self.stage.1.core());
+        step::get_ground_delta(self.stage_local_place(tag).core(), stage, |p, range| {
+            self.ground.and_then(|g| g.trace_ground_height(p.to_array(), range))
+        })
     }
 
     /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at 0x007DEC25): type 2 pitches toward the place it looks at
