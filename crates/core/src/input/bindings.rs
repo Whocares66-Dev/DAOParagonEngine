@@ -621,6 +621,23 @@ struct Binding {
     second: Option<InputWord>,
 }
 
+/// `Input::BindWithModifierVariants` (0x00892850): the words a fixed key is bound under, each appended to its input's
+/// bindings (`AppendBinding` 0x00892210). Without `any_modifiers`, the key as given, its modifiers to be held exactly.
+/// With it, a keyboard or mouse word once under each Shift, Ctrl and Alt combination, so it is down whatever is held;
+/// an axis or numbered-input word as given (0x0089287F, 0x00892D64).
+///
+/// Left: the exe's order of the eight (none, Shift, Alt, Ctrl, ...) is not kept, as nothing reads a single input's
+/// bindings in order past the first, the modifier-free one in both. The exe rebuilds each variant from the code alone,
+/// and binds nothing for a word of no device; every any-modifier key of [`REGISTRATIONS`] is a plain keyboard or mouse
+/// word, so neither is met.
+pub fn bind_with_modifier_variants(key: InputWord, any_modifiers: bool) -> Vec<InputWord> {
+    if any_modifiers && matches!(key.device(), Some(Device::Keyboard | Device::Mouse)) {
+        Modifiers::every().map(|m| key.with(m)).collect()
+    } else {
+        vec![key]
+    }
+}
+
 /// Each numbered input's bindings.
 #[derive(Clone, Debug, Default)]
 pub struct Bindings(HashMap<NumberedInput, Vec<Binding>>);
@@ -639,16 +656,10 @@ impl Bindings {
         let mut b = Self::default();
         let mut add = |input, first: InputWord, second: Option<InputWord>, any_modifiers: bool| {
             let list = b.0.entry(input).or_default();
-            let variants: Vec<Modifiers> =
-                if any_modifiers && matches!(first.device(), Some(Device::Keyboard | Device::Mouse)) {
-                    Modifiers::every().collect()
-                } else {
-                    vec![first.modifiers()]
-                };
-            for m in variants {
+            for word in bind_with_modifier_variants(first, any_modifiers) {
                 list.push(Binding {
-                    first: first.with(m),
-                    second: second.map(|s| s.with(m)),
+                    first: word,
+                    second: second.map(|s| s.with(word.modifiers())),
                 });
             }
         };
@@ -2870,5 +2881,126 @@ mod tests {
                 at(right.with(Modifiers::ALT), Trigger::Press),
             ]
         );
+    }
+
+    /// The eight modifier combinations, each by its bits (`MakeKeyboard` / `MakeMouse` ORs 0, 0x100000, 0x400000,
+    /// 0x200000, 0x500000, 0x600000, 0x300000, 0x700000 into the code).
+    const VARIANT_BITS: [u32; 8] = [
+        0, 0x10_0000, 0x40_0000, 0x20_0000, 0x50_0000, 0x60_0000, 0x30_0000, 0x70_0000,
+    ];
+
+    fn sorted(words: Vec<InputWord>) -> Vec<u32> {
+        let mut bits: Vec<u32> = words.into_iter().map(|w| w.0).collect();
+        bits.sort_unstable();
+        bits
+    }
+
+    /// 0x00892858: without the flag the key is bound once, as given, its modifiers kept.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_without_the_flag_binds_the_key_as_given() {
+        for key in [
+            InputWord(0x1000_00C7),
+            InputWord(0x1010_0000),
+            InputWord(0x2040_000D),
+            InputWord(0x4000_0003),
+        ] {
+            assert_eq!(bind_with_modifier_variants(key, false), vec![key]);
+        }
+    }
+
+    /// 0x00892B1A: with the flag a keyboard key is bound under all eight modifier combinations of its code.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_binds_a_key_under_every_modifier() {
+        let mut want: Vec<u32> = VARIANT_BITS.iter().map(|m| 0x1000_001E | m).collect();
+        want.sort_unstable();
+        assert_eq!(sorted(bind_with_modifier_variants(InputWord(0x1000_001E), true)), want);
+    }
+
+    /// 0x0089289C: with the flag a mouse word is bound under the same eight combinations.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_binds_a_mouse_button_under_every_modifier() {
+        let mut want: Vec<u32> = VARIANT_BITS.iter().map(|m| 0x2000_000E | m).collect();
+        want.sort_unstable();
+        assert_eq!(sorted(bind_with_modifier_variants(InputWord(0x2000_000E), true)), want);
+    }
+
+    /// 0x0089287F, 0x00892D64: with the flag an axis or a numbered-input word is still bound once, as given.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_binds_an_axis_or_numbered_word_once() {
+        for key in [InputWord(0x3000_0001), InputWord(0x4000_0003)] {
+            assert_eq!(bind_with_modifier_variants(key, true), vec![key]);
+        }
+    }
+
+    /// Through `Bindings::build` and `IsDown`: the any-modifier Bind of FlyCamMoveLeft (0x1000001E) and of
+    /// FlyCamDollyMode (the middle button) is down under every modifier held; up when the key is not.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_any_modifier_binds_are_down_whatever_is_held() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let key = Held {
+            keys: vec![0x1E],
+            ..Held::default()
+        };
+        let button = Held {
+            buttons: vec![mouse::MIDDLE],
+            ..Held::default()
+        };
+        for m in Modifiers::every() {
+            let down = bindings.read(&devices(&key, m), |_| true).down;
+            assert!(down.contains(&NumberedInput::FlyCamMoveLeft), "{m:?}");
+            let down = bindings.read(&devices(&button, m), |_| true).down;
+            assert!(down.contains(&NumberedInput::FlyCamDollyMode), "{m:?}");
+            let none = Held::default();
+            let down = bindings.read(&devices(&none, m), |_| true).down;
+            assert!(!down.contains(&NumberedInput::FlyCamMoveLeft) && !down.contains(&NumberedInput::FlyCamDollyMode));
+        }
+    }
+
+    /// Through `Bindings::build`: a Bind without the flag (ControlCameraIncreasePitch, 0x100000C7) is down only with
+    /// no modifier held, the key's own.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_an_exact_bind_needs_its_own_modifiers() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let key = Held {
+            keys: vec![0xC7],
+            ..Held::default()
+        };
+        for m in Modifiers::every() {
+            let down = bindings.read(&devices(&key, m), |_| true).down;
+            assert_eq!(
+                down.contains(&NumberedInput::ControlCameraIncreasePitch),
+                m == Modifiers::NONE,
+                "{m:?}"
+            );
+        }
+    }
+
+    /// `AppendBinding` 0x00892210: the variants join the input's other bindings. FlyCamMoveForward is down by its
+    /// key 0x11 under any modifier and, apart, by its left-and-right-button chord.
+    #[test]
+    fn bind_with_modifier_variants_0x00892850_appends_beside_the_inputs_other_bindings() {
+        let bindings = Bindings::build(&ActionKeys::default());
+        let key = Held {
+            keys: vec![0x11],
+            ..Held::default()
+        };
+        let chord = Held {
+            buttons: vec![mouse::LEFT, mouse::RIGHT],
+            ..Held::default()
+        };
+        for m in [Modifiers::NONE, Modifiers::SHIFT | Modifiers::ALT] {
+            assert!(
+                bindings
+                    .read(&devices(&key, m), |_| true)
+                    .down
+                    .contains(&NumberedInput::FlyCamMoveForward)
+            );
+            assert!(
+                bindings
+                    .read(&devices(&chord, m), |_| true)
+                    .down
+                    .contains(&NumberedInput::FlyCamMoveForward)
+            );
+        }
     }
 }
