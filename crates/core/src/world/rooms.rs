@@ -238,6 +238,15 @@ pub fn area_layout_load_cutoff_enabled(chunked: bool, stored: Option<bool>) -> b
     stored.unwrap_or(!chunked)
 }
 
+/// The area's cutoff height as `IAreaLayout::Load` (0x005D1290) leaves it at +0x78: the `.arl`'s EnvAreaCutoffHeight
+/// (0xC39, `stored`) as a dword, or 0 where the file has no such field (the default set at 0x005D15C1, which `ReadDword`
+/// 0x004E4300 gives back for a missing field; stored at 0x005D15E4). `GetRoofCutoffHeight`
+/// ([`get_roof_cutoff_height`](crate::camera::get_roof_cutoff_height)) compares it unsigned, so a negative value keeps
+/// its bits.
+pub fn area_layout_load_cutoff_height(stored: Option<i32>) -> u32 {
+    stored.unwrap_or(0) as u32
+}
+
 /// The sun's colour on figures as `IAreaLayout::Load` (0x005D1290) leaves it at +0xC4: the `.arl`'s
 /// EnvAreaSunlightColorChar (0xC4D, `stored`) where the file has the field (0x005D14F7-0x005D1542), else a copy of the
 /// sun's colour (EnvAreaSunlightColor 0xC50 at +0xB4, copied at 0x005D154A-0x005D1574).
@@ -488,6 +497,24 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
 mod tests {
     use super::*;
     use crate::math::Vec3;
+
+    /// `IAreaLayout::Load` 0x005D1290 leaves EnvAreaCutoffHeight's dword at +0x78, 0 where the file has none
+    /// (0x005D15C1, 0x005D15E4), and `GetRoofCutoffHeight` 0x0076FD30 reads it unsigned: a level of rooms with no such
+    /// field takes the first height, 3 m; a negative one is past the table; a chunked level has the default.
+    #[test]
+    fn area_layout_load_cutoff_height_is_the_dword_the_roof_cutoff_reads() {
+        use crate::camera::{ROOF_CUTOFF_DEFAULT, ROOF_CUTOFF_HEIGHTS, get_roof_cutoff_height};
+        assert_eq!(area_layout_load_cutoff_height(None), 0);
+        assert_eq!(area_layout_load_cutoff_height(Some(1)), 1);
+        assert_eq!(area_layout_load_cutoff_height(Some(-1)), 0xFFFF_FFFF);
+        let height =
+            |rooms: bool, stored: Option<i32>| get_roof_cutoff_height(rooms, area_layout_load_cutoff_height(stored));
+        assert_eq!(height(true, None), 3.0);
+        assert_eq!(height(true, None), ROOF_CUTOFF_HEIGHTS[0]);
+        assert_eq!(height(true, Some(1)), 4.0);
+        assert_eq!(height(true, Some(-1)), ROOF_CUTOFF_DEFAULT);
+        assert_eq!(height(false, None), ROOF_CUTOFF_DEFAULT);
+    }
 
     /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its room
     /// number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number.

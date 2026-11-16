@@ -1900,17 +1900,18 @@ pub const ROOF_CUTOFF_HEIGHTS: [f32; 3] = [3.0, 4.0, 5.5];
 pub const ROOF_CUTOFF_DEFAULT: f32 = 5.5;
 
 /// `CameraControllerExplore::GetRoofCutoffHeight` (0x0076FD30): in a level of rooms (the controller's +0x9D, `rooms`)
-/// the entry of [`ROOF_CUTOFF_HEIGHTS`] that the current area's ChunkManager's +0x78, its EnvAreaCutoffHeight, names
-/// (`cutoff_height`, none with no area or no ChunkManager, 0x0076F720), read unsigned (`JA` at 0x0076FD52), so a value
-/// past 2 takes nothing; else, or with no ChunkManager, [`ROOF_CUTOFF_DEFAULT`].
+/// the entry of [`ROOF_CUTOFF_HEIGHTS`] that the current area's ChunkManager's +0x78 names (`cutoff_height`, what
+/// [`area_layout_load_cutoff_height`](crate::room_rules::area_layout_load_cutoff_height) leaves there), compared
+/// unsigned (`JA` at 0x0076FD52), so a value past 2 takes no entry; else [`ROOF_CUTOFF_DEFAULT`].
 ///
-/// `IAreaLayout::Load` reads EnvAreaCutoffHeight (3129) into +0x78 with 0 as the default (0x005D15D5 to 0x005D15E4,
-/// `ReadDword` 0x004E4300 giving back the default for a missing field), so a level of rooms whose file has no such field
-/// takes the first height: pass `Some(0)` for it.
-pub fn get_roof_cutoff_height(rooms: bool, cutoff_height: Option<u32>) -> f32 {
-    cutoff_height
+/// Left: the null ChunkManager (`Camera::GetCurrentAreaChunkManager` 0x0076F720, the `JZ` at 0x0076FD4A). The one
+/// caller, `SyncZoomToScene` (0x0076FD70), sets +0x9D from `IsCurrentAreaRoomLevel` (0x0067B860) just before the call,
+/// which answers true only through the area's ChunkManager, so a level of rooms always has one; with no area the level
+/// is not of rooms and the height is the default by the first test.
+pub fn get_roof_cutoff_height(rooms: bool, cutoff_height: u32) -> f32 {
+    usize::try_from(cutoff_height)
+        .ok()
         .filter(|_| rooms)
-        .and_then(|h| usize::try_from(h).ok())
         .and_then(|h| ROOF_CUTOFF_HEIGHTS.get(h))
         .copied()
         .unwrap_or(ROOF_CUTOFF_DEFAULT)
@@ -2419,37 +2420,26 @@ mod tests {
     /// table's 3, 4 and 5.5 m.
     #[test]
     fn a_level_of_rooms_takes_the_height_its_cutoff_height_names() {
-        assert_eq!(get_roof_cutoff_height(true, Some(0)), 3.0);
-        assert_eq!(get_roof_cutoff_height(true, Some(1)), 4.0);
-        assert_eq!(get_roof_cutoff_height(true, Some(2)), 5.5);
-        for (h, height) in ROOF_CUTOFF_HEIGHTS.iter().enumerate() {
-            assert_eq!(get_roof_cutoff_height(true, Some(h as u32)), *height);
-        }
+        assert_eq!(get_roof_cutoff_height(true, 0), 3.0);
+        assert_eq!(get_roof_cutoff_height(true, 1), 4.0);
+        assert_eq!(get_roof_cutoff_height(true, 2), 5.5);
     }
 
     /// +0x9D clear (the `JZ` at 0x0076FD41): a level not of rooms has the default whatever its cutoff height says.
     #[test]
     fn a_level_not_of_rooms_has_the_default_height() {
         for h in [0, 1, 2, 7] {
-            assert_eq!(get_roof_cutoff_height(false, Some(h)), ROOF_CUTOFF_DEFAULT);
+            assert_eq!(get_roof_cutoff_height(false, h), ROOF_CUTOFF_DEFAULT);
         }
-        assert_eq!(get_roof_cutoff_height(false, None), ROOF_CUTOFF_DEFAULT);
-    }
-
-    /// No ChunkManager (0x0076F720 answering null, the `JZ` at 0x0076FD4A): the default, rooms or not.
-    #[test]
-    fn with_no_chunk_manager_the_height_is_the_default() {
-        assert_eq!(get_roof_cutoff_height(true, None), ROOF_CUTOFF_DEFAULT);
-        assert_eq!(get_roof_cutoff_height(false, None), ROOF_CUTOFF_DEFAULT);
+        assert_eq!(get_roof_cutoff_height(false, 0), 5.5);
     }
 
     /// The index is compared unsigned (`JA` at 0x0076FD52): past 2 takes no entry, a negative dword (bits read as u32)
     /// as well.
     #[test]
     fn a_cutoff_height_past_the_table_has_the_default_height() {
-        assert_eq!(get_roof_cutoff_height(true, Some(3)), ROOF_CUTOFF_DEFAULT);
-        assert_eq!(get_roof_cutoff_height(true, Some(u32::MAX)), ROOF_CUTOFF_DEFAULT);
-        assert_eq!(get_roof_cutoff_height(true, Some(-1i32 as u32)), ROOF_CUTOFF_DEFAULT);
+        assert_eq!(get_roof_cutoff_height(true, 3), ROOF_CUTOFF_DEFAULT);
+        assert_eq!(get_roof_cutoff_height(true, u32::MAX), ROOF_CUTOFF_DEFAULT);
     }
 
     /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on the camera

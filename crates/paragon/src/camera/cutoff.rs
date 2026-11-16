@@ -94,8 +94,10 @@ impl Cutoff {
     pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };
         let rooms = !layout.chunked;
-        // The ChunkManager's +0x78: EnvAreaCutoffHeight's dword, 0 where the file gives none (0x005D15D5).
-        let height = get_roof_cutoff_height(rooms, Some(layout.cutoff_height.unwrap_or(0) as u32));
+        let height = get_roof_cutoff_height(
+            rooms,
+            paragon_core::room_rules::area_layout_load_cutoff_height(layout.cutoff_height),
+        );
         Self {
             enabled: paragon_core::room_rules::area_layout_load_cutoff_enabled(layout.chunked, layout.cutoff_enabled),
             height,
