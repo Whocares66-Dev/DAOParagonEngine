@@ -496,6 +496,22 @@ mod tests {
         assert_eq!(Sampling::of(true, true), Sampling::Additive);
     }
 
+    /// `AnimationManager::IsAdditive` (0x0080FEC0) answers the clip's AnimationIsAdditive byte (+0x2D, read at 0x0080FF4A):
+    /// a clip with it set is additive, whatever its AnimationIsOverride byte (+0x2C) says.
+    #[test]
+    fn is_additive_0x0080fec0_a_clip_flagged_additive_is_additive() {
+        assert_eq!(Sampling::of(true, false), Sampling::Additive);
+        assert_eq!(Sampling::of(true, true), Sampling::Additive);
+    }
+
+    /// 0x0080FF4A: the answer is the +0x2D byte alone, so a clip without it is not additive, even when it is flagged
+    /// override.
+    #[test]
+    fn is_additive_0x0080fec0_a_clip_not_flagged_additive_is_not_additive() {
+        assert_ne!(Sampling::of(false, false), Sampling::Additive);
+        assert_ne!(Sampling::of(false, true), Sampling::Additive);
+    }
+
     /// 0x00814B15: an additive clip of weight 0 or less is in no list, so it plays at nothing.
     #[test]
     fn collect_active_clips_0x008149d0_an_additive_clip_of_no_weight_adds_nothing() {
