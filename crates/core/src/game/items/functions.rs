@@ -89,7 +89,7 @@ impl Functions<'_> {
                 let runes = self
                     .item(item)
                     .map_or_else(Vec::new, |i| i.runes.iter().map(|&r| Value::Object(r)).collect());
-                m.push(Value::Array(0x43, runes));
+                m.push(Value::array(0x43, runes));
                 return Ok(());
             }
             ADD_ITEM_VISUAL_EFFECT => {
@@ -333,7 +333,7 @@ impl Functions<'_> {
                         .collect(),
                     _ => Vec::new(),
                 };
-                m.push(Value::Array(0x43, found.into_iter().map(Value::Object).collect()));
+                m.push(Value::array(0x43, found.into_iter().map(Value::Object).collect()));
             }
             // EquipItem 0x0065CDA0: handler (DAOLib dev/script_commands)
             EQUIP_ITEM => {
@@ -731,7 +731,7 @@ impl Functions<'_> {
                             .collect()
                     })
                     .unwrap_or_default();
-                m.push(Value::Array(0x40, ids));
+                m.push(Value::array(0x40, ids));
             }
             // CanUseItem (0x00665710): pops the creature, then the item (items/can_use.rs).
             CAN_USE_ITEM => {
@@ -862,7 +862,7 @@ mod tests {
         let [Value::Array(_, items)] = got.as_slice() else {
             panic!("{got:?}")
         };
-        items.clone()
+        items.to_vec()
     }
 
     /// 0x0067255C: an option of 0 or below skips the equipment (JLE); the Inventory is listed, its Backpack's items

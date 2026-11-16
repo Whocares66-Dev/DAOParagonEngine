@@ -1191,15 +1191,15 @@ fn abilities_available_counted_removed_and_conditioned() {
     let off = |w: &mut World, o, asked| call_abi(w, GET_CONDITIONED_ABILITIES, &[O(o), I(asked)]);
     assert_eq!(
         off(&mut w, c, 0xC7),
-        [Value::Array(INTS, vec![I(115)])],
+        [Value::array(INTS, vec![I(115)])],
         "no bow in the main hand"
     );
     assert_eq!(
         off(&mut w, c, 0x1),
-        [Value::Array(INTS, vec![])],
+        [Value::array(INTS, vec![])],
         "the ranged bit not asked"
     );
-    assert_eq!(off(&mut w, OBJECT_INVALID, 0xC7), [Value::Array(INTS, vec![])]);
+    assert_eq!(off(&mut w, OBJECT_INVALID, 0xC7), [Value::array(INTS, vec![])]);
     w.get_mut(c).unwrap().creature.modal.retain(|&a| a != 115);
     // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
     let mut w2 = World::default();
@@ -2807,7 +2807,7 @@ fn perception_tactics_and_appearance() {
     call(&mut w, c, SET_REACTION_OVERRIDE, &[O(near), I(0)]);
     assert_eq!(
         call(&mut w, c, GET_PERCEIVED_CREATURE_LIST, &[O(c), I(1)]),
-        [Value::Array(OBJECTS, vec![])]
+        [Value::array(OBJECTS, vec![])]
     );
     call(&mut w, c, CLEAR_PERCEPTION_LIST, &[O(c)]);
     assert_eq!(call(&mut w, c, IS_PERCEIVING, &[O(c), O(near)]), [I(0)]);
@@ -2898,9 +2898,9 @@ fn ability_lists_by_type_and_cooldown() {
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
-    assert_eq!(list(&mut w, 0, 0), [Value::Array(INTS, vec![I(10), I(20)])]);
-    assert_eq!(list(&mut w, 2, 0), [Value::Array(INTS, vec![I(20)])]);
-    assert_eq!(list(&mut w, 4, 0), [Value::Array(INTS, vec![])]);
+    assert_eq!(list(&mut w, 0, 0), [Value::array(INTS, vec![I(10), I(20)])]);
+    assert_eq!(list(&mut w, 2, 0), [Value::array(INTS, vec![I(20)])]);
+    assert_eq!(list(&mut w, 4, 0), [Value::array(INTS, vec![])]);
     // SetCooldown on the talent for 5 s: it alone is cooling down, until the 5 s are up.
     call(
         &mut w,
@@ -2908,9 +2908,9 @@ fn ability_lists_by_type_and_cooldown() {
         SET_COOLDOWN,
         &[O(c), I(10), F(5.0), Value::String("".into())],
     );
-    assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![I(10)])]);
+    assert_eq!(list(&mut w, 0, 1), [Value::array(INTS, vec![I(10)])]);
     w.now = 5.0;
-    assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
+    assert_eq!(list(&mut w, 0, 1), [Value::array(INTS, vec![])]);
 }
 
 /// abi_base's AbilityType for `GetAbilityList`'s tests: 10 to 12 talents (1), 20 and 21 spells (2), 50 a skill (3), 30
@@ -2966,6 +2966,7 @@ fn ability_list(w: &mut World, c: u32, kind: i32, cooling: i32) -> Vec<i32> {
     machine.run(&script, &mut f).unwrap();
     match machine.stack() {
         [Value::Array(INTS, v)] => v
+            .to_vec()
             .iter()
             .map(|x| match x {
                 Value::Int(i) => *i,
@@ -3092,7 +3093,7 @@ fn ability_list_cooldown_filter_drops_the_last_in_place() {
     let mut f = Functions::new(&mut w);
     f.data = Some(&Abilities);
     machine.run(&script, &mut f).unwrap();
-    assert_eq!(machine.stack(), [Value::Array(INTS, vec![I(10), I(11)])]);
+    assert_eq!(machine.stack(), [Value::array(INTS, vec![I(10), I(11)])]);
 }
 
 /// #215: GetAbilityList (0x0071D920) gives each type's vector in the order its abilities were given, talents, then
@@ -3123,7 +3124,7 @@ fn ability_list_keeps_each_types_order() {
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
     };
-    let ints = |v: &[i32]| [Value::Array(INTS, v.iter().copied().map(I).collect())];
+    let ints = |v: &[i32]| [Value::array(INTS, v.iter().copied().map(I).collect())];
     assert_eq!(list(&mut w, 0, 0), ints(&[12, 10, 11, 21, 20]));
     assert_eq!(list(&mut w, 1, 0), ints(&[12, 10, 11]));
     // RemoveAbility keeps the rest in order; given again, it is last.
@@ -6408,7 +6409,7 @@ fn saved_tactics_are_restored_and_read_by_the_scripts() {
 /// GetConditionedAbilities' ints for `o` with the conditions `asked`, abi_base's rows as `AbilityRows` gives them.
 fn conditioned_abilities(w: &mut World, o: u32, asked: i32) -> Vec<Value> {
     match &call_abi(w, GET_CONDITIONED_ABILITIES, &[O(o), I(asked)])[..] {
-        [Value::Array(INTS, v)] => v.clone(),
+        [Value::Array(INTS, v)] => v.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -6438,7 +6439,7 @@ fn get_conditioned_abilities_0x006743a0_pops_object_then_conditions_and_pushes_o
         let mut f = Functions::new(&mut w);
         f.data = Some(&AbilityRows);
         machine.run(&script, &mut f).unwrap();
-        assert_eq!(machine.stack(), [I(7), Value::Array(INTS, found)], "asked {asked:#x}");
+        assert_eq!(machine.stack(), [I(7), Value::array(INTS, found)], "asked {asked:#x}");
     }
 }
 
@@ -6524,7 +6525,7 @@ fn aoe_holder(w: &mut World, c: u32, kind: ObjectType, ability: i32) -> u32 {
 /// GetAbilitiesDueToAOEs' answer for `o`: the ints of the array it pushed.
 fn abilities_due_to_aoes(w: &mut World, o: u32) -> Vec<Value> {
     match &call(w, o, GET_ABILITIES_DUE_TO_AOES, &[O(o)])[..] {
-        [Value::Array(INTS, v)] => v.clone(),
+        [Value::Array(INTS, v)] => v.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -6566,7 +6567,7 @@ fn get_abilities_due_to_aoes_0x006734b0_pops_one_object_and_pushes_one_array() {
         let mut machine = Machine::default();
         machine.caller = c;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
-        assert_eq!(machine.stack(), [I(7), Value::Array(INTS, found)]);
+        assert_eq!(machine.stack(), [I(7), Value::array(INTS, found)]);
     }
 }
 
@@ -10100,7 +10101,7 @@ fn set_appearance_type_0x00674c80_a_taken_row_and_minus_one_call_set_appearance(
 /// GetPerceivedCreatureList's answer: the object array it pushed.
 fn perceived_list(w: &mut World, caller: u32, o: u32, filter: i32) -> Vec<Value> {
     match &call(w, caller, GET_PERCEIVED_CREATURE_LIST, &[O(o), I(filter)])[..] {
-        [Value::Array(OBJECTS, ids)] => ids.clone(),
+        [Value::Array(OBJECTS, ids)] => ids.to_vec(),
         other => panic!("{other:?}"),
     }
 }
@@ -10129,7 +10130,7 @@ fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one
         let mut machine = Machine::default();
         machine.caller = c;
         machine.run(&script, &mut Functions::new(&mut w)).unwrap();
-        assert_eq!(machine.stack(), [I(7), Value::Array(OBJECTS, ids)]);
+        assert_eq!(machine.stack(), [I(7), Value::array(OBJECTS, ids)]);
     }
 }
 
@@ -10319,7 +10320,7 @@ fn get_ability_list_0x00673080_pops_object_type_then_flag_and_pushes_one_array()
         machine.run(&script, &mut f).unwrap();
         assert_eq!(
             machine.stack(),
-            [I(7), Value::Array(INTS, found)],
+            [I(7), Value::array(INTS, found)],
             "type {kind}, filter {cooling}"
         );
     }

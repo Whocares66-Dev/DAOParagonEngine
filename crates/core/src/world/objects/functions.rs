@@ -206,7 +206,7 @@ impl Functions<'_> {
     /// An object array's ids.
     fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
         match m.pop()? {
-            Value::Array(_, elements) => Ok(elements.iter().filter_map(Value::object).collect()),
+            Value::Array(_, elements) => Ok(elements.to_vec().iter().filter_map(Value::object).collect()),
             v => Err(format!("an array wanted, {v:?} found")),
         }
     }
@@ -473,7 +473,7 @@ impl Functions<'_> {
                         .collect()
                 };
                 ids.sort_unstable();
-                m.push(Value::Array(
+                m.push(Value::array(
                     OBJECTS,
                     ids.into_iter().map(|(_, id)| Value::Object(id)).collect(),
                 ));
@@ -587,7 +587,7 @@ impl Functions<'_> {
                         .filter(|&id| self.world.get(id).is_some_and(|o| o.area == area))
                         .collect()
                 };
-                m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
+                m.push(Value::array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
             }
             // SetName 0x0066BA00: handler (DAOLib dev/script_commands)
             SET_NAME => {
@@ -936,7 +936,7 @@ impl Functions<'_> {
                 m.pop_float()?; // fC: no shape here uses it
                 let exclude_dead = m.pop_int()? != 0;
                 let found = self.filter_or_get_objects_in_shape(among, kind, shape, &l, a, b, exclude_dead);
-                m.push(Value::Array(OBJECTS, found));
+                m.push(Value::array(OBJECTS, found));
             }
             CHECK_LINE_OF_SIGHT_OBJECT => {
                 // CheckLineOfSightObject (0x00668DB0, math.md): FALSE for an object missing or in another area;
@@ -1011,7 +1011,7 @@ impl Functions<'_> {
                 // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
                 let aoe = m.pop_object()?;
                 let creatures = crate::game::combat::aoe::creatures_in(self.world, aoe);
-                m.push(Value::Array(
+                m.push(Value::array(
                     OBJECTS,
                     creatures.into_iter().map(Value::Object).collect(),
                 ));
@@ -1819,7 +1819,7 @@ mod tests {
                 panic!("{got:?}")
             };
             assert_eq!(*kind, OBJECTS);
-            items.iter().filter_map(Value::object).collect()
+            items.to_vec().iter().filter_map(Value::object).collect()
         }
 
         /// GetObjectsInArea(area, tag) as the hero runs it.
@@ -8973,6 +8973,7 @@ mod get_m2da_rows_tests {
         );
         match got.as_slice() {
             [Value::Array(_, members)] => members
+                .to_vec()
                 .iter()
                 .map(|v| match v {
                     Value::Object(o) => *o,
@@ -9094,7 +9095,7 @@ mod get_m2da_rows_tests {
 
     /// The array of `ids` as GETTEAM pushes it.
     fn objects(ids: &[u32]) -> Value {
-        Value::Array(super::OBJECTS, ids.iter().map(|&o| Value::Object(o)).collect())
+        Value::array(super::OBJECTS, ids.iter().map(|&o| Value::Object(o)).collect())
     }
 
     /// 0x0066E5C9-0x0066E5D6: with one argument only the team is popped, the type staying the creature's (6, 0x0066E5CE):

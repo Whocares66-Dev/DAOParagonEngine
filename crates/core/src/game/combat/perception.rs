@@ -4858,7 +4858,7 @@ mod tests {
         let gone = 0x7777;
         w.get_mut(seer).unwrap().creature.perceived = vec![gone, seen];
         let list = |w: &mut World, filter| match &crate::test_support::call(w, hero, 169, &[O(seer), I(filter)])[..] {
-            [crate::scripting::value::Value::Array(_, ids)] => ids.clone(),
+            [crate::scripting::value::Value::Array(_, ids)] => ids.to_vec(),
             other => panic!("{other:?}"),
         };
         assert_eq!(list(&mut w, 0), [O(seen), O(gone)]);

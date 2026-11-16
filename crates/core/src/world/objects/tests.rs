@@ -2585,7 +2585,7 @@ fn shapes() {
         ]
     };
     let ids = |v: Vec<Value>| match &v[..] {
-        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
+        [Value::Array(_, e)] => e.to_vec().iter().filter_map(Value::object).collect::<Vec<_>>(),
         _ => panic!("{v:?}"),
     };
     // The area's list in x order; these all stand at x 0, the newest first.
@@ -2640,7 +2640,7 @@ fn objects_in_shape(
     ops.extend(location(area, x, y, facing));
     ops.extend([int(shape), int(kind)]);
     if let Some(ids) = among {
-        ops.push(Op::Const(Value::Array(
+        ops.push(Op::Const(Value::array(
             OBJECTS,
             ids.iter().map(|&i| Value::Object(i)).collect(),
         )));
@@ -2655,7 +2655,7 @@ fn objects_in_shape(
     });
     let caller = world.module();
     match &run(world, caller, ops)[..] {
-        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect(),
+        [Value::Array(_, e)] => e.to_vec().iter().filter_map(Value::object).collect(),
         v => panic!("{v:?}"),
     }
 }
@@ -2967,7 +2967,7 @@ fn get_objects_in_area_by_the_exes_lists() {
     let c = world.add(ObjectType::Placeable, "tag", "c", area, Vec3::new(1.0, 0.0, 0.0));
     let _away = world.add(ObjectType::Placeable, "tag", "d", other, Vec3::ZERO);
     let ids = |v: Vec<Value>| match &v[..] {
-        [Value::Array(_, e)] => e.iter().filter_map(Value::object).collect::<Vec<_>>(),
+        [Value::Array(_, e)] => e.to_vec().iter().filter_map(Value::object).collect::<Vec<_>>(),
         _ => panic!("{v:?}"),
     };
     let call = |world: &mut World, tag: Option<&str>| {
@@ -3886,7 +3886,7 @@ fn placeables_teams_and_plot_actions() {
             },
         ],
     );
-    assert_eq!(got, [Value::Array(OBJECTS, vec![Value::Object(c)])]);
+    assert_eq!(got, [Value::array(OBJECTS, vec![Value::Object(c)])]);
     // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds none).
     world.plot_actions.load_table([(4, 1)]);
     for (id, want) in [(4, 3), (5, 0)] {
@@ -3959,11 +3959,11 @@ fn a_team_is_listed_in_the_order_of_its_joins() {
             ],
         )
     };
-    let creatures = |ids: &[u32]| [Value::Array(OBJECTS, ids.iter().map(|&i| Value::Object(i)).collect())];
+    let creatures = |ids: &[u32]| [Value::array(OBJECTS, ids.iter().map(|&i| Value::Object(i)).collect())];
     assert_eq!(team(&mut world, 32, 7), creatures(&[a, b, c]));
     assert_eq!(
         team(&mut world, 512, 7),
-        [Value::Array(OBJECTS, vec![Value::Object(door)])]
+        [Value::array(OBJECTS, vec![Value::Object(door)])]
     );
     // a leaves the team and returns: it is last now.
     for t in [-1, 7] {

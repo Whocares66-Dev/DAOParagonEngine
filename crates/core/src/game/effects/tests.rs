@@ -645,7 +645,7 @@ fn effects_by_creator_come_from_the_creators_area_and_its_valid_effects() {
         let [Value::Array(_, handles)] = &v[..] else {
             panic!("{v:?}")
         };
-        handles.iter().map(|h| effect(w, h).id).collect::<Vec<_>>()
+        handles.to_vec().iter().map(|h| effect(w, h).id).collect::<Vec<_>>()
     };
     assert_eq!(ids(&mut w, 0), [1, 2, 3]);
     assert_eq!(ids(&mut w, 7), [2]);
@@ -665,7 +665,7 @@ fn collected(w: &mut World, o: u32, kind: i32, ability: i32, creator: u32, durat
     let [Value::Array(_, handles)] = &v[..] else {
         panic!("{v:?}")
     };
-    handles.iter().map(|h| effect(w, h).id).collect()
+    handles.to_vec().iter().map(|h| effect(w, h).id).collect()
 }
 
 /// A creature in its own area holding the given effects.

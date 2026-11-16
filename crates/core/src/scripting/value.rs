@@ -1,6 +1,6 @@
 //! The values a script's stack holds.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// The object no object is: -1. The script VM's CONST of an object (`CVirtualMachine::RunScriptChunk` 0x00A301B0, case 4 with
 /// type 6) pushes 0xFFFFFFFF for the operand 1 (`StackPushObject(-1)`) and for the operand 0 (`OBJECT_SELF`) when the run
@@ -26,12 +26,72 @@ pub enum Value {
     /// A resource's name (type byte 0x60), held as a string and compared by its text.
     Resource(Arc<str>),
     /// An array (0x40 to 0x44 of int, float, string, object, resource; 0x50 and up of an engine
-    /// structure), one cell holding its elements. Copied with its cell, as a string is (that the
-    /// exe copies an array and does not share it is taken, not read).
-    Array(u8, Vec<Value>),
+    /// structure), one cell holding a handle on its elements: a copy of the cell is the same array ([`Elements`]).
+    Array(u8, Elements),
+}
+
+/// An array's elements, shared by every copy of the array's cell. The exe's `ScriptArray` is a handle on a
+/// reference-counted `ScriptArrayRef`, and copying a cell that holds one (`ScriptArray::ScriptArray_copy` 0x00A2D260,
+/// from `CVirtualMachineStack::CopyValue` 0x00A2D4E0, `StackPopArray` 0x00A2F520 and `StackPushArray` 0x00A2D7C0) takes
+/// another reference to the same elements: an array assigned or passed is the same array, and an element stored through
+/// one copy (`WriteArrayElement` 0x00A2EC20 writes into the shared vector) is read through every other. `clone` is that
+/// copy; [`Elements::to_vec`] is a copy of the elements themselves.
+#[derive(Clone, Debug, Default)]
+pub struct Elements(Arc<Mutex<Vec<Value>>>);
+
+impl Elements {
+    /// A new array of these elements, shared with no other cell yet.
+    pub fn new(elements: Vec<Value>) -> Self {
+        Self(Arc::new(Mutex::new(elements)))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Vec<Value>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The elements as they are now, copied out.
+    pub fn to_vec(&self) -> Vec<Value> {
+        self.lock().clone()
+    }
+
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// The element at `index`, copied out; none past the end.
+    pub fn get(&self, index: usize) -> Option<Value> {
+        self.lock().get(index).cloned()
+    }
+
+    /// Stores `value` at `index` in the array every copy shares, growing it to `index + 1` with `gap` where it is
+    /// shorter (`WriteArrayElement` 0x00A2EC20: the vector's resize, then the element written).
+    pub fn store(&self, index: usize, value: Value, gap: Value) {
+        let mut elements = self.lock();
+        if elements.len() <= index {
+            elements.resize(index + 1, gap);
+        }
+        elements[index] = value;
+    }
+}
+
+/// Two arrays are equal when their elements are, whether or not they are one array.
+impl PartialEq for Elements {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.to_vec() == other.to_vec()
+    }
 }
 
 impl Value {
+    /// A new array of `tag` holding `elements`, as a command pushes one (`StackPushArray` 0x00A2D7C0 of a `ScriptArray`
+    /// the command has just made).
+    pub fn array(tag: u8, elements: Vec<Value>) -> Self {
+        Value::Array(tag, Elements::new(elements))
+    }
+
     /// The int a cell holds, as an instruction that takes one reads it.
     pub fn int(&self) -> Option<i32> {
         match self {
@@ -164,7 +224,9 @@ impl Kind {
             Kind::Object => Value::Object(OBJECT_INVALID),
             Kind::Engine(kind) => Value::Engine(Engine { kind, id: 0 }),
             Kind::Resource => Value::Resource(Arc::from("")),
-            Kind::Array(tag) => Value::Array(tag, Vec::new()),
+            // A new array of its own each time (`StackPushNewArray` 0x00A2F140 makes a `ScriptArray` with its own
+            // elements, `ScriptArray::ScriptArray` 0x00A2E920).
+            Kind::Array(tag) => Value::array(tag, Vec::new()),
         }
     }
 }

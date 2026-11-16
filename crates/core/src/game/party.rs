@@ -10132,7 +10132,7 @@ mod tests {
         let hero = w.hero();
         let f = w.add(ObjectType::Creature, "follower", "", w.module(), Vec3::ZERO);
         let party = |w: &mut World| call(w, hero, GET_PARTY_LIST, &[O(hero)]);
-        assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
+        assert_eq!(party(&mut w), [Value::array(0x43, vec![O(hero)])]);
         // GETPARTYSIZE counts the same list.
         assert_eq!(call(&mut w, hero, GET_PARTY_SIZE, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_FOLLOWER, &[O(hero)]), [I(1)]);
@@ -10149,7 +10149,7 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(0)]);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(f), I(ACTIVE)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(f)]), [I(ACTIVE)]);
-        assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero), O(f)])]);
+        assert_eq!(party(&mut w), [Value::array(0x43, vec![O(hero), O(f)])]);
         call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(f)]);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
         assert_eq!(call(&mut w, hero, IS_CONTROLLED, &[O(f)]), [I(1)]);
@@ -10160,7 +10160,7 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         assert_eq!(
             call(&mut w, hero, GET_PARTY_POOL_LIST, &[]),
-            [Value::Array(0x43, vec![O(hero), O(f)])]
+            [Value::array(0x43, vec![O(hero), O(f)])]
         );
         // Approval moves only once enabled, within -100..100, and is lost when disabled.
         call(&mut w, hero, ADJUST_FOLLOWER_APPROVAL, &[O(f), I(10), I(0)]);
@@ -10717,7 +10717,7 @@ mod tests {
         assert_eq!(members(&w), [hero]);
         assert_eq!(
             call(&mut w, hero, GET_PARTY_POOL_LIST, &[]),
-            [Value::Array(0x43, vec![O(hero), O(jowan), O(lily)])]
+            [Value::array(0x43, vec![O(hero), O(jowan), O(lily)])]
         );
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(lily), I(6)]);
         assert_eq!(call(&mut w, hero, GET_FOLLOWER_STATE, &[O(lily)]), [I(SUSPENDED)]);

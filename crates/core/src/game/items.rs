@@ -3638,7 +3638,7 @@ mod items_tests {
             let [Value::Array(_, items)] = got.as_slice() else {
                 panic!("{got:?}")
             };
-            items.clone()
+            items.to_vec()
         };
         assert_eq!(list(&mut w, 0), [O(plain), O(plot)]);
         assert_eq!(list(&mut w, 1), [O(plain)]);

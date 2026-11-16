@@ -805,8 +805,9 @@ impl Functions<'_> {
             m.pop()?;
             let replacements = match (tags, objects) {
                 (Value::Array(_, tags), Value::Array(_, objects)) => tags
+                    .to_vec()
                     .iter()
-                    .zip(&objects)
+                    .zip(&objects.to_vec())
                     .filter_map(|(t, o)| match (t, o) {
                         (Value::String(t), Value::Object(o)) => Some((t.to_string(), *o)),
                         _ => None,

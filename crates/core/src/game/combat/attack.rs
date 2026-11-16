@@ -7415,7 +7415,7 @@ mod combat_tests {
             let inside = crate::test_support::call(&mut w, first, GET_CREATURES_IN_AOE, &[Value::Object(aoe)]);
             assert_eq!(
                 inside,
-                [Value::Array(0x43, vec![Value::Object(second), Value::Object(first)])]
+                [Value::array(0x43, vec![Value::Object(second), Value::Object(first)])]
             );
         }
 

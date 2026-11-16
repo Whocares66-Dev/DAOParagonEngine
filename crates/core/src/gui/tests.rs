@@ -2239,11 +2239,11 @@ fn load_cutscene_args(
         Value::Resource(Arc::from(cut)),
         Value::Object(player),
         Value::Int(immediately),
-        Value::Array(
+        Value::array(
             crate::scripting::strings::STRINGS,
             tags.iter().map(|t| Value::String(Arc::from(*t))).collect(),
         ),
-        Value::Array(
+        Value::array(
             crate::game::combat::OBJECTS,
             objects.iter().map(|&o| Value::Object(o)).collect(),
         ),

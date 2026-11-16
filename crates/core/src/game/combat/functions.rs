@@ -344,7 +344,7 @@ impl Functions<'_> {
                     })
                     .map(Value::Object)
                     .collect();
-                m.push(Value::Array(OBJECTS, found));
+                m.push(Value::array(OBJECTS, found));
             }
             // ClearPerceptionList 0x0065A870: handler (DAOLib dev/script_commands)
             CLEAR_PERCEPTION_LIST => {
@@ -378,7 +378,7 @@ impl Functions<'_> {
                 .into_iter()
                 .map(Value::Object)
                 .collect();
-                m.push(Value::Array(OBJECTS, found));
+                m.push(Value::array(OBJECTS, found));
             }
 
             // Cooldowns, against the world's clock.
@@ -441,7 +441,7 @@ impl Functions<'_> {
                         }
                         found
                     });
-                m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
+                m.push(Value::array(INTS, found.into_iter().map(Value::Int).collect()));
             }
             IS_ABILITY_AVAILABLE => {
                 // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md): 0 for a creature without the party's
@@ -486,7 +486,7 @@ impl Functions<'_> {
                     .filter(|&a| a != 0)
                     .map(Value::Int)
                     .collect();
-                m.push(Value::Array(INTS, abilities));
+                m.push(Value::array(INTS, abilities));
             }
             GET_CONDITIONED_ABILITIES => {
                 // GetConditionedAbilities (0x006743A0 over `ScriptBackend::ForScript_GetConditionedAbilities`
@@ -502,7 +502,7 @@ impl Functions<'_> {
                     .filter(|o| o.kind == ObjectType::Creature)
                     .map_or(Vec::new(), |o| o.creature.modal.to_vec());
                 modes.retain(|&a| !self.conditions_met(o, a, conditions));
-                m.push(Value::Array(INTS, modes.into_iter().map(Value::Int).collect()));
+                m.push(Value::array(INTS, modes.into_iter().map(Value::Int).collect()));
             }
             IS_CONJURING => {
                 // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7,

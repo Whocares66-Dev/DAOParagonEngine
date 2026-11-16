@@ -509,7 +509,7 @@ impl Machine {
 
     /// Pushes a cell: `StackPushInteger` 0x00A2D650, `Float` 0x00A2D690, `String` 0x00A2D730 (the exe copies the string
     /// into a cell of its own, as a `Value` owns its), `Resource` 0x00A2D890, `Object` 0x00A2D980, `NewArray` 0x00A2F140
-    /// (an empty `Value::Array`) and `Vector` 0x00A2D6D0 ([`Machine::push_vector`], x first). The exe's push cannot fail
+    /// (an empty array of its own, [`Value::array`]) and `Vector` 0x00A2D6D0 ([`Machine::push_vector`], x first). The exe's push cannot fail
     /// but by memory; the stack grows without a limit here as there.
     pub fn push(&mut self, value: Value) {
         self.stack.push(value);
@@ -844,7 +844,7 @@ impl Machine {
                     .get(self.stack.len().saturating_sub(cells))
                     .cloned()
                     .ok_or("an array store past the stack")?;
-                match &mut self.stack[at] {
+                match &self.stack[at] {
                     // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above, 0x00A2EC7A);
                     // a value whose type is not the array's element type (the tag mapped by 0x00A2D010, compared at
                     // 0x00A2ECA8, the mismatch jumping to 0x00A2EE30) is not stored and the store still succeeds (the function returns 1);
@@ -855,16 +855,15 @@ impl Machine {
                     // called at 0x00A2ECEE) and 0x00534B10 (`vector<float>::resize(n, 0)`, at 0x00A2ED30): the same 0 fill.
                     Value::Array(tag, _)
                         if crate::scripting::value::element_kind(*tag).map(Kind::byte) != Some(value.type_byte()) => {} // CALL 0x00A2D010 at 0x00A2EC9E, CMP at 0x00A2ECA8
+                    // The element is written into the vector every copy of the array shares (the cell's `ScriptArray`
+                    // points at the one `ScriptArrayRef`, 0x00A2D260): a script reads it through any of them.
                     Value::Array(tag, elements) => {
-                        if elements.len() <= index {
-                            let gap = match crate::scripting::value::element_kind(*tag) {
-                                Some(Kind::Object) => Value::Object(0),
-                                Some(kind) => kind.default_value(),
-                                None => value.clone(),
-                            };
-                            elements.resize(index + 1, gap);
-                        }
-                        elements[index] = value;
+                        let gap = match crate::scripting::value::element_kind(*tag) {
+                            Some(Kind::Object) => Value::Object(0),
+                            Some(kind) => kind.default_value(),
+                            None => value.clone(),
+                        };
+                        elements.store(index, value, gap);
                     }
                     v => return Err(format!("an array wanted, {v:?} found")),
                 }
@@ -884,7 +883,6 @@ impl Machine {
                 let element = match &self.stack[at] {
                     Value::Array(tag, elements) => elements
                         .get(index)
-                        .cloned()
                         .or_else(|| crate::scripting::value::element_kind(*tag).map(Kind::default_value)),
                     v => return Err(format!("an array wanted, {v:?} found")),
                 };
@@ -1094,7 +1092,7 @@ mod tests {
             Value::Float(1.5),
             Value::Object(7),
             Value::Resource(Arc::from("a")),
-            Value::Array(0x42, vec![Value::String(Arc::from("a"))]),
+            Value::array(0x42, vec![Value::String(Arc::from("a"))]),
         ];
         for other in others {
             let mut m = Machine::default();
@@ -2206,6 +2204,56 @@ mod tests {
         assert_eq!(host.printed, ["7"]);
     }
 
+    /// An array a script copies is the same array: the copy of a cell that holds one (`CVirtualMachineStack::CopyValue`
+    /// 0x00A2D4E0) takes another reference to the same elements (`ScriptArray::ScriptArray_copy` 0x00A2D260, the count
+    /// at the `ScriptArrayRef`'s +4 raised), and the array store writes into them (`WriteArrayElement` 0x00A2EC20). So
+    /// after `int[] b = a; b[0] = 7;` the script reads 7 from `a[0]`. No command changes an array it is passed (the
+    /// three that pop one, 0x0066D230, 0x00670EB0 and 0x00673280, read it or filter a copy of its vector): the store
+    /// instruction is the one way a script changes an array in place.
+    #[test]
+    fn an_array_copied_is_the_same_array() {
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),        // int[] a
+            Op::CpTopSp { offset: -4, size: 4 }, // int[] b = a
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(0)),
+            Op::CpSpToAl { offset: -12, size: 4 }, // b[0] = 7
+            Op::MovSp(-4),
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -12, size: 4 }, // a[0]
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["7"]);
+    }
+
+    /// Two arrays a script declares are two arrays (`StackPushNewArray` 0x00A2F140 makes each its own elements,
+    /// `ScriptArray::ScriptArray` 0x00A2E920): a store into one leaves the other as it was.
+    #[test]
+    fn two_arrays_declared_share_nothing() {
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)), // int[] a
+            Op::RsAdd(Kind::Array(0x40)), // int[] b
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(0)),
+            Op::CpSpToAl { offset: -12, size: 4 }, // b[0] = 7
+            Op::MovSp(-4),
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -12, size: 4 }, // a[0], past the end of an empty array: 0
+            Op::Action {
+                command: PRINT_FLOAT,
+                args: 1,
+            },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0"]);
+    }
+
     /// An array of `tag` reserved, each `(value, index)` stored into it in turn; the array's elements as the run left them.
     fn stored(tag: u8, writes: &[(Value, i32)]) -> Result<Vec<Value>, Error> {
         let mut ops = vec![Op::RsAdd(Kind::Array(tag))];
@@ -2222,7 +2270,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.run(&script, &mut Recorder::default())?;
         match machine.stack() {
-            [Value::Array(t, elements)] if *t == tag => Ok(elements.clone()),
+            [Value::Array(t, elements)] if *t == tag => Ok(elements.to_vec()),
             other => panic!("the array, not {other:?}"),
         }
     }
@@ -2335,7 +2383,7 @@ mod tests {
         let mut machine = Machine::default();
         machine.run(&script, &mut Recorder::default())?;
         match machine.stack() {
-            [Value::Array(t, elements), cell] if *t == tag => Ok((elements.clone(), cell.clone())),
+            [Value::Array(t, elements), cell] if *t == tag => Ok((elements.to_vec(), cell.clone())),
             other => panic!("the array and the cell read, not {other:?}"),
         }
     }

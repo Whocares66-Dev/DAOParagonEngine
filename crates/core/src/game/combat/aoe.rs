@@ -3099,7 +3099,7 @@ mod tests {
         assert_eq!((held.objects.first(), a.effect), (Some(&aoe), held.id));
         assert_eq!(
             call(&mut w, c, GET_CREATURES_IN_AOE, &[O(aoe)]),
-            [Value::Array(OBJECTS, Vec::new())]
+            [Value::array(OBJECTS, Vec::new())]
         );
 
         // The first update: the heartbeat at once; nobody on the plate.
@@ -3112,7 +3112,7 @@ mod tests {
         assert_eq!(call(&mut w, c, IS_IN_AOE, &[O(c), O(aoe)]), [I(1)]);
         assert_eq!(
             call(&mut w, c, GET_CREATURES_IN_AOE, &[O(aoe)]),
-            [Value::Array(OBJECTS, vec![O(c)])]
+            [Value::array(OBJECTS, vec![O(c)])]
         );
         // Standing on it: nothing more.
         assert!(frame(&mut w, 16).is_empty());

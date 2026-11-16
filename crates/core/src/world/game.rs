@@ -525,7 +525,7 @@ impl Functions<'_> {
                         .collect(),
                     None => Vec::new(),
                 };
-                m.push(Value::Array(0x43, party));
+                m.push(Value::array(0x43, party));
             }
             // GetPartyList (504, GETPARTYLIST 0x00672BA0, whose object argument is popped and ignored) is above; GETPARTYSIZE (398) is not in script.ldf.
             // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and ignored, the
@@ -546,7 +546,7 @@ impl Functions<'_> {
                         .collect(),
                     None => Vec::new(),
                 };
-                m.push(Value::Array(0x43, pool));
+                m.push(Value::array(0x43, pool));
             }
             TO_STRING => {
                 // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
@@ -874,7 +874,7 @@ mod tests {
         let stack = party_pool_list(&mut w, &[Value::Int(7)]);
         assert_eq!(stack.len(), 2);
         assert_eq!(stack[0], Value::Int(7));
-        assert!(matches!(&stack[1], Value::Array(0x43, list) if list.first() == Some(&Value::Object(hero))));
+        assert!(matches!(&stack[1], Value::Array(0x43, list) if list.to_vec().first() == Some(&Value::Object(hero))));
     }
 
     /// 0x00672AC0: with a party, the party's pool vector (+0x244, copied at 0x00672B1C), the hero first, each follower in
@@ -883,7 +883,7 @@ mod tests {
     fn get_party_pool_list_0x00672ac0_answers_the_pool_with_every_pooled_state() {
         let (mut w, pool) = world_with_pool();
         let objects = pool.iter().map(|&o| Value::Object(o)).collect();
-        assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, objects)]);
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, objects)]);
     }
 
     /// 0x00672AC0: with no party (the `JZ`s at 0x00672B03 and 0x00672B0A), the empty vector made at 0x00672AE9 is pushed,
@@ -894,7 +894,7 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         assert_eq!(crate::game::party::get_party(&w), None);
-        assert_eq!(party_pool_list(&mut w, &[]), [Value::Array(0x43, Vec::new())]);
+        assert_eq!(party_pool_list(&mut w, &[]), [Value::array(0x43, Vec::new())]);
     }
 
     fn party_list(w: &mut World, cells: &[Value]) -> Vec<Value> {
@@ -909,7 +909,7 @@ mod tests {
         let (mut w, [hero, a, ..]) = world_with_pool();
         let stack = party_list(&mut w, &[Value::Object(hero), Value::Int(7)]);
         let members = vec![Value::Object(hero), Value::Object(a)];
-        assert_eq!(stack, [Value::Int(7), Value::Array(0x43, members)]);
+        assert_eq!(stack, [Value::Int(7), Value::array(0x43, members)]);
     }
 
     /// 0x00672BA0: the popped object is never read; the hero, a follower out of the party and no object answer the same.
@@ -920,7 +920,7 @@ mod tests {
         for o in [hero, b, OBJECT_INVALID] {
             assert_eq!(
                 party_list(&mut w, &[Value::Object(o)]),
-                [Value::Array(0x43, members.clone())],
+                [Value::array(0x43, members.clone())],
                 "{o}"
             );
         }
@@ -935,8 +935,8 @@ mod tests {
         let [Value::Array(0x43, list)] = stack.as_slice() else {
             panic!("one object array");
         };
-        assert_eq!(*list, [Value::Object(hero), Value::Object(a)]);
-        assert!(!list.contains(&Value::Object(b)) && !list.contains(&Value::Object(s)));
+        assert_eq!(list.to_vec(), [Value::Object(hero), Value::Object(a)]);
+        assert!(!list.to_vec().contains(&Value::Object(b)) && !list.to_vec().contains(&Value::Object(s)));
     }
 
     /// 0x00672BA0: with no party (the `JZ`s at 0x00672C11 and 0x00672C18), the empty vector made at 0x00672BF6 is pushed.
@@ -948,7 +948,7 @@ mod tests {
         assert_eq!(crate::game::party::get_party(&w), None);
         assert_eq!(
             party_list(&mut w, &[Value::Object(hero)]),
-            [Value::Array(0x43, Vec::new())]
+            [Value::array(0x43, Vec::new())]
         );
     }
 

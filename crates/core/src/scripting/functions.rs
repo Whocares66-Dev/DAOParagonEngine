@@ -7795,6 +7795,7 @@ mod tests {
         fn ids(v: &[Value]) -> Vec<u32> {
             match v {
                 [Value::Array(_, items)] => items
+                    .to_vec()
                     .iter()
                     .map(|i| if let O(o) = i { *o } else { panic!("not an object") })
                     .collect(),
@@ -8115,7 +8116,7 @@ mod tests {
         fn get_array_size_0x006608f0_answers_an_int_arrays_count() {
             let (mut w, _) = world();
             let hero = w.hero();
-            let a = crate::scripting::value::Value::Array(0x40, vec![I(5), I(6), I(7)]);
+            let a = crate::scripting::value::Value::array(0x40, vec![I(5), I(6), I(7)]);
             assert_eq!(call(&mut w, hero, GET_ARRAY_SIZE, &[a]), [I(3)]);
         }
 
@@ -8126,24 +8127,24 @@ mod tests {
             let (mut w, _) = world();
             let hero = w.hero();
             let cases = [
-                crate::scripting::value::Value::Array(0x41, vec![F(1.0), F(2.0)]),
-                crate::scripting::value::Value::Array(0x42, vec![s("a"), s("b")]),
-                crate::scripting::value::Value::Array(0x43, vec![O(hero), O(OBJECT_INVALID)]),
-                crate::scripting::value::Value::Array(
+                crate::scripting::value::Value::array(0x41, vec![F(1.0), F(2.0)]),
+                crate::scripting::value::Value::array(0x42, vec![s("a"), s("b")]),
+                crate::scripting::value::Value::array(0x43, vec![O(hero), O(OBJECT_INVALID)]),
+                crate::scripting::value::Value::array(
                     0x44,
                     vec![
                         crate::scripting::value::Value::Resource(Arc::from("r")),
                         crate::scripting::value::Value::Resource(Arc::from("q")),
                     ],
                 ),
-                crate::scripting::value::Value::Array(
+                crate::scripting::value::Value::array(
                     0x53,
                     vec![
                         crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x13, id: 1 }),
                         crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x13, id: 2 }),
                     ],
                 ),
-                crate::scripting::value::Value::Array(
+                crate::scripting::value::Value::array(
                     0x59,
                     vec![
                         crate::scripting::value::Value::Engine(crate::scripting::value::Engine { kind: 0x19, id: 1 });
@@ -8172,7 +8173,7 @@ mod tests {
                         &mut w,
                         hero,
                         GET_ARRAY_SIZE,
-                        &[crate::scripting::value::Value::Array(tag, Vec::new())]
+                        &[crate::scripting::value::Value::array(tag, Vec::new())]
                     ),
                     [I(0)]
                 );

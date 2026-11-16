@@ -544,7 +544,7 @@ impl Functions<'_> {
             }
             COMMAND_MOVE_TO_MULTI_LOCATIONS => {
                 let places = match m.pop()? {
-                    Value::Array(_, elements) => elements,
+                    Value::Array(_, elements) => elements.to_vec(),
                     v => return Err(format!("a location[] wanted, {v:?} found")),
                 };
                 let mut locations = Vec::new();

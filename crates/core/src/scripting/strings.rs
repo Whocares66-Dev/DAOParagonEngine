@@ -432,7 +432,7 @@ impl Functions<'_> {
                 // used: the array pushed is built from a fresh empty vector, so vanilla answers an empty string[] whatever
                 // the string. Kept (no shipped script calls it).
                 m.pop_string()?;
-                m.push(Value::Array(STRINGS, Vec::new()));
+                m.push(Value::array(STRINGS, Vec::new()));
             }
             // IntToHexString 0x0064FBC0: handler (DAOLib dev/script_commands)
             INT_TO_HEX_STRING => {
@@ -1140,7 +1140,7 @@ mod tests {
         ]);
         assert_eq!(
             stack,
-            [Value::Array(STRINGS, Vec::new()), Value::Array(STRINGS, Vec::new())]
+            [Value::array(STRINGS, Vec::new()), Value::array(STRINGS, Vec::new())]
         );
     }
 
@@ -1169,7 +1169,7 @@ mod tests {
         for t in ["abc", "a,b", ",,,", "a b;c", " , "] {
             assert_eq!(
                 split_string_stack(t),
-                [Value::Int(9), Value::Array(STRINGS, Vec::new())],
+                [Value::Int(9), Value::array(STRINGS, Vec::new())],
                 "{t:?}"
             );
         }

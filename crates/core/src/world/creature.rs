@@ -1281,7 +1281,7 @@ impl Functions<'_> {
                 let found = source.map_or_else(Vec::new, |(area, at)| {
                     self.get_nearest_objects(area, at, from, kind, count, living, perceived, include_self, &what) // 0x00671800
                 });
-                m.push(Value::Array(0x43, found));
+                m.push(Value::array(0x43, found));
             }
             GET_NEAREST_OBJECT_TO_LOCATION => {
                 // GetNearestObjectToLocation (0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the area's X-sorted list walked
@@ -1313,7 +1313,7 @@ impl Functions<'_> {
                     |id| world.get(id).map(|o| o.position.x),
                 );
                 let found: Vec<Value> = found.into_iter().take(count).map(Value::Object).collect();
-                m.push(Value::Array(crate::game::combat::OBJECTS, found)); // StackPushArray called at 0x006718C4
+                m.push(Value::array(crate::game::combat::OBJECTS, found)); // StackPushArray called at 0x006718C4
             }
             RESET_REACTION => {
                 // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,
@@ -2657,7 +2657,7 @@ mod tests {
     fn team(w: &mut World, team: i32) -> Vec<Value> {
         let hero = w.hero();
         match call(w, hero, GET_TEAM, &[I(team), I(ObjectType::Creature.bit())]).as_slice() {
-            [Value::Array(_, members)] => members.clone(),
+            [Value::Array(_, members)] => members.to_vec(),
             other => panic!("GetTeam answers one array, not {other:?}"),
         }
     }
@@ -5226,9 +5226,9 @@ mod tests {
             let args = [O(me), Value::String("bookcase_2".into()), I(-1), I(1), I(0), I(0), I(0)];
             call(w, me, GET_NEAREST_OBJECT_BY_TAG, &args)
         };
-        assert_eq!(by_tag(&mut w), [Value::Array(0x43, vec![O(case)])]);
+        assert_eq!(by_tag(&mut w), [Value::array(0x43, vec![O(case)])]);
         let any = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
-        assert_eq!(any, [Value::Array(0x43, vec![])]);
+        assert_eq!(any, [Value::array(0x43, vec![])]);
     }
 
     #[test]
@@ -6776,7 +6776,7 @@ mod tests {
         const ALL: i32 = -1;
         const CREATURE: i32 = 32;
         let ids = |v: Vec<Value>| match v.into_iter().next() {
-            Some(Value::Array(_, items)) => items,
+            Some(Value::Array(_, items)) => items.to_vec(),
             other => panic!("{other:?}"),
         };
         // ByHostility(TRUE), perceived: only what `me` perceives; none yet.
@@ -6842,7 +6842,7 @@ mod tests {
 
     fn nearest_ids(v: Vec<Value>) -> Vec<Value> {
         match v.as_slice() {
-            [Value::Array(0x43, items)] => items.clone(),
+            [Value::Array(0x43, items)] => items.to_vec(),
             other => panic!("{other:?}"),
         }
     }
@@ -6907,7 +6907,7 @@ mod tests {
             GET_NEAREST_OBJECT,
             &[O(area), I(-1), I(5), I(0), I(0), I(0)],
         );
-        assert_eq!(got, [Value::Array(0x43, vec![])]);
+        assert_eq!(got, [Value::array(0x43, vec![])]);
     }
 
     /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds nothing,
@@ -6918,7 +6918,7 @@ mod tests {
         let me = w.add(ObjectType::Creature, "me", "", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "other", "", w.module(), Vec3::new(1.0, 0.0, 0.0));
         let got = call(&mut w, me, GET_NEAREST_OBJECT, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
-        assert_eq!(got, [Value::Array(0x43, vec![])]);
+        assert_eq!(got, [Value::array(0x43, vec![])]);
     }
 
     /// 434 pops a location (0x006715DC), then the type mask and the count, and searches the location's area from the
@@ -6957,7 +6957,7 @@ mod tests {
         let l = place(&mut w, nowhere, Vec3::new(0.5, 0.0, 0.0));
         let command = crate::scripting::commands::GET_NEAREST_OBJECT_TO_LOCATION;
         let got = call(&mut w, me, command, &[l, I(-1), I(5)]);
-        assert_eq!(got, [Value::Array(0x43, vec![])]);
+        assert_eq!(got, [Value::array(0x43, vec![])]);
     }
 
     /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FEEC to 0x0067FEFE): the candidate's type bit must be in the mask; -1 holds
@@ -8160,13 +8160,13 @@ mod tests {
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
         };
-        assert_eq!(ids, &[O(left), O(right)]);
+        assert_eq!(ids.to_vec(), [O(left), O(right)]);
         // 0x00671828: the caller keeps the first `count`.
         let found = crate::test_support::call(&mut w, hero, 433, &[O(source), I(-1), I(1), I(0), I(0), I(0)]);
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
         };
-        assert_eq!(ids, &[O(left)]);
+        assert_eq!(ids.to_vec(), [O(left)]);
         // The walk goes -2 before +2: two at one distance on the far sides come back left first, though the right's id is lower.
         let (mut w, area) = crate::test_support::world();
         let hero = w.hero();
@@ -8178,7 +8178,7 @@ mod tests {
         let [Value::Array(_, ids)] = &found[..] else {
             panic!("{found:?}")
         };
-        assert_eq!(ids, &[O(near), O(far), O(right)]);
+        assert_eq!(ids.to_vec(), [O(near), O(far), O(right)]);
     }
 
     /// `GetNearestObjects` (0x006849C0, 0x00684AEE: the source's index in the area's list is past its end): a source that is not

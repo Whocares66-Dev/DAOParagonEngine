@@ -116,7 +116,7 @@ impl Declared {
             Self::Vector => vec![Value::Float(0.0); 3],
             Self::Resource => vec![Value::Resource(text.into())],
             Self::Engine(kind) => vec![Value::Engine(Engine { kind, id: 0 })],
-            Self::Array(tag) => vec![Value::Array(tag, Vec::new())],
+            Self::Array(tag) => vec![Value::array(tag, Vec::new())],
             Self::Any => any.argument(valid, creature, any),
         }
     }

@@ -111,7 +111,7 @@ fn stores_keep_their_values() {
     // No item: no sub-items, no stack, cannot be used.
     assert_eq!(
         call(&mut w, store, 821, &[O(OBJECT_INVALID)]),
-        [Value::Array(0x43, vec![])]
+        [Value::array(0x43, vec![])]
     );
     assert_eq!(call(&mut w, store, 299, &[O(OBJECT_INVALID)]), [I(0)]);
     assert_eq!(call(&mut w, store, 812, &[O(store), O(OBJECT_INVALID)]), [I(0)]);
@@ -926,11 +926,11 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     // GetItemVisualEffectsIDs: the record's type-4 ids (0x00673BE0); a creature's, none.
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
-        [Value::Array(0x40, vec![I(e.id)])]
+        [Value::array(0x40, vec![I(e.id)])]
     );
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(c)]),
-        [Value::Array(0x40, vec![])]
+        [Value::array(0x40, vec![])]
     );
     // Equipped in a slot other than the weapons': the record replayed, the item the effect's holder.
     call(&mut w, &data, c, EQUIP_ITEM, &[O(c), O(boots), I(255), I(-1)]);
@@ -952,7 +952,7 @@ fn item_visual_effects_stored_replayed_on_equip_and_removed_by_id() {
     );
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
-        [Value::Array(0x40, vec![I(e.id), I(e2.id)])]
+        [Value::array(0x40, vec![I(e.id), I(e2.id)])]
     );
     // Removed by its id, not by its row.
     call(&mut w, &data, c, REMOVE_ITEM_VISUAL_EFFECT, &[O(boots), I(78)]);
@@ -1225,7 +1225,7 @@ fn listed(w: &mut World, data: &Tables, of: u32, option: i32) -> Vec<Value> {
     let [Value::Array(_, items)] = &v[..] else {
         panic!("{v:?}")
     };
-    items.clone()
+    items.to_vec()
 }
 
 /// GetItemsInInventory (0x00672410): a tag is matched exactly (case too); bIgnorePlotItems lists the backpack
@@ -1265,7 +1265,7 @@ fn items_in_inventory_filters_as_the_exe_does() {
         let [Value::Array(_, items)] = &v[..] else {
             panic!("{v:?}")
         };
-        items.clone()
+        items.to_vec()
     };
     assert_eq!(list(&mut w, c, 0, 0, "Bag", 0), [O(robe)]);
     assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(robe), O(sword)]);
@@ -5647,7 +5647,7 @@ fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn()
     let Value::Array(_, ids) = call(&mut w, &data, c, GET_ITEM_PROPERTIES, &[O(robe), I(0)]).remove(0) else {
         panic!()
     };
-    assert_eq!(ids, [I(1002), I(4001), I(1003)]);
+    assert_eq!(ids.to_vec(), [I(1002), I(4001), I(1003)]);
     // In the backpack: nothing on the wearer.
     assert!(willpower_effects(&w, c).is_empty());
     // Worn: the passive row's effect (an EQUIPPED modify property: 2 power of 1 per power on property 3), not
@@ -10723,7 +10723,7 @@ fn listed_vfx_ids(w: &mut World, data: &Tables, c: u32, item: u32) -> Vec<Value>
     let [Value::Array(0x40, ids)] = &got[..] else {
         panic!("{got:?}")
     };
-    ids.clone()
+    ids.to_vec()
 }
 
 /// The record GetItemVisualEffectsIDs reads is the one AddItemVisualEffect writes into: the effect added is listed, by the
@@ -13045,12 +13045,12 @@ fn get_item_sub_items_0x00670be0_lists_the_item_runes_in_slot_order() {
     with_runes(&mut w, sword, &[arrows, c]);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
-        [Value::Array(0x43, vec![O(arrows), O(c)])]
+        [Value::array(0x43, vec![O(arrows), O(c)])]
     );
     with_runes(&mut w, sword, &[]);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
-        [Value::Array(0x43, vec![])]
+        [Value::array(0x43, vec![])]
     );
 }
 
@@ -13063,7 +13063,7 @@ fn get_item_sub_items_0x00670be0_keeps_an_empty_slot_as_object_invalid() {
     with_runes(&mut w, sword, &[OBJECT_INVALID, arrows, OBJECT_INVALID]);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(sword)]),
-        [Value::Array(
+        [Value::array(
             0x43,
             vec![O(OBJECT_INVALID), O(arrows), O(OBJECT_INVALID)]
         )]
@@ -13080,7 +13080,7 @@ fn get_item_sub_items_0x00670be0_answers_an_empty_object_array_for_no_item() {
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(
             call(&mut w, &data, c, GET_ITEM_SUB_ITEMS, &[O(o)]),
-            [Value::Array(0x43, vec![])]
+            [Value::array(0x43, vec![])]
         );
     }
 }
@@ -13094,7 +13094,7 @@ fn get_item_sub_items_0x00670be0_pops_one_object_and_pushes_one_array() {
     with_runes(&mut w, sword, &[arrows]);
     assert_eq!(
         call_over(&mut w, &data, c, GET_ITEM_SUB_ITEMS, Some(I(77)), &[O(sword)]),
-        [I(77), Value::Array(0x43, vec![O(arrows)])]
+        [I(77), Value::array(0x43, vec![O(arrows)])]
     );
     assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().runes, [arrows]);
 }
@@ -13121,7 +13121,7 @@ fn get_item_vfxs_0x00673be0_lists_the_visual_effect_ids_in_record_order() {
     }
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
-        [Value::Array(0x40, vec![I(30), I(10), I(20)])]
+        [Value::array(0x40, vec![I(30), I(10), I(20)])]
     );
 }
 
@@ -13137,13 +13137,13 @@ fn get_item_vfxs_0x00673be0_leaves_out_effects_of_other_types() {
     put_effect(&mut w, boots, 3, 5);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(boots)]),
-        [Value::Array(0x40, vec![I(2)])]
+        [Value::array(0x40, vec![I(2)])]
     );
     let plain = backpack_boots(&mut w, &data, c);
     put_effect(&mut w, plain, 4, 2);
     assert_eq!(
         call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(plain)]),
-        [Value::Array(0x40, vec![])]
+        [Value::array(0x40, vec![])]
     );
 }
 
@@ -13159,7 +13159,7 @@ fn get_item_vfxs_0x00673be0_answers_an_empty_int_array_for_no_item() {
     for o in [c, area, OBJECT_INVALID] {
         assert_eq!(
             call(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, &[O(o)]),
-            [Value::Array(0x40, vec![])]
+            [Value::array(0x40, vec![])]
         );
     }
 }
@@ -13175,7 +13175,7 @@ fn get_item_vfxs_0x00673be0_pops_one_object_and_pushes_one_array() {
     put_effect(&mut w, boots, 5, crate::game::effects::TYPE_VISUAL_EFFECT);
     assert_eq!(
         call_over(&mut w, &data, c, GET_ITEM_VISUAL_EFFECTS_IDS, Some(I(77)), &[O(boots)]),
-        [I(77), Value::Array(0x40, vec![I(5)])]
+        [I(77), Value::array(0x40, vec![I(5)])]
     );
 }
 

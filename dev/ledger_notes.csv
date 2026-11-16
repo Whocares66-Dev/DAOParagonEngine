@@ -14392,7 +14392,7 @@ gog,decision,note
 0x00a2d1e0,replaced,CVirtualMachine::StackPeekString: Machine's Vec<Value> stack
 0x00a2d230,not-needed,ForScript_DebugSpawnScriptDebugger: only stores a flag for the script debugger
 0x00a2d240,replaced,CVirtualMachine::SetCommandImplementer: stores the command table's implementer; the Host trait the machine is run against.
-0x00a2d260,replaced,ScriptArray::ScriptArray_copy: copies an array; Value::Array is a Vec and clones.
+0x00a2d260,replaced,ScriptArray::ScriptArray_copy: another reference to the same elements; Value::Array's Elements is a shared handle and its clone is that copy (scripting/value.rs).
 0x00a2d330,replaced,"ScriptArray::GetIntVector: the typed vector of an int array; Value::Array(tag, Vec<Value>)."
 0x00a2d350,replaced,"ScriptArray::GetFloatVector: the typed vector of a float array; Value::Array(tag, Vec<Value>)."
 0x00a2d370,replaced,"ScriptArray::GetStringVector: the typed vector of a string array; Value::Array(tag, Vec<Value>)."

@@ -7253,7 +7253,7 @@ mod tests {
     /// The ids in the one object array the command pushed (0x006714AF).
     fn pushed_ids(got: &[Value]) -> Vec<u32> {
         match got {
-            [Value::Array(_, items)] => items.iter().map(|v| v.object().expect("an object")).collect(),
+            [Value::Array(_, items)] => items.to_vec().iter().map(|v| v.object().expect("an object")).collect(),
             other => panic!("one array wanted, {other:?} found"),
         }
     }

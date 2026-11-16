@@ -350,7 +350,7 @@ impl Functions<'_> {
                     .into_iter()
                     .map(Value::Int)
                     .collect();
-                m.push(Value::Array(0x40, ids));
+                m.push(Value::array(0x40, ids));
             }
         }
         Ok(())
@@ -1444,7 +1444,7 @@ mod tests {
         m.push(Value::Object(item));
         f.item_property_function(&mut m, GET_ITEM_PROPERTIES).unwrap();
         match m.pop().unwrap() {
-            Value::Array(0x40, ids) => ids.iter().map(|v| v.int().unwrap()).collect(),
+            Value::Array(0x40, ids) => ids.to_vec().iter().map(|v| v.int().unwrap()).collect(),
             v => panic!("an int array wanted, {v:?} found"),
         }
     }

@@ -18553,7 +18553,7 @@ Scripting,0x00a2d1b0,32490,CVirtualMachine::GetReturnInteger,ported,crates/core/
 Scripting,0x00a2d1e0,32491,CVirtualMachine::StackPeekString,replaced,crates/core/src/scripting/functions.rs,yes,CVirtualMachine::StackPeekString: Machine's Vec<Value> stack
 Scripting,0x00a2d230,32492,CVirtualMachine::RequestDebuggerBreak,not-needed,,,ForScript_DebugSpawnScriptDebugger: only stores a flag for the script debugger
 Scripting,0x00a2d240,32493,CVirtualMachine::SetCommandImplementer,replaced,,,CVirtualMachine::SetCommandImplementer: stores the command table's implementer; the Host trait the machine is run against.
-Scripting,0x00a2d260,32494,ScriptArray::ScriptArray_copy,replaced,,,ScriptArray::ScriptArray_copy: copies an array; Value::Array is a Vec and clones.
+Scripting,0x00a2d260,32494,ScriptArray::ScriptArray_copy,replaced,,,ScriptArray::ScriptArray_copy: another reference to the same elements; Value::Array's Elements is a shared handle and its clone is that copy (scripting/value.rs).
 Scripting,0x00a2d330,32495,ScriptArray::GetIntVector,replaced,,,"ScriptArray::GetIntVector: the typed vector of an int array; Value::Array(tag, Vec<Value>)."
 Scripting,0x00a2d350,32496,ScriptArray::GetFloatVector,replaced,,,"ScriptArray::GetFloatVector: the typed vector of a float array; Value::Array(tag, Vec<Value>)."
 Scripting,0x00a2d370,32497,ScriptArray::GetStringVector,replaced,,,"ScriptArray::GetStringVector: the typed vector of a string array; Value::Array(tag, Vec<Value>)."

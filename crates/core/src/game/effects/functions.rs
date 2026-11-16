@@ -415,7 +415,7 @@ impl Functions<'_> {
                         .collect()
                 });
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
-                m.push(Value::Array(0x53, handles));
+                m.push(Value::array(0x53, handles));
             }
             GET_HAS_EFFECTS => {
                 // GetHasEffects (0x00673D70, effect_access.md): valid effects alone; type 0 any;
@@ -468,7 +468,7 @@ impl Functions<'_> {
                     .filter(|e| !e.invalid && (ability == 0 || e.ability == ability))
                     .collect();
                 let handles = found.into_iter().map(|e| self.keep_effect(e)).collect();
-                m.push(Value::Array(0x53, handles));
+                m.push(Value::array(0x53, handles));
             }
             HAS_DEATH_EFFECT => {
                 // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib dev/script_commands/stats.md): the creature's top
@@ -5066,7 +5066,8 @@ mod tests {
             match &stack[..] {
                 [Value::Array(t, held)] => {
                     assert_eq!(*t, EFFECT_ARRAY);
-                    held.iter()
+                    held.to_vec()
+                        .iter()
                         .map(|v| match v {
                             Value::Engine(Engine { id, .. }) => match w.engine(*id) {
                                 Some(EngineData::Effect(e)) => e.id,
@@ -5287,7 +5288,8 @@ mod tests {
             match &stack[..] {
                 [Value::Array(t, held)] => {
                     assert_eq!(*t, EFFECT_ARRAY);
-                    held.iter()
+                    held.to_vec()
+                        .iter()
                         .map(|v| match v {
                             Value::Engine(Engine { id, .. }) => match w.engine(*id) {
                                 Some(EngineData::Effect(e)) => e.id,

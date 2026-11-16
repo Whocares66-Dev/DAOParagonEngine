@@ -1417,7 +1417,7 @@ fn multi_move(w: &mut World, positions: &[Vec3], run: i32, first: i32, looped: i
         w,
         c,
         COMMAND_MOVE_TO_MULTI_LOCATIONS,
-        &[Value::Array(0x41, places), I(run), I(first), I(looped)],
+        &[Value::array(0x41, places), I(run), I(first), I(looped)],
     )
     .remove(0);
     command(w, &v)
@@ -1529,7 +1529,7 @@ fn constructors_as_the_exe_fills_them() {
     );
     // MoveToMultiLocations: the first place lowered to the last.
     let here = call(&mut w, c, GET_LOCATION, &[O(c)]).remove(0);
-    let places = Value::Array(0x41, vec![here.clone(), here]);
+    let places = Value::array(0x41, vec![here.clone(), here]);
     let multi = call(&mut w, c, COMMAND_MOVE_TO_MULTI_LOCATIONS, &[places, I(1), I(5), I(1)]).remove(0);
     let multi = command(&w, &multi);
     assert_eq!(multi.ints[4..], [2, 1, 1]);
@@ -2138,7 +2138,7 @@ fn remove_from_area_0x00697060_takes_the_object_off_its_team() {
     let d = w.add(ObjectType::Creature, "d", "d", here, Vec3::ZERO);
     w.get_mut(d).unwrap().state.insert("team", TEAM);
     let team = |w: &mut World| call(w, c, crate::scripting::commands::GET_TEAM, &[I(TEAM)]);
-    assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l == &[O(d)]));
+    assert!(matches!(&team(&mut w)[..], [Value::Array(_, l)] if l.to_vec() == [O(d)]));
     crate::game::commands::functions::set_location(
         &mut Functions::new(&mut w),
         d,
