@@ -286,6 +286,13 @@ pub fn handle_message_perform_ability_message(
 /// holds none, as `OnSelectionChanged` sets it) is selected as a click selects it (`CCParty::Select(id, 0)`, 0x007181AD), and
 /// the answer is whether a `HideFullScreenGUIMessage` goes to the controller (0x007181DD): back to the world to pick the
 /// target. The message is handled either way (`MOV AL,0x1` at 0x007181F6).
+///
+/// Not made: the JZ at 0x00718148 for a controller with no current mode (its +0x74, the pointer `TakeRequest` 0x00640C60
+/// and the controller's update test), which the GUI mode handling this message is; the JZ at 0x00718194 past the select
+/// for a null GUI system (the app's +0x158), which lives as long as the app and whose `SelectDefaultCharacter` the GUI
+/// mode's enter has called (0x007188A3); and a base mode (+0x8C) other than explore or combat, whose own slot 0x64 and
+/// handler would answer: the fly and fixed cameras are the console's, and the dead mode's input group lets through only
+/// the Escape menu (`PopGUIScreenMessage`, input/tables.rs), no screen with an ability to use.
 pub fn handle_message_perform_ability_message_gui(
     f: &mut crate::vm::functions::Functions<'_>,
     in_targeting_mode: bool,
