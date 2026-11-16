@@ -24,7 +24,7 @@
 //! engine keeps a list it fast-loaded as well, which is not modelled).
 
 use crate::scripting::ScriptWorld;
-use crate::world::level::{LevelRoot, ModuleLoaded};
+use crate::world::level::{LevelRoot, module_events::ModuleLoaded};
 use bevy::prelude::*;
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::{Render, RenderApp, RenderSystems};

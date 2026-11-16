@@ -566,7 +566,7 @@ fn gait_and_vegetation(
         Entity,
         &GlobalTransform,
         &ScriptObject,
-        Option<&crate::world::level::Walker>,
+        Option<&crate::world::level::hero::Walker>,
     )>,
 ) {
     let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
@@ -622,7 +622,7 @@ fn update_sound_emitters(
     mut mixer: ResMut<Mixer>,
     mut voices: ResMut<Voices>,
     creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
-    weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
+    weapons: crate::creature::figure::Figured<&crate::world::level::creature_spawn::Weapons>,
     models: Query<&GlobalTransform>,
 ) {
     use paragon_core::audio::emitters::{body_emitter_at, emitters_take_reverb, weapon_emitter_at};
@@ -648,7 +648,11 @@ fn update_sound_emitters(
         // `AnimBaseWield::GetWeapon(3)` (0x006AA690): the model in the main hand's slot, where the figure wields.
         let main_hand = weapons
             .of(entity)
-            .and_then(|held| held.0.iter().find(|h| h.slot == crate::world::level::MAIN_HAND_SLOT))
+            .and_then(|held| {
+                held.0
+                    .iter()
+                    .find(|h| h.slot == crate::world::level::creature_spawn::MAIN_HAND_SLOT)
+            })
             .and_then(|h| models.get(h.holder).ok())
             .map(|m| game_at(m).core());
         let weapon = weapon_emitter_at(body.core(), main_hand).glam();
@@ -1228,7 +1232,7 @@ mod tests {
     /// The movement state byte the walk/run parameter ramps by (0x006AD8F0): 1 walking, 2 running, 0 standing.
     #[test]
     fn the_sound_state_is_the_controllers() {
-        use crate::world::level::Walker;
+        use crate::world::level::hero::Walker;
         use paragon_core::ai::movement::Motion;
         let mut w = Walker::default();
         assert_eq!(w.sound_state(), 0);

@@ -1090,7 +1090,7 @@ pub(crate) fn placeable_shapes(
         }
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
         // already tried, with or without a .phy, is not asked again).
-        let corpse = crate::world::level::corpse_model_of(&install.0, o);
+        let corpse = crate::world::level::drawing::corpse_model_of(&install.0, o);
         if let Some(model) = &corpse
             && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
             && !models.contains_key(&(o.appearance, model.clone()))

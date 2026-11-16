@@ -26,11 +26,11 @@ pub(crate) fn remote_materials(
     mut laid: Local<HashMap<Entity, Entity>>,
     mut effects: Query<(Entity, &mut VisualEffect)>,
     children: Query<&Children>,
-    handles: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
+    handles: Query<&MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
     paths: Query<&crate::render::render_path::PathMaterials>,
     faded: Query<&crate::render::material_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
-    mut materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    mut materials: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
     install: Res<crate::world::level::Install>,
     defaults: Res<crate::render::material::DefaultTextures>,
     mut images: ResMut<Assets<Image>>,
@@ -139,25 +139,27 @@ pub(crate) fn remote_materials(
         );
         let decal = decals
             .entry(file.clone())
-            .or_insert_with(|| match crate::world::level::read_image(&install.0, &file, false) {
-                Ok(image) => images.add(image),
-                Err(e) => {
-                    warn!("remote material decal {file}: {e}");
-                    defaults.white.clone()
-                }
-            })
+            .or_insert_with(
+                || match crate::world::level::pictures::read_image(&install.0, &file, false) {
+                    Ok(image) => images.add(image),
+                    Err(e) => {
+                        warn!("remote material decal {file}: {e}");
+                        defaults.white.clone()
+                    }
+                },
+            )
             .clone();
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
         wanted.insert(
             owner,
             (
-                crate::render::material::provide_remote_material_params(Some(&r), None),
+                crate::render::material::character::provide_remote_material_params(Some(&r), None),
                 decal,
             ),
         );
     }
     let none = (
-        crate::render::material::provide_remote_material_params(None, None),
+        crate::render::material::character::provide_remote_material_params(None, None),
         defaults.white.clone(),
     );
     let mut set = |owner: Entity, (rmp, decal): &([Vec4; 2], Handle<Image>)| {

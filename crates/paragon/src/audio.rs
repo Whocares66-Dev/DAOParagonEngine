@@ -403,7 +403,7 @@ pub(crate) fn speak(
     speakers: Query<(&crate::scripting::ScriptObject, &GlobalTransform)>,
     (world, paper): (
         Option<Res<crate::scripting::ScriptWorld>>,
-        Query<(), With<crate::world::level::Paperdoll>>,
+        Query<(), With<crate::world::level::figures::Paperdoll>>,
     ),
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");

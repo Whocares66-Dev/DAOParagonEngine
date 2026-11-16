@@ -66,7 +66,7 @@ impl Plugin for PicturePlugin {
                 capture
                     .after(Core3dSystems::PostProcess)
                     .after(bevy::ui_render::ui_pass)
-                    .before(crate::ui::gui::interface_over_frame),
+                    .before(crate::ui::gui::frame::interface_over_frame),
             );
             render.add_systems(bevy::render::Render, read_back.in_set(RenderSystems::Cleanup));
         }

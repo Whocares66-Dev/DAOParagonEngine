@@ -39,7 +39,7 @@
 //! The hooks run in [`hooks`], a frame after the change at the earliest, where the engine runs them in the call that shows or
 //! closes: the one difference of timing, which no scene's hook reads (each reads the state the change left).
 
-use crate::ui::gui::{Cx, SharedTree};
+use crate::ui::gui::{SharedTree, dispatch::Cx};
 use bevy::prelude::*;
 use paragon_core::gui::scenes::SCENES;
 use paragon_core::gui::system::edges;
@@ -53,7 +53,7 @@ pub(crate) fn on_show(screen: Screen) -> Option<Hook> {
     match screen {
         Screen::Options => Some(crate::ui::options_menu::show),
         Screen::PartyPicker => Some(crate::ui::party::scene::on_show),
-        Screen::CharacterRecord => Some(crate::ui::gui::character_record_show),
+        Screen::CharacterRecord => Some(crate::ui::gui::screen_messages::character_record_show),
         _ => None,
     }
 }
@@ -81,7 +81,7 @@ pub(crate) fn hooks(
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Res<crate::conversation::dialogue::Talks>,
     mut job: ResMut<crate::ui::saves::SaveJob>,
-    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     mut was: Local<[bool; SCENES.len()]>,
 ) {
     let now: Vec<bool> = {

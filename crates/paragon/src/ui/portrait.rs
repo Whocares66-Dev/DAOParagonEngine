@@ -36,10 +36,10 @@
 //!
 //! A creature with no head node is framed from the scene's origin, as PlaceCamera leaves the head's place there (0x007F356C).
 
-use crate::render::material::{DaoCharacter, DaoCharacterParams};
+use crate::render::material::{character::DaoCharacter, character::DaoCharacterParams};
 use crate::scripting::ScriptObject;
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{Install, Paperdoll};
+use crate::world::level::{Install, figures::Paperdoll};
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
@@ -201,7 +201,7 @@ impl Plugin for PortraitPlugin {
 /// head's recipe, and Paragon has no GFF4 writer nor the recipe whole (core's `CharData::for_writing`), so the step
 /// only says where the file would go.
 fn char_gen_save_info(
-    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     world: Res<crate::scripting::ScriptWorld>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     mut saving: Option<ResMut<crate::save::saving::Saving>>,
@@ -260,7 +260,7 @@ fn char_gen_save_info(
 /// (ui/paperdoll.rs, `CharGenScreenshot::save`).
 fn update_character_portrait(
     mut commands: Commands,
-    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     world: Res<crate::scripting::ScriptWorld>,
     mut folder: ResMut<crate::save::savewrite::HeroFolder>,
     names: Res<PortraitNames>,
@@ -318,7 +318,7 @@ fn update_character_portrait(
 /// which names and makes that folder, so the stats are read when the pictures are written. The file is opened as the
 /// exe opens it, with no folder made for it (`fopen_s` at 0x004B53E0): where that fails nothing is written.
 fn write_hero_stats_xml(
-    mut chargen: ResMut<crate::ui::gui::CharGenState>,
+    mut chargen: ResMut<crate::ui::gui::chargen_messages::CharGenState>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     install: Option<Res<Install>>,
     talks: Option<Res<crate::conversation::dialogue::Talks>>,
@@ -543,7 +543,7 @@ struct Figures<'w, 's> {
     meshes: Query<'w, 's, (), With<Mesh3d>>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
-    rests: Query<'w, 's, &'static crate::world::level::ClipRest>,
+    rests: Query<'w, 's, &'static crate::world::level::creature_spawn::ClipRest>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
     loaded: Option<Res<'w, crate::save::savegame::LoadedGame>>,
@@ -791,7 +791,7 @@ fn make(
             )),
             Visibility::default(),
             RenderLayers::layer(LAYER),
-            crate::world::level::Sitter {
+            crate::world::level::figures::Sitter {
                 file,
                 look,
                 cube: rig.cube.clone(),
@@ -899,7 +899,7 @@ pub(crate) fn sitter_look(
     let look = if member == world.hero() {
         crate::creature::character::hero_look(world)
     } else {
-        crate::world::level::creature_look(install, world, member)
+        crate::world::level::creature_spawn::creature_look(install, world, member)
     }
     .or_else(|| {
         let o = world.get(member)?;
@@ -974,7 +974,7 @@ pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut
 fn pose(
     clip: &Clip,
     time: f32,
-    rest: Option<&crate::world::level::ClipRest>,
+    rest: Option<&crate::world::level::creature_spawn::ClipRest>,
     bones: &HashMap<String, Entity>,
     locals: &mut Query<&mut Transform, Without<Rig>>,
 ) {

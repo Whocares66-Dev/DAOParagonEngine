@@ -26,7 +26,7 @@ use bevy::prelude::*;
 use paragon_core::gui::tree::Screen;
 
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not played).
-pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().chanters = None;
     paragon_core::scripting::functions::Functions::new(&mut cx.world.0).clear_chanter_board();
     info!("gui: chanter's board closed");

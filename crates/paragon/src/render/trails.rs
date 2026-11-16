@@ -92,7 +92,7 @@ pub fn switch_model(
 fn creatures_trails(
     world: Res<ScriptWorld>,
     creatures: Query<(&ScriptObject, &crate::creature::figure::HasFigure)>,
-    figures: Query<&crate::world::level::Weapons>,
+    figures: Query<&crate::world::level::creature_spawn::Weapons>,
     children: Query<&Children>,
     mut trails: Query<&mut WeaponTrail>,
 ) {
@@ -222,7 +222,7 @@ fn ribbon_mesh(count: usize) -> Mesh {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         // TEXCOORD0 has only u and v: the frame and the alternate's weight are the declaration's defaults, 0 and 1.
         .with_inserted_attribute(
-            crate::render::material::ATTRIBUTE_VFX_FRAME,
+            crate::render::material::effects::ATTRIBUTE_VFX_FRAME,
             vec![[0.0f32, 1.0]; vertices],
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[1.0f32; 4]; vertices])

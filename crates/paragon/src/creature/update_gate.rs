@@ -36,7 +36,7 @@
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::world::level::DrawnAs;
+use crate::world::level::creature_spawn::DrawnAs;
 use bevy::prelude::*;
 use paragon_core::ai::ai_slice::get_microseconds;
 use paragon_core::game::creature_throttle::{UpdateThrottle, byte_0xcfc_set};

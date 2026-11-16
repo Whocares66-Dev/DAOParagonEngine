@@ -13,7 +13,7 @@
 
 use crate::creature::root_motion::RootMotion;
 use crate::scripting::{ScriptObject, ScriptWorld};
-use crate::world::level::Walker;
+use crate::world::level::hero::Walker;
 use bevy::prelude::*;
 
 /// One creature's pending command ends applied (`EndShared` 0x00746900): the walker stopped unless driven, its move target

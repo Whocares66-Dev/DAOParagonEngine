@@ -1,7 +1,7 @@
 //! An effect playing (`CCVisualEffect`): its phase machine (cast, impact, duration, cessation, done), the clips of the
 //! phase cross-faded onto its nodes' transforms and its emitters', lights' and VFX meshes' live values, and its end.
 
-use crate::render::material::DaoVfxMesh;
+use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::asset::{EffectAsset, WHITE};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::start::BoundShape;
@@ -709,7 +709,7 @@ mod tests {
 
     /// An effect mesh's material, drawn under Direct3D's default state, its aur_vExternalColor `colour`.
     fn vfx_mesh_material(colour: [f32; 4]) -> DaoVfxMesh {
-        use crate::render::material::DaoVfxMeshParams;
+        use crate::render::material::effects::DaoVfxMeshParams;
         use daolib_sys::{RenderState, SAMPLER_STAGES, SAMPLER_STATE_COUNT, STATE_COUNT};
         DaoVfxMesh {
             params: DaoVfxMeshParams {

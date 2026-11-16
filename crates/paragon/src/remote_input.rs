@@ -179,9 +179,9 @@ pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         // The interface reads this pointer first; without the interface there is none to give it to.
         #[cfg(feature = "gui")]
         {
-            world.init_resource::<crate::ui::gui::GuiInput>();
+            world.init_resource::<crate::ui::gui::remote_hooks::GuiInput>();
             world
-                .resource_mut::<crate::ui::gui::GuiInput>()
+                .resource_mut::<crate::ui::gui::remote_hooks::GuiInput>()
                 .point(f64::from(x * scale), f64::from(y * scale));
         }
         world.write_message(CursorMoved {

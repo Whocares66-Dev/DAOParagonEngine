@@ -38,8 +38,8 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 
 | Subsystem | Functions | Leads | Named | Read | Reconciled | Cited | Ported | Decision | Where | Why |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
-| ThirdParty:Scaleform | 4650 | 0 | 227 | 81 | 53 | 17 | 0 | needed | #19 | the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference |
-| ThirdParty:Fesl | 1210 | 0 | 1 | 6 | 0 | 0 | 0 | not needed |  | EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content |
+| ThirdParty:Scaleform | 4650 | 0 | 228 | 81 | 53 | 17 | 0 | needed | #19 | the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference |
+| ThirdParty:Fesl | 1210 | 0 | 5 | 6 | 0 | 0 | 0 | not needed |  | EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content |
 | ThirdParty:PhysX | 1108 | 0 | 333 | 18 | 16 | 0 | 0 | partial | native/physx.cmake; native/physx_queries.cpp; #306 | the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries, BVHs and SDK character controller; DAOLib retains asset decoding; gameplay dynamics are not simulated yet |
 | ThirdParty:FaceFX | 605 | 0 | 34 | 15 | 9 | 4 | 0 | needed | #33 | lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime |
 | ThirdParty:libjpeg | 293 | 0 | 0 | 0 | 0 | 0 | 0 | replaced | DAOLib core and Rust crates | JPEG images in the game's data |

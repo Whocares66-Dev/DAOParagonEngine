@@ -172,7 +172,7 @@ pub(crate) fn pointer(
     talks: Res<crate::conversation::dialogue::Talks>,
     portraits: Res<crate::ui::portrait::PortraitNames>,
     mut gui: ResMut<crate::ui::hud::GuiTaken>,
-    mut remote: ResMut<crate::ui::gui::GuiInput>,
+    mut remote: ResMut<crate::ui::gui::remote_hooks::GuiInput>,
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
@@ -310,7 +310,7 @@ pub(crate) fn pointer(
 }
 
 pub(crate) mod scene {
-    use crate::ui::gui::Cx;
+    use crate::ui::gui::dispatch::Cx;
 
     /// `GUIPartyPicker::OnShow` (0x0072B5B0), as the scene comes up: the list is built (`CCParty::BuildPartyPickerList`, `open`), the
     /// application's pause is kept and lifted (`SetPaused(0)`).

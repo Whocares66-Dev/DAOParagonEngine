@@ -16,7 +16,7 @@
 //! The blended objects are drawn farthest first by the eye's distance from each one's node, not by Bevy's planar depth
 //! ([`order_transparent`], #430).
 
-use crate::render::material::{DaoCharacter, DaoVfxMesh};
+use crate::render::material::{character::DaoCharacter, effects::DaoVfxMesh};
 use bevy::core_pipeline::core_3d::{Opaque3d, Transparent3d, TransparentSortingInfo3d};
 use bevy::pbr::{MeshInputUniform, MeshUniform, RenderMeshInstances, get_mesh_instance_world_from_local};
 use bevy::prelude::*;

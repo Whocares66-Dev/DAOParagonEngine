@@ -3,7 +3,7 @@
 //! emitters are born on (`BindEmittersToPhysics` 0x0054DD80).
 
 use crate::creature::model_parts::{CrustHook, PhysicsPart};
-use crate::render::material::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
+use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectAsset, EffectLibrary};
 use crate::render::vfx::emitter::EmitterSim;
@@ -79,7 +79,7 @@ pub(crate) struct OwnerParts<'w, 's> {
     parts: Query<'w, 's, &'static PhysicsPart>,
     names: Query<'w, 's, &'static Name>,
     parents: Query<'w, 's, &'static ChildOf>,
-    weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::Weapons>,
+    weapons: crate::creature::figure::Figured<'w, 's, &'static crate::world::level::creature_spawn::Weapons>,
     markers: Res<'w, MoveMarkers>,
 }
 
@@ -89,7 +89,7 @@ pub(crate) struct OwnerParts<'w, 's> {
 #[derive(SystemParam)]
 pub(crate) struct PictureEvents<'w, 's> {
     placed: Query<'w, 's, &'static ScriptObject, Added<ScriptObject>>,
-    rewielded: Query<'w, 's, Entity, Changed<crate::world::level::Weapons>>,
+    rewielded: Query<'w, 's, Entity, Changed<crate::world::level::creature_spawn::Weapons>>,
     shown: Res<'w, crate::world::level::ShownArea>,
     shown_area: Local<'s, Option<u32>>,
     carried: Local<'s, Vec<((u32, i32), bool)>>,
@@ -928,8 +928,8 @@ pub(crate) fn start_paperdoll_effects(
     figures: Query<
         (
             Entity,
-            Option<&crate::world::level::Paperdoll>,
-            Option<&crate::world::level::ClipTree>,
+            Option<&crate::world::level::figures::Paperdoll>,
+            Option<&crate::world::level::creature_spawn::ClipTree>,
             &PaperEffects,
         ),
         (Without<PaperEffectsStarted>, With<Children>),

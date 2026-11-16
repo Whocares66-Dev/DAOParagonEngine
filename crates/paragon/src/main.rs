@@ -62,7 +62,7 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
         // with another figure's counted as often as it was asked for (world::level::REUSED_BAKES).
-        let reused: Vec<&Image> = std::mem::take(&mut *world::level::REUSED_BAKES.lock().unwrap())
+        let reused: Vec<&Image> = std::mem::take(&mut *world::level::pictures::REUSED_BAKES.lock().unwrap())
             .into_iter()
             .filter_map(|id| images.get(id))
             .collect();
@@ -70,13 +70,15 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             .iter()
             .map(|(_, image)| image)
             .chain(reused.iter().copied())
-            .fold(0u64, |sum, image| sum.wrapping_add(world::level::picture_hash(image)));
+            .fold(0u64, |sum, image| {
+                sum.wrapping_add(world::level::pictures::picture_hash(image))
+            });
         info!(
             "{} pictures ({} of them shared bakes asked again), hash {sum:016x}",
             images.len() + reused.len(),
             reused.len()
         );
-        world::level::report_pictures("at the first frame");
+        world::level::pictures::report_pictures("at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
         info!("{}", daolib_sys::profile::take_report());
@@ -445,7 +447,7 @@ fn main() -> AppExit {
     .insert_resource(LevelName(level))
     .init_resource::<LevelBounds>()
     .insert_resource(render::render_path::AreaLight {
-        ambient: world::level::ambient_override(),
+        ambient: world::level::lights::ambient_override(),
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(world::level::AreaToShow(area))
@@ -457,7 +459,12 @@ fn main() -> AppExit {
     })
     .add_systems(
         Startup,
-        (world::level::spawn_level, world::level::spawn_area, spawn_camera).chain(),
+        (
+            world::level::layout::spawn_level,
+            world::level::area_contents::spawn_area,
+            spawn_camera,
+        )
+            .chain(),
     );
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
@@ -467,7 +474,7 @@ fn main() -> AppExit {
             Some(Vec2::new(h.position[0], h.position[1])),
             Some(save::savegame::hero_turn(h.orientation)),
         ));
-        app.insert_resource(world::level::ModuleLoaded {
+        app.insert_resource(world::level::module_events::ModuleLoaded {
             sent: false,
             from_save: true,
             held: false,
@@ -477,7 +484,7 @@ fn main() -> AppExit {
     } else if start_menu {
         // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's explore
         // camera follows the hero creation makes.
-        app.insert_resource(world::level::ModuleLoaded {
+        app.insert_resource(world::level::module_events::ModuleLoaded {
             held: true,
             ..default()
         });

@@ -21,7 +21,7 @@ pub struct TransitionPlugin;
 impl Plugin for TransitionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartAt>()
-            .init_resource::<crate::world::level::ModuleLoaded>()
+            .init_resource::<crate::world::level::module_events::ModuleLoaded>()
             .init_resource::<crate::world::level::ShownArea>()
             .init_resource::<crate::save::savegame::SaveTree>()
             .init_resource::<crate::world::area::Fixtures>()
@@ -30,12 +30,12 @@ impl Plugin for TransitionPlugin {
             .add_systems(
                 Update,
                 (
-                    crate::world::level::redraw_changed,
-                    crate::world::level::redraw_worn,
-                    crate::world::level::draw_made,
-                    crate::world::level::draw_figures,
-                    crate::world::level::draw_sitters,
-                    crate::world::level::redraw_hero,
+                    crate::world::level::redraw::redraw_changed,
+                    crate::world::level::redraw::redraw_worn,
+                    crate::world::level::drawing::draw_made,
+                    crate::world::level::figures::draw_figures,
+                    crate::world::level::figures::draw_sitters,
+                    crate::world::level::redraw::redraw_hero,
                 )
                     .chain(),
             );
@@ -80,7 +80,7 @@ fn change_area(world: &mut World) {
                     self.0.elapsed().as_secs_f32(),
                     daolib_sys::profile::take_report()
                 );
-                crate::world::level::report_pictures("after the transition");
+                crate::world::level::pictures::report_pictures("after the transition");
             }
         }
     }
@@ -125,7 +125,7 @@ fn change_area(world: &mut World) {
     };
     // The remote control answers while the load holds the main thread (#207).
     #[cfg(feature = "remote")]
-    let gate = crate::remote::LoadGate::open(world);
+    let gate = crate::remote::status::LoadGate::open(world);
     // The party is taken out of its area, which tells the area EVENT_TYPE_EXIT for the controlled creature (0x0068B050):
     // by the swap of another list's first step (0x006C8800 state 1, 0x006C8720), and within the list by the arrival
     // (0x006C8420 step 0xD, 0x006C73C0), whose add to the new area (slot 0xF8, CCObject::SetLocation 0x00696F90) first
@@ -193,7 +193,7 @@ fn change_area(world: &mut World) {
         world.despawn(root);
     }
     let heroes: Vec<Entity> = world
-        .query_filtered::<Entity, With<crate::world::level::Player>>()
+        .query_filtered::<Entity, With<crate::world::level::hero::Player>>()
         .iter(world)
         .collect();
     for hero in heroes {
@@ -213,7 +213,7 @@ fn change_area(world: &mut World) {
         }
     };
     let r = world
-        .run_system_cached(crate::world::level::spawn_level)
+        .run_system_cached(crate::world::level::layout::spawn_level)
         .map_err(|e| e.to_string());
     run(world, "level", r);
     let r = world
@@ -221,7 +221,7 @@ fn change_area(world: &mut World) {
         .map_err(|e| e.to_string());
     run(world, "walk grid", r);
     let r = world
-        .run_system_cached(crate::world::level::spawn_area)
+        .run_system_cached(crate::world::level::area_contents::spawn_area)
         .map_err(|e| e.to_string());
     run(world, "area", r);
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
@@ -237,13 +237,13 @@ fn change_area(world: &mut World) {
     world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
     if std::env::var_os("PARAGON_NO_CHARACTER").is_none() {
         let r = world
-            .run_system_cached(crate::world::level::spawn_character)
+            .run_system_cached(crate::world::level::hero::spawn_character)
             .map_err(|e| e.to_string());
         run(world, "character", r);
     }
     // The hero where the transition put it: a place a script or a cutscene's end left queued for it
     // (World::placed, applied in the next frame) belongs to the area left, and would pull it back.
-    let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::Player>>();
+    let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::hero::Player>>();
     if let Some(at) = heroes.iter(world).next().copied() {
         let mut script = world.resource_mut::<ScriptWorld>();
         paragon_core::world::transition::put_hero(

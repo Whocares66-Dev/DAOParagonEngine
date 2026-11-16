@@ -74,7 +74,7 @@ struct CurrentArea {
 /// `make_stage_current`, `CCArea::ActivateSavingPrevious` 0x00707040 and `RestorePreviousActive` 0x00707020).
 fn activate(
     tree: Res<SharedTree>,
-    sets: Query<&crate::world::level::StageSet>,
+    sets: Query<&crate::world::level::stage_set::StageSet>,
     mut stage: ResMut<PickerStage>,
     mut effects: ResMut<crate::render::frame::AreaFrameEffects>,
     mut grade: ResMut<crate::render::grade::AreaGradeSetting>,
@@ -250,7 +250,7 @@ fn clones(
             .and_then(|a| a.area_id)
             .and_then(|id| crate::render::grade::of_area(&install.0, id).ok());
         let layout = area.map_or_else(|| "oth999d".to_owned(), |a| a.layout);
-        commands.run_system_cached_with(crate::world::level::spawn_stage_set, (root, layout, OFFSET));
+        commands.run_system_cached_with(crate::world::level::stage_set::spawn_stage_set, (root, layout, OFFSET));
     }
     // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
     // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
@@ -332,7 +332,7 @@ fn clones(
             Visibility::Inherited,
             PickerClone(id),
             // No probe of the camp's: the stage's lights are `lighting`'s.
-            crate::world::level::Sitter {
+            crate::world::level::figures::Sitter {
                 file,
                 look,
                 cube: String::new(),
@@ -357,10 +357,10 @@ fn reveal(
     figures: Query<Entity, (With<PickerClone>, Without<Revealed>)>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
-    mut materials: Query<&mut MeshMaterial3d<crate::render::material::DaoCharacter>>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    mut static_materials: Query<&mut MeshMaterial3d<crate::render::material::DaoStatic>>,
-    mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
+    mut materials: Query<&mut MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
+    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    mut static_materials: Query<&mut MeshMaterial3d<crate::render::material::static_mesh::DaoStatic>>,
+    mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
     mut commands: Commands,
 ) {
     for figure in &figures {
@@ -543,8 +543,8 @@ fn animate(
         (
             Entity,
             &PickerClone,
-            &crate::world::level::ClipTree,
-            &crate::world::level::ClipRest,
+            &crate::world::level::creature_spawn::ClipTree,
+            &crate::world::level::creature_spawn::ClipRest,
         ),
         (With<Revealed>, Without<PickerPose>),
     >,
@@ -859,13 +859,13 @@ fn crust(
 /// colour by (rgb) and fade (alpha). The tint reaches the wielded models too (core's `set_tint`): a weapon's static
 /// materials take it as the body's character materials do.
 fn lighting(
-    sets: Query<&crate::world::level::StageSet>,
+    sets: Query<&crate::world::level::stage_set::StageSet>,
     figures: Query<(Entity, Option<&PickerPose>), With<PickerClone>>,
     children: Query<&Children>,
-    materials: Query<&MeshMaterial3d<crate::render::material::DaoCharacter>>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    static_materials: Query<&MeshMaterial3d<crate::render::material::DaoStatic>>,
-    mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
+    materials: Query<&MeshMaterial3d<crate::render::material::character::DaoCharacter>>,
+    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    static_materials: Query<&MeshMaterial3d<crate::render::material::static_mesh::DaoStatic>>,
+    mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
 ) {
     use paragon_core::game::party::selection::refresh_tint;
     use paragon_core::rendering::scene_object::ObjectTint;

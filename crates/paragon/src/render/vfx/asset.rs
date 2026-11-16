@@ -1,7 +1,7 @@
 //! An effect read once ([`EffectAsset`]): its row, its model's parts, its phases' clips with the channels they drive, and
 //! each emitter's material; and the library of the effects and materials read (`EffectLibrary`).
 
-use crate::render::material::{DaoVfx, DaoVfxMesh};
+use crate::render::material::{effects::DaoVfx, effects::DaoVfxMesh};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::materials::{VfxAssets, VfxMaterial};
 use crate::render::vfx::playing::PHASES;

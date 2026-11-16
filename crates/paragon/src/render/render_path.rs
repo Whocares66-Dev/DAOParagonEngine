@@ -3,7 +3,7 @@
 //! the mesh's `MeshMaterial3d` (the game's shader where its family is ported, a Bevy stand-in otherwise), and the camera
 //! made the game's: its 8-bit gamma frame, forward, no tonemapping.
 
-use crate::render::material::DaoStatic;
+use crate::render::material::static_mesh::DaoStatic;
 use bevy::camera::{CameraMainTextureUsages, CompositingSpace};
 use bevy::light::ShadowFilteringMethod;
 use bevy::prelude::*;
@@ -49,11 +49,11 @@ pub struct AreaLook {
     /// Colour, intensity (per metre) and cap.
     pub fog: Option<(Vec3, f32, f32)>,
     /// The sky's constants, where the level has a sky dome.
-    pub sky: Option<crate::render::material::DaoSkyParams>,
+    pub sky: Option<crate::render::material::sky::DaoSkyParams>,
     /// The clouds' constants, where the level has a sky dome.
-    pub clouds: Option<crate::render::material::DaoCloudsParams>,
+    pub clouds: Option<crate::render::material::sky::DaoCloudsParams>,
     /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
-    pub water_sky: crate::render::material::DaoSkyParams,
+    pub water_sky: crate::render::material::sky::DaoSkyParams,
     /// mml_vWaterFogParams: x the density, y the least kept.
     pub water_fog: Vec4,
 }
@@ -97,11 +97,11 @@ fn update_sky(
     mut over: ResMut<FogOverride>,
     look: Res<AreaLook>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    mut terrains: ResMut<Assets<crate::render::material::DaoTerrain>>,
-    mut vistas: ResMut<Assets<crate::render::material::DaoVista>>,
-    mut trees: ResMut<Assets<crate::render::material::DaoTree>>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    mut skies: ResMut<Assets<crate::render::material::DaoSky>>,
+    mut terrains: ResMut<Assets<crate::render::material::terrain::DaoTerrain>>,
+    mut vistas: ResMut<Assets<crate::render::material::terrain::DaoVista>>,
+    mut trees: ResMut<Assets<crate::render::material::tree::DaoTree>>,
+    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    mut skies: ResMut<Assets<crate::render::material::sky::DaoSky>>,
 ) {
     // A new area's look matters only while an override stands (the materials are made with the area's own otherwise).
     let mut changed = look.is_changed() && over.0.is_some();
@@ -156,16 +156,16 @@ fn update_sky(
 #[derive(Clone, Debug)]
 pub enum Vanilla {
     Static(Handle<DaoStatic>),
-    Character(Handle<crate::render::material::DaoCharacter>),
-    Terrain(Handle<crate::render::material::DaoTerrain>),
-    Sky(Handle<crate::render::material::DaoSky>),
-    Clouds(Handle<crate::render::material::DaoClouds>),
-    Vista(Handle<crate::render::material::DaoVista>),
-    Distortion(Handle<crate::render::material::DaoDistortion>),
-    Water(Handle<crate::render::material::DaoWater>),
-    FlowingWater(Handle<crate::render::material::DaoFlowingWater>),
-    Lava(Handle<crate::render::material::DaoLava>),
-    Tree(Handle<crate::render::material::DaoTree>),
+    Character(Handle<crate::render::material::character::DaoCharacter>),
+    Terrain(Handle<crate::render::material::terrain::DaoTerrain>),
+    Sky(Handle<crate::render::material::sky::DaoSky>),
+    Clouds(Handle<crate::render::material::sky::DaoClouds>),
+    Vista(Handle<crate::render::material::terrain::DaoVista>),
+    Distortion(Handle<crate::render::material::distortion::DaoDistortion>),
+    Water(Handle<crate::render::material::water::DaoWater>),
+    FlowingWater(Handle<crate::render::material::water::DaoFlowingWater>),
+    Lava(Handle<crate::render::material::water::DaoLava>),
+    Tree(Handle<crate::render::material::tree::DaoTree>),
     Standard(Handle<StandardMaterial>),
 }
 
@@ -207,20 +207,22 @@ fn apply_materials(
         }
         entity.remove::<(
             MeshMaterial3d<DaoStatic>,
-            MeshMaterial3d<crate::render::material::DaoCharacter>,
-            MeshMaterial3d<crate::render::material::DaoTerrain>,
-            MeshMaterial3d<crate::render::material::DaoSky>,
-            MeshMaterial3d<crate::render::material::DaoClouds>,
-            MeshMaterial3d<crate::render::material::DaoVista>,
+            MeshMaterial3d<crate::render::material::character::DaoCharacter>,
+            MeshMaterial3d<crate::render::material::terrain::DaoTerrain>,
+            MeshMaterial3d<crate::render::material::sky::DaoSky>,
+            MeshMaterial3d<crate::render::material::sky::DaoClouds>,
+            MeshMaterial3d<crate::render::material::terrain::DaoVista>,
             crate::render::distortion_mask::DistortionDraw,
-            MeshMaterial3d<crate::render::material::DaoWater>,
-            MeshMaterial3d<crate::render::material::DaoFlowingWater>,
-            MeshMaterial3d<crate::render::material::DaoLava>,
-            MeshMaterial3d<crate::render::material::DaoTree>,
+            MeshMaterial3d<crate::render::material::water::DaoWater>,
+            MeshMaterial3d<crate::render::material::water::DaoFlowingWater>,
+            MeshMaterial3d<crate::render::material::water::DaoLava>,
+            MeshMaterial3d<crate::render::material::tree::DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
         if let Some(row) = materials.instance {
-            entity.insert(bevy::mesh::MeshTag::with_type::<crate::render::material::StaticInstance>(row));
+            entity.insert(bevy::mesh::MeshTag::with_type::<
+                crate::render::material::static_mesh::StaticInstance,
+            >(row));
         }
         match &materials.vanilla {
             Vanilla::Static(m) => entity.insert(MeshMaterial3d(m.clone())),
@@ -316,11 +318,11 @@ mod tests {
         .init_resource::<FogOverride>()
         .add_message::<SetFogOverride>()
         .insert_resource(Assets::<DaoStatic>::default())
-        .insert_resource(Assets::<crate::render::material::DaoTerrain>::default())
-        .insert_resource(Assets::<crate::render::material::DaoVista>::default())
-        .insert_resource(Assets::<crate::render::material::DaoTree>::default())
-        .insert_resource(Assets::<crate::render::material::DaoCharacter>::default())
-        .insert_resource(Assets::<crate::render::material::DaoSky>::default())
+        .insert_resource(Assets::<crate::render::material::terrain::DaoTerrain>::default())
+        .insert_resource(Assets::<crate::render::material::terrain::DaoVista>::default())
+        .insert_resource(Assets::<crate::render::material::tree::DaoTree>::default())
+        .insert_resource(Assets::<crate::render::material::character::DaoCharacter>::default())
+        .insert_resource(Assets::<crate::render::material::sky::DaoSky>::default())
         .add_systems(Update, update_sky);
         app
     }

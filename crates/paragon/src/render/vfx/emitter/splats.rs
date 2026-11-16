@@ -3,7 +3,7 @@
 //! `FillSplats` 0x00540090).
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::ATTRIBUTE_VFX_FRAME;
+use crate::render::material::effects::ATTRIBUTE_VFX_FRAME;
 use crate::render::vfx::emitter::EmitterSim;
 use bevy::mesh::Indices;
 use bevy::prelude::*;

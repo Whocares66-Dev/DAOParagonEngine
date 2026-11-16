@@ -15,7 +15,7 @@
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
 
 use crate::creature::root_motion::GadTotals;
-use crate::world::level::{ClipTree, Walker};
+use crate::world::level::{creature_spawn::ClipTree, hero::Walker};
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use std::collections::HashMap;

@@ -25,8 +25,8 @@
 //! wind): the two differ (the DLL's leaf angles are not the exe's, its start differs), so the table stays. Not yet: leaf meshes, the sun's shadows.
 
 use crate::render::material::{
-    ATTRIBUTE_TREE_B, ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_N, ATTRIBUTE_TREE_WIND,
-    BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart,
+    tree::ATTRIBUTE_TREE_B, tree::ATTRIBUTE_TREE_CENTRE, tree::ATTRIBUTE_TREE_LEAF, tree::ATTRIBUTE_TREE_N,
+    tree::ATTRIBUTE_TREE_WIND, tree::BILLBOARD_IMAGES, tree::DaoTree, tree::DaoTreeParams, tree::TreePart,
 };
 use crate::render::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
@@ -1352,7 +1352,8 @@ fn tree_materials(
 mod tests {
     use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, leaf_mesh, leaf_solid_mesh};
     use crate::render::material::{
-        ATTRIBUTE_TREE_B, ATTRIBUTE_TREE_CENTRE, ATTRIBUTE_TREE_LEAF, ATTRIBUTE_TREE_N, ATTRIBUTE_TREE_WIND,
+        tree::ATTRIBUTE_TREE_B, tree::ATTRIBUTE_TREE_CENTRE, tree::ATTRIBUTE_TREE_LEAF, tree::ATTRIBUTE_TREE_N,
+        tree::ATTRIBUTE_TREE_WIND,
     };
     use bevy::asset::RenderAssetUsages;
     use bevy::mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexAttributeValues};
@@ -2032,7 +2033,7 @@ mod tests {
     #[test]
     fn the_leaf_angle_scalars_are_rock_rustle_0_0() {
         use super::{TreeAssets, tree_materials};
-        use crate::render::material::{DaoTree, TreePart};
+        use crate::render::material::{tree::DaoTree, tree::TreePart};
         use crate::render::render_path::{AreaLook, Vanilla};
         let mut meshes = Assets::<Mesh>::default();
         let mut trees = Assets::<DaoTree>::default();
@@ -2648,7 +2649,7 @@ mod tests {
         // Kind 1 sets no state 9 (only kind 2 does, 0x00530D2D): the branch material is not alpha tested, the fronds'
         // is, by the instance's reference.
         use super::{OPAQUE_ALPHA, TreeAssets, tree_materials};
-        use crate::render::material::{DaoTree, TreePart};
+        use crate::render::material::{tree::DaoTree, tree::TreePart};
         use crate::render::render_path::{AreaLook, Vanilla};
         let mut meshes = Assets::<Mesh>::default();
         let mut trees = Assets::<DaoTree>::default();

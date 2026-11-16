@@ -26,7 +26,7 @@
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::ToCore;
-use crate::world::level::Walker;
+use crate::world::level::hero::Walker;
 use bevy::prelude::*;
 use paragon_core::ai::movement::walkgrid::CreatureStamp;
 use paragon_core::world::game::Data;

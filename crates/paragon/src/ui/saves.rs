@@ -915,14 +915,14 @@ pub fn into_game(world: &mut World) {
 /// The save and load screen's close (GUISaveLoad::Close 0x0072DFB0): SaveLoadProxy::SetMode(0), which sets the mode to 0
 /// and the open slot to -1 and empties the save list ([`paragon_core::gui::views::SaveView::gui_save_load_close`]). The proxy
 /// the exe reaches through its global (0x0072DFB5) is the tree's `saves`.
-pub(crate) fn save_load_close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().saves.gui_save_load_close();
 }
 
 /// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
 /// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
 /// the same scene, so its close does it too. Then [`inventory_let_go`].
-pub(crate) fn inventory_close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::items::move_lone_off_hands(f)
     });

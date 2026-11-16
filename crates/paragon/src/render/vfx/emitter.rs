@@ -7,7 +7,7 @@ pub(crate) mod fill;
 pub(crate) mod mesh_particles;
 pub(crate) mod splats;
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::DaoVfxMesh;
+use crate::render::material::effects::DaoVfxMesh;
 use crate::render::render_path::PathCamera;
 use crate::render::vfx::emitter::fill::{QuadBudget, fill};
 use crate::render::vfx::emitter::mesh_particles::draw_mesh_particles;

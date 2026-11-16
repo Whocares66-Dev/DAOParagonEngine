@@ -1,7 +1,10 @@
 //! The effects' materials: an emitter's material made from its VFX material object (a sprite family's, the distortion's,
 //! a mesh emitter's), an effect model's mesh materials, the pictures they bind, and the fog the area gives them.
 
-use crate::render::material::{DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams};
+use crate::render::material::{
+    distortion::DaoDistortion, distortion::DaoDistortionParams, effects::DaoVfx, effects::DaoVfxMesh,
+    effects::DaoVfxMeshParams, effects::DaoVfxParams,
+};
 use crate::render::render_path::AreaLook;
 use crate::render::vfx::asset::{EffectLibrary, EffectMesh, WHITE, node_meshes};
 use bevy::asset::RenderAssetUsages;
@@ -292,7 +295,7 @@ impl EffectLibrary {
         }
         let mesh = install.read(&file).and_then(|b| daolib_sys::Mesh::parse(&b)).ok()?;
         let chunks: Vec<Handle<Mesh>> = (0..mesh.chunk_count())
-            .filter_map(|c| crate::world::level::build_chunk(&mesh, c, false))
+            .filter_map(|c| crate::world::level::mesh::build_chunk(&mesh, c, false))
             .map(|(built, _, _)| assets.meshes.add(built))
             .collect();
         if chunks.is_empty() {
@@ -364,7 +367,7 @@ impl EffectLibrary {
             else {
                 continue;
             };
-            let Some((built, _, _)) = crate::world::level::build_chunk(chunks, chunk, false) else {
+            let Some((built, _, _)) = crate::world::level::mesh::build_chunk(chunks, chunk, false) else {
                 continue;
             };
             // The effect's tint reaches only a mesh whose blueprint byte +0x1AA is set (UseVariationTint, slot 10 of the
@@ -532,7 +535,7 @@ impl EffectLibrary {
             return found.clone();
         }
         // As stored, for the game's shaders. A volume's frames loop through its depth, as the sampler's wrap loops them.
-        let made = crate::world::level::read_image(install, &file, false)
+        let made = crate::world::level::pictures::read_image(install, &file, false)
             .map(|mut image| {
                 image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
                     address_mode_u: ImageAddressMode::Repeat,

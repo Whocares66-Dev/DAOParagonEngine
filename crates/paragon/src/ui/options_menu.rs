@@ -49,7 +49,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
 }
 
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
-pub(crate) fn show(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().options.backup();
 }
 
@@ -57,7 +57,7 @@ pub(crate) fn show(cx: &mut crate::ui::gui::Cx) {
 /// a hide, a Tab to another screen, a mode's pop): the backup put back. The values are read each frame (`apply`), so the revert
 /// takes effect with the next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes
 /// and the difficulty only.)
-pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     let mut t = cx.tree.0.lock().unwrap();
     let changed = t.options.revert();
     // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
@@ -76,7 +76,7 @@ pub fn apply(
     definitions: Res<crate::world::level::MaterialDefinitions>,
     mut shadows: ResMut<crate::render::shadow::Quality>,
     frame_effects: Option<ResMut<crate::render::frame::FrameEffects>>,
-    lights: Option<ResMut<crate::world::level::LevelLights>>,
+    lights: Option<ResMut<crate::world::level::lights::LevelLights>>,
     mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
     monitors: Query<&bevy::window::Monitor, With<bevy::window::PrimaryMonitor>>,
     mut started: Local<bool>,

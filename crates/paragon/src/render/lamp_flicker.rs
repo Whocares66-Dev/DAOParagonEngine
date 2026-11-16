@@ -22,8 +22,8 @@
 //! Lightmaps do not flicker: they are baked textures of the level's meshes, which nothing in the light state's fill touches;
 //! only the (up to three) lamp registers of a mesh carry the factor. The effects' lamps (vfx/lights.rs) are not covered.
 
-use crate::render::material::{set_static_instance_colours, static_instance_feeds};
-use crate::world::level::LevelLights;
+use crate::render::material::{static_mesh::set_static_instance_colours, static_mesh::static_instance_feeds};
+use crate::world::level::lights::LevelLights;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 

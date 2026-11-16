@@ -4,7 +4,7 @@
 //! (`render::dynamic_mesh`), as the game fills its particle pool's one buffer each frame (#400).
 
 use crate::render::dynamic_mesh::VertexWrites;
-use crate::render::material::{ATTRIBUTE_VFX_BINORMAL, ATTRIBUTE_VFX_FRAME};
+use crate::render::material::{effects::ATTRIBUTE_VFX_BINORMAL, effects::ATTRIBUTE_VFX_FRAME};
 use crate::render::vfx::emitter::EmitterSim;
 use crate::vector::{ToCore, ToGlam};
 use bevy::camera::primitives::Aabb;

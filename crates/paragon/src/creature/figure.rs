@@ -87,7 +87,7 @@ pub struct CutPrepared;
 pub type Animation = (
     AnimationPlayer,
     AnimationGraphHandle,
-    crate::world::level::ClipRest,
+    crate::world::level::creature_spawn::ClipRest,
     crate::creature::clipset::ClipSet,
     CutPrepared,
 );
@@ -102,7 +102,7 @@ pub trait Holds {
 #[cfg(test)]
 pub mod fixture {
     use super::*;
-    use crate::world::level::{Weapons, Wielded};
+    use crate::world::level::{creature_spawn::Weapons, creature_spawn::Wielded};
 
     /// A figure's parts.
     pub struct Drawn {
@@ -188,7 +188,7 @@ pub mod fixture {
 mod tests {
     use super::fixture::{change_shape, dangling, draw};
     use super::*;
-    use crate::world::level::Weapons;
+    use crate::world::level::creature_spawn::Weapons;
 
     #[derive(Component)]
     struct Marks(#[allow(dead_code)] Vec<Entity>);

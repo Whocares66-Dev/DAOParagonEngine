@@ -36,10 +36,10 @@
 //! A state with no probe takes zero matrices and default_blackcubemap.dds (0x0046B80F-0x0046B8F9).
 
 use crate::render::lamp_flicker::{Factors, LampFlicker, LampSlot};
-use crate::render::material::DaoCharacter;
+use crate::render::material::character::DaoCharacter;
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{DrawnAs, LevelLamp, LevelLights, LevelRoot, Player};
+use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player, lights::LevelLamp, lights::LevelLights};
 use bevy::camera::primitives::Aabb;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -132,7 +132,7 @@ pub(crate) fn best_probe(lights: &LevelLights, at: Vec3, room: Option<i32>) -> O
 
 /// Of `probes`, the one of the best score for a body at `at` in `room` (core's `light_choice::nearest_probe`).
 pub(crate) fn nearest_probe(
-    probes: &[crate::world::level::LevelProbe],
+    probes: &[crate::world::level::lights::LevelProbe],
     light_vis: &HashMap<i32, Vec<i32>>,
     at: Vec3,
     room: Option<i32>,
@@ -170,8 +170,8 @@ pub(crate) fn register_colour(rgb: Vec3, flicker: f32, intensity: f32, weight: f
 /// loaded as rgb alone, and no shader reads that w. The skips of a state already filled this generation (0x0046BAF8) or
 /// holding the same probe (0x0046B743) are not kept: filling again from the same lights and probe gives the same.
 pub(crate) fn fill(
-    params: &mut crate::render::material::DaoCharacterParams,
-    given: &[crate::render::material::PointLight],
+    params: &mut crate::render::material::character::DaoCharacterParams,
+    given: &[crate::render::material::static_mesh::PointLight],
     irradiance: Option<&[f32; 48]>,
     cube: Option<&Handle<Image>>,
     black: &Handle<Image>,
@@ -376,13 +376,13 @@ fn light_figures(
                 &fresh
             }
         };
-        let given: Vec<crate::render::material::PointLight> = state
+        let given: Vec<crate::render::material::static_mesh::PointLight> = state
             .statics
             .slots()
             .iter()
             .filter_map(|slot| {
                 let lamp = lights.fills.get(slot.id)?;
-                Some(crate::render::material::PointLight {
+                Some(crate::render::material::static_mesh::PointLight {
                     position: root.transform_point(lamp.at),
                     reach: reach(lamp), // Fill's CALL 0x0053C870 at 0x0046B5EE
                     colour: register_colour(
@@ -638,7 +638,7 @@ mod tests {
         }
     }
 
-    use crate::render::material::{DaoCharacterParams, PointLight};
+    use crate::render::material::{character::DaoCharacterParams, static_mesh::PointLight};
 
     fn light(x: f32, reach: f32, colour: Vec3) -> PointLight {
         PointLight {

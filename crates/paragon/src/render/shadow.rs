@@ -68,7 +68,7 @@
 
 use crate::camera::projection::SplitBlend;
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{DrawnAs, LevelRoot, Player};
+use crate::world::level::{LevelRoot, creature_spawn::DrawnAs, hero::Player};
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
 use bevy::light::cascade::Cascade;
@@ -199,7 +199,7 @@ pub fn dyn_shadow_of(rml: &[u8]) -> Option<paragon_core::rendering::light::DynSh
 /// (`CCCreature::OnPositionChanged` -> `SetPlayerPosition` 0x005387B0); a room level's way comes from that room's dynamic
 /// shadow, a terrain level's is its sun's (set at the spawn). The sun's light, and the cascades' frame (`fit`), take it.
 fn steer_sun(
-    lights: Option<Res<crate::world::level::LevelLights>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
     script: Option<Res<crate::scripting::ScriptWorld>>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<(&Transform, &crate::scripting::ScriptObject)>,

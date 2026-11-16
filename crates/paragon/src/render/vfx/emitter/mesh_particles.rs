@@ -1,7 +1,7 @@
 //! A mesh emitter's particles: each is its model's chunks drawn at the particle's place with the emitter's material, its
 //! colour the age map's (`InitRoll` 0x005AC9A0; the instance maker 0x005609E0).
 
-use crate::render::material::DaoVfxMesh;
+use crate::render::material::effects::DaoVfxMesh;
 use crate::render::vfx::emitter::EmitterSim;
 use crate::render::vfx::playing::PartOf;
 use crate::vector::ToGlam;

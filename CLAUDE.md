@@ -22,13 +22,13 @@ native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
 crates/paragon/     the game, one folder per subsystem under src/ (#350), each folder's .rs saying what it holds:
-                    render/ (one path: the game's shaders ported family by family, material.rs and render/shaders/;
+                    render/ (one path: the game's shaders ported family by family, material.rs with material/, a file a family, and render/shaders/;
                     trees.rs, baked by tools/spt_bake; vfx.rs), world/
-                    (level.rs, area.rs, rooms, doors, transitions), movement/ (walkgrid.rs, the level's grid read for core's walk grid,
+                    (level.rs with level/, a file a stage of the load; area.rs, rooms, doors, transitions), movement/ (walkgrid.rs, the level's grid read for core's walk grid,
                     walk.rs, the controller in ground/), creature/ (character.rs over core's character::Resolve, anim.rs,
                     face, look-at), input/ (camera.rs, controls.rs, keymap.rs), audio/, conversation/ (dialogue,
-                    cutscene), save/, ui/ (gui.rs, the Ruffle host, and a file per screen); scripting.rs, the script
-                    world's side, and remote.rs stay at the root
+                    cutscene), save/, ui/ (gui.rs with gui/, the Ruffle host a file a job, and a file per screen); scripting.rs, the script
+                    world's side, and remote.rs (with remote/, a file a family of methods) stay at the root
 crates/convert/     paragon-convert: the textures' conversions and the faces' bakes (opt-level 3 in the dev profile, issue #93)
 crates/core/       paragon-core: the game's logic with no dependencies, built and tested alone in seconds after an edit (#392; measured 2026-11-14 at 255k lines, under load: the test build 4-6 s, its 6,403 tests 4-7 s; a folder moved across a day of master rebuilds for about 3 minutes): the script virtual
                     machine (dev/plan.md, workstream 2), the world, combat, effects, items, AI, movement's rules; one folder a

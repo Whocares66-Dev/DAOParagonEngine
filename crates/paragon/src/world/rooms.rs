@@ -40,7 +40,7 @@
 //! Not ported: the darkness of families without a tint constant here (water, sky, clouds, lava, terrain, trees),
 //! the SpeedTree trees of a room, and the room effects' own particles (candles) in a dimmed room.
 
-use crate::render::material::{DaoCharacter, DaoStatic};
+use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::world::level::{Install, LevelName};

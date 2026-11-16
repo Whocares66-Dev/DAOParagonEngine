@@ -493,7 +493,7 @@ pub struct PickScene<'w, 's> {
 pub struct Pointer<'w, 's> {
     window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
     #[cfg(feature = "gui")]
-    remote: Option<Res<'w, crate::ui::gui::GuiInput>>,
+    remote: Option<Res<'w, crate::ui::gui::remote_hooks::GuiInput>>,
 }
 
 impl Pointer<'_, '_> {

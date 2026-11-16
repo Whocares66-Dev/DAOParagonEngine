@@ -2,7 +2,7 @@
 //! original given back at a model's 1 (the roofs' and the near fade's, camera/; the open doors', world/doors.rs). A roof
 //! keeps its copy: the cutoff never ends a fade (core's `apply_cutoff_to_mesh`).
 
-use crate::render::material::{DaoCharacter, DaoStatic};
+use crate::render::material::{character::DaoCharacter, static_mesh::DaoStatic};
 use crate::render::render_path::{PathMaterials, Vanilla};
 use crate::render::state::Draw;
 pub(crate) use crate::render::state::FadeMode;
@@ -193,7 +193,7 @@ fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::material::DaoStaticParams;
+    use crate::render::material::static_mesh::DaoStaticParams;
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{BlendFactor, CompareFunction, Face};

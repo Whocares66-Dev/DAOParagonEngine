@@ -30,7 +30,7 @@ use paragon_core::gui::tree::Screen;
 
 /// The store screen's close (`Store::HandleMessage_CloseStoreMessage` 0x007EC8B0, sent by `GUIStore::Close` 0x00729820): the
 /// trade states cleared and what was sold or bought added again to merge; the store let go.
-pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_functions(
         cx.world,
         cx.install,

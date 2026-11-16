@@ -35,7 +35,7 @@
 //! before the figure is drawn into it, and a page with no figure, show the camera's clear or nothing (the engine's target
 //! with nothing in it was not read).
 
-use crate::render::material::DaoCharacter;
+use crate::render::material::character::DaoCharacter;
 use crate::scripting::ScriptObject;
 use crate::ui::gui::SharedTree;
 use crate::ui::portrait::{Rig, aim, copy_of, light};
@@ -632,8 +632,11 @@ pub(crate) fn char_gen_screenshot(
     mut screenshot: ResMut<CharGenScreenshot>,
     mut images: ResMut<Assets<Image>>,
     mut characters: ResMut<Assets<DaoCharacter>>,
-    papers: Query<Entity, With<crate::world::level::Paperdoll>>,
-    weapons: Query<(&crate::world::level::Weapons, &crate::creature::figure::FigureOf)>,
+    papers: Query<Entity, With<crate::world::level::figures::Paperdoll>>,
+    weapons: Query<(
+        &crate::world::level::creature_spawn::Weapons,
+        &crate::creature::figure::FigureOf,
+    )>,
     mut cameras: Query<&mut Camera>,
     compiling: Option<Res<crate::ui::portrait::Compiling>>,
     figures: Figures,

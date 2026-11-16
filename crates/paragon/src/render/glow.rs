@@ -226,8 +226,8 @@ pub(crate) fn tint_meshes(
     entity: Entity,
     children: &Query<&Children>,
     meshes: &mut Query<(&mut PathMaterials, Has<GlowOwn>)>,
-    statics: &mut Assets<crate::render::material::DaoStatic>,
-    characters: &mut Assets<crate::render::material::DaoCharacter>,
+    statics: &mut Assets<crate::render::material::static_mesh::DaoStatic>,
+    characters: &mut Assets<crate::render::material::character::DaoCharacter>,
     make: impl Fn(Vec4) -> Option<Vec4>,
 ) {
     for part in children.iter_descendants(entity) {
@@ -285,8 +285,8 @@ fn draw(
     objects: Query<(Entity, &ScriptObject, Option<&Glowing>)>,
     children: Query<&Children>,
     mut meshes: Query<(&mut PathMaterials, Has<GlowOwn>)>,
-    mut statics: ResMut<Assets<crate::render::material::DaoStatic>>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    mut statics: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
+    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
 ) {
     let w = &world.0;
     // The box's members (+0x430) and what an aimed ability's area holds (+0x42E, aim.rs).

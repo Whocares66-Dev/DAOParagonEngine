@@ -39,7 +39,7 @@ use crate::scripting::ScriptWorld;
 use crate::scripting::performer::Performer;
 use crate::ui::gui::SharedTree;
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{AreaToShow, Paperdoll};
+use crate::world::level::{AreaToShow, figures::Paperdoll};
 use bevy::animation::AnimationPlayer;
 use bevy::prelude::*;
 use std::time::Duration;
@@ -298,7 +298,7 @@ fn keep_figure(
 /// `scene_object`). The exe tests the creature's animation-base flag 2 first (`AnimBaseWield`'s constructor
 /// 0x00A66880 sets it, as the head and parts kinds' do; the creation figure is a hero, a parts-kind model, so it is always
 /// set). Nothing calls it with true: the weapons are shown again only by the figure made anew.
-fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::Weapons, commands: &mut Commands) {
+fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::creature_spawn::Weapons, commands: &mut Commands) {
     let hidden = paragon_core::gui::paperdoll::set_model_parts_3_and_4_flag(wielded.0.iter().map(|w| w.slot));
     for i in hidden {
         commands.entity(wielded.0[i].holder).insert(Visibility::Hidden);
@@ -313,8 +313,11 @@ fn set_model_parts_3_and_4_hidden(wielded: &crate::world::level::Weapons, comman
 fn hide_wielded(
     stage: Res<Stage>,
     weapons: Query<
-        (&crate::world::level::Weapons, &crate::creature::figure::FigureOf),
-        Added<crate::world::level::Weapons>,
+        (
+            &crate::world::level::creature_spawn::Weapons,
+            &crate::creature::figure::FigureOf,
+        ),
+        Added<crate::world::level::creature_spawn::Weapons>,
     >,
     figures: Query<(), With<Paperdoll>>,
     mut commands: Commands,
@@ -334,7 +337,7 @@ fn hide_wielded(
 /// the paper creature's model given the turn the paperdoll stored, its slot +0x1C at 0x007B22EE).
 fn turn_figure(
     stage: Res<Stage>,
-    mut figures: Query<(&mut Transform, Option<&mut crate::world::level::Walker>), With<Paperdoll>>,
+    mut figures: Query<(&mut Transform, Option<&mut crate::world::level::hero::Walker>), With<Paperdoll>>,
 ) {
     for (mut at, walker) in &mut figures {
         at.rotation = stage.turn();
@@ -429,7 +432,10 @@ fn camera(
     named: Query<(&Name, &GlobalTransform)>,
     rig: Res<crate::camera::CameraRig>,
     mut pose: ResMut<crate::camera::CameraPose>,
-    weapons: Query<(&crate::world::level::Weapons, &crate::creature::figure::FigureOf)>,
+    weapons: Query<(
+        &crate::world::level::creature_spawn::Weapons,
+        &crate::creature::figure::FigureOf,
+    )>,
     mut commands: Commands,
 ) {
     if !open(&tree) {

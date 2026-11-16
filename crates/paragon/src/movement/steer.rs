@@ -43,7 +43,7 @@ fn camera_angle(yaw: f32) -> f32 {
 /// ending when the controller is idle again. Here that is core's `stop_moving`, which also drops the drive's direction, so
 /// the controller never keeps a state with no way. A way ahead that cannot be walked is met by the capsule controller as any
 /// step is (`StepPosition`), the drive going on against it as the exe's does.
-fn stop_drive(walker: &mut crate::world::level::Walker) {
+fn stop_drive(walker: &mut crate::world::level::hero::Walker) {
     walker.stop_moving();
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn drive_leader(
     mut walkers: Query<
         (
             &Transform,
-            &mut crate::world::level::Walker,
+            &mut crate::world::level::hero::Walker,
             Option<&crate::scripting::ScriptObject>,
         ),
         // #34: the controlled creature (follow.rs), not the hero alone.
@@ -271,7 +271,7 @@ pub(crate) fn drive_leader(
 mod tests {
     use super::*;
     use crate::movement::follow::Controlled;
-    use crate::world::level::Walker;
+    use crate::world::level::hero::Walker;
     use paragon_core::ai::movement::Motion;
 
     /// Fixture: the explore camera on, no conversation, the world not held, the game not paused, no key down, and the

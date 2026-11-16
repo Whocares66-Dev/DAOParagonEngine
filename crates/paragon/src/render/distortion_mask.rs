@@ -37,7 +37,7 @@
 //! transparent geometry's: the group's order in the draw-order program is unread); the mask's samples (the view's: whether
 //! the game's mask is multisampled with the back buffer's depth is unread).
 
-use crate::render::material::{DaoDistortion, DaoDistortionParams};
+use crate::render::material::{distortion::DaoDistortion, distortion::DaoDistortionParams};
 use crate::render::render_path::PathCamera;
 use bevy::asset::embedded_asset;
 use bevy::camera::primitives::Aabb;
@@ -247,11 +247,11 @@ impl SpecializedMeshPipeline for MaskPipeline {
             layout.0.get_layout(&[
                 Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
                 Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-                crate::render::material::ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+                crate::render::material::effects::ATTRIBUTE_VFX_FRAME.at_shader_location(2),
                 Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
                 Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
                 Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-                crate::render::material::ATTRIBUTE_VFX_BINORMAL.at_shader_location(6),
+                crate::render::material::effects::ATTRIBUTE_VFX_BINORMAL.at_shader_location(6),
             ])?
         };
         Ok(RenderPipelineDescriptor {

@@ -45,7 +45,7 @@ fn quest(talks: &Talks, e: &paragon_core::world::JournalEntry) -> QuestView {
 }
 
 /// The journal's close (0x00707CB0): the codex, quest and content id notices cleared and the selection kept.
-pub(crate) fn close(cx: &mut crate::ui::gui::Cx) {
+pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().journal_scene.close();
 }
 

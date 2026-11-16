@@ -12,7 +12,7 @@
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{DrawModel, Install, LevelRoot, ShownArea};
+use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 
@@ -81,10 +81,12 @@ impl Plugin for ArrowsPlugin {
                 draw_fired.after(crate::scripting::world_pass::update_creatures),
                 unstick_arrows.after(draw_arrows),
                 remove_projectiles.after(draw_arrows),
-                crate::world::level::draw_models.after(draw_arrows).after(draw_fired),
+                crate::world::level::drawing::draw_models
+                    .after(draw_arrows)
+                    .after(draw_fired),
                 fade_arrows,
                 stop_attached_effect.after(draw_arrows).after(draw_fired),
-                arrow_trails.after(crate::world::level::draw_models),
+                arrow_trails.after(crate::world::level::drawing::draw_models),
             ),
         );
     }
@@ -535,7 +537,7 @@ fn fade_arrows(
         &mut crate::render::render_path::PathMaterials,
         Option<&crate::scripting::death::Fading>,
     )>,
-    mut characters: ResMut<Assets<crate::render::material::DaoCharacter>>,
+    mut characters: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
 ) {
     for (entity, landed) in &arrows {
         let Some(alpha) = landed.alpha() else { continue };

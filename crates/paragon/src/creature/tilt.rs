@@ -31,7 +31,7 @@ use crate::creature::root_motion::RootMotion;
 use crate::movement::ground::Ground;
 use crate::scripting::install_data::InstallData;
 use crate::vector::ToCore;
-use crate::world::level::{DrawnAs, Install, Walker};
+use crate::world::level::{Install, creature_spawn::DrawnAs, hero::Walker};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::tilt as tilt_rules;

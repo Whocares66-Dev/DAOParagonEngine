@@ -20,7 +20,7 @@
 use crate::input::KeyMessage;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
-use crate::world::level::{Player, Walker};
+use crate::world::level::{hero::Player, hero::Walker};
 use bevy::prelude::*;
 
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot if it is free (IsFree

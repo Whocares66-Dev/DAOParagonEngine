@@ -225,7 +225,7 @@ fn apply(
             Entity,
             &mut RootMotion,
             &mut Transform,
-            Option<&mut crate::world::level::Walker>,
+            Option<&mut crate::world::level::hero::Walker>,
             Option<&crate::scripting::ScriptObject>,
             Option<&crate::creature::update_gate::UpdateGate>,
         ),
@@ -400,7 +400,7 @@ fn apply_sync(
         (
             &crate::scripting::ScriptObject,
             &mut Transform,
-            Option<&mut crate::world::level::Walker>,
+            Option<&mut crate::world::level::hero::Walker>,
             Option<&crate::creature::update_gate::UpdateGate>,
         ),
         Without<crate::conversation::cutscene::Acting>,

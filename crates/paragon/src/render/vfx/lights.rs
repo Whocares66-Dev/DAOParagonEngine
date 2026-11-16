@@ -73,21 +73,21 @@ pub(crate) fn light_meshes(
     globals: Query<&GlobalTransform>,
     statics: Query<(
         Entity,
-        &MeshMaterial3d<crate::render::material::DaoStatic>,
+        &MeshMaterial3d<crate::render::material::static_mesh::DaoStatic>,
         &GlobalTransform,
         &bevy::camera::primitives::Aabb,
-        Option<&EffectLit<crate::render::material::DaoStatic>>,
+        Option<&EffectLit<crate::render::material::static_mesh::DaoStatic>>,
     )>,
     characters: Query<(
         Entity,
-        &MeshMaterial3d<crate::render::material::DaoCharacter>,
+        &MeshMaterial3d<crate::render::material::character::DaoCharacter>,
         &GlobalTransform,
         &bevy::camera::primitives::Aabb,
-        Option<&EffectLit<crate::render::material::DaoCharacter>>,
+        Option<&EffectLit<crate::render::material::character::DaoCharacter>>,
     )>,
-    mut static_materials: ResMut<Assets<crate::render::material::DaoStatic>>,
-    mut character_materials: ResMut<Assets<crate::render::material::DaoCharacter>>,
-    lights: Option<Res<crate::world::level::LevelLights>>,
+    mut static_materials: ResMut<Assets<crate::render::material::static_mesh::DaoStatic>>,
+    mut character_materials: ResMut<Assets<crate::render::material::character::DaoCharacter>>,
+    lights: Option<Res<crate::world::level::lights::LevelLights>>,
 ) {
     let (mut level, mut figures) = (Vec::new(), Vec::new());
     let dt = time.delta_secs_f64();
