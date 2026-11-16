@@ -4899,7 +4899,6 @@ fn run_chargen(
     }
 }
 
-/// A screen's event a core rule made, run at once on its module, its errors logged.
 /// `GUICharacterRecord::OnShow` (0x0073C1D0), the record's scene hook: the module told at once of the record's creature, the
 /// screens' selected one (+0x15C: the tree's, else the controlled creature), by `paragon_core::gui_character_record_on_show`.
 /// The paperdoll it makes anew is the paperdoll system's (ui/paperdoll.rs).
@@ -4909,6 +4908,7 @@ pub(crate) fn character_record_show(cx: &mut Cx) {
     run_event(cx.world, cx.install, cx.cache, cx.talks, event);
 }
 
+/// A screen's event a core rule made, run at once on its module, its errors logged.
 fn run_event(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,

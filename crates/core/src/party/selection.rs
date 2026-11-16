@@ -443,7 +443,8 @@ pub fn adjacent_member(
 }
 
 /// script.ldf's `EVENT_TYPE_CHAR_RECORD_OPENED`: the event `SelectAdjacentCharacter` sends with the record up
-/// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D).
+/// (`MOV dword ptr [EBX + 0x20], 0x5f` at 0x0060F07D) and the record's `OnShow` sends as it shows
+/// (`MOV dword ptr [EDI + 0x20], 0x5f` at 0x0073C2AD).
 pub const CHAR_RECORD_OPENED: i32 = 0x5F;
 
 /// `GUI::DragonAgeGUISystem::SelectAdjacentCharacter` (0x0060EE60): the creature the screens' arrows select from `from`, the
@@ -2013,18 +2014,34 @@ mod tests {
     /// controlled one, and it is the event's only object.
     #[test]
     fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
-        let (w, hero, a, b) = party_of_three();
+        let (mut w, hero, a, b) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(super::super::controlled(&w), hero);
         assert_eq!(gui_character_record_on_show(&w, Some(a)).objects, vec![a]);
         assert_eq!(gui_character_record_on_show(&w, Some(b)).objects, vec![b]);
+    }
+
+    /// 0x0073C250: `GetCreatureById`'s answer goes only to the paperdoll's `Refresh` (0x0073C37E). The event's object 0 is
+    /// the id as +0x15C holds it (EBP, pushed at 0x0073C2A0), sent whether or not a creature has it.
+    #[test]
+    fn gui_character_record_on_show_0x0073c1d0_sends_the_selected_id_with_no_creature_found() {
+        /// Fixture: an id no object has.
+        const GONE: u32 = 0x7FFF_0000;
+        let (w, _, _, _) = party_of_three();
+        assert!(w.get(GONE).is_none());
+        let event = gui_character_record_on_show(&w, Some(GONE));
+        assert_eq!(event.kind, CHAR_RECORD_OPENED);
+        assert_eq!(event.target, w.module());
+        assert_eq!(event.objects, vec![GONE]);
     }
 
     /// With nobody picked apart from the controlled creature, +0x15C is the controlled creature, and so is object 0.
     #[test]
     fn gui_character_record_on_show_0x0073c1d0_with_nobody_picked_object_0_is_the_controlled() {
         let (mut w, hero, a, _) = party_of_three();
+        assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(gui_character_record_on_show(&w, None).objects, vec![hero]);
-        super::super::set_selection(&mut w, a, false);
+        assert!(set_selection_list(&mut w, &[a], true));
         assert_eq!(super::super::controlled(&w), a);
         assert_eq!(gui_character_record_on_show(&w, None).objects, vec![a]);
     }
