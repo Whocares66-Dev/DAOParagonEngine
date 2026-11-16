@@ -2508,9 +2508,34 @@ mod tests {
             0
         ));
         assert_eq!(listener_of(None, 5), 5);
+    }
+
+    /// LeaveDialogueMode 0x007EED70 with endConversation: the mode's EndConversation (CALL at 0x007EED8C), +0x34 untouched.
+    #[test]
+    fn leave_dialogue_mode_0x007eed70_ends_without_touching_the_begun_flag() {
+        for begun in [false, true] {
+            let mut entered = begun;
+            assert_eq!(leave_dialogue_mode(&mut entered, true), LeaveMode::End);
+            assert_eq!(entered, begun, "+0x34 as it was");
+        }
+    }
+
+    /// LeaveDialogueMode 0x007EED70 without endConversation, begun (+0x34): AbortConversation (CALL at 0x007EEDAE), then +0x34
+    /// cleared (0x007EEDB3), so a second call does nothing.
+    #[test]
+    fn leave_dialogue_mode_0x007eed70_aborts_a_begun_conversation_once() {
         let mut entered = true;
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Abort);
+        assert!(!entered, "+0x34 cleared");
         assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Nothing);
+    }
+
+    /// LeaveDialogueMode 0x007EED70 without endConversation, not begun (0x007EED9B `jz`): nothing, the flag stays clear.
+    #[test]
+    fn leave_dialogue_mode_0x007eed70_does_nothing_for_a_conversation_not_begun() {
+        let mut entered = false;
+        assert_eq!(leave_dialogue_mode(&mut entered, false), LeaveMode::Nothing);
+        assert!(!entered);
     }
 
     /// `HandleMessage_SelectResponseMessage` 0x0068D050: once the mode is finished (+0x2BC, the JNZ at 0x0068D0A0) a reply

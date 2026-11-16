@@ -873,6 +873,27 @@ mod tests {
         );
     }
 
+    /// `~Conversation` (0x007F0F50) calls `LeaveDialogueMode(false)` (CALL at 0x007F10A7): a conversation whose dialogue mode
+    /// was never begun (+0x34 clear, 0x007EED9B `jz`) is not aborted, so its owner's effects are not resumed.
+    #[test]
+    fn leave_dialogue_mode_0x007eed70_does_not_abort_a_conversation_never_begun_at_its_teardown() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let owner = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let mut playing = playing_of(owner, crate::OBJECT_INVALID);
+        assert!(!playing.begun);
+        let mut scripts = Ran::default();
+        let mut run = Run {
+            world: &mut world,
+            scripts: &mut scripts,
+            text_empty: &text_empty,
+            owner,
+            passed: 0,
+        };
+        playing.close(&mut run, &C::default());
+        assert!(run.world.effects_requests.is_empty(), "no AbortConversation");
+    }
+
     /// PlayLine (0x007F1EF0) and HasParticipant (0x007F0930): every line's speaker joins the participants and is frozen while
     /// it stays listed, a third party (a companion interjecting) as much as the owner; a line spoken clears its speaker's
     /// barks (0x007F20DD); the first line shown begins dialogue mode once (BeginOnce 0x007EED30) and opens the journal's
