@@ -2995,9 +2995,38 @@ mod tests {
         assert_eq!((keep.min, keep.max), (Vec2::new(13.0, 1.0), Vec2::new(15.0, 3.0)));
     }
 
-    /// A stage's box is its points' extent plus a metre; a stage with no points has none.
+    /// `Stage::GetBounds` (0x007D2170): no places and no cameras is no bounds (0x007D21AD).
     #[test]
-    fn stage_bounds_is_the_points_extent_widened_by_a_metre() {
+    fn stage_bounds_none_without_points() {
+        assert_eq!(stage_bounds(&[], Vec3::new(1.0, 2.0, 3.0), Quat::IDENTITY), None);
+    }
+
+    /// `Stage::GetBounds` (0x007D2170): each point is the stage's place plus the point turned by the stage's orientation
+    /// (`RotateVector`, then `ADDPS`), not turned after the move.
+    #[test]
+    fn stage_bounds_turns_each_point_then_moves_it() {
+        let quarter = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), std::f32::consts::FRAC_PI_2);
+        let (min, max) = stage_bounds(&[Vec3::new(1.0, 0.0, 0.0)], Vec3::new(10.0, 0.0, 0.0), quarter).unwrap();
+        assert!(near(min, Vec3::new(9.0, 0.0, -1.0)), "{min:?}");
+        assert!(near(max, Vec3::new(11.0, 2.0, 1.0)), "{max:?}");
+    }
+
+    /// `Stage::GetBounds` (0x007D2170): the box is the per-axis minimum and maximum over all the points, each axis on its own.
+    #[test]
+    fn stage_bounds_is_the_per_axis_extent_of_all_points() {
+        let points = [
+            Vec3::new(3.0, -4.0, 0.0),
+            Vec3::new(-2.0, 5.0, 1.0),
+            Vec3::new(0.0, 0.0, -6.0),
+        ];
+        let (min, max) = stage_bounds(&points, Vec3::ZERO, Quat::IDENTITY).unwrap();
+        assert_eq!(min, Vec3::new(-3.0, -5.0, -7.0));
+        assert_eq!(max, Vec3::new(4.0, 6.0, 2.0));
+    }
+
+    /// `Stage::GetBounds` (0x007D2170): the extent is widened by 1.0 on each axis, both ends (0x007D227E..0x007D22A7).
+    #[test]
+    fn stage_bounds_widens_by_one_each_side() {
         let (min, max) = stage_bounds(
             &[Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 1.0)],
             Vec3::new(10.0, 0.0, 0.0),
@@ -3005,7 +3034,22 @@ mod tests {
         )
         .unwrap();
         assert_eq!((min, max), (Vec3::new(9.0, -1.0, -1.0), Vec3::new(15.0, 3.0, 2.0)));
-        assert_eq!(stage_bounds(&[], Vec3::ZERO, Quat::IDENTITY), None);
+    }
+
+    /// `Stage::GetBounds` (0x007D2170): a lone point gives the box one each side of it.
+    #[test]
+    fn stage_bounds_of_a_lone_point() {
+        let (min, max) = stage_bounds(&[Vec3::new(2.0, -3.0, 0.5)], Vec3::ZERO, Quat::IDENTITY).unwrap();
+        assert_eq!((min, max), (Vec3::new(1.0, -4.0, -0.5), Vec3::new(3.0, -2.0, 1.5)));
+    }
+
+    /// `Stage::GetBounds` (0x007D2170): the box starts at min 65505 and max -65505 (0x00B07ECC, 0x00B23194), so points all
+    /// beyond them leave the start in place before the widening.
+    #[test]
+    fn stage_bounds_starts_from_plus_minus_65505() {
+        let (min, max) = stage_bounds(&[Vec3::new(70000.0, -70000.0, 0.0)], Vec3::ZERO, Quat::IDENTITY).unwrap();
+        assert_eq!(min, Vec3::new(65504.0, -70001.0, -1.0));
+        assert_eq!(max, Vec3::new(70001.0, -65504.0, 1.0));
     }
 
     /// `FindActorByTag` (0x007D0510) returns at the first actor whose name is the tag (0x007D0586), in the array's order.
