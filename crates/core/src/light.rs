@@ -263,6 +263,32 @@ mod tests {
         assert_eq!(s.player_position(), [5.0, 0.0, 0.0, 0.0]);
     }
 
+    /// `ISceneInstance::SetFocusObject` 0x00537F70: the store at 0x00537F74 replaces the scene's focus (+0x68) whole, so
+    /// the next `PrepareFrame` (0x00462360) steers by the latest focus room's shadow and nothing of the one before.
+    #[test]
+    fn set_focus_object_0x00537f70_the_latest_focus_steers_the_shadows() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.0, 0.6, -0.8, 0.0], true));
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.6, -0.8, 1.0]);
+        s.prepare_frame(rooms([0.6, 0.0, -0.8, 0.0], true));
+        assert_eq!(s.get_shadow_direction(), [0.6, 0.0, -0.8, 1.0]);
+        // A directional vector with a w other than 0 or 1 is taken over its w.
+        s.prepare_frame(rooms([0.0, 0.0, -4.0, 2.0], true));
+        assert_eq!(s.get_shadow_direction(), [0.0, 0.0, -2.0, 1.0]);
+    }
+
+    /// 0x00537F70: the store writes the focus alone (0x00537F74), so a focus room that casts no shadow, or no focus room at
+    /// all (null), leaves the direction the last casting focus gave.
+    #[test]
+    fn set_focus_object_0x00537f70_a_focus_without_a_shadow_keeps_the_last_direction() {
+        let mut s = ShadowDirection::default();
+        s.prepare_frame(rooms([0.6, 0.0, -0.8, 0.0], true));
+        s.prepare_frame(rooms([0.0, 1.0, 0.0, 0.0], false));
+        assert_eq!(s.get_shadow_direction(), [0.6, 0.0, -0.8, 1.0]);
+        s.prepare_frame(SceneLayout::Rooms { focus: None });
+        assert_eq!(s.get_shadow_direction(), [0.6, 0.0, -0.8, 1.0]);
+    }
+
     #[test]
     fn a_vector_with_no_length_normalises_to_the_x_axis() {
         assert_eq!(normalized_xyz([0.0, 0.0, 0.0, 0.0]), [1.0, 0.0, 0.0, 0.0]);
