@@ -7358,6 +7358,77 @@ mod tests {
         assert_eq!(far.setting, -1.0);
     }
 
+    /// `CameraControllerBase::OnZoomChanged` (0x007EE680, 0x007EE684..0x007EE6D3): the setting is clamped to its ends
+    /// (+0x64 = -1, +0x68 = 1, set by the constructor 0x007EE9B0); one inside them is kept as it is.
+    #[test]
+    fn on_zoom_changed_0x007ee680_clamps_the_setting_to_its_ends() {
+        let mut over = close_zoom(0.95);
+        over.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(over.setting, 1.0);
+        let mut under = close_zoom(-0.95);
+        under.zoom_frame(notches(-1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert_eq!(under.setting, -1.0);
+        let mut inside = close_zoom(0.2);
+        inside.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(inside.setting, 0.2 + change_of(1.0));
+    }
+
+    /// The event 0x429 is due when the clamped setting equals the maximum (the FUCOMP at 0x007EE6DE), whatever the change:
+    /// a change of zero at the maximum sends it, and so does a setting pushed past 1 and clamped back.
+    #[test]
+    fn on_zoom_changed_0x007ee680_a_setting_at_the_maximum_is_due_the_event() {
+        let mut still = Camera {
+            zoom_blocked: true,
+            ..close_zoom(1.0)
+        };
+        still.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert_eq!(still.setting, 1.0);
+        assert!(still.take_zoom_event());
+        assert!(!still.take_zoom_event(), "taken once");
+        let mut past = close_zoom(0.95);
+        past.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert_eq!(past.setting, 1.0);
+        assert!(past.take_zoom_event());
+    }
+
+    /// Below the maximum the event is due only for a change above zero (the FCOMP at 0x007EE6E9): a change of zero or
+    /// below sends nothing.
+    #[test]
+    fn on_zoom_changed_0x007ee680_below_the_maximum_only_a_change_in_is_due_the_event() {
+        let mut zero = Camera {
+            zoom_blocked: true,
+            ..close_zoom(0.2)
+        };
+        zero.zoom_frame(NO_INPUT, None, 1.0 / 60.0);
+        assert!(!zero.take_zoom_event());
+        let mut out = close_zoom(0.2);
+        out.zoom_frame(notches(-1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert!(!out.take_zoom_event());
+        let mut toward = close_zoom(0.2);
+        toward.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert!(toward.setting < 1.0);
+        assert!(toward.take_zoom_event());
+    }
+
+    /// Every call clears the scene's flag (+0x26, 0x007EE738), with the event sent or not.
+    #[test]
+    fn on_zoom_changed_0x007ee680_always_clears_the_scenes_flag() {
+        let mut sent = Camera {
+            zoom_blocked: true,
+            ..close_zoom(0.2)
+        };
+        sent.zoom_frame(notches(1.0), None, 1.0 / 60.0);
+        assert!(sent.take_zoom_event());
+        assert!(!sent.zoom_blocked);
+        let mut unsent = Camera {
+            zoom_blocked: true,
+            ..close_zoom(0.2)
+        };
+        unsent.zoom_frame(notches(-1.0), Some(&Solid(false)), 1.0 / 60.0);
+        assert!(!unsent.take_zoom_event());
+        assert!(!unsent.zoom_blocked);
+    }
+
     /// `ApplyZoomDelta` (0x007EDBD0): a delta of zero with the scene's flag (+0x26) down returns at 0x007EDC08 before
     /// `OnZoomChanged`, so a setting at the maximum sends no tutorial event and a block stands.
     #[test]
