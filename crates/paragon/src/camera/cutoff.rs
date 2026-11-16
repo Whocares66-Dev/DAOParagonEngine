@@ -325,6 +325,69 @@ mod tests {
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 
+    /// An area's cutoff at the default height, and the explore camera on, placed at `eye` with its orbit's focus at
+    /// `focus`.
+    fn above(eye: Vec3, focus: Vec3) -> bool {
+        let cutoff = Cutoff::default();
+        let mut camera = crate::camera::GameCamera::default();
+        camera.set_on(true);
+        camera.placed = Some(eye.core());
+        camera.focus = Some(focus.core());
+        cutoff.camera_above(&camera)
+    }
+
+    /// 0x0076F6E0: the camera's z less the focus's (0x0076F6F4, lane 2 at 0x0076F6FB) greater than the cutoff height
+    /// (+0xA0) answers true (C0 alone, 0x0076F70E).
+    #[test]
+    fn a_camera_more_than_the_cutoff_height_above_its_focus_is_above() {
+        let focus = Vec3::new(0.0, 0.0, 2.0);
+        assert!(above(focus + Vec3::Z * (CUTOFF_DEFAULT + 0.5), focus));
+    }
+
+    /// Less than the height over the focus (C0 clear, the JP to 0x0076F717): false, and so for a camera under it.
+    #[test]
+    fn a_camera_less_than_the_cutoff_height_above_its_focus_is_not_above() {
+        let focus = Vec3::new(0.0, 0.0, 2.0);
+        assert!(!above(focus + Vec3::Z * (CUTOFF_DEFAULT - 0.5), focus));
+        assert!(!above(focus - Vec3::Z, focus));
+    }
+
+    /// The comparison is strict: exactly the height over the focus (C3 alone, the JP taken) is not above.
+    #[test]
+    fn a_camera_exactly_the_cutoff_height_above_its_focus_is_not_above() {
+        assert!(!above(Vec3::new(0.0, 0.0, CUTOFF_DEFAULT), Vec3::ZERO));
+    }
+
+    /// Only lane 2 of the difference is read (0x0076F6FB): how far across the camera is from its focus changes nothing.
+    #[test]
+    fn only_the_height_over_the_focus_counts() {
+        let focus = Vec3::new(1.0, 2.0, 0.0);
+        assert!(above(Vec3::new(500.0, -500.0, CUTOFF_DEFAULT + 0.5), focus));
+        assert!(!above(Vec3::new(500.0, -500.0, CUTOFF_DEFAULT - 0.5), focus));
+        assert!(!above(Vec3::new(1.0, 2.0, CUTOFF_DEFAULT - 0.5), focus));
+    }
+
+    /// A NaN difference is unordered (C0 and C2 set, parity even, the JP taken): false.
+    #[test]
+    fn a_nan_height_over_the_focus_is_not_above() {
+        assert!(!above(Vec3::new(0.0, 0.0, f32::NAN), Vec3::ZERO));
+        assert!(!above(
+            Vec3::new(0.0, 0.0, f32::INFINITY),
+            Vec3::new(0.0, 0.0, f32::INFINITY)
+        ));
+    }
+
+    /// The cursor's pick (0x0070EAA0) takes a null explore controller as true: with the explore camera off the test
+    /// answers true wherever the camera was last placed.
+    #[test]
+    fn with_no_explore_camera_the_camera_is_taken_as_above() {
+        let mut camera = crate::camera::GameCamera::default();
+        camera.set_on(false);
+        camera.placed = Some(Vec3::ZERO.core());
+        camera.focus = Some(Vec3::ZERO.core());
+        assert!(Cutoff::default().camera_above(&camera));
+    }
+
     /// A layout chunked or not (EnvAreaChunkIsChunk, 3122).
     fn layout(chunked: bool) -> daolib_sys::LevelLayout {
         daolib_sys::LevelLayout { chunked, ..default() }
