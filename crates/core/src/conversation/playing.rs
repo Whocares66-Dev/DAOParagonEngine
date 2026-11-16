@@ -758,6 +758,8 @@ mod tests {
         cutscene: bool,
         condition: C,
         fast: bool,
+        switches: Vec<(String, i32)>,
+        visibility: i32,
     }
 
     impl Line for L {
@@ -775,7 +777,7 @@ mod tests {
             self.ambient
         }
         fn visibility(&self) -> i32 {
-            0
+            self.visibility
         }
         fn condition(&self) -> &C {
             &self.condition
@@ -796,7 +798,7 @@ mod tests {
             self.cutscene
         }
         fn switches(&self) -> &[(String, i32)] {
-            &[]
+            &self.switches
         }
     }
 
@@ -2718,5 +2720,218 @@ mod tests {
             ..L::default()
         };
         assert!(!crate::conversation::passed_over(false, &with_cut));
+    }
+
+    /// Scripts none of which can be run (RunScript's 0): every action fails.
+    struct Missing;
+
+    impl Scripts for Missing {
+        fn run(&mut self, _: &mut World, _: &str, _: u32) -> Result<Option<i32>, String> {
+            Err("missing".into())
+        }
+        fn plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: u32) -> bool {
+            false
+        }
+        fn set_plot_flag(&mut self, _: &mut World, _: &str, _: i32, _: bool, _: u32) {}
+        fn release_look_at(&mut self, _: &mut World, _: u32) -> Option<ReleaseShown> {
+            None
+        }
+        fn deliver_now(&mut self, _: &mut World, _: u32, _: crate::EventData) {}
+    }
+
+    /// A world with an area, a creature tagged "o" that speaks and a creature tagged "guard", inactive: (world, o, guard).
+    fn guard_world() -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let o = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
+        let guard = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
+        world.get_mut(guard).unwrap().active = false;
+        (world, o, guard)
+    }
+
+    /// A line spoken by "o": ambient or not, with this text, Visibility 1, the action "s".
+    fn said(ambient: bool, text: u32) -> L {
+        L {
+            speaker: "o".into(),
+            ambient,
+            text,
+            visibility: 1,
+            action: C {
+                script: "s".into(),
+                parameter: 0,
+            },
+            ..L::default()
+        }
+    }
+
+    /// `PlayLine` (0x007F1EF0) plays `lines`' line 0 in `playing` (`show_line`), `passed` lines passed over before it: its
+    /// answer, the count after, the speakers whose barks it cleared and the scripts run.
+    fn play(
+        world: &mut World,
+        playing: &mut Playing,
+        lines: &[Option<L>],
+        passed: u32,
+    ) -> (bool, u32, Vec<u32>, Vec<String>) {
+        let mut scripts = Ran::default();
+        let mut cleared = Cleared::default();
+        let mut run = run_on(world, &mut scripts, passed);
+        let answer = playing.show_line(&mut run, lines, 0, &mut cleared);
+        let passed = run.passed;
+        (answer, passed, cleared.0, scripts.0)
+    }
+
+    /// `PlayLine` (0x007F1EF0) with a start line: its switches at its start (phase 0, 0x007F1FC1) and its speaker added
+    /// (`AddParticipant` 0x007F1FEB, so frozen) whatever the line. Here a line not ambient in an ambient conversation, which
+    /// then fails (0x007F20BC) with no bark cleared, no marks and no action.
+    #[test]
+    fn play_line_0x007f1ef0_switches_and_adds_the_speaker_whatever_the_line() {
+        let (mut world, o, guard) = guard_world();
+        let line = L {
+            switches: vec![("guard".into(), 1)],
+            ..said(false, 5)
+        };
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.ambient = true;
+        let (answer, _, cleared, ran) = play(&mut world, &mut playing, &[Some(line)], 0);
+        assert!(!answer);
+        assert!(world.get(guard).unwrap().active, "switched at its start");
+        assert!(playing.participants.ids().contains(&o) && world.frozen.contains(&o));
+        assert!(cleared.is_empty() && ran.is_empty() && playing.once.is_empty());
+    }
+
+    /// `PlayLine` (0x007F1EF0): an ambient line releases every participant (`ReleaseAllParticipants(0)`, 0x007F2000).
+    #[test]
+    fn play_line_0x007f1ef0_an_ambient_line_releases_every_participant() {
+        let (mut world, o, guard) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.participants.bind_participant(guard);
+        playing.participants.bind_participant(o);
+        play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
+        assert!(!playing.participants.is_bound(guard) && !playing.participants.is_bound(o));
+    }
+
+    /// `PlayLine` (0x007F1EF0): the first ambient line takes the player (+0x30) off the list (`RemoveParticipant` 0x007F1370,
+    /// so no longer frozen), sets +0x30 to -1 and the conversation ambient (+0x35, 0x007F2033); a later one has no player
+    /// to take off and answers as the first.
+    #[test]
+    fn play_line_0x007f1ef0_the_first_ambient_line_takes_the_player_off_and_makes_it_ambient() {
+        let (mut world, o, _) = guard_world();
+        let area = world.get(o).unwrap().area;
+        let player = world.add(ObjectType::Creature, "p", "p", area, Vec3::ZERO);
+        let mut playing = playing_of(9, player);
+        admit(&mut world, &mut playing.participants, player);
+        let (answer, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
+        assert!(answer);
+        assert!(playing.ambient);
+        assert_eq!(playing.player, crate::OBJECT_INVALID);
+        assert!(!playing.participants.ids().contains(&player) && !world.frozen.contains(&player));
+        let (again, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
+        assert!(again && playing.ambient);
+    }
+
+    /// `PlayLine` (0x007F1EF0): a dialogue line ends its speaker's barks (`Clear(speaker, 0, 0)`, 0x007F20DD) whether it is
+    /// then shown or passed over.
+    #[test]
+    fn play_line_0x007f1ef0_a_dialogue_line_clears_its_speakers_barks() {
+        for text in [5, 0] {
+            let (mut world, o, _) = guard_world();
+            let mut playing = playing_of(9, crate::OBJECT_INVALID);
+            let (_, _, cleared, _) = play(&mut world, &mut playing, &[Some(said(false, text))], 0);
+            assert_eq!(cleared, [o], "text {text}");
+        }
+    }
+
+    /// `PlayLine` (0x007F1EF0): a dialogue line passed over (no text, no cut) is not shown: dialogue mode not begun, no
+    /// journal line, and the count of lines passed over up one (0x007F2139).
+    #[test]
+    fn play_line_0x007f1ef0_a_dialogue_line_passed_over_is_counted_not_shown() {
+        let (mut world, _, _) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let (answer, passed, ..) = play(&mut world, &mut playing, &[Some(said(false, 0))], 3);
+        assert!(answer);
+        assert_eq!(passed, 4);
+        assert!(!playing.begun && !playing.begin_due);
+        assert!(world.journal.conversations.is_empty());
+    }
+
+    /// `PlayLine` (0x007F1EF0): a dialogue line shown begins dialogue mode once (`BeginOnce` 0x007F2109), is shown (`ShowLine`,
+    /// its journal line) and sets the count of lines passed over to 0 (0x007F212D).
+    #[test]
+    fn play_line_0x007f1ef0_a_dialogue_line_shown_begins_the_mode_and_resets_the_count() {
+        let (mut world, _, _) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let (answer, passed, ..) = play(&mut world, &mut playing, &[Some(said(false, 5))], 3);
+        assert!(answer);
+        assert_eq!(passed, 0);
+        assert!(playing.begun && playing.begin_due);
+        assert_eq!(world.journal.conversations[0], [[u32::MAX, 5, 0]]);
+    }
+
+    /// `PlayLine` (0x007F1EF0)'s tail, for a line shown and a line passed over alike: marked (Visibility 1,
+    /// `MarkLineUsedThisConversation` 0x007F2165), the current line set (+0x38, 0x007F216D) and its action run (0x007F2170).
+    #[test]
+    fn play_line_0x007f1ef0_its_tail_marks_sets_the_line_and_acts() {
+        for text in [5, 0] {
+            let (mut world, _, _) = guard_world();
+            let mut playing = playing_of(9, crate::OBJECT_INVALID);
+            playing.line = 7;
+            let (answer, _, _, ran) = play(&mut world, &mut playing, &[Some(said(false, text))], 0);
+            assert!(answer, "text {text}");
+            assert!(playing.once.contains(&0), "text {text}");
+            assert_eq!(playing.line, 0, "text {text}");
+            assert_eq!(ran, ["s"], "text {text}");
+        }
+    }
+
+    /// `PlayLine` (0x007F1EF0)'s tail: an action that cannot be run answers false (0x007F2177), after the line's marks.
+    #[test]
+    fn play_line_0x007f1ef0_a_failed_action_fails_the_line_after_its_marks() {
+        let (mut world, _, _) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        let mut cleared = Cleared::default();
+        let lines = [Some(said(false, 5))];
+        let mut missing = Missing;
+        let mut run = run_on(&mut world, &mut missing, 0);
+        assert!(!playing.show_line(&mut run, &lines, 0, &mut cleared));
+        assert!(playing.once.contains(&0));
+    }
+
+    /// `PlayLine` (0x007F1EF0)'s tail in a dialogue: a line shown is given an empty reply list (`ShowResponses` of an empty
+    /// vector, 0x007F21D5) and answers true; a line passed over answers what `OfferReplies` (0x007F21A2) answers, here its
+    /// reply with text offered.
+    #[test]
+    fn play_line_0x007f1ef0_offers_no_reply_at_a_show_and_hands_a_line_passed_over_to_offer_replies() {
+        let (mut world, _, _) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.replies = vec![4];
+        let (answer, ..) = play(&mut world, &mut playing, &[Some(said(false, 5))], 0);
+        assert!(answer && playing.replies.is_empty());
+        let lines = vec![
+            Some(L {
+                children: vec![1],
+                ..said(false, 0)
+            }),
+            reply(7),
+        ];
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.begun = true;
+        let mut scripts = Ran::default();
+        let mut run = run_on(&mut world, &mut scripts, 0);
+        assert!(playing.arrive(&mut run, &lines, 0, &mut Cleared::default()));
+        assert_eq!(playing.replies, [1]);
+        assert_eq!(playing.passed, 0);
+    }
+
+    /// `PlayLine` (0x007F1EF0): an ambient conversation's line offers no replies (0x007F2181 `jnz` past the offer): the
+    /// replies stand as they were.
+    #[test]
+    fn play_line_0x007f1ef0_an_ambient_conversations_line_offers_no_replies() {
+        let (mut world, _, _) = guard_world();
+        let mut playing = playing_of(9, crate::OBJECT_INVALID);
+        playing.replies = vec![4];
+        let (answer, ..) = play(&mut world, &mut playing, &[Some(said(true, 5))], 0);
+        assert!(answer);
+        assert!(playing.ambient);
+        assert_eq!(playing.replies, [4]);
     }
 }

@@ -49,9 +49,9 @@ use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
+use paragon_core::conversation as rules;
 use paragon_core::conversation::bark_seconds;
 use paragon_core::conversation::participants::{Participants, Released, erase};
-use paragon_core::conversation::{self as rules, Request};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -799,11 +799,6 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     voices.voice(&c.voice_bank, l.text, female)
 }
 
-/// A line's switches of one time, its start or after it (`paragon_core::conversation::switch`).
-fn switch(world: &mut ScriptWorld, owner: u32, l: &ConversationLine, at_start: bool) {
-    rules::switch(&mut world.0, owner, &LineRef::new(l), at_start);
-}
-
 /// The app's runner as the core's rules take it (`paragon_core::conversation::playing::Run`): the talk tables say whether a
 /// string is empty, and the count of lines passed over comes back.
 fn with_run<R>(run: &mut Runner<'_>, rule: impl FnOnce(&mut rules::playing::Run<'_>) -> R) -> R {
@@ -1047,11 +1042,6 @@ fn run_action(run: &mut Runner<'_>, check: &PlotCheck, ambient: bool) -> bool {
 
 fn line(c: &Conversation, i: u32) -> Option<&ConversationLine> {
     c.lines.get(i as usize).and_then(Option::as_ref)
-}
-
-/// A line spoken, kept if its Visibility shows it once (`paragon_core::conversation::spoken`).
-fn spoken(world: &mut ScriptWorld, once: &mut HashSet<u32>, i: u32, l: &ConversationLine) {
-    rules::spoken(&mut world.0, once, i, &LineRef::new(l));
 }
 
 /// `Conversation::Advance` (0x007F1910) from the NPC line `cur`, by the reply taken or none (−1): the NPC line it plays
@@ -1492,55 +1482,7 @@ impl ClearBarks for BarkClearer<'_, '_, '_, '_, '_, '_, '_> {
     }
 }
 
-/// What `PlayLine`'s ambient branch made of a bark's line (0x007F206E..0x007F2177, +0x35 set).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BarkLine {
-    /// `RequestLine` answered false (0x007F209E `jnz` not taken): no marks and no action.
-    Refused,
-    /// No text (0x007F207B `jz 0x007f2139`: +0x90 counted, no request), or the request true with the entry not armed: the tail
-    /// ran, and the entry, unarmed, is advanced by the manager's next running update.
-    Unarmed,
-    /// Requested and armed: the tail ran, and the manager plays the line.
-    Armed,
-}
-
-/// `PlayLine` (0x007F1EF0) for a line of a conversation the ambient manager holds: its speaker added to the conversation's
-/// participants (0x007F1FEB `call AddParticipant`; the release at 0x007F2000 acts on bound records alone, and a bark's are
-/// never bound), then a line with text asked of the manager (`RequestLine` 0x006FFAA0 -> `Arm` 0x006FF190,
-/// [`rules::request_line`] against `others`, the live entries), then the tail: marked seen (0x007F215D, 0x007F2165) and its
-/// action run, DialogIsAmbient 1 (0x007F2170). The entries `Arm` ended are put in `stopped`.
-fn bark_line(
-    run: &mut Runner<'_>,
-    owner: u32,
-    started: f64,
-    at: u32,
-    l: &ConversationLine,
-    once: &mut HashSet<u32>,
-    participants: &mut Vec<u32>,
-    others: &[rules::ActiveBark],
-    stopped: &mut Vec<usize>,
-) -> BarkLine {
-    let speaker = rules::speaker_of(&run.world.0, owner, &l.speaker);
-    if !participants.contains(&speaker) {
-        participants.push(speaker);
-    }
-    let armed = if run.talks.text(l.text).is_empty() {
-        false
-    } else {
-        let near = rules::near_hero(&run.world.0, speaker);
-        let in_dialogue = rules::speaker_in_dialogue(&run.world.0, speaker);
-        let (request, ended) = rules::arm_ambient_dialog(in_dialogue, speaker, owner, started, others, near);
-        *stopped = ended;
-        match request {
-            Request::Refused => return BarkLine::Refused,
-            Request::Silent => false,
-            Request::Plays => true,
-        }
-    };
-    spoken(run.world, once, at, l);
-    run_action(&mut run.for_owner(owner), &l.action, true);
-    if armed { BarkLine::Armed } else { BarkLine::Unarmed }
-}
+use rules::BarkLine;
 
 /// A bark begun (StartAmbient 0x006FF9E0, keyed by its owner): the barks of its owner cleared (`Clear(owner, 0, 0)`, its
 /// first call, [`rules::bark_of`]), its entry made (timer 0, not armed, its time +0x18 now; 0x006FE200), then its line played
@@ -1557,6 +1499,7 @@ fn begin_bark(
     let Some(opening) = line(&b.conversation, b.line).cloned() else {
         return;
     };
+    let opening_text_empty = run.talks.text(opening.text).is_empty();
     let mut once = b.once;
     clear_barks(
         out.commands,
@@ -1569,11 +1512,6 @@ fn begin_bark(
     // The entry's insert into the manager's map (`StartAmbient` 0x006FF9E0 -> 0x004D5FD0), over the entries the clear left.
     let held = barks.iter().filter(|(e, _)| !ended.contains(e)).count();
     run.world.0.bark_buckets.insert(held);
-    if b.act {
-        // A saved bark's line, which the manager's update restores (Update 0x006FF873 -> PlayStartLine 0x007F2370 ->
-        // PlayLine): its switches at its start (0x007F1FC1).
-        switch(run.world, b.owner, &opening, true);
-    }
     let started = run.world.0.now;
     let mut participants = b.participants;
     let live: Vec<(Entity, &Bark)> = barks.iter().filter(|(e, _)| !ended.contains(e)).collect();
@@ -1586,17 +1524,39 @@ fn begin_bark(
         })
         .collect();
     let mut stopped = Vec::new();
-    let played = bark_line(
-        run,
-        b.owner,
-        started,
-        b.line,
-        &opening,
-        &mut once,
-        &mut participants,
-        &others,
-        &mut stopped,
-    );
+    let opening_ref = LineRef::new(&opening);
+    let played = if b.act {
+        // A saved bark's line, which the manager's update restores (Update 0x006FF873 -> PlayStartLine 0x007F2370 ->
+        // PlayLine): the whole of `PlayLine` for an ambient conversation, its switches at its start (0x007F1FC1) first.
+        rules::play_bark_line(
+            &mut run.world.0,
+            &mut *run.scripts,
+            b.owner,
+            started,
+            b.line,
+            &opening_ref,
+            opening_text_empty,
+            &mut once,
+            &mut participants,
+            &others,
+            &mut stopped,
+        )
+    } else {
+        // A line reached in a dialogue's `PlayLine`, which has done its start and handed it on (`StartAmbient`): its
+        // ambient branch goes on from 0x007F206E.
+        rules::request_bark_line(
+            &mut run.world.0,
+            &mut *run.scripts,
+            b.owner,
+            started,
+            b.line,
+            &opening_ref,
+            opening_text_empty,
+            &mut once,
+            &others,
+            &mut stopped,
+        )
+    };
     for i in stopped {
         let (entity, bark) = live[i];
         ended.insert(entity);
@@ -2292,11 +2252,9 @@ fn bark_on(
         let next = advance(&mut run, &bark.conversation, &mut bark.once, bark.line, None, true);
         let next = next.and_then(|n| line(&bark.conversation, n).cloned().map(|l| (n, l)));
         let played = match &next {
-            // A line not ambient in an ambient conversation fails (0x007F20BC `cmp byte [esi+0x35], 0; jnz fail`).
-            Some((_, l)) if !l.ambient => BarkLine::Refused,
+            // `PlayLine` of an ambient conversation (core's `play_bark_line`): its switches at its start and its speaker
+            // added whatever the line, a line not ambient then failing (0x007F20BC).
             Some((n, l)) => {
-                // Its switches at its start (0x007F1FC1), then the ambient branch.
-                switch(run.world, owner, l, true);
                 let others: Vec<rules::ActiveBark> = snapshot
                     .iter()
                     .filter(|(e, ..)| !ended.contains(e))
@@ -2307,12 +2265,14 @@ fn bark_on(
                     })
                     .collect();
                 let mut stopped = Vec::new();
-                let played = bark_line(
-                    &mut run,
+                let played = rules::play_bark_line(
+                    &mut run.world.0,
+                    &mut *run.scripts,
                     owner,
                     bark.entry.started,
                     *n,
-                    l,
+                    &LineRef::new(l),
+                    run.talks.text(l.text).is_empty(),
                     &mut bark.once,
                     &mut bark.participants,
                     &others,
