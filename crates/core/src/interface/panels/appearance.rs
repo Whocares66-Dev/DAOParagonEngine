@@ -1611,6 +1611,39 @@ mod tests {
         }
     }
 
+    /// `GetHeroRaceGenderIndex` (0x007FDCF0) is `GetRaceGenderIndex` (0x007FDCA0) of the paperdoll's hero (+0x58): the
+    /// six heroes' indices, human 0 and 1, dwarf 2 and 3, elf 4 and 5, male before female.
+    #[test]
+    fn get_hero_race_gender_index_of_the_six_heroes() {
+        for (race, gender, index) in [(3, 1, 0), (3, 2, 1), (1, 1, 2), (1, 2, 3), (2, 1, 4), (2, 2, 5)] {
+            assert_eq!(race_gender(race, gender), index, "race {race} gender {gender}");
+        }
+    }
+
+    /// `GetNoseShapeCount` (0x007FE610) looks its count up by the hero's index (0x007FDCF0), and `BuildSliderEntries`
+    /// (0x0080ADA0) makes it the Nose slider's (0x1E) top: each hero's slider runs to its own race and gender's count.
+    #[test]
+    fn the_nose_slider_tops_at_the_heros_own_count() {
+        let c = config();
+        for (race, gender, background) in [(3, 1, 5), (3, 2, 5), (1, 1, 4), (1, 2, 4), (2, 1, 3), (2, 2, 3)] {
+            let nose = built(&c, race, gender, background, 0.0)
+                .into_iter()
+                .find(|s| s.id == 0x1E)
+                .expect("the Nose slider is built");
+            let count = get_nose_shape_count(race_gender(race, gender)) as f32;
+            assert_eq!(nose.max, count, "race {race} gender {gender}");
+        }
+        // The heroes' counts differ (a human female's 4, an elf male's 5), so the index picks the hero's own.
+        assert_ne!(
+            get_nose_shape_count(race_gender(3, 2)),
+            get_nose_shape_count(race_gender(3, 1))
+        );
+        assert_ne!(
+            get_nose_shape_count(race_gender(2, 1)),
+            get_nose_shape_count(race_gender(2, 2))
+        );
+    }
+
     /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
     /// inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
     #[test]
