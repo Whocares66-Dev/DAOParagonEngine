@@ -2992,6 +2992,48 @@ mod tests {
         }
     }
 
+    /// `WorldMap::GetGuiStatus` (0x00700150) answers +0x98 as the last set stored it (`Attribute::Get` 0x0053CC40, the tail
+    /// jump at 0x00700156), any int as given, and 0 before any set.
+    #[test]
+    fn get_gui_status_0x00700150_answers_the_status_last_stored() {
+        assert_eq!(WorldMap::default().gui_status, 0);
+        let (mut w, ..) = world();
+        assert_eq!(w.interface.world_map.gui_status, 0);
+        for status in [WM_GUI_STATUS_USE, 1, -3, 0] {
+            assert!(set_gui_status(&mut w, vec![Value::Int(status)]).is_ok());
+            assert_eq!(w.interface.world_map.gui_status, status);
+        }
+    }
+
+    /// 0x00700150's caller `HandleMessage_SetFullScreenGUIMessage` (0x0060B260) refuses the world map while the answer is 0
+    /// (`JZ` at 0x0060B299), and lets it through for any other status set by script.
+    #[test]
+    fn get_gui_status_0x00700150_gates_the_world_maps_open() {
+        use crate::interface::screens::world_map_refused;
+        use crate::interface::tree::Screen;
+        let (mut w, ..) = world();
+        assert!(world_map_refused(
+            Some(Screen::WorldMap),
+            w.interface.world_map.gui_status
+        ));
+        for status in [1, WM_GUI_STATUS_USE, -1] {
+            assert!(set_gui_status(&mut w, vec![Value::Int(status)]).is_ok());
+            assert!(
+                !world_map_refused(Some(Screen::WorldMap), w.interface.world_map.gui_status),
+                "{status}"
+            );
+        }
+        assert!(set_gui_status(&mut w, vec![Value::Int(0)]).is_ok());
+        assert!(world_map_refused(
+            Some(Screen::WorldMap),
+            w.interface.world_map.gui_status
+        ));
+        assert!(!world_map_refused(
+            Some(Screen::Journal),
+            w.interface.world_map.gui_status
+        ));
+    }
+
     /// 0x006FFB00: only the +0x98 attribute's setter is reached (ECX moved to it, `JMP` at 0x006FFB0F): each call replaces
     /// the last status, and nothing else of the world map changes.
     #[test]
