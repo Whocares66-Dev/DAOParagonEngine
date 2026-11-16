@@ -4023,6 +4023,42 @@ mod tests {
         assert!(b.back_up && b.front_up && !b.show_contents);
     }
 
+    /// `HideBookFrontMessage` 0x00717100 hides scene 0x3C (the scene manager's slot +0x38) whether or not it was up.
+    #[test]
+    fn hide_book_front_message_0x00717100_hides_the_front_scene() {
+        for front_up in [false, true] {
+            let mut b = BookBack {
+                front_up,
+                ..BookBack::default()
+            };
+            b.hide_book_front();
+            assert!(!b.front_up, "front_up {front_up}");
+        }
+    }
+
+    /// 0x00717100 hides only scene 0x3C: the back (0x3B), ShowContents and ShowBlack stay as they were.
+    #[test]
+    fn hide_book_front_message_0x00717100_leaves_the_back_and_its_attributes() {
+        for (back_up, show_contents, show_black) in [(true, true, true), (false, false, false), (true, false, true)] {
+            let mut b = BookBack {
+                show_contents,
+                show_black,
+                front_up: true,
+                back_up,
+            };
+            b.hide_book_front();
+            assert_eq!(
+                b,
+                BookBack {
+                    show_contents,
+                    show_black,
+                    front_up: false,
+                    back_up
+                }
+            );
+        }
+    }
+
     /// `~GUIBookback` (0x00717150) only releases the scene: its two attributes ShowContents (+0xC0) and ShowBlack (+0xD0)
     /// and its GUIScene base go, with nothing done on the way. The scene's state has nothing to release and nothing that
     /// outlives it. Its scalar deleting destructor (0x00717510) and that destructor's adjustor thunks for its other bases

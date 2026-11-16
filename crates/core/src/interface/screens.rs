@@ -1592,6 +1592,24 @@ mod tests {
         assert!(!tree.bookback.front_up);
     }
 
+    /// `HideBookFrontMessage` 0x00717100 always answers handled (`MOV AL,1` at 0x00717114), the front up or not, under
+    /// either of its names.
+    #[test]
+    fn hide_book_front_message_0x00717100_is_always_handled() {
+        for message in [
+            "HideBookFront",
+            "HideBookFrontMessage",
+            "GUIBookback.HideBookFrontMessage",
+        ] {
+            for front_up in [false, true] {
+                let mut tree = Tree::default();
+                tree.bookback.front_up = front_up;
+                assert!(tree.book_message(message, 0), "{message} front_up {front_up}");
+                assert!(!tree.bookback.front_up);
+            }
+        }
+    }
+
     /// HideBookBack is registered to 0x00717120 (0x00717420): with no book screen up, the back is hidden.
     #[test]
     fn register_message_handlers_0x00717530_routes_hide_book_back() {
