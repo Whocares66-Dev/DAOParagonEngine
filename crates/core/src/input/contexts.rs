@@ -178,10 +178,11 @@ pub struct ExploreCursor {
     pub over_gui: bool,
     /// The cursor object (+0xCC), a portrait's creature among them; one with no object counts as none (`GetObjectById`).
     pub object: Option<u32>,
-    /// The pick's ground record there (+0xD0) and walkable (+0xD4).
+    /// The pick's record there (+0xD0, which `UpdateCursor` 0x0070F270 keeps for ground alone) and its walkable byte set
+    /// (+0xD4).
     pub walkable_ground: bool,
-    /// While an ability is aimed (`g_abilityTargeting`): `AimRecordValid`'s answer for the ground record (0x0070F030) and
-    /// the aim's target type (`GetAimTargetType` 0x0070ABE0).
+    /// While an ability is aimed (`g_abilityTargeting`): `AimRecordValid`'s answer for the pick's record (+0xD0,
+    /// 0x0070F030) and the aim's target type (`GetAimTargetType` 0x0070ABE0).
     pub aim: Option<(bool, i32)>,
 }
 
@@ -197,12 +198,13 @@ pub struct CursorContext {
 /// - the camera's look, `CursorLookMode`, and a box dragged, `DragSelectMode`: both clear the pre-move byte and end there
 ///   (0x0071016C, 0x007101CC, the JMPs to 0x007108EB);
 /// - the interface with no cursor object: `TargetingModeOverGUI` while aiming, else `CursorOverGUI` (0x0071025B);
-/// - the aim: `TargetingModeOverValidTarget` where `AimRecordValid` takes the ground record or `ValidTarget` the cursor object
-///   (0x00710312, 0x00710329), else `TargetingModeOverInvalidTarget`;
+/// - the aim: `TargetingModeOverValidTarget` where `AimRecordValid` takes the pick's record or `ValidTarget` the cursor
+///   object (0x00710312, 0x00710329; no object is refused, 0x0070D557), else `TargetingModeOverInvalidTarget`;
 /// - no object: `CursorOverStaticGeometry` over walkable ground, else `CursorOverNull` (0x0071082F);
 /// - a creature (type 6): the controlled one, then a living party member (`IsInParty` 0x00631830), `CursorOverPortrait` over
 ///   the interface else `CursorOverPartyMember`; any other dead one (slot 0x1D0) `CursorOverUsableObject`; a hostile one
-///   (its +0x4E8 byte) `CursorOverHostileNPC`, else `CursorOverFriendlyNPC`;
+///   (its (+0x4E8)+0xC byte, read as its hostility to the controlled creature) `CursorOverHostileNPC`, else
+///   `CursorOverFriendlyNPC`;
 /// - a placeable (type 10): `CursorOverUsableObject` with its interactive byte (+0x42C, which the object's constructor
 ///   makes 1 at 0x006999AF until a template or a script changes it), else `CursorOverNull`; any other object `CursorOverNull`.
 ///
@@ -247,7 +249,7 @@ pub fn explore_update_input_context(w: &crate::World, c: &ExploreCursor) -> Curs
                     party_group
                 } else if w.creature_dead(id) {
                     Group::CursorOverUsableObject
-                } else if crate::members_in_order(w).contains(&id) {
+                } else if crate::party::in_party(w, id) {
                     party_group
                 } else if crate::hostile_to(w, controlled, id) {
                     Group::CursorOverHostileNPC
@@ -293,23 +295,24 @@ mod tests {
     fn cast() -> Cast {
         use crate::ObjectType::{Creature, Placeable};
         let mut w = crate::World::default();
-        let area = w.module();
+        let hero = w.hero();
+        let area = w.get(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
-        let hero = w.add(Creature, "hero", "hero", area, at);
         crate::party::set_follower_state(&mut w, hero, 1);
-        crate::set_selection_list(&mut w, &[hero], true);
+        w.party_state.selection = vec![hero];
+        assert_eq!(crate::controlled(&w), hero);
         let member = w.add(Creature, "member", "member", area, at);
         crate::party::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
         let foe = w.add(Creature, "foe", "foe", area, at);
         let foe_state = &mut w.get_mut(foe).unwrap().state;
-        foe_state.insert("group".into(), 1);
-        foe_state.insert("reaction_override".into(), 1);
+        foe_state.insert("group", 1);
+        foe_state.insert("reaction_override", 1);
         let corpse = w.add(Creature, "corpse", "corpse", area, at);
         for living in [hero, member, friend, foe] {
-            w.set_dead_for_test(living, false);
+            crate::test_support::set_health(&mut w, living, 10.0);
         }
-        w.set_dead_for_test(corpse, true);
+        crate::test_support::set_health(&mut w, corpse, 0.0);
         let placeable = w.add(Placeable, "p", "p", area, at);
         Cast {
             w,
@@ -504,7 +507,8 @@ mod tests {
             ..over(c.hero)
         };
         assert_eq!(group(&c.w, portrait), Group::CursorOverPortrait);
-        c.w.set_dead_for_test(c.hero, true);
+        crate::test_support::set_health(&mut c.w, c.hero, 0.0);
+        assert!(c.w.creature_dead(c.hero));
         assert_eq!(group(&c.w, over(c.hero)), Group::CursorOverPartyMember);
     }
 
@@ -513,7 +517,8 @@ mod tests {
     fn update_input_context_0x00710120_another_dead_creature_is_usable() {
         let mut c = cast();
         assert_eq!(group(&c.w, over(c.corpse)), Group::CursorOverUsableObject);
-        c.w.set_dead_for_test(c.member, true);
+        crate::test_support::set_health(&mut c.w, c.member, 0.0);
+        assert!(c.w.creature_dead(c.member));
         assert_eq!(group(&c.w, over(c.member)), Group::CursorOverUsableObject);
     }
 
@@ -542,7 +547,7 @@ mod tests {
     fn update_input_context_0x00710120_a_placeable_is_usable_by_its_interactive_byte() {
         let mut c = cast();
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverUsableObject);
-        c.w.get_mut(c.placeable).unwrap().state.insert("interactive".into(), 0);
+        c.w.get_mut(c.placeable).unwrap().state.insert("interactive", 0);
         assert_eq!(group(&c.w, over(c.placeable)), Group::CursorOverNull);
     }
 
