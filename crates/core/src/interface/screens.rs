@@ -1020,6 +1020,20 @@ mod tests {
         }
     }
 
+    /// `GameModeDialog::EndConversation` (0x0068F640) calls the GUI's slot 0x8C (0x0068F697), `CloseConversation`
+    /// (0x00610870, `CloseScene(4)`): the conversation scene up in dialogue mode goes once the mode is left for explore.
+    #[test]
+    fn end_conversation_0x0068f640_closes_the_conversation_scene() {
+        assert!(dialog_tree(false).screen_open("conversation"));
+        let left = Tree {
+            front_end: IN_GAME,
+            game_mode: GameMode::Explore,
+            hud: crate::views::hud_on_mode(GameMode::Explore, false, false, 0),
+            ..Tree::default()
+        };
+        assert!(!left.screen_open("conversation"));
+    }
+
     /// `ShowSlideshow` (0x00610880) is `ShowScene(0x30)` (PUSH 0x30 at 0x00610885, slot +0x34): a slideshow's conversation
     /// brings up the Slideshow scene in the Conversation's place.
     #[test]

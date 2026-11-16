@@ -2125,6 +2125,28 @@ fn accept_data_0x0068fda0_refused_off_the_stack_takes_the_next() {
     assert_eq!(world.interface.game_mode, GameMode::Dialog);
 }
 
+/// `GameModeDialog::EndConversation` (0x0068F640): the mode's own conversation gone ambient marks the mode finished
+/// (`MarkFinished` 0x0068D810 at 0x0068F6A2), so the controller's take leaves dialogue mode for the mode asked during it,
+/// and with nothing asked for the standing base slot.
+#[test]
+fn end_conversation_0x0068f640_finished_mode_is_left_for_the_next_request() {
+    let mut world = World::default();
+    let change = crate::world::GAMEMODE_CHANGE;
+    world.switch_mode(GameMode::Explore, true);
+    world.switch_mode(GameMode::Dialog, true);
+    world.switch_mode(GameMode::Pregame, false);
+    told(&mut world);
+    world.leave_dialogue();
+    assert_eq!(world.interface.game_mode, GameMode::Pregame);
+    assert_eq!(told(&mut world), [(change, GameMode::Pregame, vec![GameMode::Dialog])]);
+    world.switch_mode(GameMode::Explore, true);
+    world.switch_mode(GameMode::Dialog, true);
+    told(&mut world);
+    world.leave_dialogue();
+    assert_eq!(world.interface.game_mode, GameMode::Explore);
+    assert_eq!(told(&mut world), [(change, GameMode::Explore, vec![GameMode::Dialog])]);
+}
+
 /// Conversations and cuts share the controller's one stack (#367 review 1.5): first in, first out across them, a
 /// conversation asked during a cut taken at the cut's end with no explore between (event 60: 4, 5), one that
 /// `Conversation::Start` refuses (0x0068FDA0) dropped with no switch and the take going on to the next.
