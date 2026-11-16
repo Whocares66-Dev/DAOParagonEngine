@@ -1743,8 +1743,44 @@ mod steering_tests {
         assert_eq!(walker.motion, Motion::Moving);
         walker.stop_if_no_input(Vec3::ZERO);
         assert_eq!(walker.motion, Motion::Stopping);
+        assert!(walker.driven, "StopMoving's SetState(3) leaves the drive flag");
         assert!(walker.path.is_empty());
         assert!(walker.stop_pending);
+    }
+
+    /// `StopIfNoInput` (0x00763C90): each of the three components is tested (the exits at 0x00763CA5, 0x00763CAF, 0x00763CB9):
+    /// any one of them nonzero keeps the drive going.
+    #[test]
+    fn stop_if_no_input_0x00763c90_any_component_keeps_the_drive() {
+        for kept in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let mut walker = driven_walker();
+            walker.stop_if_no_input(kept);
+            assert_eq!(walker.motion, Motion::Moving, "{kept:?}");
+            assert_eq!(walker.path.len(), 2);
+            assert!(!walker.stop_pending);
+        }
+    }
+
+    /// `StopIfNoInput` (0x00763C90): `FCOM` counts -0 equal to 0, so negative zeros stop the drive.
+    #[test]
+    fn stop_if_no_input_0x00763c90_negative_zero_is_zero() {
+        let mut walker = driven_walker();
+        walker.stop_if_no_input(Vec3::new(-0.0, -0.0, -0.0));
+        assert_eq!(walker.motion, Motion::Stopping);
+    }
+
+    /// `StopIfNoInput` (0x00763C90): a NaN compares unordered (parity set, `JP` leaves), so it is not zero and the drive goes on.
+    #[test]
+    fn stop_if_no_input_0x00763c90_nan_is_not_zero() {
+        for kept in [
+            Vec3::new(f32::NAN, 0.0, 0.0),
+            Vec3::new(0.0, f32::NAN, 0.0),
+            Vec3::new(0.0, 0.0, f32::NAN),
+        ] {
+            let mut walker = driven_walker();
+            walker.stop_if_no_input(kept);
+            assert_eq!(walker.motion, Motion::Moving);
+        }
     }
 
     /// `SetState(0)` clears the drive (0x00A63854), the stop (state 3) does not: the flag outlives the stop clip.
