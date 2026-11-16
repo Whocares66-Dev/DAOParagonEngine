@@ -512,6 +512,21 @@ mod tests {
         assert_ne!(Sampling::of(false, true), Sampling::Additive);
     }
 
+    /// `AnimationManager::IsOverride` (0x0080FFA0) answers the clip's AnimationIsOverride byte (+0x2C, read at 0x0081002A):
+    /// a clip with it set overrides what plays.
+    #[test]
+    fn is_override_0x0080ffa0_a_clip_flagged_override_overrides() {
+        assert_eq!(Sampling::of(false, true), Sampling::Override);
+    }
+
+    /// 0x0081002A: the answer is the +0x2C byte alone, so a clip without it does not override, even when it is flagged
+    /// additive.
+    #[test]
+    fn is_override_0x0080ffa0_a_clip_not_flagged_override_does_not_override() {
+        assert_ne!(Sampling::of(false, false), Sampling::Override);
+        assert_ne!(Sampling::of(true, false), Sampling::Override);
+    }
+
     /// 0x00814B15: an additive clip of weight 0 or less is in no list, so it plays at nothing.
     #[test]
     fn collect_active_clips_0x008149d0_an_additive_clip_of_no_weight_adds_nothing() {
