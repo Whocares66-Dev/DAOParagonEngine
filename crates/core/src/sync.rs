@@ -1490,4 +1490,188 @@ mod tests {
         let at = compute_clip_placement(&w, &Rows, actor, &r).unwrap().position.unwrap();
         assert!(near(at.x, 0.0) && near(at.y, FAR + 1.0), "{at:?}");
     }
+
+    /// Fixture: the sync placement table and row of the `GetSyncPlacement` tests.
+    const SYNC_TABLE: i32 = crate::commands::interact::TABLE_SYNC_PLACEABLE;
+    const SYNC_ROW: i32 = 7;
+    /// Fixture: the row's AngleATK and AngleTarg, degrees, and its Distance.
+    const ATK: f32 = 90.0;
+    const TARG: f32 = 30.0;
+    const DISTANCE: f32 = 2.0;
+
+    /// One row of one sync placement table, each column present or not.
+    struct SyncTable {
+        percentage: Option<f32>,
+        angle_atk: Option<f32>,
+        angle_targ: Option<f32>,
+        distance: Option<f32>,
+    }
+
+    impl SyncTable {
+        fn full(percentage: f32) -> Self {
+            Self {
+                percentage: Some(percentage),
+                angle_atk: Some(ATK),
+                angle_targ: Some(TARG),
+                distance: Some(DISTANCE),
+            }
+        }
+    }
+
+    impl Data for SyncTable {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            if table != SYNC_TABLE || row != SYNC_ROW {
+                return None;
+            }
+            match column {
+                "Percentage" => self.percentage,
+                "AngleATK" => self.angle_atk,
+                "AngleTarg" => self.angle_targ,
+                "Distance" => self.distance,
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A partner at the origin facing 0 (orientation +y), an actor at (3, 3) asking for `table`'s `SYNC_ROW`.
+    fn sync_placed(data: &dyn Data, initiator: bool, table: i32) -> Placement {
+        let mut w = World::default();
+        let partner = creature(&mut w, Vec3::ZERO, 0.0);
+        let actor = creature(&mut w, Vec3::new(3.0, 3.0, 0.0), 0.0);
+        compute_clip_placement(&w, data, actor, &ClipRequest::new(partner, initiator, table, SYNC_ROW)).unwrap()
+    }
+
+    /// What a false answer leaves the caller: only turned to the partner (from (3, 3) toward the origin), unmoved, over the
+    /// default share.
+    fn assert_no_row(p: &Placement) {
+        assert_eq!(p.position, None, "{p:?}");
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE, "{p:?}");
+        assert!(near(p.facing.unwrap(), Vec3::new(-3.0, -3.0, 0.0).to_angle()), "{p:?}");
+    }
+
+    /// The facing the row gives: the partner's orientation (+y) reversed, turned by `then` degrees.
+    fn back_turned(then: f32) -> f32 {
+        crate::commands::facing_from((-Vec3::Y).to_angle() + then)
+    }
+
+    /// 0x005CA7CB: a table not found answers false and writes nothing (a row the other table has is not read).
+    #[test]
+    fn get_sync_placement_without_the_table_answers_false() {
+        assert_no_row(&sync_placed(&SyncTable::full(ROW_SHARE), false, SYNC_TABLE + 1));
+    }
+
+    /// 0x005CA7EE: a row whose Percentage cannot be read answers false, whatever its other columns hold.
+    #[test]
+    fn get_sync_placement_without_a_percentage_answers_false() {
+        let data = SyncTable {
+            percentage: None,
+            ..SyncTable::full(ROW_SHARE)
+        };
+        assert_no_row(&sync_placed(&data, false, SYNC_TABLE));
+        assert_no_row(&sync_placed(&data, true, SYNC_TABLE));
+    }
+
+    /// 0x005CA7F0..0x005CA7FF: a Percentage of 0, below 0 or NaN answers false (FCOM, TEST AH 0x41), the row as if absent.
+    #[test]
+    fn get_sync_placement_answers_false_unless_the_percentage_is_above_0() {
+        for pct in [0.0, -0.0, -1.0, f32::NAN] {
+            assert_no_row(&sync_placed(&SyncTable::full(pct), false, SYNC_TABLE));
+        }
+        // The least above 0 is a row.
+        let tiny = f32::MIN_POSITIVE;
+        assert_eq!(sync_placed(&SyncTable::full(tiny), false, SYNC_TABLE).percentage, tiny);
+    }
+
+    /// 0x005CA807: a Percentage above 0 is written out and answers true: the clip is placed over that share.
+    #[test]
+    fn get_sync_placement_writes_a_percentage_above_0() {
+        let p = sync_placed(&SyncTable::full(ROW_SHARE), false, SYNC_TABLE);
+        assert_eq!(p.percentage, ROW_SHARE);
+        assert!(p.position.is_some() && p.facing.is_some(), "{p:?}");
+    }
+
+    /// 0x005CA819, 0x005CA82D, 0x005CA841: AngleATK goes to the 4th argument, AngleTarg to the 5th and Distance to the 6th,
+    /// as `ComputeClipPlacement` uses them: the other one turns by +AngleATK and faces back plus AngleTarg, the initiator
+    /// turns by -AngleTarg and faces back plus AngleATK, both `Distance` from the partner.
+    #[test]
+    fn get_sync_placement_reads_angle_atk_angle_targ_and_distance_into_their_own_outputs() {
+        let data = SyncTable::full(ROW_SHARE);
+        // +90 from +y is -x.
+        let p = sync_placed(&data, false, SYNC_TABLE);
+        let at = p.position.unwrap();
+        assert!(near(at.x, -DISTANCE) && near(at.y, 0.0), "{at:?}");
+        assert!(near(p.facing.unwrap(), back_turned(TARG)), "{p:?}");
+        // -30 from +y is (sin 30, cos 30).
+        let p = sync_placed(&data, true, SYNC_TABLE);
+        let at = p.position.unwrap();
+        let a = TARG.to_radians();
+        assert!(
+            near(at.x, a.sin() * DISTANCE) && near(at.y, a.cos() * DISTANCE),
+            "{at:?}"
+        );
+        assert!(near(p.facing.unwrap(), back_turned(ATK)), "{p:?}");
+    }
+
+    /// 0x005CA819..0x005CA841: a column after Percentage that cannot be read leaves its output as the caller set it, which
+    /// `ComputeClipPlacement` sets to 0: the row still answers true and places the actor.
+    #[test]
+    fn get_sync_placement_leaves_an_unread_column_at_the_callers_zero() {
+        let full = SyncTable::full(ROW_SHARE);
+        // No Distance: at the partner's own place, still turned by the row.
+        let p = sync_placed(&SyncTable { distance: None, ..full }, false, SYNC_TABLE);
+        assert_eq!(p.position, Some(Vec3::ZERO));
+        assert!(near(p.facing.unwrap(), back_turned(TARG)), "{p:?}");
+        assert_eq!(p.percentage, ROW_SHARE);
+        // No AngleATK: the other one straight along +y, the initiator facing straight back.
+        let no_atk = SyncTable {
+            angle_atk: None,
+            ..SyncTable::full(ROW_SHARE)
+        };
+        let at = sync_placed(&no_atk, false, SYNC_TABLE).position.unwrap();
+        assert!(near(at.x, 0.0) && near(at.y, DISTANCE), "{at:?}");
+        assert!(near(
+            sync_placed(&no_atk, true, SYNC_TABLE).facing.unwrap(),
+            back_turned(0.0)
+        ));
+        // No AngleTarg: the other one facing straight back, the initiator straight along +y.
+        let no_targ = SyncTable {
+            angle_targ: None,
+            ..SyncTable::full(ROW_SHARE)
+        };
+        assert!(near(
+            sync_placed(&no_targ, false, SYNC_TABLE).facing.unwrap(),
+            back_turned(0.0)
+        ));
+        let at = sync_placed(&no_targ, true, SYNC_TABLE).position.unwrap();
+        assert!(near(at.x, 0.0) && near(at.y, DISTANCE), "{at:?}");
+    }
+
+    /// `ComputeSyncPlacement`'s caller (0x005CA860) reads table 123 through it: a row only where Percentage is above 0, its
+    /// columns each in their own field.
+    #[test]
+    fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
+        use crate::commands::interact::{SyncPlacement, sync_placement};
+        assert_eq!(
+            sync_placement(&SyncTable::full(ROW_SHARE), SYNC_ROW),
+            Some(SyncPlacement {
+                angle_atk: ATK,
+                angle_targ: TARG,
+                distance: DISTANCE,
+            })
+        );
+        for pct in [0.0, -1.0, f32::NAN] {
+            assert_eq!(sync_placement(&SyncTable::full(pct), SYNC_ROW), None);
+        }
+        let none = SyncTable {
+            percentage: None,
+            ..SyncTable::full(ROW_SHARE)
+        };
+        assert_eq!(sync_placement(&none, SYNC_ROW), None);
+    }
 }
