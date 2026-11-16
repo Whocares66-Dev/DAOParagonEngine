@@ -839,6 +839,47 @@ pub fn action_toggle_physics_update(x: &Action, state: &mut ActorState) {
     state.cloth_physics = Some(x.cloth_physics);
 }
 
+/// `ActionJumpToPlace::Update` (0x007DC720): the pose is found once (the done byte +0x48), every update putting the actor
+/// there again (`SetModelPlace` and `SetStageLocalOrientation` at the end). [`jump_to_place_pose`] has the rule. Neither
+/// of its times is read, so the step's update and the bind's ([`action_jump_to_place_on_bind`]) do the same.
+pub fn action_jump_to_place_update(ctx: &Ctx, a: usize, n: usize, state: &mut ActorState) {
+    let x = &ctx.actors[a].actions[n];
+    let (s, q) = ctx.stage;
+    let pose = *state.jumps.entry(n).or_insert_with(|| {
+        let (position, orientation) = jump_to_place_pose(
+            ctx.host.has_stage_file(),
+            |tag| ctx.host.stage_place(tag),
+            &x.tag,
+            &x.look_at,
+            s,
+            q,
+            |at| snap_to_walkmesh(at, |p, range| ctx.host.trace_ground_height(p, range)).unwrap_or(at),
+        );
+        JumpPose {
+            position,
+            orientation,
+            fov: None,
+        }
+    });
+    state.position = Some(pose.position);
+    set_model_place(ctx, a, state); // ActionJumpToPlace::Update CALL 0x007DC863
+    state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DC85D
+    state.orientation = Some(pose.orientation);
+}
+
+/// `EC::Cutscene::Actor::ActionJumpToPlace::OnBind` (0x007CD3C0), the action's slot +0x20, which `Actor::Bind`
+/// (0x007E36B0) calls on each of the actor's actions (+0x51C, the loop at 0x007E3A35) once it is bound: a JumpToPlace
+/// that starts at or before 0 ([`super::jump_applies_at_bind`]) is updated at once (`Update(0, 0)` through slot +0x4,
+/// CALL 0x007CD3DB, [`action_jump_to_place_update`]), so the actor stands at its place and its turn before the first
+/// step. A jump that starts later is left to the step; an action of another kind is not this slot's (its own
+/// class's +0x20), and nothing is done for it here.
+pub fn action_jump_to_place_on_bind(ctx: &Ctx, a: usize, n: usize, state: &mut ActorState) {
+    let x = &ctx.actors[a].actions[n];
+    if x.kind_type == JUMP_TO_PLACE && super::jump_applies_at_bind(x.start) {
+        action_jump_to_place_update(ctx, a, n, state);
+    }
+}
+
 /// An action's `Update` at a time, for what it does to its actor's state and the player's.
 pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorState, player: &mut PlayerState) {
     let actor = &ctx.actors[a];
@@ -870,30 +911,7 @@ pub fn update_action(ctx: &Ctx, a: usize, n: usize, t: f32, state: &mut ActorSta
             state.position = Some(super::set_stage_place(local + Vec3::Z * ctx.auto_lift, s, q));
             set_model_place(ctx, a, state); // AutoAdjustHeight's SetStagePlace CALL 0x007D12B2
         }
-        // `ActionJumpToPlace::Update` (0x007DC720), once (the done byte +0x48), every update putting the actor there
-        // again (`SetModelPlace` and `SetStageLocalOrientation` at the end). [`jump_to_place_pose`] has the rule.
-        JUMP_TO_PLACE => {
-            let pose = *state.jumps.entry(n).or_insert_with(|| {
-                let (position, orientation) = jump_to_place_pose(
-                    ctx.host.has_stage_file(),
-                    |tag| ctx.host.stage_place(tag),
-                    &x.tag,
-                    &x.look_at,
-                    s,
-                    q,
-                    |at| snap_to_walkmesh(at, |p, range| ctx.host.trace_ground_height(p, range)).unwrap_or(at),
-                );
-                JumpPose {
-                    position,
-                    orientation,
-                    fov: None,
-                }
-            });
-            state.position = Some(pose.position);
-            set_model_place(ctx, a, state); // ActionJumpToPlace::Update CALL 0x007DC863
-            state.base = pose.position; // storeBase, `PUSH 0x1` at 0x007DC85D
-            state.orientation = Some(pose.orientation);
-        }
+        JUMP_TO_PLACE => action_jump_to_place_update(ctx, a, n, state),
         // A stage camera (`ActionJumpToCamera::Update` 0x007DF2F0): the .stg's camera the action names, placed by the
         // host (`PlaceStageCamera`, the CALL at 0x007DF458), its field of view the camera's. Where none is found the
         // engine's pose stays its constructor's: the world's origin, unturned, a field of view of 60, outside the stage.
@@ -1484,6 +1502,137 @@ mod tests {
             &mut state,
         );
         assert_eq!((state.position, state.orientation), first);
+    }
+
+    /// A JumpToPlace to the place "a" of [`Staged`], starting at `start`.
+    fn jump_from(start: f32) -> Action {
+        let mut x = action(ActionKind::JumpToPlace, 10, start, 4.0);
+        x.tag = "a".into();
+        x
+    }
+
+    /// Each of `actions` of one actor told it is bound (`Actor::Bind`'s loop at 0x007E3A35, each action's slot +0x20), over
+    /// `host`, an unturned stage at the origin and the two-cell grid.
+    fn bound_with(host: &Staged, actions: Vec<Action>, state: &mut ActorState) {
+        let actors = [actor(7, actions)];
+        let grid = two_cell_grid();
+        let ctx = Ctx {
+            actors: &actors,
+            stage: (Vec3::ZERO, Quat::IDENTITY),
+            henchman: None,
+            auto_lift: 0.0,
+            conversation: false,
+            incoming: Vec3::ZERO,
+            seeking: false,
+            fps: 30.0,
+            grid: Some(&grid),
+            light_occlusion: true,
+            has_look_at: &[false],
+            mapped: &[false],
+            transition_clip: &[None],
+            bound_at: &[None],
+            host,
+        };
+        for n in 0..actors[0].actions.len() {
+            action_jump_to_place_on_bind(&ctx, 0, n, state);
+        }
+    }
+
+    /// Whether the actor stands at "a" as the jump puts it with ground at 2: its place on the ground, its base there, the
+    /// place's quarter turn, and the pose recorded for action `n`.
+    fn jumped_to_a(state: &ActorState, n: usize) -> bool {
+        let at = Vec3::new(0.5, 0.5, 2.0);
+        state.position == Some(at)
+            && state.base == at
+            && state
+                .orientation
+                .is_some_and(|q| same_turn(q, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)))
+            && state.jumps.contains_key(&n)
+    }
+
+    /// 0x007CD3C2..0x007CD3DB: a jump that starts at 0 (0 is not less than the start, C0 clear) is updated at bind, so its
+    /// actor stands at its place, its base there and turned as the place, before any step.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_jumps_a_start_of_zero() {
+        let mut state = ActorState::default();
+        bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(0.0)], &mut state);
+        assert!(jumped_to_a(&state, 0), "{:?} {:?}", state.position, state.orientation);
+    }
+
+    /// 0x007CD3C2..0x007CD3DB: a jump that starts before 0 is updated at bind the same way.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_jumps_a_start_before_zero() {
+        for start in [-1.0, -0.001] {
+            let mut state = ActorState::default();
+            bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(start)], &mut state);
+            assert!(jumped_to_a(&state, 0), "start {start}");
+        }
+    }
+
+    /// The JNZ at 0x007CD3CA to the RET at 0x007CD3E0: a jump that starts after 0 does nothing at bind; the actor keeps the
+    /// pose it was bound or drawn with, no pose is found, and the jump is the step's.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_leaves_a_later_start_to_the_step() {
+        for start in [0.5, 0.001, f32::MIN_POSITIVE] {
+            let mut state = ActorState::default();
+            bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(start)], &mut state);
+            assert_eq!(state.position, None, "start {start}");
+            assert_eq!(state.orientation, None, "start {start}");
+            assert!(state.jumps.is_empty(), "start {start}");
+        }
+    }
+
+    /// FCOM at 0x007CD3C2 against a NaN start is unordered, which sets C0: the JNZ at 0x007CD3CA is taken and nothing is done.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_does_nothing_for_a_nan_start() {
+        let mut state = ActorState::default();
+        bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(f32::NAN)], &mut state);
+        assert_eq!(state.position, None);
+        assert_eq!(state.orientation, None);
+        assert!(state.jumps.is_empty());
+    }
+
+    /// The bind's `Update` (CALL 0x007CD3DB) sets the action's done byte (+0x48, 0x007DC856): a later step's update of the
+    /// same action puts the actor at the pose found at bind, though the ground has changed since.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_the_pose_found_at_bind_stands_for_the_step() {
+        let mut state = ActorState::default();
+        bound_with(&Staged { ground: Some(2.0) }, vec![jump_from(0.0)], &mut state);
+        let found = (state.position, state.orientation);
+        state.position = Some(Vec3::new(9.0, 9.0, 9.0));
+        jump_at(
+            &Staged { ground: Some(7.0) },
+            (Vec3::ZERO, Quat::IDENTITY),
+            1.0,
+            &mut state,
+        );
+        assert_eq!((state.position, state.orientation), found);
+        assert_eq!(state.position, Some(Vec3::new(0.5, 0.5, 2.0)));
+    }
+
+    /// The slot +0x20 is ActionJumpToPlace's: actions of other kinds starting at 0 change nothing through it (a stage
+    /// camera is not placed, a track does not move its actor), and a jump among them is recorded by its own index.
+    #[test]
+    fn action_jump_to_place_on_bind_0x007cd3c0_moves_nothing_for_another_kind() {
+        let others = vec![
+            action(ActionKind::MoveSpline, 10, 0.0, 4.0),
+            action(ActionKind::Rotate, 10, 0.0, 4.0),
+            action(ActionKind::JumpToCamera, 10, 0.0, 4.0),
+            action(ActionKind::CameraFov, 10, 0.0, 4.0),
+        ];
+        let mut state = ActorState::default();
+        bound_with(&Staged { ground: Some(2.0) }, others.clone(), &mut state);
+        assert_eq!(state.position, None);
+        assert_eq!(state.orientation, None);
+        assert_eq!(state.fov, None);
+        assert!(state.jumps.is_empty());
+        let mut mixed = others;
+        mixed.insert(1, jump_from(0.0));
+        let mut state = ActorState::default();
+        bound_with(&Staged { ground: Some(2.0) }, mixed, &mut state);
+        assert!(jumped_to_a(&state, 1));
+        assert_eq!(state.jumps.len(), 1);
+        assert_eq!(state.fov, None);
     }
 
     /// 0x007DC851 (`SnapToWalkmesh` 0x007DA4F0): the place is put on the ground where a trace meets it, and left where it is

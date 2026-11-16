@@ -1206,6 +1206,47 @@ impl Playing {
         let before = rules::step_window_start(t, dt);
         // The step's own time is among them (0x007DA0F0's final rule).
         let times = step_times(&self.cut, &self.actors, !play_all, before, t);
+        let mut player = step::PlayerState {
+            camera_id: self.camera_id,
+            fog: self.fog_action,
+            offset: self.offset.core(),
+        };
+        self.with_step_ctx(!play_all, |ctx, host, actors| {
+            // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
+            let before: Vec<paragon_core::math::Vec3> = (0..actors.len())
+                .map(|a| step::get_position(ctx, a, &actors[a].state))
+                .collect();
+            // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the head of the function).
+            for acted in actors.iter_mut() {
+                acted.realign.step();
+            }
+            // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45): the later
+            // one's camera, subtitle and fog stand.
+            for time in times {
+                for &a in host.order {
+                    let positions: Vec<Option<paragon_core::math::Vec3>> = actors.iter().map(|x| x.position).collect();
+                    step::advance(ctx, a, time, play_all, &positions, &mut actors[a].state, &mut player);
+                }
+            }
+            // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
+            for &a in host.order {
+                let drawn = actors[a].entity.is_some();
+                let room_at =
+                    |at: paragon_core::math::Vec3| host.ground.as_ref().and_then(|g| g.room_at(at.to_array()));
+                step::step_update_room(ctx, a, before[a], drawn, room_at, &mut actors[a].state);
+            }
+        });
+        self.camera_id = player.camera_id;
+        self.fog_action = player.fog;
+        self.fog = player.fog.and_then(|(a, n)| self.cut.actors[a].actions[n].fog);
+        self.offset = player.offset.glam();
+        self.derive(t);
+    }
+
+    /// `f` over the cut as core's step reads it (`step::Ctx`, over the app's [`StepHost`]: the stage, its file, the ground,
+    /// the actors' heights and clips) and the actors' state, which it may change: the step's (`seeking` is its `playAll`
+    /// clear) and the bind's.
+    fn with_step_ctx<R>(&mut self, seeking: bool, f: impl FnOnce(&step::Ctx, &StepHost, &mut [Acted]) -> R) -> R {
         let heights: Vec<f32> = self.actors.iter().map(|a| rules::get_height(a.height)).collect();
         if self.plain.is_none() {
             self.plain = Some(plain_actors(&self.cut));
@@ -1249,7 +1290,7 @@ impl Playing {
             auto_lift: self.auto_lift.unwrap_or(0.0),
             conversation: self.line.is_some(),
             incoming: self.incoming.core(),
-            seeking: !play_all,
+            seeking,
             fps: self.clock.fps,
             grid: grid.as_deref(),
             light_occlusion: self.cut.light_occlusion,
@@ -1259,46 +1300,7 @@ impl Playing {
             bound_at: &bound_at,
             host: &host,
         };
-        let mut player = step::PlayerState {
-            camera_id: self.camera_id,
-            fog: self.fog_action,
-            offset: self.offset.core(),
-        };
-        // `Step` keeps where each actor stands before its times (+0xD0, 0x007DD59D), for the room pass at its end.
-        let before: Vec<paragon_core::math::Vec3> = (0..self.actors.len())
-            .map(|a| step::get_position(&ctx, a, &self.actors[a].state))
-            .collect();
-        // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the head of the function).
-        for acted in &mut self.actors {
-            acted.realign.step();
-        }
-        // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45): the later
-        // one's camera, subtitle and fog stand.
-        for time in times {
-            for &a in &self.step_order {
-                let positions: Vec<Option<paragon_core::math::Vec3>> = self.actors.iter().map(|x| x.position).collect();
-                step::advance(
-                    &ctx,
-                    a,
-                    time,
-                    play_all,
-                    &positions,
-                    &mut self.actors[a].state,
-                    &mut player,
-                );
-            }
-        }
-        // The room pass (0x007DD770): each actor's room found again where it has none or the step moved it.
-        for &a in &self.step_order {
-            let drawn = self.actors[a].entity.is_some();
-            let room_at = |at: paragon_core::math::Vec3| host.ground.as_ref().and_then(|g| g.room_at(at.to_array()));
-            step::step_update_room(&ctx, a, before[a], drawn, room_at, &mut self.actors[a].state);
-        }
-        self.camera_id = player.camera_id;
-        self.fog_action = player.fog;
-        self.fog = player.fog.and_then(|(a, n)| self.cut.actors[a].actions[n].fog);
-        self.offset = player.offset.glam();
-        self.derive(t);
+        f(&ctx, &host, &mut self.actors)
     }
 
     /// What the actors' state shows at t: the frame effects live (each its own instance, 0x007D4500) and the camera.
@@ -1803,6 +1805,17 @@ fn bind(
         acted.entity = Some(entity);
         acted.figure = true;
     }
+    // Each actor's bind ends by telling each of its actions it is bound (`Actor::Bind`'s loop at 0x007E3A35, the action's
+    // slot +0x20): a JumpToPlace that starts at or before 0 puts its actor at its place at once (core's
+    // `step::action_jump_to_place_on_bind`, 0x007CD3C0). The place rests on the stage, its file and the ground alone, and
+    // the henchman's actions are applied before its own actions are told, so all the actors are told after the pass.
+    playing.with_step_ctx(false, |ctx, _, actors| {
+        for (a, acted) in actors.iter_mut().enumerate() {
+            for n in 0..ctx.actors[a].actions.len() {
+                step::action_jump_to_place_on_bind(ctx, a, n, &mut acted.state);
+            }
+        }
+    });
     // A line's cut, its actors bound, removes its conversation's marked participants (`CutscenePlayer::Update` state 1, CALL
     // `RemoveMarkedParticipants` 0x007F12E0 at 0x007E4196 where +0x23C is set): the previous cut's actors this one did not bind
     // again, and those `MakeLineCutscene` released, are let go and leave the list, so are no longer frozen.
