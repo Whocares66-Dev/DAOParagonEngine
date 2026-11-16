@@ -309,8 +309,9 @@ pub const WALK_SEGMENT_LIFT: f32 = 0.5;
 /// segment's end into the output the test reads (0x0068520E..0x00685211) and rewrites it only on a hit, which leaves
 /// at 0x00685902 before the test: with no hit the output's x and y are the end's own and the test holds on the first
 /// pass, unless an end's x or y is a NaN, which WalkLine's caller (RequestPath 0x0073EEFF: a creature's position and
-/// its command's) never passes. The fifth argument (0x0068587B) is 0x006851D0's hit detail, written only on a hit
-/// (0x00685309) and not read here.
+/// its command's) never passes. The fifth argument (0x0068587B) is handed on as 0x006851D0's hit detail, which that
+/// function fills only on a hit (0x00685309..0x006853CE); 0x00685790 loads it at 0x0068587B to push it and touches it
+/// nowhere else, and a hit answers -1.
 pub fn walk_segment(
     from: [f32; 3],
     to: [f32; 3],
