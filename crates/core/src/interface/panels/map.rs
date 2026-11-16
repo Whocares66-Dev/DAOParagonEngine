@@ -781,6 +781,111 @@ mod minimap_scale_tests {
 }
 
 #[cfg(test)]
+mod area_transition_tests {
+    use super::*;
+    use crate::interface::worldmap::BEGIN_TRAVEL;
+    use crate::vm::value::OBJECT_INVALID;
+    use crate::{MapDef, PinDef};
+
+    fn pin(tag: &str, area: &str) -> PinDef {
+        PinDef {
+            tag: tag.into(),
+            name: 1,
+            tooltip: 2,
+            area: area.into(),
+            waypoint: String::new(),
+            terrain: 0,
+            icon: 0,
+            state: 2,
+            x: 0,
+            y: 0,
+        }
+    }
+
+    /// A world in GameModeGUI whose primary map has the pins p_camp (area "camp") and p_lot (area "lot"), in that order:
+    /// the world, p_camp and p_lot.
+    fn world() -> (World, u32, u32) {
+        let mut w = World::default();
+        w.add_world_maps(vec![MapDef {
+            name: "a.map".into(),
+            parent: String::new(),
+            tag: "wm_a".into(),
+            kind: 1,
+            pins: vec![pin("p_camp", "camp"), pin("p_lot", "lot")],
+            trails: Vec::new(),
+        }]);
+        w.interface.world_map.primary = w.interface.world_map.map_tagged("wm_a").unwrap();
+        w.interface.game_mode = GameMode::Gui;
+        let (camp, lot) = (w.by_tag("p_camp", 0).unwrap(), w.by_tag("p_lot", 0).unwrap());
+        (w, camp, lot)
+    }
+
+    /// `GameModeGUI::HandleMessage_AreaTransitionMessage` 0x007180E0: the answer is 1 whatever the travel did (MOV AL, 1 at
+    /// 0x00718102): a click on an index of no pin, or outside GUI mode, is taken all the same, and no travel begins.
+    #[test]
+    fn area_transition_0x007180e0_is_handled_whatever_the_travel() {
+        let (mut w, ..) = world();
+        let (mut t, mut log) = (Tree::default(), Vec::new());
+        assert!(message(
+            "GameModeController.AreaTransition camp 2",
+            &mut t,
+            &mut w,
+            &mut log
+        ));
+        w.interface.game_mode = GameMode::Explore;
+        assert!(message(
+            "GameModeController.AreaTransition camp 1",
+            &mut t,
+            &mut w,
+            &mut log
+        ));
+        assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+    }
+
+    /// 0x007180E0 → `WorldMap::BeginTravelFromAreaTransition` 0x00700CA0 (0x007180FD): the message's string (+4) is the
+    /// source area and its int (+0x20) the destination's index in the primary map's pins; the module is sent BEGIN_TRAVEL
+    /// with the source pin of that area and the destination's area, and the destination and last pin clicked are set.
+    #[test]
+    fn area_transition_0x007180e0_travels_from_the_area_to_the_pin_at_the_index() {
+        let (mut w, camp, lot) = world();
+        let (mut t, mut log) = (Tree::default(), Vec::new());
+        assert!(message(
+            "GameModeController.AreaTransition camp 1",
+            &mut t,
+            &mut w,
+            &mut log
+        ));
+        assert_eq!(w.interface.world_map.travel.destination, lot);
+        assert_eq!(w.interface.world_map.last_pin_clicked, 1);
+        let sent = w.take_due_events_for_test();
+        let travels: Vec<_> = sent.iter().filter(|e| e.kind == BEGIN_TRAVEL).collect();
+        assert_eq!(travels.len(), 1);
+        assert_eq!(travels[0].target, w.module());
+        assert_eq!(travels[0].strings[..2], ["camp".to_owned(), "lot".to_owned()]);
+        assert_eq!(travels[0].objects, [camp]);
+    }
+
+    /// 0x007180E0 is GameModeGUI's handler alone (registered at 0x00718A60): in any other mode the message begins no travel
+    /// and sets nothing, though a pin is at the index.
+    #[test]
+    fn area_transition_0x007180e0_travels_only_in_gui_mode() {
+        for mode in [GameMode::Explore, GameMode::Combat, GameMode::Dead] {
+            let (mut w, ..) = world();
+            w.interface.game_mode = mode;
+            let (mut t, mut log) = (Tree::default(), Vec::new());
+            message("GameModeController.AreaTransition camp 1", &mut t, &mut w, &mut log);
+            assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID, "{mode:?}");
+            assert_eq!(w.interface.world_map.last_pin_clicked, 0, "{mode:?}");
+            assert!(
+                w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL),
+                "{mode:?}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod rim_tests {
     use super::*;
 

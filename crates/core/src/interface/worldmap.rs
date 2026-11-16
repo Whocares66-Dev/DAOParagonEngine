@@ -87,7 +87,7 @@ pub const LOCATION_ACTIVE: i32 = 2;
 
 /// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`, `EVENT_TYPE_BEGIN_TRAVEL` and `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
 const WORLD_MAP_CLOSED: i32 = 75;
-const BEGIN_TRAVEL: i32 = 91;
+pub(crate) const BEGIN_TRAVEL: i32 = 91;
 const PRE_TRANSITION: i32 = 92;
 /// `EVENT_TYPE_WORLDMAP_POSTTRANSITION`: raised to the module once the area a travel went to has loaded.
 pub const POST_TRANSITION: i32 = 103;
