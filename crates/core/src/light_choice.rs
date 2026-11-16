@@ -157,13 +157,17 @@ pub fn register_colour(rgb: Vec3, flicker: f32, intensity: f32, weight: f32) -> 
 
 /// `LightState::EaseSun` (0x0046A520): a figure's share of the sun (the state's +0x200) moved toward `target` by at most
 /// the frame's time times the fade rate (4.0, 0x00BF29AC), and set to it at once where the layout changed or the state
-/// has no share yet (`was` none).
+/// has no share yet (`was` none). The move is the gap to the target (target - share, 0x0046A540) cut to the step
+/// (0x0046A570), signed as the gap (+1 at a gap of 0 or more, 0x0046A583) and added to the share (0x0046A5AC), so a
+/// share within a step of its target lands on share + gap, each sum rounded to a float as the exe stores it.
 pub fn ease_sun(was: Option<f32>, at_once: bool, target: f32, step: f32) -> f32 {
     match was {
-        _ if at_once => target,
-        Some(was) if was < target => (was + step * FADE_RATE).min(target),
-        Some(was) => (was - step * FADE_RATE).max(target),
-        None => target,
+        Some(was) if !at_once => {
+            let gap = target - was;
+            let moved = gap.abs().min(step * FADE_RATE);
+            was + if gap >= 0.0 { moved } else { -moved }
+        }
+        _ => target,
     }
 }
 
@@ -425,18 +429,51 @@ mod tests {
         assert!((point_light_score(&negative, Vec3::ZERO, 0.0) - 0.5 * 3.0).abs() < 1e-6);
     }
 
-    /// `EaseSun` (0x0046A520): the share goes to its target by the frame's time times 4 a second and no further, either
-    /// way; at once on a changed layout, and for a state with no share yet.
+    /// `EaseSun` (0x0046A52C-0x0046A533): a share already at its target stays, eased or at once.
     #[test]
-    fn the_suns_share_eases_by_four_a_second_and_is_set_at_once_on_a_changed_layout() {
+    fn ease_sun_0x0046a520_a_share_at_its_target_stays() {
+        assert_eq!(ease_sun(Some(SHADED_SUN), false, SHADED_SUN, 0.1), SHADED_SUN);
+        assert_eq!(ease_sun(Some(SHADED_SUN), true, SHADED_SUN, 0.1), SHADED_SUN);
+        assert_eq!(ease_sun(Some(1.0), false, 1.0, 0.0), 1.0);
+    }
+
+    /// `EaseSun` (0x0046A539, 0x0046A5B2): at once, the share takes the target whatever the step; a state with no share
+    /// yet takes it too.
+    #[test]
+    fn ease_sun_0x0046a520_at_once_takes_the_target() {
+        assert_eq!(ease_sun(Some(1.0), true, SHADED_SUN, 0.0), SHADED_SUN);
+        assert_eq!(ease_sun(Some(SHADED_SUN), true, 1.0, 0.01), 1.0);
+        assert_eq!(ease_sun(None, false, SHADED_SUN, 0.0), SHADED_SUN);
+    }
+
+    /// `EaseSun` (0x0046A54F-0x0046A552): the share moves by the frame's time times the fade rate, up or down.
+    #[test]
+    fn ease_sun_0x0046a520_moves_by_the_frames_time_times_the_fade_rate() {
         assert_eq!(ease_sun(Some(1.0), false, SHADED_SUN, 0.1), 1.0 - 0.1 * FADE_RATE);
-        assert_eq!(ease_sun(Some(0.2), false, SHADED_SUN, 0.1), SHADED_SUN);
         assert_eq!(
             ease_sun(Some(SHADED_SUN), false, 1.0, 0.1),
             SHADED_SUN + 0.1 * FADE_RATE
         );
+        assert_eq!(ease_sun(Some(0.5), false, 1.0, 0.0), 0.5);
+    }
+
+    /// `EaseSun` (0x0046A570-0x0046A5B2): the move is cut to the gap, so the share never passes its target, and a share
+    /// within a step lands on share + (target - share) as floats: 1.0 toward 3 * 2^-26 makes a gap that rounds to
+    /// -(1 - 2^-24), so the share lands on 2^-24, not on the target.
+    #[test]
+    fn ease_sun_0x0046a520_never_passes_the_target_and_lands_on_share_plus_gap() {
+        assert_eq!(ease_sun(Some(0.2), false, SHADED_SUN, 0.1), SHADED_SUN);
         assert_eq!(ease_sun(Some(0.9), false, 1.0, 0.1), 1.0);
-        assert_eq!(ease_sun(Some(1.0), true, SHADED_SUN, 0.0), SHADED_SUN);
-        assert_eq!(ease_sun(None, false, SHADED_SUN, 0.0), SHADED_SUN);
+        let target = 3.0 * 2f32.powi(-26);
+        assert_eq!(ease_sun(Some(1.0), false, target, 1.0), 2f32.powi(-24));
+    }
+
+    /// `EaseSun` (0x0046A583-0x0046A596): the move takes the gap's sign, so a gap up and the same gap down move alike.
+    #[test]
+    fn ease_sun_0x0046a520_a_gap_up_and_down_moves_the_same() {
+        let up = ease_sun(Some(0.25), false, 0.75, 0.0625) - 0.25;
+        let down = 0.75 - ease_sun(Some(0.75), false, 0.25, 0.0625);
+        assert_eq!(up, 0.0625 * FADE_RATE);
+        assert_eq!(down, up);
     }
 }
