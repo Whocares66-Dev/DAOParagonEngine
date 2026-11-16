@@ -17,8 +17,8 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use paragon_core::SafeSearch;
 use paragon_core::movement::transition::{
-    Held, Kind, fast_turn, restarts_start, start_row, start_translation_scale, stop_translation_scale, turn_rate,
-    turn_row, turn_yaw_scale, turns_left,
+    Held, Kind, TurnClip, enter_turn_in_place, fast_turn, restarts_start, start_row, start_translation_scale,
+    stop_translation_scale, turn_row, turns_left,
 };
 use paragon_core::movement::walkgrid::WalkGrid;
 use paragon_core::movement::{
@@ -1110,11 +1110,16 @@ fn walk(
             if let Some(turn) = walker.ask_turn(drawn, held_clip) {
                 let degrees = turn.degrees;
                 if let Some(row) = turn_row(degrees, turn.left)
-                    && let (Some((node, gad, totals)), Some(player), Some(transitions)) =
+                    && let (Some((node, gad, _)), Some(player), Some(transitions)) =
                         (clip_of(row), player.as_deref_mut(), transitions.as_deref_mut())
                 {
-                    let rate = turn_rate(totals.length, degrees, performer.is_some_and(|p| p.in_combat()));
-                    let yaw_scale = turn_yaw_scale(degrees, totals.end_yaw);
+                    // The rate and yaw scale core's `enter_turn_in_place` gives of the clip's gob track; the combat byte
+                    // (+0x6C) the combat tree's, as the anim controller's input below takes it.
+                    let TurnClip { rate, yaw_scale } = enter_turn_in_place(
+                        &crate::creature::root_motion::GadClip(gad.clone()),
+                        degrees,
+                        in_combat && walker.strafe.is_some(),
+                    );
                     debug!("turn row {row}: {degrees:.1} degrees, rate {rate:.3}, yaw x{yaw_scale:.3}");
                     commands.entity(entity).insert(
                         RootMotion::start(gad, at.translation, walker.orientation, 1.0, yaw_scale, rate).of_row(row),

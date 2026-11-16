@@ -27,9 +27,10 @@ pub trait GobClip {
 /// 0x00AEBC00 (at 0x00A38F0B), then `ftol`.
 const MS_PER_SECOND: f32 = 1000.0;
 
-/// `AnimClip::GetLengthMs` (0x00A38ED0): the clip's length in whole milliseconds.
+/// `AnimClip::GetLengthMs` (0x00A38ED0): the clip's length in whole milliseconds. The product is the double's (`FMUL double`
+/// at 0x00A38F0B), exact before the truncation, so no length a float step under a millisecond rounds up to it.
 pub fn length_ms(clip: &impl GobClip) -> i32 {
-    (clip.length() * MS_PER_SECOND) as i32
+    (f64::from(clip.length()) * f64::from(MS_PER_SECOND)) as i32
 }
 
 /// The gob translation at `ms` (`GetGobTranslation` 0x00A390F0 with the clip's whole milliseconds), zero without a track (the
@@ -39,7 +40,7 @@ fn translation_ms(clip: &impl GobClip, ms: i32) -> Vec3 {
 }
 
 /// The gob rotation at `ms` (`GetGobRotation` 0x00A38F70), the identity without a track (the caller's (0, 0, 0, 1)).
-fn rotation_ms(clip: &impl GobClip, ms: i32) -> Quat {
+pub(crate) fn rotation_ms(clip: &impl GobClip, ms: i32) -> Quat {
     clip.rotation_at(ms_seconds(ms)).unwrap_or(Quat::IDENTITY)
 }
 

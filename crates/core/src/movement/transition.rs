@@ -183,14 +183,51 @@ pub fn turn_row(angle: f32, left: bool) -> Option<i32> {
     (angle > TURN_CLIP_ANGLE).then_some(if left { 61 } else { 59 })
 }
 
-/// The turn clip's play rate (`EnterTurnInPlace`): the clip's `length` made `angle` / 120 seconds (0x00B59A78), at most
-/// 1.3 (0x00B59AD0); with the combat flag 240 (0x00B59A7C) and 3.0 (0x00AE7130), which a turn out of combat never meets.
-pub fn turn_rate(length: f32, angle: f32, combat: bool) -> f32 {
-    let (base, most) = if combat { (240.0, 3.0) } else { (120.0, 1.3) };
-    if angle <= EPSILON {
-        return most;
+/// The degrees a turn clip's length is made to turn by a second out of combat (`EnterTurnInPlace`, the float at 0x00B59A78).
+pub const TURN_DEGREES_PER_SECOND: f32 = 120.0;
+/// The same with the anim controller's combat byte (+0x6C), the float at 0x00B59A7C.
+pub const COMBAT_TURN_DEGREES_PER_SECOND: f32 = 240.0;
+/// The most a turn clip plays at out of combat (the float at 0x00B59AD0).
+pub const TURN_MOST_RATE: f32 = 1.3;
+/// The same with the combat byte (the float at 0x00AE7130).
+pub const COMBAT_TURN_MOST_RATE: f32 = 3.0;
+
+/// The turn clip's play rate (`EnterTurnInPlace`, 0x00A6B068..0x00A6B0C2): the clip's whole milliseconds (`GetLengthMs`
+/// 0x00A38ED0) times the double 0.001 (0x00AE7118) times [`TURN_DEGREES_PER_SECOND`] over `angle`, so that it lasts
+/// `angle` / 120 seconds, at most [`TURN_MOST_RATE`]; with the combat byte [`COMBAT_TURN_DEGREES_PER_SECOND`] and
+/// [`COMBAT_TURN_MOST_RATE`]. The product is the FPU's, rounded to a float only as it is stored; the cap takes the rate
+/// only where the most is below it (`FCOM`, `TEST AH, 5`, `JP` at 0x00A6B0B3..0x00A6B0BA), so a NaN rate is kept.
+pub fn turn_rate(length_ms: i32, angle: f32, combat: bool) -> f32 {
+    let (base, most) = if combat {
+        (COMBAT_TURN_DEGREES_PER_SECOND, COMBAT_TURN_MOST_RATE)
+    } else {
+        (TURN_DEGREES_PER_SECOND, TURN_MOST_RATE)
+    };
+    let rate = f64::from(length_ms) * 0.001 * (f64::from(base) / f64::from(angle));
+    if f64::from(most) < rate { most } else { rate as f32 }
+}
+
+/// A standing turn's clip as `EnterTurnInPlace` plays it: its play rate (`PlayTransition` 0x00A6A300) and the root motion's
+/// yaw scale (`RootMotion::SetYawScale` 0x00A65D10).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TurnClip {
+    pub rate: f32,
+    pub yaw_scale: f32,
+}
+
+/// `MovementAnimController::EnterTurnInPlace` (0x00A6AFF0) for the clip found for the turn's row ([`turn_row`], then
+/// `AnimBase::GetNodeById` 0x00A5E390; none found, or 30 degrees or under, or no turn bit, is `EndTransition` 0x00A6BF70, the
+/// caller's): `angle` is `Vector3::AngleBetween` (0x004D4C90) of the anim input's facing and desired facing, `combat` the anim
+/// controller's combat byte (+0x6C). The rate is [`turn_rate`] of the clip's whole milliseconds (`GetLengthMs`); the yaw
+/// scale [`turn_yaw_scale`] of the yaw (`Quaternion::Yaw` 0x004EE310) of the clip's gob rotation at those milliseconds
+/// (`AnimClip::GetGobRotation` 0x00A38F70, the identity where it has no track).
+pub fn enter_turn_in_place(clip: &impl super::root_motion::GobClip, angle: f32, combat: bool) -> TurnClip {
+    let length_ms = super::root_motion::length_ms(clip);
+    let end_yaw = super::root_motion::rotation_ms(clip, length_ms).yaw();
+    TurnClip {
+        rate: turn_rate(length_ms, angle, combat),
+        yaw_scale: turn_yaw_scale(angle, end_yaw),
     }
-    (length * base / angle).min(most)
 }
 
 /// The turn clip's yaw scale (`EnterTurnInPlace`): its end turn made the angle, |angle / end yaw|; 0 for a clip with no
@@ -286,27 +323,130 @@ mod tests {
         assert!((stop_translation_scale(0.0479, 0.0958) - 0.5).abs() < 1e-6);
         assert_eq!(stop_translation_scale(0.01, 0.0958), 0.25);
         assert!((stop_translation_scale(0.1916, 0.0958) - 2.0).abs() < 1e-5);
-        // The turn's yaw made the angle.
-        assert!((turn_yaw_scale(45.0, -90.0) - 0.5).abs() < 1e-6);
-        assert!((turn_yaw_scale(170.0, 90.0) - 170.0 / 90.0).abs() < 1e-6);
-        assert_eq!(turn_yaw_scale(45.0, 0.0), 0.0);
         // The chooser: the pause is none.
         assert_eq!(stop_row(1), None);
         assert_eq!(stop_row(0), None);
         assert_eq!(stop_row(74), Some(74));
     }
 
-    /// A 0.8 s turn clip: 90 degrees at 1.067 (0.75 s), 45 at the cap 1.3, 180 at 0.533 (1.5 s); the clip only over 30.
+    /// A clip as `EnterTurnInPlace` reads it: its length and its gob rotation (none: no rotation track), the same at any time.
+    struct TurnFixture {
+        seconds: f32,
+        rotation: Option<Quat>,
+    }
+
+    impl crate::movement::root_motion::GobClip for TurnFixture {
+        fn length(&self) -> f32 {
+            self.seconds
+        }
+        fn translation_at(&self, _: f32) -> Option<Vec3> {
+            None
+        }
+        fn rotation_at(&self, _: f32) -> Option<Quat> {
+            self.rotation
+        }
+    }
+
+    fn turning_clip(seconds: f32, end_yaw: f32) -> TurnFixture {
+        TurnFixture {
+            seconds,
+            rotation: Some(Quat::from_yaw_pitch_roll(end_yaw, 0.0, 0.0)),
+        }
+    }
+
+    /// 0x00A6B016..0x00A6B021: `angle > 30.0` or the transition ends; 30 itself and a NaN play no clip.
     #[test]
-    fn the_turn_takes_angle_over_120_seconds() {
-        assert!((turn_rate(0.8, 90.0, false) - 1.0667).abs() < 1e-3);
-        assert_eq!(turn_rate(0.8, 45.0, false), 1.3);
-        assert!((turn_rate(0.8, 180.0, false) - 0.5333).abs() < 1e-3);
-        assert!((0.8 / turn_rate(0.8, 170.0, false) - 170.0 / 120.0).abs() < 1e-3);
-        assert_eq!(turn_rate(0.8, 45.0, true), 3.0);
-        assert_eq!(turn_row(30.0, true), None);
-        assert_eq!(turn_row(31.0, true), Some(61));
-        assert_eq!(turn_row(170.0, false), Some(59));
+    fn enter_turn_in_place_0x00a6aff0_no_clip_at_30_degrees_or_under() {
+        assert_eq!(turn_row(TURN_CLIP_ANGLE, true), None);
+        assert_eq!(turn_row(TURN_CLIP_ANGLE, false), None);
+        assert_eq!(turn_row(10.0, true), None);
+        assert_eq!(turn_row(f32::NAN, true), None);
+        assert!(turn_row(30.01, true).is_some());
+    }
+
+    /// 0x00A6B027..0x00A6B046: the left bit (4) takes 0x3D, the right (8) 0x3B, whatever the angle over 30.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_left_is_row_61_right_row_59() {
+        for angle in [31.0, 90.0, 179.0] {
+            assert_eq!(turn_row(angle, true), Some(0x3D));
+            assert_eq!(turn_row(angle, false), Some(0x3B));
+        }
+    }
+
+    /// 0x00A6B09B..0x00A6B0AD: a 0.8 s clip is made to last angle / 120 seconds: 90 degrees at 0.8 / 0.75, 180 at 0.8 / 1.5.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_rate_makes_the_clip_last_angle_over_120() {
+        let clip = turning_clip(0.8, 90.0);
+        let turn = enter_turn_in_place(&clip, 90.0, false);
+        assert!((turn.rate - 0.8 / 0.75).abs() < 1e-5, "{turn:?}");
+        let turn = enter_turn_in_place(&clip, 180.0, false);
+        assert!((turn.rate - 0.8 / 1.5).abs() < 1e-5, "{turn:?}");
+        assert!((turn_rate(800, 170.0, false) - 0.8 * TURN_DEGREES_PER_SECOND / 170.0).abs() < 1e-5);
+    }
+
+    /// 0x00A6B0AF..0x00A6B0C2: out of combat the rate is at most 1.3: a 0.8 s clip turned 45 degrees would be 2.13.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_rate_is_at_most_1_3() {
+        assert_eq!(
+            enter_turn_in_place(&turning_clip(0.8, 90.0), 45.0, false).rate,
+            TURN_MOST_RATE
+        );
+        assert_eq!(turn_rate(5000, 90.0, false), TURN_MOST_RATE);
+    }
+
+    /// 0x00A6B068..0x00A6B097: with the combat byte the base is 240 and the cap 3.0.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_combat_takes_240_and_3() {
+        let clip = turning_clip(0.8, 90.0);
+        let turn = enter_turn_in_place(&clip, 180.0, true);
+        assert!(
+            (turn.rate - 0.8 * COMBAT_TURN_DEGREES_PER_SECOND / 180.0).abs() < 1e-5,
+            "{turn:?}"
+        );
+        assert_eq!(enter_turn_in_place(&clip, 45.0, true).rate, COMBAT_TURN_MOST_RATE);
+        // Out of combat the same turn is capped at 1.3.
+        assert_eq!(enter_turn_in_place(&clip, 45.0, false).rate, TURN_MOST_RATE);
+    }
+
+    /// `GetLengthMs` (0x00A38ED0): the length is whole milliseconds, the fraction dropped: 0.9005 s is 900 ms.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_takes_the_clips_whole_milliseconds() {
+        let turn = enter_turn_in_place(&turning_clip(0.9005, 90.0), 90.0, false);
+        assert!((turn.rate - 900.0 * 0.001 * 120.0 / 90.0).abs() < 1e-6, "{turn:?}");
+        assert_eq!(turn.rate, turn_rate(900, 90.0, false));
+    }
+
+    /// 0x00A6B0F2..0x00A6B13F: the yaw scale is |angle / end yaw|, either side's yaw.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_yaw_scale_makes_the_clips_turn_the_angle() {
+        let turn = enter_turn_in_place(&turning_clip(0.8, 90.0), 45.0, false);
+        assert!((turn.yaw_scale - 0.5).abs() < 1e-4, "{turn:?}");
+        let turn = enter_turn_in_place(&turning_clip(0.8, -90.0), 135.0, false);
+        assert!((turn.yaw_scale - 1.5).abs() < 1e-4, "{turn:?}");
+        assert!((turn_yaw_scale(170.0, 90.0) - 170.0 / 90.0).abs() < 1e-6);
+        assert!((turn_yaw_scale(45.0, -90.0) - 0.5).abs() < 1e-6);
+    }
+
+    /// 0x00A6B10A..0x00A6B131: an end yaw within 1e-6 either way, or no rotation track (the identity), scales by 0.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_no_end_yaw_scales_by_zero() {
+        let flat = TurnFixture {
+            seconds: 0.8,
+            rotation: None,
+        };
+        assert_eq!(enter_turn_in_place(&flat, 90.0, false).yaw_scale, 0.0);
+        assert_eq!(enter_turn_in_place(&turning_clip(0.8, 0.0), 90.0, false).yaw_scale, 0.0);
+        assert_eq!(turn_yaw_scale(90.0, 0.0), 0.0);
+        assert_eq!(turn_yaw_scale(90.0, EPSILON), 0.0);
+        assert_eq!(turn_yaw_scale(90.0, -EPSILON), 0.0);
+        assert_eq!(turn_yaw_scale(90.0, f32::NAN), 0.0);
+    }
+
+    /// 0x00A6B0B3..0x00A6B0C0: the cap is taken only where it is below the rate; a NaN rate (a NaN angle) is kept.
+    #[test]
+    fn enter_turn_in_place_0x00a6aff0_a_nan_rate_is_not_capped() {
+        assert!(turn_rate(800, f32::NAN, false).is_nan());
+        assert!(turn_rate(800, f32::NAN, true).is_nan());
     }
 
     #[test]
