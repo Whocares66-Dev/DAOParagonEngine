@@ -1544,7 +1544,13 @@ fn walk(
                 run_speed,
                 || {
                     paragon_core::movement::motion::compute_run_lean(
-                        lean, lean_clips, combat, &flags, anim_speed, run_speed, ms, heading,
+                        lean,
+                        lean_clips,
+                        combat,
+                        &flags,
+                        (anim_speed, run_speed),
+                        ms,
+                        heading,
                     )
                 },
             );

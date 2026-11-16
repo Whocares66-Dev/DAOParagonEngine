@@ -118,18 +118,16 @@ pub fn update_motion_weights(
 /// ([`Lean::update`], `LeanController::Update` 0x00A6DEE0, which decays it, `Decay` 0x00A6DDC0, where it answers 0 with a
 /// lean left: 0x00A6AA2A..0x00A6AA45) only out of combat (+0x6C), with both run lean clips in the current tree
 /// (`HasAnimationById` of rows 0x42 and 0x41; `lean_clips`), at the run speed (`IsRunSpeed` 0x00A69C70 of the speed the
-/// animation is given) and with neither strafe bit (0x10, 0x20). Else 0, the controller left as it was: its heading and lean
-/// are not touched.
+/// animation is given, `speeds` holding it and the run speed) and with neither strafe bit (0x10, 0x20). Else 0, the controller
+/// left as it was: its heading and lean are not touched.
 /// The exe's null check on the controller (+0x14, 0x00A6A9AA) is not ported: the caller's controller always holds a
 /// [`Lean`] (`MovementController`, movement_controller.rs).
-#[allow(clippy::too_many_arguments)]
 pub fn compute_run_lean(
     lean: &mut Lean,
     lean_clips: bool,
     combat: bool,
     flags: &crate::movement::MoveFlags,
-    speed: f32,
-    run_speed: f32,
+    (speed, run_speed): (f32, f32),
     ms: i32,
     heading: Vec2,
 ) -> f32 {
@@ -495,7 +493,7 @@ mod tests {
     /// `ComputeRunLean` (0x00A6A9A0) for a forward run with `turn` flags, out of combat with both clips at the run speed
     /// unless said.
     fn run_lean(lean: &mut Lean, flags: &MoveFlags, combat: bool, clips: bool, speed: f32, heading: Vec2) -> f32 {
-        compute_run_lean(lean, clips, combat, flags, speed, LEAN_RUN, LEAN_MS, heading)
+        compute_run_lean(lean, clips, combat, flags, (speed, LEAN_RUN), LEAN_MS, heading)
     }
 
     /// A lean controller that has seen +y and then a left turn of 0.01 radian: a lean under way.
