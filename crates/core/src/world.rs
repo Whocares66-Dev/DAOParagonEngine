@@ -9748,6 +9748,66 @@ mod tests {
         assert_eq!(q.event.ints, [GameMode::Movie as i32, GameMode::Explore as i32]);
     }
 
+    /// `GameModeGUI::Enter` (0x007187D0): mode 3 is the current one, the base enter run (`GameMode::Enter` at 0x00718813: the
+    /// band pass asked, the mode's entries counted), and the switch tells the module with event 60, ints 3 and the mode left.
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_makes_3_current_and_tells_the_module() {
+        let mut w = World::default();
+        w.switch_mode(GameMode::Combat, true);
+        drain_events(&mut w);
+        w.band_pass_due = false;
+        let entries = w.interface.mode_entries;
+        w.enter_gui_mode(false);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(GameMode::Gui as i32, 3);
+        assert_eq!(w.interface.previous_game_mode, GameMode::Combat);
+        assert!(w.band_pass_due, "GameMode::Enter asks the band pass");
+        assert_eq!(w.interface.mode_entries, entries.wrapping_add(1));
+        assert_eq!(
+            due_events(&mut w),
+            [(GAMEMODE_CHANGE, vec![GameMode::Gui as i32, GameMode::Combat as i32])]
+        );
+    }
+
+    /// 0x00718869..0x00718870: the enter keeps whether the game was paused (+0x94), which the leave reads (0x007189A4):
+    /// entered unpaused, the leave unpauses; entered paused, the pause stays.
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_keeps_whether_the_game_was_paused() {
+        let mut w = World::default();
+        w.enter_gui_mode(false);
+        assert!(!w.interface.gui_was_paused);
+        assert!(w.leave_gui_mode(), "entered unpaused: the leave unpauses");
+        w.enter_gui_mode(true);
+        assert!(w.interface.gui_was_paused);
+        assert!(!w.leave_gui_mode(), "entered paused: the pause stays");
+    }
+
+    /// 0x00718808: the enter clears the mode's finished byte (`SetFinished(0)` through the data's slot +0x54), so while the
+    /// screen is open a base request waits in the base slot across the controller's updates (`IsFinished` 0x00718730).
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_clears_finished_so_a_base_request_waits() {
+        let mut w = World::default();
+        w.enter_gui_mode(false);
+        assert!(!w.interface.takes_base_request_now(), "not finished");
+        w.switch_mode(GameMode::Combat, false);
+        w.tick(1.0);
+        assert_eq!(w.interface.game_mode, GameMode::Gui);
+        assert_eq!(w.interface.base_mode, GameMode::Combat);
+    }
+
+    /// A second enter while the mode is 3 is no switch (the controller drops an unforced request for the current mode,
+    /// 0x00640C80): no event, and the pause kept at the first enter stands.
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_a_second_screen_is_no_second_enter() {
+        let mut w = World::default();
+        w.enter_gui_mode(false);
+        drain_events(&mut w);
+        w.enter_gui_mode(true);
+        assert!(due_events(&mut w).is_empty());
+        assert!(!w.interface.gui_was_paused, "the first enter's record stands");
+        assert_eq!(w.interface.previous_game_mode, GameMode::Explore);
+    }
+
     /// `SwitchMode` (0x00641D30): every switch into a mode clears the camera rig's records (`ClearBehaviours` 0x006C4410 at
     /// 0x00641E7E), so the explore orbit is gone until `ApplyOrbit` (0x0076EFA0) starts it again; a switch back to explore
     /// clears it too.

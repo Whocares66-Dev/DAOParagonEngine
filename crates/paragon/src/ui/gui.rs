@@ -6232,6 +6232,79 @@ mod tests {
         app.world().resource::<ScriptWorld>().0.interface.game_mode
     }
 
+    /// `GameModeGUI::Enter` (0x007187D0) pauses the game (`SetPaused(1, 0)` at 0x0071887E) after keeping that it was not
+    /// paused (+0x94, 0x00718870), so the leave unpauses it (0x007189A4).
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
+        let (tree, mut app) = screens_up(Screen::Inventory, &[]);
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(!app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
+        tree.0.lock().unwrap().screen = Screen::None;
+        app.update();
+        assert_ne!(mode(&app), GameMode::Gui);
+        assert!(
+            !app.world().resource::<Time<Virtual>>().is_paused(),
+            "the leave unpauses"
+        );
+    }
+
+    /// Entered with the game paused already, the enter's pause changes nothing and +0x94 is set (0x00718870), so the leave
+    /// leaves the game paused (0x007189A4).
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_keeps_a_pause_already_there() {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = Screen::Inventory;
+        }
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(ScriptWorld::default())
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Update, screen_pause);
+        app.world_mut().resource_mut::<Time<Virtual>>().pause();
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
+        assert!(app.world().resource::<Time<Virtual>>().is_paused());
+        assert!(app.world().resource::<ScriptWorld>().0.interface.gui_was_paused);
+        tree.0.lock().unwrap().screen = Screen::None;
+        app.update();
+        assert_ne!(mode(&app), GameMode::Gui);
+        assert!(app.world().resource::<Time<Virtual>>().is_paused(), "the pause stays");
+    }
+
+    /// The enter's `SelectDefaultCharacter` (0x0060C890 at 0x00718895): the follower asked for is selected and the request
+    /// taken; with none asked for, the controlled creature (`None`).
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_selects_the_default_character() {
+        let tree = SharedTree::default();
+        {
+            let mut t = tree.0.lock().unwrap();
+            t.front_end = 2;
+            t.screen = Screen::Inventory;
+            t.gui_follower = Some(4);
+        }
+        let mut app = App::new();
+        app.insert_resource(tree.clone())
+            .insert_resource(ScriptWorld::default())
+            .init_resource::<Time<Virtual>>()
+            .add_systems(Update, screen_pause);
+        app.update();
+        {
+            let t = tree.0.lock().unwrap();
+            assert_eq!(t.selected_char, Some(4));
+            assert_eq!(t.gui_follower, None, "the request taken");
+        }
+        // Left and entered again with none asked for: the controlled creature.
+        tree.0.lock().unwrap().screen = Screen::None;
+        app.update();
+        tree.0.lock().unwrap().screen = Screen::Inventory;
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
+        assert_eq!(tree.0.lock().unwrap().selected_char, None);
+    }
+
     /// A name that is no scene (`SceneIdByName` -1, 0x0060FB04) comes to nothing: no screen closed or taken off, and the GUI
     /// mode stays.
     #[test]

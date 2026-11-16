@@ -685,6 +685,18 @@ mod tests {
         assert_eq!(mode_group(GameMode::Gui, true), Some(Group::GameModeGUI));
     }
 
+    /// `GameModeGUI::Enter` (0x007187D0): `InputModes::Activate` (0x00890CA0 at 0x00718847) of the group named "GameModeGUI"
+    /// (0x00B133C0) in slot 0 (0x00718838), the game mode's, with or without a level-up under way.
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_activates_the_game_mode_gui_group() {
+        assert_eq!(mode_group(GameMode::Gui, false), Some(Group::GameModeGUI));
+        assert_eq!(mode_group(GameMode::Gui, true), Some(Group::GameModeGUI));
+        assert_eq!(Group::GameModeGUI.name(), "GameModeGUI");
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, mode_group(GameMode::Gui, false).unwrap());
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeGUI.into()));
+    }
+
     /// `GameModeFlyCam::Leave` (0x0076D560): `InputModes::Deactivate` (0x0076D5AF) of the group named "GameModeFlyCam"
     /// (0x00B133D8) from slot 0 (0x0076D59A), the game mode's: the fly camera's group leaves that slot empty.
     #[test]

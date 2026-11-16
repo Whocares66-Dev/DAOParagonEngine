@@ -1756,6 +1756,24 @@ mod tests {
         assert_eq!(tree.last_controlled, 3);
     }
 
+    /// `GameModeGUI::Enter` (0x007187D0) ends with `ShowOnlyFullScreen` (0x00611740 at 0x007188A3) of the mode's screen (+0x98):
+    /// every full-screen scene up is popped first (0x00611755, until the stack +0x1E4 is empty), then that one shown, so it
+    /// is the only one up, and nothing is closing.
+    #[test]
+    fn game_mode_gui_enter_0x007187d0_shows_only_the_modes_screen() {
+        let mut t = Tree {
+            screen: Screen::MainMenu,
+            pushed: vec![Screen::SaveLoad, Screen::Options],
+            closing: true,
+            ..Default::default()
+        };
+        t.show_screen(Screen::Inventory);
+        assert_eq!(t.screen, Screen::Inventory);
+        assert!(t.pushed.is_empty(), "every scene up before it popped");
+        assert_eq!(t.top(), Screen::Inventory);
+        assert!(!t.closing);
+    }
+
     /// `SelectDefaultCharacter` (0x0060C890), from the explore mode's enter (0x0070E959): with no follower asked for (+0x1F4
     /// -1) the screens' creature goes back to the controlled one (`None`), a follower the arrows left selected dropped.
     #[test]
