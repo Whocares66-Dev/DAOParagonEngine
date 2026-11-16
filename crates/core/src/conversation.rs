@@ -3675,6 +3675,185 @@ mod tests {
         );
     }
 
+    /// `RunLineAction` (0x007F0560) acts the line it is given (`PUSH EDI` before each reader, 0x007F056C..0x007F0590): taking
+    /// reply 1 runs its action's script for the conversation's owner, not the NPC line's nor its sibling reply's.
+    #[test]
+    fn run_line_action_0x007f0560_runs_the_given_lines_own_action() {
+        let mut world = World::default();
+        let mut log = Log::default();
+        let lines = [
+            Some(L {
+                children: vec![1, 2],
+                action: scripted("npc_act"),
+                ..L::default()
+            }),
+            Some(L {
+                player: true,
+                action: scripted("taken"),
+                ..L::default()
+            }),
+            Some(L {
+                player: true,
+                action: scripted("other"),
+                ..L::default()
+            }),
+        ];
+        advance(
+            &mut world,
+            &mut log,
+            7,
+            &lines,
+            &mut HashSet::new(),
+            0,
+            0,
+            Some(1),
+            false,
+        );
+        assert_eq!(ran(&log.0), [("taken".to_string(), 7)]);
+    }
+
+    /// `RunLineAction` (0x007F0560) hands `RunAction` the action's script parameter (0x007EFBA0), not the condition's: the
+    /// action's script sees it as the conversation parameter while it runs.
+    #[test]
+    fn run_line_action_0x007f0560_the_script_sees_the_actions_parameter() {
+        let steps = steps_taking(L {
+            condition: C {
+                parameter: 9,
+                ..C::default()
+            },
+            action: C {
+                script: "s".into(),
+                parameter: 42,
+                ..C::default()
+            },
+            ..L::default()
+        });
+        assert_eq!(
+            steps,
+            [Step::Ran(
+                "s".into(),
+                7,
+                ConversationGlobals {
+                    parameter: 42,
+                    ambient: false
+                }
+            )]
+        );
+    }
+
+    /// `RunLineAction` (0x007F0560) hands `RunAction` the action's plot, flag and test (0x007EF970, 0x007EFA00, 0x007EFA90):
+    /// after the script runs, the flag is written to the test, a test of 0 clearing it.
+    #[test]
+    fn run_line_action_0x007f0560_sets_the_actions_flag_to_its_test_after_the_script() {
+        for (test, value) in [(0, false), (1, true)] {
+            let steps = steps_taking(L {
+                action: C {
+                    plot: "p".into(),
+                    flag: 4,
+                    test,
+                    script: "s".into(),
+                    ..C::default()
+                },
+                ..L::default()
+            });
+            assert_eq!(steps.len(), 2, "test {test}");
+            assert!(matches!(&steps[0], Step::Ran(n, 7, _) if n == "s"), "the script first");
+            assert_eq!(steps[1], Step::Set("p".into(), 4, value, 7), "test {test}");
+        }
+    }
+
+    /// `RunLineAction` (0x007F0560) answers `RunAction`'s AL as it is (the call at 0x007F059B, then `RET 4`): `Advance` goes on
+    /// to the reply's NPC child after an action with no script or a script that ran, and stops after one whose script cannot
+    /// be run, which still has its plot flag set.
+    #[test]
+    fn run_line_action_0x007f0560_answers_whether_the_action_could_be_run() {
+        let take = |action: C| {
+            let mut world = World::default();
+            let mut log = Log::default();
+            let lines = [
+                Some(L {
+                    children: vec![1],
+                    ..L::default()
+                }),
+                Some(L {
+                    player: true,
+                    children: vec![2],
+                    action,
+                    ..L::default()
+                }),
+                Some(L::default()),
+            ];
+            let next = advance(
+                &mut world,
+                &mut log,
+                7,
+                &lines,
+                &mut HashSet::new(),
+                0,
+                0,
+                Some(1),
+                false,
+            );
+            (next, log.0)
+        };
+        let plotted = |script: &str| C {
+            plot: "p".into(),
+            flag: 3,
+            test: 1,
+            script: script.into(),
+            ..C::default()
+        };
+        assert_eq!(take(plotted("")).0, Some(2), "no script");
+        assert_eq!(take(plotted("s")).0, Some(2), "a script that ran");
+        assert_eq!(take(plotted("zero")).0, Some(2), "a script answering 0 still ran");
+        let (next, steps) = take(plotted("missing"));
+        assert_eq!(next, None, "a script that cannot be run");
+        assert_eq!(steps.last(), Some(&Step::Set("p".into(), 3, true, 7)));
+    }
+
+    /// `PlayLine` (0x007F1EF0) acts a line passed over through `RunLineAction` (0x007F0560) and stops on its false (0x007F2177
+    /// `test al, al; jz fail`): the start probe is refused where the passed-over opening's action cannot be run, and goes on
+    /// through its empty reply to the next NPC line where it can.
+    #[test]
+    fn run_line_action_0x007f0560_a_failed_passed_over_action_refuses_the_start() {
+        let probe = |script: &str| {
+            let mut world = World::default();
+            let mut log = Log::default();
+            let lines = [
+                Some(L {
+                    children: vec![1],
+                    action: scripted(script),
+                    ..L::default()
+                }),
+                Some(L {
+                    player: true,
+                    children: vec![2],
+                    ..L::default()
+                }),
+                Some(L {
+                    text: 5,
+                    ..L::default()
+                }),
+            ];
+            let found = probe_start(
+                &mut world,
+                &mut log,
+                7,
+                &lines,
+                &[0],
+                &mut HashSet::new(),
+                &mut 0,
+                |t| t == 0,
+            );
+            (found, ran(&log.0))
+        };
+        assert_eq!(probe("s"), (StartProbe::Opening(2), vec![("s".to_string(), 7)]));
+        assert_eq!(
+            probe("missing"),
+            (StartProbe::Refused, vec![("missing".to_string(), 7)])
+        );
+    }
+
     /// Scripts that note the conversation parameter each script sees when it runs, and answer 1.
     #[derive(Default)]
     struct SeesParameter {
