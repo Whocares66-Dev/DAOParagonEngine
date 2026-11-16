@@ -1255,6 +1255,66 @@ mod tests {
         assert_eq!(calls, vec![mv(1, OFF_SCREEN), mv(0, OFF_SCREEN), mv(1, OFF_SCREEN)]);
     }
 
+    /// `GuiMovie::SendMouseMove` 0x00518860: inside, not finished and with neither coordinate -1, the movie gets the pointer's
+    /// own point (0x005188AA to 0x005188F5), the origin and a far corner too.
+    #[test]
+    fn send_mouse_move_0x00518860_sends_the_point_inside() {
+        for point in [(7, 8), (0, 0), (1919, 1079)] {
+            assert_eq!(mouse_move_target(point, true, STATE_SHOWN), point);
+        }
+    }
+
+    /// `GuiMovie::SendMouseMove` 0x00518860: with inside clear the move is to the off-screen point (-999.0f on both axes, the
+    /// float at 0x00AF56E4, 0x005188FD), whatever the point and the state.
+    #[test]
+    fn send_mouse_move_0x00518860_sends_off_screen_when_not_inside() {
+        assert_eq!(OFF_SCREEN, (-999, -999));
+        for state in [0, STATE_FINISHED, STATE_SHOWN] {
+            for point in [(7, 8), (0, 0), OUTSIDE] {
+                assert_eq!(mouse_move_target(point, false, state), OFF_SCREEN);
+            }
+        }
+    }
+
+    /// `GuiMovie::SendMouseMove` 0x00518860: a finished movie (state `STATE_FINISHED`, +0x38 == 1) is sent off screen though
+    /// inside (0x00518895); any other state gets the point, shown or not.
+    #[test]
+    fn send_mouse_move_0x00518860_a_finished_movie_goes_off_screen() {
+        assert_eq!(mouse_move_target((7, 8), true, STATE_FINISHED), OFF_SCREEN);
+        for state in [0, STATE_SHOWN, 3] {
+            assert_eq!(mouse_move_target((7, 8), true, state), (7, 8));
+        }
+    }
+
+    /// `GuiMovie::SendMouseMove` 0x00518860: a -1 on either axis alone sends the move off screen though inside (0x005188A0,
+    /// 0x005188A8); another negative coordinate is passed on.
+    #[test]
+    fn send_mouse_move_0x00518860_a_minus_one_coordinate_goes_off_screen() {
+        assert_eq!(mouse_move_target((-1, 8), true, STATE_SHOWN), OFF_SCREEN);
+        assert_eq!(mouse_move_target((7, -1), true, STATE_SHOWN), OFF_SCREEN);
+        assert_eq!(mouse_move_target(OUTSIDE, true, STATE_SHOWN), OFF_SCREEN);
+        assert_eq!(mouse_move_target((-2, 8), true, STATE_SHOWN), (-2, 8));
+        assert_eq!(mouse_move_target((7, -5), true, STATE_SHOWN), (7, -5));
+    }
+
+    /// `GuiMovie::SendMouseMove` 0x00518860 sends one move a call (0x005188F5 or 0x0051893E): through `SendMouseMoves` 0x00515680
+    /// each movie under the pointer, on the drag list or holding the capture gets one move each time it is walked.
+    #[test]
+    fn send_mouse_move_0x00518860_sends_one_move_a_call() {
+        let movies = [SHOWN; 3];
+        let mut p = pointer_over(vec![0]);
+        p.drag = vec![1];
+        p.capture = Some(2);
+        let calls = p.send_mouse_moves((7, 8), vec![0], &movies, [true, false, false]);
+        for movie in 0..3 {
+            let moves = calls
+                .iter()
+                .filter(|c| matches!(c, Call::Move { movie: m, .. } if *m == movie))
+                .count();
+            assert_eq!(moves, 1);
+        }
+    }
+
     /// `GuiMovieSet::LayerLess` (0x00510900) orders the set by layer: the book's backing (2) under the inventory's pages (3),
     /// which multiply with it, and the navbar (4) over them, so a click on it is the navbar's; the tooltips (8) over all.
     #[test]

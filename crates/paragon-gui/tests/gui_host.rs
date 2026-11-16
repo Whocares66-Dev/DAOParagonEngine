@@ -99,17 +99,6 @@ fn sync_buttons_0x00518bd0() {
     assert_eq!(pointer::sync_buttons(0, [false; 3]), vec![]);
 }
 
-/// GuiMovie::SendMouseMove 0x00518860: the off-screen move at 0x005188FD; branches 0x00518890 (inside is false), 0x00518895 (state 1), 0x005188A0 (x is -1),
-/// 0x005188A8 (y is -1).
-#[test]
-fn send_mouse_move_0x00518860() {
-    assert_eq!(pointer::mouse_move_target((7, 8), true, STATE_SHOWN), (7, 8));
-    assert_eq!(pointer::mouse_move_target((7, 8), false, STATE_SHOWN), OFF_SCREEN);
-    assert_eq!(pointer::mouse_move_target((7, 8), true, STATE_FINISHED), OFF_SCREEN);
-    assert_eq!(pointer::mouse_move_target((-1, 8), true, STATE_SHOWN), OFF_SCREEN);
-    assert_eq!(pointer::mouse_move_target((7, -1), true, STATE_SHOWN), OFF_SCREEN);
-}
-
 fn moves(calls: &[Call]) -> Vec<(usize, (i32, i32))> {
     calls
         .iter()
