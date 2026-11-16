@@ -160,6 +160,21 @@ pub struct Candidate {
     pub marked: bool,
 }
 
+/// A light list's lights as `LightList::ChooseFor` (0x00463E40) leaves them for a body: sorted by `LightBefore`
+/// (0x00461EB0, the `std::sort` at 0x00463FCC over the list's own vector, +0xC to +0x10): marked first, the lower version,
+/// the higher score, an exact tie keeping the order given. The list stays so sorted after the call, which is the order
+/// `ChooseForMoving` (0x00464560) reads its second light from at 0x0046477A.
+pub fn light_before_order(candidates: &[Candidate]) -> Vec<Candidate> {
+    let mut sorted = candidates.to_vec();
+    sorted.sort_by(|a, b| {
+        b.marked
+            .cmp(&a.marked)
+            .then(a.version.cmp(&b.version))
+            .then(b.score.total_cmp(&a.score))
+    });
+    sorted
+}
+
 /// A state's group of held lights (`LightList`'s slot vector).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LightGroup {
@@ -222,13 +237,7 @@ impl LightGroup {
             self.slots.clear();
             return;
         }
-        let mut sorted = candidates.to_vec();
-        sorted.sort_by(|a, b| {
-            b.marked
-                .cmp(&a.marked)
-                .then(a.version.cmp(&b.version))
-                .then(b.score.total_cmp(&a.score))
-        });
+        let sorted = light_before_order(candidates);
         let scoring = sorted.iter().filter(|c| c.score > 0.0).count();
         let marked = sorted.len() > 1 && sorted[0].marked;
         let mut freed = 0;
@@ -527,6 +536,39 @@ mod tests {
         stamp.mark_layout_changed();
         assert!(seen.at_once(stamp));
         assert!(!seen.at_once(stamp));
+    }
+
+    /// ChooseForMoving 0x00464560: the choice is at once when the state's stamp (+0x214) is not the manager's (+0xD4,
+    /// SETNZ 0x004645D5), and the state takes the manager's (0x004648DF), so the next under the same stamp is not; a new
+    /// state's 0 (0x0046C476) is not the manager's first stamp.
+    #[test]
+    fn choose_for_moving_0x00464560_a_stamp_not_seen_chooses_at_once_and_is_then_seen() {
+        let stamp = LayoutStamp::default();
+        let mut seen = SeenLayout::default();
+        assert!(seen.at_once(stamp));
+        assert!(!seen.at_once(stamp));
+        assert!(!seen.at_once(stamp));
+        let mut changed = stamp;
+        changed.mark_layout_changed();
+        assert!(seen.at_once(changed));
+        // Any difference, not only a later stamp: back to the first is at once too.
+        assert!(seen.at_once(stamp));
+        assert!(!seen.at_once(stamp));
+    }
+
+    /// ChooseFor 0x00463E40 leaves the list sorted by LightBefore (the sort at 0x00463FCC is over the list's own vector),
+    /// every light kept, the ones scoring nothing after the scoring ones of their mark and version.
+    #[test]
+    fn choose_for_0x00463e40_leaves_the_whole_list_in_light_before_order() {
+        let list = [
+            lamp(0, 1, 9.0),
+            lamp(1, 0, 0.0),
+            lamp(2, 0, 2.0),
+            marked_lamp(3, 2, 0.5),
+            lamp(4, 0, 5.0),
+        ];
+        let order: Vec<usize> = light_before_order(&list).iter().map(|c| c.id).collect();
+        assert_eq!(order, [3, 4, 2, 1, 0]);
     }
 
     /// The stamp never takes -1 (0x00461F69): past it, it is 1 again.

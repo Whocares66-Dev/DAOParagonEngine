@@ -64,14 +64,28 @@ pub fn normalized_xyz(v: Vec4) -> Vec4 {
     [v[0] * f, v[1] * f, v[2] * f, v[3]]
 }
 
+/// How far apart on an axis, strictly, a mesh's centre and the lamp must be for the low-detail sun to point from one to the
+/// other: the float at 0x00AE7110, compared at 0x00464809, 0x0046482C and 0x0046484D.
+pub const LOW_DETAIL_SUN_APART: f32 = 0.001;
+
 /// The low-detail sun of a figure's mesh (`ChooseForMoving` 0x00464560, 0x0046471D to 0x004648BD): at graphics detail 0
 /// (`g_graphicsDetailLevel` 0x00BF22C8, 0x0046471D), where the figures' static list has more than one lamp (0x00464743)
 /// and the figure sun colour (manager +0x110) is exactly black (0x00464758, 0x00464766, 0x00464774), the mesh is lit as by a
 /// sun that is the list's second lamp: its colour (not scaled by the sun's share) and a direction from the
-/// lamp to the mesh's bounding-sphere `centre`, the normalised difference where any component differs by more than
-/// 0.001 (0x00AE7110, 0x00464809, 0x0046482C, 0x0046484D), else (0, 1, 0). `lamps` are the static list's lamps as
-/// (position, colour) in the list's order, a lamp's colour being `ObjectNodeLight::Color` (0x0053CD90). `None` when the sun
-/// is not overridden. The pair is what `LightState::SetSun` (0x0046BB80) is given.
+/// lamp to the mesh's bounding-sphere `centre`, the normalised difference (`Vector3::Normalized` 0x00451A30) where any
+/// component differs by more than [`LOW_DETAIL_SUN_APART`], else (0, 1, 0). `lamps` are the static list's lamps as
+/// (position, colour), a lamp's colour being `ObjectNodeLight::Color` (0x0053CD90), in the order the list has at
+/// 0x0046477A: the one `LightList::ChooseFor` (0x00463E40) sorted it into for this mesh at 0x004646A8
+/// ([`crate::light_group::light_before_order`]), so the second lamp is the mesh's second by `LightBefore`, the one
+/// after the lamp the group holds at this detail, whether or not it scores. `None` when the sun is not overridden. The
+/// pair is what `LightState::SetSun` (0x0046BB80) is given, each with a w of 1 (0x004648AA, Color's own).
+///
+/// Left: the once-a-frame gate (0x004645B0, the state's +0x218 against the manager's +0xD8) is the app's system running
+/// once a frame over each mesh; the ambient group (0x004646D7) and the stamp it reads (+0x210, 0x004648CD) are for a
+/// caller that passes the flag, and the only one (`ChooseLightsOf` 0x00465587) passes 0; the sun is not kept in a state
+/// (0x004648C4) but worked again each frame from the same inputs. The exe's list keeps its order from one mesh's sort to
+/// the next, so lamps that tie under `LightBefore` stand as the last mesh's sort left them; here they stand in the
+/// level's order.
 pub fn low_detail_sun(
     detail_level: i32,
     sun_colour: [f32; 3],
@@ -84,12 +98,9 @@ pub fn low_detail_sun(
     let (Vec3 { x: lx, y: ly, z: lz }, colour) = lamps[1];
     let Vec3 { x: cx, y: cy, z: cz } = centre;
     let (x, y, z) = (cx - lx, cy - ly, cz - lz);
-    // The epsilon at 0x00AE7110 (0x00464809, 0x0046482C, 0x0046484D).
-    let direction = if [x, y, z].iter().any(|c| c.abs() > 0.001) {
-        // `Vector3::Normalized` (0x00451A30): one over the length (0x00451AC2..0x00451AC6), each component times it. Its
-        // (1, 0, 0) for a squared length at or under 1e-6 (0x00451A64) is not reached: a component is above 0.001.
-        let f = 1.0 / (x * x + y * y + z * z).sqrt();
-        Vec3::new(x * f, y * f, z * f)
+    let direction = if [x, y, z].iter().any(|c| c.abs() > LOW_DETAIL_SUN_APART) {
+        // CALL 0x00451A30 at 0x00464888. Its (1, 0, 0) is not reached: a component is above the epsilon.
+        Vec3::new(x, y, z).normalized()
     } else {
         Vec3::Y
     };
@@ -511,6 +522,68 @@ mod tests {
         assert_eq!(again, [0.25, 0.5, 1.0]);
     }
 
+    /// The lamps of `list`, each at its id along x with its id as its red, in the order ChooseFor (0x00463E40) leaves the
+    /// static list for the mesh.
+    fn as_chosen(list: &[crate::light_group::Candidate]) -> Vec<(Vec3, [f32; 3])> {
+        crate::light_group::light_before_order(list)
+            .iter()
+            .map(|c| (Vec3::new(c.id as f32, 0.0, 0.0), [c.id as f32, 0.0, 0.0]))
+            .collect()
+    }
+
+    fn candidate(id: usize, version: u8, score: f32) -> crate::light_group::Candidate {
+        crate::light_group::Candidate {
+            id,
+            version,
+            score,
+            marked: false,
+        }
+    }
+
+    /// 0x00464560: index 1 (0x0046477A) is read from the list ChooseFor sorted in place for this mesh (0x004646A8, the
+    /// sort at 0x00463FCC), so the sun is the mesh's second lamp by LightBefore (0x00461EB0), not the second of the list
+    /// as it was built.
+    #[test]
+    fn choose_for_moving_0x00464560_the_lamp_is_the_second_as_choose_for_sorted_the_list() {
+        // By score: lamp 2 is best, lamp 3 second.
+        let by_score = [
+            candidate(0, 0, 1.0),
+            candidate(1, 0, 2.0),
+            candidate(2, 0, 9.0),
+            candidate(3, 0, 5.0),
+        ];
+        let (_, colour) = low_detail_sun(0, [0.0; 3], &as_chosen(&by_score), Vec3::ZERO).expect("a sun");
+        assert_eq!(colour, [3.0, 0.0, 0.0]);
+        // The lower version is before the higher score: lamps 1 and 3 (version 0) lead, 3 scoring more.
+        let by_version = [
+            candidate(0, 1, 9.0),
+            candidate(1, 0, 2.0),
+            candidate(2, 1, 8.0),
+            candidate(3, 0, 5.0),
+        ];
+        let (way, colour) =
+            low_detail_sun(0, [0.0; 3], &as_chosen(&by_version), Vec3::new(1.0, 0.0, 4.0)).expect("a sun");
+        assert_eq!(colour, [1.0, 0.0, 0.0]);
+        assert_eq!(way, Vec3::new(0.0, 0.0, 1.0));
+    }
+
+    /// 0x00464560: nothing between the sort and 0x0046477A reads the second light's score (+0x184), so a lamp that scores
+    /// nothing for the mesh (out of reach, or failing the room test) is the sun all the same.
+    #[test]
+    fn choose_for_moving_0x00464560_the_second_lamp_is_taken_though_it_scores_nothing() {
+        let one_in_reach = [candidate(0, 0, 0.0), candidate(1, 0, 4.0), candidate(2, 0, 0.0)];
+        let (_, colour) = low_detail_sun(0, [0.0; 3], &as_chosen(&one_in_reach), Vec3::ZERO).expect("a sun");
+        assert_eq!(
+            colour,
+            [0.0, 0.0, 0.0],
+            "lamp 0, the first of the two that score nothing"
+        );
+        let none_in_reach = [candidate(0, 0, 0.0), candidate(1, 0, 0.0)];
+        let (way, _) =
+            low_detail_sun(0, [0.0; 3], &as_chosen(&none_in_reach), Vec3::new(-3.0, 0.0, 0.0)).expect("a sun");
+        assert_eq!(way, Vec3::new(-1.0, 0.0, 0.0));
+    }
+
     /// 0x00464560 with a component above 0.001: `Vector3::Normalized` (0x00451A30) of centre minus light, each component
     /// times one over the length (0x00451AC2..0x00451AE0).
     #[test]
@@ -535,9 +608,11 @@ mod tests {
     #[test]
     fn choose_for_moving_0x00464560_within_a_thousandth_is_lit_along_y() {
         let lamps = [(Vec3::ZERO, [1.0; 3]), (Vec3::ZERO, [1.0; 3])];
-        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(0.001, -0.001, 0.001)).expect("a sun");
+        let e = LOW_DETAIL_SUN_APART;
+        assert_eq!(e, 0.001);
+        let (at, _) = low_detail_sun(0, [0.0; 3], &lamps, Vec3::new(e, -e, e)).expect("a sun");
         assert_eq!(at, Vec3::new(0.0, 1.0, 0.0));
-        let above = f32::from_bits(0.001f32.to_bits() + 1);
+        let above = f32::from_bits(e.to_bits() + 1);
         for centre in [
             Vec3::new(above, 0.0, 0.0),
             Vec3::new(0.0, -above, 0.0),

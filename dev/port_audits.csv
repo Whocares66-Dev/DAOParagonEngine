@@ -72,7 +72,10 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00461EB0,Renderer::LightList::LightBefore,changed,False,,b12-1116-013957-38920,0.43,1.6
 0x004621C0,General::SafePointer::Get,changed,False,True,b3-1112-193415-21452,1.1,3.2
 0x00462210,Renderer::LightManagerDefault::ApplyQuality,changed,True,,b10-1115-183840-7880,3.98,7.7
+0x00462290,Renderer::LightManagerDefault::GetShadowDirection,changed,False,,b8-1116-023735-38920,0.31,0.5
+0x00462360,Renderer::LightManagerDefault::PrepareFrame,changed,False,,b8-1116-023735-38920,0.44,1.8
 0x00463E40,Renderer::LightList::ChooseFor,changed,False,,b10-1115-183840-7880,0.82,2.8
+0x00464560,Renderer::LightManagerDefault::ChooseForMoving,changed,True,,b8-1116-023735-38920,4.05,6.4
 0x00465670,Renderer::ICameraInternal::SetNearFar,changed,False,True,b5-1113-002712-46964,0.68,6.3
 0x00465690,Renderer::ICameraInternal::SetFloat138,changed,False,True,b5-1113-002712-46964,0.66,2.4
 0x00465700,Renderer::ICameraInternal::ProjectToScreenInt,changed,False,True,b5-1113-002712-46964,0.9,3.6
@@ -315,6 +318,7 @@ gog,name,outcome,code_changed,agreed,batch,cost,minutes
 0x00537F70,Graphics::ISceneInstance::SetFocusObject,changed,False,,b5-1116-002749-38920,0.31,0.9
 0x00537F90,Graphics::ISceneInstance::ObjectLacksFlag0x100,changed,True,True,b2-1113-145652-18144,1.36,6.1
 0x00538060,Graphics::ISceneInstance::SetCutoff,cannot,True,False,b5-1113-013257-46964,2.69,7.2
+0x005387B0,Graphics::ISceneInstance::SetPlayerPosition,changed,False,,b8-1116-023735-38920,0.17,0.5
 0x005387D0,Graphics::ISceneInstance::GetPlayerPosition,changed,False,True,b5-1112-215256-10424,0.4,1.8
 0x005389B0,Graphics::SetFogOverride,changed,False,,b5-1115-182347-7880,0.41,1.5
 0x00539FE0,Graphics::ISceneInstance::ISceneInstance,changed,False,False,b5-1112-215256-10424,1.17,3.1

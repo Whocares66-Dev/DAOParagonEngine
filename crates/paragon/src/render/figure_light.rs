@@ -380,11 +380,13 @@ fn light_figures(
         let sun_colour = lights.sun_char.map_or([0.0; 3], |(_, c)| c.to_array());
         let low_detail = (detail == Some(0))
             .then(|| {
-                let lamps: Vec<(paragon_core::math::Vec3, [f32; 3])> = lights
-                    .fills
-                    .iter()
-                    .map(|l| (l.at.core(), l.colour.to_array()))
-                    .collect();
+                // The list as the static group's ChooseFor sorted it for this mesh (0x004646A8, read at 0x0046477A).
+                let lamps: Vec<(paragon_core::math::Vec3, [f32; 3])> =
+                    paragon_core::light_group::light_before_order(&candidates)
+                        .iter()
+                        .filter_map(|c| lights.fills.get(c.id))
+                        .map(|l| (l.at.core(), l.colour.to_array()))
+                        .collect();
                 paragon_core::light::low_detail_sun(0, sun_colour, &lamps, centre.core())
             })
             .flatten();
