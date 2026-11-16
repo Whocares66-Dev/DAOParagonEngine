@@ -1,0 +1,490 @@
+//! The remote control's inspection: the creatures, an object in full, the snapshot, the log, the script trace.
+
+use crate::conversation::dialogue::Talks;
+use crate::remote::{bad, float3, object_of, param};
+use crate::scripting::{ScriptObject, ScriptTrace, ScriptWorld};
+use bevy::prelude::*;
+use bevy::remote::{BrpError, BrpResult};
+use paragon_core::gui::GameMode;
+use serde_json::{Value, json};
+
+/// A facing as Eluvian reads it, `GetFacing`'s default (bMirrorYAxis TRUE, 0x00655090): the script facing, 180 minus the
+/// engine angle `Object::facing` holds (0 along +y, as `Vector::ToAngle` 0x004EE570 gives it), in (-180, 180]; the
+/// object keeps the engine angle and a script's `GetFacing` mirrors it itself (DAOLib dev/script_commands/posorient.md).
+pub(super) fn script_facing(engine: f32) -> f32 {
+    paragon_core::game::commands::mirror_facing(engine)
+}
+
+/// Every creature of the script world placed in the area: id, tag, place, facing, its command
+/// under way and how many wait, its ambient state, whether it has a conversation.
+pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let near = float3(param(&params, "near"));
+    let radius = param(&params, "radius").and_then(Value::as_f64).map(|r| r as f32);
+    let mut placed = world.query::<(&ScriptObject, Option<&crate::world::level::hero::Walker>)>();
+    let listed: Vec<(u32, Option<f32>)> = placed.iter(world).map(|(o, w)| (o.0, w.map(|w| w.speed))).collect();
+    let script = &world.resource::<ScriptWorld>().0;
+    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
+    let mut out = Vec::new();
+    for (id, speed) in listed {
+        let Some(o) = script.get(id) else { continue };
+        let dialog = paragon_core::conversation::conversation_resref(script, id);
+        // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
+        // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
+        let room = ground.as_ref().and_then(|g| g.room_of(script, id));
+        let seen = room.and_then(|r| rooms.state_of(r));
+        if let (Some(c), Some(r)) = (near, radius)
+            && o.position
+                .xy()
+                .distance_squared(paragon_core::math::Vec2::new(c[0], c[1]))
+                > r * r
+        {
+            continue;
+        }
+        out.push(json!({
+            "id": id,
+            "tag": o.tag,
+            "position": o.position.to_array(),
+            "facing": script_facing(o.facing()),
+            "active": o.active,
+            "script": o.script,
+            "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats, "objects": c.objects })),
+            "queued": o.commands.len(),
+            "ambient": o.locals.ints.get("AMBIENT_SYSTEM_STATE"),
+            "room": room,
+            "seen": seen,
+            "dark": room.map(|r| rooms.dark_of(r)),
+            "shown": paragon_core::world::creature::shown_in_its_room(script, rooms, id),
+            "conversation": dialog,
+            // The walker's speed, which the walk cycle is rated from (the controller's, `MovementAnimController` [+0x134]).
+            "speed": speed,
+        }));
+    }
+    Ok(json!({ "creatures": out }))
+}
+
+/// An object in full: its tag, template, place, script, state, locals, properties, abilities and
+/// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
+/// With `script`, its event script is set first (for trying a creature with another script), and
+/// with `appearance` its appearance, with `at` its place.
+pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let id = match (
+        param(&params, "tag").and_then(Value::as_str),
+        param(&params, "id").and_then(Value::as_u64),
+    ) {
+        (Some(tag), _) => object_of(world, tag)?,
+        (None, Some(id)) => id as u32,
+        (None, None) => world.resource::<ScriptWorld>().0.hero(),
+    };
+    if let Some(script) = param(&params, "script").and_then(Value::as_str)
+        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+    {
+        o.script = script.to_owned();
+    }
+    // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
+    // creature's stance); only names the world already keeps.
+    if let Some(Value::Object(states)) = param(&params, "state") {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        if let Some(o) = script.0.get_mut(id) {
+            for (name, value) in states {
+                if let (Some(key), Some(v)) = (
+                    o.state
+                        .keys()
+                        .find(|k| **k == name.as_str())
+                        .copied()
+                        .or_else(|| paragon_core::world::creature::state_key(name)),
+                    value.as_i64(),
+                ) {
+                    o.state.insert(key, v as i32);
+                }
+            }
+        }
+    }
+    // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
+    if let Some(at) = float3(param(&params, "at")) {
+        let script = &mut world.resource_mut::<ScriptWorld>().0;
+        if let Some(o) = script.get_mut(id) {
+            o.position = paragon_core::math::Vec3::from_array(at);
+            script.placed.push(id);
+        }
+    }
+    // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
+    if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
+        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+    {
+        o.appearance = appearance as i32;
+    }
+    Ok(object_json(world, id))
+}
+
+pub(super) fn object_json(world: &World, id: u32) -> Value {
+    let script = &world.resource::<ScriptWorld>().0;
+    let Some(o) = script.get(id) else {
+        return Value::Null;
+    };
+    let mut properties: Vec<_> = o.properties.iter().map(|((p, k), v)| json!([p, k, v])).collect();
+    properties.sort_by_key(|p| (p[0].as_i64(), p[1].as_i64()));
+    let mut abilities: Vec<_> = o.abilities.iter().copied().collect();
+    abilities.sort_unstable();
+    json!({
+        "id": id,
+        "tag": o.tag,
+        "template": o.resref,
+        "area": o.area,
+        "position": o.position.to_array(),
+        "appearance": o.appearance,
+        "active": o.active,
+        "script": o.script,
+        "state": o.state,
+        "ints": o.locals.ints.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "strings": o.locals.strings.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "resources": o.locals.resources.iter().collect::<std::collections::BTreeMap<_, _>>(),
+        "properties": properties,
+        "abilities": abilities,
+        // sf-objects: its perception list and modal abilities on (paragon-core's combat.rs).
+        "perceived": o.creature.perceived,
+        // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
+        "threat": o.creature.threat,
+        "modal": o.creature.modal,
+        // The command queue (kind, id) behind the current one, and whether the current one is finished.
+        "queue": o.commands.iter().map(|c| json!([c.kind, c.id])).collect::<Vec<_>>(),
+        "finished": script.finished(id),
+        "effects": o.effects.len(),
+        // Each effect's type and source ability, for looking at what the AI's conditions see.
+        "effect_kinds": o.effects.iter().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
+        // Ability cooldowns running: [ability, item tag, seconds left].
+        "cooldowns": o
+            .creature
+            .cooldowns
+            .iter()
+            .filter(|(_, c)| c.end > script.now)
+            .map(|((a, tag), c)| json!([a, tag, c.end - script.now]))
+            .collect::<Vec<_>>(),
+        // The properties as GetCreatureProperty answers them: id -> [total, current] (current -1 where it has none).
+        "totals": (1..=60)
+            .map(|p| (
+                p.to_string(),
+                json!([paragon_core::world::properties::property(script, id, p, 1), paragon_core::world::properties::property(script, id, p, 3)]),
+            ))
+            .collect::<serde_json::Map<_, _>>(),
+        // The same with each effect's duration type, length and seconds left (none while it has no end), for
+        // comparing an effect's time with the game's (Eluvian's `creature` effects).
+        "effect_list": o
+            .effects
+            .iter()
+            .map(|e| json!({
+                "kind": e.kind,
+                "ability": e.ability,
+                "creator": e.creator,
+                "durationType": e.duration_type,
+                "duration": e.duration,
+                "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                // The visual effects row it shows while held (its EFFECT_INTEGER_VFX, 0x0079FC10), if any.
+                "vfx": e.visual_row(),
+            }))
+            .collect::<Vec<_>>(),
+        // Items (paragon-core's items.rs): equipped by slot, the backpack, each by id and
+        // template; an item's own holder and stack.
+        "equipped": o
+            .equipped
+            .iter()
+            .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) })))
+            .collect::<serde_json::Map<_, _>>(),
+        "weaponSets": o.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
+        // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
+        "inventory": script
+            .backpack(o.id)
+            .iter()
+            .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
+            .collect::<Vec<_>>(),
+        "money": script.get(script.pack_of(o.id)).and_then(|p| p.state.get("money")).copied().unwrap_or(0),
+        // The corpse decay (paragon-core's decay.rs): ms since death, whether the step ran, the fade alpha.
+        "decay": json!({ "deadMs": o.creature.decay.dead_ms, "stepped": o.creature.decay.stepped, "fade": o.creature.decay.fade, "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
+        "maxInventory": script.max_slots(o.id),
+        "sharedInventory": script.pack_of(o.id) != o.id,
+        "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
+        "areaTransition": script.area_transition,
+    })
+}
+
+/// The game mode as Eluvian's snapshot names it (its ModeName over the engine's GameMode, which the scripts' GM_*
+/// number the same).
+fn mode_name(mode: GameMode) -> &'static str {
+    match mode {
+        GameMode::Explore => "explore",
+        GameMode::Combat => "combat",
+        GameMode::Dead => "dead",
+        GameMode::Gui => "gui",
+        GameMode::Dialog => "dialog",
+        GameMode::Cutscene => "cutscene",
+        GameMode::FlyCam => "flycam",
+        GameMode::Fixed => "fixed",
+        GameMode::Pregame => "pregame",
+        GameMode::Loading => "loading",
+        GameMode::Movie => "movie",
+        GameMode::CharGen => "chargen",
+        GameMode::PartyPicker => "partypicker",
+        GameMode::Invalid => "none",
+    }
+}
+
+/// One frame's state in Eluvian's snapshot schema ("eluvian/snapshot 1", DAOEluvianMCP #167, its src/game/Snapshot.cpp
+/// read field by field), for its snapshot_diff to compare with the game's at the same moment of the same save. Every
+/// creature of the hero's area, inactive ones too, keyed `tag|template#k`, k counting that tag and template in the order
+/// they were made (the ids' order, as the game's). `plots` [name, ...] adds every named flag of each (a defined flag
+/// answered by its plot's script, as GetPartyPlotFlag with nCallScript FALSE does); `vars` [{object, name, type}] adds
+/// locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
+/// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
+pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    use paragon_core::{scripting::value::OBJECT_INVALID, world::ObjectType};
+    use std::collections::HashMap;
+    let paused = world.resource::<Time<Virtual>>().is_paused();
+    let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
+    // The plots first: a defined flag's read runs its script, which needs the world mutable.
+    let plots = match param(&params, "plots") {
+        None => None,
+        Some(Value::Array(names)) => {
+            let names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            Some(snapshot_plots(world, &names)?)
+        }
+        Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
+    };
+    let script = &world.resource::<ScriptWorld>().0;
+    let hero = script.hero();
+    let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
+    let mut creatures: Vec<&paragon_core::world::Object> = script
+        .ids()
+        .into_iter()
+        .filter_map(|id| script.get(id))
+        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+        .collect();
+    creatures.sort_unstable_by_key(|o| o.id);
+    let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
+    let keys: HashMap<u32, String> = creatures
+        .iter()
+        .map(|o| {
+            let k = counts.entry((o.tag.as_str(), o.resref.as_str())).or_default();
+            *k += 1;
+            (o.id, format!("{}|{}#{}", o.tag, o.resref, *k - 1))
+        })
+        .collect();
+    // A creature of the area by its key, any other object by its id as Eluvian formats one, none as null.
+    let key_of = |id: u32| match keys.get(&id) {
+        _ if id == OBJECT_INVALID => Value::Null,
+        Some(key) => json!(key),
+        None => json!(format!("{id:#x}")),
+    };
+    let depletable = |id: u32, p: i32| {
+        // PROPERTY_VALUE_CURRENT 3 and PROPERTY_VALUE_TOTAL 1, as Eluvian's Depletable asks them.
+        json!({ "current": paragon_core::world::properties::property(script, id, p, 3), "max": paragon_core::world::properties::property(script, id, p, 1) })
+    };
+    let mut listed = serde_json::Map::new();
+    for o in &creatures {
+        let key = &keys[&o.id];
+        let effects: Vec<Value> = o
+            .effects
+            .iter()
+            .map(|e| {
+                json!({
+                    "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
+                    "ability": (e.ability > 0).then_some(e.ability),
+                    "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                })
+            })
+            .collect();
+        listed.insert(
+            key.clone(),
+            json!({
+                "key": key,
+                "id": o.id,
+                "tag": o.tag,
+                "template": o.resref,
+                "name": o.strings.get("name"),
+                "position": { "x": o.position.x, "y": o.position.y, "z": o.position.z },
+                // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
+                // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
+                "facingDegrees": script_facing(o.facing()),
+                // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
+                "health": depletable(o.id, 7),
+                "stamina": depletable(o.id, 8),
+                "dead": script.is_dead(o.id),
+                "active": o.is_active(),
+                "group": o.state.get("group").copied().unwrap_or(-1),
+                "combatState": o.state.get("combat_state").copied().unwrap_or(0),
+                "attackTarget": o.creature.attack_target.map_or(Value::Null, key_of),
+                "command": o.current.as_ref().map(|c| c.kind),
+                "effects": effects,
+            }),
+        );
+    }
+    let party: Vec<Value> = paragon_core::game::party::members(script)
+        .into_iter()
+        .map(key_of)
+        .collect();
+    let (day, ms) = script.world_timer();
+    let mut answer = json!({
+        "schema": "eluvian/snapshot 1",
+        "source": "paragon",
+        "area": script.get(area).map(|a| a.tag.clone()),
+        "mode": mode_name(script.interface.game_mode),
+        "paused": paused,
+        // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
+        "gameTime": f64::from(day) * (paragon_core::world::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
+        "worldTime": { "day": day, "ms": ms },
+        "frame": frame,
+        "creatures": listed,
+        "party": party,
+        "controlled": key_of(paragon_core::game::party::controlled(script)),
+    });
+    if let Some(plots) = plots {
+        answer["plots"] = plots;
+    }
+    if let Some(asked) = param(&params, "vars") {
+        let Some(asked) = asked.as_array() else {
+            return Err(bad(
+                r#"snapshot: `vars` is [{"object": "module", "name": "...", "type": "int"}, ...]"#,
+            ));
+        };
+        let by_key: HashMap<&str, u32> = keys.iter().map(|(id, key)| (key.as_str(), *id)).collect();
+        let mut vars = Vec::new();
+        for var in asked {
+            let name = var.get("name").and_then(Value::as_str).ok_or_else(|| {
+                bad(r#"snapshot: each of `vars` is {"object": "module", "name": "...", "type": "int"}"#)
+            })?;
+            let object = var.get("object").and_then(Value::as_str).unwrap_or("module");
+            let kind = var.get("type").and_then(Value::as_str).unwrap_or("int");
+            let id = match object {
+                "module" => script.module(),
+                "area" => area,
+                "hero" => hero,
+                "controlled" => paragon_core::game::party::controlled(script),
+                _ => by_key
+                    .get(object)
+                    .copied()
+                    .or_else(|| {
+                        let hex = object.strip_prefix("0x")?;
+                        u32::from_str_radix(hex, 16).ok()
+                    })
+                    .or_else(|| object.parse().ok())
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "snapshot: no object `{object}` for a variable; give module, area, hero, controlled, a \
+                             creature's key as this snapshot names it, or an id"
+                        ))
+                    })?,
+            };
+            // A variable the object does not keep reads as 0 or empty, as the game's GetLocal* answer it.
+            let locals = script.get(id).map(|o| &o.locals);
+            let value = match kind {
+                "int" => json!(locals.and_then(|l| l.ints.get(name)).copied().unwrap_or(0)),
+                "float" => json!(locals.and_then(|l| l.floats.get(name)).copied().unwrap_or(0.0)),
+                "string" => json!(locals.and_then(|l| l.strings.get(name)).cloned().unwrap_or_default()),
+                "object" => key_of(
+                    locals
+                        .and_then(|l| l.objects.get(name))
+                        .copied()
+                        .unwrap_or(OBJECT_INVALID),
+                ),
+                _ => {
+                    return Err(bad(format!(
+                        "snapshot: a variable's `type` is int, float, string or object, not `{kind}`"
+                    )));
+                }
+            };
+            vars.push(json!({ "object": object, "name": name, "type": kind, "value": value }));
+        }
+        answer["vars"] = json!(vars);
+    }
+    if let Some(path) = param(&params, "file").and_then(Value::as_str) {
+        let text = serde_json::to_string_pretty(&answer).map_err(|e| bad(e.to_string()))?;
+        std::fs::write(path, text + "\n")
+            .map_err(|e| bad(format!("snapshot: `file`: {path} cannot be written: {e}")))?;
+        answer["file"] = json!(path);
+    }
+    Ok(answer)
+}
+
+/// The plots asked of a snapshot, {plot: {flag name: set}}: every flag the plot names, its stored flags as kept and its
+/// defined ones as its script answers them (GetPartyPlotFlag with nCallScript FALSE, which Eluvian's snapshot calls).
+fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError> {
+    let install = world.resource::<crate::world::level::Install>().0.clone();
+    let mut plots = serde_json::Map::new();
+    for name in names {
+        let plot =
+            crate::scripting::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
+        let flags: Vec<(String, i32)> = plot
+            .flags
+            .iter()
+            .filter(|f| !f.name.is_empty() && f.id < 512)
+            .map(|f| (f.name.clone(), f.id))
+            .collect();
+        let values = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            world.resource_scope(|world, talks: Mut<Talks>| {
+                let mut script = world.resource_mut::<ScriptWorld>();
+                let hero = script.0.hero();
+                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                    flags
+                        .iter()
+                        .map(|(flag, id)| (flag.clone(), json!(f.plot_flag(&plot.guid, *id, hero, false))))
+                        .collect::<serde_json::Map<_, _>>()
+                })
+            })
+        });
+        plots.insert(name.clone(), Value::Object(values));
+    }
+    Ok(Value::Object(plots))
+}
+
+/// The most lines `paragon/log` answers with when `limit` is not given: a page a reader takes in at once.
+const LOG_PAGE: u64 = 200;
+
+/// Issue #86: the log's lines as PARAGON_LOG_JSON has them (log_json.rs), each whole: from line `since` (0, the first),
+/// of `level` or more severe (error, warn, info, debug, trace), whose target begins with `target`, whose message holds
+/// `contains` (without case), at most `limit`. Answers the lines and `next`, the `since` that goes on from them.
+pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
+    let path = crate::log_json::path()
+        .ok_or_else(|| bad("PARAGON_LOG_JSON names no file: the log is written as JSON lines only when it does"))?;
+    let text = |name: &str| param(&params, name).and_then(Value::as_str).map(str::to_owned);
+    let level = match text("level") {
+        Some(level) => Some(level.parse().map_err(|_| bad(format!("no log level {level}")))?),
+        None => None,
+    };
+    let query = crate::log_json::Query {
+        since: param(&params, "since").and_then(Value::as_u64).unwrap_or(0) as usize,
+        level,
+        target: text("target"),
+        contains: text("contains"),
+        limit: param(&params, "limit").and_then(Value::as_u64).unwrap_or(LOG_PAGE) as usize,
+    };
+    let file = std::fs::File::open(&path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
+    let found = crate::log_json::query(std::io::BufReader::new(file), &query)
+        .map_err(|e| bad(format!("{}: {e}", path.display())))?;
+    Ok(json!({ "lines": found.lines, "next": found.next }))
+}
+
+/// The script trace since `after` (a line's number): events delivered and commands begun and ended.
+pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let after = param(&params, "after").and_then(Value::as_u64).unwrap_or(0);
+    let trace = world.resource::<ScriptTrace>();
+    let lines: Vec<Value> = trace
+        .since(after)
+        .map(|(n, line)| json!({ "n": n, "line": line }))
+        .collect();
+    Ok(json!({ "lines": lines, "last": trace.last() }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::script_facing;
+
+    /// The report mirrors the engine angle as `GetFacing` does: a creature walking +y (engine angle 0) reads 180 and one
+    /// walking -y (180) reads 0, as Eluvian's do; along x the two angles agree (#376).
+    #[test]
+    fn the_facing_reported_is_the_script_facing() {
+        assert_eq!(script_facing(0.0).abs(), 180.0);
+        assert_eq!(script_facing(180.0), 0.0);
+        assert_eq!(script_facing(-90.0), -90.0);
+        assert_eq!(script_facing(90.0), 90.0);
+        assert!((script_facing(30.0) - 150.0).abs() < 1e-4);
+    }
+}

@@ -1,0 +1,150 @@
+//! The remote control's conversations, cutscenes and movies.
+
+use crate::conversation::dialogue::{Dialogue, DialogueInput, StartConversation, Talks};
+use crate::remote::{bad, object_of, param};
+use crate::scripting::ScriptWorld;
+use bevy::prelude::*;
+use bevy::remote::BrpResult;
+use serde_json::{Value, json};
+
+/// Opens a creature's conversation (its own, or `file`).
+/// Nothing opens when no starting line's condition holds at the plot's state (Duncan's `bhm300_duncan`
+/// holds none before the tower's escort, #110), and an ambient starting line is a bark, not a conversation.
+/// With `line` the earlier lines' actions are not run, so what they would switch (the Fade's Mouse, whose
+/// MOUSE_TURNS_HUMAN line makes `bhm600cr_mouse_human` the speaker, #109) is not: the speaker falls back to
+/// the owner, as the engine's inactive-speaker rule has it.
+pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("talk wants a tag"))?;
+    let object = object_of(world, tag)?;
+    let file = match param(&params, "file").and_then(Value::as_str) {
+        Some(f) => f.to_owned(),
+        None => paragon_core::conversation::conversation_resref(&world.resource::<ScriptWorld>().0, object)
+            .map(str::to_owned)
+            .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
+    };
+    // With `line`, the conversation opens at that line, its conditions not asked.
+    if let Some(at) = param(&params, "line").and_then(Value::as_u64) {
+        world.resource_mut::<crate::conversation::dialogue::OpenAt>().0 = Some(at as u32);
+    }
+    world.write_message(StartConversation {
+        owner: object,
+        other: paragon_core::scripting::value::OBJECT_INVALID,
+        tag: tag.to_owned(),
+        file,
+        forced: false,
+    });
+    Ok(json!({ "owner": object }))
+}
+
+/// The conversation playing: who speaks, the line, and the replies offered (numbered from 1).
+pub(super) fn dialogue(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    world.resource_scope(|world, mut talks: Mut<Talks>| {
+        let view = world.resource::<Dialogue>().view(&mut talks);
+        Ok(match view {
+            Some((speaker, line, replies)) => json!({ "speaker": speaker, "line": line, "replies": replies }),
+            None => Value::Null,
+        })
+    })
+}
+
+/// Chooses reply `reply` (from 1), or with none goes on past a line that offers no reply.
+pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    // The parameter is `reply`; a driver that sent another name (`index`, `choice`) got `chosen: null` and the line was
+    // gone past as with no reply, so any other name is refused.
+    if let Some(Value::Object(map)) = &params
+        && let Some(other) = map.keys().find(|k| k.as_str() != "reply")
+    {
+        return Err(bad(format!(
+            "unknown parameter `{other}`: the reply to choose is `reply`, from 1"
+        )));
+    }
+    let reply = param(&params, "reply").and_then(Value::as_u64).map(|r| r as usize);
+    if !world.resource::<Dialogue>().is_playing() {
+        return Err(bad("no conversation is playing"));
+    }
+    // A reply is refused, not kept, unless the next update takes it as this line's (#258): while none is on offer (the line
+    // still playing, its cut holding them) the game shows none to choose, and in the lockout after a continue was taken it
+    // ignores a reply (0x0068D0A6). A choice answered as chosen and then dropped made a driver send it again, onto the next
+    // line. Going on (no reply) is always taken.
+    let held = world
+        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .is_some_and(|h| h.0);
+    if reply.is_some() {
+        let dialogue = world.resource::<Dialogue>();
+        if !dialogue.offering(held) {
+            return Err(bad("the line is still playing: no reply is offered yet"));
+        }
+        if !dialogue.accepts_reply(held) {
+            return Err(bad(
+                "a continue was just taken: no reply is taken until its lockout has run out (a second)",
+            ));
+        }
+    }
+    world.resource_mut::<DialogueInput>().0 = Some(reply.map_or(0, |r| r.max(1)));
+    Ok(json!({ "chosen": reply }))
+}
+
+/// The cutscene playing: its name, time, run time, whether it is a line's and has ended. With
+/// `name`, that cutscene is loaded as a script's LoadCutscene loads one (no replacements); with
+/// `skip` true, it is skipped as Space skips it.
+pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if let Some(name) = param(&params, "name").and_then(Value::as_str) {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script.0.ask_cutscene(name.to_owned(), Vec::new());
+        return Ok(json!({ "loading": name }));
+    }
+    let held = world
+        .get_resource::<crate::conversation::dialogue::RepliesHeld>()
+        .is_some_and(|h| h.0);
+    let mut cutscenes = world.resource_mut::<crate::conversation::cutscene::Cutscenes>();
+    if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
+        cutscenes.skip = true;
+    }
+    let mut status = cutscene_status(&cutscenes, held);
+    // With `actors` true, each actor's place as of the time shown, and the camera's actor.
+    if param(&params, "actors").and_then(Value::as_bool) == Some(true)
+        && let Some(playing) = &cutscenes.playing
+        && let Value::Object(map) = &mut status
+    {
+        let (places, camera) = playing.actor_places();
+        let actors: Vec<Value> = places
+            .into_iter()
+            .map(|(name, object, at, yaw)| json!({ "name": name, "object": object, "position": at, "yaw": yaw }))
+            .collect();
+        map.insert("actors".into(), Value::Array(actors));
+        map.insert("camera".into(), json!(camera));
+    }
+    Ok(status)
+}
+
+/// The movie playing (issue #94): its name, the seconds into it, its length and the queue behind it. With `name`, that
+/// movie is played as the script command PlayMovie plays one; with `skip` true, it is skipped as Space skips it.
+pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if let Some(name) = param(&params, "name").and_then(Value::as_str) {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script.0.interface.movies.push(name.to_owned());
+        // Filed as PlayMovie files it (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0).
+        script.0.interface.play_movie(); // CALL 0x006DC6D0, then +0x84 set (0x006DC713)
+    }
+    let mut movies = world.resource_mut::<crate::ui::video::Movies>();
+    if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
+        movies.skip = true;
+    }
+    Ok(match movies.status() {
+        Some((name, seconds, length, queued)) => {
+            json!({ "name": name, "seconds": seconds, "length": length, "queued": queued })
+        }
+        None => json!({ "playing": false, "last": movies.last }),
+    })
+}
+
+/// `held` is whether the line's cut holds the conversation's replies (`RepliesHeld`).
+pub(super) fn cutscene_status(cutscenes: &crate::conversation::cutscene::Cutscenes, held: bool) -> Value {
+    match &cutscenes.playing {
+        Some(p) => json!({ "name": p.name, "seconds": p.clock.t, "runTime": p.run_time(), "line": p.is_line_cut(),
+            "ended": p.clock.ended, "holdingReplies": p.is_line_cut() && held }),
+        None => Value::Null,
+    }
+}
