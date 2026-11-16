@@ -2970,17 +2970,24 @@ fn drive(
         movie.hid = false;
         if !open || switched {
             if movie.gui.is_some() || movie.started {
-                // `CloseScreen` 0x00523FF0: the movie stopped, then removed. A movie the closing above has told is not told
-                // again; every definition is kept (`CONVERTED`).
+                // `CloseScreen` 0x00523FF0: the movie stopped, then removed. The movie here is a scene's, made by
+                // the manager, so both are there; every definition is kept, as a cached scene's is (`CONVERTED`).
                 for call in pointer::close_screen(true, true, || true) {
-                    if call == pointer::CloseCall::Stop && movie.started && !movie.finished {
-                        stop_movie(movie, at);
+                    match call {
+                        // A movie the closing above has told is not told again.
+                        pointer::CloseCall::Stop => {
+                            if movie.started && !movie.finished {
+                                stop_movie(movie, at);
+                            }
+                        }
+                        pointer::CloseCall::Remove { .. } => {
+                            movie.gui = None;
+                            // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
+                            raw.pointer.forget(i);
+                        }
                     }
                 }
                 movie.finished = false;
-                movie.gui = None;
-                // The manager's lists let the destroyed movie go (`RemoveUnshownMovies` 0x00515320).
-                raw.pointer.forget(i);
                 movie.started = false;
                 movie.elapsed = 0.0;
                 // The new movie has been sent no press: a press of the old one, timed on the old clock, is no first half of
