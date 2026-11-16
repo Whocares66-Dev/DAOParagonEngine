@@ -2397,7 +2397,7 @@ mod tests {
         let near_owner = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(1.0, 0.0, 0.0));
         let _near_other = world.add(ObjectType::Creature, "guard", "g", area, Vec3::new(9.0, 0.0, 0.0));
         assert_eq!(listener_of(&world, owner, "OWNER", other), owner);
-        assert_eq!(listener_of(&world, owner, "PLAYER", other), crate::leader(&world));
+        assert_eq!(listener_of(&world, owner, PLAYER_TAG, other), crate::leader(&world));
         assert_eq!(listener_of(&world, owner, "guard", other), near_owner);
     }
 
