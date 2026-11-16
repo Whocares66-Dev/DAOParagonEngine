@@ -6143,6 +6143,67 @@ mod tests {
         assert_eq!(kind, Some(7));
     }
 
+    /// CCArea::RunEventScript (0x0067BFB0): the area's +0x3C4 is the event handed in while its script runs (0x0067BFBF),
+    /// OBJECT_SELF the area (its id read at 0x0067BFCE for RunScript at 0x0067BFDF): GetCurrentEvent in the script reads
+    /// that event's type and creator.
+    #[test]
+    fn ccarea_run_event_script_0x0067bfb0_runs_the_script_with_the_event_current() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["a_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "a_core");
+        assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+    }
+
+    /// CCArea::RunEventScript (0x0067BFB0): the area's current event is kept (EBX at 0x0067BFB9) and put back after the
+    /// script (0x0067BFF8): none stays none, and an outer event is the current one again.
+    #[test]
+    fn ccarea_run_event_script_0x0067bfb0_puts_back_the_current_event() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["a_core"]);
+        handle_then_print(&mut world, &mut scripts, area, "a_core");
+        assert!(world.get(area).unwrap().current_event.is_none());
+        world.get_mut(area).unwrap().current_event = Some(EventData::new(7));
+        let log = handle_then_print(&mut world, &mut scripts, area, "a_core");
+        assert_eq!(log[0], "1001a_core");
+        let kind = world.get(area).unwrap().current_event.as_ref().map(|e| e.kind);
+        assert_eq!(kind, Some(7));
+    }
+
+    /// CCArea::RunEventScript (0x0067BFB0) asks no gate and walks no listeners (nothing between 0x0067BFB0 and 0x0067C000
+    /// does): a type the area switched off still runs its script, and an object listening to the area hears nothing.
+    #[test]
+    fn ccarea_run_event_script_0x0067bfb0_has_no_gate_and_tells_no_listener() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let listener = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.listen(area, listener, 1001);
+        world.set_event_enabled(area, 1001, false);
+        let mut scripts = table(&["a_core", "l_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "a_core");
+        assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
+    }
+
+    /// CCArea::RunEventScript (0x0067BFB0) drops RunScript's answer (EAX unread after 0x0067BFDF): a script the install
+    /// lacks runs nothing, and the calling script goes on to its next line.
+    #[test]
+    fn ccarea_run_event_script_0x0067bfb0_goes_on_past_a_missing_script() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+        let mut scripts = table(&["a_core"]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "zz_none");
+        assert_eq!(
+            log,
+            [
+                format!("no script zz_none for event 1001 of {area}"),
+                "after".to_owned()
+            ]
+        );
+        assert!(world.get(area).unwrap().current_event.is_none());
+    }
+
     /// HANDLEEVENT (0x006586D0) cuts the resource at its FIRST '.' (`find` from 0 at 0x0065878A, `Left` at 0x00658799):
     /// "a_core.x.ncs" runs a_core, at once, before the caller's next line.
     #[test]
