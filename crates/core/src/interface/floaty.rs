@@ -4209,4 +4209,79 @@ mod tests {
             "with a camera it shows"
         );
     }
+
+    /// Owner 5's plot icon, made and past the frame it was made in, shown: its id.
+    fn shown_icon(layer: &mut FloatyLayer) -> u32 {
+        layer.show_floaty_icon(5, "PlotGiver");
+        let scene = Still { shows: true };
+        layer.pass(0.1, &scene);
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids.len(), 1, "fixture: the icon shows");
+        b.show_ids[0]
+    }
+
+    /// 0x0063CDEF: the release queues the floaty's destroy (`QueueDestroy` 0x007647D0), once, after RemoveFloaty's hide
+    /// (0x0063DD48).
+    #[test]
+    fn release_floaty_0x0063cde0_queues_the_destroy_once() {
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(b.destroy_ids, [id]);
+    }
+
+    /// 0x0063CE01: the re-Init is given announce 0, so it queues no create (0x00764A66, 0x00764B05, 0x00764C78); the release
+    /// sends nothing for the id but its hide and destroy.
+    #[test]
+    fn release_floaty_0x0063cde0_queues_nothing_else() {
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert!(!b.create_ids.contains(&id));
+        assert!(!b.show_ids.contains(&id));
+        assert!(!b.update_ids.contains(&id));
+        assert!(!b.icon_ids.contains(&id));
+    }
+
+    /// The released floaty is out of the layer: no later frame updates, shows or hides it, a second removal finds nothing
+    /// to release (0x0063DD2D), and its id is never given again (the counter 0x00C343C4 only goes up).
+    #[test]
+    fn release_floaty_0x0063cde0_the_floaty_is_gone_for_good() {
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        let scene = Still { shows: true };
+        layer.show_floaty_icon(5, "");
+        layer.pass(0.1, &scene);
+        for _ in 0..3 {
+            assert!(layer.pass(0.1, &scene).is_empty(), "nothing more for it");
+        }
+        layer.show_floaty_icon(5, "");
+        assert!(layer.pass(0.1, &scene).is_empty(), "a second removal releases nothing");
+        layer.show_floaty_icon(5, "PlotGiver");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.create_ids.len(), 1);
+        assert_ne!(b.create_ids[0], id, "the id is not given again");
+    }
+
+    /// 0x0063CE01 and `Floaty::Init` 0x00764580: nothing of a released floaty is carried into the next one, even the owner's
+    /// next of the same kind: it is not shown until its own update shows it, and its place is sent afresh.
+    #[test]
+    fn release_floaty_0x0063cde0_the_next_floaty_starts_fresh() {
+        let mut layer = FloatyLayer::default();
+        let first = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let scene = Still { shows: true };
+        layer.pass(0.1, &scene);
+        layer.show_floaty_icon(5, "PlotGiver");
+        let b = layer.pass(0.1, &scene);
+        let next = b.create_ids[0];
+        assert_ne!(next, first);
+        assert!(b.show_ids.is_empty(), "not shown in the frame it is made");
+        let b = layer.pass(0.1, &scene);
+        assert_eq!(b.show_ids, [next], "shown afresh");
+        assert_eq!(b.update_ids, [next], "its place sent afresh");
+    }
 }
