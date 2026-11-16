@@ -271,6 +271,41 @@ mod tests {
         assert!(!modes.allows_text("SaveGameMessage -1 2"));
     }
 
+    /// `Activate` (0x00890CA0) stores only at +0xB0 indexed by the slot (0x00890D2A): the other slots and the set keep
+    /// what they hold.
+    #[test]
+    fn activate_changes_only_the_slot_it_is_given() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.activate(Slot::Cursor, Group::CursorOverFriendlyNPC);
+        modes.push(Group::Console);
+        modes.activate(Slot::Interface, Group::TutorialActive);
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::TutorialActive.into()));
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+        assert_eq!(modes.slot(Slot::Cursor), Some(Group::CursorOverFriendlyNPC.into()));
+        assert!(modes.is_pushed(Group::Console));
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeCutscene.into()));
+        assert_eq!(modes.slot(Slot::Interface), Some(Group::TutorialActive.into()));
+        assert_eq!(modes.slot(Slot::Cursor), Some(Group::CursorOverFriendlyNPC.into()));
+    }
+
+    /// A group in the set is refused (the set's find at 0x00890CE9, JNZ 0x00890D07): the slot keeps the group it held and
+    /// the refused one stays in the set.
+    #[test]
+    fn activate_of_a_group_in_the_set_keeps_the_slots_group() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        modes.push(Group::GameModeCutscene);
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeExplore.into()));
+        assert!(modes.is_pushed(Group::GameModeCutscene));
+        // Out of the set, the same call puts it in the slot.
+        modes.pop(Group::GameModeCutscene);
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        assert_eq!(modes.slot(Slot::GameMode), Some(Group::GameModeCutscene.into()));
+    }
+
     #[test]
     fn a_group_is_in_a_slot_or_the_set_never_both() {
         let mut modes = InputModes::default();
