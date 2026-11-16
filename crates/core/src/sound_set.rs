@@ -1252,4 +1252,14 @@ mod tests {
         play_sound_set_voice("ss_x", 12, true, true, exists, "");
         assert_eq!(*asked.borrow(), ["ss_x/VO/12_f"]);
     }
+
+    /// 0x0069FED3 asks `BuildVoiceOverName` (0x007F2B70) for both names (the event path's string at 0x0069FEC7, the line
+    /// name's at 0x0069FEC2): the voice's event is the event path, bank and all, not the bare line name.
+    #[test]
+    fn play_sound_set_voice_0x0069fe50_plays_the_event_path_not_the_line_name() {
+        let v = play_sound_set_voice("ss_x", 12, false, true, |_| true, "");
+        let name = crate::conversation::playing::build_voice_over_name("ss_x", 12, true, |_| true);
+        assert_eq!(v.event, name.event);
+        assert_ne!(v.event, name.line);
+    }
 }

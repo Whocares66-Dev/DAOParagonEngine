@@ -4,7 +4,7 @@
 //!
 //! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
 //! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
-//! the hero is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe`. The event
+//! the party leader is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe` or `_f`, as the event. The event
 //! is played by the mixer as `PlayVO` (0x00A5DA60) plays it, 3-D at its speaker with the event's
 //! volume, category and rolloff ([`speak`], `creature_sound::start_voice`; the `#music:` order of
 //! the line's event is gamesound.rs's).

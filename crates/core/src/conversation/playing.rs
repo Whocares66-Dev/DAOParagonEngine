@@ -599,13 +599,20 @@ pub struct VoiceOverName {
 /// `Conversation::BuildVoiceOverName` (0x007F2B70): the voice of a line of a bank, the event `<bank>/VO/<strref>` (the format at
 /// 0x007F2BEF) and the line `<strref>`, each with `_f` where the party leader is a woman ([`voice_female`]) and the bank has
 /// that event (`SoundManager::EventExists`, 0x007F2C5E), else with `_m`, which is not looked for.
+///
+/// The event's strref is written signed (`%ls/VO/%ld`, the wide string at 0x00B24674) and the line's unsigned
+/// (`FromUnsignedLong`'s `%lu`, 0x007F2CCC): a line with no text, which `ShowLine` hands over unguarded (0x0068E89C), is
+/// the event `<bank>/VO/-1_m` and the line `4294967295_m`.
+///
+/// Left: the client app not yet made (0x007F2BFF), which no caller in play meets; the null tests of the two outputs
+/// (0x007F2C8E, 0x007F2CC3), which only skip a write the caller did not ask for, where both are returned here.
 pub fn build_voice_over_name(
     bank: &str,
     strref: u32,
     leader_female: bool,
     event_exists: impl Fn(&str) -> bool,
 ) -> VoiceOverName {
-    let base = format!("{bank}/VO/{strref}");
+    let base = format!("{bank}/VO/{}", strref.cast_signed());
     let suffix = if leader_female && event_exists(&format!("{base}{VOICE_SUFFIX_FEMALE}")) {
         VOICE_SUFFIX_FEMALE
     } else {
@@ -1856,10 +1863,58 @@ mod tests {
         let male = build_voice_over_name("b", 36454, true, |_| false);
         assert_eq!(male.line, format!("36454{VOICE_SUFFIX_MALE}"));
         assert!(male.event.ends_with(VOICE_SUFFIX_MALE));
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): the event's strref is written signed (`%ld` of 0x00B24674, 0x007F2BEF), so the
+    /// line with no text `ShowLine` hands over (0x0068E89C) is the event `<bank>/VO/-1`, and the `_f` event asked about is
+    /// that one's.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_writes_the_events_strref_signed() {
+        let name = build_voice_over_name("b", u32::MAX, false, |_| false);
+        assert_eq!(name.event, "b/VO/-1_m");
+        let asked = std::cell::RefCell::new(Vec::new());
+        let name = build_voice_over_name("b", 0x8000_0000, true, |event| {
+            asked.borrow_mut().push(event.to_owned());
+            true
+        });
+        assert_eq!(name.event, "b/VO/-2147483648_f");
+        assert_eq!(*asked.borrow(), ["b/VO/-2147483648_f"]);
         assert_eq!(
-            build_voice_over_name("b", 4_000_000_000, false, |_| false).line,
-            "4000000000_m"
+            build_voice_over_name("b", 0x7FFF_FFFF, false, |_| false).event,
+            "b/VO/2147483647_m"
         );
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): the line's strref is written unsigned (`FromUnsignedLong`'s `%lu`, 0x007F2CCC),
+    /// where the same call's event is signed: the line with no text is `4294967295`.
+    #[test]
+    fn build_voice_over_name_0x007f2b70_writes_the_lines_strref_unsigned() {
+        let name = build_voice_over_name("b", u32::MAX, true, |_| true);
+        assert_eq!(name.line, "4294967295_f");
+        assert_eq!(name.event, "b/VO/-1_f");
+        assert_eq!(
+            build_voice_over_name("b", 0x8000_0000, false, |_| false).line,
+            "2147483648_m"
+        );
+    }
+
+    /// `BuildVoiceOverName` (0x007F2B70): a female leader whose `_f` event is missing gets `_m` in both names, and the `_m`
+    /// event is never asked about (JZ 0x007F2C5E, no second `EventExists`).
+    #[test]
+    fn build_voice_over_name_0x007f2b70_does_not_look_for_the_m_event() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let name = build_voice_over_name("b", 5, true, |event| {
+            asked.borrow_mut().push(event.to_owned());
+            false
+        });
+        assert_eq!(
+            name,
+            VoiceOverName {
+                event: "b/VO/5_m".into(),
+                line: "5_m".into()
+            }
+        );
+        assert_eq!(*asked.borrow(), ["b/VO/5_f"]);
     }
 
     /// `BuildVoiceOverName` (0x007F2B70): `_f` only for a female leader (0x007F2C2A) whose `_f` event exists (0x007F2C5E), the
